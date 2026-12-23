@@ -27,6 +27,8 @@ type Turn = (
 #[derive(Default)]
 struct Live {
     busy: bool,
+    background: Vec<String>,
+    cut: Option<String>,
     session: Option<String>,
     model: Option<String>,
     said: Option<String>,
@@ -242,6 +244,16 @@ impl Runners {
         blocked
     }
 
+    pub fn background_cut(&self, id: &str, after: Duration) {
+        let act = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else { return };
+            l.cut = Some(format!("its command was ended after {}", long(after)));
+            activity(l, "idle", None)
+        };
+        self.report(id, act);
+    }
+
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
         self.heard(id, e, false);
@@ -267,6 +279,9 @@ impl Runners {
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
                     }
+                    l.cut = None;
+                    let harness = crate::cmds::join::canonical_harness(Some(&l.provider));
+                    l.busy |= harness.as_deref() == Some("claude-code");
                     let state = if l.busy { "working" } else { "idle" };
                     Some(activity(l, state, None))
                 }
@@ -301,8 +316,13 @@ impl Runners {
                     Some(activity(l, "idle", None))
                 }
                 AgentEvent::Compacted => None,
+                AgentEvent::Background { running } => {
+                    l.background.clone_from(running);
+                    (!l.busy).then(|| activity(l, "idle", None))
+                }
                 AgentEvent::Exit { .. } => {
                     l.busy = false;
+                    l.background.clear();
                     Some(activity(l, "unknown", None))
                 }
             }
@@ -898,6 +918,14 @@ impl Live {
     }
 }
 
+fn long(t: Duration) -> String {
+    let (n, unit) = match t.as_secs() / 60 {
+        m if m > 0 && m % 60 == 0 => (m / 60, "hour"),
+        m => (m, "minute"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     let harness = crate::cmds::join::canonical_harness(Some(&l.provider))
         .unwrap_or_else(|| l.provider.clone());
@@ -905,7 +933,12 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     a.insert("state".into(), json!(state));
     a.insert("since".into(), json!(crate::store::now_ms()));
     a.insert("harness".into(), json!(harness));
-    if let Some(t) = tool {
+    let waits = l
+        .background
+        .first()
+        .map(|what| format!("waits for its command: {what}"));
+    let waits = waits.or(l.cut.clone()).filter(|_| state == "idle");
+    if let Some(t) = tool.or(waits.as_deref()) {
         a.insert("tool".into(), json!(t));
     }
     if let Some(m) = &l.model {

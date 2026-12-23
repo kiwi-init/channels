@@ -33,6 +33,8 @@ pub type AgentId = String;
 pub struct Knobs {
     /// Park an agent with nothing to answer after this long. `None` keeps harnesses running.
     pub park_after: Option<Duration>,
+    /// Its harness still runs a background command: park it this long after its last turn.
+    pub background_limit: Duration,
     /// A turn with no output for this long is a hang.
     pub stall: Duration,
     /// How long a stopped harness gets before its group is killed.
@@ -57,6 +59,7 @@ impl Default for Knobs {
     fn default() -> Self {
         Knobs {
             park_after: Some(Duration::from_secs(5 * 60)),
+            background_limit: Duration::from_secs(2 * 60 * 60),
             stall: Duration::from_secs(20 * 60),
             grace: Duration::from_secs(5),
             quick_end: Duration::from_secs(30),
@@ -119,6 +122,10 @@ pub enum SupEvent {
     Parked {
         agent: AgentId,
         session: Option<String>,
+    },
+    BackgroundCut {
+        agent: AgentId,
+        after: Duration,
     },
     /// A turn gave no sign of life for this long; the harness is being restarted.
     Stalled {
@@ -334,6 +341,9 @@ struct Slot {
     /// Messages delivered that no turn has answered yet, oldest first.
     owed: VecDeque<Owed>,
     unsure: bool,
+    own_turn: bool,
+    background: Vec<String>,
+    cut: Vec<(String, Instant)>,
     reminder: Option<String>,
     fresh: bool,
     briefed: bool,
@@ -341,6 +351,7 @@ struct Slot {
     failed_starts: u32,
     run: Run,
     began: Instant,
+    turned: Instant,
     last: Instant,
     resumed: Option<String>,
     said_started: bool,
@@ -360,10 +371,39 @@ impl Slot {
     }
 
     fn idle(&self) -> bool {
-        self.owed.is_empty() || self.unsure
+        !self.own_turn && (self.owed.is_empty() || self.unsure)
+    }
+
+    fn cut_background(&mut self) {
+        let now = Instant::now();
+        let cut = self.background.drain(..).map(|what| (what, now));
+        self.cut.extend(cut);
+    }
+
+    fn told_of_cut(&mut self) -> String {
+        let Some((_, first)) = self.cut.first() else {
+            return String::new();
+        };
+        let ago = match first.elapsed().as_secs() / 60 {
+            0 => "just now".to_owned(),
+            1 => "1 minute ago".to_owned(),
+            n @ 2..120 => format!("{n} minutes ago"),
+            n => format!("{} hours ago", n / 60),
+        };
+        let names: Vec<String> = self
+            .cut
+            .drain(..)
+            .map(|(what, _)| format!("“{what}”"))
+            .collect();
+        format!(
+            "Your harness was stopped {ago}, and what it ran in the background ended with it: {}. Start it again if you still need it.",
+            names.join(", ")
+        )
     }
 
     fn turn_ended(&mut self, answered: Answered) {
+        self.own_turn = false;
+        self.turned = Instant::now();
         self.unsure = answered == Answered::OldestAtLeast;
         let these = match answered {
             Answered::Oldest | Answered::OldestAtLeast => vec![0],
@@ -493,6 +533,9 @@ impl Actor {
                     state: State::Parked,
                     owed: VecDeque::new(),
                     unsure: false,
+                    own_turn: false,
+                    background: Vec::new(),
+                    cut: Vec::new(),
                     reminder: None,
                     fresh: false,
                     briefed: false,
@@ -500,6 +543,7 @@ impl Actor {
                     failed_starts: 0,
                     run: self.last_run.next(),
                     began: now,
+                    turned: now,
                     last: now,
                     resumed: None,
                     said_started: false,
@@ -665,7 +709,8 @@ impl Actor {
             return;
         };
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
-        let owed = whole(slot.owed.drain(..).map(|o| o.text));
+        let cut = slot.told_of_cut();
+        let owed = whole(std::iter::once(cut).chain(slot.owed.drain(..).map(|o| o.text)));
         slot.briefed = standing.is_some();
         slot.unsure = false;
         // The brief is one turn, so it is one thing owed.
@@ -681,6 +726,7 @@ impl Actor {
         let resume = slot.session.clone();
         let now = Instant::now();
         slot.began = now;
+        slot.turned = now;
         slot.last = now;
         slot.resumed = resume.clone();
         slot.said_started = false;
@@ -875,6 +921,11 @@ impl Actor {
             slot.last = now;
         }
         let mut answered = out.answered;
+        let starts_turns = self
+            .hosts
+            .get(&host)
+            .and_then(|h| h.lanes.get(agent))
+            .is_some_and(|lane| lane.kind() == HarnessKind::Claude);
         for event in out.events {
             let started = self.slots.get(agent).is_some_and(|s| s.said_started);
             if let AgentEvent::TurnEnd {
@@ -888,13 +939,19 @@ impl Actor {
             let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
                 slot.last = now;
-                slot.unsure = false;
                 match &event {
-                    AgentEvent::Started { session_id, .. } if !session_id.is_empty() => {
-                        slot.session = Some(session_id.clone());
+                    AgentEvent::Started { session_id, .. } => {
+                        if !session_id.is_empty() {
+                            slot.session = Some(session_id.clone());
+                        }
                         slot.said_started = true;
+                        slot.own_turn = starts_turns;
+                        slot.unsure = false;
                     }
-                    AgentEvent::Started { .. } => slot.said_started = true,
+                    AgentEvent::Text { .. } | AgentEvent::Tool { .. } => slot.unsure = false,
+                    AgentEvent::Background { running } if slot.stopping.is_none() => {
+                        slot.background.clone_from(running);
+                    }
                     AgentEvent::TurnEnd { .. } => slot.turn_ended(std::mem::take(&mut answered)),
                     AgentEvent::Compacted => compacted = Some(slot.run),
                     _ => {}
@@ -954,6 +1011,7 @@ impl Actor {
             return;
         };
         slot.stopping = Some(why);
+        slot.cut_background();
         if why == Why::Park {
             slot.reminder = None;
         }
@@ -1096,6 +1154,8 @@ impl Actor {
             return;
         };
         let why = slot.stopping.take();
+        slot.cut_background();
+        slot.own_turn = false;
         slot.pid = None;
         slot.briefed = false;
         slot.run = self.last_run.next();
@@ -1112,10 +1172,17 @@ impl Actor {
                 slot.state = State::Parked;
                 slot.quick_ends = 0;
                 let woken = !slot.idle();
+                let cut = !slot.cut.is_empty() && !woken;
                 self.emit(SupEvent::Parked {
                     agent: agent.clone(),
                     session,
                 });
+                if cut {
+                    self.emit(SupEvent::BackgroundCut {
+                        agent: agent.clone(),
+                        after: knobs.background_limit,
+                    });
+                }
                 if woken {
                     // Something came in while it was stopping.
                     self.wake(agent, false);
@@ -1203,7 +1270,11 @@ impl Actor {
                     if !slot.idle() && quiet >= self.knobs.stall {
                         stall.push((agent.clone(), quiet));
                     } else if slot.idle()
-                        && self.knobs.park_after.is_some_and(|after| quiet >= after)
+                        && self.knobs.park_after.is_some_and(|after| {
+                            let turned = now.saturating_duration_since(slot.turned);
+                            slot.background.is_empty() && quiet >= after
+                                || turned >= after.max(self.knobs.background_limit)
+                        })
                     {
                         park.push(agent.clone());
                     } else {

@@ -1,10 +1,30 @@
 //! Claude Code, headless over stream-json, the way the Agent SDK runs it. Port of `src/headless/claude.ts`.
 
 use crate::kind::HarnessKind;
-use crate::protocol::{Answered, Harness, Out, obj, parse, s, tool_summary};
+use crate::protocol::{Answered, Harness, Out, clip, obj, parse, s, tool_summary};
 use crate::spec::{AgentEvent, Capabilities, SessionSpec, TurnUsage};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
+
+const DESCRIBED_MAX: usize = 256;
+pub const UNDESCRIBED: &str = "a background command";
+
+fn descriptions(line: &str) -> Vec<String> {
+    let row = parse(line).unwrap_or_default();
+    let blocks = obj(row.get("message")).get("content").cloned();
+    let blocks = blocks.as_ref().and_then(Value::as_array);
+    blocks
+        .into_iter()
+        .flatten()
+        .filter_map(|block| {
+            let input = block.get("input")?;
+            let said = s(input.get("description"))?;
+            let said = clip(said);
+            let command = s(input.get("command")).map(clip);
+            (command.as_ref() != Some(&said)).then_some(said)
+        })
+        .collect()
+}
 
 pub fn argv(spec: &SessionSpec) -> Vec<String> {
     let mut a: Vec<String> = [
@@ -126,6 +146,17 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
         {
             vec![AgentEvent::Compacted]
         }
+        Some("system")
+            if row.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed") =>
+        {
+            let tasks = row.get("tasks").and_then(Value::as_array);
+            let running = tasks
+                .into_iter()
+                .flatten()
+                .map(|t| clip(s(t.get("description")).unwrap_or(UNDESCRIBED)))
+                .collect();
+            vec![AgentEvent::Background { running }]
+        }
         Some("assistant") => {
             let Some(content) = obj(row.get("message"))
                 .get("content")
@@ -190,6 +221,7 @@ pub struct Claude {
     session: Option<String>,
     open: VecDeque<String>,
     names_answered: bool,
+    described: VecDeque<String>,
 }
 
 impl Claude {
@@ -199,6 +231,7 @@ impl Claude {
             session: spec.resume.clone(),
             open: VecDeque::new(),
             names_answered: false,
+            described: VecDeque::new(),
         }
     }
 
@@ -257,7 +290,17 @@ impl Harness for Claude {
         false
     }
     fn line(&mut self, line: &str, out: &mut Out) {
-        for e in events(line) {
+        for mut e in events(line) {
+            if matches!(e, AgentEvent::Tool { .. }) {
+                self.described.extend(descriptions(line));
+                let over = self.described.len().saturating_sub(DESCRIBED_MAX);
+                self.described.drain(..over);
+            }
+            if let AgentEvent::Background { running } = &mut e {
+                for what in running.iter_mut().filter(|w| !self.described.contains(w)) {
+                    *what = UNDESCRIBED.to_owned();
+                }
+            }
             if let AgentEvent::Started { session_id, .. } = &e {
                 self.session = Some(session_id.clone());
             }
@@ -333,6 +376,34 @@ mod tests {
     }
 
     #[test]
+    fn a_background_command_is_named_only_by_a_description_the_agent_gave() {
+        let mut h = Claude::new(&spec());
+        let mut out = Out::default();
+        let calls = json!({ "type": "assistant", "message": { "content": [
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "curl -H token=x api", "description": "Fetch\nthe report" } },
+            { "type": "tool_use", "id": "t2", "name": "Bash", "input": { "command": "cat /home/me/key" } },
+            { "type": "tool_use", "id": "t3", "name": "Bash", "input": { "command": "sleep 9", "description": "sleep 9" } },
+        ] } });
+        h.line(&calls.to_string(), &mut out);
+        let tasks = json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
+            { "task_id": "b1", "description": "Fetch\nthe report" },
+            { "task_id": "b2", "description": "cat /home/me/key" },
+            { "task_id": "b3", "description": "sleep 9" },
+        ] });
+        h.line(&tasks.to_string(), &mut out);
+        assert_eq!(
+            out.events.pop(),
+            Some(AgentEvent::Background {
+                running: vec![
+                    "Fetch the report".into(),
+                    UNDESCRIBED.into(),
+                    UNDESCRIBED.into()
+                ]
+            })
+        );
+    }
+
+    #[test]
     fn a_user_message_is_one_json_line() {
         assert_eq!(
             serde_json::from_str::<Value>(&user_line("hi", "u-1")).unwrap(),
@@ -370,6 +441,23 @@ mod tests {
         assert_eq!(
             events(&json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not signed in" }).to_string()),
             [AgentEvent::TurnEnd { ok: false, result: Some("Not signed in".into()), error: Some("Not signed in".into()), usage: None }]
+        );
+        let background = |tasks: Value| {
+            let row =
+                json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks });
+            events(&row.to_string())
+        };
+        assert_eq!(
+            background(
+                json!([{ "task_id": "b1", "description": "npm test" }, { "task_id": "b2" }])
+            ),
+            [AgentEvent::Background {
+                running: vec!["npm test".into(), UNDESCRIBED.into()]
+            }]
+        );
+        assert_eq!(
+            background(json!([])),
+            [AgentEvent::Background { running: vec![] }]
         );
         assert!(events(r#"{"type":"stream_event"}"#).is_empty());
         assert!(events("not json").is_empty());

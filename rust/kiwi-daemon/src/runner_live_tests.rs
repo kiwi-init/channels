@@ -544,6 +544,22 @@ impl Scene {
         asked.lines().last().unwrap_or_default().to_string()
     }
 
+    fn doing(&self) -> Value {
+        let s = self.hosted.state.lock().unwrap();
+        let a = s.activity.clone().unwrap_or_default();
+        json!([a["state"], a["tool"]])
+    }
+
+    async fn until_doing(&self, what: &Value) {
+        for _ in 0..1_000 {
+            if self.doing() == *what {
+                return;
+            }
+            pause(10).await;
+        }
+        panic!("{} never became {what}", self.doing());
+    }
+
     fn limit(&self) -> Option<Value> {
         let s = self.hosted.state.lock().unwrap();
         s.activity.as_ref().and_then(|a| a.get("limit").cloned())
@@ -990,6 +1006,64 @@ async fn a_blocked_agent_whose_restarts_hang_until_it_is_stuck_can_still_be_woke
     assert_eq!(s.limit(), None);
     assert_eq!(s.watcher.letters().await.len(), 2);
     s.stop();
+}
+
+const SERVES: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s1"}'
+  if [ ! -e DIR/served ]; then
+    touch DIR/served
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm run dev -- --token x","description":"Start the site"}}]}}'
+    echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","description":"Start the site"}]}'
+  fi
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+  if [ -e DIR/own ]; then
+    rm DIR/own
+    sleep 0.3
+    echo '{"type":"system","subtype":"init","session_id":"s1"}'
+    sleep 0.5
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"by itself"}'
+  fi
+done
+"#;
+
+#[tokio::test]
+async fn status_says_what_an_idle_agent_waits_for_and_that_it_was_ended_until_the_next_turn() {
+    let knobs = kiwi_harness::Knobs {
+        park_after: Some(Duration::from_millis(200)),
+        stall: Duration::from_secs(5),
+        background_limit: Duration::from_millis(1_500),
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.runs("claude", SERVES);
+    s.read_up_to(4);
+    s.mark("own");
+    s.wake();
+    let waits = json!(["idle", "waits for its command: Start the site"]);
+    s.until_doing(&waits).await;
+    s.until_doing(&json!(["working", null])).await;
+    assert!(s.runners.busy("ch/wren"), "a turn it started by itself");
+    s.until_doing(&waits).await;
+    let ended = json!(["idle", "its command was ended after 0 minutes"]);
+    s.until_doing(&ended).await;
+    pause(300).await;
+    assert_eq!(s.doing(), ended);
+
+    s.wake_for("Time to stand up").await;
+    s.until_asked(2).await;
+    s.until_doing(&json!(["idle", null])).await;
+    let told = s.last_ask();
+    assert!(told.contains("“Start the site”"), "{told}");
+    assert!(!told.contains("token"), "{told}");
+    s.stop();
+}
+
+#[test]
+fn a_limit_is_said_in_whole_hours_or_minutes() {
+    let said = [60, 90 * 60, 60 * 60, 2 * 60 * 60].map(|s| long(Duration::from_secs(s)));
+    assert_eq!(said, ["1 minute", "90 minutes", "1 hour", "2 hours"]);
 }
 
 const PI: &str = r#"#!/bin/sh
