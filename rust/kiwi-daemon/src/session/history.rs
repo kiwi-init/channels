@@ -255,6 +255,17 @@ pub async fn range(a: &mut Access, since: i64, through: i64, now: i64) -> Result
     Ok(page)
 }
 
+pub async fn oldest(a: &Access) -> Result<Option<i64>, Refusal> {
+    let params = vec![("since", "0".to_string()), ("limit", "1".to_string())];
+    let call = Call {
+        params,
+        ..Call::default()
+    };
+    let got = a.request("/messages", call).await?;
+    let first = list_in(&got, "GET /messages", &a.relay)?;
+    Ok(first.first().and_then(|e| safe_int(e.get("seq"))))
+}
+
 fn list_in(v: &Value, call: &str, relay: &str) -> Result<Vec<Value>, Refusal> {
     v.get("messages")
         .and_then(Value::as_array)

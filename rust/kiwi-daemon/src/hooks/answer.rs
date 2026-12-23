@@ -334,10 +334,7 @@ pub async fn stop(
 ) -> Option<String> {
     let (mc, rearm) = (f.mc, f.rearm);
     if f.followup {
-        let unread = s
-            .unread(store, now, d)
-            .await
-            .is_ok_and(|u| !u.messages.is_empty())
+        let unread = s.unread(store, now, d).await.is_ok_and(|u| u.has_news())
             || !DocWakes::new(&s.home, &s.alias, s.me())
                 .pending()
                 .is_empty();

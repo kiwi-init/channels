@@ -249,29 +249,6 @@ impl Store {
         })
     }
 
-    pub fn told_read(&self, room: &str, agent: &str) -> Result<i64> {
-        self.with(|db| {
-            db.query_row(
-                "SELECT seq FROM told WHERE room = ?1 AND agent = ?2",
-                params![room, agent],
-                |r| r.get(0),
-            )
-            .optional()
-            .map(|seq| seq.unwrap_or(0))
-        })
-    }
-
-    pub fn told_write(&self, room: &str, agent: &str, seq: i64) -> Result<()> {
-        self.with(|db| {
-            db.execute(
-                "INSERT INTO told (room, agent, seq) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (room, agent) DO UPDATE SET seq = max(seq, excluded.seq)",
-                params![room, agent, seq],
-            )
-            .map(|_| ())
-        })
-    }
-
     pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {

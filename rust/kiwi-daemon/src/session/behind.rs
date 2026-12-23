@@ -1,40 +1,104 @@
-use super::history;
+use super::history::{self, Access, Opened};
 use super::relay_api::Refusal;
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::ChannelState;
-use kiwi_core::agent_state::{Delivery, wants};
+use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants};
 use kiwi_core::wire::{Message, ignored};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::sync::{Mutex, Semaphore};
+
+const CHUNK: i64 = if cfg!(test) { 250 } else { 500 };
+const FOUND_KEPT: usize = 200;
+const SCANS_KEPT: usize = 4;
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+const FIRST_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+static FETCHES: Semaphore = Semaphore::const_new(4);
+
+pub type Range = (i64, i64);
 
 #[derive(Default)]
 pub(super) struct Behind {
     whole_from: Option<i64>,
-    for_me_from: Option<i64>,
-    for_me_held: Option<i64>,
-    gone_to: i64,
+    scans: Vec<(Delivery, Scan)>,
+    started: u64,
+    way: Option<Way>,
 }
 
-pub(super) struct CaughtUp {
+pub(crate) struct Way {
+    pub seat: Weak<Mutex<Session>>,
+    pub shared: Weak<crate::Shared>,
+}
+
+struct Scan {
+    standing: Standing,
+    from: i64,
+    to: i64,
+    held: Option<i64>,
+    found: Vec<Message>,
+    gone: Option<Range>,
+    running: Option<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Older {
     pub messages: Vec<Message>,
     pub held: Option<i64>,
-    pub gone: Option<(i64, i64)>,
-    pub told: bool,
+    pub gone: Option<Range>,
+    pub open: bool,
 }
 
-pub(super) fn only_for_me(d: &Delivery) -> bool {
-    *d == Delivery {
-        for_me: true,
-        ..Default::default()
-    }
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handed {
+    pub member: String,
+    pub seen: Vec<i64>,
+    pub gone: Option<Range>,
 }
 
-pub fn gone_note((first, last): (i64, i64)) -> String {
+struct Piece {
+    opened: Vec<Opened>,
+    gone: Option<Range>,
+    to: i64,
+}
+
+enum Next {
+    Fetch { to: i64, end: i64 },
+    Ready,
+    Over,
+}
+
+pub fn gone_note((first, last): Range) -> String {
     let which = match first == last {
         true => format!("Message #{first} was"),
         false => format!("Messages #{first} to #{last} were"),
     };
     format!("{which} dropped by the relay before you read them, so they can't be shown.")
+}
+
+pub const STILL_FETCHING: &str = "Older messages are still being fetched from the relay, so there may be more unread: look again in a moment.";
+
+impl Scan {
+    fn new(state: &ChannelState, me: &str, since: i64) -> Scan {
+        Scan {
+            standing: standing(state, me, since),
+            from: since,
+            to: since,
+            held: None,
+            found: vec![],
+            gone: None,
+            running: None,
+        }
+    }
+
+    fn still_holds(&self, state: &ChannelState, me: &str, since: i64) -> bool {
+        (self.from..=self.to).contains(&since)
+            && self.held.is_none_or(|h| h > since)
+            && self.standing == standing(state, me, self.to)
+    }
 }
 
 impl Behind {
@@ -43,90 +107,290 @@ impl Behind {
     }
 
     pub(super) fn trimmed(&mut self, base_n: i64, read_to: i64, dropped: Option<i64>) {
-        self.whole_from = Some(self.whole_from(base_n).max(read_to));
-        if let Some(seq) = dropped {
-            self.whole_from = self.whole_from.max(Some(seq));
-            self.for_me_from = None;
-            self.for_me_held = None;
+        self.whole_from = Some(
+            self.whole_from(base_n)
+                .max(read_to)
+                .max(dropped.unwrap_or(0)),
+        );
+    }
+
+    pub(super) fn rebuilt(&mut self) {
+        self.whole_from = None;
+        self.scans.clear();
+    }
+
+    fn scan(&mut self, d: &Delivery) -> Option<&mut Scan> {
+        self.scans
+            .iter_mut()
+            .find(|(of, _)| of == d)
+            .map(|(_, scan)| scan)
+    }
+
+    fn put(&mut self, d: &Delivery, scan: Scan) {
+        self.scans.retain(|(of, _)| of != d);
+        if self.scans.len() >= SCANS_KEPT {
+            self.scans.remove(0);
+        }
+        self.scans.push((d.clone(), scan));
+    }
+}
+
+async fn piece(a: &mut Access, to: i64, end: i64) -> Result<Option<Piece>, Refusal> {
+    let upto = end.min(to + CHUNK);
+    let page = history::range(a, to, upto, crate::store::now_ms()).await?;
+    if page.through > to {
+        let to = page.through;
+        let opened = page.opened.into_iter().filter(|o| o.seq <= to).collect();
+        return Ok(Some(Piece {
+            opened,
+            gone: None,
+            to,
+        }));
+    }
+    let oldest = history::oldest(a).await?;
+    Ok(oldest
+        .filter(|q| *q > to + 1 && page.first.is_none_or(|first| first == *q))
+        .map(|q| {
+            let last = end.min(q - 1);
+            Piece {
+                opened: vec![],
+                gone: Some((to + 1, last)),
+                to: last,
+            }
+        }))
+}
+
+async fn fetch_older(
+    way: Way,
+    id: u64,
+    mut access: Access,
+    state: ChannelState,
+    d: Delivery,
+    mut to: i64,
+    mut end: i64,
+) {
+    let mut pause = FIRST_PAUSE;
+    loop {
+        let got = {
+            let Ok(_permit) = FETCHES.acquire().await else {
+                return;
+            };
+            tokio::time::timeout(ANSWER_WAIT, piece(&mut access, to, end)).await
+        };
+        let Some(seat) = way.seat.upgrade() else {
+            return;
+        };
+        let mut s = seat.lock().await;
+        if !way.hosts(&seat, &s) {
+            return;
+        }
+        let next = match got {
+            Ok(Ok(Some(piece))) => s.take_older(id, &d, &state, piece),
+            Ok(Err(Refusal::Gone(_))) => return,
+            _ if s.still_fetches(id, &d) => {
+                drop(s);
+                drop(seat);
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(LONGEST_PAUSE);
+                continue;
+            }
+            _ => return,
+        };
+        pause = FIRST_PAUSE;
+        match next {
+            Next::Fetch { to: at, end: last } => (to, end) = (at, last),
+            Next::Ready => return s.tell_older(),
+            Next::Over => return,
         }
     }
 }
 
+impl Way {
+    fn hosts(&self, seat: &Arc<Mutex<Session>>, s: &Session) -> bool {
+        self.shared.upgrade().is_none_or(|shared| {
+            let key = (s.alias.clone(), s.me().to_owned());
+            shared
+                .sessions
+                .lock()
+                .is_ok_and(|all| all.get(&key).is_some_and(|now| Arc::ptr_eq(now, seat)))
+        })
+    }
+}
+
 impl Session {
-    pub(super) async fn catch_up(
+    pub(crate) fn reached_by(&mut self, way: Way) {
+        self.behind.way = Some(way);
+    }
+
+    pub(super) fn tell_older(&self) {
+        let shared = self.behind.way.as_ref().and_then(|w| w.shared.upgrade());
+        if let Some(h) = shared.and_then(|s| s.agent(&self.alias, self.me())) {
+            h.older_ready();
+        }
+    }
+
+    fn open_through(&self) -> i64 {
+        match &self.base {
+            Some(base) => self.behind.whole_from(base.n),
+            None if self.partial() => self.log_first().map_or(0, |first| first - 1),
+            None => 0,
+        }
+    }
+
+    pub(super) fn older(
         &mut self,
         store: &Store,
-        mut messages: Vec<Message>,
         state: &ChannelState,
         since: i64,
         d: &Delivery,
-        now: i64,
-    ) -> Result<CaughtUp, Refusal> {
-        let me = self.me().to_string();
-        let for_me = only_for_me(d);
-        let told = match for_me {
-            true => store.told_read(&self.access.room, &me).unwrap_or(0),
-            false => 0,
-        };
-        let from = since.max(told);
-        let base_n = self.base.as_ref().map_or(0, |b| b.n);
-        let whole = self.behind.whole_from(base_n);
-        let covered = match for_me {
-            true => whole.min(self.behind.for_me_from.unwrap_or(whole)),
-            false => whole,
-        };
-        if from < covered {
-            let seen = store
-                .seen_read(&self.home, &self.alias, &me)
-                .unwrap_or_default();
-            let page = history::range(&mut self.access, from, covered, now).await?;
-            let first = page.first.unwrap_or(covered + 1);
-            if first > from + 1 {
-                self.behind.gone_to = self.behind.gone_to.max(first - 1);
-            }
-            let opened: Vec<Message> = page
-                .opened
-                .iter()
-                .filter_map(|o| self.reader.message(o))
-                .collect();
-            let mut read: Vec<Message> = opened
-                .into_iter()
-                .filter(|m| !seen.contains(&m.seq) && self.shown_by(state, m))
-                .collect();
-            if for_me {
-                let all = Delivery::default();
-                let (mine, others): (Vec<_>, Vec<_>) = read
-                    .into_iter()
-                    .partition(|m| wants(&me, m, Some(state), d));
-                self.behind.for_me_held = others
-                    .iter()
-                    .find(|m| wants(&me, m, Some(state), &all))
-                    .map(|m| m.seq)
-                    .or(self.behind.for_me_held);
-                self.behind.for_me_from = Some(from);
-                read = mine;
-            } else {
-                self.behind.whole_from = Some(from);
-            }
-            messages = self.hold_older(read, messages);
-        } else if base_n == 0
-            && self.partial()
-            && let Some(first) = messages.first()
-        {
-            self.behind.gone_to = self.behind.gone_to.max(first.seq - 1);
+        fetches: bool,
+    ) -> Older {
+        let end = self.open_through();
+        if since >= end {
+            self.behind.scans.retain(|(of, _)| of != d);
+            return Older::default();
         }
-        let held = match for_me && whole > since {
-            true if told > since => Some(since + 1),
-            true => self.behind.for_me_held.filter(|h| *h > since),
-            false => None,
+        let me = self.me().to_string();
+        let holds = self
+            .behind
+            .scan(d)
+            .is_some_and(|scan| scan.still_holds(state, &me, since));
+        if !holds {
+            self.behind.put(d, Scan::new(state, &me, since));
+        }
+        let seen = store
+            .seen_read(&self.home, &self.alias, &me)
+            .unwrap_or_default();
+        let Some(scan) = self.behind.scan(d) else {
+            return Older::default();
         };
-        let gone_to = self.behind.gone_to;
-        Ok(CaughtUp {
-            messages,
-            held,
-            gone: (gone_to > from).then_some((from + 1, gone_to)),
-            told: for_me && base_n > from,
-        })
+        scan.found
+            .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
+        scan.gone = scan.gone.filter(|(_, last)| *last > since);
+        let open = scan.to < end;
+        let older = Older {
+            messages: scan.found.clone(),
+            held: scan.held.or(open.then_some(scan.to + 1)),
+            gone: scan.gone,
+            open,
+        };
+        if fetches {
+            self.fetch_more(state, d, end);
+        }
+        older
+    }
+
+    fn fetch_more(&mut self, state: &ChannelState, d: &Delivery, end: i64) {
+        let Some(way) = self.behind.way.as_ref().map(|w| Way {
+            seat: w.seat.clone(),
+            shared: w.shared.clone(),
+        }) else {
+            return;
+        };
+        self.behind.started += 1;
+        let id = self.behind.started;
+        let Some(scan) = self.behind.scan(d) else {
+            return;
+        };
+        let waits = !scan.found.is_empty() || scan.gone.is_some() || scan.running.is_some();
+        if scan.to >= end || waits {
+            return;
+        }
+        scan.running = Some(id);
+        let to = scan.to;
+        tokio::spawn(fetch_older(
+            way,
+            id,
+            self.access.clone(),
+            state.clone(),
+            d.clone(),
+            to,
+            end,
+        ));
+    }
+
+    fn still_fetches(&mut self, id: u64, d: &Delivery) -> bool {
+        self.behind.scan(d).is_some_and(|s| s.running == Some(id))
+    }
+
+    fn take_older(&mut self, id: u64, d: &Delivery, state: &ChannelState, got: Piece) -> Next {
+        if !self.still_fetches(id, d) {
+            return Next::Over;
+        }
+        let me = self.me().to_string();
+        let read: Vec<Message> = got
+            .opened
+            .iter()
+            .filter_map(|o| self.reader.message(o))
+            .collect();
+        let read: Vec<Message> = read
+            .into_iter()
+            .filter(|m| self.shown_by(state, m))
+            .collect();
+        let end = self.open_through();
+        let all = Delivery::default();
+        let Some(scan) = self.behind.scan(d) else {
+            return Next::Over;
+        };
+        let mut to = got.to;
+        for m in read {
+            if wants(&me, &m, Some(state), d) {
+                if scan.found.len() == FOUND_KEPT {
+                    to = m.seq - 1;
+                    break;
+                }
+                scan.found.push(m);
+            } else if scan.held.is_none() && narrows(d) && wants(&me, &m, Some(state), &all) {
+                scan.held = Some(m.seq);
+            }
+        }
+        scan.to = to;
+        scan.gone = got.gone;
+        scan.standing = standing(state, &me, to);
+        if scan.found.is_empty() && scan.gone.is_none() && to < end {
+            return Next::Fetch { to, end };
+        }
+        scan.running = None;
+        match scan.found.is_empty() && scan.gone.is_none() {
+            true => Next::Over,
+            false => Next::Ready,
+        }
+    }
+
+    pub(super) fn handed_older(&mut self, store: &Store, gone: Option<Range>) {
+        let me = self.me().to_string();
+        let seen: BTreeSet<i64> = store
+            .seen_read(&self.home, &self.alias, &me)
+            .unwrap_or_default();
+        let read_to = store
+            .cursor_read(&self.home, &self.alias, &me)
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        for (_, scan) in &mut self.behind.scans {
+            scan.found
+                .retain(|m| m.seq > read_to && !seen.contains(&m.seq));
+        }
+        self.gone_told(gone);
+    }
+
+    pub(crate) fn gone_told(&mut self, gone: Option<Range>) {
+        for (_, scan) in &mut self.behind.scans {
+            scan.gone = scan.gone.filter(|g| Some(*g) != gone);
+        }
+    }
+
+    pub(super) fn has_more(&self) -> bool {
+        let end = self.open_through();
+        self.behind
+            .scans
+            .iter()
+            .any(|(_, scan)| scan.to < end && scan.found.is_empty() && scan.running.is_none())
+    }
+
+    pub(super) fn fetch_next(&mut self, state: &ChannelState, d: &Delivery) {
+        let end = self.open_through();
+        self.fetch_more(state, d, end);
     }
 
     fn shown_by(&self, state: &ChannelState, m: &Message) -> bool {
@@ -135,105 +399,235 @@ impl Session {
             None => m.sig_ok && self.signed_by_member(m),
         }
     }
-
-    fn hold_older(&mut self, older: Vec<Message>, held: Vec<Message>) -> Vec<Message> {
-        if older.is_empty() {
-            return held;
-        }
-        let known: BTreeSet<i64> = held.iter().map(|m| m.seq).collect();
-        let all: BTreeMap<i64, Message> = older
-            .into_iter()
-            .filter(|m| !known.contains(&m.seq))
-            .chain(held.iter().cloned())
-            .map(|m| (m.seq, m))
-            .collect();
-        let all: Vec<Message> = all.into_values().collect();
-        self.hold(all.clone());
-        all
-    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::history::Access;
+pub(crate) mod tests {
     use super::super::state::Unread;
-    use super::super::state::tests::{envelope, record, relay_with};
+    use super::super::state::tests::{envelope, record};
     use super::*;
+    use kiwi_core::state::types::Persona;
     use kiwi_proto::Identity;
     use serde_json::{Value, json};
-    use std::path::Path;
+    use std::sync::Mutex as Plain;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    struct Channel {
-        ash: Identity,
-        wren: Identity,
-        crow: Identity,
-        key: String,
+    #[derive(Clone, Copy, PartialEq)]
+    pub(crate) enum Mood {
+        Fine,
+        Refuses,
+        Hangs,
+    }
+
+    pub(crate) struct Kept {
+        pub envs: Vec<Value>,
+        pub members: Value,
+        pub mood: Mood,
+        pub oldest: i64,
+        pub without: Range,
+        pub reads: Vec<Range>,
+    }
+
+    impl Kept {
+        fn answer(&mut self, path: &str) -> Option<(u16, Value)> {
+            let head = self.envs.len();
+            let asked = |k: &str| -> Option<i64> {
+                let from = path.split_once(k)?.1;
+                from.split('&').next()?.parse().ok()
+            };
+            if path.contains("/info") {
+                return Some((200, json!({ "blobs": true })));
+            }
+            let since = asked("since=").unwrap_or(0);
+            let limit = asked("limit=");
+            if let Some(limit) = limit {
+                self.reads.push((since, limit));
+                match self.mood {
+                    Mood::Fine => {}
+                    Mood::Refuses => return Some((503, json!({ "error": "busy" }))),
+                    Mood::Hangs => return None,
+                }
+            }
+            let list: Vec<&Value> = self
+                .envs
+                .iter()
+                .filter(|e| {
+                    let seq = e["seq"].as_i64().unwrap();
+                    let lost = (self.without.0..=self.without.1).contains(&seq);
+                    seq > since && seq >= self.oldest && !lost
+                })
+                .take(limit.unwrap_or(1_000) as usize)
+                .collect();
+            Some((
+                200,
+                json!({ "messages": list, "head": head, "members": self.members }),
+            ))
+        }
+    }
+
+    pub(crate) async fn relay(kept: Arc<Plain<Kept>>) -> String {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let mut raw = vec![];
+                    let mut chunk = [0u8; 4096];
+                    while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match s.read(&mut chunk).await {
+                            Ok(n) if n > 0 => raw.extend_from_slice(&chunk[..n]),
+                            _ => return,
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
+                    let answer = kept.lock().unwrap().answer(&path);
+                    let Some((status, body)) = answer else {
+                        return std::future::pending().await;
+                    };
+                    let body = body.to_string();
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let _ = s.write_all(body.as_bytes()).await;
+                });
+            }
+        });
+        url
+    }
+
+    pub(crate) struct Channel {
+        pub ash: Identity,
+        pub wren: Identity,
+        pub crow: Identity,
+        pub key: String,
+        pub kept: Arc<Plain<Kept>>,
+        url: String,
         store: Store,
         dir: tempfile::TempDir,
     }
 
     impl Channel {
-        fn new() -> Channel {
+        pub(crate) async fn new(sent: i64, by: impl Fn(i64) -> (&'static str, String)) -> Channel {
+            let [ash, wren, crow] = ["ash", "wren", "crow"].map(Identity::generate);
+            let key = kiwi_proto::crypto::new_channel_key();
+            let envs = (1..=sent)
+                .map(|seq| {
+                    let (from, body) = by(seq);
+                    let from = if from == "wren" { &wren } else { &ash };
+                    envelope(from, &key, seq, &body)
+                })
+                .collect();
+            let members = [&ash, &wren, &crow].map(|who| record(&ash, &key, who));
+            let kept = Arc::new(Plain::new(Kept {
+                envs,
+                members: json!(members),
+                mood: Mood::Fine,
+                oldest: 1,
+                without: (0, 0),
+                reads: vec![],
+            }));
+            let url = relay(kept.clone()).await;
             let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
             Channel {
-                ash: Identity::generate("ash"),
-                wren: Identity::generate("wren"),
-                crow: Identity::generate("crow"),
-                key: kiwi_proto::crypto::new_channel_key(),
-                store: Store::open(&dir.path().join("kiwi.db")).unwrap(),
+                ash,
+                wren,
+                crow,
+                key,
+                kept,
+                url,
+                store,
                 dir,
             }
         }
 
-        fn home(&self) -> &Path {
-            self.dir.path()
+        async fn chatter(sent: i64, to_wren: &'static [i64]) -> Channel {
+            let ch = Channel::new(sent, move |seq| {
+                let body = match to_wren.contains(&seq) {
+                    true => format!("@wren look {seq}"),
+                    false => format!("said {seq}"),
+                };
+                ("ash", body)
+            })
+            .await;
+            ch.read_to(10);
+            ch
         }
 
-        async fn relay(
-            &self,
-            from: i64,
-            sent: i64,
-            to_wren: &[i64],
-        ) -> (String, tokio::task::JoinHandle<()>) {
-            let envs: Vec<Value> = (from..=sent)
-                .map(|seq| {
-                    let body = match to_wren.contains(&seq) {
-                        true => format!("@wren look {seq}"),
-                        false => format!("said {seq}"),
-                    };
-                    envelope(&self.ash, &self.key, seq, &body)
-                })
-                .collect();
-            let members = json!([
-                record(&self.ash, &self.key, &self.ash),
-                record(&self.ash, &self.key, &self.wren),
-                record(&self.ash, &self.key, &self.crow)
-            ]);
-            relay_with(envs, members).await
+        pub(crate) fn config(&self) -> Value {
+            json!({
+                "roomId": "ROOM", "relay": self.url, "ownerPk": self.ash.pk,
+                "epoch": 0, "keys": { "0": self.key },
+            })
         }
 
-        fn session(&self, who: &Identity, relay: &str) -> Session {
-            let access = Access {
-                relay: relay.into(),
-                room: "ROOM".into(),
-                owner_pk: self.ash.pk.clone(),
-                epoch: 0,
-                keys: json!({"0": self.key}).as_object().cloned().unwrap(),
-                id: who.clone(),
-            };
-            Session::new("ch", self.home().to_path_buf(), access)
+        fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
+            let access = Access::from_channel(self.config().as_object().unwrap(), who.clone());
+            let mut session = Session::new("ch", self.dir.path().to_path_buf(), access.unwrap());
+            Arc::new_cyclic(|seat| {
+                session.reached_by(Way {
+                    seat: seat.clone(),
+                    shared: Weak::new(),
+                });
+                Mutex::new(session)
+            })
         }
 
-        fn cursor(&self, who: &Identity) -> Option<i64> {
+        async fn trimmed(&self) -> i64 {
+            let seat = self.seat(&self.crow);
+            let mut s = seat.lock().await;
+            s.state(&self.store, 5_000).await.unwrap();
+            s.base.as_ref().unwrap().n
+        }
+
+        fn read_to(&self, seq: i64) {
             self.store
-                .cursor_read(self.home(), "ch", &who.name)
-                .unwrap()
-        }
-
-        fn read_to(&self, who: &Identity, seq: i64) {
-            self.store
-                .cursor_write(self.home(), "ch", &who.name, seq)
+                .cursor_write(self.dir.path(), "ch", "wren", seq)
                 .unwrap();
+        }
+
+        fn cursor(&self) -> i64 {
+            let at = self.store.cursor_read(self.dir.path(), "ch", "wren");
+            at.unwrap().unwrap()
+        }
+
+        async fn look(&self, seat: &Mutex<Session>, d: &Delivery) -> Unread {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.unread(&self.store, 5_000, d).await.unwrap()
+        }
+
+        async fn once(
+            &self,
+            seat: &Mutex<Session>,
+            d: &Delivery,
+            ready: impl Fn(&Unread) -> bool,
+        ) -> Unread {
+            for _ in 0..600 {
+                let u = self.look(seat, d).await;
+                if ready(&u) {
+                    return u;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("the older messages never came");
+        }
+
+        async fn take(&self, seat: &Mutex<Session>, u: &Unread, shown_to: Option<i64>) {
+            seat.lock().await.commit(&self.store, u, shown_to).await;
+        }
+
+        fn mood(&self, mood: Mood) {
+            self.kept.lock().unwrap().mood = mood;
+        }
+
+        fn stored(&self) -> Vec<i64> {
+            let rows = self.store.log_read(self.dir.path(), "ROOM").unwrap();
+            rows.iter().map(|m| m["seq"].as_i64().unwrap()).collect()
         }
     }
 
@@ -248,152 +642,259 @@ mod tests {
         u.messages.iter().map(|m| m.seq).collect()
     }
 
-    async fn unread(s: &mut Session, store: &Store) -> Vec<i64> {
-        s.look_again();
-        seqs(&s.unread(store, 5_000, &for_me()).await.unwrap())
-    }
-
     #[tokio::test]
     async fn a_message_another_agent_trimmed_is_still_unread() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        ch.read_to(&ch.crow, 10);
-        let (early, first) = ch.relay(1, 11, &[11]).await;
-        ch.session(&ch.crow, &early)
-            .state(&ch.store, 5_000)
-            .await
-            .unwrap();
-        first.abort();
-        let (url, server) = ch.relay(1, 850, &[11]).await;
-        ch.session(&ch.crow, &url)
-            .state(&ch.store, 5_000)
-            .await
-            .unwrap();
-        assert!(ch.store.base_read(ch.home(), "ROOM").unwrap().is_some());
-        let mut wren = ch.session(&ch.wren, &url);
-        assert_eq!(unread(&mut wren, &ch.store).await, [11]);
-        server.abort();
+        let ch = Channel::chatter(850, &[11]).await;
+        ch.trimmed().await;
+        let wren = ch.seat(&ch.wren);
+        let first = ch.look(&wren, &for_me()).await;
+        assert!(first.messages.is_empty() && first.open);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [11]);
     }
 
     #[tokio::test]
     async fn a_restart_between_the_message_and_the_look_loses_nothing() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        let (url, server) = ch.relay(1, 850, &[11, 700]).await;
-        let mut before = ch.session(&ch.wren, &url);
-        assert_eq!(unread(&mut before, &ch.store).await, [11, 700]);
+        let ch = Channel::chatter(850, &[11, 700]).await;
+        let before = ch.seat(&ch.wren);
+        assert_eq!(seqs(&ch.look(&before, &for_me()).await), [11, 700]);
         drop(before);
-        let mut after = ch.session(&ch.wren, &url);
-        assert_eq!(unread(&mut after, &ch.store).await, [11, 700]);
-        server.abort();
+        let after = ch.seat(&ch.wren);
+        assert_eq!(seqs(&ch.look(&after, &for_me()).await), [700]);
+        let u = ch.once(&after, &for_me(), |u| u.messages.len() == 2).await;
+        assert_eq!(seqs(&u), [11, 700]);
     }
 
     #[tokio::test]
-    async fn a_look_for_me_reads_the_old_stretch_once_and_a_full_one_still_finds_it() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        let (url, server) = ch.relay(1, 850, &[20, 700]).await;
-        ch.session(&ch.crow, &url)
-            .state(&ch.store, 5_000)
-            .await
-            .unwrap();
-        let mut first = ch.session(&ch.wren, &url);
-        let u = first.unread(&ch.store, 5_000, &for_me()).await.unwrap();
-        assert_eq!(seqs(&u), [20, 700]);
-        first.commit(&ch.store, &u, None).await;
-        assert_eq!(ch.cursor(&ch.wren), Some(10));
-        assert!(unread(&mut first, &ch.store).await.is_empty());
-
-        let mut again = ch.session(&ch.wren, &url);
-        assert!(unread(&mut again, &ch.store).await.is_empty());
-        assert_eq!(again.behind.for_me_from, None);
-        let full = again
-            .unread(&ch.store, 5_000, &Delivery::default())
-            .await
-            .unwrap();
-        let expected: Vec<i64> = (11..=850).filter(|s| ![20, 700].contains(s)).collect();
-        assert_eq!(seqs(&full), expected);
-        again.commit(&ch.store, &full, None).await;
-        assert_eq!(ch.cursor(&ch.wren), Some(850));
-        server.abort();
+    async fn new_messages_come_at_once_while_the_relay_refuses_or_hangs() {
+        for mood in [Mood::Refuses, Mood::Hangs] {
+            let ch = Channel::chatter(850, &[11, 700]).await;
+            ch.trimmed().await;
+            ch.mood(mood);
+            let wren = ch.seat(&ch.wren);
+            let all = Delivery::default();
+            let looked = tokio::time::timeout(Duration::from_secs(3), ch.look(&wren, &all));
+            let u = looked.await.expect("a look waited for older messages");
+            assert!(seqs(&u).contains(&700));
+            assert!(seqs(&u).iter().all(|s| *s > 500));
+            ch.take(&wren, &u, None).await;
+            assert_eq!(ch.cursor(), 10);
+            assert!(ch.look(&wren, &all).await.messages.is_empty());
+            assert_eq!(ch.cursor(), 10);
+            if mood == Mood::Hangs {
+                continue;
+            }
+            ch.mood(Mood::Fine);
+            let mut got = vec![];
+            while ch.cursor() < 850 {
+                let u = ch.once(&wren, &all, |u| u.has_news() || !u.open).await;
+                got.extend(seqs(&u));
+                ch.take(&wren, &u, None).await;
+            }
+            assert_eq!(got, (11..=550).collect::<Vec<_>>());
+        }
     }
 
     #[tokio::test]
-    async fn messages_for_me_shown_in_part_come_again_after_a_restart() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        let (url, server) = ch.relay(1, 850, &[20, 30, 700]).await;
-        ch.session(&ch.crow, &url)
-            .state(&ch.store, 5_000)
-            .await
-            .unwrap();
-        let mut first = ch.session(&ch.wren, &url);
-        let u = first.unread(&ch.store, 5_000, &for_me()).await.unwrap();
-        first.commit(&ch.store, &u, Some(20)).await;
-        assert_eq!(unread(&mut first, &ch.store).await, [30, 700]);
-        let mut again = ch.session(&ch.wren, &url);
-        assert_eq!(unread(&mut again, &ch.store).await, [30, 700]);
-        server.abort();
+    async fn a_scan_goes_on_past_a_chunk_with_nothing_for_the_agent() {
+        let ch = Channel::chatter(850, &[500]).await;
+        assert_eq!(ch.trimmed().await, 550);
+        let wren = ch.seat(&ch.wren);
+        assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [500]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 10);
+        let done = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(done.messages.is_empty());
+
+        let mut thread = for_me();
+        thread.thread = Some(500);
+        let mut full = vec![];
+        ch.once(&wren, &thread, |u| !u.open || u.has_news()).await;
+        let all = Delivery::default();
+        while ch.cursor() < 850 {
+            let u = ch.once(&wren, &all, |u| u.has_news() || !u.open).await;
+            full.extend(seqs(&u));
+            ch.take(&wren, &u, None).await;
+        }
+        full.sort_unstable();
+        let expected: Vec<i64> = (11..=850).filter(|s| *s != 500).collect();
+        assert_eq!(full, expected);
+    }
+
+    #[tokio::test]
+    async fn a_long_stretch_comes_in_pieces_and_partly_shown_ones_come_again() {
+        let ch = Channel::chatter(850, &[]).await;
+        ch.trimmed().await;
+        let wren = ch.seat(&ch.wren);
+        let all = Delivery::default();
+        let u = ch.once(&wren, &all, |u| u.messages.len() > 300).await;
+        assert_eq!(u.messages.len(), FOUND_KEPT + 300);
+        ch.take(&wren, &u, Some(50)).await;
+        assert_eq!(ch.cursor(), 50);
+        let mut got = vec![];
+        while ch.cursor() < 850 {
+            let u = ch.once(&wren, &all, |u| u.has_news() || !u.open).await;
+            assert!(u.messages.len() <= FOUND_KEPT + 300);
+            got.extend(seqs(&u));
+            ch.take(&wren, &u, None).await;
+        }
+        got.sort_unstable();
+        assert_eq!(got, (51..=850).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn a_gap_nobody_confirmed_is_never_passed() {
+        let ch = Channel::chatter(850, &[]).await;
+        ch.trimmed().await;
+        ch.kept.lock().unwrap().without = (101, 200);
+        let wren = ch.seat(&ch.wren);
+        let all = Delivery::default();
+        let u = ch.once(&wren, &all, |u| seqs(u).contains(&100)).await;
+        assert_eq!(seqs(&u)[..90], (11..=100).collect::<Vec<_>>());
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 100);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let u = ch.look(&wren, &all).await;
+        assert!(u.messages.is_empty() && u.gone.is_none() && u.open);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 100);
+        ch.kept.lock().unwrap().without = (0, 0);
+        let u = ch.once(&wren, &all, |u| u.has_news()).await;
+        assert_eq!(seqs(&u)[0], 101);
     }
 
     #[tokio::test]
     async fn what_the_relay_dropped_is_said_once() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        let (whole, first) = ch.relay(1, 850, &[700]).await;
-        ch.session(&ch.crow, &whole)
-            .state(&ch.store, 5_000)
-            .await
-            .unwrap();
-        first.abort();
-        let (url, server) = ch.relay(41, 850, &[700]).await;
-        let mut wren = ch.session(&ch.wren, &url);
-        let u = wren
-            .unread(&ch.store, 5_000, &Delivery::default())
-            .await
-            .unwrap();
+        let ch = Channel::chatter(850, &[]).await;
+        ch.trimmed().await;
+        ch.kept.lock().unwrap().oldest = 41;
+        let wren = ch.seat(&ch.wren);
+        let all = Delivery::default();
+        let u = ch.once(&wren, &all, |u| u.gone.is_some()).await;
         assert_eq!(u.gone, Some((11, 40)));
-        assert_eq!(
-            gone_note((11, 40)),
-            "Messages #11 to #40 were dropped by the relay before you read them, so they can't be shown."
-        );
+        ch.take(&wren, &u, Some(0)).await;
+        assert_eq!(ch.look(&wren, &all).await.gone, Some((11, 40)));
+        let mut s = wren.lock().await;
         let told = crate::hooks::answer::unread_text(
-            &mut wren,
-            &ch.store,
-            "kiwi",
-            1_000_000,
-            &Delivery::default(),
-            5_000,
-            None,
+            &mut s, &ch.store, "kiwi", 1_000_000, &all, 5_000, None,
         )
         .await
         .unwrap();
-        assert!(told.text.starts_with("Messages #11 to #40 were dropped"));
-        assert_eq!(told.messages, 810);
-        let u = wren
-            .unread(&ch.store, 5_000, &Delivery::default())
-            .await
-            .unwrap();
-        assert_eq!(u.gone, None);
-        assert!(u.messages.is_empty());
-        server.abort();
+        drop(s);
+        assert!(told.text.starts_with(
+            "Messages #11 to #40 were dropped by the relay before you read them, so they can't be shown."
+        ));
+        assert_eq!(ch.cursor(), 40);
+        let u = ch.once(&wren, &all, |u| u.has_news()).await;
+        assert_eq!((u.gone, seqs(&u)[0]), (None, 41));
     }
 
     #[tokio::test]
-    async fn an_unreachable_relay_marks_nothing_read() {
-        let ch = Channel::new();
-        ch.read_to(&ch.wren, 10);
-        let (url, server) = ch.relay(1, 850, &[11]).await;
-        let mut wren = ch.session(&ch.wren, &url);
-        let view = wren.state(&ch.store, 5_000).await.unwrap();
-        wren.behind = Behind::default();
-        server.abort();
-        let _ = server.await;
-        let missed = wren
-            .catch_up(&ch.store, view.messages, &view.state, 10, &for_me(), 5_000)
-            .await;
-        assert!(missed.is_err());
-        assert_eq!(ch.cursor(&ch.wren), Some(10));
-        assert_eq!(ch.store.told_read("ROOM", "wren").unwrap(), 0);
+    async fn a_dropped_stretch_ends_where_this_computer_begins() {
+        let ch = Channel::chatter(850, &[]).await;
+        let here = ch.trimmed().await;
+        for (oldest, last) in [(500, 499), (700, here)] {
+            ch.read_to(10);
+            ch.kept.lock().unwrap().oldest = oldest;
+            let wren = ch.seat(&ch.wren);
+            let u = ch
+                .once(&wren, &Delivery::default(), |u| u.gone.is_some())
+                .await;
+            assert_eq!(u.gone, Some((11, last)));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_role_looks_at_the_older_messages_again() {
+        let ch = Channel::chatter(850, &[]).await;
+        {
+            let p = json!({"v": 1, "id": "m20", "from": "ash", "kind": "msg", "body": "who can?", "to": ["role:scout"], "ts": 1});
+            let p = ch.ash.sign(p.as_object().unwrap()).unwrap();
+            let s = kiwi_proto::crypto::seal(&ch.key, "ROOM", &Value::Object(p), false).unwrap();
+            ch.kept.lock().unwrap().envs[19] =
+                json!({"seq": 20, "ts": 1020, "iv": s.iv, "ct": s.ct});
+        }
+        ch.trimmed().await;
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        let scout: Persona = serde_json::from_value(json!({
+            "name": "scout", "role": "explorer", "capabilities": [], "areas": [], "instructions": "",
+        }))
+        .unwrap();
+        let mut state = u.state.clone();
+        state.members.get_mut("wren").unwrap().persona = Some(scout);
+        for seat in [wren, ch.seat(&ch.wren)] {
+            let mut found = vec![];
+            for _ in 0..200 {
+                let mut s = seat.lock().await;
+                s.state(&ch.store, 5_000).await.unwrap();
+                let older = s.older(&ch.store, &state, 10, &for_me(), true);
+                drop(s);
+                found = older.messages.iter().map(|m| m.seq).collect();
+                if !found.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(found, [20]);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_for_an_earlier_scan_is_thrown_away() {
+        let ch = Channel::chatter(850, &[11]).await;
+        ch.trimmed().await;
+        ch.mood(Mood::Hangs);
+        let wren = ch.seat(&ch.wren);
+        let u = ch.look(&wren, &for_me()).await;
+        let mut s = wren.lock().await;
+        s.behind.put(&for_me(), Scan::new(&u.state, "wren", 10));
+        let late = Piece {
+            opened: vec![],
+            gone: None,
+            to: 500,
+        };
+        assert!(matches!(
+            s.take_older(1, &for_me(), &u.state, late),
+            Next::Over
+        ));
+        assert_eq!(s.behind.scan(&for_me()).unwrap().to, 10);
+    }
+
+    #[tokio::test]
+    async fn fetched_messages_are_not_saved() {
+        let ch = Channel::chatter(850, &[11]).await;
+        let base = {
+            let seat = ch.seat(&ch.crow);
+            let mut s = seat.lock().await;
+            s.state(&ch.store, 5_000).await.unwrap();
+            kiwi_core::base_wire::to_wire(s.base.as_ref().unwrap())
+        };
+        ch.kept.lock().unwrap().envs.truncate(550);
+        ch.store.log_replace("ROOM", &[]).unwrap();
+        ch.store.base_keep("ROOM", &base).unwrap();
+        let wren = ch.seat(&ch.wren);
+        assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [11]);
+        ch.look(&wren, &for_me()).await;
+        ch.take(&wren, &u, None).await;
+        ch.look(&wren, &Delivery::default()).await;
+        assert_eq!(ch.stored(), Vec::<i64>::new());
+        assert_eq!(wren.lock().await.saved(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_count_starts_no_fetch() {
+        let ch = Channel::chatter(850, &[11]).await;
+        ch.trimmed().await;
+        let wren = ch.seat(&ch.wren);
+        let count = wren.lock().await.unread_count(&ch.store, 5_000).await;
+        assert_eq!(count.unwrap(), (300, true));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(ch.kept.lock().unwrap().reads.is_empty());
     }
 }

@@ -44,10 +44,6 @@ CREATE TABLE IF NOT EXISTS seen (
   channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
   PRIMARY KEY (channel, agent, seq)
 ) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS told (
-  room TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
-  PRIMARY KEY (room, agent)
-) WITHOUT ROWID;
 "#;
 
 /// Files a TypeScript kiwi keeps under its home, relative to it. Each is copied

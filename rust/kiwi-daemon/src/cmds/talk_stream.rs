@@ -256,10 +256,22 @@ pub(crate) async fn hand(
     let mut n = 0;
     let mut last_ok: Option<i64> = None;
     let mut failed = false;
-    if let (None, Some(gone)) = (hook, u.gone) {
-        f.line(&crate::session::behind::gone_note(gone));
+    if let Some(note) = u.gone.map(crate::session::behind::gone_note) {
+        match hook {
+            None => {
+                f.line(&note);
+            }
+            Some(h) => {
+                let body = json!({ "channel": alias, "kind": "notice", "text": note });
+                failed = !h.send(f, &body, "a notice").await;
+            }
+        }
+        if !failed {
+            n += 1;
+            s.gone_told(u.gone);
+        }
     }
-    for m in &u.messages {
+    for m in u.messages.iter().filter(|_| !failed) {
         match hook {
             None => {
                 let trust = u.state.trust.get(&m.seq).copied();
@@ -348,6 +360,10 @@ impl Hook {
             "trust": serde_json::to_value(state.trust.get(&m.seq).copied()).unwrap_or(Value::Null),
             "ts": m.ts,
         });
+        self.send(f, &body, &format!("#{}", m.seq)).await
+    }
+
+    async fn send(&self, f: &Frames, body: &Value, what: &str) -> bool {
         let bytes = body.to_string();
         let mut headers = vec![("content-type", "application/json")];
         if let Some(sec) = &self.secret {
@@ -364,11 +380,11 @@ impl Hook {
         {
             Ok(res) if res.status < 300 => true,
             Ok(res) => {
-                f.err(&format!("kiwi: webhook {} for #{}", res.status, m.seq));
+                f.err(&format!("kiwi: webhook {} for {what}", res.status));
                 false
             }
             Err(e) => {
-                f.err(&format!("kiwi: webhook failed for #{}: {}", m.seq, e.why));
+                f.err(&format!("kiwi: webhook failed for {what}: {}", e.why));
                 false
             }
         }

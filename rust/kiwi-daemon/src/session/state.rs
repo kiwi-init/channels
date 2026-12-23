@@ -3,12 +3,13 @@
 //! through it. It keeps the decrypted log (cached in kiwi.db), the fold base, the
 //! rooms and guard floors, and folds them with kiwi-core.
 
-use super::behind::{Behind, CaughtUp, only_for_me};
+use super::behind::{Behind, Handed, Older, Range};
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use crate::store::Store;
 use kiwi_core::ChannelState;
+use kiwi_core::agent_state::Delivery;
 use kiwi_core::state::fold::fold_with_base;
 use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
@@ -89,8 +90,9 @@ pub struct Unread {
     pub state: ChannelState,
     since: i64,
     held: Option<i64>,
-    pub gone: Option<(i64, i64)>,
-    for_me: bool,
+    pub gone: Option<Range>,
+    pub open: bool,
+    delivery: Delivery,
 }
 
 impl Unread {
@@ -102,6 +104,10 @@ impl Unread {
             Some(h) => reach.min(h - 1),
             None => reach,
         })
+    }
+
+    pub fn has_news(&self) -> bool {
+        !self.messages.is_empty() || self.gone.is_some()
     }
 
     /// The cursor these unread lines start after.
@@ -267,7 +273,7 @@ impl Session {
             && let Some(whole) = self.whole_log(now).await
         {
             self.base = None;
-            self.behind = Behind::default();
+            self.behind.rebuilt();
             self.saved = last_seq(&whole);
             let _ = store.log_replace(&room, &to_values(&whole));
             let _ = store.base_drop(&room);
@@ -329,7 +335,7 @@ impl Session {
             if gap {
                 self.partial = true;
                 self.base = None;
-                self.behind = Behind::default();
+                self.behind.rebuilt();
                 let _ = store.base_drop(&room);
             } else if let Some(f) = fetched {
                 let _ = store.base_keep(&room, &kiwi_core::base_wire::to_wire(&f));
@@ -516,7 +522,7 @@ impl Session {
             self.healed = true;
             let _ = store.base_drop(&self.room());
             self.base = None;
-            self.behind = Behind::default();
+            self.behind.rebuilt();
             self.look_again();
             messages = self.sync(store, now).await?;
         }
@@ -617,30 +623,38 @@ impl Session {
         &mut self,
         store: &Store,
         now: i64,
-        d: &kiwi_core::agent_state::Delivery,
+        d: &Delivery,
+    ) -> Result<Unread, Refusal> {
+        self.look(store, now, d, true).await
+    }
+
+    async fn look(
+        &mut self,
+        store: &Store,
+        now: i64,
+        d: &Delivery,
+        fetches: bool,
     ) -> Result<Unread, Refusal> {
         use kiwi_core::agent_state::{narrows, wants};
         let since = self.cursor(store).await?;
         let View { messages, state } = self.state(store, now).await?;
-        let CaughtUp {
-            messages,
+        let Older {
+            messages: older,
             held: held_below,
             gone,
-            told,
-        } = self
-            .catch_up(store, messages, &state, since, d, now)
-            .await?;
+            open,
+        } = self.older(store, &state, since, d, fetches);
         let me = self.me().to_string();
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
         let fresh = |m: &&Message| m.seq > since && !seen.contains(&m.seq);
-        let unread: Vec<Message> = messages
+        let here = messages
             .iter()
             .filter(fresh)
             .filter(|m| wants(&me, m, Some(&state), d))
-            .cloned()
-            .collect();
+            .cloned();
+        let unread: Vec<Message> = older.into_iter().chain(here).collect();
         let all = kiwi_core::agent_state::Delivery::default();
         let held = if narrows(d) {
             messages
@@ -651,24 +665,26 @@ impl Session {
         } else {
             None
         };
-        if told && unread.is_empty() && gone.is_none() {
-            let _ = store.told_write(&self.access.room, &me, state.head);
-        }
         Ok(Unread {
             messages: unread,
             state,
             since,
             held: held_below.into_iter().chain(held).min(),
             gone,
-            for_me: only_for_me(d),
+            open,
+            delivery: d.clone(),
         })
     }
 
     /// state.ts unreadCount: how many messages this seat hasn't read and wants, with no
     /// delivery narrowing; nothing moves.
-    pub async fn unread_count(&mut self, store: &Store, now: i64) -> Result<usize, Refusal> {
-        let all = kiwi_core::agent_state::Delivery::default();
-        Ok(self.unread(store, now, &all).await?.messages.len())
+    pub async fn unread_count(
+        &mut self,
+        store: &Store,
+        now: i64,
+    ) -> Result<(usize, bool), Refusal> {
+        let u = self.look(store, now, &Delivery::default(), false).await?;
+        Ok((u.messages.len(), u.open))
     }
 
     /// The commit of an unread look: the cursor moves past what was shown (up to
@@ -689,19 +705,48 @@ impl Session {
         let ahead: Vec<i64> = shown.iter().map(|m| m.seq).filter(|s| *s > up_to).collect();
         let me = self.me().to_string();
         let _ = store.cursor_write(&self.home, &self.alias, &me, up_to);
-        if u.for_me && reach > up_to {
-            let _ = store.told_write(&self.access.room, &me, reach);
-        }
         if !ahead.is_empty() {
             let _ = store.seen_mark(&self.home, &self.alias, &me, &ahead);
         }
         if let Some(l) = last {
             self.mark_read(l).await;
         }
+        if shown_to.is_none_or(|t| t > 0) {
+            self.handed_older(store, u.gone);
+            self.fetch_next(&u.state, &u.delivery);
+        }
     }
 
-    pub(super) fn hold(&mut self, log: Vec<Message>) {
-        self.log = Some(log);
+    pub fn handed(&self, u: &Unread, shown_to: Option<i64>) -> Handed {
+        let reach = u.reach(shown_to);
+        Handed {
+            member: self.access.id.pk.clone(),
+            seen: u
+                .messages
+                .iter()
+                .map(|m| m.seq)
+                .filter(|seq| *seq > reach && shown_to.is_none_or(|t| *seq <= t))
+                .collect(),
+            gone: u.gone,
+        }
+    }
+
+    pub fn landed(&mut self, store: &Store, handed: &Handed) {
+        let me = self.me().to_string();
+        let _ = store.seen_mark(&self.home, &self.alias, &me, &handed.seen);
+        self.handed_older(store, handed.gone);
+        if self.has_more() {
+            self.tell_older();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn saved(&self) -> i64 {
+        self.saved
+    }
+
+    pub(super) fn log_first(&self) -> Option<i64> {
+        self.log.as_ref()?.first().map(|m| m.seq)
     }
 
     /// Whether this session's view lost older messages to a gap the relay couldn't fill.
@@ -722,12 +767,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    pub(in crate::session) fn envelope(
-        id: &kiwi_proto::Identity,
-        key: &str,
-        seq: i64,
-        body: &str,
-    ) -> Value {
+    pub(crate) fn envelope(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str) -> Value {
         let p = id
             .sign(json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": body, "ts": 1}).as_object().unwrap())
             .unwrap();
@@ -1033,7 +1073,7 @@ pub(crate) mod tests {
         };
         let mut s = Session::new("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
-        assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), 1);
+        assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), (1, false));
         server.abort();
     }
 
