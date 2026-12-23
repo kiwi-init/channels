@@ -155,16 +155,30 @@ function versionFolder(version: string): string {
   return version;
 }
 
-const VERIFY_MS = 30_000;
+interface Waits {
+  probe: number;
+  patient: number;
+}
+
+const WAITS: Waits = { probe: PROBE_MS, patient: 30_000 };
+
+class SlowKiwi extends Error {}
 
 /** The kiwi at bin runs and says it is version, or this throws (one slow to start gets a longer wait). */
-async function verify(bin: string, version: string, probeMs: number = PROBE_MS): Promise<void> {
-  let said = await versionOf(bin, probeMs);
-  if (said === SLOW) said = await versionOf(bin, VERIFY_MS);
-  if (said === SLOW) throw new Error(`the kiwi at ${bin} didn't say its version within ${VERIFY_MS / 1000} s`);
+async function verify(bin: string, version: string, waits: Waits = WAITS): Promise<void> {
+  let said = await versionOf(bin, waits.probe);
+  if (said === SLOW) said = await versionOf(bin, waits.patient);
+  if (said === SLOW) throw new SlowKiwi(`the kiwi at ${bin} didn't say its version within ${waits.patient / 1000} s`);
   if (said === null) throw new Error(`the kiwi at ${bin} doesn't run`);
   // An app may know its version without the -rc.N its kiwi prints (or the other way round).
   if (said !== version && !said.startsWith(`${version}-`) && !version.startsWith(`${said}-`)) throw new Error(`the kiwi at ${bin} says it is ${said}, not ${version}`);
+}
+
+function runs(bin: string, version: string, waits: Waits): Promise<"runs" | "slow" | "broken"> {
+  return verify(bin, version, waits).then(
+    () => "runs" as const,
+    (e: unknown) => (e instanceof SlowKiwi ? ("slow" as const) : ("broken" as const)),
+  );
 }
 
 /** Where the link points now, as a full path, or null when dest is a plain file or missing. */
@@ -266,23 +280,19 @@ async function adopt(dest: string, version: string): Promise<void> {
  * moving the link: the copy the app runs before (or instead of) the installed kiwi, and the same file
  * the link points at once it's installed, so the computer holds one copy, not two.
  */
-export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null): Promise<string> {
+export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null, waits: Waits = WAITS): Promise<string> {
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
   const exe = path.join(folder, rustBundle(bundled) ? exeName("channels") : path.basename(dest));
-  if (
-    fs.existsSync(exe) &&
-    (await verify(exe, version).then(
-      () => true,
-      () => false,
-    ))
-  )
-    return exe;
+  const there = fs.existsSync(exe) ? await runs(exe, version, waits) : "broken";
+  if (there === "runs") return exe;
   const fresh = !fs.existsSync(folder);
+  let slow = there === "slow";
   try {
     await place(bundled, exe, bun, dest);
-    await verify(exe, version);
+    slow = false;
+    await verify(exe, version, waits);
   } catch (e) {
-    await fs.promises.rm(fresh ? folder : exe, { recursive: true, force: true });
+    if (!slow && !(e instanceof SlowKiwi)) await fs.promises.rm(fresh ? folder : exe, { recursive: true, force: true });
     throw e;
   }
   return exe;

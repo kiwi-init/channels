@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { kiwiCli } from "../desktop/src/bundled-daemon.ts";
-import { agentShim, appBun, keepCli, launcherScript } from "../desktop/src/cli.ts";
+import { agentShim, appBun, keepCli, launcherScript, versioned } from "../desktop/src/cli.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -265,6 +265,33 @@ test.skipIf(process.platform === "win32")(
     expect(readdirSync(join(dir, "bin"))).toEqual(["kiwi"]);
   },
   60_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "a CLI too slow to say its version keeps its file and the installed link, and is used once it answers in time",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const busy = join(dir, "busy");
+    const bundle = join(dir, "channels");
+    writeFileSync(bundle, `#!/bin/sh\n[ -e ${JSON.stringify(busy)} ] && exec sleep 20\necho "channels 9.9.9"\n`, { mode: 0o755 });
+    const exe = join(dir, "versions", "9.9.9", "channels");
+    const waits = { probe: 200, patient: 400 };
+    writeFileSync(busy, "");
+    await expect(versioned(bundle, "9.9.9", dest, null, waits)).rejects.toThrow("didn't say its version within 0.4 s");
+    expect(existsSync(exe)).toBe(true);
+    rmSync(busy);
+    await keepCli(bundle, "9.9.9", []);
+    expect(realpathSync(dest)).toBe(realpathSync(exe));
+    writeFileSync(busy, "");
+    await expect(versioned(bundle, "9.9.9", dest, null, waits)).rejects.toThrow("didn't say its version");
+    await expect(versioned(join(dir, "gone", "channels"), "9.9.9", dest, null, waits)).rejects.toThrow("ENOENT");
+    rmSync(busy);
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    expect(await versioned(bundle, "9.9.9", dest, null, waits)).toBe(exe);
+  },
+  30_000,
 );
 
 test.skipIf(process.platform === "win32")("a newer kiwi installed on its own is folded into the versions folder, so the computer has one install", async () => {
