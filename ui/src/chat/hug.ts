@@ -138,6 +138,20 @@ function fit(due: Iterable<Element>, all = false): void {
 
 const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => fit(entries.map((e) => e.target)))
 
+const lettering = ({ lang, dataset, style }: HTMLElement): string => [lang, dataset.font, style.getPropertyValue("--text-scale")].join()
+
+function refitOnNewLettering(root: HTMLElement): void {
+  let was = lettering(root)
+  new MutationObserver(() => {
+    const now = lettering(root)
+    if (now === was) return
+    was = now
+    fit(rows.keys(), true)
+  }).observe(root, { attributes: true, attributeFilter: ["lang", "data-font", "style"] })
+}
+
+if (watch && typeof MutationObserver !== "undefined") refitOnNewLettering(document.documentElement)
+
 export function useHug(ref: RefObject<HTMLElement | null>, on: boolean, content: unknown): void {
   useLayoutEffect(() => {
     const bubble = ref.current

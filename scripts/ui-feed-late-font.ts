@@ -22,7 +22,12 @@ if (engine !== "webkit" && engine !== "chromium") throw new Error(`--browser is 
 
 const FONT = "lato";
 const UP = 1500;
-const WIDE = `@font-face { font-family: "Wide"; src: url("/fonts/Atkinson.woff2"); size-adjust: 120%; } :root[data-font] { --ui: "Lato", "Wide" !important; --sans: "Lato", "Wide" !important; }`;
+const FACES = [
+  '@font-face { font-family: "Wide"; src: url("/fonts/Atkinson.woff2"); size-adjust: 120%; }',
+  '@font-face { font-family: "Wider"; src: url("/fonts/Atkinson.woff2"); size-adjust: 135%; }',
+  ':root { --ui: "Wide" !important; --sans: "Wide" !important; }',
+  ':root[data-font] { --ui: "Lato", "Wider" !important; --sans: "Lato", "Wider" !important; }',
+].join(" ");
 
 const server = serveDist(dist);
 const browser = await (engine === "webkit" ? webkit : chromium).launch({ executablePath: engine === "chromium" ? process.env.SMOKE_CHROMIUM || undefined : undefined });
@@ -89,8 +94,11 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
   await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
-  await page.addStyleTag({ content: WIDE });
-  await page.evaluate(() => Promise.all([document.fonts.load('16px "Wide"'), document.fonts.load('bold 16px "Wide"')]));
+  await page.addStyleTag({ content: FACES });
+  await page.evaluate(() => Promise.all(["Wide", "Wider"].flatMap((name) => ["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "${name}"`)))));
+  await rests(page, () => true, 10_000);
+  const fitted = (): Promise<number> => page.evaluate(() => document.querySelectorAll(".main article.is-mine .msg-text[style*='width']").length);
+  const wide = await fitted();
   await page.evaluate((name) => document.documentElement.setAttribute("data-font", name), FONT);
   await rests(page, () => true, 10_000);
   const wrapped = await page.evaluate(() => {
@@ -107,6 +115,7 @@ try {
         .join(", "),
     );
   const loose = await tall();
+  expect(wide > 0 && (await fitted()) > 0, "one by one: a bubble of yours wraps in one font, and in the wider one that is there at once");
   files.first.resolve();
   await page.waitForFunction(() => [...document.fonts].filter((face) => face.family.includes("Lato") && face.status === "loaded").length >= 2, undefined, { timeout: 15_000 });
   await rests(page, () => true, 10_000);
