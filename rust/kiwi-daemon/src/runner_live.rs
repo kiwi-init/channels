@@ -522,7 +522,10 @@ impl Runners {
         s.look_again();
         let now = crate::store::now_ms();
         match s.state(&shared.store, now).await {
-            Ok(view) => reminder_of(&view.state, channel, agent, lost, now),
+            Ok(view) => {
+                let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+                reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
+            }
             Err(_) => Some(unread_reminder()),
         }
     }
@@ -986,6 +989,7 @@ fn reminder_of(
     state: &kiwi_core::ChannelState,
     channel: &str,
     agent: &str,
+    role: Option<&str>,
     lost: LostTrack,
     now: i64,
 ) -> Option<kiwi_harness::Reminder> {
@@ -996,7 +1000,7 @@ fn reminder_of(
     };
     match lost {
         LostTrack::Fresh => {
-            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", None);
+            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", role);
             Some(kiwi_harness::Reminder {
                 text: brief.text,
                 if_briefed: brief.standing,
@@ -1039,7 +1043,8 @@ mod tests {
 
     #[test]
     fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
-        let of = |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", lost, 2);
+        let of =
+            |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", None, lost, 2);
         let open = || vec![asked(4, "still open?")];
         let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
         let both = |text: &str| {
@@ -1099,7 +1104,7 @@ mod tests {
                     SupEvent::Reviving { run, .. } => sup.remind(
                         "lab/boss",
                         run,
-                        reminder_of(&is, "lab", "boss", LostTrack::Restarted, 3).unwrap(),
+                        reminder_of(&is, "lab", "boss", None, LostTrack::Restarted, 3).unwrap(),
                     ),
                     _ => {}
                 }

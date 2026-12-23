@@ -938,6 +938,113 @@ async fn a_restarted_lead_reads_the_board_as_it_is_when_the_wait_ends() {
     s.stop();
 }
 
+const ROLE: &str = "You were started for the security role. People said it's for: \"finds holes in payments\" It takes the work in src/auth, src/payments.";
+
+async fn has_role(s: &mut Scene) {
+    crate::cmds::spawn::note_spawned(s.home.path(), "ch", "wren", "bee", Some("security"));
+    let ash = s.ash.clone();
+    for (key, value) in [
+        ("brief.security", "finds holes in payments"),
+        ("areas.security", "src/auth src/payments"),
+    ] {
+        let ev = json!({ "op": "fact.set", "key": key, "value": value });
+        s.ch.event(&ash, ev).await;
+    }
+}
+
+#[tokio::test]
+async fn a_fresh_session_is_told_the_role_the_agent_was_started_for() {
+    let knobs = kiwi_harness::Knobs {
+        fresh_after: 1,
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.mend();
+    s.wake();
+    s.watcher.until("finished a turn").await;
+    has_role(&mut s).await;
+    s.kill_agent();
+    s.until_asked(2).await;
+    s.watcher.until("finished a turn").await;
+    let told: Vec<String> = s
+        .asks()
+        .split_off(1)
+        .iter()
+        .map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            row["message"]["content"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let told = told.join("\n");
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert_eq!(told.matches(ROLE).count(), 1, "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_role_is_told_as_it_is_now_and_not_at_all_once_it_is_removed() {
+    let mut s = Scene::start("", 60_000).await;
+    let fresh = |r: &Runners| {
+        let r = r.clone();
+        async move { r.standing("ch", "wren", LostTrack::Fresh).await.unwrap() }
+    };
+    let line = "You were started for";
+    assert!(!fresh(&s.runners).await.text.contains(line));
+    has_role(&mut s).await;
+    assert!(fresh(&s.runners).await.text.contains(ROLE));
+
+    let ash = s.ash.clone();
+    let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads every login" });
+    s.ch.event(&ash, edit).await;
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("\"reads every login\""), "{told}");
+    assert!(!told.contains("finds holes"), "{told}");
+
+    for key in ["brief.security", "areas.security"] {
+        let gone = json!({ "op": "fact.del", "key": key });
+        s.ch.event(&ash, gone).await;
+    }
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert!(!told.contains(line), "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_started_again_by_kiwi_run_is_told_its_role() {
+    let mut s = Scene::start("", 60_000).await;
+    has_role(&mut s).await;
+    let home = s.home.path();
+    let ids = home.join("identities").join(crate::keys::safe("ROOM"));
+    std::fs::create_dir_all(&ids).unwrap();
+    let id = json!({ "name": "wren", "pk": "aa", "sk": "bb" });
+    std::fs::write(ids.join("wren.json"), id.to_string()).unwrap();
+    let cfg =
+        json!({ "channels": { "ch": { "roomId": "ROOM", "relay": s.ch.url, "as": "wren" } } });
+    std::fs::write(home.join("config.json"), cfg.to_string()).unwrap();
+    let runners =
+        json!([{ "alias": "ch", "as": "wren", "dir": s.work.path(), "harness": "claude" }]);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/runners.json"), runners.to_string()).unwrap();
+    let ask = kiwi_ipc::CmdParams {
+        path: vec!["run".into()],
+        args: json!({ "revive": true }).as_object().cloned().unwrap(),
+        cwd: s.work.path().to_path_buf(),
+        env: json!({ "PATH": s.work.path(), "HOME": s.work.path() })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        json: false,
+        stream: false,
+    };
+    let ran = crate::cmds::run::cmd(&s.daemon.shared, &ask).await.unwrap();
+    assert_eq!(ran["data"]["started"], json!(["ch/wren"]), "{ran}");
+    let rows = s.daemon.shared.store.agents().unwrap();
+    let brief = rows[0].brief.as_deref().unwrap();
+    assert_eq!(brief.matches(ROLE).count(), 1, "{brief}");
+    s.stop();
+}
+
 fn quick() -> kiwi_harness::Knobs {
     kiwi_harness::Knobs {
         stall: Duration::from_millis(400),
