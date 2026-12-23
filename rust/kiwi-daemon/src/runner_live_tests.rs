@@ -508,6 +508,16 @@ impl Scene {
         self.sup.wake(self.ask.clone()).unwrap();
     }
 
+    fn brief(&self) {
+        let ask = WakeAsk {
+            why: "You're wren in \"ch\".".into(),
+            unread: 0,
+            standing: Some("wren works here".into()),
+            ..self.ask.clone()
+        };
+        self.sup.wake(ask).unwrap();
+    }
+
     fn turns(&self) -> usize {
         std::fs::read_to_string(self.work.path().join("turns"))
             .unwrap_or_default()
@@ -675,7 +685,7 @@ async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_agai
     let ends = crate::store::now_ms() / 1000 + 86_400;
     let mut s = Scene::start(&format!("Claude usage limit reached|{ends}"), 250).await;
     s.read_up_to(4);
-    s.wake();
+    s.brief();
     let blocked = s.watcher.until("can't work right now").await;
     assert!(blocked.body.contains("usage limit reached until 20"));
     assert_eq!(s.turns(), 1);
@@ -748,7 +758,7 @@ async fn a_blockage_that_ended_before_any_post_got_through_is_still_told_in_orde
     let mut s = Scene::start("Claude usage limit reached", 50).await;
     s.read_up_to(4);
     s.line(Line::NoPosts);
-    s.wake();
+    s.brief();
     for _ in 0..200 {
         if s.limit().is_some() {
             break;
@@ -777,7 +787,7 @@ async fn a_blockage_that_ended_before_any_post_got_through_is_still_told_in_orde
 async fn schedules_and_an_agents_doc_line_wait_for_the_next_try_and_a_persons_does_not() {
     let mut s = Scene::start("Claude usage limit reached", 250).await;
     s.read_up_to(4);
-    s.wake();
+    s.brief();
     s.watcher.until("can't work right now").await;
     s.doc_line("bee", 1).await;
     s.doc_line("bee", 2).await;
@@ -837,7 +847,7 @@ async fn work_the_supervisor_gives_again_counts_as_failed_but_is_not_held_as_wel
 async fn a_blocked_agent_that_is_killed_stays_blocked_and_is_tried_once_for_it() {
     let mut s = Scene::start("Claude usage limit reached", 1_000).await;
     s.read_up_to(4);
-    s.wake();
+    s.brief();
     s.watcher.until("can't work right now").await;
     s.mark("slow");
     s.kill_agent();
@@ -1041,7 +1051,7 @@ async fn status_says_what_an_idle_agent_waits_for_and_that_it_was_ended_until_th
     s.runs("claude", SERVES);
     s.read_up_to(4);
     s.mark("own");
-    s.wake();
+    s.brief();
     let waits = json!(["idle", "waits for its command: Start the site"]);
     s.until_doing(&waits).await;
     s.until_doing(&json!(["working", null])).await;
@@ -1087,7 +1097,7 @@ async fn a_schedule_survives_an_exit_and_a_restart_that_finds_no_program() {
     let mut s = Scene::start_with("", 100, quick()).await;
     s.runs("pi", PI);
     s.read_up_to(4);
-    s.wake();
+    s.brief();
     s.watcher.until("can't work right now").await;
     s.read_all().await;
     s.mark("vanishes");
@@ -1136,4 +1146,54 @@ fn what_is_held_during_a_try_is_owed_a_turn_after_it() {
         assert!(l.wants_a_turn(&now), "{why:?}");
     }
     assert!(!Live::default().wants_a_turn(&now));
+}
+
+#[tokio::test]
+async fn a_restored_agent_that_read_everything_starts_no_turn_and_learns_who_leads() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    s.read_all().await;
+    assert_eq!(s.hosted.leads(), None);
+    s.ask.unread = 8_228;
+    s.wake();
+    pause(400).await;
+    assert_eq!(s.turns(), 0, "nothing waits for it");
+    assert!(!s.sup.is_live("ch", "wren"));
+    assert_eq!(s.hosted.leads(), Some(false));
+
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "one more").await;
+    s.wake();
+    s.until_asked(1).await;
+    assert!(s.last_ask().contains("A message waits for you"));
+    assert!(s.sup.is_live("ch", "wren"));
+
+    let ev = json!({ "op": "role.set", "member": "wren", "role": "lead" });
+    s.ch.event(&ash, ev).await;
+    s.wake();
+    s.until_asked(2).await;
+    assert_eq!(s.hosted.leads(), Some(true));
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_schedule_keeps_its_words_when_messages_wait_and_counts_only_the_agents_own() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    s.read_up_to(3);
+    s.ask.why = "Time to stand up".into();
+    s.ask.unread = 8_228;
+    s.wake();
+    s.until_asked(1).await;
+    let told = s.last_ask();
+    assert!(told.contains("Time to stand up"), "{told}");
+    assert!(told.contains("A message waits for you"), "{told}");
+
+    s.read_all().await;
+    s.wake();
+    s.until_asked(2).await;
+    let told = s.last_ask();
+    assert!(told.contains("Time to stand up"), "{told}");
+    assert!(!told.contains("for you"), "{told}");
+    s.stop();
 }

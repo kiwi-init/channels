@@ -441,7 +441,11 @@ impl Runners {
         match (all.get_mut(id), why) {
             (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
             (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
-            (None, _) => Try::Now,
+            (None, _) => {
+                all.entry(id.to_string())
+                    .or_default()
+                    .start(why, now, first_ms, Instant::now())
+            }
         }
     }
 
@@ -649,6 +653,12 @@ impl Runners {
     /// The agent is gone from the supervisor.
     pub fn forget(&self, id: &str) {
         self.live.lock().unwrap().remove(id);
+    }
+
+    pub fn found_lead(&self, channel: &str, agent: &str, lead: bool) {
+        if let Some(h) = self.shared().and_then(|s| s.agent(channel, agent)) {
+            h.found_lead(lead);
+        }
     }
 
     pub(crate) fn shared(&self) -> Option<Arc<Shared>> {

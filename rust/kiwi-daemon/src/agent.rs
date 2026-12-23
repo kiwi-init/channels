@@ -69,8 +69,9 @@ pub struct AgentSpec {
     pub extra_env: Vec<(String, String)>,
     #[serde(skip)]
     pub headless: bool,
+    /// None while nobody has looked yet, as after a daemon restart.
     #[serde(skip)]
-    pub lead: bool,
+    pub lead: Option<bool>,
     #[serde(skip)]
     pub initial_since: u64,
 }
@@ -245,6 +246,7 @@ pub struct AgentHandle {
     pub done: watch::Receiver<bool>,
     ctl: mpsc::UnboundedSender<Ctl>,
     since: Arc<AtomicU64>,
+    lead: Arc<Mutex<Option<bool>>>,
     /// The seat's stream: its head, for a command that asks whether its log is current.
     pub wire: Arc<crate::live::Wire>,
     hub: RelayHub,
@@ -264,6 +266,14 @@ impl AgentHandle {
             .filter(|m| seq_of(m) > cursor)
             .cloned()
             .collect()
+    }
+
+    pub fn leads(&self) -> Option<bool> {
+        *self.lead.lock().unwrap()
+    }
+
+    pub fn found_lead(&self, lead: bool) {
+        *self.lead.lock().unwrap() = Some(lead);
     }
 
     pub fn head(&self) -> u64 {
@@ -333,6 +343,7 @@ fn begin(
     let since = Arc::new(AtomicU64::new(spec.initial_since));
     let reach = reach_of(&spec.harness, false, false);
     let h = AgentHandle {
+        lead: Arc::new(Mutex::new(spec.lead)),
         spec: Arc::new(spec),
         state: Arc::new(Mutex::new(AgentState {
             link: "none",
@@ -419,6 +430,7 @@ async fn run(
     }
     let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
     let mut rekey = Rekey::new();
+    let mut look_back = h.spec.headless && h.spec.initial_since == 0;
     loop {
         if linked
             && rekey.must_reopen()
@@ -471,6 +483,10 @@ async fn run(
                     joined_wake(&h, &harness).await;
                     if let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                    }
+                    if std::mem::take(&mut look_back) && pending.at.is_none() {
+                        pending.at = Some(message_wake(&h.spec, last_wake));
+                        wake_why = UNREAD_MESSAGES.into();
                     }
                 }
                 Some(LinkEvent::Closed { code, reason }) => {
@@ -707,7 +723,7 @@ async fn run(
                         relay: h.spec.seat.as_ref().map(|seat| seat.relay.clone()),
                         extra_env: h.spec.extra_env.clone(),
                         headless: h.spec.headless,
-                        lead: h.spec.lead,
+                        lead: h.leads() == Some(true),
                     }
                 };
                 if let Some((waiting, _)) = pending.finding.as_mut() {
@@ -854,11 +870,11 @@ fn hear(h: &AgentHandle, seat: &SeatKey, dialer: &dyn Dialer, f: &Value) -> bool
         h.since.fetch_max(seq, Ordering::Relaxed);
         return false;
     };
-    let wake = should_wake(&h.spec, &m);
+    let wake = should_wake(&h.spec, h.leads(), &m);
     take(h, m) && wake
 }
 
-fn should_wake(spec: &AgentSpec, m: &Value) -> bool {
+fn should_wake(spec: &AgentSpec, lead: Option<bool>, m: &Value) -> bool {
     if !spec.headless {
         return true;
     }
@@ -875,7 +891,7 @@ fn should_wake(spec: &AgentSpec, m: &Value) -> bool {
             return false;
         }
     }
-    if !spec.lead {
+    if lead == Some(false) {
         if let Some(to) = m.get("to").and_then(Value::as_array) {
             if !to.is_empty() && !to.iter().any(|t| t.as_str() == Some(spec.agent.as_str())) {
                 return false;

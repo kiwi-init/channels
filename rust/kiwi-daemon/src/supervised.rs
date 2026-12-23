@@ -16,7 +16,7 @@ use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
     sup: Supervisor,
-    added: Mutex<HashSet<String>>,
+    added: Arc<Mutex<HashSet<String>>>,
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     home: PathBuf,
@@ -48,10 +48,14 @@ pub fn nudge(ask: &WakeAsk) -> String {
         } else {
             "kiwi listen --now --for-me"
         };
-        return if ask.unread == 1 {
+        let waiting = if ask.unread == 1 {
             format!("A message waits for you: read with `{cmd}`.")
         } else {
             format!("{} messages wait for you: read with `{cmd}`.", ask.unread)
+        };
+        return match ask.why.as_str() {
+            "" | UNREAD_MESSAGES | DOC_LINE => waiting,
+            why => format!("{why}\n\n{waiting}"),
         };
     }
     match ask.unread {
@@ -103,6 +107,8 @@ fn nudge_again(now: &Wanted, carry: &Carry) -> String {
 struct Turns {
     sup: Supervisor,
     runners: crate::runner_live::Runners,
+    added: Arc<Mutex<HashSet<String>>>,
+    active: Arc<Mutex<HashSet<String>>>,
     home: PathBuf,
     first_ms: u64,
 }
@@ -129,6 +135,9 @@ impl Turns {
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let now = loop {
             let now = self.runners.wanted(channel, agent).await;
+            if let Some(now) = &now {
+                self.runners.found_lead(channel, agent, now.lead);
+            }
             let nothing = now.as_ref().is_some_and(|w| w.unread == 0);
             if headless && nothing && why == Start::Messages {
                 return;
@@ -139,6 +148,13 @@ impl Turns {
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
+        {
+            let added = self.added.lock().unwrap();
+            if !added.contains(id) {
+                return;
+            }
+            self.active.lock().unwrap().insert(id.to_string());
+        }
         let carry = self.runners.carry(id);
         let standing = ask
             .as_ref()
@@ -147,7 +163,7 @@ impl Turns {
         let text = if let Some(mut ask) = ask {
             if let Some(now) = &now
                 && headless
-                && matches!(why, Start::Messages | Start::Doc)
+                && !matches!(why, Start::First)
             {
                 ask.unread = now.unread;
                 ask.lead = now.lead;
@@ -268,11 +284,14 @@ impl Supervised {
         knobs: Knobs,
     ) -> Supervised {
         let (sup, events) = Supervisor::start(knobs);
+        let added = Arc::new(Mutex::new(HashSet::new()));
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
         let turns = Turns {
             sup: sup.clone(),
             runners: runners.clone(),
+            added: added.clone(),
+            active: active.clone(),
             home: home.clone(),
             first_ms: renudge_ms,
         };
@@ -288,7 +307,7 @@ impl Supervised {
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
-            added: Mutex::new(HashSet::new()),
+            added,
             active,
             ended,
             home,
@@ -407,7 +426,9 @@ impl Harness for Supervised {
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
         if self.added.lock().unwrap().insert(id.clone()) {
-            self.active.lock().unwrap().insert(id.clone());
+            if ask.why != UNREAD_MESSAGES {
+                self.active.lock().unwrap().insert(id.clone());
+            }
             match self.spec(&ask, kind) {
                 Ok(spec) => self
                     .sup
@@ -420,12 +441,12 @@ impl Harness for Supervised {
             }
         }
         let why = match ask.why.as_str() {
-            _ if first => Start::First,
             UNREAD_MESSAGES => Start::Messages,
             DOC_LINE => Start::Doc,
+            _ if first && ask.standing.is_some() => Start::First,
             due => Start::Due(due.to_string()),
         };
-        if first {
+        if why == Start::First {
             self.runners
                 .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
         }

@@ -840,7 +840,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         bin: Some(task.bin.clone()),
         extra_env: forwarded_extra_env(&task.caller_env),
         headless: true,
-        lead,
+        lead: Some(lead),
         initial_since: head,
     };
     let h = shared.host_spec(&row, spec);

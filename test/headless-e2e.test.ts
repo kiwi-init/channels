@@ -124,6 +124,38 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect([back.isResume, back.sid]).toEqual([true, first.sid]);
   });
 
+  test("an agent brought back by a new daemon isn't woken by its own messages", async () => {
+    env = await createHeadlessE2e();
+    const { handle, dir } = await env.spawnCoordinator({ handle: "clever-fox" });
+    const inputs = () => env!.events(handle).filter((e) => e.ev === "input").length;
+    await Bun.sleep(2_000);
+    await env.stopDaemon();
+    await env.until(() => env!.liveAgents(handle).length === 0, "agent stopped with its daemon");
+
+    const before = inputs();
+    const say = (words: string) => env!.kiwi(["send", words], { cwd: dir, env: { KIWI_AS: handle } });
+    expect((await say("my own words")).code).toBe(0);
+    await Bun.sleep(3_000);
+    expect((await say("my own words again")).code).toBe(0);
+    await Bun.sleep(4_000);
+    expect(inputs()).toBe(before);
+
+    await env.owner.ownerCh.send("words of a person", { kind: "msg" });
+    await env.until(() => env!.events(handle).some((e) => e.ev === "listened" && e.out?.includes("words of a person")), "a person's message read");
+  });
+
+  test("an agent brought back by a new daemon reads what came while there was none", async () => {
+    env = await createHeadlessE2e();
+    const { handle, dir } = await env.spawnCoordinator({ handle: "clever-fox" });
+    await Bun.sleep(2_000);
+    await env.stopDaemon();
+    await env.until(() => env!.liveAgents(handle).length === 0, "agent stopped with its daemon");
+
+    await env.owner.ownerCh.send("sent while the daemon was away", { kind: "msg" });
+    await env.kiwi(["status"], { cwd: dir });
+    await env.until(() => env!.events(handle).some((e) => e.ev === "listened" && e.out?.includes("sent while the daemon was away")), "missed message read");
+  });
+
   test("stopping an agent's kiwi run forgets the agent, so it isn't started again", async () => {
     env = await createHeadlessE2e();
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
