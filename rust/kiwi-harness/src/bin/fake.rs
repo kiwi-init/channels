@@ -146,6 +146,9 @@ fn in_background(text: &str) {
     let call = json!({ "type": "tool_use", "id": "t1", "name": "Bash", "input": input });
     say(json!({ "type": "assistant", "message": { "content": [call] } }));
     tasks(json!([{ "task_id": "b1", "task_type": "local_bash", "description": "Start the site" }]));
+    say(
+        json!({ "type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "t1", "description": "Start the site" }),
+    );
     if text.contains("#bgchats") {
         std::thread::spawn(move || {
             loop {

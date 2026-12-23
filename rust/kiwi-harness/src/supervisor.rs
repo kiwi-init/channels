@@ -709,6 +709,7 @@ impl Actor {
             return;
         };
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
+        let untold = slot.cut.clone();
         let cut = slot.told_of_cut();
         let owed = whole(std::iter::once(cut).chain(slot.owed.drain(..).map(|o| o.text)));
         slot.briefed = standing.is_some();
@@ -772,6 +773,7 @@ impl Actor {
                         slot.state = State::Parked;
                         slot.owed.clear();
                         slot.reminder = None;
+                        slot.cut = untold;
                     }
                 }
                 self.emit(SupEvent::Failed {
@@ -915,8 +917,11 @@ impl Actor {
             }
         }
         let now = Instant::now();
+        let background = |e: &AgentEvent| matches!(e, AgentEvent::Background { .. });
+        let only_background = !out.events.is_empty() && out.events.iter().all(background);
         if out.activity
             && let Some(slot) = self.slots.get_mut(agent)
+            && (slot.idle() || !only_background)
         {
             slot.last = now;
         }
@@ -938,7 +943,9 @@ impl Actor {
             }
             let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
-                slot.last = now;
+                if slot.idle() || !background(&event) {
+                    slot.last = now;
+                }
                 match &event {
                     AgentEvent::Started { session_id, .. } => {
                         if !session_id.is_empty() {
@@ -1155,7 +1162,7 @@ impl Actor {
         };
         let why = slot.stopping.take();
         slot.cut_background();
-        slot.own_turn = false;
+        let own_turn = std::mem::take(&mut slot.own_turn);
         slot.pid = None;
         slot.briefed = false;
         slot.run = self.last_run.next();
@@ -1237,7 +1244,7 @@ impl Actor {
         }
         // runner.ts restarts a headless harness that died on its own even with nothing
         // owed, resuming its session; an interactive pane someone closed stays parked.
-        let crashed = why.is_none() && matches!(slot.launch, Launch::Headless(_));
+        let crashed = (why.is_none() || own_turn) && matches!(slot.launch, Launch::Headless(_));
         if slot.owed.is_empty() && !crashed {
             slot.state = State::Parked;
             events.push(SupEvent::Parked {

@@ -1016,6 +1016,7 @@ while read -r line; do
     touch DIR/served
     echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm run dev -- --token x","description":"Start the site"}}]}}'
     echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","description":"Start the site"}]}'
+    echo '{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t1","description":"Start the site"}'
   fi
   echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
   if [ -e DIR/own ]; then

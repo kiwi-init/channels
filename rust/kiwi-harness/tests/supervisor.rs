@@ -1157,7 +1157,70 @@ async fn a_turn_claude_started_by_itself_that_hangs_is_restarted() {
     assert!(ok(&w.answer("wren").await));
     w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
         .await;
+    w.until("revive", |e| matches!(e, SupEvent::Reviving { .. }))
+        .await;
+    w.spawned("wren").await;
+    assert!(ok(&w.answer("wren").await));
     assert!(!w.seen.iter().any(|e| matches!(e, SupEvent::Parked { .. })));
+    let told = inputs(&w).pop().unwrap();
+    assert!(told.contains("Kiwi restarted"), "{told}");
+    assert!(!told.contains("#bghangs"), "{told}");
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_turn_is_restarted_while_a_background_command_keeps_being_reported() {
+    let mut w = World::new(
+        "bg-chatty-hang",
+        Knobs {
+            stall: Duration::from_millis(900),
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "#bgchats #hang");
+    w.until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    assert!(ok(&w.answer("wren").await));
+    assert!(inputs(&w).pop().unwrap().ends_with("#bgchats #hang"));
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_finds_no_program_keeps_the_note_about_an_ended_command() {
+    let mut w = World::new(
+        "bg-cut-missing",
+        Knobs {
+            background_limit: Duration::from_millis(400),
+            ..knobs()
+        },
+    );
+    let bin = w.dir.join("claude");
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    let mut spec = w.spec(HarnessKind::Claude, "wren");
+    spec.bin = bin.clone();
+    w.sup.add("wren", Launch::Headless(spec), None);
+    w.sup.deliver("wren", "#bgruns");
+    assert!(ok(&w.answer("wren").await));
+    w.parked("wren").await;
+    std::fs::remove_file(&bin).unwrap();
+    for _ in 0..2 {
+        w.sup.deliver("wren", "ONE");
+        w.until("failure", |e| matches!(e, SupEvent::Failed { .. }))
+            .await;
+    }
+    std::os::unix::fs::symlink(FAKE, &bin).unwrap();
+    for text in ["TWO", "THREE"] {
+        w.sup.deliver("wren", text);
+        assert!(ok(&w.answer("wren").await));
+    }
+    let told = |text: &String| text.matches("“Start the site”").count();
+    let heard = inputs(&w);
+    assert_eq!(
+        heard.iter().map(told).collect::<Vec<_>>(),
+        [0, 1, 0],
+        "{heard:?}"
+    );
     w.sup.shutdown().await;
 }
 

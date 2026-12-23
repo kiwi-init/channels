@@ -6,24 +6,37 @@ use crate::spec::{AgentEvent, Capabilities, SessionSpec, TurnUsage};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 
-const DESCRIBED_MAX: usize = 256;
+const REMEMBERED: usize = 256;
 pub const UNDESCRIBED: &str = "a background command";
 
-fn descriptions(line: &str) -> Vec<String> {
-    let row = parse(line).unwrap_or_default();
-    let blocks = obj(row.get("message")).get("content").cloned();
-    let blocks = blocks.as_ref().and_then(Value::as_array);
-    blocks
-        .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            let input = block.get("input")?;
-            let said = s(input.get("description"))?;
-            let said = clip(said);
-            let command = s(input.get("command")).map(clip);
-            (command.as_ref() != Some(&said)).then_some(said)
-        })
-        .collect()
+fn may_hold_a_secret(word: &str) -> bool {
+    let long = word.chars().count();
+    word.contains(['/', '\\', '~', '=', '$', '@', '`', '<', '>', '|'])
+        || word.trim_end_matches(':').contains(':')
+        || long >= 32
+        || long >= 16 && word.contains(|c: char| c.is_ascii_digit())
+}
+
+fn shareable(input: &Value) -> Option<String> {
+    let line = |k: &str| {
+        let words: Vec<&str> = s(input.get(k))?.split_whitespace().collect();
+        Some(words.join(" "))
+    };
+    let said = line("description")?;
+    let is_command =
+        line("command").is_some_and(|c| c.contains(&said) || said.contains(c.as_str()));
+    (!is_command && !said.split(' ').any(may_hold_a_secret)).then(|| clip(&said))
+}
+
+fn remember(list: &mut VecDeque<(String, String)>, id: &str, what: String) {
+    list.push_back((id.to_owned(), what));
+    if list.len() > REMEMBERED {
+        list.pop_front();
+    }
+}
+
+fn recall<'a>(list: &'a VecDeque<(String, String)>, id: &str) -> Option<&'a String> {
+    list.iter().rev().find(|(k, _)| k == id).map(|(_, v)| v)
 }
 
 pub fn argv(spec: &SessionSpec) -> Vec<String> {
@@ -150,11 +163,7 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
             if row.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed") =>
         {
             let tasks = row.get("tasks").and_then(Value::as_array);
-            let running = tasks
-                .into_iter()
-                .flatten()
-                .map(|t| clip(s(t.get("description")).unwrap_or(UNDESCRIBED)))
-                .collect();
+            let running = vec![UNDESCRIBED.to_owned(); tasks.map_or(0, Vec::len)];
             vec![AgentEvent::Background { running }]
         }
         Some("assistant") => {
@@ -221,7 +230,9 @@ pub struct Claude {
     session: Option<String>,
     open: VecDeque<String>,
     names_answered: bool,
-    described: VecDeque<String>,
+    calls: VecDeque<(String, String)>,
+    named: VecDeque<(String, String)>,
+    running: Vec<String>,
 }
 
 impl Claude {
@@ -231,7 +242,9 @@ impl Claude {
             session: spec.resume.clone(),
             open: VecDeque::new(),
             names_answered: false,
-            described: VecDeque::new(),
+            calls: VecDeque::new(),
+            named: VecDeque::new(),
+            running: Vec::new(),
         }
     }
 
@@ -239,6 +252,41 @@ impl Claude {
         let id = new_id();
         out.write(user_line(text, &id));
         self.open.push_back(id);
+    }
+
+    fn note_calls(&mut self, row: &Map<String, Value>) {
+        let blocks = obj(row.get("message")).get("content");
+        for b in blocks.and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(id), Some(said)) = (s(b.get("id")), b.get("input").and_then(shareable)) {
+                remember(&mut self.calls, id, said);
+            }
+        }
+    }
+
+    fn note_tasks(&mut self, row: &Map<String, Value>) {
+        let tasks = row.get("tasks").and_then(Value::as_array);
+        let ids = tasks.into_iter().flatten();
+        self.running = ids
+            .map(|t| s(t.get("task_id")).unwrap_or_default().to_owned())
+            .collect();
+    }
+
+    fn note_started(&mut self, row: &Map<String, Value>) -> bool {
+        let (Some(task), Some(call)) = (s(row.get("task_id")), s(row.get("tool_use_id"))) else {
+            return false;
+        };
+        let Some(said) = recall(&self.calls, call).cloned() else {
+            return false;
+        };
+        remember(&mut self.named, task, said);
+        self.running.iter().any(|id| id == task)
+    }
+
+    fn background(&self) -> AgentEvent {
+        let name = |id: &String| recall(&self.named, id).map_or(UNDESCRIBED, String::as_str);
+        AgentEvent::Background {
+            running: self.running.iter().map(|id| name(id).to_owned()).collect(),
+        }
     }
 
     fn answered(&mut self, result: &str) -> Answered {
@@ -290,16 +338,19 @@ impl Harness for Claude {
         false
     }
     fn line(&mut self, line: &str, out: &mut Out) {
-        for mut e in events(line) {
-            if matches!(e, AgentEvent::Tool { .. }) {
-                self.described.extend(descriptions(line));
-                let over = self.described.len().saturating_sub(DESCRIBED_MAX);
-                self.described.drain(..over);
+        let row = parse(line).unwrap_or_default();
+        let kind = |k: &str| row.get(k).and_then(Value::as_str);
+        match (kind("type"), kind("subtype")) {
+            (Some("assistant"), _) => self.note_calls(&row),
+            (Some("system"), Some("background_tasks_changed")) => self.note_tasks(&row),
+            (Some("system"), Some("task_started")) if self.note_started(&row) => {
+                out.event(self.background());
             }
-            if let AgentEvent::Background { running } = &mut e {
-                for what in running.iter_mut().filter(|w| !self.described.contains(w)) {
-                    *what = UNDESCRIBED.to_owned();
-                }
+            _ => {}
+        }
+        for mut e in events(line) {
+            if matches!(e, AgentEvent::Background { .. }) {
+                e = self.background();
             }
             if let AgentEvent::Started { session_id, .. } = &e {
                 self.session = Some(session_id.clone());
@@ -375,32 +426,103 @@ mod tests {
         assert!(!argv(&d).iter().any(|w| w == "--permission-mode"));
     }
 
-    #[test]
-    fn a_background_command_is_named_only_by_a_description_the_agent_gave() {
+    fn named(calls: &[(&str, Value)], rows: &[Value]) -> Vec<String> {
         let mut h = Claude::new(&spec());
         let mut out = Out::default();
-        let calls = json!({ "type": "assistant", "message": { "content": [
-            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "curl -H token=x api", "description": "Fetch\nthe report" } },
-            { "type": "tool_use", "id": "t2", "name": "Bash", "input": { "command": "cat /home/me/key" } },
-            { "type": "tool_use", "id": "t3", "name": "Bash", "input": { "command": "sleep 9", "description": "sleep 9" } },
-        ] } });
-        h.line(&calls.to_string(), &mut out);
-        let tasks = json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [
-            { "task_id": "b1", "description": "Fetch\nthe report" },
-            { "task_id": "b2", "description": "cat /home/me/key" },
-            { "task_id": "b3", "description": "sleep 9" },
-        ] });
-        h.line(&tasks.to_string(), &mut out);
+        for (id, input) in calls {
+            let call = json!({ "type": "tool_use", "id": id, "name": "Bash", "input": input });
+            let row = json!({ "type": "assistant", "message": { "content": [call] } });
+            h.line(&row.to_string(), &mut out);
+        }
+        for row in rows {
+            h.line(&row.to_string(), &mut out);
+        }
+        match out.events.pop() {
+            Some(AgentEvent::Background { running }) => running,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn started(task: &str, call: &str, says: &str) -> Value {
+        json!({ "type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call, "description": says })
+    }
+
+    fn tasks(all: &[(&str, &str)]) -> Value {
+        let tasks: Vec<Value> = all
+            .iter()
+            .map(|(id, says)| json!({ "task_id": id, "description": says }))
+            .collect();
+        json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks })
+    }
+
+    #[test]
+    fn a_background_command_is_named_only_by_the_description_of_its_own_call() {
+        let calls = [
+            (
+                "t1",
+                json!({ "command": "sleep 1", "description": "npm test" }),
+            ),
+            ("t2", json!({ "command": "npm test" })),
+            (
+                "t3",
+                json!({ "command": "sleep 9", "description": "Fetch\nthe report" }),
+            ),
+        ];
+        let list = tasks(&[("b2", "npm test"), ("b3", "Fetch\nthe report")]);
+        let [two, three] = [
+            started("b2", "t2", "npm test"),
+            started("b3", "t3", "Fetch\nthe report"),
+        ];
         assert_eq!(
-            out.events.pop(),
-            Some(AgentEvent::Background {
-                running: vec![
-                    "Fetch the report".into(),
-                    UNDESCRIBED.into(),
-                    UNDESCRIBED.into()
-                ]
-            })
+            named(&calls, std::slice::from_ref(&list)),
+            [UNDESCRIBED, UNDESCRIBED],
+            "nothing says yet which call a task belongs to"
         );
+        let want = [UNDESCRIBED, "Fetch the report"];
+        assert_eq!(
+            named(&calls, &[list.clone(), two.clone(), three.clone()]),
+            want
+        );
+        assert_eq!(named(&calls, &[two, three, list.clone()]), want);
+        assert_eq!(
+            named(&calls, &[list, started("b3", "t9", "Fetch\nthe report")]),
+            [UNDESCRIBED, UNDESCRIBED],
+            "a call nobody saw"
+        );
+    }
+
+    #[test]
+    fn a_description_that_may_hold_a_command_a_path_or_a_token_is_not_shown() {
+        let shown = |command: &str, says: &str| {
+            let calls = [("t1", json!({ "command": command, "description": says }))];
+            let rows = [tasks(&[("b1", says)]), started("b1", "t1", says)];
+            named(&calls, &rows).remove(0)
+        };
+        for says in [
+            "Run the tests",
+            "Build: step 2 of 3 (slow)",
+            "Wait 30s for CI",
+        ] {
+            assert_eq!(shown("make all", says), says);
+        }
+        let token = format!("Log in with {}", "ab12".repeat(5));
+        let far = format!("Wait {} /home/me/key", "and wait ".repeat(40));
+        for says in [
+            "sleep 9",
+            "Now sleep 9 then stop",
+            "sleep",
+            "Read /home/me/key",
+            r"Read C:\Users\me\key",
+            "Open ~me",
+            "Use TOKEN=x",
+            "Log in as me:secret",
+            "Mail me@example.com",
+            "Print $HOME",
+            &token,
+            &far,
+        ] {
+            assert_eq!(shown("sleep 9", says), UNDESCRIBED, "{says}");
+        }
     }
 
     #[test]
@@ -452,7 +574,7 @@ mod tests {
                 json!([{ "task_id": "b1", "description": "npm test" }, { "task_id": "b2" }])
             ),
             [AgentEvent::Background {
-                running: vec!["npm test".into(), UNDESCRIBED.into()]
+                running: vec![UNDESCRIBED.into(), UNDESCRIBED.into()]
             }]
         );
         assert_eq!(
