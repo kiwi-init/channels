@@ -551,6 +551,16 @@ describe("A harness that can't start its listener still ends its turn", () => {
 
     expect([await asks(), await asks(), await asks(), await asks()]).toEqual(["asked", "asked", "last", "ends"]);
 
+    const oneShot = spawn(h, ["join"], C);
+    shells.push(oneShot);
+    const handed = printed(oneShot);
+    await until(listens, "the one-shot listener held for this chat");
+    await ok(owner, ["send", "--to", me, "one for the chat"]);
+    expect(await oneShot.exited).toBe(0);
+    expect(handed()).toContain("one for the chat");
+    await until(async () => !(await listens()), "the one-shot listener gone");
+    expect([await asks(), await asks(), await asks(), await asks()]).toEqual(["asked", "asked", "last", "ends"]);
+
     const listener = spawn(h, ["join"], C);
     shells.push(listener);
     await until(listens, "the listener held for this chat");
@@ -558,6 +568,26 @@ describe("A harness that can't start its listener still ends its turn", () => {
     listener.kill();
     await listener.exited;
     await until(async () => !(await listens()), "the listener gone");
+    expect(await asks()).toBe("asked");
+
+    const marks = readdirSync(join(h, "hook-state")).filter((f) => f.endsWith(".listener-asks"));
+    expect(marks).toHaveLength(1);
+    const mark = join(h, "hook-state", marks[0] ?? "");
+    writeFileSync(mark, "many");
+    expect(await asks()).toBe("ends");
+    expect(readFileSync(mark, "utf8")).toBe("many");
+    rmSync(mark);
+    mkdirSync(mark);
+    expect([await asks(), await asks()]).toEqual(["ends", "ends"]);
+    rmSync(mark, { recursive: true });
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      writeFileSync(mark, "3");
+      chmodSync(mark, 0o200);
+      expect([await asks(), await asks()]).toEqual(["ends", "ends"]);
+      chmodSync(mark, 0o600);
+      expect(readFileSync(mark, "utf8")).toBe("3");
+      rmSync(mark);
+    }
     expect(await asks()).toBe("asked");
 
     rmSync(join(h, "hook-state"), { recursive: true, force: true });

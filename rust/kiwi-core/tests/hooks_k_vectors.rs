@@ -10,8 +10,8 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::hook_text::answer::{
-    Answered, CLIP_MIN, LISTENER_ASKS, Unread, background_tasks, context_nudge_text, cursor_follow,
-    cursor_stop_followup, fit_reminder, fitting, fresh_at, grok_listen_commands,
+    Answered, CLIP_MIN, LISTENER_ASKS, ListenerAsk, Unread, background_tasks, context_nudge_text,
+    cursor_follow, cursor_stop_followup, fit_reminder, fitting, fresh_at, grok_listen_commands,
     grok_monitor_joins, grok_monitor_listens, hand_over, hook_output, kimi_reason, last_reminder,
     next_listener_ask, notice_kind, printed, prompt_head, rearm_reminder, seat_budget,
     start_budgets, start_context, stop_head, stop_lines_head, stop_reason, stop_style,
@@ -555,7 +555,11 @@ fn made_up_inputs_match_typescript() {
     for c in asks["next"].as_array().unwrap() {
         ck.eq(
             || format!("nextListenerAsk {}", c["mark"]),
-            to(next_listener_ask(c["mark"].as_str())),
+            match next_listener_ask(c["mark"].as_str()) {
+                ListenerAsk::Ask(n) => to(n),
+                ListenerAsk::Enough => json!("enough"),
+                ListenerAsk::Uncounted => json!("uncounted"),
+            },
             &c["out"],
         );
     }

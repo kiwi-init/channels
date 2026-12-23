@@ -77,7 +77,11 @@ impl Marks<'_> {
     }
 
     pub fn listener_asked(&self) -> Option<String> {
-        std::fs::read_to_string(self.path("listener-asks")).ok()
+        match std::fs::read_to_string(self.path("listener-asks")) {
+            Ok(mark) => Some(mark),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(String::new()),
+        }
     }
 
     pub fn note_listener_ask(&self, asked: u32) -> bool {

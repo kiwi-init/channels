@@ -283,8 +283,7 @@ async fn settled_rearms(
         .map(|s| {
             let again = matches!(s.check, reach::ListenCheck::Live { .. });
             if again && reach::listens(&s.check, &listeners, &plan.who, &s.alias, &s.agent) {
-                let session = asks_session(&plan.who);
-                listener_marks(&plan.home, &s.alias, &s.agent, &session).note_listener_heard();
+                note_listener_heard(&plan.home, &s.alias, &s.agent, &plan.who);
                 None
             } else {
                 asked_again(plan, s)
@@ -299,6 +298,10 @@ fn asks_session(who: &Here) -> String {
         (None, Some(pid)) => format!("pid-{pid}"),
         (None, None) => "none".to_string(),
     }
+}
+
+pub(crate) fn note_listener_heard(home: &Path, alias: &str, agent: &str, who: &Here) {
+    listener_marks(home, alias, agent, &asks_session(who)).note_listener_heard();
 }
 
 fn listener_marks<'a>(
@@ -316,20 +319,24 @@ fn listener_marks<'a>(
 }
 
 fn asked_again(plan: &Plan, seat: &SeatPlan) -> Option<kiwi_core::hook_text::answer::Reminder> {
-    use kiwi_core::hook_text::answer::{LISTENER_ASKS, last_reminder, next_listener_ask};
+    use kiwi_core::hook_text::answer::{
+        LISTENER_ASKS, ListenerAsk, last_reminder, next_listener_ask,
+    };
     let rearm = seat.rearm.clone()?;
     let session = asks_session(&plan.who);
     let marks = listener_marks(&plan.home, &seat.alias, &seat.agent, &session);
     let why = match next_listener_ask(marks.listener_asked().as_deref()) {
-        Some(ask) if marks.note_listener_ask(ask) => {
+        ListenerAsk::Ask(ask) if marks.note_listener_ask(ask) => {
             return Some(if ask == LISTENER_ASKS {
                 last_reminder(&rearm)
             } else {
                 rearm
             });
         }
-        Some(_) => "couldn't count the asks for a listener: the turn may end".to_string(),
-        None => {
+        ListenerAsk::Ask(_) | ListenerAsk::Uncounted => {
+            "couldn't count the asks for a listener: the turn may end".to_string()
+        }
+        ListenerAsk::Enough => {
             format!("asked {LISTENER_ASKS} times for a listener and none came: the turn may end")
         }
     };
@@ -714,7 +721,7 @@ pub fn run_planned(
                     note_grok_check(home, &input_v, &check, heard, &al, &ag, ctx.now);
                 }
                 if heard && !matches!(check, reach::ListenCheck::Skip) {
-                    listener_marks(home, &al, &ag, &asks_session(&who)).note_listener_heard();
+                    note_listener_heard(home, &al, &ag, &who);
                 }
                 let asks = !matches!(check, reach::ListenCheck::Live { asks: false });
                 let rearm = (!heard && asks)

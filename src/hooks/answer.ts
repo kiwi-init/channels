@@ -207,8 +207,8 @@ const rearmText = Effect.fn("Hooks.rearmText")(function* (input: HookInput, b: B
     if (check.listens()) return yield* heard;
   }
   const ask = nextListenerAsk(listenerAsked(b.alias, b.as, who));
-  if (ask === null || !noteListenerAsk(b.alias, b.as, who, ask)) {
-    noteStop(b, who.harness ?? "agent", ask === null ? `asked ${LISTENER_ASKS} times for a listener and none came: the turn may end` : "couldn't count the asks for a listener: the turn may end");
+  if (typeof ask !== "number" || !noteListenerAsk(b.alias, b.as, who, ask)) {
+    noteStop(b, who.harness ?? "agent", ask === "enough" ? `asked ${LISTENER_ASKS} times for a listener and none came: the turn may end` : "couldn't count the asks for a listener: the turn may end");
     return null;
   }
   const subagent = who.harness === "kimi" ? " If you are a subagent, ignore this and end your turn." : "";

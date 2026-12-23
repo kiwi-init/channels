@@ -5,9 +5,11 @@ import type { Here } from "../seats.ts";
 
 export const LISTENER_ASKS = 3;
 
-export function nextListenerAsk(mark: string | null): number | null {
-  const asked = mark !== null && /^[0-9]{1,4}$/.test(mark) ? Number(mark) : 0;
-  return asked < LISTENER_ASKS ? asked + 1 : null;
+export function nextListenerAsk(mark: string | null): number | "enough" | "uncounted" {
+  if (mark === null) return 1;
+  if (!/^[0-9]{1,4}$/.test(mark)) return "uncounted";
+  const asked = Number(mark);
+  return asked < LISTENER_ASKS ? asked + 1 : "enough";
 }
 
 function markFile(alias: string, as: string, who: Here): string {
@@ -18,9 +20,9 @@ function markFile(alias: string, as: string, who: Here): string {
 export function listenerAsked(alias: string, as: string, who: Here): string | null {
   try {
     return readFileSync(markFile(alias, as, who), "utf8");
-  } catch {
-    // No mark yet: this session wasn't asked since its listener was last heard.
-    return null;
+  } catch (e) {
+    // Only a missing mark means no ask yet. One that can't be read counts as an empty one, which is no count.
+    return e instanceof Error && "code" in e && e.code === "ENOENT" ? null : "";
   }
 }
 
