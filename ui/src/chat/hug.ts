@@ -82,14 +82,29 @@ function holds(last: Fitted, room: number, tall: number): boolean {
 }
 
 const rows = new Map<Element, Hugged>()
-let fonts: Promise<unknown> | null = null
+const faces = new WeakSet<FontFace>()
+let known = 0
+let refitting = false
 
-function refitAfterFonts(): void {
-  if (!("fonts" in document) || document.fonts.status !== "loading") return
-  const ready = document.fonts.ready
-  if (ready === fonts) return
-  fonts = ready
-  void ready.then(() => fit(rows.keys(), true))
+function refitAll(): void {
+  if (refitting) return
+  refitting = true
+  queueMicrotask(() => {
+    refitting = false
+    fit(rows.keys(), true)
+  })
+}
+
+function refitAsFontsArrive(): void {
+  if (!("fonts" in document) || document.fonts.size === known) return
+  known = document.fonts.size
+  document.fonts.forEach((face) => {
+    if (face.status === "loaded" || faces.has(face)) return
+    faces.add(face)
+    face.loaded.then(refitAll, () => {
+      // a font that never arrives changes no line
+    })
+  })
 }
 
 function fit(due: Iterable<Element>, all = false): void {
@@ -118,7 +133,7 @@ function fit(due: Iterable<Element>, all = false): void {
     if (width !== null && !kept) hugged.bubble.style.width = ""
     hugged.last = { room, tall, width: kept ? width : null, natural, grow }
   }
-  refitAfterFonts()
+  refitAsFontsArrive()
 }
 
 const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => fit(entries.map((e) => e.target)))

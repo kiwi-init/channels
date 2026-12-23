@@ -11,7 +11,7 @@ const flag = (name: string): string | undefined => {
 };
 if (process.argv.includes("--help")) {
   console.log(
-    "usage: bun scripts/ui-feed-late-font.ts [--dist ui/dist] [--browser webkit|chromium]\n\nThe text font arrives after the feed is on screen and its lines wrap again. At the bottom the last line is still at the bottom of the view; scrolled up, the row at the top of the view is still on its pixel.",
+    "usage: bun scripts/ui-feed-late-font.ts [--dist ui/dist] [--browser webkit|chromium]\n\nThe text font arrives after the feed is on screen and its lines wrap again. At the bottom the last line is still at the bottom of the view; scrolled up, the row at the top of the view is still on its pixel. When the font's files arrive one by one, a bubble of yours is fitted again for each.",
   );
   process.exit(0);
 }
@@ -22,6 +22,7 @@ if (engine !== "webkit" && engine !== "chromium") throw new Error(`--browser is 
 
 const FONT = "lato";
 const UP = 1500;
+const WIDE = `@font-face { font-family: "Wide"; src: url("/fonts/Atkinson.woff2"); size-adjust: 120%; } :root[data-font] { --ui: "Lato", "Wide" !important; --sans: "Lato", "Wide" !important; }`;
 
 const server = serveDist(dist);
 const browser = await (engine === "webkit" ? webkit : chromium).launch({ executablePath: engine === "chromium" ? process.env.SMOKE_CHROMIUM || undefined : undefined });
@@ -79,6 +80,47 @@ try {
       expect(Math.abs(now.top - read.top) <= 2, `scrolled up: a late font leaves the row at the top of the view on its pixel (row ${read.seq} was ${px(read.top)} from the top, now ${px(now.top)})`);
     await page.close();
   }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(page, (e) => fails.push(`page threw one by one: ${e}`));
+  const files = { first: Promise.withResolvers<void>(), last: Promise.withResolvers<void>() };
+  await page.route("**/fonts/Lato-*.woff2", async (route) => {
+    await (route.request().url().includes("Italic") ? files.last : files.first).promise;
+    await route.continue();
+  });
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
+  await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
+  await page.addStyleTag({ content: WIDE });
+  await page.evaluate(() => Promise.all([document.fonts.load('16px "Wide"'), document.fonts.load('bold 16px "Wide"')]));
+  await page.evaluate((name) => document.documentElement.setAttribute("data-font", name), FONT);
+  await rests(page, () => true, 10_000);
+  const wrapped = await page.evaluate(() => {
+    const own = [...document.querySelectorAll<HTMLElement>(".main article.is-mine")];
+    return own.find((row) => row.querySelector<HTMLElement>(".msg-text")?.style.width)?.dataset.seq ?? "";
+  });
+  const tall = (): Promise<number> => page.evaluate((seq) => document.querySelector<HTMLElement>(`.main article[data-seq="${seq}"] .msg-text`)?.offsetHeight ?? 0, wrapped);
+  const latos = (): Promise<string> =>
+    page.evaluate(() =>
+      [...document.fonts]
+        .filter((face) => face.family.includes("Lato") && face.status === "loaded")
+        .map((face) => `${face.weight} ${face.style}`)
+        .sort()
+        .join(", "),
+    );
+  const loose = await tall();
+  files.first.resolve();
+  await page.waitForFunction(() => [...document.fonts].filter((face) => face.family.includes("Lato") && face.status === "loaded").length >= 2, undefined, { timeout: 15_000 });
+  await rests(page, () => true, 10_000);
+  const some = { tall: await tall(), files: await latos() };
+  files.last.resolve();
+  await page.waitForFunction(() => [...document.fonts].some((face) => face.family.includes("Lato") && face.style === "italic" && face.status === "loaded"), undefined, { timeout: 15_000 });
+  await rests(page, () => true, 10_000);
+  const all = { tall: await tall(), files: await latos() };
+  expect(
+    wrapped !== "" && !some.files.includes("italic") && all.files.includes("italic") && all.tall < loose,
+    `one by one: a bubble of yours wraps in the wider font and not in Lato, whose italic comes last (row ${wrapped || "none"}, ${loose}px then ${all.tall}px; ${some.files})`,
+  );
+  expect(some.tall === all.tall, `one by one: it has its final lines before the italic is there (${some.tall}px, ${all.tall}px at the end)`);
+  await page.close();
 } finally {
   await browser.close();
   await server.stop(true);
