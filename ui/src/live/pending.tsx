@@ -32,6 +32,10 @@ export function pendingTitle(code: string): string {
 }
 
 export const OpenPending = memo(function OpenPending({ pending }: { pending: PendingJoin }) {
+  return <OpenRequest key={`${pending.code} ${pending.requestId}`} pending={pending} />
+})
+
+function OpenRequest({ pending }: { pending: PendingJoin }) {
   const [verify, setVerify] = useState("")
   const [news, setNews] = useState<JoinNews>({ kind: "waiting", code: null })
   const [since] = useState(() => Date.now())
@@ -72,4 +76,4 @@ export const OpenPending = memo(function OpenPending({ pending }: { pending: Pen
   useLayoutEffect(() => publish({ code, channel, run: null }), [code, channel])
   useLayoutEffect(() => () => closeOpened(code), [code])
   return null
-})
+}

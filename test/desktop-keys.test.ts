@@ -331,6 +331,25 @@ describe("a join request that is approved while it is being cancelled", () => {
     expect(guest.store.seats).toEqual([]);
   });
 
+  test("cancels every check that was running, and only those", async () => {
+    const { keys, guest, code, check } = await approved();
+    const members = heldMembers();
+    const both = [check(), check()];
+    await members.asked;
+    await keys.forget(code);
+    members.release();
+    expect(await Promise.all(both)).toEqual([REQUEST_GONE, REQUEST_GONE]);
+    expect(guest.store.seats).toEqual([]);
+  });
+
+  test("a cancel with no check running leaves the next request alone", async () => {
+    const { keys, guest, code, check } = await approved();
+    const waiting = structuredClone(guest.store.seats);
+    await keys.forget(code);
+    guest.store.seats = waiting;
+    expect(await check()).toBe("in");
+  });
+
   test("one left alone joins", async () => {
     const { guest, check } = await approved();
     expect(await check()).toBe("in");

@@ -70,4 +70,25 @@ describe("a pending channel", () => {
     expect(shown.at(-1)).not.toHaveProperty("problem")
     await act(async () => root.unmount())
   }, 10_000)
+
+  test.each([{ code: "205-318" }, "denied"] as const)("a new request for the same channel shows nothing of the old one, which had %p", async (old) => {
+    let fail: (err: Error) => void = () => {}
+    const check = spyOn(join, "checkJoin").mockImplementation((p) => (p.requestId === "second" ? new Promise((_, reject) => (fail = reject)) : Promise.resolve(old)))
+    const shown: Channel["waiting"][] = []
+    const publish = spyOn(opened, "publish").mockImplementation((o) => void shown.push(o?.channel.waiting))
+    undo.push(
+      () => check.mockRestore(),
+      () => publish.mockRestore(),
+      () => watchJoins([])
+    )
+    const root = createRoot(container() as unknown as HTMLElement)
+    const first = asked("mc2-replaced")
+    await act(async () => root.render(<OpenPending pending={first} />))
+    expect(shown.at(-1)).toMatchObject(old === "denied" ? { state: "declined" } : { state: "waiting", code: "205-318" })
+    await act(async () => root.render(<OpenPending pending={{ ...first, requestId: "second" }} />))
+    expect(shown.at(-1)).toMatchObject({ state: "waiting", code: "" })
+    await act(async () => fail(new ChannelGone("closed")))
+    expect(shown.at(-1)).toMatchObject({ state: "waiting", code: "", problem: t("live.pending.check.failed") })
+    await act(async () => root.unmount())
+  })
 })

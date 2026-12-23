@@ -127,7 +127,7 @@ function watched(ev: Live): FollowEvent | null {
 
 export class Keyring implements ChannelOps {
   private readonly open = new Map<string, Channel>();
-  private readonly forgets = new Map<string, number>();
+  private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
   private nextSub = 1;
@@ -253,8 +253,17 @@ export class Keyring implements ChannelOps {
   }
 
   async joinStatus(code: string): Promise<JoinCheck> {
+    const check = { code, cancelled: false };
+    this.joinChecks.add(check);
+    try {
+      return await this.checkJoin(code, check);
+    } finally {
+      this.joinChecks.delete(check);
+    }
+  }
+
+  private async checkJoin(code: string, check: { cancelled: boolean }): Promise<JoinCheck> {
     const seat = this.seat(code, false);
-    const forgets = this.forgets.get(code);
     const requestId = seat.requestId ?? "";
     const id = identityOf(seat);
     const st = await Channel.joinStatus(this.host.relay(), code, id, requestId);
@@ -265,7 +274,7 @@ export class Keyring implements ChannelOps {
     const idName = record && record.name !== id.name ? record.name : id.name;
     const entry: ChannelIdentityView = { label: idName, idName, ...keysOf(id), roomId: st.access.roomId, code, access: st.access, at: Date.now() };
     const stillWanted = () => {
-      if (this.forgets.get(code) !== forgets) throw new Error(REQUEST_GONE);
+      if (check.cancelled) throw new Error(REQUEST_GONE);
     };
     stillWanted();
     await this.host.save(entry, requestId);
@@ -274,7 +283,7 @@ export class Keyring implements ChannelOps {
   }
 
   async forget(code: string): Promise<void> {
-    this.forgets.set(code, (this.forgets.get(code) ?? 0) + 1);
+    for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
     await this.searcher()?.host.forget(code);
     for (const [sub, f] of this.follows) {
       if (f.code !== code) continue;
