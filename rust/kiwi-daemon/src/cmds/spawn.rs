@@ -518,50 +518,50 @@ pub fn spawned_here(home: &Path, alias: &str) -> Vec<String> {
         .collect()
 }
 
+fn change_spawned(home: &Path, edit: impl FnOnce(&mut Vec<Value>)) {
+    let path = home.join("agents").join("spawned.json");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let changed = config::with_lock(&path.with_extension("json.lock"), || {
+        let was: Vec<Value> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let mut list = was.clone();
+        edit(&mut list);
+        if list == was {
+            return Ok(());
+        }
+        let text = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
+        crate::paths::write_private(&path, format!("{text}\n").as_bytes())
+            .map_err(|e| e.to_string())
+    });
+    if let Err(why) = changed.and_then(|written| written) {
+        crate::log(format!("couldn't update {}: {why}", path.display()));
+    }
+}
+
+fn is_record_of(v: &Value, alias: &str, handle: &str) -> bool {
+    v.get("alias").and_then(Value::as_str) == Some(alias)
+        && v.get("as").and_then(Value::as_str) == Some(handle)
+}
+
 /// spawned.ts forgetSpawned.
 pub fn forget_spawned(home: &Path, alias: &str, handle: &str) {
-    let path = home.join("agents").join("spawned.json");
-    let Some(mut list) = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<Value>>(&raw).ok())
-    else {
-        return;
-    };
-    list.retain(|v| {
-        !(v.get("alias").and_then(Value::as_str) == Some(alias)
-            && v.get("as").and_then(Value::as_str) == Some(handle))
+    change_spawned(home, |list| {
+        list.retain(|v| !is_record_of(v, alias, handle))
     });
-    if let Ok(text) = serde_json::to_string_pretty(&list) {
-        let _ = crate::paths::write_private(&path, format!("{text}\n").as_bytes());
-    }
 }
 
 pub fn role_here(home: &Path, alias: &str, handle: &str) -> Option<String> {
     let raw = std::fs::read_to_string(home.join("agents").join("spawned.json")).ok()?;
     let list: Vec<Value> = serde_json::from_str(&raw).ok()?;
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
-    list.iter()
-        .find(|v| {
-            text(v, "alias").as_deref() == Some(alias) && text(v, "as").as_deref() == Some(handle)
-        })
-        .and_then(|v| text(v, "role"))
+    let entry = list.iter().find(|v| is_record_of(v, alias, handle))?;
+    entry.get("role")?.as_str().map(str::to_string)
 }
 
 pub(crate) fn note_spawned(home: &Path, alias: &str, handle: &str, by: &str, role: Option<&str>) {
-    let path = home.join("agents").join("spawned.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let mut list: Vec<Value> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default();
-    list.retain(|v| {
-        v.as_object().is_none_or(|o| {
-            !(o.get("alias").and_then(Value::as_str) == Some(alias)
-                && o.get("as").and_then(Value::as_str) == Some(handle))
-        })
-    });
     let mut entry = json!({
         "alias": alias,
         "as": handle,
@@ -571,10 +571,26 @@ pub(crate) fn note_spawned(home: &Path, alias: &str, handle: &str, by: &str, rol
     if let Some(role) = role {
         entry["role"] = json!(role);
     }
-    list.push(entry);
-    if let Ok(text) = serde_json::to_string_pretty(&list) {
-        let _ = crate::paths::write_private(&path, format!("{text}\n").as_bytes());
-    }
+    change_spawned(home, |list| {
+        list.retain(|v| !is_record_of(v, alias, handle));
+        list.push(entry);
+    });
+}
+
+async fn note_spawned_off_thread(
+    home: &Path,
+    alias: &str,
+    handle: &str,
+    by: &str,
+    role: Option<&str>,
+) {
+    let home = home.to_path_buf();
+    let [alias, handle, by] = [alias, handle, by].map(str::to_string);
+    let role = role.map(str::to_string);
+    let _ = crate::codex_queue::on_blocking_pool(move || {
+        note_spawned(&home, &alias, &handle, &by, role.as_deref());
+    })
+    .await;
 }
 
 async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
@@ -1293,7 +1309,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let log_path = agent_log_path(&shared.home, &handle);
     let log_str = log_path.to_string_lossy().into_owned();
 
-    note_spawned(&shared.home, &alias, &handle, &me, role.as_deref());
+    note_spawned_off_thread(&shared.home, &alias, &handle, &me, role.as_deref()).await;
 
     let busy_line = if routed_busy.is_empty() {
         None
@@ -1601,7 +1617,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let relay = ch_str("relay").unwrap_or_else(|| relay_of(c, &caller_env));
     let log_path = agent_log_path(&shared.home, &handle);
     let log_str = log_path.to_string_lossy().into_owned();
-    note_spawned(&shared.home, &alias, &handle, &me, None);
+    note_spawned_off_thread(&shared.home, &alias, &handle, &me, None).await;
 
     let start_line = said(
         &handle,
@@ -1884,7 +1900,13 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ));
         }
     }
-    forget_spawned(&shared.home, &alias, &name);
+    {
+        let (home, alias, name) = (shared.home.clone(), alias.clone(), name.clone());
+        let _ = crate::codex_queue::on_blocking_pool(move || {
+            forget_spawned(&home, &alias, &name);
+        })
+        .await;
+    }
     {
         let mut s = seat.lock().await;
         s.set_fact(&shared.store, &format!("ended.{name}"), &why, None)
@@ -1908,6 +1930,53 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 mod tests {
     use super::*;
     use crate::{Daemon, Plugins};
+
+    #[test]
+    fn agents_spawned_and_ended_at_the_same_time_all_keep_their_record() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let names: Vec<String> = (0..16).map(|n| format!("wren{n}")).collect();
+        for name in &names {
+            note_spawned(home, "den", name, "bee", None);
+        }
+        std::thread::scope(|all| {
+            for name in &names {
+                all.spawn(|| note_spawned(home, "lab", name, "bee", Some(name)));
+                all.spawn(|| forget_spawned(home, "den", name));
+            }
+        });
+        for name in &names {
+            assert_eq!(role_here(home, "lab", name).as_ref(), Some(name));
+        }
+        assert!(spawned_here(home, "den").is_empty());
+        assert!(!home.join("agents/spawned.json.lock").exists());
+    }
+
+    #[test]
+    fn a_record_waits_for_another_process_but_not_for_one_that_is_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let lock = home.join("agents/spawned.json.lock");
+        let hold = |pid: u32| {
+            std::fs::create_dir_all(&lock).unwrap();
+            std::fs::write(lock.join("owner"), format!("{pid}:other")).unwrap();
+        };
+        hold(4_198_546);
+        note_spawned(home, "lab", "wren", "bee", Some("security"));
+        assert_eq!(role_here(home, "lab", "wren").as_deref(), Some("security"));
+        assert!(!lock.exists());
+
+        hold(std::process::id());
+        std::thread::scope(|all| {
+            let noted = all.spawn(|| note_spawned(home, "lab", "finch", "bee", Some("docs")));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            assert!(!noted.is_finished());
+            assert_eq!(role_here(home, "lab", "finch"), None);
+            std::fs::remove_dir_all(&lock).unwrap();
+        });
+        assert_eq!(role_here(home, "lab", "finch").as_deref(), Some("docs"));
+        assert_eq!(role_here(home, "lab", "wren").as_deref(), Some("security"));
+    }
 
     #[test]
     fn the_role_an_agent_was_spawned_for_is_kept_until_it_is_ended() {
