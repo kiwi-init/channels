@@ -324,12 +324,9 @@ pub fn running(pid: u32) -> bool {
             Err(e) => e == rustix::io::Errno::PERM,
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let out = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .output();
-        matches!(out, Ok(o) if String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
+        crate::win::running(pid)
     }
 }
 
