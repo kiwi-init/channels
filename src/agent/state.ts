@@ -145,6 +145,12 @@ export class SessionState {
     return [...publicView(log), ...this.letters.values()].filter((m) => m.seq > above && m.seq <= upto).sort((a, b) => a.seq - b.seq);
   }
 
+  protected readonly keepHeard = Effect.fn("AgentSession.keepHeard")({ self: this }, function* (this: SessionState, m: Message) {
+    const unsaved = this.sharedForm([m], this.saved, m.seq);
+    yield* (yield* Cache).append(this.cfg.roomId, unsaved);
+    this.saved = Math.max(this.saved, lastSeq(unsaved));
+  });
+
   missingPrivate(): string | null {
     if (this.aside) return PRIVATE_KEPT;
     return this.base?.secret?.some(([, r]) => r.meta) ? PRIVATE_GONE : null;
