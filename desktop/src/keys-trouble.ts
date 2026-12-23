@@ -1,10 +1,17 @@
 import { errorText } from "./main-log.ts";
 
-const SECRET = /[A-Za-z0-9_+=-]{20,}/g;
-const SECRET_OR_PATH = /[A-Za-z0-9_+/=-]{20,}/g;
+const DOTTED = /(?:[\w-]+\.)*[\w-]{20,}(?:\.[\w-]+)*/g;
+const KEY = /[A-Za-z0-9_+/=-]{20,}/g;
+const KEY_IN_PATH = /[A-Za-z0-9_+=-]{20,}/g;
+const TOKEN = /eyJ[\w-]*(?:\.[\w-]+)+/g;
+const FRAME = /^(\s+at (?:.* )?\(?)((?:[a-z]+:)?(?:\/|[A-Za-z]:[\\/]).*:\d+:\d+)(\)?)$/;
 
-export const troubleText = (why: unknown): string =>
-  errorText(why)
-    .split("\n")
-    .map((line) => line.replace(/^\s+at /.test(line) ? SECRET : SECRET_OR_PATH, "…"))
-    .join("\n");
+const mask = (text: string): string => text.replace(DOTTED, "…").replace(KEY, "…");
+
+const maskLine = (line: string): string => {
+  const [, call, place, end] = FRAME.exec(line) ?? [];
+  if (call === undefined || place === undefined) return mask(line);
+  return `${mask(call)}${place.replace(TOKEN, "…").replace(KEY_IN_PATH, "…")}${end ?? ""}`;
+};
+
+export const troubleText = (why: unknown): string => errorText(why).split("\n").map(maskLine).join("\n");
