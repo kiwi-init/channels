@@ -11,7 +11,7 @@ use kiwi_core::member_record::{self, RecordMember};
 use serde_json::Value;
 use std::path::Path;
 
-fn ns(room: &str) -> String {
+pub(super) fn ns(room: &str) -> String {
     format!("records:{room}")
 }
 

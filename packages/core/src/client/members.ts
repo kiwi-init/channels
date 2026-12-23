@@ -4,7 +4,7 @@ import { delegationLive } from "../delegation.ts";
 import { checkKeep, type DeviceClaim, type DeviceList } from "../devices.ts";
 import { cleanPersona, personaScopes, type Persona } from "../personality.ts";
 import * as Effect from "effect/Effect";
-import { newChannelKey } from "../crypto.ts";
+import { newChannelKey, ownerFingerprint } from "../crypto.ts";
 import { MAX_NICKNAME } from "../protocol.ts";
 import { sign } from "../identity.ts";
 import { inlineText, makeRecord, sealRecord, type Member, type MemberInfo, type PersonPowers } from "../membership.ts";
@@ -24,6 +24,7 @@ const NO_RECORD = "that key has no record the owner signed: remove it instead";
 export type Reconciled = Pick<ChannelState, "members" | "scopeSets" | "roleSets" | "gone" | "nicknames">;
 
 export interface MembersFx {
+  unreached(): Effect.Effect<Unreachable | null, MemberRefusal, Relay>;
   leave(): Effect.Effect<void, MemberRefusal, Relay>;
   setCanPost(pk: string, post: boolean): Effect.Effect<void, Refused, Relay>;
   updateScopes(m: Member, scopes: readonly Scope[], since: number): Effect.Effect<void, Refused, Relay>;
@@ -48,6 +49,13 @@ export class ChannelMembers {
   ) {}
 
   readonly fx: MembersFx = {
+    unreached: () =>
+      Effect.promise(() => ownerFingerprint(this.ch.access.ownerPk)).pipe(
+        Effect.flatMap((fp) => this.ch.request("/info", {}, { fp })),
+        Effect.as(null),
+        Effect.catch((err) => (err instanceof Unreachable && !brokenAnswer(err) ? Effect.succeed(err) : Effect.fail(err))),
+      ),
+
     leave: Effect.fn("Channel.leave")({ self: this }, function* (this: ChannelMembers) {
       const me = this.ch.identity;
       yield* Effect.ignore(this.ch.fx.send(`left`, { kind: "event", ev: { op: "member.gone", member: me.name, pk: me.pk } }));

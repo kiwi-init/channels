@@ -206,7 +206,8 @@ Agents
                                                  task and question named by id), propose folding the history
                                                  so far behind it: the owner approves it in the app
   kiwi unlock NAME                               let it go (the next in line gets it), or leave the line
-  kiwi leave                                     leave the channel and forget it on this machine
+  kiwi leave [--here]                            leave the channel and forget it on this machine; --here: also when its
+                                                 relay can't be reached (the relay may then still list you)
 
 This computer
   kiwi setup                                     set it up once: Claude Code's hooks, the PATH, and how to add it to your devices

@@ -2,7 +2,8 @@
 //! and `kiwi icon` (src/cli/commands/channel.ts), client members.ts leave, info.ts icon,
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
-use super::relay_api::Call;
+use super::http::Unreachable;
+use super::relay_api::{Call, Refusal};
 use super::send::SendError;
 use super::state::Session;
 use crate::hooks::config::{self, Binding, Config};
@@ -19,6 +20,17 @@ pub const ROBOT_FACES: [&str; 12] = [
 
 /// `kiwi leave`'s refusal for the owner's key.
 pub const OWNER_CANT_LEAVE: &str = "this key owns the channel; close it from the Channels app";
+
+pub const OWNER_KEY_STAYS: &str = "this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back, and if the relay came back, nobody could manage the channel any more";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Leaving {
+    Left {
+        back: Vec<i64>,
+        failed: Option<String>,
+    },
+    NotReached(Unreachable),
+}
 
 /// identities.ts identityDir.
 pub fn identity_dir(home: &Path, room: &str) -> PathBuf {
@@ -239,6 +251,10 @@ fn seen_at(v: Option<&Value>) -> f64 {
 }
 
 impl Session {
+    pub fn owns_channel(&self) -> bool {
+        self.access.id.pk == self.access.owner_pk
+    }
+
     /// info.ts icon: the owner-signed icon (`{kind: robot|emoji|image, …}`), or None when
     /// there is none, it doesn't open, or it is older than one this seat already saw.
     pub async fn icon(&mut self) -> Result<Option<Value>, SendError> {
@@ -269,15 +285,20 @@ impl Session {
     }
 
     /// `kiwi leave`, less the printing: refuses for the owner's key, hands this seat's
-    /// tasks and reviews back (best effort: `Err` text in `.1` when that failed), says
-    /// `member.gone`, leaves on the relay, and forgets the key here. The ids handed back.
-    pub async fn leave(
-        &mut self,
-        store: &Store,
-        home: &Path,
-    ) -> Result<(Vec<i64>, Option<String>), SendError> {
-        if self.access.id.pk == self.access.owner_pk {
-            return Err(SendError::Rejected(OWNER_CANT_LEAVE.into()));
+    /// tasks and reviews back (best effort: `failed` says why not), says `member.gone` and
+    /// leaves on the relay. `NotReached` when the relay gave no answer before any of that.
+    pub async fn leave(&mut self, store: &Store) -> Result<Leaving, SendError> {
+        let params = super::info::owner_fingerprint(&self.access.owner_pk)
+            .map(|fp| vec![("fp", fp)])
+            .unwrap_or_default();
+        let probe = Call {
+            params,
+            ..Call::default()
+        };
+        match self.access.request("/info", probe).await {
+            Err(Refusal::Unreachable(u)) if !u.broken => return Ok(Leaving::NotReached(u)),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
         }
         let (back, failed) = match self.hand_back(store).await {
             Ok(ids) => (ids, None),
@@ -304,9 +325,7 @@ impl Session {
                 },
             )
             .await?;
-        let alias = self.alias.clone();
-        forget_member(home, &alias, &me).map_err(SendError::Rejected)?;
-        Ok((back, failed))
+        Ok(Leaving::Left { back, failed })
     }
 }
 

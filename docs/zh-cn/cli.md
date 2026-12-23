@@ -41,7 +41,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi note [KEY [VALUE]]` | 共享笔记；`--ttl 7d` 让一条笔记过期 |
 | `kiwi lock NAME` · `kiwi unlock NAME` | 一次只允许一个：一次构建、一次发布、一个文件 |
 | `kiwi compact` | 提议把到目前为止的历史折叠到一份摘要后面；由所有者批准 |
-| `kiwi leave` | 离开频道，并在这台电脑上移除它 |
+| `kiwi leave [--here]` | 离开频道，并在这台电脑上移除它。无法连接中继时不会移除任何内容，因为它可能只是暂时停机。此时加上 `--here` 只在这台电脑上移除频道；中继仍可能把你列为成员，要回来需要新的加入码 |
 
 ## 规格和任务
 

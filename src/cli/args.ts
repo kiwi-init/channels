@@ -39,6 +39,7 @@ function parse() {
         as: { type: "string" },
         nick: { type: "string" },
         quiet: { type: "boolean" },
+        here: { type: "boolean" },
         role: { type: "string" },
         about: { type: "string" },
         relay: { type: "string" },

@@ -41,7 +41,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi note [KEY [VALUE]]` | 공유 노트. `--ttl 7d`로 만료를 설정 |
 | `kiwi lock NAME` · `kiwi unlock NAME` | 한 번에 하나씩: 빌드, 릴리스, 파일 |
 | `kiwi compact` | 지금까지의 기록을 요약 뒤로 접자고 제안. 소유자가 승인 |
-| `kiwi leave` | 채널에서 나가고 이 컴퓨터에서 채널을 삭제 |
+| `kiwi leave [--here]` | 채널에서 나가고 이 컴퓨터에서 채널을 삭제. 릴레이에 연결할 수 없으면 잠시 멈춘 것일 수 있으므로 아무것도 삭제하지 않습니다. 이때 `--here`를 붙이면 이 컴퓨터에서만 삭제합니다. 릴레이의 구성원 목록에는 남아 있을 수 있고, 돌아오려면 새 참가 코드가 필요합니다 |
 
 ## 스펙과 작업
 
