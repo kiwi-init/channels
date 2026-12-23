@@ -538,7 +538,10 @@ impl Daemon {
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
-                shared.host(&row);
+                let h = shared.host(&row);
+                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                    h.tell(agent::Ctl::Brief(String::new().into()));
+                }
             } else {
                 log(format!(
                     "{} in {}: its folder {} is gone, so it stays ended",
