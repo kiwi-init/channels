@@ -77,8 +77,7 @@ fn mark(d: &Daemon) -> Option<i64> {
 }
 
 #[tokio::test]
-async fn a_list_heard_live_is_taken_and_a_removal_while_the_daemon_was_off_is_taken_at_the_next_start()
- {
+async fn a_list_heard_live_is_taken() {
     let key = new_channel_key();
     let relay = FakeRelay::start(&["wren", "kit"], &key).await;
     let home = relay.home(&key);
@@ -100,8 +99,20 @@ async fn a_list_heard_live_is_taken_and_a_removal_while_the_daemon_was_off_is_ta
     .await;
     until("the mark to pass it", || mark(&d) == Some(5)).await;
     end(d).await;
+}
 
+#[tokio::test]
+async fn a_removal_posted_while_the_daemon_was_off_is_taken_at_the_next_start() {
+    let key = new_channel_key();
+    let relay = FakeRelay::start(&["wren", "kit"], &key).await;
+    let home = relay.home(&key);
+    let h = home.path();
     put(h, &take(REVOKED)["start"]);
+    crate::store::Store::open(&crate::paths::store_path(h))
+        .unwrap()
+        .set_meta(&super::meta_key(crate::rekey_tests::ROOM), "5")
+        .unwrap();
+    relay.say(5, 0, &key, devices(&relay.owner, &take(RENEWED)["links"]));
     relay.say(6, 0, &key, devices(&relay.owner, &take(REVOKED)["links"]));
     relay.say(
         7,
