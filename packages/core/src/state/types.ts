@@ -485,6 +485,7 @@ export interface FoldBase {
     messages: number;
     ops?: Record<string, number>;
     reset?: ResetMark;
+    turn?: TurnMark;
   }[];
   lead: string | null;
   charter: Charter | null;

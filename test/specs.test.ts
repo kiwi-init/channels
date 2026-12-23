@@ -244,6 +244,38 @@ describe("approved, it starts by itself when an agent is free, and comes back as
     expect(workName({ kind: "planning", ask: 1 })).toBe("#1's spec");
   });
 
+  test("an ended agent isn't free until it is back, and the count leaves out agents nobody can reach", async () => {
+    const turn = (from: string, session: string) => ev(from, { op: "turn", session, at: T0 });
+    const log = await signedLog([
+      say("ana", "export please"),
+      write("lead", 1, SPEC),
+      approve("ana", 1, 2),
+      turn("dev", "s1"),
+      ev("lead", { op: "fact.set", key: "ended.dev", value: "done" }),
+      turn("dev", "s1"),
+      turn("dev", "s2"),
+    ]);
+    const free = (n: number, base: FoldBase | null = null) => freeAgents(fold(log.slice(0, n), roster, T0 + 60_000, null, null, base)).sort();
+    expect(free(4)).toEqual(["dev", "ops"]);
+    expect(free(5)).toEqual(["ops"]);
+    expect(free(6)).toEqual(["ops"]);
+    expect(free(7)).toEqual(["dev", "ops"]);
+    let base: FoldBase | null = null;
+    fold(log.slice(0, 6), roster, T0 + 60_000, null, null, null, (b) => void (base = b));
+    expect(free(6, base)).toEqual(["ops"]);
+    expect(free(7, base)).toEqual(["dev", "ops"]);
+
+    const s = fold(log, roster, T0 + 60_000);
+    expect(formatSpecs(s, false, () => true)).toContain("starts when an agent is free (next; 2 agents are free)");
+    expect(formatSpecs(s, false, (n) => n === "ops")).toContain("(next; 1 agent is free)");
+    expect(formatSpecs(s)).toContain("starts when an agent is free (next)");
+    const presence = { asleep: { client: "daemon", reach: "unreachable", wake: "codex-queue" }, gone: { client: "daemon", reach: "unreachable" } } as const;
+    const status = (online: Record<string, keyof typeof presence>) =>
+      formatStatus({ check: "x", alias: "c", me: "lead", state: s, online: new Map(Object.entries(online).map(([name, on]) => [name, presence[on]])), unread: 0, now: T0 + 60_000 });
+    expect(status({ dev: "asleep", ops: "gone" })).toContain("(next; 1 agent is free)");
+    expect(status({})).toContain("starts when an agent is free (next)");
+  });
+
   test("an agent on hold changes no spec", async () => {
     const log = await signedLog([say("ana", "export please"), ev("jow", { op: "hold.set", on: true }), write("lead", 1, SPEC), write("ana", 1, SPEC)]);
     const s = fold(log, roster, T0);
@@ -263,7 +295,7 @@ describe("approved, it starts by itself when an agent is free, and comes back as
   test("people and agents read where each spec stands", async () => {
     const log = await signedLog([say("ana", "export please"), write("lead", 1, SPEC), approve("ana", 1, 2)]);
     const s = fold(log, roster, T0);
-    expect(formatSpecs(s)).toBe("#1 Export annotations as CSV (#export-annotations-as-csv) · approved: starts when an agent is free (next; 2 agents are free) · 0/2 done when");
+    expect(formatSpecs(s, false, () => true)).toBe("#1 Export annotations as CSV (#export-annotations-as-csv) · approved: starts when an agent is free (next; 2 agents are free) · 0/2 done when");
     expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "dev", state: s, online: new Map(), unread: 0, now: T0 }) as string).toContain("specs (1 open)");
     expect(describeEvent(log[2]!, s)).toBe("approved the spec of #1: agents start it as soon as one is free");
   });

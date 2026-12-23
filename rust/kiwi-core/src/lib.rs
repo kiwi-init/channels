@@ -24,6 +24,7 @@ pub mod duration;
 pub mod duty;
 pub mod event_words;
 pub mod extra_hooks;
+pub mod finished;
 pub mod flow;
 pub mod fork_names;
 pub mod fork_point;

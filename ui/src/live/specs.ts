@@ -1,3 +1,4 @@
+import { type AgentState, isDown } from "~/agent-state"
 import { changedSinceApproval, freeAgents, judgesSpec, specPlanner, specQueue, specStage, specTasks, specTitle, type ChannelState } from "@kiwi/core/state.ts"
 import type { Spec, SpecAsk } from "~/model"
 import { wrote } from "~/words"
@@ -41,8 +42,11 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
     })
 }
 
-export function freeOf(state: ChannelState): string[] {
-  return freeAgents(state)
+export function freeOf(state: ChannelState, agents: ReadonlyMap<string, AgentState>): string[] {
+  return freeAgents(state, (name) => {
+    const agent = agents.get(name)
+    return !!agent && !isDown(agent)
+  })
 }
 
 export function specAsksOf(specs: readonly Spec[]): SpecAsk[] {

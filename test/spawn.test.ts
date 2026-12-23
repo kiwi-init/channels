@@ -143,10 +143,10 @@ describe("the window keeps this kiwi's home and relay", () => {
 
 describe("kiwi spawn --role gives the work to a routed agent first", () => {
   const member = (name: string, more: { active?: boolean; kind?: string; owner?: boolean } = {}) => [name, { name, active: true, kind: "agent", ...more }] as const;
-  const state = (route: string | undefined, tasks: { owner: string; state: string }[] = []) =>
+  const state = (route: string | undefined, tasks: { owner: string; state: string }[] = [], ended: string[] = []) =>
     ({
       lead: "lead",
-      facts: new Map(route === undefined ? [] : [["route.reviewer", { value: route }]]),
+      facts: new Map<string, object>([...(route === undefined ? [] : [["route.reviewer", { value: route }] as const]), ...ended.map((n) => [`ended.${n}`, { value: "done", ts: 5 }] as const)]),
       members: new Map([member("lead"), member("sumi"), member("flint"), member("away", { active: false }), member("jo", { kind: "human" })]),
       tasks: new Map(tasks.map((t, i) => [i + 1, { id: i + 1, title: "x", ...t }])),
     }) as unknown as Parameters<typeof routedFor>[0];
@@ -174,5 +174,12 @@ describe("kiwi spawn --role gives the work to a routed agent first", () => {
     expect(routedFor(state(undefined), "reviewer")).toEqual({ busy: [] });
     expect(routedFor(state("sumi"), "coder")).toEqual({ busy: [] });
     expect(routedFor(state("ghost away jo lead"), "reviewer")).toEqual({ busy: [] });
+  });
+
+  test("an ended agent, or one nobody can reach, is passed over: the next name gets the work, or a new agent starts, and neither is called busy", () => {
+    expect(routedFor(state("sumi flint", [], ["sumi"]), "reviewer")).toEqual({ free: "flint", busy: [] });
+    expect(routedFor(state("sumi", [], ["sumi"]), "reviewer")).toEqual({ busy: [] });
+    expect(routedFor(state("sumi flint"), "reviewer", (n) => n !== "sumi")).toEqual({ free: "flint", busy: [] });
+    expect(routedFor(state("sumi flint", [{ owner: "flint", state: "doing" }]), "reviewer", (n) => n !== "sumi")).toEqual({ busy: ["flint"] });
   });
 });

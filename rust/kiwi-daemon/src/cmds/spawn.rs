@@ -11,7 +11,9 @@ use crate::hooks::procs::Env;
 use crate::hooks::seats;
 use crate::session::join as j;
 use crate::store::{AgentRow, now_ms};
+use kiwi_core::finished::is_ended;
 use kiwi_core::fork_names::fork_branch;
+use kiwi_core::format::reaches_of;
 use kiwi_core::needs::fits;
 use kiwi_core::roles::{
     ROUTE_FACT, RoleModel, RolePref, areas_of_roles, is_full, is_role_name, ranked, read_route,
@@ -22,7 +24,7 @@ use kiwi_core::serde_util::OMap;
 use kiwi_core::spawn_harnesses::spawn_harness_flag;
 use kiwi_core::spawn_pref::{Given, chosen_pref};
 use kiwi_core::state::people::is_person;
-use kiwi_core::state::specs::free_agents;
+use kiwi_core::state::specs::{Reaches, free_agents};
 use kiwi_core::state::tasks::{parse_task_id, task_id};
 use kiwi_core::state::types::MemberKind;
 use kiwi_harness::HarnessKind;
@@ -1002,8 +1004,12 @@ fn model_words(m: &RoleModel) -> String {
     }
 }
 
-fn routed_for(state: &kiwi_core::state::ChannelState, role: &str) -> (Option<String>, Vec<String>) {
-    let free = free_agents(state);
+fn routed_for(
+    state: &kiwi_core::state::ChannelState,
+    role: &str,
+    reaches: Option<Reaches>,
+) -> (Option<String>, Vec<String>) {
+    let free = free_agents(state, reaches);
     let mut busy = Vec::new();
     let route_val = state
         .facts
@@ -1018,6 +1024,8 @@ fn routed_for(state: &kiwi_core::state::ChannelState, role: &str) -> (Option<Str
             || is_person(m)
             || m.kind == Some(MemberKind::Computer)
             || state.lead.as_deref() == Some(name.as_str())
+            || is_ended(state, &name)
+            || reaches.is_some_and(|r| !r(&name))
         {
             continue;
         }
@@ -1170,7 +1178,10 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     let fresh = c.args.get("new").and_then(Value::as_bool) == Some(true);
     let (routed_free, routed_busy) = match role.as_deref() {
-        Some(r) if !fresh => routed_for(&state, r),
+        Some(r) if !fresh && state.facts.contains_key(&format!("{ROUTE_FACT}{r}")) => {
+            let online = crate::presence::online(shared, &alias, &me).await?;
+            routed_for(&state, r, reaches_of(&online).as_ref().map(|r| r as _))
+        }
         _ => (None, vec![]),
     };
     if let Some(free) = routed_free {
@@ -1911,6 +1922,45 @@ mod tests {
             owner_fp: "AAAAAAAAAAAAAAAA".into(),
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_route_passes_over_ended_and_unreachable_agents_without_calling_them_busy() {
+        let state = |route: &str, ended: &[&str]| {
+            let mut s = kiwi_core::state::ChannelState::default();
+            for name in ["sumi", "flint"] {
+                let m = json!({ "name": name, "pk": name, "kind": "agent", "owner": false, "scopes": [], "joined": 1, "lastSeen": 1, "messages": 0, "active": true });
+                s.members
+                    .insert(name.into(), serde_json::from_value(m).unwrap());
+            }
+            let mut fact = |key: String, value: &str| {
+                let f = json!({ "key": key, "value": value, "by": "lead", "ts": 5, "seq": 5 });
+                s.facts.insert(key, serde_json::from_value(f).unwrap());
+            };
+            fact(format!("{ROUTE_FACT}reviewer"), route);
+            for name in ended {
+                fact(kiwi_core::finished::ended_key(name), "done");
+            }
+            s
+        };
+        let gone = |n: &str| n != "sumi";
+        let to = |name: &str| (Some(name.to_string()), Vec::<String>::new());
+        assert_eq!(
+            routed_for(&state("sumi flint", &[]), "reviewer", None),
+            to("sumi")
+        );
+        assert_eq!(
+            routed_for(&state("sumi flint", &["sumi"]), "reviewer", None),
+            to("flint")
+        );
+        assert_eq!(
+            routed_for(&state("sumi", &["sumi"]), "reviewer", None),
+            (None, vec![])
+        );
+        assert_eq!(
+            routed_for(&state("sumi flint", &[]), "reviewer", Some(&gone)),
+            to("flint")
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

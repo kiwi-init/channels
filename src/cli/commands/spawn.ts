@@ -7,7 +7,7 @@ import { harnessId } from "@kiwi/core/outcomes.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { taskAreas } from "@kiwi/core/routing.ts";
-import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
+import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState, type Reaches } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
 import { agentsRoot, removeWorktree, underAgents } from "../../headless/worktrees.ts";
@@ -22,7 +22,8 @@ import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { agentLog, detach, readRunners, stopRunner } from "../../headless/registry.ts";
 import { forgetSpawned, noteSpawned, spawnedHere } from "../../headless/spawned.ts";
-import { endedKey } from "@kiwi/core/finished.ts";
+import { endedKey, isEnded } from "@kiwi/core/finished.ts";
+import { reachesOf } from "@kiwi/core/format.ts";
 import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -157,12 +158,12 @@ export function fullModels(pref: RolePref, installed: (h: SpawnHarness) => boole
     .map((m) => `${modelWords(m)} (${load(m)} of ${m.max} running)`);
 }
 
-export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string): { free?: string; busy: string[] } {
-  const free = new Set(freeAgents(state));
+export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string, reaches: Reaches = () => true): { free?: string; busy: string[] } {
+  const free = new Set(freeAgents(state, reaches));
   const busy: string[] = [];
   for (const name of readRoute(state.facts.get(`${ROUTE_FACT}${role}`)?.value ?? "")) {
     const m = state.members.get(name);
-    if (!m?.active || isPerson(m) || m.kind === "computer" || name === state.lead) continue;
+    if (!m?.active || isPerson(m) || m.kind === "computer" || name === state.lead || isEnded(state, name) || !reaches(name)) continue;
     if (free.has(name)) return { free: name, busy };
     busy.push(name);
   }
@@ -499,7 +500,11 @@ export const spawnCommands: Record<string, Command> = {
       const role = opt.role ?? byArea?.role;
       const areaLine = byArea && t ? `${taskId(t.id)} touches ${listed(byArea.areas)}, which the ${byArea.role} role takes` : undefined;
       const fresh = opt.new === true;
-      const routed = role && !fresh ? routedFor(state, role) : { busy: [] };
+      const routed = yield* Effect.gen(function* () {
+        if (!role || fresh || !readRoute(state.facts.get(`${ROUTE_FACT}${role}`)?.value ?? "").length) return { busy: [] };
+        const online = yield* s.who();
+        return routedFor(state, role, reachesOf(online));
+      });
       if (routed.free) {
         if (opt.json) return out(JSON.stringify({ routed: routed.free }));
         const give = t ? `kiwi task assign ${taskId(t.id)} ${routed.free}` : `kiwi task add "…" --owner ${routed.free}`;

@@ -6,6 +6,7 @@ import { folded } from "@kiwi/core/state/fold-on.ts"
 import { rendered } from "~/live/rendered"
 import { keptBoard, PER_MESSAGE, SEAT_COUNTERS } from "~/live/board"
 import { groupsOf, historyOf, issuesOf, prsOf, tasksFrom } from "~/live/map"
+import type { AgentState } from "~/agent-state"
 import { freeOf, specsOf } from "~/live/specs"
 import { rng, roster, SEC, stream, T0 } from "../../../test/fold-stream.ts"
 
@@ -13,7 +14,7 @@ const boardOf = (board: ChannelState, state: ChannelState, messages: readonly Wi
   groups: groupsOf(board, me, now),
   tasks: tasksFrom(board, new Set(), me, historyOf(state, messages, me), now),
   specs: specsOf(board, me),
-  free: freeOf(board),
+  free: freeOf(board, new Map([...state.members.keys()].map((name): [string, AgentState] => [name, { kind: "listening" }]))),
   prs: prsOf(board),
   issues: issuesOf(board),
 })
