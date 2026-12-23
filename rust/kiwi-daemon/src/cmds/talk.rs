@@ -388,7 +388,12 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .to
             .as_ref()
             .is_some_and(|t| t.iter().any(|n| n == s.me()));
-    let thread = s.with_thread(&said, &view.messages, &view.state).await;
+    let mut thread = s.with_thread(&said, &view.messages, &view.state).await;
+    thread.messages = thread
+        .messages
+        .into_iter()
+        .map(|m| as_kept(m, &view.state))
+        .collect();
     let text = format_shown(
         &said,
         &thread.messages,

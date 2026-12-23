@@ -29,6 +29,8 @@ let roomId = "";
 let earlyLetter = 0;
 let lateLetter = 0;
 let removed = 0;
+let above = 0;
+let below = 0;
 
 const letter: Event = { op: "room.msg", room: newRoomId(), n: 1, iv: "AAAA", ct: "AAAA" };
 
@@ -45,7 +47,9 @@ beforeAll(async () => {
   await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } });
   await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
   earlyLetter = await ownerCh.send("", { kind: "event", ev: letter });
-  removed = await ownerCh.send("said by mistake");
+  above = await ownerCh.send("what it answered");
+  removed = await ownerCh.send("said by mistake", { re: [above] });
+  below = await ownerCh.send("an answer to it", { re: [removed] });
   await ownerCh.send(`deleted #${removed}`, { kind: "event", ev: { op: "msg.delete", seq: removed } });
   await Promise.all(
     senders.map(async (s) => {
@@ -119,6 +123,11 @@ test("a removed message stays removed after trimming, in every form of show", as
   await kiwi(["status"]);
   for (const flags of [[], ["--json"], ["--raw"]]) {
     const said = await kiwi(["show", String(removed), ...flags]);
+    expect(said).toContain("[deleted]");
+    expect(said).not.toContain("said by mistake");
+  }
+  for (const seq of [above, below]) {
+    const said = await kiwi(["show", String(seq)]);
     expect(said).toContain("[deleted]");
     expect(said).not.toContain("said by mistake");
   }

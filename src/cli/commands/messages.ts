@@ -292,7 +292,7 @@ export const messageCommands: Record<string, Command> = {
       );
       const root = state.threadOf.get(seq) ?? seq;
       const thread = yield* s.threadMessages(root, messages, state);
-      const known = [...messages, ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
+      const known = [...messages, ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))].map((x) => asKept(x, state));
       const dir = args[2] ?? joinPath(home(), "downloads", s.ch.roomId);
       const { images, kept } = yield* saveMessage(s.ch, m, dir);
       const missing = m.imgs?.length ? missingImages(seq, m.imgs.length, images.length) : null;
