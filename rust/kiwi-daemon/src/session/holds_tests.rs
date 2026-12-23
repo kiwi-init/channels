@@ -1746,3 +1746,19 @@ async fn ending_a_task_counts_for_the_landing_step_that_was_read() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn with_numbering_on_a_script_can_not_land_and_is_told_who_can() {
+    let w = World::new().await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    w.seat("rev1").reads(t).await;
+    let before = w.head().await;
+    let mut script = w.seat("rev1");
+    script.name = String::new();
+    for step in [None, Some("s1")] {
+        let why = lands(&mut script, t, step).await.0.unwrap_err();
+        let who = "rev's own session, the lead's or a person can land it";
+        assert!(why.contains(who), "{why}");
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+}

@@ -15,7 +15,7 @@ use kiwi_core::state::assignments::{
     PAST_ASSIGNMENTS_KEPT, assignment_of, ends, landing_step, seen_by,
 };
 use kiwi_core::state::fold::Ev;
-use kiwi_core::state::tasks::task_id;
+use kiwi_core::state::tasks::{lander_of, task_id};
 use kiwi_core::state::types::{ChannelState, LandingStep, StepEnd, StepProgress, Task};
 use kiwi_core::steps::{current_step, landed_step_refusal, step_by_id, step_text};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
@@ -813,6 +813,15 @@ impl Session {
             }
             (Who::Session { .. }, Started::Unknown(why)) => {
                 Err(unknown_start(why, &self.home, task.id))
+            }
+            (Who::Unknown, _) if ev["op"] == "task.landed" => {
+                let mover = current_step(task.steps.as_deref())
+                    .and_then(|s| s.by.as_deref())
+                    .or_else(|| lander_of(task))
+                    .unwrap_or("the owner");
+                Err(rejected(format!(
+                    "this command doesn't come from an agent session, so Kiwi can't tell which work on {id} it means, and nothing was sent. {mover}'s own session, the lead's or a person can land it"
+                )))
             }
             (Who::Unknown, _) => Err(rejected(format!(
                 "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {id}: run it from the agent's own session"
