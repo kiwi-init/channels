@@ -654,7 +654,6 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
             s.look_again();
             let now = now_ms();
             let view = s.state(&shared.store, now).await;
-            let head = crate::session::info::head(&s.access).await.unwrap_or(0);
             match view {
                 Ok(v) => {
                     let scopes = v
@@ -693,11 +692,11 @@ async fn start_runner_in_daemon(shared: &Arc<Shared>, req: StartRunner) -> Resul
                         "kiwi",
                         None,
                     );
-                    let latest_head = crate::session::info::head(&s.access).await.unwrap_or(head);
+                    let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
                 Err(_) => (
-                    head.max(0) as u64,
+                    s.head().await.unwrap_or(0).max(0) as u64,
                     false,
                     format!(
                         "You're {} in \"{}\". Check `kiwi listen --now`.",

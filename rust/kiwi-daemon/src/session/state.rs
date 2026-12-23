@@ -71,6 +71,7 @@ pub struct Session {
     pub live: Option<Box<dyn crate::live::Peek>>,
     /// What the stream said at the last sync.
     seen: Option<crate::live::Probe>,
+    head: Option<i64>,
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
 }
@@ -133,6 +134,7 @@ impl Session {
             packs: false,
             live: None,
             seen: None,
+            head: None,
             changes_at: None,
         }
     }
@@ -165,6 +167,16 @@ impl Session {
     /// A new look: the next sync asks the relay again.
     pub fn look_again(&mut self) {
         self.fetched = false;
+    }
+
+    pub async fn head(&mut self) -> Result<i64, Refusal> {
+        match super::info::head(&self.access).await {
+            Ok(head) => {
+                self.head = Some(head);
+                Ok(head)
+            }
+            Err(e) => self.head.ok_or(e),
+        }
     }
 
     fn room(&self) -> String {
@@ -250,6 +262,7 @@ impl Session {
     /// The whole log from seq 1, when the relay still has it all (wholeLog).
     async fn whole_log(&mut self, now: i64) -> Option<Vec<Message>> {
         let page = history::history(&mut self.access, 0, now).await.ok()?;
+        self.head = Some(page.head);
         let messages = self.read_page(&page);
         kiwi_core::wire::decoded_whole(page.head, &messages).then_some(messages)
     }
@@ -285,6 +298,7 @@ impl Session {
             Some(p) => Some(p.head),
             None => super::info::head(&self.access).await.ok(),
         };
+        self.head = head.or(self.head);
         let current =
             !holed && head.is_some_and(|h| h <= last_seq(&log)) && last_seq(&log) >= self.owed;
         if !current && (holed || !self.fetched || last_seq(&log) < self.owed) {
@@ -315,6 +329,7 @@ impl Session {
                 _ => {
                     let p = history::history(&mut self.access, from, now).await?;
                     let first = p.first;
+                    self.head = Some(p.head);
                     (self.read_page(&p), first)
                 }
             };

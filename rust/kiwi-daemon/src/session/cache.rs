@@ -249,6 +249,20 @@ impl Store {
         })
     }
 
+    pub fn position_forget(&self, home: &Path, channel: &str, agent: &str) -> Result<()> {
+        self.import_cursor(home, channel, agent)?;
+        self.with(|db| {
+            let tx = db.transaction()?;
+            for table in ["cursors", "seen"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE channel = ?1 AND agent = ?2"),
+                    params![channel, agent],
+                )?;
+            }
+            tx.commit()
+        })
+    }
+
     pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
@@ -336,5 +350,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![12, 13]
         );
+        std::fs::write(dir.join("ash"), "7\n").unwrap();
+        std::fs::write(dir.join("ash.seen"), "9\n").unwrap();
+        s.position_forget(home.path(), "Main", "ash").unwrap();
+        assert_eq!(s.cursor_read(home.path(), "Main", "ash").unwrap(), None);
+        assert!(s.seen_read(home.path(), "Main", "ash").unwrap().is_empty());
+        let wren = s.cursor_read(home.path(), "Main", "wren").unwrap();
+        assert_eq!(wren, Some(10));
     }
 }
