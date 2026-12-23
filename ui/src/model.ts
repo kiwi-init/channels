@@ -750,7 +750,7 @@ export interface Account {
   handle?: string
   email?: string
   github?: { login: string }
-  githubSignIn?: boolean
+  githubSignIn?: "yes" | "no"
   computers: Computer[]
   version: string
   update?: { version: string; ready: boolean; state?: "downloading" | "ready" | "available"; progress?: number; blocked?: true; stuck?: true }

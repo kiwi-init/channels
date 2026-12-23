@@ -47,6 +47,8 @@ export function holdForgetComputer(actions: Pick<Actions, "forgetComputer">, lab
   return id
 }
 
+export const canUnlink = (account: Pick<Account, "github" | "githubSignIn">): boolean => !!account.github && account.githubSignIn === "no"
+
 export function holdUnlink(actions: Pick<Actions, "unlinkGithub">, label: string): string {
   const id = settingsHoldId("unlink-github")
   hold(

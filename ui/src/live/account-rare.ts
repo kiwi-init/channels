@@ -202,6 +202,7 @@ export async function unlinkGithub(): Promise<void> {
   await stopGithub()
   const s = await b.githubUnlink()
   github.set(s.account ? { login: s.account.login } : null)
+  if (s.signIn || githubGate.get() === "signed-in") githubGate.set(s.account ? "signed-in" : "needed")
 }
 
 export async function dismissMoved(): Promise<void> {
