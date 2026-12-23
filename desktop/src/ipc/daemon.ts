@@ -19,7 +19,13 @@ export function daemonCalls(
     daemonStatus: async (): Promise<DaemonStatus> => {
       const hello = await daemonHello();
       if (!hello) return { running: false };
-      return { running: true, version: hello.version, machinePk: hello.machine.pk, pairedPerson: hello.paired ? { pk: hello.paired.person, name: hello.paired.name } : null };
+      return {
+        running: true,
+        version: hello.version,
+        machinePk: hello.machine.pk,
+        pairedPerson: hello.paired ? { pk: hello.paired.person, name: hello.paired.name } : null,
+        ...(hello.listNotes ? { listNotes: hello.listNotes } : {}),
+      };
     },
     daemonAdopt: () => adoptDaemon((m) => devices.addComputer({ ...m, os: osName() })),
     installCli: () => installCli(),

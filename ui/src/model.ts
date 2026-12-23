@@ -1,3 +1,4 @@
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
 import type { GithubHealth } from "@kiwi/core/github-health.ts"
@@ -736,6 +737,7 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listNotes?: ListNote[]
   githubCode?: { code: string; url: string }
 }
 

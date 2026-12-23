@@ -223,6 +223,10 @@ export default {
   "settings.computers.expires.in": { one: "expira em {count} dia", other: "expira em {count} dias" },
   "settings.computers.agents.only": "só agentes",
   "settings.computers.runs.agents": "roda seus agentes",
+  "settings.computers.list.split":
+    "Este computador recebeu uma lista de dispositivos que não continua a que ele tem e manteve a dele. Se você adicionou ou removeu um dispositivo há pouco tempo e este computador não sabe disso, rode kiwi unpair nele e pareie de novo. Se não, não há nada a fazer.",
+  "settings.computers.list.refused":
+    "O relay recusou a lista de dispositivos deste computador porque tem uma mais nova ou diferente. Seus dispositivos podem não alcançar este computador até as listas coincidirem. Ele continua tentando.",
   "settings.computers.forgot.here": "{who} esqueceu este app: ele não pode mais aprovar nem mudar seus dispositivos.",
   "settings.computers.forgot": "{who} esqueceu {device} em {day}, e você tinha {device} há mais tempo. Se não foi você, esqueça {who}.",
   "settings.computers.forget": "Esquecer",

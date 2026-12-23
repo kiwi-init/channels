@@ -1,3 +1,5 @@
+import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
+import { listNotesHere } from "../../list-notes.ts";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
@@ -148,6 +150,7 @@ export const channelCommands: Record<string, Command> = {
         ];
         const localSeatNotes = yield* Effect.promise(() => daemonHosting(s.alias, missing));
         out(formatStatus({ ...snap, all, localSeatNotes }));
+        for (const note of yield* Effect.promise(listNotesHere)) out(`\n${LIST_NOTE_WORDS[note]}`);
         const shared = sharedLines(yield* sharedSeats(cfg, s.alias));
         if (shared.length) out(["", "sessions this machine shares with other channels:", ...shared.map((l) => `  ${l}`)].join("\n"));
       }

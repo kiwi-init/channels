@@ -1,3 +1,4 @@
+import type { ListNote } from "@kiwi/core/list-notes.ts";
 import { join } from "node:path";
 import type { Info, MemberRow } from "@kiwi/core/client.ts";
 import { home } from "../config.ts";
@@ -76,6 +77,7 @@ export interface DaemonHello {
   relay: string | null;
   person: PairedPerson | null;
   certified: boolean;
+  listNotes: ListNote[];
 }
 
 export interface DaemonRead {

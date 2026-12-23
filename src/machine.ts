@@ -89,6 +89,15 @@ export async function keepProof(roomId: string, agents: readonly { pk: string; f
 
 export type TakenList = "longer" | "revoked" | "split" | null;
 
+export function listSplit(): boolean {
+  try {
+    return loadMachine()?.device?.split?.kind === "open";
+  } catch {
+    // An unreadable key file has its own finding in kiwi doctor.
+    return false;
+  }
+}
+
 let taking: Promise<unknown> = Promise.resolve();
 
 export function takeDeviceList(links: unknown): Promise<TakenList> {
