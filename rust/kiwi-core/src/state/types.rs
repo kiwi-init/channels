@@ -1544,8 +1544,6 @@ pub struct BaseMember {
     pub ops: Option<OMapStr<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<ResetMark>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn: Option<TurnMark>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -15,7 +15,6 @@ import {
   type Power,
   powerChange,
 } from "../protocol.ts";
-import { backAfterEnd, endedKey } from "../finished.ts";
 import { free, take, type LeftLine } from "./leases.ts";
 import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
@@ -1053,9 +1052,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "turn": {
       if (isPerson(member)) reject("only an agent records its turns");
-      else {
-        const ended = facts.get(endedKey(m.from));
-        if (ended && backAfterEnd(ended, member.turn, ev.session)) facts.delete(ended.key);
+      else
         member.turn = {
           session: ev.session,
           at: ev.at,
@@ -1066,7 +1063,6 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
           ...(ev.harness ? { harness: ev.harness } : {}),
           ...(ev.model ? { model: ev.model } : {}),
         };
-      }
       break;
     }
 

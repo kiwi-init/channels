@@ -10,7 +10,6 @@ use std::rc::Rc;
 use serde_json::{Map, Value};
 
 use crate::checks::{CheckArtifact, run_pin};
-use crate::finished::{back_after_end, ended_key};
 use crate::js;
 use crate::membership::inline_text;
 use crate::needs::{clean_needs, clean_needs_text};
@@ -1580,18 +1579,8 @@ impl Cursor {
                     self.no(seq, "only an agent records its turns");
                 } else {
                     let nz = |k: &str| or_none(ev.str(k)).map(str::to_owned);
-                    let session = ev.str("session").unwrap_or("");
-                    let ended = ended_key(&m.from);
-                    let last = self.members.get(&m.from).and_then(|x| x.turn.as_ref());
-                    if self
-                        .facts
-                        .get(&ended)
-                        .is_some_and(|f| back_after_end(f, last, session))
-                    {
-                        self.facts.delete(&ended);
-                    }
                     let turn = TurnMark {
-                        session: session.to_owned(),
+                        session: ev.str("session").unwrap_or("").to_owned(),
                         at: ev.i64("at").unwrap_or(0),
                         seq,
                         commit: nz("commit"),

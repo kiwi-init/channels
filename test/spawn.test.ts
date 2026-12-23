@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { rolesOf } from "@kiwi/core/roles.ts";
 import { JOIN_FIRST, joinFirst } from "../src/cli/commands/run.ts";
-import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, spawnArgv, spawnEnv, spawnScript } from "../src/cli/commands/spawn.ts";
+import { carried, chosenPref, fullModels, loadOf, pickModel, pickModels, routedFor, routeLine, spawnArgv, spawnEnv, spawnScript } from "../src/cli/commands/spawn.ts";
 
 const roles = rolesOf(
   new Map([
@@ -143,6 +143,7 @@ describe("the window keeps this kiwi's home and relay", () => {
 
 describe("kiwi spawn --role gives the work to a routed agent first", () => {
   const member = (name: string, more: { active?: boolean; kind?: string; owner?: boolean } = {}) => [name, { name, active: true, kind: "agent", ...more }] as const;
+  const all = () => true;
   const state = (route: string | undefined, tasks: { owner: string; state: string }[] = [], ended: string[] = []) =>
     ({
       lead: "lead",
@@ -152,12 +153,12 @@ describe("kiwi spawn --role gives the work to a routed agent first", () => {
     }) as unknown as Parameters<typeof routedFor>[0];
 
   test("the first routed agent that's active and free", () => {
-    expect(routedFor(state("sumi flint"), "reviewer")).toEqual({ free: "sumi", busy: [] });
-    expect(routedFor(state("@away, flint sumi"), "reviewer")).toEqual({ free: "flint", busy: [] });
+    expect(routedFor(state("sumi flint"), "reviewer", all)).toEqual({ free: "sumi", busy: [], gone: [] });
+    expect(routedFor(state("@away, flint sumi"), "reviewer", all)).toEqual({ free: "flint", busy: [], gone: [] });
   });
 
   test("busy routed agents are named, and nobody free starts a new one", () => {
-    expect(routedFor(state("sumi flint", [{ owner: "sumi", state: "doing" }]), "reviewer")).toEqual({ free: "flint", busy: ["sumi"] });
+    expect(routedFor(state("sumi flint", [{ owner: "sumi", state: "doing" }]), "reviewer", all)).toEqual({ free: "flint", busy: ["sumi"], gone: [] });
     expect(
       routedFor(
         state("sumi flint", [
@@ -165,21 +166,27 @@ describe("kiwi spawn --role gives the work to a routed agent first", () => {
           { owner: "flint", state: "todo" },
         ]),
         "reviewer",
+        all,
       ),
-    ).toEqual({ busy: ["sumi", "flint"] });
-    expect(routedFor(state("sumi", [{ owner: "sumi", state: "done" }]), "reviewer")).toEqual({ free: "sumi", busy: [] });
+    ).toEqual({ busy: ["sumi", "flint"], gone: [] });
+    expect(routedFor(state("sumi", [{ owner: "sumi", state: "done" }]), "reviewer", all)).toEqual({ free: "sumi", busy: [], gone: [] });
   });
 
   test("no route, someone gone, a person or the lead routes nowhere", () => {
-    expect(routedFor(state(undefined), "reviewer")).toEqual({ busy: [] });
-    expect(routedFor(state("sumi"), "coder")).toEqual({ busy: [] });
-    expect(routedFor(state("ghost away jo lead"), "reviewer")).toEqual({ busy: [] });
+    expect(routedFor(state(undefined), "reviewer", all)).toEqual({ busy: [], gone: [] });
+    expect(routedFor(state("sumi"), "coder", all)).toEqual({ busy: [], gone: [] });
+    expect(routedFor(state("ghost away jo lead"), "reviewer", all)).toEqual({ busy: [], gone: [] });
   });
 
-  test("an ended agent, or one nobody can reach, is passed over: the next name gets the work, or a new agent starts, and neither is called busy", () => {
-    expect(routedFor(state("sumi flint", [], ["sumi"]), "reviewer")).toEqual({ free: "flint", busy: [] });
-    expect(routedFor(state("sumi", [], ["sumi"]), "reviewer")).toEqual({ busy: [] });
-    expect(routedFor(state("sumi flint"), "reviewer", (n) => n !== "sumi")).toEqual({ free: "flint", busy: [] });
-    expect(routedFor(state("sumi flint", [{ owner: "flint", state: "doing" }]), "reviewer", (n) => n !== "sumi")).toEqual({ busy: ["flint"] });
+  test("an ended agent, or one nobody can reach, is passed over: the next name gets the work, or a new agent starts and the reason is told", () => {
+    expect(routedFor(state("sumi flint", [], ["sumi"]), "reviewer", all)).toEqual({ free: "flint", busy: [], gone: ["sumi"] });
+    expect(routedFor(state("sumi flint"), "reviewer", (n) => n !== "sumi")).toEqual({ free: "flint", busy: [], gone: ["sumi"] });
+    const nobody = routedFor(state("sumi flint"), "reviewer", () => false);
+    expect(nobody).toEqual({ busy: [], gone: ["sumi", "flint"] });
+    expect(routeLine("reviewer", nobody)).toBe("@sumi and @flint are routed for reviewer but ended or can't be reached, so a new agent starts");
+    const mixed = routedFor(state("sumi flint", [{ owner: "flint", state: "doing" }]), "reviewer", (n) => n !== "sumi");
+    expect(mixed).toEqual({ busy: ["flint"], gone: ["sumi"] });
+    expect(routeLine("reviewer", mixed)).toBe("@flint is routed for reviewer but busy; @sumi is routed for reviewer but ended or can't be reached, so a new agent starts");
+    expect(routeLine("reviewer", { busy: [], gone: [] })).toBeUndefined();
   });
 });

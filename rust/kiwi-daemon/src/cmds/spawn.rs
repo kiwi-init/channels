@@ -1004,13 +1004,16 @@ fn model_words(m: &RoleModel) -> String {
     }
 }
 
-fn routed_for(
-    state: &kiwi_core::state::ChannelState,
-    role: &str,
-    reaches: Option<Reaches>,
-) -> (Option<String>, Vec<String>) {
-    let free = free_agents(state, reaches);
-    let mut busy = Vec::new();
+#[derive(Debug, Default, PartialEq)]
+struct Routed {
+    free: Option<String>,
+    busy: Vec<String>,
+    gone: Vec<String>,
+}
+
+fn routed_for(state: &kiwi_core::state::ChannelState, role: &str, reaches: Reaches) -> Routed {
+    let free = free_agents(state, Some(reaches));
+    let mut out = Routed::default();
     let route_val = state
         .facts
         .get(&format!("{ROUTE_FACT}{role}"))
@@ -1024,17 +1027,36 @@ fn routed_for(
             || is_person(m)
             || m.kind == Some(MemberKind::Computer)
             || state.lead.as_deref() == Some(name.as_str())
-            || is_ended(state, &name)
-            || reaches.is_some_and(|r| !r(&name))
         {
             continue;
         }
-        if free.iter().any(|f| f == &name) {
-            return (Some(name), busy);
+        if free.contains(&name) {
+            out.free = Some(name);
+            return out;
         }
-        busy.push(name);
+        if is_ended(state, &name) || !reaches(&name) {
+            out.gone.push(name);
+        } else {
+            out.busy.push(name);
+        }
     }
-    (None, busy)
+    out
+}
+
+fn route_line(role: &str, routed: &Routed) -> Option<String> {
+    let passed = |names: &[String], why: &str| {
+        let at: Vec<String> = names.iter().map(|n| format!("@{n}")).collect();
+        let verb = if names.len() == 1 { "is" } else { "are" };
+        (!names.is_empty()).then(|| format!("{} {verb} routed for {role} but {why}", listed(&at)))
+    };
+    let parts: Vec<String> = [
+        passed(&routed.busy, "busy"),
+        passed(&routed.gone, "ended or can't be reached"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| format!("{}, so a new agent starts", parts.join("; ")))
 }
 
 fn pick_model_for(
@@ -1177,14 +1199,15 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         _ => None,
     };
     let fresh = c.args.get("new").and_then(Value::as_bool) == Some(true);
-    let (routed_free, routed_busy) = match role.as_deref() {
+    let routed = match role.as_deref() {
         Some(r) if !fresh && state.facts.contains_key(&format!("{ROUTE_FACT}{r}")) => {
             let online = crate::presence::online(shared, &alias, &me).await?;
-            routed_for(&state, r, reaches_of(&online).as_ref().map(|r| r as _))
+            let reaches = reaches_of(&online);
+            routed_for(&state, r, &|n| reaches.as_ref().is_some_and(|r| r(n)))
         }
-        _ => (None, vec![]),
+        _ => Routed::default(),
     };
-    if let Some(free) = routed_free {
+    if let Some(free) = &routed.free {
         let give = match task_ref {
             Some(t) => format!("kiwi task assign {} {free}", task_id(t.id)),
             None => format!("kiwi task add \"…\" --owner {free}"),
@@ -1291,17 +1314,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 
     note_spawned(&shared.home, &alias, &handle, &me);
 
-    let busy_line = if routed_busy.is_empty() {
-        None
-    } else {
-        let names: Vec<String> = routed_busy.iter().map(|n| format!("@{n}")).collect();
-        let verb = if routed_busy.len() == 1 { "is" } else { "are" };
-        Some(format!(
-            "{} {verb} routed for {} but busy, so a new agent starts",
-            listed(&names),
-            role.as_deref().unwrap_or("")
-        ))
-    };
+    let passed_over = route_line(role.as_deref().unwrap_or(""), &routed);
     let start_line = said(
         &handle,
         nick.as_deref(),
@@ -1311,7 +1324,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         &dir_str,
         &log_str,
     );
-    let mut lines: Vec<String> = [area_line, busy_line, Some(start_line)]
+    let mut lines: Vec<String> = [area_line, passed_over, Some(start_line)]
         .into_iter()
         .flatten()
         .collect();
@@ -1319,8 +1332,11 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     data.insert("handle".into(), json!(handle));
     data.insert("dir".into(), json!(dir_str));
     data.insert("place".into(), json!(log_str));
-    if !routed_busy.is_empty() {
-        data.insert("busy".into(), json!(routed_busy));
+    if !routed.busy.is_empty() {
+        data.insert("busy".into(), json!(routed.busy));
+    }
+    if !routed.gone.is_empty() {
+        data.insert("gone".into(), json!(routed.gone));
     }
 
     let handle_wait = handle.clone();
@@ -1943,24 +1959,40 @@ mod tests {
             }
             s
         };
-        let gone = |n: &str| n != "sumi";
-        let to = |name: &str| (Some(name.to_string()), Vec::<String>::new());
+        let all = |_: &str| true;
+        let one = |n: &str| n != "sumi";
+        let none = |_: &str| false;
+        let to = |free: Option<&str>, gone: &[&str]| Routed {
+            free: free.map(str::to_string),
+            busy: vec![],
+            gone: gone.iter().map(|n| n.to_string()).collect(),
+        };
+        let both = state("sumi flint", &[]);
+        let ended = state("sumi flint", &["sumi"]);
+        assert_eq!(routed_for(&both, "reviewer", &all), to(Some("sumi"), &[]));
         assert_eq!(
-            routed_for(&state("sumi flint", &[]), "reviewer", None),
-            to("sumi")
+            routed_for(&ended, "reviewer", &all),
+            to(Some("flint"), &["sumi"])
         );
         assert_eq!(
-            routed_for(&state("sumi flint", &["sumi"]), "reviewer", None),
-            to("flint")
+            routed_for(&both, "reviewer", &one),
+            to(Some("flint"), &["sumi"])
         );
+        let nobody = routed_for(&both, "reviewer", &none);
+        assert_eq!(nobody, to(None, &["sumi", "flint"]));
         assert_eq!(
-            routed_for(&state("sumi", &["sumi"]), "reviewer", None),
-            (None, vec![])
+            route_line("reviewer", &nobody).unwrap(),
+            "@sumi and @flint are routed for reviewer but ended or can't be reached, so a new agent starts"
         );
+        let mixed = Routed {
+            busy: vec!["flint".into()],
+            ..to(None, &["sumi"])
+        };
         assert_eq!(
-            routed_for(&state("sumi flint", &[]), "reviewer", Some(&gone)),
-            to("flint")
+            route_line("reviewer", &mixed).unwrap(),
+            "@flint is routed for reviewer but busy; @sumi is routed for reviewer but ended or can't be reached, so a new agent starts"
         );
+        assert_eq!(route_line("reviewer", &Routed::default()), None);
     }
 
     #[tokio::test(flavor = "current_thread")]

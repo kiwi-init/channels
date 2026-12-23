@@ -40,6 +40,15 @@ describe("T100: each headless turn records its session and commit in the room's 
     expect(listed[0]).toMatchObject({ seat: coord.handle, session: ev.session, commit: ev.commit ?? null, harness: "claude" });
   });
 
+  test("a runner that starts an ended agent again clears its end", async () => {
+    env = await createHeadlessE2e({ stub: { autoListen: true } });
+    await env.owner.ownerCh.send("", { kind: "event", ev: { op: "fact.set", key: "ended.clever-fox", value: "its work is done" } });
+    const facts = async () => fold((await env!.owner.ownerCh.history(0)).messages, rosterOf(await env!.owner.ownerCh.members()), Date.now()).facts;
+    expect((await facts()).has("ended.clever-fox")).toBe(true);
+    await env.spawnCoordinator({ handle: "clever-fox" });
+    await env.until(async () => !(await facts()).has("ended.clever-fox"), "the runner cleared the end");
+  });
+
   test("a turn that ends just before the runner is stopped is still recorded (T686)", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true }, env: { KIWI_POLL_MS: "30000" } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { backAfterEnd, endedNow, finishedAgents, isEnded } from "@kiwi/core/finished.ts";
+import { endedNow, finishedAgents, isEnded } from "@kiwi/core/finished.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 
 const member = (name: string, more: Record<string, unknown> = {}) => [name, { name, kind: "agent", active: true, owner: false, ...more }] as const;
@@ -40,12 +40,7 @@ describe("T705: which spawned agents have finished", () => {
     expect(endedNow(undefined, [turn(50)])).toBe(false);
   });
 
-  test("the channel's state says the same: the end holds until a turn from another session, a second turn, or a new join", () => {
-    const ended = { seq: 10 };
-    expect(backAfterEnd(ended, undefined, "s1")).toBe(false);
-    expect(backAfterEnd(ended, { seq: 9, session: "s1" }, "s1")).toBe(false);
-    expect(backAfterEnd(ended, { seq: 9, session: "s1" }, "s2")).toBe(true);
-    expect(backAfterEnd(ended, { seq: 11, session: "s1" }, "s1")).toBe(true);
+  test("an agent is ended while its note is there and it hasn't joined again since", () => {
     const s = (joined: number) => ({ members: new Map([member("fox", { joined })]), facts: new Map([["ended.fox", { ts: 100 }]]) }) as unknown as Parameters<typeof isEnded>[0];
     expect(isEnded(s(50), "fox")).toBe(true);
     expect(isEnded(s(110), "fox")).toBe(false);

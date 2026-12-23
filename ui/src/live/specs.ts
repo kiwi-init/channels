@@ -45,7 +45,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
 export function freeOf(state: ChannelState, agents: ReadonlyMap<string, AgentState>): string[] {
   return freeAgents(state, (name) => {
     const agent = agents.get(name)
-    return !!agent && !isDown(agent)
+    return !!agent && !isDown(agent) && agent.kind !== "starting"
   })
 }
 

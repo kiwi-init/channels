@@ -771,9 +771,6 @@ impl Cursor {
                 if p.reset.is_some() {
                     m.reset = p.reset.clone();
                 }
-                if p.turn.is_some() {
-                    m.turn = p.turn.clone();
-                }
             }
         }
         let owner_name = members
@@ -3325,7 +3322,6 @@ impl Cursor {
                     messages: m.messages,
                     ops: m.ops.clone(),
                     reset: m.reset.clone(),
-                    turn: m.turn.clone(),
                 })
                 .collect(),
             lead: self.lead.clone(),

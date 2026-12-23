@@ -344,7 +344,6 @@ export function cursor(
       m.messages = p.messages;
       if (p.ops) m.ops = { ...p.ops };
       if (p.reset) m.reset = p.reset;
-      if (p.turn) m.turn = p.turn;
     }
   }
   const ownerName = [...members.values()].find((x) => x.owner)?.name ?? "owner";
@@ -1134,7 +1133,6 @@ export function cursor(
           messages: m.messages,
           ...(m.ops ? { ops: { ...m.ops } } : {}),
           ...(m.reset ? { reset: m.reset } : {}),
-          ...(m.turn ? { turn: m.turn } : {}),
         })),
         lead,
         charter: ctx.charter,

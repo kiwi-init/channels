@@ -7,10 +7,6 @@ export function isEnded(state: Pick<ChannelState, "facts" | "members">, name: st
   return !!fact && (state.members.get(name)?.joined ?? 0) <= fact.ts;
 }
 
-export function backAfterEnd(ended: { seq: number }, last: { seq: number; session: string } | undefined, session: string): boolean {
-  return !!last && (last.seq > ended.seq || last.session !== session);
-}
-
 export interface Finished {
   name: string;
   tasks: number[];
