@@ -896,21 +896,10 @@ mod tests {
             _ => ("wren", format!("note {seq}")),
         })
         .await;
-        let home = tempfile::tempdir().unwrap();
+        let (home, d) = ch.daemon().await;
         let h = home.path();
-        for who in [&ch.wren, &ch.crow] {
-            crate::session::join::save_identity(h, "ROOM", who).unwrap();
-        }
-        let config = serde_json::json!({ "channels": { "main": ch.config() } });
-        std::fs::write(h.join("config.json"), config.to_string()).unwrap();
-        let d = crate::Daemon::start(h, crate::Plugins::default())
-            .await
-            .unwrap();
         let shared = d.shared.clone();
         let cursor = || shared.store.cursor_read(h, "main", "wren").unwrap();
-        shared.store.cursor_write(h, "main", "wren", 10).unwrap();
-        let crow = shared.session("main", "crow").unwrap();
-        crow.lock().await.state(&shared.store, 5_000).await.unwrap();
         if dropped {
             ch.kept.lock().unwrap().oldest = 300;
         }

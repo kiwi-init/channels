@@ -532,4 +532,93 @@ mod tests {
         assert_eq!(bare.who.harness, None);
         assert_eq!(bare.mode, Mode::Stream);
     }
+
+    async fn picky_webhook(mut no: usize) -> (String, Arc<std::sync::Mutex<Vec<Value>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", l.local_addr().unwrap());
+        let posts = Arc::new(std::sync::Mutex::new(vec![]));
+        let got = posts.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut raw = vec![];
+                let mut chunk = [0u8; 4096];
+                let body = loop {
+                    let n = s.read(&mut chunk).await.unwrap_or(0);
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw);
+                    let body = text
+                        .split_once("\r\n\r\n")
+                        .and_then(|(_, b)| serde_json::from_str::<Value>(b).ok());
+                    if n == 0 || body.is_some() {
+                        break body;
+                    }
+                };
+                let status = if no > 0 { "500 No" } else { "200 OK" };
+                no = no.saturating_sub(1);
+                got.lock().unwrap().extend(body);
+                let answer =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                let _ = s.write_all(answer.as_bytes()).await;
+            }
+        });
+        (url, posts)
+    }
+
+    #[tokio::test]
+    async fn a_webhook_that_refuses_the_notice_gets_it_again_before_anything_else() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(850, |seq| match seq {
+            700 => ("ash", "@wren look".into()),
+            _ => ("wren", format!("note {seq}")),
+        })
+        .await;
+        let (home, d) = ch.daemon().await;
+        let shared = d.shared.clone();
+        ch.kept.lock().unwrap().oldest = 300;
+        let (url, posts) = picky_webhook(2).await;
+        let hook = Hook { url, secret: None };
+        let (tx, _rx) = tokio::sync::mpsc::channel(64);
+        let (_hang_up, gone) = tokio::sync::watch::channel(false);
+        let f = Frames {
+            out: crate::sock::Out::to(tx),
+            id: 1,
+            conn: 1,
+            gone,
+            ticket: None,
+        };
+        let c = CmdParams::default();
+        let seat = shared.session("main", "wren").unwrap();
+        let cursor = || shared.store.cursor_read(home.path(), "main", "wren");
+        let d_chat = kiwi_core::agent_state::Delivery {
+            chat: true,
+            ..Default::default()
+        };
+        for _ in 0..300 {
+            let u = seat
+                .lock()
+                .await
+                .unread(&shared.store, 5_000, &d_chat)
+                .await;
+            if u.unwrap().gone.is_some() {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        for _ in 0..2 {
+            let n = hand(&shared, &seat, "main", "wren", "kiwi", &c, &f, Some(&hook)).await;
+            assert!(matches!(n, Ok(0)));
+            assert_eq!(cursor().unwrap(), Some(10));
+        }
+        let n = hand(&shared, &seat, "main", "wren", "kiwi", &c, &f, Some(&hook)).await;
+        assert!(matches!(n, Ok(2)));
+        let said: Vec<Value> = posts.lock().unwrap().clone();
+        let kinds: Vec<&str> = said.iter().filter_map(|p| p["kind"].as_str()).collect();
+        assert_eq!(kinds, ["notice", "notice", "notice", "msg"]);
+        assert!(said[2]["text"].as_str().unwrap().contains("#11 to #299"));
+        assert_eq!(said[3]["seq"], 700);
+        assert_eq!(cursor().unwrap(), Some(299));
+        shared.stop();
+        d.wait().await;
+    }
 }

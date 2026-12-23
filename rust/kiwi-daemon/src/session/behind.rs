@@ -10,10 +10,13 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 const CHUNK: i64 = if cfg!(test) { 250 } else { 500 };
 const FOUND_KEPT: usize = 200;
-const SCANS_KEPT: usize = 4;
+const SMALLEST_CHUNK: i64 = 25;
+const SCAN_KEPT_FOR: Duration = Duration::from_secs(600);
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
 const FIRST_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 5_000 });
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
@@ -41,7 +44,16 @@ struct Scan {
     held: Option<i64>,
     found: Vec<Message>,
     gone: Option<Range>,
-    running: Option<u64>,
+    running: Option<(u64, JoinHandle<()>)>,
+    looked: Instant,
+}
+
+impl Drop for Scan {
+    fn drop(&mut self) {
+        if let Some((_, task)) = self.running.take() {
+            task.abort();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -91,7 +103,12 @@ impl Scan {
             found: vec![],
             gone: None,
             running: None,
+            looked: Instant::now(),
         }
+    }
+
+    fn runs(&self) -> bool {
+        self.running.as_ref().is_some_and(|(_, t)| !t.is_finished())
     }
 
     fn still_holds(&self, state: &ChannelState, me: &str, since: i64) -> bool {
@@ -127,16 +144,14 @@ impl Behind {
     }
 
     fn put(&mut self, d: &Delivery, scan: Scan) {
-        self.scans.retain(|(of, _)| of != d);
-        if self.scans.len() >= SCANS_KEPT {
-            self.scans.remove(0);
-        }
+        self.scans
+            .retain(|(of, scan)| of != d && (scan.runs() || scan.looked.elapsed() < SCAN_KEPT_FOR));
         self.scans.push((d.clone(), scan));
     }
 }
 
-async fn piece(a: &mut Access, to: i64, end: i64) -> Result<Option<Piece>, Refusal> {
-    let upto = end.min(to + CHUNK);
+async fn piece(a: &mut Access, to: i64, end: i64, chunk: i64) -> Result<Option<Piece>, Refusal> {
+    let upto = end.min(to + chunk);
     let page = history::range(a, to, upto, crate::store::now_ms()).await?;
     if page.through > to {
         let to = page.through;
@@ -170,13 +185,17 @@ async fn fetch_older(
     mut end: i64,
 ) {
     let mut pause = FIRST_PAUSE;
+    let mut chunk = CHUNK;
     loop {
         let got = {
             let Ok(_permit) = FETCHES.acquire().await else {
                 return;
             };
-            tokio::time::timeout(ANSWER_WAIT, piece(&mut access, to, end)).await
+            tokio::time::timeout(ANSWER_WAIT, piece(&mut access, to, end, chunk)).await
         };
+        if got.is_err() {
+            chunk = (chunk / 2).max(SMALLEST_CHUNK);
+        }
         let Some(seat) = way.seat.upgrade() else {
             return;
         };
@@ -264,6 +283,7 @@ impl Session {
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
+        scan.looked = Instant::now();
         scan.found
             .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
         scan.gone = scan.gone.filter(|(_, last)| *last > since);
@@ -292,13 +312,12 @@ impl Session {
         let Some(scan) = self.behind.scan(d) else {
             return;
         };
-        let waits = !scan.found.is_empty() || scan.gone.is_some() || scan.running.is_some();
+        let waits = !scan.found.is_empty() || scan.gone.is_some() || scan.runs();
         if scan.to >= end || waits {
             return;
         }
-        scan.running = Some(id);
         let to = scan.to;
-        tokio::spawn(fetch_older(
+        let task = tokio::spawn(fetch_older(
             way,
             id,
             self.access.clone(),
@@ -307,10 +326,15 @@ impl Session {
             to,
             end,
         ));
+        if let Some(scan) = self.behind.scan(d) {
+            scan.running = Some((id, task));
+        }
     }
 
     fn still_fetches(&mut self, id: u64, d: &Delivery) -> bool {
-        self.behind.scan(d).is_some_and(|s| s.running == Some(id))
+        self.behind
+            .scan(d)
+            .is_some_and(|s| s.running.as_ref().is_some_and(|(now, _)| *now == id))
     }
 
     fn take_older(&mut self, id: u64, d: &Delivery, state: &ChannelState, got: Piece) -> Next {
@@ -350,7 +374,7 @@ impl Session {
         if scan.found.is_empty() && scan.gone.is_none() && to < end {
             return Next::Fetch { to, end };
         }
-        scan.running = None;
+        drop(scan.running.take());
         match scan.found.is_empty() && scan.gone.is_none() {
             true => Next::Over,
             false => Next::Ready,
@@ -385,7 +409,7 @@ impl Session {
         self.behind
             .scans
             .iter()
-            .any(|(_, scan)| scan.to < end && scan.found.is_empty() && scan.running.is_none())
+            .any(|(_, scan)| scan.to < end && scan.found.is_empty() && !scan.runs())
     }
 
     pub(super) fn fetch_next(&mut self, state: &ChannelState, d: &Delivery) {
@@ -482,9 +506,12 @@ pub(crate) mod tests {
                     }
                     let text = String::from_utf8_lossy(&raw).to_string();
                     let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
-                    let answer = kept.lock().unwrap().answer(&path);
-                    let Some((status, body)) = answer else {
-                        return std::future::pending().await;
+                    let (status, body) = loop {
+                        let answer = kept.lock().unwrap().answer(&path);
+                        if let Some(answer) = answer {
+                            break answer;
+                        }
+                        tokio::time::sleep(Duration::from_millis(20)).await;
                     };
                     let body = body.to_string();
                     let head = format!(
@@ -563,6 +590,24 @@ pub(crate) mod tests {
                 "roomId": "ROOM", "relay": self.url, "ownerPk": self.ash.pk,
                 "epoch": 0, "keys": { "0": self.key },
             })
+        }
+
+        pub(crate) async fn daemon(&self) -> (tempfile::TempDir, crate::Daemon) {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            for who in [&self.wren, &self.crow] {
+                crate::session::join::save_identity(h, "ROOM", who).unwrap();
+            }
+            let config = json!({ "channels": { "main": self.config() } });
+            std::fs::write(h.join("config.json"), config.to_string()).unwrap();
+            let d = crate::Daemon::start(h, crate::Plugins::default())
+                .await
+                .unwrap();
+            let store = &d.shared.store;
+            store.cursor_write(h, "main", "wren", 10).unwrap();
+            let crow = d.shared.session("main", "crow").unwrap();
+            crow.lock().await.state(store, 5_000).await.unwrap();
+            (home, d)
         }
 
         fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
@@ -896,5 +941,157 @@ pub(crate) mod tests {
         assert_eq!(count.unwrap(), (300, true));
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(ch.kept.lock().unwrap().reads.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_fetched_message_between_two_is_not_saved() {
+        use kiwi_proto::crypto::{new_channel_key, room_box_info, seal, seal_to};
+        let ch = Channel::chatter(850, &[]).await;
+        let room = new_channel_key();
+        let event = |seq: i64, ev: Value| {
+            let p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ev": ev, "ts": 1});
+            let p = ch.ash.sign(p.as_object().unwrap()).unwrap();
+            let s = seal(&ch.key, "ROOM", &Value::Object(p), false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let inside = |v: Value| {
+            let s = seal(&room, "ROOM/room/r1/1", &v, false).unwrap();
+            json!({"iv": s.iv, "ct": s.ct})
+        };
+        let both: Vec<Value> = [&ch.ash, &ch.wren]
+            .map(|who| json!({"name": who.name, "pk": who.pk}))
+            .into();
+        let keys = [&ch.ash, &ch.wren].map(|who| {
+            seal_to(
+                who.xpk.as_deref().unwrap(),
+                &room,
+                &room_box_info("ROOM", "r1", 1),
+            )
+            .unwrap()
+        });
+        let sealed = event(
+            5,
+            json!({"op": "room.seal", "id": "r1", "n": 1, "keys": keys, "meta": inside(json!({"name": "two", "members": both}))}),
+        );
+        let words = json!({"v": 1, "id": "in11", "from": "ash", "kind": "msg", "body": "@wren between us", "ts": 1});
+        let words = ch.ash.sign(words.as_object().unwrap()).unwrap();
+        let mut letter = inside(Value::Object(words));
+        letter["op"] = json!("room.msg");
+        letter["room"] = json!("r1");
+        letter["n"] = json!(1);
+        {
+            let mut kept = ch.kept.lock().unwrap();
+            kept.envs[4] = sealed;
+            kept.envs[10] = event(11, letter);
+        }
+        ch.trimmed().await;
+        let before = ch.stored();
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(u.messages[0].body, "@wren between us");
+        ch.look(&wren, &for_me()).await;
+        ch.take(&wren, &u, None).await;
+        ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert_eq!(ch.stored(), before);
+        let db = std::fs::read(ch.dir.path().join("kiwi.db")).unwrap();
+        let wal = std::fs::read(ch.dir.path().join("kiwi.db-wal")).unwrap_or_default();
+        for file in [db, wal] {
+            assert!(!String::from_utf8_lossy(&file).contains("between us"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_that_outlives_its_member_changes_nothing() {
+        let ch = Channel::chatter(850, &[11]).await;
+        let (home, d) = ch.daemon().await;
+        let shared = d.shared.clone();
+        ch.mood(Mood::Hangs);
+        let before = shared.session("main", "wren").unwrap();
+        let look = before
+            .lock()
+            .await
+            .unread(&shared.store, 5_000, &for_me())
+            .await;
+        assert!(look.unwrap().open);
+        while ch.kept.lock().unwrap().reads.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let again = Identity::generate("wren");
+        crate::session::join::save_identity(home.path(), "ROOM", &again).unwrap();
+        let key = ("main".to_string(), "wren".to_string());
+        shared.sessions.lock().unwrap().remove(&key);
+        let after = shared.session("main", "wren").unwrap();
+        assert_eq!(after.lock().await.access.id.pk, again.pk);
+        shared
+            .store
+            .cursor_write(home.path(), "main", "wren", 850)
+            .unwrap();
+        let mut told = shared.agent("main", "wren").unwrap().older.subscribe();
+        ch.mood(Mood::Fine);
+        for _ in 0..200 {
+            let ended = before
+                .lock()
+                .await
+                .behind
+                .scans
+                .iter()
+                .all(|(_, s)| !s.runs());
+            if ended {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut old = before.lock().await;
+        let scan = old.behind.scan(&for_me()).unwrap();
+        assert!(!scan.runs());
+        assert_eq!((scan.to, scan.found.len()), (10, 0));
+        assert!(after.lock().await.behind.scans.is_empty());
+        assert!(told.try_recv().is_err());
+        let cursor = shared.store.cursor_read(home.path(), "main", "wren");
+        assert_eq!(cursor.unwrap(), Some(850));
+        drop(old);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn many_kinds_of_reading_at_once_all_get_on() {
+        let ch = Channel::chatter(850, &[500]).await;
+        ch.trimmed().await;
+        let wren = ch.seat(&ch.wren);
+        let kinds: Vec<Delivery> = (1..=6)
+            .map(|thread| Delivery {
+                thread: Some(thread),
+                ..Default::default()
+            })
+            .collect();
+        let mut open = kinds.len();
+        for _ in 0..100 {
+            open = 0;
+            for d in &kinds {
+                open += usize::from(ch.look(&wren, d).await.open);
+            }
+            if open == 0 {
+                break;
+            }
+        }
+        assert_eq!(open, 0);
+    }
+
+    #[tokio::test]
+    async fn a_scan_whose_task_died_starts_again() {
+        let ch = Channel::chatter(850, &[11]).await;
+        ch.trimmed().await;
+        ch.mood(Mood::Hangs);
+        let wren = ch.seat(&ch.wren);
+        ch.look(&wren, &for_me()).await;
+        {
+            let mut s = wren.lock().await;
+            let scan = s.behind.scan(&for_me()).unwrap();
+            scan.running.as_ref().unwrap().1.abort();
+        }
+        ch.mood(Mood::Fine);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [11]);
     }
 }
