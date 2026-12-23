@@ -10,6 +10,7 @@ export const FLOWS: string[] = [
   "send-once",
   "not-the-relay",
   "cache-trim",
+  "deleted-in-old-room",
   ...budget,
   "join-seats",
   "join-seats-review",

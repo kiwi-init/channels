@@ -1,7 +1,7 @@
 import type { Channel } from "@kiwi/core/client.ts";
 import { b64url, fromB64url, newChannelKey, newRoomId, seal, sealTo } from "@kiwi/core/crypto.ts";
 import { sign, type Identity } from "@kiwi/core/identity.ts";
-import { PROTOCOL_VERSION } from "@kiwi/core/protocol.ts";
+import { PROTOCOL_VERSION, type Event } from "@kiwi/core/protocol.ts";
 import type { RoomMeta, RoomSeal } from "@kiwi/core/room-rules.ts";
 
 export type OldPick = { name: string; pk: string; xpk: string };
@@ -52,8 +52,16 @@ export class OldRoom {
     return this.ch.send("changed a private room", { kind: "event", ev: { op: "room.seal", ...(await prove(this.channel, sealed, this.key)) } });
   }
 
-  async letter(from: Identity, body: string): Promise<number> {
-    const inner = await sign(from, { v: PROTOCOL_VERSION, id: crypto.randomUUID(), from: from.name, kind: "msg" as const, body, room: this.id, ts: Date.now() });
+  letter(from: Identity, body: string): Promise<number> {
+    return this.sealed(from, { kind: "msg", body });
+  }
+
+  change(from: Identity, ev: Extract<Event, { op: "msg.edit" | "msg.delete" }>): Promise<number> {
+    return this.sealed(from, { kind: "event", body: "", ev });
+  }
+
+  private async sealed(from: Identity, said: { kind: "msg"; body: string } | { kind: "event"; body: string; ev: Event }): Promise<number> {
+    const inner = await sign(from, { v: PROTOCOL_VERSION, id: crypto.randomUUID(), from: from.name, ...said, room: this.id, ts: Date.now() });
     const letter = { room: this.id, n: this.n, ...(await seal(this.key, bound(this.channel, this.id, this.n), inner)) };
     return this.ch.send("A message in a private room. Update Kiwi to read it.", { kind: "event", ev: { op: "room.msg", ...letter } });
   }

@@ -1298,6 +1298,23 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
+        fn sealed_change(&self, id: &kiwi_proto::Identity, seq: i64, ev: Value) -> Value {
+            use kiwi_proto::crypto::seal;
+            let signed = |rest: Value| {
+                let mut p = json!({"v": 1, "from": id.name, "kind": "event", "body": "", "ts": 1});
+                p.as_object_mut()
+                    .unwrap()
+                    .extend(rest.as_object().unwrap().clone());
+                Value::Object(id.sign(p.as_object().unwrap()).unwrap())
+            };
+            let inner = signed(json!({"id": format!("inner{seq}"), "room": "r1", "ev": ev}));
+            let s = seal(&self.room_key, "ROOM/room/r1/1", &inner, false).unwrap();
+            let ev = json!({"op": "room.msg", "room": "r1", "n": 1, "iv": s.iv, "ct": s.ct});
+            let outer = signed(json!({"id": format!("m{seq}"), "ev": ev}));
+            let s = seal(&self.key, "ROOM", &outer, false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        }
+
         fn on_disk(&self, name: &str) -> String {
             ["", "-wal"]
                 .map(|end| std::fs::read(self.dir.path().join(format!("{name}{end}"))))
@@ -1492,6 +1509,71 @@ pub(crate) mod tests {
         r.server.abort();
     }
 
+    #[tokio::test]
+    async fn a_deleted_private_message_shows_no_text_and_its_room_none_to_an_outsider() {
+        const EDITED: &str = "the spare key is under the red pot";
+        for (before, after) in [(0, 900), (900, 4)] {
+            let mut r = private_room(before, after).await;
+            let store = r.store("kiwi.db");
+            let was = r.look(&r.inside, &store).await;
+            assert!(private_text_in(&was, "wren").contains(&"log: letter".to_owned()));
+            clean(&r.look(&r.outside, &store).await);
+            let trimmed =
+                |r: &PrivateRoom| store.base_read(r.dir.path(), "ROOM").unwrap().is_some();
+            assert_eq!(trimmed(&r), before > 0);
+
+            let (letter, ask, top) = (before + 2, before + 3, r.envs.len() as i64);
+            let edit = json!({"op": "msg.edit", "seq": letter, "body": EDITED});
+            let more = [
+                r.sealed_change(&r.owner, top + 1, edit),
+                r.sealed_change(
+                    &r.owner,
+                    top + 2,
+                    json!({"op": "msg.delete", "seq": letter}),
+                ),
+                r.sealed_change(&r.inside, top + 3, json!({"op": "msg.delete", "seq": ask})),
+            ];
+            r.envs.extend(more);
+            r.serve(1, Value::Null).await;
+            for id in [&r.inside, &r.outside, &r.inside] {
+                let member = id.name == "wren";
+                let mut s = r.session(id);
+                store.cursor_write(r.dir.path(), "ch", &id.name, 0).unwrap();
+                let unread = s
+                    .unread(
+                        &store,
+                        50_000,
+                        &kiwi_core::agent_state::Delivery {
+                            all: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let told = json!(unread.messages).to_string();
+                for text in [LETTER, EDITED, PRIVATE_ASK] {
+                    assert!(!told.contains(text), "{} was told {text}", id.name);
+                }
+                assert_eq!(told.contains("any news?"), member);
+                assert_eq!(unread.state.deleted.contains_key(&letter), member);
+                let view = s.state(&store, 50_000).await.unwrap();
+                let shown = s
+                    .message(letter, &view.messages, &view.state)
+                    .await
+                    .unwrap()
+                    .map(|m| super::super::not_shown::as_kept(m, &view.state).body);
+                assert_eq!(shown.as_deref(), member.then_some("[deleted]"));
+            }
+            clean(&r.look(&r.outside, &store).await);
+            assert_eq!(trimmed(&r), before > 0);
+            let left = r.on_disk("kiwi.db");
+            for text in [LETTER, EDITED, PRIVATE_ASK] {
+                assert!(!left.contains(text), "{text} is on the disk");
+            }
+            r.server.abort();
+        }
+    }
+
     fn clean(view: &View) {
         assert_eq!(private_text_in(view, "finch"), Vec::<String>::new());
     }
@@ -1650,8 +1732,9 @@ pub(crate) mod tests {
                 .escalate(&store, "and now?", Some(2), EscalateAsk::default())
                 .await;
             if !member {
-                assert_eq!(said.unwrap_err().text(), "no message #2");
-                assert_eq!(asked.unwrap_err().text(), "no message #2");
+                let refused = super::super::not_shown::not_shown(2);
+                assert_eq!(said.unwrap_err().text(), refused);
+                assert_eq!(asked.unwrap_err().text(), refused);
             }
             let outside = r.look(&r.outside, &store).await;
             assert_eq!(private_text_in(&outside, "finch"), Vec::<String>::new());

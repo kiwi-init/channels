@@ -26,8 +26,7 @@ process.env.KIWI_HOME = home;
 let server: ReturnType<typeof startRelay> | undefined;
 let relay = "";
 let roomId = "";
-let earlyLetter = 0;
-let lateLetter = 0;
+let letters: number[] = [];
 type Changed = { removed: number; edit: number; above: number; below: number; kept: number; keptEdit: number };
 let ownerCh: Channel;
 let early: Changed;
@@ -59,7 +58,6 @@ beforeAll(async () => {
   ownerCh = new Channel(made.access, relay, owner);
   await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } });
   await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
-  earlyLetter = await ownerCh.send("", { kind: "event", ev: letter });
   early = await changed(ownerCh);
   await Promise.all(
     senders.map(async (s) => {
@@ -69,7 +67,7 @@ beforeAll(async () => {
   );
   await ownerCh.send("late task", { kind: "event", ev: { op: "task.add", title: "a task from late on" } });
   late = await changed(ownerCh);
-  lateLetter = await ownerCh.send("", { kind: "event", ev: letter });
+  letters = [await ownerCh.send("", { kind: "event", ev: letter }), await ownerCh.send("", { kind: "event", ev: letter })];
   await ownerCh.send("the last word");
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, reader)), relay, code: made.code, as: "claude" } } });
   saveIdentity(reader, roomId);
@@ -120,7 +118,7 @@ test("a message that can't be shown gives the same words and exit code, whatever
   await kiwi(["status"]);
   for (const flags of [[], ["--json"], ["--raw"]]) {
     const seen = new Set<string>();
-    for (const seq of [earlyLetter, lateLetter, 999_999]) {
+    for (const seq of [...letters, 999_999]) {
       const { code, out, err } = await ran(["show", String(seq), ...flags]);
       expect(code).not.toBe(0);
       expect(out + err).toContain(`#${seq} can't be shown here`);
