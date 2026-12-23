@@ -855,10 +855,10 @@ function muxSocket(req: Request, env: Env): Response {
   if (req.headers.get("upgrade") !== "websocket") return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
   const origin = new URL(req.url).origin;
   const ip = req.headers.get("cf-connecting-ip");
-  const dial: DialRoom = async (room, query, auth, on) => {
+  const dial: DialRoom = async (room, query, auth, on, signal) => {
     const headers = new Headers({ upgrade: "websocket", "sec-websocket-protocol": `${WS_PROTOCOL}, ${auth}` });
     if (ip) headers.set("cf-connecting-ip", ip);
-    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers }), env);
+    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers, signal }), env);
     const ws = res.webSocket;
     if (!ws) {
       const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${res.status})`;
@@ -976,6 +976,7 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
   try {
     return withCors(await stub().fetch(req));
   } catch (err) {
+    if (req.signal.aborted) throw err;
     const e = err as Error & { retryable?: boolean; overloaded?: boolean };
     // No room id or path in the log: only what went wrong.
     console.error(JSON.stringify({ at: "room-stub", method: req.method, retryable: !!e.retryable, overloaded: !!e.overloaded, error: e.message }));

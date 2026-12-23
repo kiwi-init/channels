@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { dialRoomAt, startRelay } from "../src/relay/bun.ts";
-import { muxSession, MUX_PATH, refusedCode, type MuxSession, type RoomLink } from "../src/relay/mux.ts";
+import { muxSession, MUX_PATH, refusedCode, type DialRoom, type MuxSession, type RoomLink } from "../src/relay/mux.ts";
 import { setupChannel } from "./owner.ts";
 
 setDefaultTimeout(30_000);
@@ -221,4 +221,72 @@ test("a room that opened stays open past the time it had to open in", async () =
   await Bun.sleep(150);
   expect(sent).toEqual([{ t: "opened", ch: 1 }]);
   expect(s.rooms()).toBe(1);
+});
+
+for (const replacement of ["still opening", "open"] as const) {
+  test(`what an ended room still says never reaches the room that took its number, ${replacement}`, async () => {
+    const sent: Frame[] = [];
+    const rooms: { on: Parameters<DialRoom>[3]; signal: AbortSignal; open: () => void; heard: string[]; closed: number }[] = [];
+    const s = muxSession(
+      (f) => void sent.push(JSON.parse(f) as Frame),
+      (_room, _query, _auth, on, signal) =>
+        new Promise((resolve) => {
+          const room = { on, signal, heard: [] as string[], closed: 0, open: () => resolve({ send: (f) => void room.heard.push(f), close: () => void room.closed++ }) };
+          rooms.push(room);
+        }),
+      200,
+    );
+    s.message(openRoom(1));
+    rooms[0]!.open();
+    await Bun.sleep(0);
+    s.message(JSON.stringify({ t: "close", ch: 1 }));
+    s.message(openRoom(1));
+    if (replacement === "open") {
+      rooms[1]!.open();
+      await Bun.sleep(0);
+    }
+    rooms[0]!.on.frame("old");
+    rooms[0]!.on.closed(1000, "closed by the client");
+    const taken = replacement === "open" ? [{ t: "opened", ch: 1 }] : [];
+    expect(sent).toEqual([{ t: "opened", ch: 1 }, { t: "closed", ch: 1, code: 1000, reason: "closed by the client" }, ...taken]);
+    expect(s.rooms()).toBe(1);
+
+    rooms[1]!.open();
+    await Bun.sleep(0);
+    rooms[1]!.on.frame("new");
+    s.message(JSON.stringify({ t: "send", ch: 1, f: "hello" }));
+    expect(sent.slice(-2)).toEqual([
+      { t: "opened", ch: 1 },
+      { ch: 1, f: "new" },
+    ]);
+    expect([rooms[0]!.heard, rooms[1]!.heard]).toEqual([[], ["hello"]]);
+    const said = sent.length;
+    s.close();
+    await Bun.sleep(300);
+    expect([rooms[0]!.closed, rooms[1]!.closed]).toEqual([1, 1]);
+    expect(sent.length).toBe(said);
+    expect(s.rooms()).toBe(0);
+  });
+}
+
+test("a room still opening when its number was taken over ends with the link", async () => {
+  const signals: AbortSignal[] = [];
+  const rooms: ((l: RoomLink) => void)[] = [];
+  const old: Parameters<DialRoom>[3][] = [];
+  const s = muxSession(
+    () => {},
+    (_room, _query, _auth, on, signal) => {
+      signals.push(signal);
+      old.push(on);
+      return new Promise((resolve) => void rooms.push(resolve));
+    },
+  );
+  s.message(openRoom(1));
+  rooms[0]!({ send: () => {}, close: () => {} });
+  await Bun.sleep(0);
+  s.message(JSON.stringify({ t: "close", ch: 1 }));
+  s.message(openRoom(1));
+  old[0]!.closed(1000, "closed by the client");
+  s.close();
+  expect(signals.map((x) => x.aborted)).toEqual([false, true]);
 });

@@ -40,8 +40,9 @@ interface RoomEvents {
 /** Open a room socket as if the client had: `room`, its query and its signed token. */
 export type DialRoom = (room: string, query: string, auth: string, on: RoomEvents, signal: AbortSignal) => Promise<RoomLink>;
 
-interface Opening {
-  cancel(): void;
+interface Room {
+  send(frame: string): void;
+  end(reason: string): void;
 }
 
 export interface MuxSession {
@@ -54,45 +55,45 @@ export interface MuxSession {
 export const refusedCode = (status: number): number => (status >= 400 && status < 600 ? 4000 + status : 4500);
 
 export function muxSession(send: (frame: string) => void, dial: DialRoom, opensWithin = ROOM_OPENS_WITHIN): MuxSession {
-  const links = new Map<number, RoomLink | Opening>();
+  const rooms = new Map<number, Room>();
   let ended = false;
   const say = (v: object) => {
     if (!ended) send(JSON.stringify(v));
   };
-  const end = (link: RoomLink | Opening, reason: string) => ("cancel" in link ? link.cancel() : link.close(1000, reason));
   const open = (ch: number, room: string, query: string, auth: string) => {
     let gone = false;
+    let link: RoomLink | undefined;
     const dialing = new AbortController();
-    const opening: Opening = {
-      cancel: () => {
-        gone = true;
-        clearTimeout(late);
-        dialing.abort();
-      },
+    const end = (reason: string) => {
+      gone = true;
+      clearTimeout(late);
+      if (link) link.close(1000, reason);
+      else dialing.abort();
     };
     const late = setTimeout(() => {
-      opening.cancel();
-      links.delete(ch);
-      say({ t: "closed", ch, code: 4504, reason: `the room didn't open in ${opensWithin / 1000} s` });
+      const reason = `the room didn't open in ${opensWithin / 1000} s`;
+      end(reason);
+      rooms.delete(ch);
+      say({ t: "closed", ch, code: 4504, reason });
     }, opensWithin);
-    links.set(ch, opening);
+    rooms.set(ch, { send: (f) => link?.send(f), end });
     const on: RoomEvents = {
       frame: (f) => {
-        if (!gone && links.has(ch)) say({ ch, f });
+        if (!gone) say({ ch, f });
       },
       closed: (code, reason) => {
         if (gone) return;
         gone = true;
         clearTimeout(late);
-        links.delete(ch);
+        rooms.delete(ch);
         say({ t: "closed", ch, code, reason });
       },
     };
     dial(room, query, auth, on, dialing.signal).then(
-      (link) => {
-        if (gone) return void link.close(1000, "closed by the mux");
+      (opened) => {
+        if (gone) return void opened.close(1000, "closed by the mux");
         clearTimeout(late);
-        links.set(ch, link);
+        link = opened;
         say({ t: "opened", ch });
       },
       (err: unknown) => {
@@ -102,7 +103,7 @@ export function muxSession(send: (frame: string) => void, dial: DialRoom, opensW
     );
   };
   return {
-    rooms: () => links.size,
+    rooms: () => rooms.size,
     message(raw) {
       if (raw === PING) return void send(PONG);
       let m: Record<string, unknown>;
@@ -117,27 +118,26 @@ export function muxSession(send: (frame: string) => void, dial: DialRoom, opensW
         const { room, query = "", auth } = m;
         if (typeof room !== "string" || !ROOM_RE.test(room) || typeof query !== "string" || !QUERY_RE.test(query) || typeof auth !== "string" || !auth)
           return say({ t: "closed", ch, code: 4400, reason: "open needs room, query and auth" });
-        if (links.has(ch)) return say({ t: "closed", ch, code: 4400, reason: "that channel number is in use" });
-        if (links.size >= MUX_MAX_ROOMS) return say({ t: "closed", ch, code: 4429, reason: `at most ${MUX_MAX_ROOMS} rooms on one connection` });
+        if (rooms.has(ch)) return say({ t: "closed", ch, code: 4400, reason: "that channel number is in use" });
+        if (rooms.size >= MUX_MAX_ROOMS) return say({ t: "closed", ch, code: 4429, reason: `at most ${MUX_MAX_ROOMS} rooms on one connection` });
         return open(ch, room, query, auth);
       }
-      const link = links.get(ch);
       if (m.t === "send") {
         if (typeof m.f !== "string") return say({ t: "err", error: "send needs f, the frame as text" });
-        if (link && "send" in link) link.send(m.f);
+        rooms.get(ch)?.send(m.f);
         return;
       }
       if (m.t === "close") {
-        links.delete(ch);
-        if (link) end(link, "closed by the client");
+        rooms.get(ch)?.end("closed by the client");
+        rooms.delete(ch);
         return say({ t: "closed", ch, code: 1000, reason: "closed by the client" });
       }
       say({ t: "err", error: "unknown frame" });
     },
     close() {
       ended = true;
-      for (const link of links.values()) end(link, "the mux closed");
-      links.clear();
+      for (const room of rooms.values()) room.end("the mux closed");
+      rooms.clear();
     },
   };
 }
