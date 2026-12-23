@@ -156,6 +156,24 @@ describe("a computer registered with its person's device list", () => {
     expect((await ask(p.laptop, p.box)).status).toBe(403);
   });
 
+  test("isn't moved to a longer list that a removed desktop branched off, and one that is behind gets in once it has the kept list", async () => {
+    const p = await people();
+    const kept = await grow(p.links, p.desk, { op: "revoke", device: p.laptop.pk });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: kept })).status).toBe(204);
+    let branch = await grow(p.links, p.laptop, { op: "revoke", device: p.desk.pk });
+    branch = await grow(branch, p.laptop, { op: "renew", device: p.box.pk, until: certUntil(Date.now()) + 1000 });
+    const refused = await call(p.box, p.box, "PUT", base(p.box), { links: branch });
+    expect(refused.status).toBe(409);
+    expect(await errorOf(refused)).toBe("that device list doesn't continue the one registered for this machine");
+    expect((await ask(p.laptop, p.box)).status).toBe(403);
+    expect((await ask(p.desk, p.box)).status).toBe(202);
+
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(409);
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: kept })).status).toBe(204);
+    const next = await grow(kept, p.desk, { op: "renew", device: p.box.pk, until: certUntil(Date.now()) + 2000 });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: next })).status).toBe(204);
+  });
+
   test("shuts out a desktop whose cert ran out", async () => {
     const p = await people();
     expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(204);

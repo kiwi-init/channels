@@ -62,6 +62,8 @@ export default {
   "v2.agents.stopping": "중지하는 중",
   "v2.agents.switching": "전환하는 중",
   "v2.agents.starting": "시작하는 중",
+  "v2.agents.start.late": "참여하지 않음",
+  "v2.agents.dismiss": "닫기",
   "v2.agents.undo": "실행 취소",
   "v2.spawn.title": "에이전트 시작",
   "v2.spawn.more": "다른 컴퓨터…",

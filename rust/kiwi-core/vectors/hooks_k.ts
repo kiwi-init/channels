@@ -52,6 +52,7 @@ import {
 } from "../../../src/hooks/answer.ts";
 import { crossing, nudgeShort, nudgeText, openTasksOf } from "../../../src/hooks/context-line.ts";
 import { owedMark, owedText } from "../../../src/hooks/checkpoint-ask.ts";
+import { LISTENER_ASKS, lastReminder, nextListenerAsk } from "../../../src/hooks/listener-asks.ts";
 import { personaChange, personaMark } from "../../../src/hooks/persona-line.ts";
 import { howMessagesReachYou, runInBackground, startListener, wakeYourself, wokenBy } from "../../../src/hooks/reach.ts";
 import { docWakeLine } from "../../../src/agent/docs.ts";
@@ -61,7 +62,7 @@ import { inHeadless, HEADLESS, SEAT_TOKEN } from "../../../src/hold.ts";
 import { hooksListen } from "../../../src/hooks/install/claude.ts";
 import { piInstalled } from "../../../src/hooks/install/pi.ts";
 import { mimoInstalled } from "../../../src/hooks/install/mimo.ts";
-import { mcBin } from "../../../src/hooks/self.ts";
+import { shellQuote } from "../../../src/hooks/self.ts";
 
 type Case = { test: string; messages: Message[]; roster: never; now: number; roomsFloor: never; guardFloor: never; state?: unknown };
 
@@ -261,7 +262,7 @@ const nudges = USED.concat([0, 400, 1_000_000, 999_499]).flatMap((used) =>
 if (tokensWord(CONTEXT_LINE) !== "250k") throw new Error("CONTEXT_LINE moved");
 
 // ---- the answer's budget math ----
-const ALIASES = ["proj", "inquizit-workflow", "c".repeat(50), "c".repeat(140), "ünï-🙂"];
+const ALIASES = ["proj", "platform-workflow", "c".repeat(50), "c".repeat(140), "ünï-🙂"];
 const mcOf = (alias: string, n: number) => (n === 0 ? "kiwi" : `kiwi -c ${alias} --as ${"a".repeat(n)}`);
 const HARNESSES: (WakeHarness | undefined)[] = [undefined, "claude", "codex", "gemini", "cursor", "grok", "opencode", "kimi", "mimo", "grok-bot", "pi", "zcode", "agy", "deepcode", "mcode"];
 const BUDGET_SWEEP = [-5, 0, 1, 2, 3, 10, 40, 60, 100, 150, 186, 200, 300, 400, 600, 900, 1_200, 1_600, 2_000, 3_164, 4_000, 6_000, 9_498, 20_000];
@@ -448,7 +449,8 @@ const grok = RAW_TASKS.map((raw) => {
   const tasks = backgroundTasks(raw);
   return { raw: raw === undefined ? "(undefined)" : raw, tasks, listens: SEAT_COMMANDS.map((c) => (tasks ? grokMonitorListens(tasks, c) : null)), joins: tasks ? grokMonitorJoins(tasks) : null };
 });
-const bin = mcBin();
+const listenerAsks = { most: LISTENER_ASKS, last: lastReminder({ full: "whole\nü", short: "short" }), next: [null, "", "0", "1", "2", "3", "4", "03", "9999", "10000", "-1", "+1", " 1", "1\n", "1.0", "x", "２"].map((mark) => ({ mark, out: nextListenerAsk(mark) })) };
+const bin = shellQuote("/opt/kiwi cli/bin/kiwi");
 const listenCommands = ALIASES.concat(["-x", "it's"]).map((alias) => ({ alias, as: alias === "-x" ? "-y" : "g w", bin, mc: "kiwi", out: [COMMANDS.join("kiwi"), COMMANDS.join(`${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")}`), "kiwi listen", `${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")} listen`] }));
 
 // ---- reach ----
@@ -556,6 +558,7 @@ const out = {
   kinds,
   styles,
   grok,
+  listenerAsks,
   listenCommands,
   reach,
   listeners,

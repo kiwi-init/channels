@@ -24,5 +24,5 @@ export {
 export { forgetIdentity, identitiesIn, loadIdentity, saveIdentity } from "./config/identities.ts";
 export { hasKiwiState, home, writePrivate } from "./config/paths.ts";
 export { Cache, Cursor, Keystore, LocalFiles } from "./config/services.ts";
-export { wipeChannel } from "./config/wipe.ts";
+export { PRIVATE_LEFT, wipeChannel } from "./config/wipe.ts";
 export { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";

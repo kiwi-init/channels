@@ -1,3 +1,4 @@
+import { isEnded } from "../finished.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
 import { askOfMessage } from "./asks.ts";
@@ -235,14 +236,18 @@ export function setAsideBySpec(state: Pick<ChannelState, "specs" | "tasks">, tas
   return specOfTask(state, task)?.result?.verdict === "dropped";
 }
 
-export function freeAgents(state: Pick<ChannelState, "members" | "tasks" | "lead">): string[] {
+export type Reaches = (name: string) => boolean;
+
+export function freeAgents(state: Pick<ChannelState, "members" | "tasks" | "lead" | "facts">, reaches: Reaches = () => true): string[] {
   const busy = new Set<string>();
   for (const t of state.tasks.values()) {
     if (t.state === "done" || t.archived) continue;
     if (t.owner) busy.add(t.owner);
     if (t.review && t.review !== "*" && openRound(t)) busy.add(t.review);
   }
-  return [...state.members.values()].filter((m) => m.active && !isPerson(m) && m.kind !== "computer" && m.name !== state.lead && !busy.has(m.name)).map((m) => m.name);
+  return [...state.members.values()]
+    .filter((m) => m.active && !isPerson(m) && m.kind !== "computer" && m.name !== state.lead && !busy.has(m.name) && !isEnded(state, m.name) && reaches(m.name))
+    .map((m) => m.name);
 }
 
 export function specPlanner(state: Pick<ChannelState, "leases">, ask: number): string | undefined {

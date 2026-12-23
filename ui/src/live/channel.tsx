@@ -191,10 +191,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
-  const reached = useMemo(() => {
-    const agents = new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : [])))
-    return reachedOf(online, (name) => agents.get(name), answered)
-  }, [online, people, facts, turns, answered])
+  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : []))), [people, facts, turns])
+  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered), [online, agentsNow, answered])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
   const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))
@@ -203,7 +201,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const tick = useNow(TASK_TICK_MS)
   const taskGroups = useMemo(() => groupsOf(board, me, tick), [board, me, tick])
   const specs = useMemo(() => specsOf(board, me), [board, me])
-  const free = useMemo(() => freeOf(board), [board])
+  const free = useStable(useMemo(() => freeOf(board, agentsNow), [board, agentsNow]))
   const everyAsk = useKept(
     useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs]),
     idOf

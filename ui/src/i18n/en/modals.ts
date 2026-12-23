@@ -60,7 +60,7 @@ const words = {
   "modals.channel.settings.transcript": "Transcript",
   "modals.channel.settings.transcript.hint": "Markdown, readable anywhere",
   "modals.channel.settings.signed.log": "Signed log",
-  "modals.channel.settings.signed.log.hint": "JSON lines, every message signed",
+  "modals.channel.settings.signed.log.hint": "JSON lines, every message signed, deleted ones too",
   "modals.channel.settings.saving": "Saving…",
   "modals.channel.settings.download": "Download",
   "modals.channel.settings.history.failed": "Couldn't save the history.",

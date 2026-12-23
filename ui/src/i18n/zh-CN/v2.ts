@@ -62,6 +62,8 @@ export default {
   "v2.agents.stopping": "正在停止",
   "v2.agents.switching": "正在切换",
   "v2.agents.starting": "正在启动",
+  "v2.agents.start.late": "尚未加入",
+  "v2.agents.dismiss": "关闭",
   "v2.agents.undo": "撤销",
   "v2.spawn.title": "启动一个智能体",
   "v2.spawn.more": "另一台电脑…",

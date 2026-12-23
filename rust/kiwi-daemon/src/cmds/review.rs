@@ -14,12 +14,13 @@ use crate::store::{Store, now_ms};
 use crate::{SeatSession, Shared};
 use kiwi_core::checks::{run_pin, well_formed_run_id};
 use kiwi_core::flow::gate_head;
-use kiwi_core::format::task_state_word;
+use kiwi_core::format::{Online, reaches_of, task_state_word};
 use kiwi_core::gate_text::{gate_name_ok, gate_note, wait_reason_refusal};
 use kiwi_core::membership::inline_text;
 use kiwi_core::reentry::lead_checkpoint_refusal;
 use kiwi_core::room_rules::is_person;
 use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
 use kiwi_core::spec_lines::{format_spec, format_specs, planning_text, spec_line};
 use kiwi_core::stage::linked_pr;
 use kiwi_core::state::ChannelState;
@@ -223,22 +224,42 @@ async fn fresh_view(
     Ok((seat, state))
 }
 
+async fn online_for(shared: &Shared, seat: &SeatSession) -> Result<OMap<String, Online>, Failure> {
+    let (alias, me) = {
+        let s = seat.lock().await;
+        (s.alias.clone(), s.me().to_string())
+    };
+    crate::presence::online(shared, &alias, &me).await
+}
+
 /// `kiwi specs [--all]`: the open specs and where each stands.
 async fn specs(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (_, state) = fresh_view(shared, c).await?;
-    done(format_specs(&state, flag(c, "all")), Value::Null)
+    let (seat, state) = fresh_view(shared, c).await?;
+    let online = online_for(shared, &seat).await?;
+    done(
+        format_specs(
+            &state,
+            flag(c, "all"),
+            reaches_of(&online).as_ref().map(|r| r as _),
+        ),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec show N`: #N's spec in full: its stage, Done when and tasks.
 async fn spec_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let ask = ask_arg(c, 0, "usage: kiwi spec show N")?;
-    let (_, state) = fresh_view(shared, c).await?;
+    let (seat, state) = fresh_view(shared, c).await?;
     let spec = state.specs.get(&ask).ok_or_else(|| {
         fail(format!(
             "#{ask} has no spec: kiwi spec write {ask} --file spec.md writes one"
         ))
     })?;
-    done(format_spec(&state, spec), Value::Null)
+    let online = online_for(shared, &seat).await?;
+    done(
+        format_spec(&state, spec, reaches_of(&online).as_ref().map(|r| r as _)),
+        Value::Null,
+    )
 }
 
 /// The ask number at positional `i`, or the usage line.
@@ -336,7 +357,10 @@ async fn spec_write(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .specs
         .get(&ask)
         .ok_or_else(|| fail(format!("#{ask} has no spec after the write")))?;
-    done(format!("wrote {}", spec_line(state, spec)), Value::Null)
+    done(
+        format!("wrote {}", spec_line(state, spec, None)),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec tick N "words" [--undo]`: tick the box under Done when whose line says those words.
@@ -366,7 +390,7 @@ async fn spec_tick(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         match write_spec(&mut s, &shared.store, &state, ask, &ticked, Some(spec.v)).await {
             Ok(after) => {
                 let now = after.unwrap_or_else(|| state.clone());
-                break spec_line(&now, now.specs.get(&ask).unwrap_or(&spec));
+                break spec_line(&now, now.specs.get(&ask).unwrap_or(&spec), None);
             }
             Err(f) => {
                 s.look_again();
@@ -453,7 +477,10 @@ async fn spec_ready(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         (true, _) => "no longer ready",
         (false, _) => "ready for approval",
     };
-    done(format!("{text}: {}", spec_line(&now, spec)), Value::Null)
+    done(
+        format!("{text}: {}", spec_line(&now, spec, None)),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec cancel|close|delete N`: end #N's spec. Cancel and delete need the reason for
@@ -557,7 +584,7 @@ async fn spec_end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         );
     }
     let line = match after.specs.get(&ask) {
-        Some(spec) => spec_line(&after, spec),
+        Some(spec) => spec_line(&after, spec, None),
         None => format!("#{ask}"),
     };
     let word = if sub == "close" {

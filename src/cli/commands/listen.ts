@@ -13,6 +13,7 @@ import { detectCard } from "../../card.ts";
 import { loadConfig } from "../../config.ts";
 import { daemonListeners, wakeHooked, wakeOn } from "../../daemon.ts";
 import { procInfo } from "../../ancestry.ts";
+import { noteListenerHeard } from "../../hooks/listener-asks.ts";
 import { alive } from "../../hooks/listeners.ts";
 import { here } from "../../seats.ts";
 import { opt } from "../args.ts";
@@ -98,7 +99,10 @@ const waitFrom = (s: AgentSession, wait: string | undefined) =>
     const timeout = wait ? Effect.sleep(parseDuration(wait) * 1000) : Effect.never;
     const hearing = Effect.raceFirst(listening, pollDocs(s, woke));
     yield* Effect.raceFirst(hearing, Effect.raceFirst(Deferred.await(enough), timeout)).pipe(Effect.scoped);
-    if (got) return yield* noteRead(s);
+    if (got) {
+      noteListenerHeard(s.alias, s.me, here());
+      return yield* noteRead(s);
+    }
     out(`no messages yet. Next: run this command again:\n  ${mcFor(s.alias, s.me)} listen --once --timeout 10m`);
     return 2;
   });

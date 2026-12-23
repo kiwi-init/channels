@@ -219,6 +219,8 @@ export const speaksForPerson = (list: DeviceList, pk: string, now = Date.now()):
 
 export const isNewerList = (next: DeviceList, kept: DeviceList): boolean => next.version > kept.version;
 
+export const continuesList = (next: readonly unknown[], kept: readonly unknown[]): boolean => kept.length <= next.length && kept.every((l, i) => canonical(l) === canonical(next[i]));
+
 export function listedComputer(list: DeviceList, pk: string, now = Date.now()): Device | null {
   const d = currentDevice(list, pk, now);
   return d && d.as === "computer" ? d : null;

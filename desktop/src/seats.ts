@@ -72,8 +72,11 @@ function keepChannel(old: ChannelIdentityView, next: ChannelIdentityView): void 
     throw new Error(`a saved channel can't change its room, owner or epoch (${old.label})`);
 }
 
-export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentityView): ChannelIdentityView[] {
+export const REQUEST_GONE = "this join request was cancelled or replaced";
+
+export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentityView, approvedRequest?: string): ChannelIdentityView[] {
   const code = entry.code;
+  if (approvedRequest !== undefined && !stored.some((c) => c.code === code && c.pk === entry.pk && !c.access && (c.requestId ?? "") === approvedRequest)) throw new Error(REQUEST_GONE);
   const other = code ? stored.find((c) => c.code === code && c.access && c.pk !== entry.pk) : undefined;
   if (other) throw new Error(`this app is already in this channel as ${other.idName ?? other.label}`);
   const same = stored.find((c) => c.pk === entry.pk && c.code === code);

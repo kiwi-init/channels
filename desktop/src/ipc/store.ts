@@ -5,14 +5,22 @@ import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, public
 import type { Host } from "../host.ts";
 import { unpairAt } from "../remote.ts";
 import { mutate, personSigner, store } from "../store.ts";
+import { stopSignIn } from "./github.ts";
 
 let makingPerson = false;
 
-export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "saveComputers" | "setPending"> {
+function unpair(gone: readonly ComputerView[]): void {
+  if (!gone.length || (!store.person && !store.enrolled)) return;
+  const asker = { ...personSigner(), relay: store.relayUrl };
+  for (const c of gone) void unpairAt(asker, c.machinePk);
+}
+
+export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "saveComputers" | "forgetComputer" | "setPending"> {
   return {
     setRelayUrl: (url: string) => {
       const norm = normalizeRelay(url);
       if (!norm) throw new Error("that isn't a relay URL (https, or http on localhost)");
+      stopSignIn();
       mutate((s) => {
         s.channels = movedRelay(s.channels, s.relayUrl, norm);
         s.relayUrl = norm;
@@ -54,10 +62,17 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
     saveComputers: (computers: ComputerView[]) => {
       const kept = new Set(computers.map((c) => c.machinePk));
       const gone = store.computers.filter((c) => !c.own && !kept.has(c.machinePk));
-      mutate((s) => (s.computers = computers.map(publicComputer)));
-      if (!gone.length || (!store.person && !store.enrolled)) return;
-      const asker = { ...personSigner(), relay: store.relayUrl };
-      for (const c of gone) void unpairAt(asker, c.machinePk);
+      const own = store.computers.filter((c) => c.own);
+      const others = computers.filter((c) => !own.some((o) => o.machinePk === c.machinePk));
+      mutate((s) => (s.computers = [...own, ...others.map(publicComputer)]));
+      unpair(gone);
+    },
+    forgetComputer: (machinePk: string) => {
+      const gone = store.computers.filter((c) => c.machinePk === machinePk);
+      if (!gone.length) return;
+      if (gone.some((c) => c.own)) throw new Error("this is the computer Channels runs on, so it stays");
+      mutate((s) => (s.computers = s.computers.filter((c) => c.machinePk !== machinePk)));
+      unpair(gone);
     },
     setPending: (pending: PendingItem[]) => mutate((s) => (s.pending = pending)),
   };

@@ -1,3 +1,4 @@
+import { asKept } from "@kiwi/core/as-kept.ts";
 import { cleanBody, describeEvent } from "@kiwi/core/format.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
 import { asSent, type Message } from "@kiwi/core/protocol.ts";
@@ -109,7 +110,8 @@ export function transcript({ title, log, state, nameOf, at }: { title: string | 
       ...gaps,
     ].join(" "),
   ];
-  const entries = shown.map((m) => {
+  const entries = shown.map((sent) => {
+    const m = asKept(sent, state);
     const kind = m.kind && m.kind !== "msg" ? ` (${plain(m.kind, 20)})` : "";
     const said = m.kind === "event" ? describeEvent(m, state) : (m.body ?? "");
     const images = (m.imgs ?? []).map((i) => `> [image: ${plain(i.name, 80)}]`);

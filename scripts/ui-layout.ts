@@ -92,16 +92,11 @@ const placesOf = (page: Page, selectors: readonly string[] = CONTROLS): Promise<
     [...selectors],
   );
 
-const slideEnds = (page: Page, bare: boolean): Promise<boolean> =>
+const slideEnds = (page: Page, now: string): Promise<boolean> =>
   page
-    .waitForFunction(
-      (bare) => {
-        const parts = [...document.querySelectorAll(".side, .rail .tile")];
-        return !!document.querySelector(".chan.is-bare") === bare && parts.every((el) => el.getAnimations().every((a) => a.playState !== "running"));
-      },
-      bare,
-      { timeout: 5_000 },
-    )
+    .waitForFunction((now) => !!document.querySelector(now) && [...document.querySelectorAll(".side, .rail .tile, .main, .content")].every((el) => el.getAnimations().length === 0), now, {
+      timeout: 5_000,
+    })
     .then(
       () => true,
       () => false,
@@ -261,26 +256,14 @@ try {
     const tabsBefore = await placesOf(page, TABS);
     const chatBefore = await boxOf(page, ".main");
     await page.click(".top-drawer");
-    await page.waitForTimeout(900);
-    expect(await slideEnds(page, true), "the sidebar finishes sliding away");
+    expect(await slideEnds(page, ".chan.is-bare"), "the sidebar finishes sliding away");
     const hidden = moved(before, await placesOf(page, HEAD));
     const chatHidden = await boxOf(page, ".main");
     expect(hidden.length === 0, `hiding the sidebar moves no control${hidden.length ? `: ${hidden.join("; ")}` : ""}`);
     const tabsHidden = moved(tabsBefore, await placesOf(page, TABS));
     expect(tabsHidden.length === 0, `the tabs stay where they are with the sidebar hidden${tabsHidden.length ? `: ${tabsHidden.join("; ")}` : ""}`);
     await page.mouse.move(2, height / 2);
-    await page
-      .waitForFunction(
-        () => {
-          const side = document.querySelector(".chan.is-peek .side");
-          return !!side && side.getAnimations().every((a) => a.playState !== "running");
-        },
-        undefined,
-        { timeout: 5_000 },
-      )
-      .catch(() => {
-        // The sidebar never peeked or kept sliding: the reading below says which.
-      });
+    expect(await slideEnds(page, ".chan.is-peek"), "the peeking sidebar finishes sliding in");
     const peek = await page.evaluate(() => {
       const side = document.querySelector(".side");
       const box = side?.getBoundingClientRect();
@@ -312,8 +295,7 @@ try {
       `hiding the sidebar gives its column to the conversation (${chatBefore?.left} → ${chatHidden?.left})`,
     );
     await page.click(".top-drawer");
-    await page.waitForTimeout(900);
-    expect(await slideEnds(page, false), "the sidebar finishes sliding back");
+    expect(await slideEnds(page, ".chan:not(.is-bare)"), "the sidebar finishes sliding back");
     const chatShown = await boxOf(page, ".main");
     const shown = [...moved(before, await placesOf(page, HEAD)), ...moved(sideBefore, await placesOf(page, SIDE))];
     expect(shown.length === 0 && !!chatShown && !!chatBefore && near(chatShown.left, chatBefore.left), `showing it again puts everything back${shown.length ? `: ${shown.join("; ")}` : ""}`);

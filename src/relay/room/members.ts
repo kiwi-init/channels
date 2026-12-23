@@ -13,14 +13,7 @@ export function memberFits(m: MemberBody, epoch: number): boolean {
   return fits(MemberRecord, m) && !Object.keys(m.keys ?? {}).some((e) => !/^\d{1,9}$/.test(e) || Number(e) > epoch);
 }
 
-export const putMember = Effect.fn("Room.putMember")(function* (m: MemberBody, epoch: number, delegation: string | null = null) {
-  const db = yield* RoomStore;
-  if (!memberFits(m, epoch)) return yield* new BadRequest({ message: "bad member" });
-  db.migrate();
-  writeMember(db, m, epoch, delegation);
-});
-
-function writeMember(db: RoomDb, m: MemberBody, epoch: number, delegation: string | null): void {
+export function writeMember(db: RoomDb, m: MemberBody, epoch: number, delegation: string | null): void {
   db.sql.run(
     "INSERT INTO members (pk, xpk, rec, rec_e, since, active, read_only, delegation) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (pk) DO UPDATE SET xpk = excluded.xpk, rec = excluded.rec, rec_e = excluded.rec_e, active = 1, read_only = excluded.read_only, delegation = excluded.delegation",
     m.pk,

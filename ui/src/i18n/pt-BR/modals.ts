@@ -59,7 +59,7 @@ export default {
   "modals.channel.settings.transcript": "Transcrição",
   "modals.channel.settings.transcript.hint": "Markdown, legível em qualquer lugar",
   "modals.channel.settings.signed.log": "Log assinado",
-  "modals.channel.settings.signed.log.hint": "Linhas JSON, cada mensagem assinada",
+  "modals.channel.settings.signed.log.hint": "Linhas JSON, cada mensagem assinada, inclusive as excluídas",
   "modals.channel.settings.saving": "Salvando…",
   "modals.channel.settings.download": "Baixar",
   "modals.channel.settings.history.failed": "Não foi possível salvar o histórico.",

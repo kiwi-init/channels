@@ -672,7 +672,9 @@ pub fn set_aside_by_spec(state: &ChannelState, task: i64) -> bool {
         .is_some_and(|r| r.verdict == SpecVerdict::Dropped)
 }
 
-pub fn free_agents(state: &ChannelState) -> Vec<String> {
+pub type Reaches<'a> = &'a dyn Fn(&str) -> bool;
+
+pub fn free_agents(state: &ChannelState, reaches: Option<Reaches>) -> Vec<String> {
     let mut busy = IndexSet::new();
     for t in state.tasks.values() {
         if t.state == TaskState::Done || t.archived == Some(true) {
@@ -696,6 +698,8 @@ pub fn free_agents(state: &ChannelState) -> Vec<String> {
                 && m.kind != Some(MemberKind::Computer)
                 && state.lead.as_deref() != Some(m.name.as_str())
                 && !busy.contains(m.name.as_str())
+                && !crate::finished::is_ended(state, &m.name)
+                && reaches.is_none_or(|r| r(&m.name))
         })
         .map(|m| m.name.clone())
         .collect()

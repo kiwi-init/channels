@@ -483,6 +483,7 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
         .collect();
     c.eq(|| at("roleBrief"), json!(rb), &case["roleBriefs"]);
 
+    let short = |n: &str| n.encode_utf16().count() % 2 == 1;
     for (s, want) in state
         .specs
         .values()
@@ -491,12 +492,15 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
     {
         c.eq(
             || at(&format!("specLine #{}", s.ask)),
-            json!(spec_line(&state, s)),
+            json!([
+                spec_line(&state, s, None),
+                spec_line(&state, s, Some(&short))
+            ]),
             &want["line"],
         );
         c.eq(
             || at(&format!("formatSpec #{}", s.ask)),
-            json!(format_spec(&state, s)),
+            json!(format_spec(&state, s, Some(&short))),
             &want["full"],
         );
         c.eq(
@@ -507,7 +511,10 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
     }
     c.eq(
         || at("formatSpecs"),
-        json!([format_specs(&state, false), format_specs(&state, true)]),
+        json!([
+            format_specs(&state, false, None),
+            format_specs(&state, true, Some(&short))
+        ]),
         &case["formatSpecs"],
     );
     let words: Vec<String> = state.tasks.values().take(20).map(task_state_word).collect();

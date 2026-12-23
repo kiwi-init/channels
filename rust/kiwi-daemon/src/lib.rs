@@ -14,6 +14,7 @@ mod admitter;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
+mod device_lists;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
@@ -51,6 +52,8 @@ pub mod supervised;
 mod turn_reason;
 pub mod wake_log;
 mod wake_pane;
+#[cfg(windows)]
+mod win;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -136,6 +139,7 @@ pub struct Shared {
     /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
+    pub(crate) device_marks: device_lists::Marks,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -163,20 +167,24 @@ impl live::Peek for SeatPeek {
 }
 
 impl Shared {
+    pub(crate) fn access(&self, alias: &str, agent: &str) -> Option<session::history::Access> {
+        let cfg = crate::hooks::config::load(&self.home).ok()?;
+        let ch = crate::hooks::config::channel(&cfg, alias)?;
+        let id = crate::keys::ProtoKeys {
+            home: self.home.clone(),
+        }
+        .identity(ch.get("roomId")?.as_str()?, agent)?;
+        session::history::Access::from_channel(ch, id)
+    }
+
     /// The seat's session in the daemon, opened from config.json and its key on first use.
     pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
         let key = (alias.to_string(), agent.to_string());
         if let Some(s) = self.sessions.lock().unwrap().get(&key) {
             return Some(s.clone());
         }
-        let cfg = crate::hooks::config::load(&self.home).ok()?;
-        let ch = crate::hooks::config::channel(&cfg, alias)?.clone();
-        let room = ch.get("roomId")?.as_str()?.to_string();
-        let id = crate::keys::ProtoKeys {
-            home: self.home.clone(),
-        }
-        .identity(&room, agent)?;
-        let access = crate::session::history::Access::from_channel(&ch, id)?;
+        let access = self.access(alias, agent)?;
+        let room = access.room.clone();
         let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
         session.live = Some(Box::new(SeatPeek {
             shared: self.me.clone(),
@@ -237,6 +245,11 @@ impl Shared {
             old.tell(agent::Ctl::Replaced);
         }
         self.follow_docs(row, &h);
+        tokio::spawn(device_lists::run(
+            self.me.clone(),
+            row.channel.clone(),
+            h.clone(),
+        ));
         h
     }
 
@@ -406,6 +419,19 @@ impl Shared {
         swept
     }
 
+    pub(crate) fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
+    }
+
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
         self.agents
             .lock()
@@ -426,6 +452,26 @@ pub struct Daemon {
 
 pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+const SLOW_STEP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) async fn timed<T>(
+    say: &(dyn Fn(String) + Sync),
+    step: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let from = tokio::time::Instant::now();
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return done,
+        () = tokio::time::sleep(SLOW_STEP) => {}
+    }
+    say(format!("still {step} after {} s", SLOW_STEP.as_secs()));
+    let done = work.await;
+    say(format!("{step} took {:.1} s", from.elapsed().as_secs_f64()));
+    done
 }
 
 impl Daemon {
@@ -498,12 +544,16 @@ impl Daemon {
             started_ms: store::now_ms(),
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
+            device_marks: device_lists::Marks::default(),
             stop_tx,
         });
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
-                shared.host(&row);
+                let h = shared.host(&row);
+                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                    h.tell(agent::Ctl::Brief(String::new().into()));
+                }
             } else {
                 log(format!(
                     "{} in {}: its folder {} is gone, so it stays ended",

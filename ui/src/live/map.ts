@@ -143,6 +143,7 @@ function activityOf(here: Online | undefined): Activity | undefined {
     ...(a.context ? { context: a.context.window ? { used: a.context.used, window: a.context.window } : { used: a.context.used } } : {}),
     ...(a.harness ? { harness: a.harness } : {}),
     ...(a.limit ? { limit: a.limit } : {}),
+    ...(a.command ? { command: a.command } : {}),
   }
 }
 

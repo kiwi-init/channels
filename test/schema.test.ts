@@ -1,6 +1,6 @@
 // The shapes the relay accepts (T112): keys and signatures in their own alphabet and length, and
 // member records and wrapped keys capped, so a body can't store unbounded junk. Epoch names are
-// checked where they're stored (putMember; see quotas.test.ts).
+// checked where they're stored (memberFits; see quotas.test.ts).
 
 import { expect, test } from "bun:test";
 import { fits, JoinRequest, MemberRecord } from "../src/relay/schema.ts";

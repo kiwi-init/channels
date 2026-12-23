@@ -67,6 +67,7 @@ export interface OlderHistory {
 export const APP_BEACON_MS = 60_000;
 const ANSWER_GAP_MS = 500;
 export const PRESENCE_SETTLE_MS = 3_000;
+export const PRESENCE_MISSING_MS = 7_000;
 const CHECKPOINT_RETRY_MS = 250;
 export interface ChannelHandle {
   ch: ChannelLink;
@@ -125,6 +126,29 @@ const merged = (prev: Message[], more: Message[]) => {
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
+interface Turn {
+  current: () => boolean;
+  take: () => boolean;
+}
+
+const newest = (opening: () => number | null): (() => Turn) => {
+  let asked = 0;
+  let shown = 0;
+  return () => {
+    const mine = ++asked;
+    const from = opening();
+    const current = () => from !== null && opening() === from && mine >= shown;
+    return {
+      current,
+      take: () => {
+        if (!current()) return false;
+        shown = mine;
+        return true;
+      },
+    };
+  };
+};
+
 export class ChannelStore {
   readonly ch: ChannelLink;
   readonly handle: ReadonlySignal<ChannelHandle>;
@@ -169,12 +193,19 @@ export class ChannelStore {
   private readonly reconcileDue: ReadonlySignal<string>;
 
   private syncing = false;
+  private syncAgain = false;
   private readonly checksDue: ReadonlySignal<string>;
   private readonly rulesDue: ReadonlySignal<string>;
 
   private guardIn = false;
   private roomsIn = false;
   private closed = false;
+  private opens = 0;
+  private readonly opening = (): number | null => (this.closed ? null : this.opens);
+  private readonly askRequests = newest(this.opening);
+  private readonly askTitle = newest(this.opening);
+  private readonly askGuard = newest(this.opening);
+  private readonly askRooms = newest(this.opening);
   private rosterLoad: Promise<boolean> | null = null;
   private rosterAgain: Promise<boolean> | null = null;
   private snapshotNext = nextSnapshotTry(0, 0);
@@ -370,31 +401,35 @@ export class ChannelStore {
   };
 
   refreshRoster = async (): Promise<void> => {
-    if (!(await this.loadRoster()) || !this.ch.isOwner || this.closed) return;
+    const from = this.opening();
+    if (!(await this.loadRoster()) || !this.ch.isOwner || from === null || this.opening() !== from) return;
     try {
       if (await this.ch.rotateIfDue()) await this.loadRoster();
     } catch (err) {
-      if (!this.closed) this.onGone(err);
+      if (this.opening() === from) this.onGone(err);
     }
   };
 
   refreshRequests = async (): Promise<void> => {
     if (!this.ch.isOwner) return;
+    const turn = this.askRequests();
     try {
       const lead = this.state.value.lead;
       const leadPk = lead ? this.roster.value.find((m) => m.active && m.name === lead)?.pk : undefined;
-      this.requests.value = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
+      const requests = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
+      if (turn.take()) this.requests.value = requests;
     } catch (err) {
-      this.onGone(err);
+      if (turn.current()) this.onGone(err);
     }
   };
 
   open(): () => void {
     this.closed = false;
+    this.opens++;
     const stops = [
       effect(() => this.keepWarm()),
       effect(() => this.keepSealed()),
-      on(this.infoAt, () => this.readInfo()),
+      on(this.infoAt, () => void this.readInfo()),
       this.follow(),
       on(this.trimDue, (due) => (due < 0 ? undefined : this.trimSoon())),
       on(this.rosterDue, (due) => (due ? this.retryRoster() : undefined)),
@@ -477,15 +512,16 @@ export class ChannelStore {
   }
 
   private async askRoster(): Promise<boolean> {
-    if (this.closed) return false;
+    const from = this.opening();
+    if (from === null) return false;
     try {
       const next = await this.ch.members();
-      if (this.closed) return false;
+      if (this.opening() !== from) return false;
       this.takeRoster(next);
       this.rosterIn.value = true;
       return true;
     } catch (err) {
-      if (!this.closed) this.onGone(err);
+      if (this.opening() === from) this.onGone(err);
       return false;
     }
   }
@@ -531,28 +567,33 @@ export class ChannelStore {
     return () => clearTimeout(t);
   }
 
-  private readInfo(): void {
+  private async readInfo(): Promise<void> {
+    const [titleTurn, guardTurn, roomsTurn] = [this.askTitle(), this.askGuard(), this.askRooms()];
     void this.ch
       .title()
       .then((name) => {
+        if (!titleTurn.take()) return;
         const stored = loadMember(this.code);
         if (name && stored && stored.name !== name) void renameChannel(this.code, name);
       })
       .catch(() => {});
-    void this.ch.guard().then(
+    const guard = this.ch.guard().then(
       (g) => {
+        if (!guardTurn.take()) return;
         this.guardIn = true;
         this.guardFloor.value = g;
       },
       () => {},
     );
-    void this.ch.rooms().then(
+    const rooms = this.ch.rooms().then(
       (r) => {
+        if (!roomsTurn.take()) return;
         this.roomsIn = true;
         this.roomsFloor.value = r;
       },
       () => {},
     );
+    await Promise.all([guard, rooms]);
   }
 
   private follow(): () => void {
@@ -566,6 +607,7 @@ export class ChannelStore {
     let beat: ReturnType<typeof setInterval> | undefined;
     let settling: ReturnType<typeof setTimeout> | undefined;
     let answeredAt = 0;
+    let openedAt = 0;
     let synced = false;
     let owed: { occurrence: string; due: number } | null = null;
     let owedRetry: ReturnType<typeof setTimeout> | undefined;
@@ -673,6 +715,26 @@ export class ChannelStore {
         );
       }, 30);
     };
+    const askWhoIsHere = () => void ch.presence({ client: "probe", query: true }).catch(() => {});
+    const settled = () => {
+      const heard = [...this.online.peek()].filter(([, o]) => o.at >= openedAt);
+      batch(() => {
+        if (heard.length !== this.online.peek().size) this.online.value = new Map(heard);
+        this.answered.value = true;
+      });
+    };
+    const waitForAnswers = () => {
+      const known = [...this.online.peek().keys()];
+      openedAt = Date.now();
+      this.answered.value = false;
+      clearTimeout(settling);
+      settling = setTimeout(() => {
+        const online = this.online.peek();
+        if (known.every((pk) => (online.get(pk)?.at ?? 0) >= openedAt)) return settled();
+        askWhoIsHere();
+        settling = setTimeout(settled, PRESENCE_MISSING_MS);
+      }, PRESENCE_SETTLE_MS);
+    };
     const onEvent = (ev: FollowEvent) => {
       switch (ev._tag) {
         case "Open":
@@ -683,11 +745,9 @@ export class ChannelStore {
             void this.refreshRequests();
             void this.refreshRoster();
           }
-          void ch.presence({ client: "probe", query: true }).catch(() => {});
+          askWhoIsHere();
           synced = false;
-          this.answered.value = false;
-          clearTimeout(settling);
-          settling = setTimeout(() => (this.answered.value = true), PRESENCE_SETTLE_MS);
+          waitForAnswers();
           here();
           beat ??= setInterval(here, APP_BEACON_MS);
           return;
@@ -715,7 +775,7 @@ export class ChannelStore {
           this.marks.value = addMarks(this.marks.peek(), ev.reads, ev.snapshot);
           return;
         case "Info":
-          this.infoAt.value = Date.now();
+          this.infoAt.value = this.infoAt.peek() + 1;
           window.dispatchEvent(new CustomEvent(ICON_LIVE, { detail: this.code }));
           return;
         case "Checkpoint":
@@ -864,20 +924,24 @@ export class ChannelStore {
   }
 
   private syncSettings(): void {
-    if (!this.ch.isOwner || !this.caughtUp.peek() || !this.guardIn || !this.roomsIn || this.syncing) return;
+    if (this.closed || !this.ch.isOwner || !this.caughtUp.peek() || !this.guardIn || !this.roomsIn) return;
+    if (this.syncing) {
+      this.syncAgain = true;
+      return;
+    }
     this.syncing = true;
     void import("./settings-sync.ts")
       .then((m) => m.syncSettings(this.ch, this.state.peek(), this.guardFloor.peek(), this.roomsFloor.peek()))
       .then(
-        (got) =>
-          got &&
-          batch(() => {
-            this.guardFloor.value = got.guard;
-            this.roomsFloor.value = got.rooms;
-          }),
+        (changed) => (changed ? this.readInfo() : undefined),
         () => {},
       )
-      .finally(() => (this.syncing = false));
+      .finally(() => {
+        this.syncing = false;
+        if (!this.syncAgain) return;
+        this.syncAgain = false;
+        this.syncSettings();
+      });
   }
 
   private reconcile(): void {

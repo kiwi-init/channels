@@ -6,7 +6,7 @@ import { acceptSeat, withAccess } from "./guard.ts";
 import type { KeysToHost } from "./keys-server.ts";
 import { mutate, store } from "./store.ts";
 
-export type KeysAsk = Exclude<KeysToHost, { type: "flushed" | "pong" }>;
+export type KeysAsk = Exclude<KeysToHost, { type: "flushed" | "trouble" | "pong" }>;
 
 export interface KeysAnswer {
   error?: string;
@@ -19,7 +19,7 @@ export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void
   try {
     switch (m.type) {
       case "save":
-        mutate((s) => (s.channels = acceptSeat(s.channels, m.entry)));
+        mutate((s) => (s.channels = acceptSeat(s.channels, m.entry, m.approvedRequest)));
         return done();
       case "access":
         mutate((s) => (s.channels = withAccess(s.channels, m.code, m.pk, m.access)));

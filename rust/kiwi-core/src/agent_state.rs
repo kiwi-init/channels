@@ -200,7 +200,7 @@ fn spec_news(me: &str, m: &Message, state: &ChannelState) -> bool {
         return true;
     }
     starts_spec(m)
-        && (state.lead.as_deref() == Some(me) || free_agents(state).iter().any(|a| a == me))
+        && (state.lead.as_deref() == Some(me) || free_agents(state, None).iter().any(|a| a == me))
 }
 
 fn spec_comment(me: &str, m: &Message, state: &ChannelState) -> bool {

@@ -63,6 +63,8 @@ const words = {
   "v2.agents.stopping": "Stopping",
   "v2.agents.switching": "Switching",
   "v2.agents.starting": "Starting",
+  "v2.agents.start.late": "Hasn't joined",
+  "v2.agents.dismiss": "Dismiss",
   "v2.agents.undo": "Undo",
   "v2.spawn.title": "Start an agent",
   "v2.spawn.more": "Another computer…",
