@@ -35,7 +35,7 @@ export function FirstRun() {
         </Suspense>
       </main>
     )
-  if (signIn && (signIn.stage === "sign-in" || signIn.stage === "checking" || (signIn.stage === "signed-in" && !app.enrolling)))
+  if (signIn && (signIn.stage !== "signed-in" || !app.enrolling))
     return (
       <main className="start-first">
         <div className="start-drag" />

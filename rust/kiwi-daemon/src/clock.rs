@@ -22,11 +22,18 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut sweep_at = Instant::now() + SWEEP;
     let mut seats_at = Instant::now() + SEATS;
     let mut running_at = Instant::now();
+    let mut prune_at = Instant::now() + SWEEP;
+    let mut pruning: Option<tokio::task::JoinHandle<()>> = None;
+    let mut told: Vec<(std::path::PathBuf, String)> = Vec::new();
     loop {
         let now = now_ms();
         let next_job = fire_due(&shared, now);
         let lease = shared.store.next_lock_expiry().ok().flatten();
-        let mut at = beat_at.min(sweep_at).min(seats_at).min(running_at);
+        let mut at = beat_at
+            .min(sweep_at)
+            .min(seats_at)
+            .min(running_at)
+            .min(prune_at);
         for ms in [next_job, lease].into_iter().flatten() {
             at = at
                 .min(Instant::now() + Duration::from_millis(ms.saturating_sub(now).max(0) as u64));
@@ -57,12 +64,23 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
             })
             .await;
         }
+        if t >= prune_at {
+            prune_at = t + crate::hooks::prune::EVERY;
+            if pruning.as_ref().is_none_or(|p| p.is_finished()) {
+                let (shared, lock) = (shared.clone(), lock.clone());
+                pruning = Some(tokio::task::spawn_blocking(move || {
+                    shared.prune_hook_files();
+                    drop(lock);
+                }));
+            }
+        }
         if t >= sweep_at {
             sweep_at = t + SWEEP;
-            let s = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
-            if !s.removed.is_empty() {
-                eprintln!("daemon: removed {} stale agent worktrees", s.removed.len());
+            let swept = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
+            for (dir, why) in swept.kept.iter().filter(|k| !told.contains(*k)) {
+                crate::log(format!("kept {}: {why}", dir.display()));
             }
+            told = swept.kept;
         }
         // Expired leases go on the next read; reading here drops them now.
         let _ = shared.store.locks(now_ms());

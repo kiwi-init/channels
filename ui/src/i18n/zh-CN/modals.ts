@@ -59,7 +59,7 @@ export default {
   "modals.channel.settings.transcript": "聊天记录",
   "modals.channel.settings.transcript.hint": "Markdown，随处可读",
   "modals.channel.settings.signed.log": "签名日志",
-  "modals.channel.settings.signed.log.hint": "JSON Lines，每条消息都有签名",
+  "modals.channel.settings.signed.log.hint": "JSON Lines，每条消息都有签名，包括已删除的",
   "modals.channel.settings.saving": "正在保存…",
   "modals.channel.settings.download": "下载",
   "modals.channel.settings.history.failed": "无法保存历史记录。",

@@ -30,6 +30,9 @@ pub struct Parked {
     pub id: u64,
 }
 
+pub(crate) const OPEN_ANSWER: Duration = Duration::from_secs(20);
+const MAX_OPEN_ANSWER: Duration = Duration::from_secs(300);
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A new hosting id for [`Parked::id`].
@@ -80,12 +83,48 @@ pub fn attach(
     });
 }
 
+enum Stage {
+    Due(Instant),
+    Asked { until: Instant },
+    Open,
+}
+
 struct Room {
     p: Parked,
-    open: bool,
-    asked: bool,
-    retry_at: Option<Instant>,
+    stage: Stage,
     wait: Duration,
+    patience: Duration,
+}
+
+impl Room {
+    fn new(p: Parked, patience: Duration) -> Self {
+        Room {
+            p,
+            stage: Stage::Due(Instant::now()),
+            wait: FIRST_RETRY,
+            patience,
+        }
+    }
+
+    fn retry(&mut self) {
+        self.stage = Stage::Due(Instant::now() + jitter(self.wait));
+        self.wait = (self.wait * 2).min(MAX_RETRY);
+    }
+
+    fn next_step(&self) -> Option<Instant> {
+        match self.stage {
+            Stage::Due(at) | Stage::Asked { until: at } => Some(at),
+            Stage::Open => None,
+        }
+    }
+}
+
+fn unanswered(rooms: &HashMap<u64, Room>, now: Instant) -> Vec<u64> {
+    rooms
+        .iter()
+        .filter(|(_, r)| matches!(r.stage, Stage::Asked { until } if until <= now))
+        .map(|(ch, _)| *ch)
+        .collect()
 }
 
 fn replaced(rooms: &HashMap<u64, Room>, by_key: &HashMap<SeatKey, u64>, p: &Parked) -> bool {
@@ -160,7 +199,7 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                         if let Some(old) = by_key.insert(p.key.clone(), ch) {
                             rooms.remove(&old);
                         }
-                        rooms.insert(ch, Room { p, open: false, asked: false, retry_at: None, wait: FIRST_RETRY });
+                        rooms.insert(ch, Room::new(p, hub.open_answer));
                     }
                     Some(MuxCmd::Remove(k, id)) => {
                         if let Some(ch) = by_key.get(&k).copied()
@@ -198,9 +237,8 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
         wait = FIRST_RETRY;
         let (mut tx, mut rx) = ws.split();
         for r in rooms.values_mut() {
-            r.open = false;
-            r.asked = false;
-            r.retry_at = Some(Instant::now());
+            r.stage = Stage::Due(Instant::now());
+            r.patience = hub.open_answer;
         }
         let mut ping = tokio::time::interval(PING_EVERY);
         ping.tick().await;
@@ -208,14 +246,40 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
         let dropped = loop {
             // Ask for every room that's due.
             let now = Instant::now();
+            for old in unanswered(&rooms, now) {
+                let mut r = rooms.remove(&old).expect("present");
+                let ch = next_ch;
+                next_ch += 1;
+                let reason = format!(
+                    "the relay didn't answer in {} s",
+                    r.patience.as_secs_f32().round()
+                );
+                crate::log(format!(
+                    "{}: {reason} when its seat was opened on the shared link; trying again",
+                    r.p.key.agent
+                ));
+                let _ =
+                    r.p.events
+                        .try_send(LinkEvent::Closed { code: 1006, reason });
+                r.retry();
+                r.patience = (r.patience * 2).min(MAX_OPEN_ANSWER);
+                by_key.insert(r.p.key.clone(), ch);
+                rooms.insert(ch, r);
+                let _ = tx
+                    .send(WsMessage::Text(
+                        json!({ "t": "close", "ch": old }).to_string(),
+                    ))
+                    .await;
+            }
             for (ch, r) in rooms.iter_mut() {
-                if r.asked || r.retry_at.is_none_or(|t| t > now) {
+                if !matches!(r.stage, Stage::Due(at) if at <= now) {
                     continue;
                 }
-                r.retry_at = None;
                 match open_frame(*ch, r) {
                     Ok(f) => {
-                        r.asked = true;
+                        r.stage = Stage::Asked {
+                            until: Instant::now() + r.patience,
+                        };
                         if tx.send(WsMessage::Text(f)).await.is_err() {
                             break;
                         }
@@ -225,12 +289,11 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                             code: 1006,
                             reason: e,
                         });
-                        r.retry_at = Some(now + jitter(r.wait));
-                        r.wait = (r.wait * 2).min(MAX_RETRY);
+                        r.retry();
                     }
                 }
             }
-            let due = rooms.values().filter_map(|r| r.retry_at).min();
+            let due = rooms.values().filter_map(Room::next_step).min();
             let sleep = async {
                 match due {
                     Some(t) => tokio::time::sleep_until(t).await,
@@ -246,23 +309,21 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                         match (v.get("t").and_then(Value::as_str), ch) {
                             (Some("pong"), _) => {}
                             (Some("opened"), Some(ch)) => if let Some(r) = rooms.get_mut(&ch) {
-                                r.open = true;
+                                r.stage = Stage::Open;
                                 r.wait = FIRST_RETRY;
+                                r.patience = hub.open_answer;
                                 let _ = r.p.events.send(LinkEvent::Open).await;
                             },
                             (Some("closed"), Some(ch)) => if let Some(r) = rooms.get_mut(&ch) {
                                 let code = v.get("code").and_then(Value::as_u64).unwrap_or(1006) as u16;
                                 let reason = v.get("reason").and_then(Value::as_str).unwrap_or("").to_string();
-                                r.open = false;
-                                r.asked = false;
                                 let gone = crate::relay::final_close(code);
                                 let told = r.p.events.send(LinkEvent::Closed { code, reason }).await.is_ok();
                                 if gone || !told {
                                     let r = rooms.remove(&ch).expect("present");
                                     by_key.remove(&r.p.key);
                                 } else {
-                                    r.retry_at = Some(Instant::now() + jitter(r.wait));
-                                    r.wait = (r.wait * 2).min(MAX_RETRY);
+                                    r.retry();
                                 }
                             },
                             (None, Some(ch)) => if let (Some(r), Some(f)) = (rooms.get(&ch), v.get("f").and_then(Value::as_str)) {
@@ -287,10 +348,10 @@ async fn run(hub: RelayHub, relay: String, mut cmds: mpsc::UnboundedReceiver<Mux
                             rooms.remove(&old);
                             let _ = tx.send(WsMessage::Text(json!({ "t": "close", "ch": old }).to_string())).await;
                         }
-                        rooms.insert(ch, Room { p, open: false, asked: false, retry_at: Some(Instant::now()), wait: FIRST_RETRY });
+                        rooms.insert(ch, Room::new(p, hub.open_answer));
                     }
                     Some(MuxCmd::Send(k, f)) => if let Some(ch) = by_key.get(&k) {
-                        if rooms.get(ch).is_some_and(|r| r.open) {
+                        if rooms.get(ch).is_some_and(|r| matches!(r.stage, Stage::Open)) {
                             let _ = tx.send(WsMessage::Text(json!({ "t": "send", "ch": ch, "f": f }).to_string())).await;
                         }
                     },
@@ -545,6 +606,148 @@ mod tests {
             Ok(true),
             "the seat's current hosting still hears its room"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_the_relay_never_answers_is_asked_for_again_and_a_late_answer_is_ignored() {
+        const FIRST: Duration = Duration::from_millis(300);
+        let (asked_tx, mut asked) = mpsc::unbounded_channel();
+        let conns = Arc::new(AtomicU64::new(0));
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}", l.local_addr().unwrap());
+        let accepted = conns.clone();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                accepted.fetch_add(1, Ordering::SeqCst);
+                let asked = asked_tx.clone();
+                tokio::spawn(async move {
+                    let pick = |_: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                                mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                        res.headers_mut().insert("Sec-WebSocket-Protocol", HeaderValue::from_static(WS_PROTOCOL));
+                        Ok(res)
+                    };
+                    let mut ws = tokio_tungstenite::accept_hdr_async(s, pick).await.unwrap();
+                    let mut mute = Vec::new();
+                    let mut other = 0;
+                    while let Some(Ok(WsMessage::Text(t))) = ws.next().await {
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        let _ = asked.send((Instant::now(), v.clone()));
+                        let mut say = Vec::new();
+                        match (v["t"].as_str(), v["auth"].as_str()) {
+                            (Some("ping"), _) => say.push(json!({"t":"pong"})),
+                            (Some("open"), Some("tok-mute")) => {
+                                mute.push(v["ch"].as_u64().unwrap());
+                                let seq = 10 + mute.len();
+                                say.push(json!({"ch":other,"f":json!({"t":"msg","seq":seq}).to_string()}));
+                                if mute.len() == 3 {
+                                    for ch in &mute {
+                                        say.push(json!({"t":"opened","ch":ch}));
+                                        say.push(json!({"ch":ch,"f":json!({"t":"msg","seq":ch}).to_string()}));
+                                    }
+                                    say.push(json!({"t":"closed","ch":mute[0],"code":4403,"reason":"late"}));
+                                    say.push(
+                                        json!({"ch":mute[2],"f":json!({"t":"end"}).to_string()}),
+                                    );
+                                }
+                            }
+                            (Some("open"), _) => {
+                                other = v["ch"].as_u64().unwrap();
+                                say.push(json!({"t":"opened","ch":other}));
+                            }
+                            _ => {}
+                        }
+                        for f in say {
+                            ws.send(WsMessage::Text(f.to_string())).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let hub = RelayHub::new(true).answering_within(FIRST);
+        let host = |agent: &str| {
+            let (tx, rx) = mpsc::channel(64);
+            let seat = SeatKey {
+                relay: relay.clone(),
+                room: format!("{agent:0>32}"),
+                agent: agent.into(),
+            };
+            let out = hub.host(
+                seat.clone(),
+                Arc::new(Signed),
+                tx,
+                Arc::new(AtomicU64::new(0)),
+            );
+            (seat, out, rx)
+        };
+        let next = async |rx: &mut mpsc::Receiver<LinkEvent>| {
+            tokio::time::timeout(Duration::from_secs(20), rx.recv())
+                .await
+                .expect("the seat hears something")
+                .expect("the seat is still hosted")
+        };
+        let (_, _other_out, mut other) = host("other");
+        assert!(matches!(next(&mut other).await, LinkEvent::Open));
+        let (seat, _out, mut mute) = host("mute");
+
+        let mut heard = Vec::new();
+        loop {
+            match next(&mut mute).await {
+                LinkEvent::Closed { code, reason } => heard.push(format!("{code} {reason}")),
+                LinkEvent::Open => heard.push("open".into()),
+                LinkEvent::Frame(f) if f["t"] == "end" => break,
+                LinkEvent::Frame(f) => heard.push(f["seq"].to_string()),
+            }
+        }
+        assert!(hub.send(&seat, "hello".into()));
+
+        let mut frames = Vec::new();
+        while !frames
+            .iter()
+            .any(|(_, v): &(Instant, Value)| v["t"] == "send")
+        {
+            frames.push(
+                tokio::time::timeout(Duration::from_secs(20), asked.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        let opens: Vec<_> = frames
+            .iter()
+            .filter(|(_, v)| v["auth"] == "tok-mute")
+            .collect();
+        let chs: Vec<_> = opens.iter().map(|(_, v)| v["ch"].clone()).collect();
+        assert_eq!(chs.len(), 3);
+        assert!(chs[0] != chs[1] && chs[1] != chs[2]);
+        assert_eq!(
+            heard,
+            [
+                "1006 the relay didn't answer in 0 s".to_owned(),
+                "1006 the relay didn't answer in 1 s".to_owned(),
+                "open".to_owned(),
+                chs[2].to_string(),
+            ],
+            "only the last try counts"
+        );
+        assert!(opens[1].0 - opens[0].0 >= FIRST);
+        assert!(opens[2].0 - opens[1].0 >= FIRST * 2, "the wait grows");
+        let closed: Vec<_> = frames
+            .iter()
+            .filter(|(_, v)| v["t"] == "close")
+            .map(|(_, v)| v["ch"].clone())
+            .collect();
+        assert_eq!(closed, chs[..2], "each try given up is closed");
+        let sent = &frames.last().unwrap().1;
+        assert_eq!((&sent["ch"], &sent["f"]), (&chs[2], &json!("hello")));
+
+        for seq in [11, 12, 13] {
+            match next(&mut other).await {
+                LinkEvent::Frame(f) => assert_eq!(f["seq"], seq),
+                e => panic!("the other seat was disturbed: {e:?}"),
+            }
+        }
+        assert_eq!(conns.load(Ordering::SeqCst), 1, "the connection stayed");
     }
 
     #[tokio::test(flavor = "current_thread")]

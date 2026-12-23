@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { withLock } from "../config/file.ts";
 import { home, writePrivate } from "../config/paths.ts";
 
 interface Spawned {
@@ -23,14 +24,18 @@ function readAll(): Spawned[] {
 
 function writeAll(all: Spawned[]): void {
   const path = file();
-  mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writePrivate(tmp, JSON.stringify(all, null, 2) + "\n");
   renameSync(tmp, path);
 }
 
+function change(edit: (all: Spawned[]) => Spawned[]): void {
+  mkdirSync(dirname(file()), { recursive: true });
+  withLock(`${file()}.lock`, () => writeAll(edit(readAll())));
+}
+
 export function noteSpawned(alias: string, as: string, by: string): void {
-  writeAll([...readAll().filter((e) => !(e.alias === alias && e.as === as)), { alias, as, by, at: Date.now() }]);
+  change((all) => [...all.filter((e) => !(e.alias === alias && e.as === as)), { alias, as, by, at: Date.now() }]);
 }
 
 export function spawnedHere(alias: string): string[] {
@@ -40,5 +45,5 @@ export function spawnedHere(alias: string): string[] {
 }
 
 export function forgetSpawned(alias: string, as: string): void {
-  writeAll(readAll().filter((e) => !(e.alias === alias && e.as === as)));
+  change((all) => all.filter((e) => !(e.alias === alias && e.as === as)));
 }

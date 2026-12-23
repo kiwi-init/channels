@@ -1,0 +1,1347 @@
+use super::*;
+use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
+use crate::session::history::Access;
+use crate::session::state::Session;
+use crate::session::state::tests::{record, relay_with};
+use crate::store::Store;
+use crate::supervised::Supervised;
+use kiwi_core::wire::Message;
+use kiwi_proto::Identity;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const SAID: &str = "Stopped by the content policy, see https://help.example.com/policy";
+const SHOWN: &str = "refused by the provider's content rules";
+
+#[test]
+fn a_blocked_agent_is_tried_less_and_less_often_up_to_an_hour() {
+    let minutes: Vec<u64> = (0..5)
+        .map(|n| blocked_delay(n, RENUDGE_MS) / 60_000)
+        .collect();
+    assert_eq!(minutes, [10, 20, 40, 60, 60]);
+}
+
+fn message(seq: i64) -> Heard {
+    Heard {
+        message: seq,
+        doc: 0,
+    }
+}
+
+fn blocked(why: &str, fails: Option<u32>) -> Option<News> {
+    let why = why.into();
+    Some(News::Blocked { why, fails })
+}
+
+#[test]
+fn three_failed_turns_in_a_row_block_and_one_good_turn_unblocks() {
+    let mut l = Live::default();
+    let no = Some("not signed in");
+    assert_eq!(l.judge("wren", false, no), None);
+    assert_eq!(l.judge("wren", false, no), None);
+    assert_eq!(l.judge("wren", true, None), None);
+    assert_eq!(l.judge("wren", false, no), None);
+    assert_eq!(l.judge("wren", false, Some("interrupted")), None);
+    assert_eq!(l.judge("wren", false, no), None);
+    assert_eq!(
+        l.judge("wren", false, no),
+        blocked("not signed in", Some(3))
+    );
+    assert_eq!(l.judge("wren", false, Some("API Error: 529")), None);
+    assert_eq!(
+        l.blocked.as_deref(),
+        Some("provider or network not reachable")
+    );
+    assert_eq!(l.judge("wren", false, Some("aborted")), None);
+    assert!(l.blocked.is_some());
+    assert_eq!(l.judge("wren", true, None), Some(News::Works { fails: 4 }));
+    assert_eq!((l.blocked, l.fails), (None, 0));
+}
+
+#[test]
+fn a_quota_blocks_at_once_even_when_the_turn_ended_well() {
+    let mut l = Live {
+        said: Some("Individual quota reached.".into()),
+        ..Live::default()
+    };
+    let limit = "usage limit reached";
+    assert_eq!(l.judge("wren", true, None), blocked(limit, None));
+    assert_eq!(l.judge("wren", true, None), None);
+    l.said = Some("The quota is fine now".into());
+    assert_eq!(l.judge("wren", true, None), Some(News::Works { fails: 2 }));
+    assert_eq!(l.judge("wren", true, None), None);
+
+    let spent = Some("You've hit your usage limit.");
+    assert_eq!(l.judge("wren", false, spent), blocked(limit, None));
+}
+
+#[test]
+fn an_interrupted_turn_counts_neither_way_whatever_the_agent_said() {
+    let mut l = Live {
+        said: Some("Individual quota reached.".into()),
+        ..Live::default()
+    };
+    for how in ["interrupted", "aborted", "cancelled"] {
+        assert_eq!(l.judge("wren", false, Some(how)), None);
+    }
+    assert_eq!((l.blocked, l.fails, l.missed), (None, 0, false));
+}
+
+#[test]
+fn a_recovery_waits_behind_the_blockage_nobody_heard_of_yet() {
+    let blocked = blocked("no", None).unwrap();
+    let works = News::Works { fails: 1 };
+    let mut l = Live::default();
+    assert!(l.queue(blocked.clone()));
+    assert!(!l.queue(works.clone()));
+    let news: Vec<News> = l.news.iter().map(|p| p.news.clone()).collect();
+    assert_eq!(news, [blocked, works]);
+}
+
+#[test]
+fn only_a_new_message_from_a_person_tries_a_blocked_agent_early_and_once_a_minute() {
+    let start = Instant::now();
+    let at = |secs: u64| start + Duration::from_secs(secs);
+    let mut l = Live {
+        blocked: Some("no".into()),
+        retry_at: Some(at(600)),
+        person_tried: message(5),
+        ..Live::default()
+    };
+    let mut asks = |person, busy, secs| {
+        l.busy = busy;
+        let now = Wanted {
+            person: message(person),
+            ..Wanted::default()
+        };
+        l.start(&Start::Messages, Some(&now), RENUDGE_MS, at(secs))
+    };
+    assert_eq!(asks(5, false, 0), Try::Later);
+    assert_eq!(asks(6, false, 0), Try::Now);
+    assert_eq!(asks(6, false, 1), Try::Later);
+    assert_eq!(asks(7, false, 20), Try::After(Duration::from_secs(40)));
+    assert_eq!(asks(7, false, 60), Try::Now);
+    assert_eq!(asks(7, false, 61), Try::Later);
+    assert_eq!(asks(7, true, 700), Try::Later);
+    let minute = Duration::from_secs(60);
+    assert_eq!(asks(8, true, 700), Try::After(minute));
+    assert_eq!(asks(8, false, 760), Try::Now);
+    assert_eq!(asks(8, false, 761), Try::Now);
+    assert_eq!((l.retries, l.busy), (1, true));
+}
+
+fn next_start(why: Option<&Start>) -> Option<Start> {
+    match why {
+        None => Some(Start::First),
+        Some(Start::First) => Some(Start::Messages),
+        Some(Start::Messages) => Some(Start::Doc),
+        Some(Start::Doc) => Some(Start::Due("stand up".into())),
+        Some(Start::Due(_)) => Some(Start::Again(0)),
+        Some(Start::Again(_)) => Some(Start::Retry(0)),
+        Some(Start::Retry(_)) => None,
+    }
+}
+
+#[test]
+fn every_reason_a_turn_can_start_respects_the_hold_of_a_blocked_agent() {
+    let start = Instant::now();
+    let hold = Duration::from_secs(600);
+    let try_it = |why: &Start, blocked: bool, person: Heard, secs: u64| {
+        let mut l = Live {
+            blocked: blocked.then(|| "no".into()),
+            retry_at: blocked.then(|| start + hold),
+            person_tried: message(5),
+            key: Some((Some(6), 1)),
+            ..Live::default()
+        };
+        let now = Wanted {
+            unread: 1,
+            latest: Some(6),
+            person,
+            ..Wanted::default()
+        };
+        let at = start + Duration::from_secs(secs);
+        l.start(why, Some(&now), RENUDGE_MS, at)
+    };
+    let mut last = None;
+    while let Some(why) = next_start(last.as_ref()) {
+        let (held, over, person, working) = match &why {
+            Start::First => (Try::Now, Try::Now, Try::Now, Try::Now),
+            Start::Messages | Start::Doc | Start::Due(_) => {
+                (Try::Later, Try::Now, Try::Now, Try::Now)
+            }
+            Start::Again(_) => (Try::Later, Try::Later, Try::Later, Try::Now),
+            Start::Retry(_) => (Try::After(hold), Try::Now, Try::After(hold), Try::Later),
+        };
+        let doc = Heard { message: 5, doc: 1 };
+        assert_eq!(try_it(&why, true, message(5), 0), held, "{why:?} held");
+        assert_eq!(try_it(&why, true, message(5), 600), over, "{why:?} over");
+        assert_eq!(try_it(&why, true, message(6), 0), person, "{why:?} person");
+        assert_eq!(try_it(&why, true, doc, 0), person, "{why:?} person's doc");
+        assert_eq!(try_it(&why, false, message(5), 0), working, "{why:?} works");
+        last = Some(why);
+    }
+}
+
+#[test]
+fn a_held_schedule_is_given_until_a_turn_succeeds() {
+    let runners = Runners::default();
+    let l = Live {
+        blocked: Some("no".into()),
+        retry_at: Some(Instant::now() + Duration::from_secs(600)),
+        ..Live::default()
+    };
+    runners.live.lock().unwrap().insert("ch/wren".into(), l);
+    let due = Start::Due("stand up".into());
+    let ends = |ok, error| {
+        let mut all = runners.live.lock().unwrap();
+        all.get_mut("ch/wren").unwrap().judge("wren", ok, error);
+    };
+    let carry = || {
+        let carry = runners.carry("ch/wren");
+        (carry.failed, carry.held.join(" "))
+    };
+    ends(false, None);
+    assert_eq!(runners.start("ch/wren", &due, None, RENUDGE_MS), Try::Later);
+    for error in [None, Some("cancelled"), Some("interrupted"), None] {
+        assert_eq!(carry(), (true, "stand up".into()), "before {error:?}");
+        assert_eq!(carry(), (true, String::new()), "given once a turn");
+        ends(false, error);
+    }
+    assert_eq!(runners.live.lock().unwrap()["ch/wren"].fails, 3);
+    assert_eq!(carry(), (true, "stand up".into()));
+    ends(true, None);
+    assert_eq!(carry(), (false, String::new()));
+}
+
+struct Channel {
+    key: String,
+    url: String,
+    owner: Identity,
+    sent: usize,
+}
+
+impl Channel {
+    fn seal(&mut self, from: &Identity, mut payload: Value) -> Value {
+        self.sent += 1;
+        payload["v"] = json!(1);
+        payload["id"] = json!(format!("test-{}", self.sent));
+        payload["from"] = json!(from.name);
+        payload["ts"] = json!(1);
+        let signed = Value::Object(from.sign(payload.as_object().unwrap()).unwrap());
+        let s = kiwi_proto::crypto::seal(&self.key, "ROOM", &signed, false).unwrap();
+        json!({ "iv": s.iv, "ct": s.ct })
+    }
+
+    async fn send(&mut self, from: &Identity, payload: Value) {
+        let body = self.seal(from, payload).to_string();
+        let host = self.url.strip_prefix("http://").unwrap();
+        let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
+        let req = format!(
+            "POST /v1/rooms/ROOM/messages HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        s.read_to_end(&mut answer).await.unwrap();
+        assert!(answer.starts_with(b"HTTP/1.1 200"));
+    }
+
+    async fn tell_wren(&mut self, from: &Identity, body: &str) {
+        self.send(from, json!({ "kind": "msg", "body": body, "to": ["wren"] }))
+            .await;
+    }
+
+    async fn event(&mut self, from: &Identity, ev: Value) {
+        self.send(from, json!({ "kind": "event", "body": "", "ev": ev }))
+            .await;
+    }
+
+    fn session(&self, relay: &str, home: &Path, id: &Identity) -> Session {
+        let access = Access {
+            relay: relay.to_string(),
+            room: "ROOM".into(),
+            owner_pk: self.owner.pk.clone(),
+            epoch: 0,
+            keys: json!({ "0": self.key }).as_object().cloned().unwrap(),
+            id: id.clone(),
+        };
+        Session::new("ch", home.to_path_buf(), access)
+    }
+}
+
+struct Watcher {
+    session: Session,
+    store: Store,
+}
+
+impl Watcher {
+    async fn by_wren(&mut self, words: &str) -> Vec<Message> {
+        self.session.look_again();
+        let log = self.session.sync(&self.store, 5_000).await.unwrap();
+        log.into_iter()
+            .filter(|m| m.from == "wren" && m.body.contains(words))
+            .collect()
+    }
+
+    async fn letters(&mut self) -> Vec<Message> {
+        let mut all = self.by_wren("can't work right now").await;
+        all.extend(self.by_wren("works again.**").await);
+        all
+    }
+
+    async fn until(&mut self, words: &str) -> Message {
+        for _ in 0..1_200 {
+            if let Some(m) = self.by_wren(words).await.pop() {
+                return m;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let all = self.by_wren("").await;
+        panic!(
+            "wren never said {words:?}: {:?}",
+            all.iter().map(|m| &m.body).collect::<Vec<_>>()
+        );
+    }
+}
+
+fn fake_agent(dir: &Path, said: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("claude");
+    let script = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo x >> DIR/turns
+  echo '{"type":"system","subtype":"init","session_id":"s1"}'
+  echo $$ > DIR/pid
+  if [ -e DIR/dies ]; then rm DIR/dies; exit 3; fi
+  if [ -e DIR/slow ]; then sleep 2; fi
+  if [ -e DIR/bad ]; then
+    echo '{"type":"result","subtype":"error","is_error":true,"errors":["SAID"]}'
+  else
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"The quota is fine now"}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"The quota is fine now"}'
+  fi
+done
+"#;
+    let script = script
+        .replace("DIR", &dir.to_string_lossy())
+        .replace("SAID", said);
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("bad"), "").unwrap();
+    bin
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Open,
+    NoPosts,
+    Cut,
+    NoAnswers,
+}
+
+async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHandle<()>) {
+    let host = relay.strip_prefix("http://").unwrap().to_string();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let line = Arc::new(Mutex::new(Line::Open));
+    let now = line.clone();
+    let h = tokio::spawn(async move {
+        while let Ok((mut near, _)) = l.accept().await {
+            let (host, now) = (host.clone(), now.clone());
+            tokio::spawn(async move {
+                let mut first = vec![0u8; 65_536];
+                let n = near.read(&mut first).await.unwrap_or(0);
+                let how = *now.lock().unwrap();
+                let post = first.starts_with(b"POST");
+                if n == 0 || how == Line::Cut || (how == Line::NoPosts && post) {
+                    return;
+                }
+                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
+                far.write_all(&first[..n]).await.unwrap();
+                if how == Line::NoAnswers && post {
+                    let (mut from, mut to) = far.split();
+                    let mut answer = Vec::new();
+                    let (mut rest, _) = near.split();
+                    tokio::select! {
+                        _ = from.read_to_end(&mut answer) => {}
+                        _ = tokio::io::copy(&mut rest, &mut to) => {}
+                    }
+                    return;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+            });
+        }
+    });
+    (url, line, h)
+}
+
+struct Scene {
+    ch: Channel,
+    ash: Identity,
+    bee: Identity,
+    daemon: crate::Daemon,
+    sup: Supervised,
+    runners: Runners,
+    hosted: crate::agent::AgentHandle,
+    watcher: Watcher,
+    ask: WakeAsk,
+    line: Arc<Mutex<Line>>,
+    servers: [tokio::task::JoinHandle<()>; 2],
+    home: tempfile::TempDir,
+    work: tempfile::TempDir,
+    _watching: tempfile::TempDir,
+}
+
+impl Scene {
+    async fn start(said: &str, first_ms: u64) -> Scene {
+        Scene::start_with(said, first_ms, kiwi_harness::Knobs::default()).await
+    }
+
+    async fn start_with(said: &str, first_ms: u64, knobs: kiwi_harness::Knobs) -> Scene {
+        let [ash, wren, bee] = ["ash", "wren", "bee"].map(Identity::generate);
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([
+            record(&ash, &key, &ash),
+            record(&ash, &key, &wren),
+            record(&ash, &key, &bee)
+        ]);
+        let (url, server) = relay_with(vec![], members).await;
+        let (wire, line, wires) = wire_to(&url).await;
+        let mut ch = Channel {
+            key,
+            url: url.clone(),
+            owner: ash.clone(),
+            sent: 0,
+        };
+        for ev in [
+            json!({ "op": "role.set", "member": "bee", "role": "lead" }),
+            json!({ "op": "task.add", "title": "Fix the tray", "owner": "wren" }),
+            json!({ "op": "task.update", "task": 2, "state": "doing" }),
+        ] {
+            ch.event(&ash, ev).await;
+        }
+        ch.tell_wren(&bee, "please look").await;
+
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let bin = fake_agent(work.path(), said);
+        let daemon = crate::Daemon::start(home.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        daemon.shared.sessions.lock().unwrap().insert(
+            ("ch".into(), "wren".into()),
+            Arc::new(tokio::sync::Mutex::new(ch.session(
+                &wire,
+                home.path(),
+                &wren,
+            ))),
+        );
+        let hosted = daemon.shared.host(
+            &serde_json::from_value(json!({
+                "channel": "ch", "agent": "wren", "dir": work.path(), "harness": "claude", "at": 1
+            }))
+            .unwrap(),
+        );
+        let runners = Runners::default();
+        let _ = runners.shared.set(Arc::downgrade(&daemon.shared));
+        let sup = Supervised::start_with(
+            home.path().to_path_buf(),
+            daemon.shared.store.clone(),
+            runners.clone(),
+            first_ms,
+            knobs,
+        );
+        let watching = tempfile::tempdir().unwrap();
+        let watcher = Watcher {
+            session: ch.session(&url, watching.path(), &bee),
+            store: Store::open(&watching.path().join("kiwi.db")).unwrap(),
+        };
+        let ask = WakeAsk {
+            channel: "ch".into(),
+            agent: "wren".into(),
+            harness: "claude".into(),
+            dir: work.path().to_path_buf(),
+            unread: 1,
+            why: UNREAD_MESSAGES.into(),
+            bin: Some(bin),
+            headless: true,
+            ..WakeAsk::default()
+        };
+        let scene = Scene {
+            ch,
+            ash,
+            bee,
+            daemon,
+            sup,
+            runners,
+            hosted,
+            watcher,
+            ask,
+            line,
+            servers: [server, wires],
+            home,
+            work,
+            _watching: watching,
+        };
+        scene.read_up_to(0);
+        scene
+    }
+
+    fn read_up_to(&self, seq: i64) {
+        let store = &self.daemon.shared.store;
+        store
+            .cursor_write(self.home.path(), "ch", "wren", seq)
+            .unwrap();
+    }
+
+    async fn read_all(&mut self) {
+        self.watcher.session.look_again();
+        let log = self.watcher.session.sync(&self.watcher.store, 5_000).await;
+        self.read_up_to(log.unwrap().iter().map(|m| m.seq).max().unwrap());
+        let w = self.runners.wanted("ch", "wren").await.unwrap();
+        assert_eq!(w.unread, 0);
+    }
+
+    fn wake(&self) {
+        self.sup.wake(self.ask.clone()).unwrap();
+    }
+
+    fn turns(&self) -> usize {
+        std::fs::read_to_string(self.work.path().join("turns"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    async fn wake_for(&mut self, why: &str) {
+        self.ask.why = why.into();
+        self.ask.unread = 0;
+        self.wake();
+        pause(300).await;
+    }
+
+    async fn doc_line(&mut self, author: &str, at: i64) {
+        let line = kiwi_core::hook_text::docs::DocWakeItem {
+            key: "main".into(),
+            th: "th".into(),
+            block: format!("block-{at}"),
+            author: author.into(),
+            text: "@wren look here".into(),
+            context: String::new(),
+            selection: None,
+            at,
+            clock: None,
+        };
+        let docs = crate::doc_wakes::DocWakes::new(self.home.path(), "ch", "wren");
+        assert!(docs.add(&line).unwrap());
+        self.wake_for(DOC_LINE).await;
+    }
+
+    fn last_ask(&self) -> String {
+        let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap();
+        asked.lines().last().unwrap_or_default().to_string()
+    }
+
+    fn doing(&self) -> Value {
+        let s = self.hosted.state.lock().unwrap();
+        let a = s.activity.clone().unwrap_or_default();
+        json!([a["state"], a["tool"]])
+    }
+
+    async fn until_doing(&self, what: &Value) {
+        for _ in 0..1_000 {
+            if self.doing() == *what {
+                return;
+            }
+            pause(10).await;
+        }
+        panic!("{} never became {what}", self.doing());
+    }
+
+    fn limit(&self) -> Option<Value> {
+        let s = self.hosted.state.lock().unwrap();
+        s.activity.as_ref().and_then(|a| a.get("limit").cloned())
+    }
+
+    fn command(&self) -> Option<Value> {
+        let s = self.hosted.state.lock().unwrap();
+        s.activity.as_ref().and_then(|a| a.get("command").cloned())
+    }
+
+    fn runs(&mut self, harness: &str, script: &str) {
+        let script = script.replace("DIR", &self.work.path().to_string_lossy());
+        std::fs::write(self.ask.bin.as_ref().unwrap(), script).unwrap();
+        self.ask.harness = harness.into();
+    }
+
+    fn agent_log(&self) -> String {
+        let log = self.home.path().join("agents/logs/wren.log");
+        std::fs::read_to_string(log).unwrap_or_default()
+    }
+
+    fn asks(&self) -> Vec<String> {
+        let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap_or_default();
+        asked.lines().map(str::to_string).collect()
+    }
+
+    fn last_told(&self) -> String {
+        let row: Value = serde_json::from_str(&self.last_ask()).unwrap();
+        row["message"]["content"].as_str().unwrap().to_string()
+    }
+
+    async fn until_last_told(&self, at_least: usize, fits: impl Fn(&str) -> bool) -> String {
+        for _ in 0..600 {
+            if self.asks().len() >= at_least {
+                let last = self.last_told();
+                if fits(&last) {
+                    return last;
+                }
+            }
+            pause(25).await;
+        }
+        panic!("{:#?}", self.asks());
+    }
+
+    fn mark(&self, what: &str) {
+        std::fs::write(self.work.path().join(what), "").unwrap();
+    }
+
+    fn kill_agent(&self) {
+        let pid = std::fs::read_to_string(self.work.path().join("pid")).unwrap();
+        let killed = std::process::Command::new("kill")
+            .args(["-9", pid.trim()])
+            .status();
+        assert!(killed.unwrap().success());
+    }
+
+    async fn until_asked(&self, times: usize) {
+        for _ in 0..600 {
+            if self.asks().len() >= times {
+                return;
+            }
+            pause(25).await;
+        }
+        panic!("asked {} times, not {times}", self.asks().len());
+    }
+
+    fn mend(&self) {
+        std::fs::remove_file(self.work.path().join("bad")).unwrap();
+    }
+
+    fn line(&self, how: Line) {
+        *self.line.lock().unwrap() = how;
+    }
+
+    fn stop(self) {
+        self.daemon.shared.stop();
+        self.servers.iter().for_each(|s| s.abort());
+    }
+}
+
+async fn pause(ms: u64) {
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+#[tokio::test]
+async fn an_agent_whose_turns_all_fail_is_blocked_told_once_and_back_after_a_good_turn() {
+    let mut s = Scene::start(SAID, 300).await;
+    s.wake();
+    let blocked = s.watcher.until("can't work right now").await;
+    assert_eq!(blocked.to, Some(vec!["bee".to_string()]));
+    assert!(blocked.body.contains("3 turns in a row failed"));
+    assert!(blocked.body.contains(SHOWN) && !blocked.body.contains("example.com"));
+    assert!(blocked.body.contains("Waiting for it: T2."));
+    assert_eq!(s.limit(), Some(json!(SHOWN)));
+    assert_eq!(s.turns(), 3);
+
+    let (ash, bee) = (s.ash.clone(), s.bee.clone());
+    s.ch.tell_wren(&bee, "and this").await;
+    s.wake();
+    pause(200).await;
+    assert_eq!(s.turns(), 3, "an agent's message waits for the next try");
+
+    let mention = json!({ "kind": "msg", "body": "@wren I signed it in" });
+    s.ch.send(&ash, mention).await;
+    s.wake();
+    pause(200).await;
+    assert_eq!(s.turns(), 4, "a person's message tries it at once");
+    s.wake();
+    pause(200).await;
+    assert_eq!(s.turns(), 4, "the same message tries it only once");
+
+    s.ch.tell_wren(&ash, "and now?").await;
+    s.wake();
+    s.ch.tell_wren(&ash, "is it back?").await;
+    s.wake();
+    pause(900).await;
+    assert_eq!(s.turns(), 5, "two quick messages try it once more");
+
+    s.mend();
+    let back = s.watcher.until("works again.**").await;
+    assert_eq!(back.to, Some(vec!["bee".to_string()]));
+    assert_eq!(s.limit(), None);
+    assert_eq!(s.watcher.letters().await.len(), 2);
+    let failed = s.watcher.by_wren("had a turn fail").await;
+    assert_eq!(failed.len(), 5);
+    assert_eq!(
+        kiwi_core::format::describe_event(&failed[0], None).as_deref(),
+        Some("had a turn fail in session s1")
+    );
+    s.watcher.until("finished a turn").await;
+    s.stop();
+}
+
+#[tokio::test]
+async fn an_agent_that_read_its_work_before_failing_is_still_held_and_tried_again() {
+    let ends = crate::store::now_ms() / 1000 + 86_400;
+    let mut s = Scene::start(&format!("Claude usage limit reached|{ends}"), 250).await;
+    s.read_up_to(4);
+    s.wake();
+    let blocked = s.watcher.until("can't work right now").await;
+    assert!(blocked.body.contains("usage limit reached until 20"));
+    assert_eq!(s.turns(), 1);
+
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "and this").await;
+    s.wake();
+    pause(300).await;
+    assert_eq!(s.turns(), 1, "the hold outlives the work it read");
+    s.read_all().await;
+
+    s.mend();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 2, "tried again with nothing unread");
+    assert_eq!(s.limit(), None);
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_persons_message_the_first_turn_already_had_gives_no_early_try() {
+    let mut s = Scene::start("Claude usage limit reached", 1_000).await;
+    let (ash, bee) = (s.ash.clone(), s.bee.clone());
+    s.ch.tell_wren(&ash, "start with the tray").await;
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    assert_eq!(s.turns(), 1);
+
+    s.ch.tell_wren(&bee, "and this").await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 1, "only the agent's message is new, so it waits");
+
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    s.wake();
+    pause(500).await;
+    assert_eq!(s.turns(), 2, "a new one from a person tries it");
+    s.stop();
+}
+
+#[tokio::test]
+async fn the_lead_hears_it_once_and_alone_when_posts_and_answers_get_lost() {
+    let mut s = Scene::start("Claude usage limit reached", 60_000).await;
+    s.line(Line::NoPosts);
+    s.wake();
+    pause(1_500).await;
+    assert_eq!(s.limit(), Some(json!("usage limit reached")));
+    s.line(Line::Cut);
+    pause(4_000).await;
+    assert!(s.watcher.letters().await.is_empty());
+    s.wake();
+    pause(200).await;
+    assert_eq!(
+        s.turns(),
+        1,
+        "a wake on an unreadable channel keeps the hold"
+    );
+    s.line(Line::NoAnswers);
+    let blocked = s.watcher.until("can't work right now").await;
+    assert_eq!(blocked.to, Some(vec!["bee".to_string()]));
+    assert_eq!(blocked.dm, Some(true));
+    s.line(Line::Open);
+    pause(8_000).await;
+    assert_eq!(s.watcher.letters().await.len(), 1);
+    assert_eq!(s.turns(), 1);
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_blockage_that_ended_before_any_post_got_through_is_still_told_in_order() {
+    let mut s = Scene::start("Claude usage limit reached", 50).await;
+    s.read_up_to(4);
+    s.line(Line::NoPosts);
+    s.wake();
+    for _ in 0..200 {
+        if s.limit().is_some() {
+            break;
+        }
+        pause(5).await;
+    }
+    assert!(s.limit().is_some());
+    s.mend();
+    for _ in 0..600 {
+        if s.limit().is_none() {
+            break;
+        }
+        pause(50).await;
+    }
+    assert_eq!(s.limit(), None);
+    assert!(s.watcher.letters().await.is_empty());
+    s.line(Line::Open);
+    s.watcher.until("works again.**").await;
+    let letters = s.watcher.letters().await;
+    assert_eq!(letters.len(), 2);
+    assert!(letters[0].seq < letters[1].seq);
+    s.stop();
+}
+
+#[tokio::test]
+async fn schedules_and_an_agents_doc_line_wait_for_the_next_try_and_a_persons_does_not() {
+    let mut s = Scene::start("Claude usage limit reached", 250).await;
+    s.read_up_to(4);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.doc_line("bee", 1).await;
+    s.doc_line("bee", 2).await;
+    s.wake_for("Time to stand up").await;
+    assert_eq!(s.turns(), 1, "an agent's doc lines and a schedule wait");
+    s.doc_line("ash", 3).await;
+    assert_eq!(s.turns(), 2, "a person's doc line tries it at once");
+    s.read_all().await;
+    s.mend();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 3);
+    assert!(s.last_ask().contains("last turn failed"));
+    assert!(s.last_ask().contains(DOC_LINE));
+    assert!(s.last_ask().contains("Time to stand up"));
+    s.doc_line("bee", 4).await;
+    assert_eq!(s.turns(), 4, "a working agent gets it at once");
+    s.wake_for("Time to stand up").await;
+    assert_eq!(s.turns(), 5, "and a schedule too");
+    s.stop();
+}
+
+#[tokio::test]
+async fn work_the_supervisor_gives_again_counts_as_failed_but_is_not_held_as_well() {
+    let runners = Runners::default();
+    let l = Live {
+        blocked: Some("no".into()),
+        held: vec!["stand up".into()],
+        busy: true,
+        ..Live::default()
+    };
+    runners.live.lock().unwrap().insert("ch/wren".into(), l);
+    let live = |look: fn(&Live) -> bool| look(&runners.live.lock().unwrap()["ch/wren"]);
+    assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
+    runners.unanswered("ch/wren", "not signed in");
+    assert!(live(|l| !l.busy && l.fails == 1 && !l.missed));
+    assert!(live(|l| l.held.is_empty() && l.given == ["stand up"]));
+
+    let before = runners.live.lock().unwrap()["ch/wren"].generation;
+    runners.began("ch/wren");
+    assert!(live(|l| l.busy));
+    let old = Start::Retry(before);
+    let now = Wanted::default();
+    assert_eq!(runners.start("ch/wren", &old, Some(&now), 0), Try::Later);
+    let agents = Start::Messages;
+    assert_eq!(runners.start("ch/wren", &agents, Some(&now), 0), Try::Later);
+
+    runners.event("ch/wren", &AgentEvent::turn_failed("not signed in"));
+    assert!(live(|l| l.fails == 2 && l.missed && l.held == ["stand up"]));
+    assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
+    runners.event("ch/wren", &AgentEvent::turn_ok());
+    assert!(live(|l| l.held.is_empty()
+        && l.given.is_empty()
+        && l.blocked.is_none()));
+}
+
+#[tokio::test]
+async fn a_blocked_agent_that_is_killed_stays_blocked_and_is_tried_once_for_it() {
+    let mut s = Scene::start("Claude usage limit reached", 1_000).await;
+    s.read_up_to(4);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.mark("slow");
+    s.kill_agent();
+    s.until_asked(2).await;
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "and this").await;
+    s.wake();
+    pause(3_500).await;
+    assert_eq!(s.turns(), 2, "an agent's message still waits");
+    assert_eq!(s.limit(), Some(json!("usage limit reached")));
+    assert_eq!(s.watcher.letters().await.len(), 1);
+
+    s.mend();
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    s.wake();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 3);
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_blocked_lead_that_is_killed_gets_its_board_back_and_the_owner_hears_it_once() {
+    let mut s = Scene::start("Claude usage limit reached", 60_000).await;
+    let ash = s.ash.clone();
+    s.ch.event(
+        &ash,
+        json!({ "op": "role.set", "member": "wren", "role": "lead" }),
+    )
+    .await;
+    s.ch.event(
+        &ash,
+        json!({ "op": "task.add", "title": "Paint it", "owner": "bee" }),
+    )
+    .await;
+    s.ask.unread = 0;
+    s.ask.why = "INSTRUCTIONS\n\nOLD BOARD".into();
+    s.ask.standing = Some("OLD BOARD".into());
+    s.mark("dies");
+    s.wake();
+    let blocked = s.watcher.until("can't work right now").await;
+    assert_eq!(blocked.to, Some(vec!["ash".to_string()]));
+    let count = |text: &str, what: &str| text.matches(what).count();
+    let board = "The board you keep as lead";
+    let again = s.last_ask();
+    assert_eq!(s.turns(), 2);
+    assert_eq!(count(&again, "INSTRUCTIONS"), 1, "{again}");
+    assert_eq!((count(&again, "OLD BOARD"), count(&again, board)), (0, 1));
+
+    s.mend();
+    s.kill_agent();
+    s.watcher.until("works again.**").await;
+    let last = s.last_ask();
+    assert_eq!(s.turns(), 3);
+    assert_eq!((count(&last, "OLD BOARD"), count(&last, board)), (0, 1));
+    assert_eq!(count(&last, "INSTRUCTIONS"), 0, "{last}");
+    assert_eq!(s.watcher.letters().await.len(), 2);
+    s.stop();
+}
+
+#[tokio::test]
+async fn work_given_again_after_an_exit_brings_no_nudge_of_its_own() {
+    let mut s = Scene::start("", 300).await;
+    let script = r#"#!/bin/sh
+read -r line
+echo '{"type":"response","id":"k1","success":true,"data":{"sessionId":"s1"}}'
+read -r line
+printf '%s\n' "$line" >> DIR/asked
+if [ -e DIR/dies ]; then rm DIR/dies; exit 3; fi
+echo '{"type":"response","id":"k2","success":true,"data":{"disposition":"handled"}}'
+read -r line
+printf '%s\n' "$line" >> DIR/asked
+"#;
+    let bin = s.ask.bin.clone().unwrap();
+    let script = script.replace("DIR", &s.work.path().to_string_lossy());
+    std::fs::write(&bin, script).unwrap();
+    s.ask.harness = "pi".into();
+    s.read_all().await;
+    s.mark("dies");
+    s.wake_for("Time to stand up").await;
+    s.until_asked(2).await;
+    pause(1_500).await;
+    let asks = s.asks();
+    assert_eq!(asks.len(), 2, "{asks:#?}");
+    assert_eq!(asks[1].matches("Time to stand up").count(), 1, "{asks:#?}");
+    assert!(!asks[1].contains("last turn failed"), "{asks:#?}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_restarted_lead_reads_the_board_as_it_is_when_the_wait_ends() {
+    let mut s = Scene::start("", 60_000).await;
+    s.mend();
+    let ash = s.ash.clone();
+    let lead = json!({ "op": "role.set", "member": "wren", "role": "lead" });
+    s.ch.event(&ash, lead).await;
+    let add = |title: &str| json!({ "op": "task.add", "title": title, "owner": "bee" });
+    s.ch.event(&ash, add("Paint it")).await;
+    s.wake();
+    s.watcher.until("finished a turn").await;
+    s.kill_agent();
+    pause(1_000).await;
+    s.ch.event(&ash, add("Added while it was down")).await;
+    s.until_asked(2).await;
+    let again = s.last_ask();
+    assert!(again.contains("The board you keep as lead"), "{again}");
+    assert!(again.contains("Added while it was down"), "{again}");
+    pause(500).await;
+    assert_eq!(
+        s.turns(),
+        2,
+        "the board comes with the restart, not after it"
+    );
+    s.stop();
+}
+
+const ROLE: &str = "You were started for the security role. People said it's for: \"finds holes in payments\" It takes the work in src/auth, src/payments.";
+
+async fn has_role(s: &mut Scene) {
+    crate::cmds::spawn::note_spawned(s.home.path(), "ch", "wren", "bee", Some("security"));
+    let ash = s.ash.clone();
+    for (key, value) in [
+        ("brief.security", "finds holes in payments"),
+        ("areas.security", "src/auth src/payments"),
+    ] {
+        let ev = json!({ "op": "fact.set", "key": key, "value": value });
+        s.ch.event(&ash, ev).await;
+    }
+}
+
+#[tokio::test]
+async fn a_fresh_session_is_told_the_role_the_agent_was_started_for() {
+    let knobs = kiwi_harness::Knobs {
+        fresh_after: 1,
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.mend();
+    s.wake();
+    s.watcher.until("finished a turn").await;
+    has_role(&mut s).await;
+    s.kill_agent();
+    s.until_asked(2).await;
+    s.watcher.until("finished a turn").await;
+    let told: Vec<String> = s
+        .asks()
+        .split_off(1)
+        .iter()
+        .map(|line| {
+            let row: Value = serde_json::from_str(line).unwrap();
+            row["message"]["content"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let told = told.join("\n");
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert_eq!(told.matches(ROLE).count(), 1, "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_role_is_told_as_it_is_now_and_not_at_all_once_it_is_removed() {
+    let mut s = Scene::start("", 60_000).await;
+    let fresh = |r: &Runners| {
+        let r = r.clone();
+        async move { r.standing("ch", "wren", LostTrack::Fresh).await.unwrap() }
+    };
+    let line = "You were started for";
+    assert!(!fresh(&s.runners).await.text.contains(line));
+    has_role(&mut s).await;
+    assert!(fresh(&s.runners).await.text.contains(ROLE));
+
+    let ash = s.ash.clone();
+    let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads every login" });
+    s.ch.event(&ash, edit).await;
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("\"reads every login\""), "{told}");
+    assert!(!told.contains("finds holes"), "{told}");
+
+    for key in ["brief.security", "areas.security"] {
+        let gone = json!({ "op": "fact.del", "key": key });
+        s.ch.event(&ash, gone).await;
+    }
+    let told = fresh(&s.runners).await.text;
+    assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
+    assert!(!told.contains(line), "{told}");
+    s.stop();
+}
+
+#[tokio::test]
+async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it_is_now() {
+    for says in ["", INIT] {
+        let mut s = Scene::start_with("", 60_000, quick()).await;
+        let script = format!(
+            "#!/bin/sh\nread -r line\n{says}printf '%s\\n' \"$line\" >> DIR/asked\nsleep 0.1\nexit 3\n"
+        );
+        s.runs("claude", &script);
+        has_role(&mut s).await;
+        let now = crate::store::now_ms();
+        s.watcher.session.look_again();
+        let view = s.watcher.session.state(&s.watcher.store, now).await;
+        let state = view.unwrap().state;
+        let role = Some("security");
+        let brief =
+            kiwi_core::brief::briefing(&state, "wren", "ch", Some("THE WORK"), 1, "kiwi", role);
+        assert_eq!(brief.text.matches(ROLE).count(), 1);
+        s.ask.why = brief.text;
+        s.ask.standing = Some(brief.standing);
+        s.ask.unread = 0;
+        s.wake();
+        let ash = s.ash.clone();
+        let line = "You were started for";
+        let last = s.until_last_told(3, |t| t.matches(ROLE).count() == 1).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+
+        let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads logins" });
+        s.ch.event(&ash, edit).await;
+        let last = s.until_last_told(4, |t| t.contains("reads logins")).await;
+        assert_eq!(last.matches(line).count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+
+        for key in ["brief.security", "areas.security"] {
+            s.ch.event(&ash, json!({ "op": "fact.del", "key": key }))
+                .await;
+        }
+        let last = s.until_last_told(5, |t| !t.contains(line)).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+        s.stop();
+    }
+}
+
+const INIT: &str = r#"echo '{"type":"system","subtype":"init","session_id":"s1"}'
+"#;
+
+#[tokio::test]
+async fn an_agent_without_a_session_is_told_its_instructions_when_a_message_wakes_it() {
+    for session in [None, Some("s1".to_string())] {
+        let mut s = Scene::start("", 60_000).await;
+        s.mend();
+        has_role(&mut s).await;
+        s.ask.session = session.clone();
+        s.wake();
+        s.until_asked(1).await;
+        let first = s.last_told();
+        let times = usize::from(session.is_none());
+        assert_eq!(first.matches("You're wren in the Kiwi").count(), times);
+        assert_eq!(first.matches(ROLE).count(), times, "{first}");
+        assert!(first.contains("A message waits for you"), "{first}");
+        s.watcher.until("finished a turn").await;
+
+        s.read_all().await;
+        let bee = s.bee.clone();
+        s.ch.tell_wren(&bee, "and this").await;
+        s.wake();
+        s.until_asked(2).await;
+        assert!(!s.last_told().contains("You're wren in the Kiwi"));
+        s.stop();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_started_again_by_kiwi_run_is_told_its_role() {
+    let mut s = Scene::start("", 60_000).await;
+    has_role(&mut s).await;
+    let home = s.home.path();
+    let ids = home.join("identities").join(crate::keys::safe("ROOM"));
+    std::fs::create_dir_all(&ids).unwrap();
+    let id = json!({ "name": "wren", "pk": "aa", "sk": "bb" });
+    std::fs::write(ids.join("wren.json"), id.to_string()).unwrap();
+    let cfg =
+        json!({ "channels": { "ch": { "roomId": "ROOM", "relay": s.ch.url, "as": "wren" } } });
+    std::fs::write(home.join("config.json"), cfg.to_string()).unwrap();
+    let runners =
+        json!([{ "alias": "ch", "as": "wren", "dir": s.work.path(), "harness": "claude" }]);
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::write(home.join("agents/runners.json"), runners.to_string()).unwrap();
+    let ask = kiwi_ipc::CmdParams {
+        path: vec!["run".into()],
+        args: json!({ "revive": true }).as_object().cloned().unwrap(),
+        cwd: s.work.path().to_path_buf(),
+        env: json!({ "PATH": s.work.path(), "HOME": s.work.path() })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        json: false,
+        stream: false,
+    };
+    let ran = crate::cmds::run::cmd(&s.daemon.shared, &ask).await.unwrap();
+    assert_eq!(ran["data"]["started"], json!(["ch/wren"]), "{ran}");
+    let rows = s.daemon.shared.store.agents().unwrap();
+    let brief = rows[0].brief.as_deref().unwrap();
+    assert_eq!(brief.matches(ROLE).count(), 1, "{brief}");
+    s.stop();
+}
+
+fn quick() -> kiwi_harness::Knobs {
+    kiwi_harness::Knobs {
+        stall: Duration::from_millis(400),
+        grace: Duration::from_millis(200),
+        backoff: Duration::from_millis(200),
+        backoff_max: Duration::from_millis(400),
+        fresh_after: 100,
+        ..kiwi_harness::Knobs::default()
+    }
+}
+
+const CODEX: &str = r#"#!/bin/sh
+echo $$ > DIR/pid
+while read -r line; do
+  if [ -e DIR/silent ]; then continue; fi
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"method":"initialize"'*) echo "{$id,\"result\":{}}" ;;
+    *'"method":"thread/'*) echo "{$id,\"result\":{\"thread\":{\"id\":\"th-1\"}}}" ;;
+    *'"method":"turn/start"'*)
+      echo x >> DIR/turns
+      echo "{$id,\"result\":{\"turn\":{\"id\":\"tu\"}}}"
+      how='"status":"completed"'
+      if [ -e DIR/bad ]; then how='"status":"failed","error":{"message":"Claude usage limit reached"}'; fi
+      echo "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"th-1\",\"turn\":{\"id\":\"tu\",$how}}}" ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_blocked_agent_whose_restarts_hang_until_it_is_stuck_can_still_be_woken() {
+    let mut s = Scene::start_with("", 60_000, quick()).await;
+    s.runs("codex", CODEX);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    assert_eq!(s.turns(), 1);
+    s.mark("silent");
+    s.kill_agent();
+    s.watcher.until("is stuck.**").await;
+    assert!(!s.runners.busy("ch/wren"));
+    assert!(s.limit().is_some(), "a hang is no success");
+
+    std::fs::remove_file(s.work.path().join("silent")).unwrap();
+    s.mend();
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "I raised the limit").await;
+    s.wake();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 2);
+    assert_eq!(s.limit(), None);
+    assert_eq!(s.watcher.letters().await.len(), 2);
+    s.stop();
+}
+
+const SERVES: &str = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s1"}'
+  if [ ! -e DIR/served ]; then
+    touch DIR/served
+    echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"npm run dev -- --token x","description":"Start the site"}}]}}'
+    echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","description":"Start the site"}]}'
+    echo '{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t1","description":"Start the site"}'
+  fi
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
+  if [ -e DIR/own ]; then
+    rm DIR/own
+    sleep 0.3
+    echo '{"type":"system","subtype":"init","session_id":"s1"}'
+    sleep 0.5
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"by itself"}'
+  fi
+done
+"#;
+
+#[tokio::test]
+async fn status_says_what_an_idle_agent_waits_for_and_that_it_was_ended_until_the_next_turn() {
+    let knobs = kiwi_harness::Knobs {
+        park_after: Some(Duration::from_millis(200)),
+        stall: Duration::from_secs(5),
+        background_limit: Duration::from_millis(1_500),
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.runs("claude", SERVES);
+    s.read_up_to(4);
+    s.mark("own");
+    s.wake();
+    let waits = json!(["idle", "waits for its command: Start the site"]);
+    s.until_doing(&waits).await;
+    let what = json!({"kind": "waits", "what": "Start the site"});
+    assert_eq!(s.command(), Some(what));
+    s.until_doing(&json!(["working", null])).await;
+    assert_eq!(s.command(), None);
+    assert!(s.runners.busy("ch/wren"), "a turn it started by itself");
+    s.until_doing(&waits).await;
+    let ended = json!(["idle", "its command was ended after 0 minutes"]);
+    s.until_doing(&ended).await;
+    pause(300).await;
+    assert_eq!(s.doing(), ended);
+    let cut = json!({"kind": "ended", "after": 1_500});
+    assert_eq!(s.command(), Some(cut));
+
+    s.wake_for("Time to stand up").await;
+    s.until_asked(2).await;
+    s.until_doing(&json!(["idle", null])).await;
+    assert_eq!(s.command(), None);
+    let told = s.last_ask();
+    assert!(told.contains("“Start the site”"), "{told}");
+    assert!(!told.contains("token"), "{told}");
+    s.stop();
+}
+
+#[test]
+fn a_limit_is_said_in_whole_hours_or_minutes() {
+    let said = [60, 90 * 60, 60 * 60, 2 * 60 * 60].map(|s| long(Duration::from_secs(s)));
+    assert_eq!(said, ["1 minute", "90 minutes", "1 hour", "2 hours"]);
+}
+
+const PI: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"type":"get_state"'*) echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{\"sessionId\":\"s1\"}}" ;;
+    *'"type":"prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      if [ -e DIR/vanishes ]; then rm DIR/vanishes; mv "$0" DIR/gone; exit 3; fi
+      echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{}}"
+      if [ -e DIR/bad ]; then echo '{"type":"message_update","assistantMessageEvent":{"type":"error","reason":"Claude usage limit reached"}}'; fi
+      echo '{"type":"agent_settled"}' ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn a_schedule_survives_an_exit_and_a_restart_that_finds_no_program() {
+    let mut s = Scene::start_with("", 100, quick()).await;
+    s.runs("pi", PI);
+    s.read_up_to(4);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.read_all().await;
+    s.mark("vanishes");
+    s.wake_for("Time to stand up").await;
+    s.until_asked(2).await;
+    for _ in 0..200 {
+        if s.agent_log().matches("harness didn't start").count() > 1 {
+            break;
+        }
+        pause(25).await;
+    }
+    assert!(s.agent_log().contains("harness didn't start"));
+
+    s.mend();
+    let bin = s.ask.bin.clone().unwrap();
+    std::fs::rename(s.work.path().join("gone"), bin).unwrap();
+    let ash = s.ash.clone();
+    s.ch.tell_wren(&ash, "it is installed again").await;
+    s.ask.why = UNREAD_MESSAGES.into();
+    s.ask.unread = 1;
+    s.wake();
+    s.watcher.until("works again.**").await;
+    s.read_all().await;
+    pause(800).await;
+    let after = s.asks().split_off(2).join("\n");
+    assert_eq!(after.matches("Time to stand up").count(), 1, "{after}");
+    assert_eq!(s.watcher.letters().await.len(), 2);
+    s.stop();
+}
+
+#[test]
+fn what_is_held_during_a_try_is_owed_a_turn_after_it() {
+    let now = Wanted {
+        docs: 1,
+        ..Wanted::default()
+    };
+    for why in [Start::Doc, Start::Due("stand up".into())] {
+        let mut l = Live {
+            blocked: Some("no".into()),
+            busy: true,
+            ..Live::default()
+        };
+        let when = l.start(&why, Some(&now), RENUDGE_MS, Instant::now());
+        assert_eq!(when, Try::Later);
+        l.judge("wren", true, None);
+        assert!(l.wants_a_turn(&now), "{why:?}");
+    }
+    assert!(!Live::default().wants_a_turn(&now));
+}

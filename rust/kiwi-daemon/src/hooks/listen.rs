@@ -69,7 +69,7 @@ pub struct Acked {
     pub refused: Option<(u64, String)>,
 }
 
-fn is_token(t: &str) -> bool {
+pub(super) fn is_token(t: &str) -> bool {
     let b = t.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {
@@ -125,10 +125,11 @@ fn pending_file(
 }
 
 /// delivered.ts noteDelivered: the seq this session's listeners handed it, kept at its highest.
-fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
+pub(super) fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
     let enc = super::marks::encode_uri_component;
     let dir = home.join("listen-hooks");
     let _ = std::fs::create_dir_all(&dir);
+    let _writing = super::prune::writing();
     let file = dir.join(format!(
         "{}.{}.{}.delivered",
         enc(alias),
@@ -703,7 +704,9 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             let body: Vec<String> = std::iter::once(upto.to_string())
                 .chain(shown_docs.iter().cloned())
                 .collect();
+            let writing = super::prune::writing();
             let _ = std::fs::write(&file, body.join("\n"));
+            drop(writing);
         } else if shown_to.is_some() || count == u.messages.len() {
             s.commit(&shared.store, &u, shown_to).await;
         }

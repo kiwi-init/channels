@@ -967,7 +967,7 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
     let names: Vec<&str> = st.members.keys().map(String::as_str).collect();
     let head = st.head + 1;
     let mut eq = |k: &str, got: Value| d.eq(&format!("{at} {k}"), got, &want[k]);
-    eq("free", json!(free_agents(st)));
+    eq("free", json!(free_agents(st, None)));
     eq(
         "queue",
         json!(spec_queue(st).iter().map(|x| x.ask).collect::<Vec<_>>()),

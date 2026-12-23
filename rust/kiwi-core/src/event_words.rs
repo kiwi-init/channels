@@ -43,6 +43,7 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
     ("doc.open", "started the shared doc of {thread}"),
     ("turn", "finished a turn in session {session} at {commit}"),
     ("turn.nocommit", "finished a turn in session {session}"),
+    ("turn.failed", "had a turn fail in session {session}"),
     ("room.rename.now", "renamed a room to #{room} (now #{now})"),
     ("room.rename", "renamed a room to #{room}"),
     (
@@ -102,6 +103,7 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
         "task.snapshot",
         "noted where {task} stands on disk: {where}",
     ),
+    ("task.hold", "started a session on {task}"),
     ("task.nudge.waited", "{mark}; its wait ran out: {reason}"),
     ("task.wait", "marked {task} waiting: {reason}"),
     ("task.wait.end", "ended the wait on {task}"),
@@ -218,6 +220,11 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
         "review.reset.off",
         "turned off fresh sessions for reviewers",
     ),
+    (
+        "numbered.on",
+        "turned on numbered assignments: work sent for a task by a session that no longer holds it is refused",
+    ),
+    ("numbered.off", "turned off numbered assignments"),
     (
         "asks.tap.on",
         "turned on answers by tap: a reply typed in the chat no longer closes a person's decision",

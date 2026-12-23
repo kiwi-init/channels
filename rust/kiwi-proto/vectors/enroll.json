@@ -1,0 +1,118 @@
+{
+  "cases": [
+    {
+      "id": "vector-ask-id",
+      "asker": {
+        "name": "machine",
+        "pk": "dg0Lz3K1RvTGzwCHcTzgao4vWqQvUZ1uJ6fD4uzxg6k",
+        "sk": "MC4CAQAwBQYDK2VwBCIEIOef8oyXxcy3opTpK4C2cWBFgbM34aWSNvlq6iolhnOY",
+        "xpk": "XB8nu-3xAhs2BMvaujroXmbsJDWnaVd5odRAZDvYkDc",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEICfMNvEPFRsCoH5GQ6ceQ-yIa8SH-E3egChAExovItWD"
+      },
+      "app": {
+        "name": "desk",
+        "pk": "WeIKMw-ZN4rIFgAAZoExbdIoGGXUJbymgX01RhkE1sc",
+        "sk": "MC4CAQAwBQYDK2VwBCIEILfVLKRVD09-2Jr8U_YgTNIYdVASF8cSQzq_4QNkFkob",
+        "xpk": "q01LypH3lHJ4e0b-h8xn69isXaMY5RdqEsTlrWfzBXI",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEIDeZLDGGJGKm6qML2gSr0XtdeGWpQq3kPeU5T2dVtSCE"
+      },
+      "ask": {
+        "device": "dg0Lz3K1RvTGzwCHcTzgao4vWqQvUZ1uJ6fD4uzxg6k",
+        "dxpk": "XB8nu-3xAhs2BMvaujroXmbsJDWnaVd5odRAZDvYkDc",
+        "label": "box",
+        "os": "Linux",
+        "as": "computer",
+        "at": 1700000000000,
+        "commit": "-xoszibfft1X9QZ_pT2g5cO70-r4h_s9Pjgf_G8a42M"
+      },
+      "nonce": "HShJGPX35Q0bF-77KbXtxdZ4y4rQ-FEvCwexqyva2Eg",
+      "answer": {
+        "device": "WeIKMw-ZN4rIFgAAZoExbdIoGGXUJbymgX01RhkE1sc",
+        "dxpk": "q01LypH3lHJ4e0b-h8xn69isXaMY5RdqEsTlrWfzBXI",
+        "nonce": "Q-nzq_MxFlql16Ihj-PyTGhnIvtoeersC5NnpIfgFxY"
+      },
+      "digits": "980030",
+      "slot": "b",
+      "mailbox": "wnn6EvGbxbfFE8V29upCI1ko9_EzJDwgxx-BVocxqb4",
+      "box": "8DM-fcPl4LhBBHBf.__2t0JYX4QJ_ZFNWVaatKhgO8CkHofCFbG3rXzYlW4EXiPzR1lhfuxSn_4-VpLdu3m93tatjZFQ-0eZPy614uGtl_sSnXQw",
+      "text": "{\"kind\":\"kiwi-enroll-grant\",\"person\":{\"name\":\"Ada é\"}}",
+      "fingerprint": "0f69 d771 d9f6 c4fb 2a1a"
+    },
+    {
+      "id": "vector-ask-id",
+      "asker": {
+        "name": "machine",
+        "pk": "7rK1mTsuIy9JzR0PKniIHBqRyKCdIEJ3xCoWPFJazhI",
+        "sk": "MC4CAQAwBQYDK2VwBCIEIAVrEbM8C8dscuStCJp-kLXOhYGzw4cezpL9gge2lTUG",
+        "xpk": "re0I1T39CskRaqhXOH1nGqd7OqV1Hkka2v8FCaJ5_Sg",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEIFcqHRz75s4ntQDD6odjJN2lGRne0R0enCe2Rvh_FkGc"
+      },
+      "app": {
+        "name": "desk",
+        "pk": "Xs-0YHofs2v5huDm_k4J5nyq2-PfvPXP5yRXpYEvak4",
+        "sk": "MC4CAQAwBQYDK2VwBCIEIE4AtbTgTwhac6cyCa6Rfaf58YDyrOTuOjIqMyU8N5Fu",
+        "xpk": "WWaSPwa5p0cAkswx-3CZrhwt_ix5I8N_Cc_FgPMR2Tw",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEIKfNRLTF5rlAJwSuhQnyyQeTmSj1O9FYyNq9EtzLUPGp"
+      },
+      "ask": {
+        "device": "7rK1mTsuIy9JzR0PKniIHBqRyKCdIEJ3xCoWPFJazhI",
+        "dxpk": "re0I1T39CskRaqhXOH1nGqd7OqV1Hkka2v8FCaJ5_Sg",
+        "label": "box",
+        "os": "Linux",
+        "as": "computer",
+        "at": 1700000000000,
+        "commit": "keUNELl1oQi1t7tBYi9iaqqN5WEthtFwkwEhudMrYtw"
+      },
+      "nonce": "I1WDlnu-wnAXE_gkW-9_Gso98cEWm3XsxrfAGh9Rrnw",
+      "answer": {
+        "device": "Xs-0YHofs2v5huDm_k4J5nyq2-PfvPXP5yRXpYEvak4",
+        "dxpk": "WWaSPwa5p0cAkswx-3CZrhwt_ix5I8N_Cc_FgPMR2Tw",
+        "nonce": "Xrz6nkzGHo5warAxsx8thh4qtCfz3FrPLVrE1PttdEI"
+      },
+      "digits": "073262",
+      "slot": "a",
+      "mailbox": "ouZThY3dJYidtYgHy7H1CPt-RO9YoouRfXwpYKNESEo",
+      "box": "VCBN8wviTyWhifpx.IdXjZPIHDUGRsC5rP9GSbQ57uda08_s",
+      "text": "\"hello\"",
+      "fingerprint": "90b2 5b21 74b4 bd36 1546"
+    },
+    {
+      "id": "vector-ask-id",
+      "asker": {
+        "name": "machine",
+        "pk": "HE9UCqDul6ZYE15RJeshFcLmWBf97CGFqBMlHKuPgYE",
+        "sk": "MC4CAQAwBQYDK2VwBCIEIESzyIP8wjG4ylrdqUuDM5BAeOHOGKdnBIiaWxARj6I-",
+        "xpk": "y_Cnd-os-9YGM1LA3U-R5cPjWYRzQYlUzooCcYneQzY",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEIF_2BqA66LIW_5qkm67PoMbJ8gI-ZahjyWQCMMtTzvSf"
+      },
+      "app": {
+        "name": "desk",
+        "pk": "Oa9vVYFhhjnMmFbnQB8C5xja-ZpP9SJEY6Pd1bkqoYM",
+        "sk": "MC4CAQAwBQYDK2VwBCIEILnhF2RG2wx98tE8_5FaRzEthYkkfaJAE2_TMGAD0c4n",
+        "xpk": "oWUs657nuEboBbg2sh8r2pSHihCVN_1XIjh8JAhAf34",
+        "xsk": "MC4CAQAwBQYDK2VuBCIEIJeh54bG8dJ8D1BuOId_OkdfP7euZPKbPMb7iHE5HqWg"
+      },
+      "ask": {
+        "device": "HE9UCqDul6ZYE15RJeshFcLmWBf97CGFqBMlHKuPgYE",
+        "dxpk": "y_Cnd-os-9YGM1LA3U-R5cPjWYRzQYlUzooCcYneQzY",
+        "label": "box",
+        "os": "Linux",
+        "as": "computer",
+        "at": 1700000000000,
+        "commit": "QYDmrjAGl_PDwSx6QM8P3rb6LmJm-cTbnPO_VjfLA7A"
+      },
+      "nonce": "VHIYDMjhOsJXFvnnYMUAE5Yi8s1yiSOm-mFEKNVmz_c",
+      "answer": {
+        "device": "Oa9vVYFhhjnMmFbnQB8C5xja-ZpP9SJEY6Pd1bkqoYM",
+        "dxpk": "oWUs657nuEboBbg2sh8r2pSHihCVN_1XIjh8JAhAf34",
+        "nonce": "svpuY-pPRjrhS4dr-fDpT_cjBXgqkFo0RTymniqJyUY"
+      },
+      "digits": "576057",
+      "slot": "b",
+      "mailbox": "3Bd7DAkfp-sZwjLtMX82djABcue2tQdUq0Jarzak7PI",
+      "box": "X0U9Y0yqla_KT8fs.saKN1DTmXAngjL30xC3d8zI1LKY",
+      "text": "null",
+      "fingerprint": "9319 3259 9063 4fdc 0ddb"
+    }
+  ]
+}

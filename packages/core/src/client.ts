@@ -284,6 +284,10 @@ export class Channel {
     return run(this.fx.title());
   }
 
+  setMinOps(min: number | null): Promise<void> {
+    return run(this.fx.setMinOps(min));
+  }
+
   /** Owner only: rename the channel. The new name is signed and sealed, like the icon. */
   setTitle(name: string): Promise<void> {
     return run(this.fx.setTitle(name));

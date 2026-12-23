@@ -7,7 +7,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, GONE_WORDS, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { MUX_PATH, muxSession, refusedCode, type DialRoom } from "./mux.ts";
 import { NotFound, Refused, TooMany, UpdateRequired } from "./failures.ts";
 import { githubHumanAuth, Human, NO_ONE, type HumanAuth } from "./human.ts";
@@ -290,6 +290,7 @@ export class Channel extends DurableObject<Env> {
         if ((ws.deserializeAttachment() as { pk?: string } | null)?.pk === fx.disconnect.pk) close(ws, CLOSE_REMOVED, GONE_WORDS[fx.disconnect.how]);
       }
     }
+    if (fx.reopen) for (const ws of sockets) close(ws, CLOSE_UPDATE, "update Channels");
     if (fx.push && this.pusher) this.ctx.waitUntil(this.wake(this.pusher, fx.push).catch((e: unknown) => console.error(`wake: ${e instanceof Error ? e.message : "error"}`)));
     if (fx.live && this.pusher) this.ctx.waitUntil(this.liveOut(this.pusher, fx.live).catch((e: unknown) => console.error(`live: ${e instanceof Error ? e.message : "error"}`)));
     if (fx.github?.length) {
@@ -854,10 +855,10 @@ function muxSocket(req: Request, env: Env): Response {
   if (req.headers.get("upgrade") !== "websocket") return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
   const origin = new URL(req.url).origin;
   const ip = req.headers.get("cf-connecting-ip");
-  const dial: DialRoom = async (room, query, auth, on) => {
+  const dial: DialRoom = async (room, query, auth, on, signal) => {
     const headers = new Headers({ upgrade: "websocket", "sec-websocket-protocol": `${WS_PROTOCOL}, ${auth}` });
     if (ip) headers.set("cf-connecting-ip", ip);
-    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers }), env);
+    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers, signal }), env);
     const ws = res.webSocket;
     if (!ws) {
       const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${res.status})`;
@@ -975,6 +976,10 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
   try {
     return withCors(await stub().fetch(req));
   } catch (err) {
+    const busy = read
+      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
+      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
+    if (req.signal.aborted) return withCors(errorResponse(busy));
     const e = err as Error & { retryable?: boolean; overloaded?: boolean };
     // No room id or path in the log: only what went wrong.
     console.error(JSON.stringify({ at: "room-stub", method: req.method, retryable: !!e.retryable, overloaded: !!e.overloaded, error: e.message }));
@@ -983,12 +988,9 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
       try {
         return withCors(await stub().fetch(req));
       } catch (again) {
-        console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
+        if (!req.signal.aborted) console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
       }
     }
-    const busy = read
-      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
-      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
     return withCors(errorResponse(busy));
   }
 }

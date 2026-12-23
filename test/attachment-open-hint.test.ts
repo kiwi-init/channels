@@ -125,6 +125,28 @@ describe("every delivery path carries it, for a room message, a task thread mess
     expectHints(`${woke}\n${await ok(agent, ["hook", "prompt"], S, INPUT)}`);
   });
 
+  test("a message deleted before a hook reads it reaches the agent without its words or its file", async () => {
+    const txt = join(owner, "mistake.txt");
+    writeFileSync(txt, "notes");
+    const mistake = async () => {
+      const seq = /sent #(\d+)/.exec(await ok(owner, ["send", "--to", fixture.me, "--attach", txt, "said by mistake"]))?.[1] ?? "";
+      await ok(owner, ["edit", seq, "said by mistake, twice"]);
+      await ok(owner, ["delete", seq]);
+      return seq;
+    };
+    const expectGone = (text: string, seq: string) => {
+      expect(text).toContain(`#${seq} `);
+      expect(text).toContain("[deleted]");
+      for (const gone of ["said by mistake", "mistake.txt"]) expect(text).not.toContain(gone);
+    };
+    const queued = await mistake();
+    expectGone(await ok(agent, ["hook", "prompt"], S, INPUT), queued);
+    const heard = await mistake();
+    const listener = spawn(agent, ["hook", "listen"], S, INPUT);
+    expect(await listener.exited).toBe(2);
+    expectGone(await new Response(listener.stderr).text(), heard);
+  });
+
   test("typed: kiwi listen --now", async () => {
     await sendAll("typed");
     expectHints(await ok(agent, ["listen", "--now"], S, INPUT));

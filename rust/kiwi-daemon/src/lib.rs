@@ -48,8 +48,11 @@ pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+mod turn_reason;
 pub mod wake_log;
 mod wake_pane;
+#[cfg(windows)]
+mod win;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -392,19 +395,39 @@ impl Shared {
 
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
     pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
-        let live: Vec<PathBuf> = self
-            .agents
+        let live = self.folders_in_use();
+        let root = paths::agents_dir(&self.home);
+        let swept = tokio::task::spawn_blocking(move || {
+            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
+        })
+        .await
+        .unwrap_or_default();
+        for dir in &swept.removed {
+            log(format!("removed the idle agent worktree {}", dir.display()));
+        }
+        swept
+    }
+
+    pub(crate) fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
+    }
+
+    pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
+        self.agents
             .lock()
             .unwrap()
             .values()
             .map(|a| a.spec.dir.clone())
-            .collect();
-        let root = paths::agents_dir(&self.home);
-        tokio::task::spawn_blocking(move || {
-            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
-        })
-        .await
-        .unwrap_or_default()
+            .collect()
     }
 }
 
@@ -418,6 +441,26 @@ pub struct Daemon {
 
 pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+const SLOW_STEP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) async fn timed<T>(
+    say: &(dyn Fn(String) + Sync),
+    step: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let from = tokio::time::Instant::now();
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return done,
+        () = tokio::time::sleep(SLOW_STEP) => {}
+    }
+    say(format!("still {step} after {} s", SLOW_STEP.as_secs()));
+    let done = work.await;
+    say(format!("{step} took {:.1} s", from.elapsed().as_secs_f64()));
+    done
 }
 
 impl Daemon {
@@ -509,12 +552,6 @@ impl Daemon {
             log(format!("opened {seats} seats from config.json"));
         }
         let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
-        if !swept.removed.is_empty() {
-            log(format!(
-                "removed {} stale agent worktrees",
-                swept.removed.len()
-            ));
-        }
         for (dir, why) in &swept.kept {
             log(format!("kept {}: {why}", dir.display()));
         }

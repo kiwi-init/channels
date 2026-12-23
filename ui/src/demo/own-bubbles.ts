@@ -7,8 +7,12 @@ const WIDE_SHOT = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750"><rect width="1200" height="750" fill="#18181b"/><rect x="300" y="150" width="600" height="450" rx="36" fill="#212125"/><rect x="360" y="225" width="300" height="30" rx="15" fill="#ececef"/><rect x="360" y="300" width="480" height="60" rx="18" fill="#111113"/><rect x="360" y="405" width="480" height="135" rx="18" fill="#111113"/></svg>`
 )}`
 
+const HOUR_MS = 60 * 60_000
+
 export function withOwnBubbles(c: Channel): Channel {
-  const now = Date.now()
+  const today = Date.now()
+  const midnight = new Date(today).setHours(0, 0, 0, 0)
+  const now = today - midnight < HOUR_MS ? midnight - 1 : today
   const m = (min: number) => now - min * 60_000
   const first = Math.max(...c.messages.map((x) => x.seq)) + 1
   const rows: Omit<Message, "seq" | "where">[] = [

@@ -18,7 +18,7 @@ import { acceptSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
-import { Room } from "./room.ts";
+import { Room, SentError } from "./room.ts";
 import type { Ask, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
@@ -117,8 +117,8 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
   const ring = new Keyring({
     relay: () => saved?.relay ?? next.relay,
     seats,
-    save: async (entry) => {
-      if (saved) keep({ ...saved, seats: acceptSeat(saved.seats, entry) });
+    save: async (entry, approvedRequest) => {
+      if (saved) keep({ ...saved, seats: acceptSeat(saved.seats, entry, approvedRequest) });
     },
     access: async (code, pk, access) => {
       if (saved) keep({ ...saved, seats: withAccess(saved.seats, code, pk, access) });
@@ -688,7 +688,7 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)) };
+    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError };
   }
   return JSON.stringify(reply);
 }

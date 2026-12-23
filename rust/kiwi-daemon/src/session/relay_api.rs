@@ -3,6 +3,7 @@
 //! and the same refusals.
 
 use super::http::{self, Unreachable};
+use kiwi_core::wire::{EVENT_OPS_VERSION, OPS_PARAM};
 use kiwi_proto::Identity;
 use serde_json::Value;
 use std::time::Duration;
@@ -199,7 +200,9 @@ async fn once(
     c: &Call<'_>,
     now_ms: u64,
 ) -> Result<Answer, Refusal> {
-    let (url, search) = target(relay, room, path, &c.params);
+    let mut params = c.params.clone();
+    params.push((OPS_PARAM, EVENT_OPS_VERSION.to_string()));
+    let (url, search) = target(relay, room, path, &params);
     let method = if c.method.is_empty() {
         "GET".to_string()
     } else {
@@ -432,7 +435,7 @@ mod tests {
         assert_eq!(v["head"], 3);
         let heads = seen.lock().unwrap().clone();
         assert_eq!(heads.len(), 2);
-        assert!(heads[0].starts_with("GET /v1/rooms/R/ HTTP/1.1"));
+        assert!(heads[0].starts_with("GET /v1/rooms/R/?ops=37 HTTP/1.1"));
         assert!(heads[0].contains("authorization: Bearer s1."));
         let (at, _) = relay(vec![
             "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\n\r\n{\"error\":\"no such channel\"}",

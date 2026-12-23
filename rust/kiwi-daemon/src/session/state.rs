@@ -748,7 +748,7 @@ impl Session {
             .iter()
             .filter(fresh)
             .filter(|m| wants(&me, m, Some(&state), d))
-            .cloned()
+            .map(|m| super::not_shown::as_kept(m.clone(), &state))
             .collect();
         let all = kiwi_core::agent_state::Delivery::default();
         let held = if narrows(d) {
@@ -814,7 +814,7 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -837,7 +837,7 @@ pub(super) mod tests {
         relay_with(envs, json!([])).await
     }
 
-    pub(in crate::session) fn record(
+    pub(crate) fn record(
         owner: &kiwi_proto::Identity,
         key: &str,
         who: &kiwi_proto::Identity,
@@ -857,7 +857,7 @@ pub(super) mod tests {
         json!({"pk": who.pk, "xpk": who.xpk, "rec": sealed, "e": 0, "active": 1})
     }
 
-    pub(in crate::session) async fn relay_with(
+    pub(crate) async fn relay_with(
         envs: Vec<Value>,
         members: Value,
     ) -> (String, tokio::task::JoinHandle<()>) {
@@ -873,6 +873,7 @@ pub(super) mod tests {
         let url = format!("http://{}", l.local_addr().unwrap());
         let mut envs = envs;
         let mut blobs: std::collections::HashMap<String, Vec<u8>> = Default::default();
+        let mut cids: std::collections::HashMap<String, i64> = Default::default();
         let h = tokio::spawn(async move {
             loop {
                 let Ok((mut s, _)) = l.accept().await else {
@@ -933,8 +934,13 @@ pub(super) mod tests {
                     let sent: Value =
                         serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap_or("{}"))
                             .unwrap_or_default();
-                    let seq = envs.len() as i64 + 1;
-                    envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
+                    let cid = sent["cid"].as_str().map(str::to_string);
+                    let before = cid.as_ref().and_then(|c| cids.get(c).copied());
+                    let seq = before.unwrap_or(envs.len() as i64 + 1);
+                    if before.is_none() {
+                        cids.extend(cid.map(|c| (c, seq)));
+                        envs.push(json!({"seq": seq, "ts": 2000 + seq, "e": sent["e"], "iv": sent["iv"], "ct": sent["ct"]}));
+                    }
                     json!({"seq": seq, "ts": 2000 + seq}).to_string()
                 } else {
                     let asked = |k: &str| -> Option<usize> {

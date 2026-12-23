@@ -454,7 +454,27 @@ pub fn role_brief(state: &ChannelState, role: Option<&str>) -> String {
     .join(" ")
 }
 
-#[allow(clippy::too_many_arguments)]
+pub fn with_role(state: &ChannelState, role: Option<&str>, text: String) -> String {
+    let mut parts = vec![role_brief(state, role), text];
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Briefing {
+    pub text: String,
+    pub standing: String,
+}
+
+impl From<String> for Briefing {
+    fn from(text: String) -> Briefing {
+        Briefing {
+            text,
+            standing: String::new(),
+        }
+    }
+}
+
 pub fn brief_text(
     state: &ChannelState,
     me: &str,
@@ -464,10 +484,28 @@ pub fn brief_text(
     mc: &str,
     role: Option<&str>,
 ) -> String {
+    briefing(state, me, alias, first, now, mc, role).text
+}
+
+pub fn briefing(
+    state: &ChannelState,
+    me: &str,
+    alias: &str,
+    first: Option<&str>,
+    now: i64,
+    mc: &str,
+    role: Option<&str>,
+) -> Briefing {
     let lead = state.lead.as_deref() == Some(me);
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let standing = if lead {
+        open_work
+    } else {
+        with_role(state, role, open_work)
+    };
     let parts = [
         format!(
-            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. You reach the project only through the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
+            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. Read and send this channel's messages with the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
             listen_cmd(lead, mc)
         ),
         if lead {
@@ -482,21 +520,22 @@ pub fn brief_text(
         if lead {
             roles_line(state, mc)
         } else {
-            role_brief(state, role)
+            String::new()
         },
         if lead {
             schedules_line(state, mc)
         } else {
             String::new()
         },
-        reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default(),
+        standing.clone(),
         first.unwrap_or("").to_owned(),
     ];
-    parts
+    let text = parts
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n\n");
+    Briefing { text, standing }
 }
 
 /// `RESTARTED(lead, mc)`

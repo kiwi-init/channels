@@ -2,6 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { encodeJoinCode, ownerFingerprint } from "@kiwi/core/crypto.ts";
 import { verify } from "@kiwi/core/identity.ts";
+import { EVENT_OPS_VERSION, opsVersion } from "@kiwi/core/protocol.ts";
 import { BadRequest, Conflict, TooLarge, TooMany, Unauthorized, type ChannelGone } from "../failures.ts";
 import { Policy } from "../policy.ts";
 import { fits, SealedIcon, SealedSnapshot } from "../schema.ts";
@@ -9,7 +10,7 @@ import { readMeta } from "./auth.ts";
 import { RoomStore } from "./db.ts";
 import type { DirectoryUpdate } from "./directory.ts";
 import { formatBytes } from "./limits.ts";
-import { memberFits, putMember, type MemberBody } from "./members.ts";
+import { memberFits, writeMember, type MemberBody } from "./members.ts";
 
 export const create = Effect.fn("Room.create")(function* (signer: string | null, body: CreateBody, ownerUser: string | null = null) {
   const db = yield* RoomStore;
@@ -24,18 +25,21 @@ export const create = Effect.fn("Room.create")(function* (signer: string | null,
   const most = (yield* Policy).membersPerChannel;
   if (most && new Set(members.map((m) => m.pk)).size > most) return yield* new TooMany({ message: `a channel may have at most ${most} members on this relay` });
   if (!members.every((m) => memberFits(m.pk === owner.pk ? { ...m, post: true } : m, 0))) return yield* new BadRequest({ message: "bad member" });
-  db.init();
-  db.set("owner_pk", owner.pk);
-  db.set("owner_xpk", owner.xpk);
-  db.set("owner_sig", owner.sig);
-  if (typeof owner.titlesSig === "string" && owner.titlesSig.length > 0 && owner.titlesSig.length < 200) db.set("titles_sig", owner.titlesSig);
-  db.set("epoch", 0);
-  db.set("created", Date.now());
-  if (ownerUser) db.set("owner_user", ownerUser);
-  db.changed("roster");
-  db.changed("info");
-  if (body.title && typeof body.title.iv === "string" && typeof body.title.ct === "string" && body.title.ct.length < 2048) db.set("title", JSON.stringify(body.title));
-  for (const m of members) yield* putMember(m.pk === owner.pk ? { ...m, post: true } : m, 0);
+  db.atomically(() => {
+    db.init();
+    db.set("owner_pk", owner.pk);
+    db.set("owner_xpk", owner.xpk);
+    db.set("owner_sig", owner.sig);
+    if (typeof owner.titlesSig === "string" && owner.titlesSig.length > 0 && owner.titlesSig.length < 200) db.set("titles_sig", owner.titlesSig);
+    db.set("epoch", 0);
+    db.set("created", Date.now());
+    if (ownerUser) db.set("owner_user", ownerUser);
+    db.changed("roster");
+    db.changed("info");
+    if (body.title && typeof body.title.iv === "string" && typeof body.title.ct === "string" && body.title.ct.length < 2048) db.set("title", JSON.stringify(body.title));
+    db.migrate();
+    for (const m of members) writeMember(db, m.pk === owner.pk ? { ...m, post: true } : m, 0, null);
+  });
 });
 
 export const setIcon = Effect.fn("Room.setIcon")(function* (icon: unknown) {
@@ -75,6 +79,13 @@ export const setTitle = Effect.fn("Room.setTitle")(function* (title: unknown) {
   if (t.why === "ahead") return yield* new BadRequest({ message: "bad title (sealed with a channel key this channel doesn't have)" });
   if (t.why === "behind") return yield* new BadRequest({ message: "the title was sealed with an older channel key than this channel's: update Channels and try again" });
   db.set("title", JSON.stringify(t.sealed));
+  db.changed("info");
+});
+
+export const setMinOps = Effect.fn("Room.setMinOps")(function* (min: unknown) {
+  const db = yield* RoomStore;
+  if (min !== null && !(opsVersion(min) && min <= EVENT_OPS_VERSION)) return yield* new BadRequest({ message: `min: null, or a version from 1 to ${EVENT_OPS_VERSION}` });
+  db.set("min_ops", min ?? 0);
   db.changed("info");
 });
 

@@ -9,7 +9,7 @@ import { basename, join, resolve, sep } from "node:path";
 import type { ServerWebSocket } from "bun";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { NotFound, UpdateRequired } from "./failures.ts";
 import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./http.ts";
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
@@ -78,6 +78,31 @@ import { GithubApp, githubAppFrom, GithubPush, githubPushFrom, type GithubAppApi
 import { pushConfigFrom, pusherFrom, type Pusher } from "./push.ts";
 import { edgePage, PAGE_CACHE_SECONDS, PAGE_PATH, type PageCache } from "./pages.ts";
 
+// A mux's room is a real room socket on this same server, so every check a room socket
+// gets (signature, membership, limits) runs unchanged.
+export const dialRoomAt =
+  (address: () => string): DialRoom =>
+  (room, query, auth, on, signal) =>
+    new Promise((resolve) => {
+      const at = `${address()}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
+      const ws = new WebSocket(`ws://${at}`, [WS_PROTOCOL, auth]);
+      signal.addEventListener("abort", () => ws.close());
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
+      };
+      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+      ws.onclose = (e) => {
+        if (opened) return on.closed(e.code, e.reason);
+        if (signal.aborted) return;
+        // The upgrade was refused: ask the same path over HTTP to learn why.
+        fetch(`http://${at}`, { headers: { authorization: `Bearer ${auth}` }, signal })
+          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
+          .catch(() => on.closed(4500, "the room didn't open"));
+      };
+    });
+
 interface SocketData {
   machine?: string;
   /** A /v1/mux connection: its rooms are loopback room sockets, piped. */
@@ -143,27 +168,29 @@ export function startRelay(
   const file = (roomId: string) => join(dataDir, `${roomId}.sqlite`);
   // Signed-in people's owned channels (room ids and join codes only): the quota on POST /create.
   const people = new Database(join(dataDir, "people.sqlite"), { create: true });
-  people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
-  // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
-  // boxes the relay can't read. Expired rows are deleted on read and below.
-  people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
-  people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
-  if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
-  people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
-  people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
-  people.run("DROP TABLE IF EXISTS account_recovery");
-  people.run("DROP TABLE IF EXISTS account_vaults");
-  people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
-  people.run("DROP TABLE IF EXISTS account_moves");
-  people.run("DROP TABLE IF EXISTS account_adoptions");
+  people.transaction(() => {
+    people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
+    // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
+    // boxes the relay can't read. Expired rows are deleted on read and below.
+    people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
+    people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
+    if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
+    people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
+    people.run("DROP TABLE IF EXISTS account_recovery");
+    people.run("DROP TABLE IF EXISTS account_vaults");
+    people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
+    people.run("DROP TABLE IF EXISTS account_moves");
+    people.run("DROP TABLE IF EXISTS account_adoptions");
+  })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
   const instance = crypto.randomUUID();
   const machines: MachineStore = {
@@ -357,11 +384,14 @@ export function startRelay(
   };
   /** Creates in flight, by room: a refused one removes the file only when no other create of that id is still running. */
   const creating = new Map<string, number>();
-  const book = new PeopleBook({
-    run: (q, ...p) => void people.query(q).run(...p),
-    all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
-    transaction: <T>(work: () => T): T => people.transaction(work)(),
-  });
+  const book = people.transaction(
+    () =>
+      new PeopleBook({
+        run: (q, ...p) => void people.query(q).run(...p),
+        all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
+        transaction: <T>(work: () => T): T => people.transaction(work)(),
+      }),
+  )();
   const ownedCount = (user: string) => (people.query("SELECT COUNT(*) AS n FROM owned WHERE user = ?").get(user) as { n: number }).n;
   const noteOf = (user: string) => book.note(book.summary(user, utcDay(clock()), ownedCount(user), clock()));
   const leaseNoted = (user: string, ask: LeaseAsk) => {
@@ -505,6 +535,7 @@ export function startRelay(
       if (u.entry) people.query("INSERT OR REPLACE INTO owned (user, room, entry) VALUES (?, ?, ?)").run(u.user, u.room, JSON.stringify(u.entry));
       else people.query("DELETE FROM owned WHERE user = ? AND room = ?").run(u.user, u.room);
     }
+    if (fx.reopen) for (const ws of room) ws.close(CLOSE_UPDATE, "update Channels");
     if (fx.checkpointAt !== undefined && !fx.wipe) armCheckpoint(roomId, fx.checkpointAt);
     if (fx.wipe) {
       armCheckpoint(roomId, null);
@@ -551,27 +582,10 @@ export function startRelay(
   }
 
   let proxyHinted = false;
-  // A mux's room is a real room socket on this same server, so every check a room socket
-  // gets (signature, membership, limits) runs unchanged.
-  const dialLoopback: DialRoom = (room, query, auth, on) =>
-    new Promise((resolve) => {
-      const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
-      const path = `/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
-      const ws = new WebSocket(`ws://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, [WS_PROTOCOL, auth]);
-      let opened = false;
-      ws.onopen = () => {
-        opened = true;
-        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
-      };
-      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
-      ws.onclose = (e) => {
-        if (opened) return on.closed(e.code, e.reason);
-        // The upgrade was refused: ask the same path over HTTP to learn why.
-        fetch(`http://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, { headers: { authorization: `Bearer ${auth}` } })
-          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
-          .catch(() => on.closed(4500, "the room didn't open"));
-      };
-    });
+  const dialLoopback = dialRoomAt(() => {
+    const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+    return `${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+  });
   const server = Bun.serve<SocketData>({
     port: opts.port ?? 8787,
     hostname: opts.hostname ?? "0.0.0.0",

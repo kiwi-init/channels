@@ -6,10 +6,10 @@
 // temp directory for this run.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LEDGER_ENV, OWNER_ENV, ownerFor, running, stopOwned } from "../scripts/ci-owned.ts";
+import { HARNESS_DIR, LEDGER_ENV, ledgerLine, OWNER_ENV, ownerFor, RUN_ENV, running, stopOwned } from "../scripts/ci-owned.ts";
 import { HARNESS_SESSION, harnessHomesIn } from "../scripts/harness-env.ts";
 import { bunSql } from "../desktop/src/sqlite-bun.ts";
 import { chooseSql } from "../desktop/src/sqlite.ts";
@@ -26,7 +26,7 @@ Bun.plugin({
   },
 });
 
-const HARNESS_DIR = "kiwi-test-harness-";
+if (process.env[RUN_ENV]) appendFileSync(process.env[RUN_ENV], ledgerLine(process.pid, false, ["test worker"]));
 const root = mkdtempSync(join(tmpdir(), HARNESS_DIR));
 writeFileSync(join(root, "pid"), String(process.pid));
 mkdirSync(join(root, "kiwi"));
@@ -63,6 +63,7 @@ function isolate(): void {
   // `kiwi join` needs a model: a test's agents say one, unless a test is about not saying one.
   process.env.KIWI_MODEL ??= "test-model";
   process.env.KIWI_JOIN_POLL_MS ??= "100";
+  process.env.KIWI_RELAY ||= "http://127.0.0.1:9";
   for (const [key, dir] of Object.entries(DIRS)) {
     if (!process.env[key]) process.env[key] = dir;
   }

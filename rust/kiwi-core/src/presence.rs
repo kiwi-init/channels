@@ -14,6 +14,8 @@ pub const BEACON_SLACK_MS: i64 = 5_000;
 const CONTEXT_TOKENS_MAX: i64 = 100_000_000;
 const LIMIT_LINE: usize = 300;
 const UNARMED_WHY_MAX: usize = 300;
+const COMMAND_LINE: usize = 200;
+const COMMAND_AFTER_MAX: i64 = 7 * 24 * 60 * 60_000;
 
 fn finite(v: Option<&Value>) -> Option<f64> {
     v.and_then(Value::as_f64).filter(|n| n.is_finite())
@@ -45,6 +47,22 @@ fn clean_line(v: Option<&Value>, max: usize) -> String {
 fn tokens(v: Option<&Value>) -> Option<i64> {
     let n = v?.as_f64()?;
     (n.fract() == 0.0 && n > 0.0 && n <= CONTEXT_TOKENS_MAX as f64).then_some(n as i64)
+}
+
+fn own_command(x: Option<&Value>) -> Option<Value> {
+    let r = x?.as_object()?;
+    match r.get("kind").and_then(Value::as_str)? {
+        "waits" => {
+            let what = clean_line(r.get("what"), COMMAND_LINE);
+            (!what.is_empty()).then(|| json!({"kind": "waits", "what": what}))
+        }
+        "ended" => {
+            let after = finite(r.get("after"))?;
+            (after.fract() == 0.0 && after > 0.0 && after <= COMMAND_AFTER_MAX as f64)
+                .then(|| json!({"kind": "ended", "after": after as i64}))
+        }
+        _ => None,
+    }
 }
 
 /// `cleanActivity`: an activity as someone else said it, only its fields, each short;
@@ -89,6 +107,11 @@ pub fn clean_activity(x: Option<&Value>) -> Option<Value> {
     let limit = clean_line(r.get("limit"), LIMIT_LINE);
     if !limit.is_empty() {
         out.insert("limit".into(), json!(limit));
+    }
+    if state == "idle"
+        && let Some(command) = own_command(r.get("command"))
+    {
+        out.insert("command".into(), command);
     }
     Some(Value::Object(out))
 }
@@ -239,6 +262,43 @@ mod tests {
         let long = "é".repeat(400);
         let cut = clean_activity(Some(&json!({"state": "idle", "limit": long}))).unwrap();
         assert_eq!(js::len(cut["limit"].as_str().unwrap()), 300);
+    }
+
+    #[test]
+    fn an_idle_agent_keeps_what_became_of_its_command() {
+        let command = |state: &str, c: Value| {
+            clean_activity(Some(&json!({"state": state, "command": c})))
+                .unwrap()
+                .get("command")
+                .cloned()
+        };
+        let waits = json!({"kind": "waits", "what": " Run\nthe tests ", "x": 1});
+        assert_eq!(
+            command("idle", waits.clone()),
+            Some(json!({"kind": "waits", "what": "Run the tests"}))
+        );
+        assert_eq!(command("working", waits), None);
+        let ended = json!({"kind": "ended", "after": 7_200_000});
+        assert_eq!(command("idle", ended.clone()), Some(ended));
+        for bad in [
+            json!("waits"),
+            json!({"kind": "waits", "what": " "}),
+            json!({"kind": "ended"}),
+            json!({"kind": "ended", "after": 0}),
+            json!({"kind": "ended", "after": 1.5}),
+            json!({"kind": "ended", "after": 1e12}),
+            json!({"kind": "other", "what": "x"}),
+        ] {
+            assert_eq!(command("idle", bad.clone()), None, "{bad}");
+        }
+        let long = json!({"kind": "waits", "what": "x".repeat(300)});
+        assert_eq!(command("idle", long).unwrap()["what"], "x".repeat(200));
+        let smile = |n: usize| {
+            let what = format!("{}😀", "x".repeat(n));
+            command("idle", json!({"kind": "waits", "what": what})).unwrap()["what"].clone()
+        };
+        assert_eq!(smile(199), "x".repeat(199));
+        assert_eq!(smile(198), format!("{}😀", "x".repeat(198)));
     }
 
     #[test]

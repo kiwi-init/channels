@@ -7,7 +7,7 @@ import { loadJson, loadSummary, memberLoad, showsLoad } from "./load.ts";
 import { inlineText, runsLine, type Runs } from "./membership.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { fileMarker, GENERAL_ROOM, ignored, imageMarker, isRunning, powerChange, unarmedAlert } from "./protocol.ts";
-import type { Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
+import type { Activity, Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
 import { describeScopes, presetOf, readScopes, SCOPE_LABELS, type Scope } from "./scopes.ts";
 import { rootOf, sentTo } from "./room-rules.ts";
 import {
@@ -35,7 +35,7 @@ import {
   type Task,
 } from "./state.ts";
 import { evidenceOf, prLines, refText, stageOf, stageText } from "./stage.ts";
-import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf } from "./state/specs.ts";
+import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf, type Reaches } from "./state/specs.ts";
 import { commentsLine, commentsWaiting, specLine } from "./spec-lines.ts";
 import { landingWaits, reviewStillRequired, rulesText } from "./prs.ts";
 import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type LandingStep, type StepEdit } from "./steps.ts";
@@ -178,6 +178,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
     case "doc.open":
       return say("doc.open", { thread: inlineText(ev.thread, 60) });
     case "turn":
+      if (ev.ok === false) return say("turn.failed", { session: ev.session.slice(0, 8) });
       return ev.commit ? say("turn", { session: ev.session.slice(0, 8), commit: ev.commit.slice(0, 7) }) : say("turn.nocommit", { session: ev.session.slice(0, 8) });
     case "room.rename": {
       // Rooms are named by id in the event; say which one it was, by its name now if it has another.
@@ -216,6 +217,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say(`task.wake.${ev.got}`, { task: task(ev.task), name: inlineText(ev.mover, 40) });
     case "task.snapshot":
       return say("task.snapshot", { task: task(ev.task), where: `${ev.branch ? inlineText(ev.branch, 80) : "detached HEAD"} at ${ev.head.slice(0, 9)} in ${inlineText(ev.path, 120)}` });
+    case "task.hold":
+      return say("task.hold", { task: task(ev.task) });
     case "task.landed":
       if (!("step" in ev)) return say("task.landed", { task: task(ev.task), at: artifactWords(ev.artifact) });
       return ev.artifact
@@ -289,6 +292,8 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       return say("quiet.set", { time: spanText(ev.minutes * 60_000) });
     case "review.reset.set":
       return ev.on ? say("review.reset.on") : say("review.reset.off");
+    case "numbered.set":
+      return ev.on ? say("numbered.on") : say("numbered.off");
     case "asks.tap.set":
       return ev.on ? say("asks.tap.on") : say("asks.tap.off");
     case "main.lead.set":
@@ -663,9 +668,28 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
   return on.client !== "daemon" || on.reach !== "unreachable" || (isWakeVia(on.wake) && !wakesInSession(on.wake));
 }
 
-export function presenceWords(on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed }, now = Date.now()): string {
+export function reachesOf(online: ReadonlyMap<string, Parameters<typeof presenceAnswers>[0]>): Reaches | undefined {
+  if (!online.size) return undefined;
+  return (name) => {
+    const on = online.get(name);
+    return !!on && presenceAnswers(on);
+  };
+}
+
+const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
+
+export function presenceWords(
+  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit" | "tool"> },
+  now = Date.now(),
+): string {
   if (on.client !== "daemon") return `online (${inlineText(on.client, 40)})`;
-  const wake = isWakeVia(on.wake) ? `wakes via ${wakeWords(on.wake)}` : on.reach === "running" ? "working; reads its messages when this turn ends" : "can't be woken";
+  const wake = on.activity?.limit
+    ? `blocked: ${inlineText(on.activity.limit, 300)}`
+    : isWakeVia(on.wake)
+      ? `wakes via ${wakeWords(on.wake)}`
+      : on.reach === "running"
+        ? RUNNING_WORDS[on.activity?.state ?? "unknown"] + (on.activity?.state === "idle" && on.activity.tool ? `; ${inlineText(on.activity.tool, 60)}` : "")
+        : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";
   const untaken = on.untaken ? ` · wake not taken for ${ago(on.untaken.since, now).replace(/ ago$/, "")}: ${inlineText(on.untaken.why, 300)}` : "";
@@ -677,7 +701,7 @@ export interface Snapshot {
   check: string;
   me: string;
   state: ChannelState;
-  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia }>;
+  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state" | "limit" | "tool"> }>;
   localSeatNotes?: ReadonlyMap<string, string>;
   unread: number;
   now?: number;
@@ -921,13 +945,20 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     out.push("", `your unanswered questions (${mine.length}):`);
     for (const a of mine) out.push(`  #${a.seq} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
   }
+  const listed = new Set([...handed.map((h) => h.ask), ...toMe, ...others, ...mine].map((a) => a.seq));
+  const between = state.lead === me ? state.openAsks.filter((a) => !listed.has(a.seq)) : [];
+  if (between.length) {
+    out.push("", `other open questions (${between.length}), as you are the lead — read one with: kiwi show N`);
+    for (const a of between) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
+  }
 
   const specs = [...state.specs.values()].filter((sp) => !sp.result).sort((a, b) => a.ask - b.ask);
   if (specs.length) {
     out.push("", `specs (${specs.length} open) — read one with: kiwi spec show N`);
     const waiting = new Map(commentsWaiting(state, me).map((w) => [w.spec.ask, w.seqs]));
+    const reaches = reachesOf(online);
     for (const sp of specs) {
-      out.push(`  ${specLine(state, sp)}`);
+      out.push(`  ${specLine(state, sp, reaches)}`);
       const seqs = waiting.get(sp.ask);
       if (seqs) out.push(`    ${commentsLine(sp.ask, seqs)}`);
     }

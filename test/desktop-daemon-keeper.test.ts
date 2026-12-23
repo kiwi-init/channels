@@ -63,18 +63,28 @@ test("a new slow spell, or a new holder, logs the slow line again", async () => 
   ]);
 });
 
-test("a live lock holder that replies with an unusable hello is started as before, never called slow", async () => {
-  const h = harness(["unusable"], [FAILED], 1, [4242]);
+const UNUSABLE = "the daemon (pid 4242) answers, but not in a way this app can use; starting no second one beside it";
+
+test("a live lock holder that replies with an unusable hello gets no second daemon beside it, and the log says so once", async () => {
+  const h = harness(["unusable", "unusable", "unusable"], [], 3, [4242, 4242, 4242]);
   await keepAlive(h.d);
-  expect(h.started()).toBe(1);
-  expect(h.log).toEqual(["the daemon wasn't answering and didn't start (try 1); trying again in 5s"]);
+  expect(h.started()).toBe(0);
+  expect(h.log).toEqual([UNUSABLE]);
+  expect(h.waits.slice(0, 3)).toEqual([CHECK_EVERY_MS, CHECK_EVERY_MS, CHECK_EVERY_MS]);
 });
 
-test("a live lock holder that is silent at first and then replies with an unusable hello is started, never called slow", async () => {
-  const h = harness(["silent"], [SAME], 1, [4242], ["unusable"]);
+test("a live lock holder that is silent at first and then replies with an unusable hello gets none either, and is never called slow", async () => {
+  const h = harness(["silent"], [], 1, [4242], ["unusable"]);
+  await keepAlive(h.d);
+  expect(h.started()).toBe(0);
+  expect(h.log).toEqual([UNUSABLE]);
+});
+
+test("one that replies with an unusable hello and holds no lock is followed by a new daemon", async () => {
+  const h = harness(["unusable"], [STARTED], 1, [null]);
   await keepAlive(h.d);
   expect(h.started()).toBe(1);
-  expect(h.log).toEqual([]);
+  expect(h.log).toEqual(["the daemon wasn't answering; started it again"]);
 });
 
 test("an outdated daemon is replaced even while it holds the lock", async () => {

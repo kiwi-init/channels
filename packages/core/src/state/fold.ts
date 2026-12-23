@@ -37,6 +37,7 @@ import { linkSafe, prKey, releasesFrom, repoKey, runKey } from "./github.ts";
 import { reposOf } from "./repos.ts";
 import { roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
+import { credited } from "./assignments.ts";
 import { nudge, QUIET_MS, roll, rolled, tick, timedStep, waitEndedBy, wakeGot, type ClockView } from "./clocks.ts";
 
 const CLOCK_BLIND_OPS: ReadonlySet<string> = new Set([
@@ -133,7 +134,7 @@ function idHash(id: string): number {
   return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
-const card = (t: Task): Task => ({ ...omit(t, "detail", "proof", "from", "areas", "touched", "source", "posters"), notes: [], rounds: t.rounds.slice(-1) });
+const card = (t: Task): Task => ({ ...omit(t, "detail", "proof", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) });
 
 function earlierParent(m: Message): number | undefined {
   const parent = m.re?.[0];
@@ -571,6 +572,7 @@ export function cursor(
     branchPrefix: from?.branchPrefix ?? null,
     quietMs: from?.quietMs ?? QUIET_MS,
     reviewReset: from?.reviewReset ?? false,
+    numbered: from?.numbered ?? null,
     tapToAnswer: from?.tapToAnswer ?? false,
     mainLeadOnly: from?.mainLeadOnly ?? false,
     checkpointDaily: from?.checkpointDaily ?? null,
@@ -616,7 +618,7 @@ export function cursor(
   const leadHere = (): string | undefined => leadNow() ?? ownerHere();
   const standsFor = (name: string): string | undefined => (present(members.get(name)) ? name : ownerHere());
   const timeTask = (t: Task): void => void (timedStep(t) ? timed.add(t.id) : timed.delete(t.id));
-  const keepsWait = (ev: WireEvent): boolean => ev.op === "task.snapshot" || (ev.op === "task.update" && ev.checkpoint === true);
+  const keepsWait = (ev: WireEvent): boolean => ev.op === "task.snapshot" || ev.op === "task.hold" || (ev.op === "task.update" && ev.checkpoint === true);
   const tickTask = (t: Task | undefined, seq: number, at: number, by?: string, endsWait = true): void => {
     if (!t) return;
     if (t.wait && endsWait && by !== undefined && t.wait.seq !== seq && waitEndedBy(clockView(), t, by, at, leadHere())) delete t.wait;
@@ -841,7 +843,8 @@ export function cursor(
         const posted = place.kind === "task" ? tasks.get(place.task) : place.kind === "main" && room !== GENERAL_ROOM ? rooms.get(room) : undefined;
         if (posted && !posted.posters?.includes(m.from)) posted.posters = [...(posted.posters ?? []), m.from];
         if (place.kind === "task") touch(tasks.get(place.task), m.from, at);
-        if (place.kind === "task") tickTask(tasks.get(place.task), m.seq, at, m.from);
+        const about = place.kind === "task" ? tasks.get(place.task) : undefined;
+        if (about) tickTask(about, m.seq, at, credited(ctx.numbered, about, undefined, { name: m.from, person: isPerson(member) }) ? m.from : undefined);
         if (m.holds?.length && (m.kind === "ask" || m.kind === "blocking") && !m.permission) {
           holding.push(m);
           holdsOf.set(m.seq, m.holds);
@@ -1052,6 +1055,7 @@ export function cursor(
       const taskAsk = ev.op === "task.update" || ev.op === "task.delete" ? tasks.get(ev.task)?.ask : undefined;
       const before = "task" in ev && ev.op !== "lease.take" ? tasks.get(ev.task) : undefined;
       const ownedBy = before?.owner;
+      const mover = !before || credited(ctx.numbered, before, ev, { name: m.from, person: isPerson(member) }) ? m.from : undefined;
       if (ev.op === "task.nudge") {
         const wrong = before ? nudge(clockView(), before, ev, { seq: m.seq, at, by: m.from }, { agentQueue: agentHere, lead: leadHere, stands: standsFor }) : `no task ${taskId(ev.task)}`;
         if (wrong) reject(wrong);
@@ -1068,7 +1072,7 @@ export function cursor(
       if (!rejected.has(m.seq) && ev.op !== "task.nudge" && ev.op !== "task.wake") {
         const subject = ev.op === "task.add" ? tasks.get(m.seq) : before && tasks.has(before.id) ? before : undefined;
         if (subject) {
-          tickTask(subject, m.seq, at, m.from, !keepsWait(ev));
+          tickTask(subject, m.seq, at, mover, !keepsWait(ev));
           for (const other of tasks.values())
             if (other !== subject && other.state === "todo" && other.owner !== undefined && (other.owner === subject.owner || other.owner === ownedBy)) tickTask(other, m.seq, at);
         } else if (ev.op === "github") {
@@ -1150,6 +1154,7 @@ export function cursor(
         branchPrefix: ctx.branchPrefix,
         ...(ctx.quietMs !== QUIET_MS ? { quietMs: ctx.quietMs } : {}),
         ...(ctx.reviewReset ? { reviewReset: true as const } : {}),
+        ...(ctx.numbered !== null ? { numbered: ctx.numbered } : {}),
         ...(ctx.tapToAnswer ? { tapToAnswer: true as const } : {}),
         ...(ctx.mainLeadOnly ? { mainLeadOnly: true as const } : {}),
         ...(ctx.checkpointDaily ? { checkpointDaily: ctx.checkpointDaily } : {}),
@@ -1250,6 +1255,7 @@ export function cursor(
       branchPrefix: ctx.branchPrefix,
       quietMs: ctx.quietMs,
       reviewReset: ctx.reviewReset,
+      numbered: ctx.numbered,
       tapToAnswer: ctx.tapToAnswer,
       mainLeadOnly: ctx.mainLeadOnly,
       checkpointDaily: ctx.checkpointDaily,

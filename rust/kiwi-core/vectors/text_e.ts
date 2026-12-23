@@ -23,7 +23,7 @@ import {
 } from "../../../packages/core/src/roles.ts";
 import { leadCheckpointRefusal, REENTRY_MAX, reentryText } from "../../../packages/core/src/reentry.ts";
 import { commentsLine, formatSpec, formatSpecs, planningText, specLine } from "../../../packages/core/src/spec-lines.ts";
-import { ago, cardLine, cleanBody, describeEvent, left, markedText, proofLabel, taskStateWord, tokensWord } from "../../../packages/core/src/format.ts";
+import { ago, cardLine, cleanBody, describeEvent, formatStatus, left, markedText, proofLabel, taskStateWord, tokensWord } from "../../../packages/core/src/format.ts";
 import { briefText, nudge, roleBrief, rolesLine, scheduledRun, RESTARTED } from "../../../src/headless/brief.ts";
 import { nextWork, workName } from "../../../src/loop/work.ts";
 import { briefText as agentBrief } from "../../../src/brief.ts";
@@ -96,10 +96,11 @@ for (const i of picked) {
   const allNamed = `${[...state.tasks.keys()].map((id) => `T${id}`).join(" ")} ${state.openAsks.map((m) => `#${m.seq}`).join(" ")}`;
   const refusals = ["", "  ", "T1 #2", allNamed, `x${allNamed}`, "T1a #3b T2_ (T3) #4."].map((text) => leadCheckpointRefusal(state, lead, text));
 
+  const short = (n: string) => n.length % 2 === 1;
   const specs = [...state.specs.values()].slice(0, 4).map((s) => ({
     ask: s.ask,
-    line: specLine(state, s),
-    full: formatSpec(state, s),
+    line: [specLine(state, s), specLine(state, s, short)],
+    full: formatSpec(state, s, short),
     planning: planningText(state, s, "mc"),
   }));
 
@@ -122,7 +123,7 @@ for (const i of picked) {
     rolesLine: rolesLine(state),
     roleBriefs: ["coder", "security", "docs"].map((r) => roleBrief(state, r)),
     specs,
-    formatSpecs: [formatSpecs(state), formatSpecs(state, true)],
+    formatSpecs: [formatSpecs(state), formatSpecs(state, true, short)],
     words: [...state.tasks.values()].slice(0, 20).map((t) => taskStateWord(t)),
     cards: [...state.members.values()].map((m) => [cardLine(m.card), cardLine(m.card, m.runs, false)]),
     events,
@@ -195,6 +196,19 @@ const SET = Date.parse("2026-12-01T00:00:00Z");
 const scenarios: unknown[] = [];
 let made = 0;
 const usedTests = new Set<string>();
+const BOARD_STATES = ["todo", "doing", "review", "landing", "done"];
+const boardSizes = [1, 13, 40, 150];
+const boardRooms = [9000, 4000, 1500, 400, 150];
+function crowded(state: ChannelState, size: number, owner: string): ChannelState {
+  const [first] = [...state.tasks.values()];
+  const tasks = new Map(state.tasks);
+  for (let n = 0; n < size; n++) {
+    const id = 20_000 + n;
+    tasks.set(id, { ...first!, id, title: `Item ${n} é${"t".repeat(n)}`, owner: n % 7 === 6 ? null : owner, state: BOARD_STATES[n % 5], notes: [] } as never);
+  }
+  const openAsks = Array.from({ length: size }, (_, n) => ({ v: 1, id: `q${n}`, from: owner, to: ["worker-z"], ts: SET, seq: 30_000 + n, rts: SET, kind: "ask", body: `Question ${n}?`, sigOk: true }));
+  return { ...state, tasks, openAsks: [...state.openAsks, ...openAsks] } as never;
+}
 for (let i = 0; i < cases.length && made < 3; i++) {
   let k: ReturnType<typeof kinds>;
   try {
@@ -250,6 +264,8 @@ for (let i = 0; i < cases.length && made < 3; i++) {
     }),
     briefs: [briefText(state, lead, "c", "Go.", nows[0]!, "kiwi"), briefText(state, other, "c", null, nows[0]!, "mc", "security")],
     reentry: [lead, other].flatMap((me) => [4000, 2500, 900, 300, 100, 30].map((max) => reentryText(state, me, nows[0]!, max, "kiwi"))),
+    asked: formatStatus({ alias: "c", check: "x", me: lead, state: crowded(state, 40, other), online: new Map(), unread: 0, now: nows[0]! }),
+    boards: boardSizes.flatMap((size) => boardRooms.map((max) => reentryText(crowded(state, size, other), lead, nows[0]!, max, "kiwi"))),
   });
 }
 
