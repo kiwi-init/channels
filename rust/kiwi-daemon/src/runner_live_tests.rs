@@ -193,18 +193,25 @@ fn a_held_schedule_is_given_until_a_turn_succeeds() {
     };
     runners.live.lock().unwrap().insert("ch/wren".into(), l);
     let due = Start::Due("stand up".into());
-    let ends = |ok| {
+    let ends = |ok, error| {
         let mut all = runners.live.lock().unwrap();
-        all.get_mut("ch/wren").unwrap().judge("wren", ok, None);
+        all.get_mut("ch/wren").unwrap().judge("wren", ok, error);
     };
-    for _ in 0..2 {
-        assert_eq!(runners.start("ch/wren", &due, None, RENUDGE_MS), Try::Later);
-        assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
-        ends(false);
+    let carry = || {
+        let carry = runners.carry("ch/wren");
+        (carry.failed, carry.held.join(" "))
+    };
+    ends(false, None);
+    assert_eq!(runners.start("ch/wren", &due, None, RENUDGE_MS), Try::Later);
+    for error in [None, Some("cancelled"), Some("interrupted"), None] {
+        assert_eq!(carry(), (true, "stand up".into()), "before {error:?}");
+        assert_eq!(carry(), (true, String::new()), "given once a turn");
+        ends(false, error);
     }
-    assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
-    ends(true);
-    assert!(runners.carry("ch/wren").held.is_empty());
+    assert_eq!(runners.live.lock().unwrap()["ch/wren"].fails, 3);
+    assert_eq!(carry(), (true, "stand up".into()));
+    ends(true, None);
+    assert_eq!(carry(), (false, String::new()));
 }
 
 struct Channel {

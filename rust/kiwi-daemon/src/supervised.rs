@@ -93,6 +93,9 @@ fn nudge_again(now: &Wanted, carry: &Carry) -> String {
         parts.push(format!("{DOC_LINE}: read it with `kiwi listen --now`."));
     }
     parts.extend(carry.held.iter().cloned());
+    if parts.is_empty() {
+        parts.push(FAILED_TURN.into());
+    }
     parts.join("\n\n")
 }
 
@@ -592,6 +595,17 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_nudge_after_a_turn_always_says_something() {
+        let now = Wanted::default();
+        assert_eq!(nudge_again(&now, &Carry::default()), FAILED_TURN);
+        let held = Carry {
+            failed: false,
+            held: vec!["stand up".into()],
+        };
+        assert_eq!(nudge_again(&now, &held), "stand up");
+    }
 
     fn ask(harness: &str, unread: usize) -> WakeAsk {
         WakeAsk {

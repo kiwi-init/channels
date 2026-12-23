@@ -386,10 +386,11 @@ impl Runners {
         let Some(l) = all.get_mut(id) else {
             return Carry::default();
         };
-        l.given = std::mem::take(&mut l.held);
+        let held = std::mem::take(&mut l.held);
+        l.given.extend(held.iter().cloned());
         Carry {
             failed: l.missed,
-            held: l.given.clone(),
+            held,
         }
     }
 
@@ -807,14 +808,15 @@ impl Live {
     }
 
     fn judge(&mut self, agent: &str, ok: bool, error: Option<&str>) -> Option<News> {
-        self.missed = false;
+        let given = std::mem::take(&mut self.given);
         if !ok && interrupted(error) {
+            self.held.splice(0..0, given);
             return None;
         }
+        self.missed = false;
         let now = crate::store::now_ms();
         let said = self.said.as_deref().filter(|_| self.tools == 0);
         let notice = limit_in_answer(said, now);
-        let given = std::mem::take(&mut self.given);
         if ok && notice.is_none() {
             let fails = std::mem::take(&mut self.fails);
             self.retries = 0;
