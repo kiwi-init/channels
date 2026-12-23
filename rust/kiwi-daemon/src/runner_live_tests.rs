@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent::{Harness, UNREAD_MESSAGES, WakeAsk};
+use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::session::history::Access;
 use crate::session::state::Session;
 use crate::session::state::tests::{record, relay_with};
@@ -19,6 +19,13 @@ fn a_blocked_agent_is_tried_less_and_less_often_up_to_an_hour() {
         .map(|n| blocked_delay(n, RENUDGE_MS) / 60_000)
         .collect();
     assert_eq!(minutes, [10, 20, 40, 60, 60]);
+}
+
+fn message(seq: i64) -> Heard {
+    Heard {
+        message: seq,
+        doc: 0,
+    }
 }
 
 fn blocked(why: &str, fails: Option<u32>) -> Option<News> {
@@ -98,32 +105,106 @@ fn only_a_new_message_from_a_person_tries_a_blocked_agent_early_and_once_a_minut
     let mut l = Live {
         blocked: Some("no".into()),
         retry_at: Some(at(600)),
-        person_tried: Some(5),
+        person_tried: message(5),
         ..Live::default()
     };
-    let mut asks = |person, secs| {
-        l.busy = false;
-        l.may_try(person, RENUDGE_MS, at(secs))
+    let mut asks = |person, busy, secs| {
+        l.busy = busy;
+        let now = Wanted {
+            person: message(person),
+            ..Wanted::default()
+        };
+        l.start(&Start::Messages, Some(&now), RENUDGE_MS, at(secs))
     };
-    assert_eq!(asks(5, 0), Try::Later);
-    assert_eq!(asks(6, 0), Try::Now);
-    assert_eq!(asks(6, 1), Try::Later);
-    assert_eq!(asks(7, 20), Try::After(Duration::from_secs(40)));
-    assert_eq!(asks(7, 60), Try::Now);
-    assert_eq!(asks(7, 61), Try::Later);
-    l.busy = true;
-    l.retry_at = None;
-    assert_eq!(l.may_try(7, RENUDGE_MS, at(200)), Try::Later);
+    assert_eq!(asks(5, false, 0), Try::Later);
+    assert_eq!(asks(6, false, 0), Try::Now);
+    assert_eq!(asks(6, false, 1), Try::Later);
+    assert_eq!(asks(7, false, 20), Try::After(Duration::from_secs(40)));
+    assert_eq!(asks(7, false, 60), Try::Now);
+    assert_eq!(asks(7, false, 61), Try::Later);
+    assert_eq!(asks(7, true, 700), Try::Later);
     let minute = Duration::from_secs(60);
-    assert_eq!(l.may_try(8, RENUDGE_MS, at(200)), Try::After(minute));
-    l.busy = false;
-    assert_eq!(l.may_try(8, RENUDGE_MS, at(260)), Try::Now);
-    l.busy = false;
-    assert_eq!(l.may_try(8, RENUDGE_MS, at(261)), Try::Now);
-    assert!(l.busy);
-    assert_eq!(l.retries, 1);
-    l.blocked = None;
-    assert_eq!(l.may_try(9, RENUDGE_MS, at(261)), Try::Now);
+    assert_eq!(asks(8, true, 700), Try::After(minute));
+    assert_eq!(asks(8, false, 760), Try::Now);
+    assert_eq!(asks(8, false, 761), Try::Now);
+    assert_eq!((l.retries, l.busy), (1, true));
+}
+
+fn next_start(why: Option<&Start>) -> Option<Start> {
+    match why {
+        None => Some(Start::First),
+        Some(Start::First) => Some(Start::Messages),
+        Some(Start::Messages) => Some(Start::Doc),
+        Some(Start::Doc) => Some(Start::Due("stand up".into())),
+        Some(Start::Due(_)) => Some(Start::Again(0)),
+        Some(Start::Again(_)) => Some(Start::Retry(0)),
+        Some(Start::Retry(_)) => None,
+    }
+}
+
+#[test]
+fn every_reason_a_turn_can_start_respects_the_hold_of_a_blocked_agent() {
+    let start = Instant::now();
+    let hold = Duration::from_secs(600);
+    let try_it = |why: &Start, blocked: bool, person: Heard, secs: u64| {
+        let mut l = Live {
+            blocked: blocked.then(|| "no".into()),
+            retry_at: blocked.then(|| start + hold),
+            person_tried: message(5),
+            key: Some((Some(6), 1)),
+            ..Live::default()
+        };
+        let now = Wanted {
+            unread: 1,
+            latest: Some(6),
+            person,
+            ..Wanted::default()
+        };
+        let at = start + Duration::from_secs(secs);
+        l.start(why, Some(&now), RENUDGE_MS, at)
+    };
+    let mut last = None;
+    while let Some(why) = next_start(last.as_ref()) {
+        let (held, over, person, working) = match &why {
+            Start::First => (Try::Now, Try::Now, Try::Now, Try::Now),
+            Start::Messages | Start::Doc | Start::Due(_) => {
+                (Try::Later, Try::Now, Try::Now, Try::Now)
+            }
+            Start::Again(_) => (Try::Later, Try::Later, Try::Later, Try::Now),
+            Start::Retry(_) => (Try::After(hold), Try::Now, Try::After(hold), Try::Later),
+        };
+        let doc = Heard { message: 5, doc: 1 };
+        assert_eq!(try_it(&why, true, message(5), 0), held, "{why:?} held");
+        assert_eq!(try_it(&why, true, message(5), 600), over, "{why:?} over");
+        assert_eq!(try_it(&why, true, message(6), 0), person, "{why:?} person");
+        assert_eq!(try_it(&why, true, doc, 0), person, "{why:?} person's doc");
+        assert_eq!(try_it(&why, false, message(5), 0), working, "{why:?} works");
+        last = Some(why);
+    }
+}
+
+#[test]
+fn a_held_schedule_is_given_until_a_turn_succeeds() {
+    let runners = Runners::default();
+    let l = Live {
+        blocked: Some("no".into()),
+        retry_at: Some(Instant::now() + Duration::from_secs(600)),
+        ..Live::default()
+    };
+    runners.live.lock().unwrap().insert("ch/wren".into(), l);
+    let due = Start::Due("stand up".into());
+    let ends = |ok| {
+        let mut all = runners.live.lock().unwrap();
+        all.get_mut("ch/wren").unwrap().judge("wren", ok, None);
+    };
+    for _ in 0..2 {
+        assert_eq!(runners.start("ch/wren", &due, None, RENUDGE_MS), Try::Later);
+        assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
+        ends(false);
+    }
+    assert_eq!(runners.carry("ch/wren").held, ["stand up"]);
+    ends(true);
+    assert!(runners.carry("ch/wren").held.is_empty());
 }
 
 struct Channel {
@@ -222,6 +303,7 @@ fn fake_agent(dir: &Path, said: &str) -> PathBuf {
     let bin = dir.join("claude");
     let script = r#"#!/bin/sh
 while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
   echo x >> DIR/turns
   echo '{"type":"system","subtype":"init","session_id":"s1"}'
   if [ -e DIR/bad ]; then
@@ -418,6 +500,35 @@ impl Scene {
             .count()
     }
 
+    async fn wake_for(&mut self, why: &str) {
+        self.ask.why = why.into();
+        self.ask.unread = 0;
+        self.wake();
+        pause(300).await;
+    }
+
+    async fn doc_line(&mut self, author: &str, at: i64) {
+        let line = kiwi_core::hook_text::docs::DocWakeItem {
+            key: "main".into(),
+            th: "th".into(),
+            block: format!("block-{at}"),
+            author: author.into(),
+            text: "@wren look here".into(),
+            context: String::new(),
+            selection: None,
+            at,
+            clock: None,
+        };
+        let docs = crate::doc_wakes::DocWakes::new(self.home.path(), "ch", "wren");
+        assert!(docs.add(&line).unwrap());
+        self.wake_for(DOC_LINE).await;
+    }
+
+    fn last_ask(&self) -> String {
+        let asked = std::fs::read_to_string(self.work.path().join("asked")).unwrap();
+        asked.lines().last().unwrap_or_default().to_string()
+    }
+
     fn limit(&self) -> Option<Value> {
         let s = self.hosted.state.lock().unwrap();
         s.activity.as_ref().and_then(|a| a.get("limit").cloned())
@@ -591,4 +702,50 @@ async fn a_blockage_that_ended_before_any_post_got_through_is_still_told_in_orde
     assert_eq!(letters.len(), 2);
     assert!(letters[0].seq < letters[1].seq);
     s.stop();
+}
+
+#[tokio::test]
+async fn schedules_and_an_agents_doc_line_wait_for_the_next_try_and_a_persons_does_not() {
+    let mut s = Scene::start("Claude usage limit reached", 250).await;
+    s.read_up_to(4);
+    s.wake();
+    s.watcher.until("can't work right now").await;
+    s.doc_line("bee", 1).await;
+    s.doc_line("bee", 2).await;
+    s.wake_for("Time to stand up").await;
+    assert_eq!(s.turns(), 1, "an agent's doc lines and a schedule wait");
+    s.doc_line("ash", 3).await;
+    assert_eq!(s.turns(), 2, "a person's doc line tries it at once");
+    s.read_all().await;
+    s.mend();
+    s.watcher.until("works again.**").await;
+    assert_eq!(s.turns(), 3);
+    assert!(s.last_ask().contains("last turn failed"));
+    assert!(s.last_ask().contains(DOC_LINE));
+    assert!(s.last_ask().contains("Time to stand up"));
+    s.doc_line("bee", 4).await;
+    assert_eq!(s.turns(), 4, "a working agent gets it at once");
+    s.wake_for("Time to stand up").await;
+    assert_eq!(s.turns(), 5, "and a schedule too");
+    s.stop();
+}
+
+#[test]
+fn what_is_held_during_a_try_is_owed_a_turn_after_it() {
+    let now = Wanted {
+        docs: 1,
+        ..Wanted::default()
+    };
+    for why in [Start::Doc, Start::Due("stand up".into())] {
+        let mut l = Live {
+            blocked: Some("no".into()),
+            busy: true,
+            ..Live::default()
+        };
+        let when = l.start(&why, Some(&now), RENUDGE_MS, Instant::now());
+        assert_eq!(when, Try::Later);
+        l.judge("wren", true, None);
+        assert!(l.wants_a_turn(&now), "{why:?}");
+    }
+    assert!(!Live::default().wants_a_turn(&now));
 }

@@ -4,7 +4,7 @@
 
 use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
-use crate::runner_live::Try;
+use crate::runner_live::{Carry, Start, Try, Wanted};
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -21,7 +21,7 @@ pub struct Supervised {
     ended: Arc<Notify>,
     home: PathBuf,
     runners: crate::runner_live::Runners,
-    renudge_ms: u64,
+    turns: Turns,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
     reads: crate::joined_activity::Reads,
@@ -77,18 +77,82 @@ fn knob(name: &str) -> Option<u64> {
 
 const FAILED_TURN: &str = "Your last turn failed before it finished. Go on with what you were doing; if nothing is left to do, end the turn.";
 
-/// The text a running headless agent is nudged with for what it hasn't read, or for a turn
-/// that failed with nothing left unread.
-pub fn headless_nudge(unread: usize, lead: bool) -> String {
-    if unread == 0 {
-        return FAILED_TURN.into();
+fn nudge_again(now: &Wanted, carry: &Carry) -> String {
+    let mut parts = Vec::new();
+    if now.unread > 0 {
+        parts.push(nudge(&WakeAsk {
+            unread: now.unread,
+            lead: now.lead,
+            headless: true,
+            ..Default::default()
+        }));
+    } else if carry.failed {
+        parts.push(FAILED_TURN.into());
     }
-    nudge(&WakeAsk {
-        unread,
-        lead,
-        headless: true,
-        ..Default::default()
-    })
+    if now.unread == 0 && now.docs > 0 {
+        parts.push(format!("{DOC_LINE}: read it with `kiwi listen --now`."));
+    }
+    parts.extend(carry.held.iter().cloned());
+    parts.join("\n\n")
+}
+
+#[derive(Clone)]
+struct Turns {
+    sup: Supervisor,
+    runners: crate::runner_live::Runners,
+    home: PathBuf,
+    first_ms: u64,
+}
+
+impl Turns {
+    fn begin(&self, id: String, why: Start, ask: Option<WakeAsk>) {
+        let turns = self.clone();
+        tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+    }
+
+    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) {
+        let Some((channel, agent)) = split(id) else {
+            return;
+        };
+        let headless = ask.as_ref().is_none_or(|ask| ask.headless);
+        let now = loop {
+            let now = self.runners.wanted(channel, agent).await;
+            let nothing = now.as_ref().is_some_and(|w| w.unread == 0);
+            if headless && nothing && why == Start::Messages {
+                return;
+            }
+            match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
+                Try::Now => break now,
+                Try::Later => return,
+                Try::After(wait) => tokio::time::sleep(wait).await,
+            }
+        };
+        let carry = self.runners.carry(id);
+        let text = if let Some(mut ask) = ask {
+            if let Some(now) = &now
+                && headless
+                && matches!(why, Start::Messages | Start::Doc)
+            {
+                ask.unread = now.unread;
+                ask.lead = now.lead;
+            }
+            self.runners
+                .delivered(id, &ask.harness, ask.model.as_deref(), &ask.dir);
+            let text = nudge(&ask);
+            let held = carry.held.into_iter().filter(|held| *held != text);
+            [text.clone()]
+                .into_iter()
+                .chain(held)
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            let text = nudge_again(&now.unwrap_or_default(), &carry);
+            append_agent_log(&self.home, agent, &format!("nudging {agent} again: {text}"));
+            self.runners.renudged(id);
+            text
+        };
+        self.sup.deliver(id.to_string(), text);
+    }
 }
 
 fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
@@ -186,6 +250,12 @@ impl Supervised {
         let (sup, events) = Supervisor::start(knobs);
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
+        let turns = Turns {
+            sup: sup.clone(),
+            runners: runners.clone(),
+            home: home.clone(),
+            first_ms: renudge_ms,
+        };
         tokio::spawn(keep_sessions(
             home.clone(),
             store,
@@ -193,8 +263,7 @@ impl Supervised {
             active.clone(),
             ended.clone(),
             runners.clone(),
-            sup.clone(),
-            renudge_ms,
+            turns.clone(),
         ));
         Supervised {
             kits: crate::kits::Kits::new(&home),
@@ -204,7 +273,7 @@ impl Supervised {
             ended,
             home,
             runners,
-            renudge_ms,
+            turns,
             codex: Default::default(),
             reads: Default::default(),
             env: std::env::vars().collect(),
@@ -317,34 +386,6 @@ impl Harness for Supervised {
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
-        if !first && ask.headless && ask.unread > 0 && ask.why == UNREAD_MESSAGES {
-            // runner.ts nudge: a running headless agent is nudged only for what it wants
-            // now, read from its seat (a lead takes everything, others what is for them),
-            // so a lead handoff reaches it without a restart.
-            let (sup, runners, first_ms) =
-                (self.sup.clone(), self.runners.clone(), self.renudge_ms);
-            tokio::spawn(async move {
-                let mut ask = ask;
-                loop {
-                    let w = runners.wanted(&ask.channel, &ask.agent).await;
-                    if w.as_ref().is_some_and(|w| w.unread == 0) {
-                        return;
-                    }
-                    if let Some(w) = &w {
-                        ask.unread = w.unread;
-                        ask.lead = w.lead;
-                    }
-                    match runners.may_try(&id, w.and_then(|w| w.person), first_ms) {
-                        Try::Now => break,
-                        Try::Later => return,
-                        Try::After(wait) => tokio::time::sleep(wait).await,
-                    }
-                }
-                runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-                sup.deliver(id, nudge(&ask));
-            });
-            return Ok(());
-        }
         if self.added.lock().unwrap().insert(id.clone()) {
             self.active.lock().unwrap().insert(id.clone());
             match self.spec(&ask, kind) {
@@ -358,19 +399,17 @@ impl Harness for Supervised {
                 }
             }
         }
-        self.runners
-            .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-        if !ask.headless {
-            self.sup.deliver(id, nudge(&ask));
-            return Ok(());
+        let why = match ask.why.as_str() {
+            _ if first => Start::First,
+            UNREAD_MESSAGES => Start::Messages,
+            DOC_LINE => Start::Doc,
+            due => Start::Due(due.to_string()),
+        };
+        if first {
+            self.runners
+                .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
         }
-        let (sup, runners) = (self.sup.clone(), self.runners.clone());
-        tokio::spawn(async move {
-            if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
-                runners.covered(&id, w.person);
-            }
-            sup.deliver(id, nudge(&ask));
-        });
+        self.turns.begin(id, why, Some(ask));
         Ok(())
     }
 
@@ -440,22 +479,15 @@ async fn keep_sessions(
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     runners: crate::runner_live::Runners,
-    sup: Supervisor,
-    renudge_ms: u64,
+    turns: Turns,
 ) {
     while let Some(e) = events.recv().await {
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
-                let (sup, id) = (sup.clone(), agent.clone());
-                let (r, home) = (runners.clone(), home.clone());
-                runners.after_turn(agent, renudge_ms, home.clone(), move |unread, lead| {
-                    let text = headless_nudge(unread, lead);
-                    if let Some((_, name)) = split(&id) {
-                        append_agent_log(&home, name, &format!("nudging {name} again: {text}"));
-                    }
-                    r.renudged(&id);
-                    sup.deliver(id.clone(), text);
+                let (turns, id) = (turns.clone(), agent.clone());
+                runners.after_turn(agent, turns.first_ms, home.clone(), move |why| {
+                    turns.begin(id, why, None)
                 });
             }
         }

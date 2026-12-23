@@ -36,7 +36,10 @@ struct Live {
     missed: bool,
     retry_at: Option<Instant>,
     retries: u32,
-    person_tried: Option<i64>,
+    person_tried: Heard,
+    held_doc: bool,
+    held: Vec<String>,
+    given: Vec<String>,
     person_at: Option<Instant>,
     news: VecDeque<Pending>,
     telling: bool,
@@ -66,6 +69,41 @@ const SETTLE: Duration = Duration::from_secs(30);
 const NEWS_WAIT: Duration = Duration::from_secs(2);
 const NEWS_WAIT_MAX: Duration = Duration::from_secs(5 * 60);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub message: i64,
+    pub doc: i64,
+}
+
+impl Heard {
+    fn beyond(self, tried: Heard) -> bool {
+        self.message > tried.message || self.doc > tried.doc
+    }
+
+    fn with(self, other: Heard) -> Heard {
+        Heard {
+            message: self.message.max(other.message),
+            doc: self.doc.max(other.doc),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Start {
+    First,
+    Messages,
+    Doc,
+    Due(String),
+    Again(u64),
+    Retry(u64),
+}
+
+#[derive(Default)]
+pub struct Carry {
+    pub failed: bool,
+    pub held: Vec<String>,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Try {
     Now,
@@ -92,13 +130,15 @@ pub fn renudge_delay(tries: u32, first: u64) -> u64 {
 }
 
 /// What the seat wants now (runner.ts look).
+#[derive(Default)]
 pub struct Wanted {
     /// Unread for it: everything for the lead, only what is for it otherwise.
     pub unread: usize,
     pub lead: bool,
-    /// The newest of those unread, and the newest of them a person wrote to it.
+    /// The newest of those unread, and the newest message and doc line a person wrote to it.
     pub latest: Option<i64>,
-    pub person: Option<i64>,
+    pub person: Heard,
+    pub docs: usize,
     pub owes: Vec<String>,
     /// Who leads the channel, and who owns it.
     pub lead_name: Option<String>,
@@ -143,6 +183,7 @@ impl Runners {
             l.busy = true;
             l.failed = false;
             l.generation += 1;
+            l.held_doc = false;
             l.said = None;
             l.tools = 0;
             activity(l, "working", None)
@@ -331,18 +372,25 @@ impl Runners {
         Err(e.text())
     }
 
-    pub fn covered(&self, id: &str, person: Option<i64>) {
-        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
-            l.person_tried = l.person_tried.max(person);
+    pub fn start(&self, id: &str, why: &Start, now: Option<&Wanted>, first_ms: u64) -> Try {
+        let mut all = self.live.lock().unwrap();
+        match (all.get_mut(id), why) {
+            (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
+            (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
+            (None, _) => Try::Now,
         }
     }
 
-    pub fn may_try(&self, id: &str, person: Option<i64>, first_ms: u64) -> Try {
+    pub fn carry(&self, id: &str) -> Carry {
         let mut all = self.live.lock().unwrap();
         let Some(l) = all.get_mut(id) else {
-            return Try::Now;
+            return Carry::default();
         };
-        l.may_try(person.unwrap_or(0), first_ms, Instant::now())
+        l.given = std::mem::take(&mut l.held);
+        Carry {
+            failed: l.missed,
+            held: l.given.clone(),
+        }
     }
 
     /// runner.ts look: how many unread messages the seat wants now (all of them for the
@@ -376,25 +424,37 @@ impl Runners {
                     .get(agent)
                     .is_none_or(|m| m.joined <= *at)
             });
-        let person = msgs
+        let by_person = |name: &str| {
+            view.state
+                .members
+                .get(name)
+                .is_some_and(kiwi_core::state::people::is_person)
+        };
+        let message = msgs
             .iter()
             .filter(|m| {
                 let named =
                     m.to.as_ref()
                         .is_some_and(|to| to.iter().any(|n| n == agent));
-                (named || kiwi_core::agent_state::mentions_me(m, agent))
-                    && view
-                        .state
-                        .members
-                        .get(&m.from)
-                        .is_some_and(kiwi_core::state::people::is_person)
+                (named || kiwi_core::agent_state::mentions_me(m, agent)) && by_person(&m.from)
             })
             .map(|m| m.seq)
             .max();
+        let docs = crate::doc_wakes::DocWakes::new(&shared.home, channel, agent).pending();
+        let doc = docs
+            .iter()
+            .filter(|line| by_person(&line.author))
+            .map(|line| line.at)
+            .max();
+        let person = Heard {
+            message: message.unwrap_or(0),
+            doc: doc.unwrap_or(0),
+        };
         let owes = owed(&view.state, agent, now);
         Some(Wanted {
             ended,
             person,
+            docs: docs.len(),
             owes,
             unread: msgs.len(),
             lead,
@@ -419,132 +479,73 @@ impl Runners {
     /// runner.ts serve, after a turn ends: work left unread (or a failed turn) is nudged
     /// again, doubling the wait each time; after five nudges on the same work Kiwi says so
     /// in the channel and waits for something new. A blocked agent is tried on, far less
-    /// often, whatever comes in. `nudge(unread, lead)` is the text a re-nudge gives.
+    /// often, whatever comes in. `begin` starts the turn if it may start by then.
     pub fn after_turn(
         &self,
         id: &str,
         first_ms: u64,
         home: PathBuf,
-        deliver: impl Fn(usize, bool) + Send + 'static,
+        begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let Some((channel, agent)) = split(id) else {
-            return;
-        };
-        let (channel, me, id) = (channel.to_string(), agent.to_string(), id.to_string());
-        let blocked = {
+        let retry = {
             let mut all = self.live.lock().unwrap();
-            let Some(l) = all.get_mut(&id).filter(|l| !l.busy) else {
+            let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
                 return;
             };
             l.blocked.is_some().then(|| {
                 let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
                 l.retry_at = Some(Instant::now() + wait);
-                (l.generation, wait)
+                l.generation
             })
         };
-        let this = self.clone();
+        if let Some(generation) = retry {
+            return begin(Start::Retry(generation));
+        }
+        let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            let due = match blocked {
-                Some((generation, wait)) => {
-                    let again = Duration::from_millis(first_ms);
-                    this.blocked_due(&id, &channel, &me, generation, wait, again)
-                        .await
-                }
-                None => this.renudge_due(&id, &channel, &me, first_ms, home).await,
-            };
-            if let Some(now) = due {
-                deliver(now.unread, now.lead);
+            if let Some((generation, wait)) = this.renudge_in(&id, first_ms, home).await {
+                tokio::time::sleep(wait).await;
+                begin(Start::Again(generation));
             }
         });
     }
 
-    async fn blocked_due(
-        &self,
-        id: &str,
-        channel: &str,
-        me: &str,
-        generation: u64,
-        mut wait: Duration,
-        again: Duration,
-    ) -> Option<Wanted> {
-        loop {
-            tokio::time::sleep(wait).await;
-            wait = again;
-            let now = self.wanted(channel, me).await;
-            let mut all = self.live.lock().unwrap();
-            let l = all.get_mut(id).filter(|l| l.idle_since(generation))?;
-            let Some(now) = now else { continue };
-            l.person_tried = l.person_tried.max(now.person);
-            l.retries += 1;
-            l.claim();
-            crate::log(format!(
-                "{me} in {channel}: {} failed turns in a row; nudging {me} again",
-                l.fails
-            ));
-            return Some(now);
-        }
-    }
-
-    async fn renudge_due(
-        &self,
-        id: &str,
-        channel: &str,
-        me: &str,
-        first_ms: u64,
-        home: PathBuf,
-    ) -> Option<Wanted> {
+    async fn renudge_in(&self, id: &str, first_ms: u64, home: PathBuf) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
         let w = self.wanted(channel, me).await?;
         let log = home.join("agents").join("logs").join(format!("{me}.log"));
-        let (generation, delay) = {
-            let mut all = self.live.lock().unwrap();
-            let l = all.get_mut(id).filter(|l| !l.busy)?;
-            if w.unread == 0 && !l.missed {
-                l.key = None;
-                l.tries = 0;
-                return None;
-            }
-            let key = (w.latest, w.unread);
-            if l.key != Some(key) {
-                l.key = Some(key);
-                l.tries = 0;
-            }
-            if l.tries >= RENUDGE_LIMIT {
-                if l.tries > RENUDGE_LIMIT {
-                    return None;
-                }
-                l.tries += 1;
-                let why = if l.failed {
-                    "its last turn failed".to_string()
-                } else {
-                    format!("{} still unread", w.unread)
-                };
-                let text = format!(
-                    "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
-                    log.display()
-                );
-                drop(all);
-                self.tell(channel, me, w.lead_name, text);
-                return None;
-            }
-            (l.generation, renudge_delay(l.tries, first_ms))
-        };
-        tokio::time::sleep(Duration::from_millis(delay)).await;
-        let now = self.wanted(channel, me).await?;
         let mut all = self.live.lock().unwrap();
-        let l = all.get_mut(id).filter(|l| l.idle_since(generation))?;
-        if (now.unread == 0 && !l.missed) || l.key != Some((now.latest, now.unread)) {
+        let l = all.get_mut(id).filter(|l| !l.busy)?;
+        if !l.wants_a_turn(&w) {
+            l.key = None;
+            l.tries = 0;
             return None;
         }
-        l.person_tried = l.person_tried.max(now.person);
+        let key = (w.latest, w.unread);
+        if l.key != Some(key) {
+            l.key = Some(key);
+            l.tries = 0;
+        }
+        if l.tries < RENUDGE_LIMIT {
+            let wait = Duration::from_millis(renudge_delay(l.tries, first_ms));
+            return Some((l.generation, wait));
+        }
+        if l.tries > RENUDGE_LIMIT {
+            return None;
+        }
         l.tries += 1;
-        l.claim();
-        let what = if l.failed {
-            "the last turn failed".to_string()
+        let why = if l.failed {
+            "its last turn failed".to_string()
         } else {
-            format!("{} still unread", now.unread)
+            format!("{} still unread", w.unread)
         };
-        crate::log(format!("{me} in {channel}: {what}; nudging {me} again"));
-        Some(now)
+        let text = format!(
+            "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
+            log.display()
+        );
+        drop(all);
+        self.tell(channel, me, w.lead_name, text);
+        None
     }
 
     /// runner.ts tell: Kiwi's word about the agent, from its seat, to the lead when the
@@ -705,8 +706,61 @@ fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) ->
 }
 
 impl Live {
-    fn may_try(&mut self, person: i64, first_ms: u64, now: Instant) -> Try {
-        let new = person > self.person_tried.unwrap_or(0);
+    fn wants_a_turn(&self, now: &Wanted) -> bool {
+        now.unread > 0 || self.missed || (self.held_doc && now.docs > 0) || !self.held.is_empty()
+    }
+
+    fn start(&mut self, why: &Start, now: Option<&Wanted>, first_ms: u64, at: Instant) -> Try {
+        let person = now.map(|w| w.person).unwrap_or_default();
+        let when = match why {
+            Start::First => Try::Now,
+            Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
+            Start::Again(generation) => match now {
+                Some(w)
+                    if self.idle_since(*generation)
+                        && self.blocked.is_none()
+                        && self.key == Some((w.latest, w.unread))
+                        && self.wants_a_turn(w) =>
+                {
+                    self.tries += 1;
+                    self.claim();
+                    Try::Now
+                }
+                _ => Try::Later,
+            },
+            Start::Retry(generation) => {
+                if !self.idle_since(*generation) || self.blocked.is_none() {
+                    Try::Later
+                } else if let Some(due) = self.retry_at.filter(|due| *due > at) {
+                    Try::After(due - at)
+                } else if now.is_none() {
+                    Try::After(Duration::from_millis(first_ms))
+                } else {
+                    self.retries += 1;
+                    self.claim();
+                    Try::Now
+                }
+            }
+        };
+        match why {
+            Start::Doc => self.held_doc |= when == Try::Later,
+            Start::Due(text)
+                if self.blocked.is_some()
+                    && !matches!(when, Try::After(_))
+                    && !self.held.contains(text) =>
+            {
+                self.held.push(text.clone())
+            }
+            _ => {}
+        }
+        if when == Try::Now {
+            self.person_tried = self.person_tried.with(person);
+        }
+        when
+    }
+
+    fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {
+        let new = person.beyond(self.person_tried);
         if self.blocked.is_some() {
             if !new {
                 if self.busy || self.retry_at.is_some_and(|at| at > now) {
@@ -727,7 +781,6 @@ impl Live {
             self.person_at = Some(now);
             self.claim();
         }
-        self.person_tried = self.person_tried.max(Some(person));
         Try::Now
     }
 
@@ -761,6 +814,7 @@ impl Live {
         let now = crate::store::now_ms();
         let said = self.said.as_deref().filter(|_| self.tools == 0);
         let notice = limit_in_answer(said, now);
+        let given = std::mem::take(&mut self.given);
         if ok && notice.is_none() {
             let fails = std::mem::take(&mut self.fails);
             self.retries = 0;
@@ -770,6 +824,7 @@ impl Live {
         }
         self.fails += 1;
         self.missed = true;
+        self.held.splice(0..0, given);
         let failed = why_failed(error.filter(|_| !ok), now);
         let (reason, spent) = match notice {
             Some(limit) if failed.0 == Reason::Unknown => (limit, true),
