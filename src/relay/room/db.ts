@@ -243,6 +243,10 @@ export class RoomDb {
     this.warm.meta.set(k, String(v));
   }
 
+  minOps(): number | null {
+    return Number(this.get("min_ops")) || null;
+  }
+
   changed(what: Revised): void {
     this.set(`${what}_rev`, crypto.randomUUID().replaceAll("-", "").slice(0, 16));
   }

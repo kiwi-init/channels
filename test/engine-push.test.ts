@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { verifyRequest } from "@kiwi/core/auth.ts";
+import { speaking } from "@kiwi/core/protocol.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { wellFormedPush } from "@kiwi/core/push.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
@@ -28,13 +29,13 @@ describe("the phone registers its push token", () => {
       ["code-two", "#two", true],
     ]);
     expect(new Set(got.map((g) => g.tag)).size).toBe(2);
-    expect(seen.map((s) => s.url).sort()).toEqual(["https://relay.example/v1/rooms/room-one/push", "https://relay.example/v1/rooms/room-two/push"]);
+    expect(seen.map((s) => s.url).sort()).toEqual([`https://relay.example/v1/rooms/room-one${speaking("/push")}`, `https://relay.example/v1/rooms/room-two${speaking("/push")}`]);
     for (const [i, roomId] of ["room-one", "room-two"].entries()) {
-      const sent = seen.find((s) => s.url.endsWith(`/rooms/${roomId}/push`))!;
+      const sent = seen.find((s) => s.url.endsWith(`/rooms/${roomId}${speaking("/push")}`))!;
       const body = JSON.parse(sent.body) as unknown;
       expect(wellFormedPush(body)).toBe(true);
       expect(body).toEqual({ platform: "apns", token: TOKEN, tag: got[i]!.tag, sandbox: true });
-      expect(await verifyRequest(sent.auth.replace(/^Bearer /, ""), roomId, "PUT", "/push", sent.body)).toBe(seats[i]!.pk);
+      expect(await verifyRequest(sent.auth.replace(/^Bearer /, ""), roomId, "PUT", speaking("/push"), sent.body)).toBe(seats[i]!.pk);
     }
   });
 
@@ -70,12 +71,12 @@ describe("the phone drops its push token on sign out", () => {
       { code: "code-two", label: "#two", ok: false, error: "the relay returned 403" },
     ]);
     expect([...seen].sort((a, b) => a.url.localeCompare(b.url)).map((s) => [s.url, s.method, s.body])).toEqual([
-      ["https://relay.example/v1/rooms/room-one/push", "DELETE", undefined],
-      ["https://relay.example/v1/rooms/room-two/push", "DELETE", undefined],
+      [`https://relay.example/v1/rooms/room-one${speaking("/push")}`, "DELETE", undefined],
+      [`https://relay.example/v1/rooms/room-two${speaking("/push")}`, "DELETE", undefined],
     ]);
     for (const [i, roomId] of ["room-one", "room-two"].entries()) {
-      const sent = seen.find((s) => s.url.endsWith(`/rooms/${roomId}/push`));
-      expect(await verifyRequest(sent?.auth.replace(/^Bearer /, "") ?? "", roomId, "DELETE", "/push")).toBe(seats[i]?.pk ?? "no seat");
+      const sent = seen.find((s) => s.url.endsWith(`/rooms/${roomId}${speaking("/push")}`));
+      expect(await verifyRequest(sent?.auth.replace(/^Bearer /, "") ?? "", roomId, "DELETE", speaking("/push"))).toBe(seats[i]?.pk ?? "no seat");
     }
   });
 

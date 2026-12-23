@@ -771,6 +771,15 @@ pub const PROOF_MAX: usize = 50;
 pub const TASK_TITLE_MAX_LENGTH: usize = 200;
 pub const HANDOVER_CHECKPOINT_OPS: i64 = 34;
 pub const EVENT_OPS_VERSION: i64 = 36;
+pub const OPS_PARAM: &str = "ops";
+
+pub fn speaking_query(query: &str) -> String {
+    format!("{query}&{OPS_PARAM}={EVENT_OPS_VERSION}")
+}
+
+pub fn speaking(path: &str) -> String {
+    format!("{path}?{OPS_PARAM}={EVENT_OPS_VERSION}")
+}
 pub const FOLD_RULES: i64 = 36;
 
 /// `olderRules(base)`: a base folded under rules older than these.

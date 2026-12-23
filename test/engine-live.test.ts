@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { verifyRequest } from "@kiwi/core/auth.ts";
+import { speaking } from "@kiwi/core/protocol.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { wellFormedLiveTokens } from "@kiwi/core/live.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
@@ -32,11 +33,11 @@ describe("the phone's Live Activity tokens", () => {
       ["room-two", true],
     ]);
     for (const [i, roomId] of ["room-one", "room-two"].entries()) {
-      const sent = seen.find((s) => s.url === `https://relay.example/v1/rooms/${roomId}/live-token`)!;
+      const sent = seen.find((s) => s.url === `https://relay.example/v1/rooms/${roomId}${speaking("/live-token")}`)!;
       expect(sent.method).toBe("PUT");
       expect(JSON.parse(sent.body)).toEqual({ start: START, sandbox: true });
       expect(wellFormedLiveTokens(JSON.parse(sent.body))).toBe(true);
-      expect(await verifyRequest(sent.auth.replace(/^Bearer /, ""), roomId, "PUT", "/live-token", sent.body)).toBe(seats[i]!.pk);
+      expect(await verifyRequest(sent.auth.replace(/^Bearer /, ""), roomId, "PUT", speaking("/live-token"), sent.body)).toBe(seats[i]!.pk);
     }
   });
 
@@ -44,7 +45,7 @@ describe("the phone's Live Activity tokens", () => {
     const seats = [await seat("one", "room-one"), await seat("two", "room-two")];
     const { seen, f } = recorder();
     await registerLive("https://relay.example", seats, { update: UPDATE, room: "room-two", sandbox: false }, f);
-    expect(seen.map((s) => [s.url, s.body])).toEqual([["https://relay.example/v1/rooms/room-two/live-token", JSON.stringify({ update: UPDATE })]]);
+    expect(seen.map((s) => [s.url, s.body])).toEqual([[`https://relay.example/v1/rooms/room-two${speaking("/live-token")}`, JSON.stringify({ update: UPDATE })]]);
   });
 
   test("no token sends nothing; a refusing relay is reported", async () => {
@@ -61,8 +62,8 @@ describe("the phone's Live Activity tokens", () => {
     const { seen, f } = recorder();
     await unregisterLive("https://relay.example", seats, f);
     expect(seen.map((s) => [s.method, s.url, s.body]).sort()).toEqual([
-      ["DELETE", "https://relay.example/v1/rooms/room-one/live-token", ""],
-      ["DELETE", "https://relay.example/v1/rooms/room-two/live-token", ""],
+      ["DELETE", `https://relay.example/v1/rooms/room-one${speaking("/live-token")}`, ""],
+      ["DELETE", `https://relay.example/v1/rooms/room-two${speaking("/live-token")}`, ""],
     ]);
   });
 });

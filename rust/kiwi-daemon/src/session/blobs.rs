@@ -24,7 +24,7 @@ impl Session {
     /// signed by this seat; a refusal is the member's (Gone when removed).
     async fn blob(&self, id: &str, put: Option<&[u8]>) -> Result<Option<Vec<u8>>, Refusal> {
         let a = &self.access;
-        let path = format!("/blobs/{id}");
+        let path = kiwi_core::wire::speaking(&format!("/blobs/{id}"));
         let method = if put.is_some() { "PUT" } else { "GET" };
         let mut tries = 0;
         loop {

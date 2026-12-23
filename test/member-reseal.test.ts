@@ -138,7 +138,7 @@ async function observe(version: Version, rows: Member[], run: (fx: { updates: Up
     version === "base"
       ? { updates: new BaseMembers(core).fx, adoption: new BaseDelegations(core).fx }
       : { updates: new ChannelMembers(core, new ChannelInfo(core, {})).fx, adoption: new ChannelDelegations(core).fx };
-  const calls: { path: string; method: string; body: string; token: string }[] = [];
+  const calls: { path: string; query: string; method: string; body: string; token: string }[] = [];
   let signs = 0;
   const originalSign = crypto.subtle.sign.bind(crypto.subtle);
   const signing = spyOn(crypto.subtle, "sign").mockImplementation((...args: Parameters<typeof originalSign>) => {
@@ -153,6 +153,7 @@ async function observe(version: Version, rows: Member[], run: (fx: { updates: Up
         const url = new URL(input instanceof Request ? input.url : String(input));
         calls.push({
           path: url.pathname.replace(`/v1/rooms/${ROOM}`, ""),
+          query: url.search,
           method: init?.method ?? "GET",
           body: typeof init?.body === "string" ? init.body : "",
           token: new Headers(init?.headers).get("authorization")?.replace(/^Bearer /, "") ?? "",
@@ -192,7 +193,7 @@ async function observe(version: Version, rows: Member[], run: (fx: { updates: Up
         expect(record).not.toHaveProperty("signedBy");
         expect(payload.e).toBe(7);
         expect(await openWith(olderKey, payload.rec, `mc-member\n${ROOM}`)).toBeNull();
-        const requestSigner = await verifyRequest(call.token, ROOM, call.method, call.path, call.body, NOW);
+        const requestSigner = await verifyRequest(call.token, ROOM, call.method, call.path + call.query, call.body, NOW);
         expect(requestSigner).toBe(owner.pk);
         return { path: call.path, method: call.method, e: payload.e, post: payload.post, record, requestSigner };
       }),

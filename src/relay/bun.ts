@@ -9,7 +9,7 @@ import { basename, join, resolve, sep } from "node:path";
 import type { ServerWebSocket } from "bun";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import { CLOSE_CLOSED, CLOSE_REMOVED, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
+import { CLOSE_CLOSED, CLOSE_REMOVED, CLOSE_UPDATE, GONE_WORDS, MAX_BLOB_BYTES, PING, PONG, WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { NotFound, UpdateRequired } from "./failures.ts";
 import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./http.ts";
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
@@ -505,6 +505,7 @@ export function startRelay(
       if (u.entry) people.query("INSERT OR REPLACE INTO owned (user, room, entry) VALUES (?, ?, ?)").run(u.user, u.room, JSON.stringify(u.entry));
       else people.query("DELETE FROM owned WHERE user = ? AND room = ?").run(u.user, u.room);
     }
+    if (fx.reopen) for (const ws of room) ws.close(CLOSE_UPDATE, "update Channels");
     if (fx.checkpointAt !== undefined && !fx.wipe) armCheckpoint(roomId, fx.checkpointAt);
     if (fx.wipe) {
       armCheckpoint(roomId, null);

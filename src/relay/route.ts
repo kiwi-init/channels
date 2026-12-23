@@ -70,6 +70,7 @@ import {
   MESSAGES_PER_MINUTE,
   missingFingerprint,
   msgFrame,
+  newEnough,
   readMeta,
   READS_PER_MINUTE,
   refuse,
@@ -86,6 +87,7 @@ import {
   RoomStore,
   setCanPost,
   setIcon,
+  setMinOps,
   setOwnerNonce,
   setRecord,
   setSettings,
@@ -155,6 +157,7 @@ const requester = Effect.gen(function* () {
   const { req, method, path, url, body } = yield* Request_;
   const pk = yield* Effect.promise(() => verifyRequest(requestToken(req), db.roomId, method, path + url.search, body));
   if (!pk) return yield* new Unauthorized({ message: "bad or expired signature" });
+  yield* newEnough(url);
   return pk;
 });
 
@@ -192,7 +195,10 @@ const reader = Effect.gen(function* () {
   yield* readMeta;
   const { req, method, path, url, body } = yield* Request_;
   const pk = yield* Effect.promise(() => verifyRequest(requestToken(req), db.roomId, method, path + url.search, body));
-  if (pk && !db.isMember(pk) && (yield* liveDelegation(pk))) return pk;
+  if (pk && !db.isMember(pk) && (yield* liveDelegation(pk))) {
+    yield* newEnough(url);
+    return pk;
+  }
   return yield* member;
 });
 
@@ -328,6 +334,7 @@ const routes: RoomRoute[] = [
           blobs: true,
           files: true,
           sealedEpoch: true,
+          minOps: db.minOps(),
         }));
       }),
   },
@@ -375,6 +382,7 @@ const routes: RoomRoute[] = [
         const { url } = yield* Request_;
         const m = yield* readMeta;
         if (url.searchParams.get("fp") !== (yield* Effect.promise(() => ownerFingerprint(m.ownerPk)))) return yield* gone();
+        yield* newEnough(url);
         if (!allow(`ask:${(yield* RoomStore).roomId}`, ASKS_PER_MINUTE)) return yield* new TooMany({ message: "too many join requests to this channel; try again in a minute" });
         const b = yield* json<RequestBody>();
         const { id, fresh } = yield* request(b);
@@ -577,6 +585,17 @@ const routes: RoomRoute[] = [
         const { title } = yield* json<{ title?: unknown }>();
         yield* setTitle(title);
         return { data: { ok: true }, fx: { broadcast: [frame({ t: "info" })] } };
+      }),
+  },
+  {
+    method: "PUT",
+    path: "/min-ops",
+    guard: "owner",
+    run: () =>
+      Effect.gen(function* () {
+        const { min } = yield* json<{ min?: unknown }>();
+        yield* setMinOps(min);
+        return { data: { ok: true }, fx: min === null ? { broadcast: [frame({ t: "info" })] } : { reopen: true } };
       }),
   },
   {

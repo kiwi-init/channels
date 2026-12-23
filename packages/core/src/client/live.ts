@@ -19,6 +19,7 @@ import {
   readUnarmed,
   MORE_REFUSED,
   EVENT_OPS_VERSION,
+  OPS_PARAM,
   PROTOCOL_VERSION,
   WS_PROTOCOL,
   wellFormedRead,
@@ -350,6 +351,7 @@ export class ChannelLive {
       if (!presence) u.searchParams.set("presence", "0");
       if (!reads) u.searchParams.set("reads", "0");
       if (send) u.searchParams.set("echo", "0");
+      u.searchParams.set(OPS_PARAM, String(EVENT_OPS_VERSION));
       u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
       const auth = yield* Effect.promise(() => signRequest(this.ch.identity, this.ch.roomId, "GET", this.olderWsSign ? "/ws" : `/ws${u.search}`));
       const { ws, closed, ping, heard, silent } = yield* Effect.acquireRelease(
