@@ -28,11 +28,23 @@ let relay = "";
 let roomId = "";
 let earlyLetter = 0;
 let lateLetter = 0;
-let removed = 0;
-let above = 0;
-let below = 0;
+type Changed = { removed: number; edit: number; above: number; below: number; kept: number; keptEdit: number };
+let early: Changed;
+let late: Changed;
 
 const letter: Event = { op: "room.msg", room: newRoomId(), n: 1, iv: "AAAA", ct: "AAAA" };
+
+async function changed(ch: Channel): Promise<Changed> {
+  const edited = async (seq: number, body: string) => ch.send(`edited #${seq}`, { kind: "event", ev: { op: "msg.edit", seq, body } });
+  const above = await ch.send("what it answered");
+  const removed = await ch.send("said by mistake", { re: [above] });
+  const below = await ch.send("an answer to it", { re: [removed] });
+  const edit = await edited(removed, "said by mistake, twice");
+  await ch.send(`deleted #${removed}`, { kind: "event", ev: { op: "msg.delete", seq: removed } });
+  const kept = await ch.send("first words");
+  const keptEdit = await edited(kept, "better words");
+  return { removed, edit, above, below, kept, keptEdit };
+}
 
 beforeAll(async () => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
@@ -47,10 +59,7 @@ beforeAll(async () => {
   await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } });
   await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
   earlyLetter = await ownerCh.send("", { kind: "event", ev: letter });
-  above = await ownerCh.send("what it answered");
-  removed = await ownerCh.send("said by mistake", { re: [above] });
-  below = await ownerCh.send("an answer to it", { re: [removed] });
-  await ownerCh.send(`deleted #${removed}`, { kind: "event", ev: { op: "msg.delete", seq: removed } });
+  early = await changed(ownerCh);
   await Promise.all(
     senders.map(async (s) => {
       const ch = new Channel(await Channel.resume(relay, made.code, s), relay, s);
@@ -58,6 +67,7 @@ beforeAll(async () => {
     }),
   );
   await ownerCh.send("late task", { kind: "event", ev: { op: "task.add", title: "a task from late on" } });
+  late = await changed(ownerCh);
   lateLetter = await ownerCh.send("", { kind: "event", ev: letter });
   await ownerCh.send("the last word");
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, reader)), relay, code: made.code, as: "claude" } } });
@@ -102,7 +112,7 @@ test("a long cache is trimmed to its newest messages above a local fold base, an
   expect(lines()).toBeLessThanOrEqual(320);
   expect(await kiwi(["task", "--all"])).toBe(tasks);
   expect((JSON.parse(await kiwi(["status", "--json"])) as { charter: unknown }).charter).toBe(charter);
-  expect(await kiwi(["log", "-n", "3"])).toContain("says 113");
+  expect(await kiwi(["log", "-n", "3"])).toContain("the last word");
 });
 
 test("a message that can't be shown gives the same words and exit code, whatever the reason", async () => {
@@ -119,16 +129,20 @@ test("a message that can't be shown gives the same words and exit code, whatever
   }
 });
 
-test("a removed message stays removed after trimming, in every form of show", async () => {
+test("a removed message stays removed before and after trimming, in its edit, its thread and every form of show", async () => {
   await kiwi(["status"]);
-  for (const flags of [[], ["--json"], ["--raw"]]) {
-    const said = await kiwi(["show", String(removed), ...flags]);
-    expect(said).toContain("[deleted]");
-    expect(said).not.toContain("said by mistake");
-  }
-  for (const seq of [above, below]) {
-    const said = await kiwi(["show", String(seq)]);
-    expect(said).toContain("[deleted]");
-    expect(said).not.toContain("said by mistake");
+  for (const at of [early, late]) {
+    for (const flags of [[], ["--json"], ["--raw"]]) {
+      const show = (seq: number) => kiwi(["show", String(seq), ...flags]);
+      const [removed, edit, above, below] = [await show(at.removed), await show(at.edit), await show(at.above), await show(at.below)];
+      expect(removed).toContain("[deleted]");
+      for (const said of [removed, edit, above, below]) expect(said).not.toContain("said by mistake");
+      if (flags[0] === "--raw") continue;
+      expect(edit).toContain("[deleted]");
+      expect(await show(at.keptEdit)).toContain("better words");
+    }
+    expect(await kiwi(["show", String(at.above)])).toContain("[deleted]");
+    expect(await kiwi(["show", String(at.below)])).toContain("[deleted]");
+    expect(await kiwi(["show", String(at.kept)])).toContain("better words");
   }
 });

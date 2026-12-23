@@ -14,6 +14,14 @@ pub fn as_kept(mut said: Message, state: &ChannelState) -> Message {
             said.rest.remove(k);
         }
     }
+    if let Some(ev) = said.ev.as_mut()
+        && ev["op"] == "msg.edit"
+        && ev["seq"]
+            .as_i64()
+            .is_some_and(|seq| state.deleted.contains_key(&seq))
+    {
+        ev["body"] = "[deleted]".into();
+    }
     said
 }
 
@@ -167,7 +175,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(asked.choices.unwrap(), ["left", "right"]);
+        let text = kiwi_core::shown::format_shown(
+            &asked,
+            &[],
+            state,
+            &[],
+            Some("wren"),
+            false,
+            &Default::default(),
+        );
+        assert!(text.contains("[options: left | right]"), "{text}");
         t.server.abort();
     }
 
