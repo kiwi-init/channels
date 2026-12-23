@@ -107,13 +107,13 @@ function refitAsFontsArrive(): void {
   })
 }
 
-function fit(due: Iterable<Element>, all = false): void {
+function fit(due: Iterable<Element>, all = false): HTMLElement[] {
   const seen = [...due].flatMap((row) => {
     const hugged = rows.get(row)
-    return hugged?.bubble.isConnected && row instanceof HTMLElement ? [{ row, hugged, tall: row.offsetHeight }] : []
+    return hugged?.bubble.isConnected && row instanceof HTMLElement ? [{ row, hugged, tall: row.offsetHeight, was: row.getBoundingClientRect().height }] : []
   })
   const rooms = new Map<Element | null, number>()
-  const stale = seen.flatMap(({ row, hugged, tall }) => {
+  const stale = seen.flatMap(({ row, hugged, tall, was }) => {
     let room = rooms.get(row.parentElement)
     if (room === undefined) {
       room = roomFor(hugged.bubble)
@@ -123,7 +123,7 @@ function fit(due: Iterable<Element>, all = false): void {
       hugged.last.room = room
       return []
     }
-    return [{ row, hugged, room }]
+    return [{ row, hugged, room, was }]
   })
   for (const { hugged } of stale) hugged.bubble.style.width = ""
   const loose = stale.map(({ row, hugged, room }) => ({ row, hugged, room, tall: row.offsetHeight, ...measure(hugged.bubble) }))
@@ -134,9 +134,26 @@ function fit(due: Iterable<Element>, all = false): void {
     hugged.last = { room, tall, width: kept ? width : null, natural, grow }
   }
   refitAsFontsArrive()
+  return stale.flatMap(({ row, was }) => (row.getBoundingClientRect().height === was ? [] : [row]))
 }
 
-const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => fit(entries.map((e) => e.target)))
+const feeds = new Set<(rows: readonly HTMLElement[]) => void>()
+
+export function onRefit(settle: (rows: readonly HTMLElement[]) => void): () => void {
+  feeds.add(settle)
+  return () => void feeds.delete(settle)
+}
+
+function settleAfter(changed: readonly HTMLElement[]): void {
+  if (!watch || changed.length === 0) return
+  for (const row of changed) watch.unobserve(row)
+  requestAnimationFrame(() => {
+    for (const row of changed) if (rows.has(row)) watch.observe(row)
+  })
+  for (const settle of feeds) settle(changed)
+}
+
+const watch: ResizeObserver | null = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => settleAfter(fit(entries.map((e) => e.target))))
 
 const lettering = ({ lang, dataset, style }: HTMLElement): string => [lang, dataset.font, style.getPropertyValue("--text-scale")].join()
 
