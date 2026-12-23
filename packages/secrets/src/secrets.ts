@@ -116,7 +116,12 @@ export async function migrateChannels(entries: ChannelIdentityView[]): Promise<n
   return added;
 }
 
+export function refuseOwnComputer(machinePk: string): void {
+  if (snapshot.computers.some((c) => c.own && c.machinePk === machinePk)) throw new Error("This is the computer Channels runs on, so it stays.");
+}
+
 export async function forgetComputer(machinePk: string): Promise<void> {
+  refuseOwnComputer(machinePk);
   const b = bridge();
   const others = () => snapshot.computers.filter((c) => c.machinePk !== machinePk);
   if (!b) {

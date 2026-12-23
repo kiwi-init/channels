@@ -4,7 +4,7 @@ import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, selfEnroll } from "~/live/account"
+import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
 import { postDevicesNow } from "~/live/devices"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
@@ -143,14 +143,32 @@ export async function enrollDeny(id: string): Promise<void> {
   await enrollAsk.check()
 }
 
-let linkDropped = false
+interface Turn {
+  dropped: boolean
+}
+let latest: Turn = { dropped: true }
 
-export async function dropGithubCode(): Promise<void> {
-  linkDropped = true
+async function stopGithub(): Promise<Turn> {
+  const mine: Turn = { dropped: true }
+  latest = mine
   githubCode.set(null)
   githubBusy.set(null)
   const b = bridge()
   if (b && typeof b.githubCancel === "function") await b.githubCancel()
+  if (latest === mine) githubCode.set(null)
+  return mine
+}
+
+async function showWhatIsLinked(turn: Turn): Promise<void> {
+  try {
+    await refreshGithub(() => latest === turn)
+  } catch {
+    // The app didn't say: the page keeps what it showed, and the next look at the account asks again.
+  }
+}
+
+export async function dropGithubCode(): Promise<void> {
+  await showWhatIsLinked(await stopGithub())
 }
 
 export async function linkGithub(): Promise<void> {
@@ -158,25 +176,30 @@ export async function linkGithub(): Promise<void> {
   if (!b) throw new Error(t("live.account.github.desktop"))
   listenForCodes()
   githubBusy.set(null)
-  linkDropped = false
+  const mine: Turn = { dropped: false }
+  latest = mine
   try {
     const s = await b.githubLink()
+    if (latest !== mine) {
+      if (latest.dropped) await showWhatIsLinked(latest)
+      return
+    }
     github.set(s.account ? { login: s.account.login } : null)
     if (s.signIn) githubGate.set(s.account ? "signed-in" : "needed")
     if (s.account) announce(t("live.account.github.signed.in", { login: s.account.login }))
   } catch (err) {
-    if (linkDropped) return
+    if (latest !== mine) return
     githubBusy.set(err instanceof Error ? err.message : String(err))
     throw err
   } finally {
-    if (!linkDropped) githubCode.set(null)
+    if (latest === mine) githubCode.set(null)
   }
 }
 
 export async function unlinkGithub(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.github.desktop"))
-  await dropGithubCode()
+  await stopGithub()
   const s = await b.githubUnlink()
   github.set(s.account ? { login: s.account.login } : null)
 }
@@ -214,7 +237,7 @@ export async function applyUi(): Promise<void> {
 export async function signOut(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
-  await dropGithubCode()
+  await stopGithub()
   await b.signOut()
   announce(t("live.account.signed.out"))
 }

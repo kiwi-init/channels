@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test";
 import { join } from "node:path";
 import type { ComputerView } from "../desktop/src/bridge.ts";
 import { useHost, type Host } from "../desktop/src/host.ts";
@@ -21,11 +21,18 @@ let relays = 0;
 let relay = "";
 let starts = 0;
 let approve: () => void = () => {};
+let dev = false;
+let configAsked = 0;
+let answerConfig: Promise<void> = Promise.resolve();
 const unpaired: string[] = [];
 globalThis.fetch = Object.assign(
   async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = input instanceof Request ? input.url : String(input);
-    if (url.endsWith("/v1/config")) return Response.json({ githubClientId: CLIENT, githubSignIn: true });
+    if (url.endsWith("/v1/config")) {
+      configAsked++;
+      await answerConfig;
+      return Response.json(dev ? { dev: true } : { githubClientId: CLIENT, githubSignIn: true });
+    }
     if (url === "https://github.com/login/device/code") {
       starts++;
       return Response.json({ device_code: "device", user_code: `CODE-${starts}`, verification_uri: "https://github.com/login/device", expires_in: 900, interval: 0 });
@@ -62,16 +69,23 @@ beforeEach(() => {
   codes.length = 0;
   unpaired.length = 0;
   approve = () => {};
+  dev = false;
+  answerConfig = Promise.resolve();
+  starts = 0;
+  configAsked = 0;
   open({});
 });
 
-async function linking(): Promise<{ ended: Promise<string> }> {
-  const seen = codes.length;
-  const waiting = approve;
-  const ended = Promise.resolve(calls.githubLink()).then(
-    () => "linked",
+const outcome = (work: unknown, done: string): Promise<string> =>
+  Promise.resolve(work).then(
+    () => done,
     (e: unknown) => (e instanceof Error ? e.message : String(e)),
   );
+
+async function linking(start: () => unknown = () => calls.githubLink()): Promise<{ ended: Promise<string> }> {
+  const seen = codes.length;
+  const waiting = approve;
+  const ended = outcome(start(), "linked");
   for (let i = 0; i < 100 && (codes.length === seen || approve === waiting); i++) await Bun.sleep(5);
   expect(codes.length).toBe(seen + 1);
   return { ended };
@@ -139,6 +153,80 @@ describe("a GitHub sign-in that is under way", () => {
   });
 });
 
+const stops: [string, () => unknown][] = [
+  ["cancelling", () => calls.githubCancel()],
+  ["signing out", () => calls.signOut()],
+  ["unlinking", () => calls.githubUnlink()],
+  ["moving to another relay", () => calls.setRelayUrl(`https://relay-${++relays}.example`)],
+];
+
+describe("signing in", () => {
+  test.each(stops)("%s in its first moment ends it, before GitHub is asked for a code", async (_, stop) => {
+    let answer: () => void = () => {};
+    answerConfig = new Promise((resolve) => (answer = resolve));
+    const ended = outcome(calls.signIn(), "signed in");
+    const stopped = stop();
+    answer();
+    await stopped;
+    expect(await ended).toBe("sign-in was stopped");
+    await Bun.sleep(30);
+    await approveLate();
+    expect(starts).toBe(0);
+    expect(codes).toEqual([]);
+    expect(store.github).toBeUndefined();
+  });
+
+  test.each(stops)("%s while its code shows ends it, and a late approval signs nobody in", async (_, stop) => {
+    const { ended } = await linking(() => calls.signIn());
+    await stop();
+    await approveLate();
+    expect(await ended).toBe("sign-in was stopped");
+    expect(store.github).toBeUndefined();
+  });
+
+  test("signing out in its first moment doesn't hand back the sign-in that was kept", async () => {
+    open({ github: { login: "octocat", id: 7, token: "ghu_kept", at: 1, relay, clientId: CLIENT } });
+    const ended = outcome(calls.signIn(), "signed in");
+    await calls.signOut();
+    expect(await ended).toBe("sign-in was stopped");
+    expect(store.github?.token).toBe("");
+  });
+
+  test("on a dev relay, signing out in its first moment keeps nobody signed in", async () => {
+    dev = true;
+    const ended = outcome(calls.devSignIn("Ana"), "signed in");
+    await calls.signOut();
+    expect(await ended).toBe("sign-in was stopped");
+    expect(store.signin).toBeUndefined();
+  });
+
+  test("after a stop, the next one works", async () => {
+    const first = outcome(calls.signIn(), "signed in");
+    await calls.githubCancel();
+    const { ended } = await linking(() => calls.signIn());
+    approve();
+    expect(await ended).toBe("linked");
+    expect(await first).toBe("sign-in was stopped");
+    expect(store.github?.token).toBe("ghu_new");
+  });
+
+  test("once it is saved it has ended, so a cancel after that doesn't say it was stopped", async () => {
+    const { ended } = await linking();
+    const asked = configAsked;
+    answerConfig = new Promise(() => {});
+    setSystemTime(new Date(Date.now() + 11 * 60_000));
+    try {
+      await approveLate();
+      expect(store.github?.token).toBe("ghu_new");
+      await calls.githubCancel();
+      expect(await ended).toBe("linked");
+      expect(configAsked).toBe(asked);
+    } finally {
+      setSystemTime();
+    }
+  });
+});
+
 describe("forgetting a computer", () => {
   const computer = (machinePk: string, own = false): ComputerView => ({ label: machinePk, os: "linux", machinePk, machineXpk: "x", personPk: "p", at: 1, ...(own ? { own: true } : {}) });
 
@@ -150,5 +238,19 @@ describe("forgetting a computer", () => {
     await Bun.sleep(30);
     expect(store.computers.map((c) => c.machinePk)).toEqual(["own", "new"]);
     expect(unpaired).toEqual(["old"]);
+  });
+
+  test("never takes this computer", async () => {
+    open({ computers: [computer("own", true), computer("old")] });
+    expect(() => calls.forgetComputer("own")).toThrow("stays");
+    expect(store.computers.map((c) => c.machinePk)).toEqual(["own", "old"]);
+  });
+
+  test("an older page sends its whole list: this computer stays, and one missing from an old list still goes", async () => {
+    open({ computers: [computer("own", true), computer("old")] });
+    upsertComputer(computer("new"));
+    await calls.saveComputers([computer("old")]);
+    expect(store.computers.map((c) => c.machinePk)).toEqual(["own", "old"]);
+    expect(store.computers[0]?.own).toBe(true);
   });
 });

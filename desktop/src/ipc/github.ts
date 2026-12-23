@@ -11,9 +11,14 @@ import { githubSignsIn, relayConfig } from "../signin.ts";
 import { mutate, store } from "../store.ts";
 import { timedFetch } from "../within.ts";
 
+type Config = Awaited<ReturnType<typeof relayConfig>>;
+
 async function status(): Promise<GithubStatus> {
+  return statusOn(await relayConfig(store.relayUrl).catch(() => null));
+}
+
+function statusOn(config: Config | null): GithubStatus {
   const link = linkedHere(store.github, store.relayUrl) ? store.github : undefined;
-  const config = await relayConfig(store.relayUrl).catch(() => null);
   return {
     available: !!config?.githubClientId,
     ...(config && githubSignsIn(config) ? { signIn: true } : {}),
@@ -23,11 +28,11 @@ async function status(): Promise<GithubStatus> {
 
 interface Linking {
   done: Promise<GithubStatus>;
-  stop: AbortController;
   code: Pushes["githubCode"] | null;
 }
 
 let linking: Linking | null = null;
+let attempts = new AbortController();
 const reposFor = held(5 * 60_000, (token: string) => listRepos(token));
 let face: { id: number; picture: Promise<MemberPicture | null> } | null = null;
 
@@ -44,9 +49,11 @@ function picture(): Promise<MemberPicture | null> {
   return face.picture;
 }
 
-async function link(host: Host, signal: AbortSignal, show: (code: Pushes["githubCode"]) => void): Promise<GithubStatus> {
+async function link(host: Host, signal: AbortSignal, show: (code: Pushes["githubCode"]) => void, linked: (now: GithubStatus) => void): Promise<void> {
   const relay = store.relayUrl;
-  const clientId = (await relayConfig(relay)).githubClientId;
+  const config = await relayConfig(relay);
+  signal.throwIfAborted();
+  const clientId = config.githubClientId;
   if (!clientId) throw new Error("this relay has no GitHub App");
   const start = await startDevice(clientId, timedFetch);
   signal.throwIfAborted();
@@ -57,7 +64,7 @@ async function link(host: Host, signal: AbortSignal, show: (code: Pushes["github
   const found = await finishDevice(clientId, start, { fetch: timedFetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: Date.now, signal });
   signal.throwIfAborted();
   mutate((s) => (s.github = { ...found, at: Date.now(), relay, clientId }));
-  return status();
+  linked(statusOn(config));
 }
 
 function linkOnce(host: Host): Promise<GithubStatus> {
@@ -65,23 +72,32 @@ function linkOnce(host: Host): Promise<GithubStatus> {
     if (linking.code) host.push("githubCode", linking.code);
     return linking.done;
   }
-  const stop = new AbortController();
-  const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true }));
+  const signal = signInAttempt();
   const show = (code: Pushes["githubCode"]): void => {
-    if (linking?.stop === stop) linking.code = code;
+    mine.code = code;
     host.push("githubCode", code);
   };
-  const done = Promise.race([link(host, stop.signal, show), stopped]).finally(() => {
-    if (linking?.stop === stop) linking = null;
+  const done = new Promise<GithubStatus>((resolve, reject) => {
+    const stopped = (): void => reject(signal.reason);
+    signal.addEventListener("abort", stopped, { once: true });
+    void link(host, signal, show, resolve)
+      .catch(reject)
+      .finally(() => signal.removeEventListener("abort", stopped));
+  }).finally(() => {
+    if (linking === mine) linking = null;
   });
-  linking = { done, stop, code: null };
+  const mine: Linking = { done, code: null };
+  linking = mine;
   return done;
 }
 
-export function stopLinking(): void {
-  const now = linking;
+export const signInAttempt = (): AbortSignal => attempts.signal;
+
+export function stopSignIn(): void {
+  const stopped = attempts;
+  attempts = new AbortController();
   linking = null;
-  now?.stop.abort(new Error("sign-in was stopped"));
+  stopped.abort(new Error("sign-in was stopped"));
 }
 
 /** Signing in on a relay that takes GitHub: the same device flow as the link, which it also is. */
@@ -96,7 +112,7 @@ export function githubCalls(host: Host): Serves<"githubStatus" | "githubLink" | 
   return {
     githubStatus: () => status(),
     githubLink: () => linkOnce(host),
-    githubCancel: () => stopLinking(),
+    githubCancel: () => stopSignIn(),
     githubRepos: (): Promise<GithubRepoView[]> => {
       const link = store.github;
       if (!link || !linkedHere(link, store.relayUrl)) return Promise.reject(new Error("link GitHub in Settings first"));
@@ -104,7 +120,7 @@ export function githubCalls(host: Host): Serves<"githubStatus" | "githubLink" | 
     },
     githubPicture: () => picture(),
     githubUnlink: async () => {
-      stopLinking();
+      stopSignIn();
       mutate((s) => (s.github = undefined));
       return status();
     },

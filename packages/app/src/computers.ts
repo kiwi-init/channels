@@ -5,7 +5,7 @@
 import { allMembers } from "@kiwi/channel/store.ts";
 import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts";
 import { takeAgents } from "./remove-agents";
-import { bridge, forgetComputer, secrets, type ComputerView } from "@kiwi/secrets/secrets.ts";
+import { bridge, forgetComputer, refuseOwnComputer, secrets, type ComputerView } from "@kiwi/secrets/secrets.ts";
 
 export type { ComputerView };
 
@@ -43,6 +43,7 @@ async function removeAgentsOf(machinePk: string): Promise<string[]> {
 
 /** Remove that computer's agents, then forget it. It stays if a remove failed. */
 export async function removeComputer(machinePk: string): Promise<string[]> {
+  refuseOwnComputer(machinePk);
   const removed = await removeAgentsOf(machinePk);
   await forgetComputer(machinePk);
   return removed;
