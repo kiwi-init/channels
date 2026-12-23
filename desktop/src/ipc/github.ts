@@ -17,6 +17,7 @@ async function status(): Promise<GithubStatus> {
   return {
     available: !!config?.githubClientId,
     ...(config && githubSignsIn(config) ? { signIn: true } : {}),
+    ...(config ? {} : { unreachable: true as const }),
     account: link ? { login: link.login, id: link.id, at: link.at } : null,
   };
 }

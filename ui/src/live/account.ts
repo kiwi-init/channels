@@ -8,6 +8,7 @@ import { useUpdate } from "@kiwi/app/update.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { deviceNews } from "~/live/devices"
+import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
@@ -19,6 +20,8 @@ export const github = store<{ login: string } | null>(null)
 export const githubCode = store<{ code: string; url: string } | null>(null)
 export const githubGate = store<"unknown" | "needed" | "signed-in" | "off">("unknown")
 export const githubBusy = store<string | null>(null)
+const relayMissed = store(false)
+let gateAsking: Asking | null = null
 let codeListener: (() => void) | null = null
 
 export function listenForCodes(): void {
@@ -152,8 +155,21 @@ async function refreshGithub(): Promise<void> {
   listenForCodes()
   const s = await b.githubStatus()
   github.set(s.account ? { login: s.account.login } : null)
+  if (s.unreachable) return relayMissed.set(true)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
 }
+
+async function askGate(): Promise<boolean> {
+  try {
+    await refreshGithub()
+  } catch {
+    // Unreachable: what is known stays as it is, and an unknown gate is asked about again.
+    relayMissed.set(true)
+  }
+  return githubGate.get() !== "unknown"
+}
+
+export const askGateNow = (): void => gateAsking?.now()
 
 /** Where signing in with GitHub stands, on a relay that takes it; null on one that doesn't. */
 export function useGithubSignIn(): GithubSignIn | null {
@@ -161,15 +177,25 @@ export function useGithubSignIn(): GithubSignIn | null {
   const linked = useSyncExternalStore(github.subscribe, github.get)
   const code = useSyncExternalStore(githubCode.subscribe, githubCode.get)
   const problem = useSyncExternalStore(githubBusy.subscribe, githubBusy.get)
+  const missed = useSyncExternalStore(relayMissed.subscribe, relayMissed.get)
   useEffect(() => {
-    void refreshGithub().catch(() => githubGate.set("off"))
+    const asking = keepAsking(askGate)
+    gateAsking = asking
+    asking.now()
+    window.addEventListener("focus", asking.now)
+    window.addEventListener("online", asking.now)
+    return () => {
+      asking.stop()
+      window.removeEventListener("focus", asking.now)
+      window.removeEventListener("online", asking.now)
+    }
   }, [])
   return useMemo((): GithubSignIn | null => {
-    if (gate === "unknown") return { stage: "checking" }
+    if (gate === "unknown") return { stage: missed ? "unreachable" : "checking" }
     if (gate === "needed") return { stage: "sign-in", code, problem }
     if (gate === "signed-in" && linked) return { stage: "signed-in", login: linked.login }
     return null
-  }, [gate, linked, code, problem])
+  }, [gate, linked, code, problem, missed])
 }
 
 /** Whether the app waits on GitHub sign-in (or doesn't know yet whether it does). */

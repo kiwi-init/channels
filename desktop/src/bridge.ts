@@ -370,6 +370,7 @@ export interface GithubStatus {
   available: boolean;
   /** The relay takes GitHub sign-in, so this link is how the person signs in. */
   signIn?: boolean;
+  unreachable?: true;
   account: { login: string; id: number; at: number } | null;
 }
 
