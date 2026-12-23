@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
 import { FLUSH_MS, keysController, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
 import { bunWorker } from "../desktop/src/keys-worker-bun.ts";
+import { spawnOwned } from "./owned.ts";
 
 const WORKER = join(import.meta.dir, "..", "desktop", "src", "keys-worker.ts");
 const SESSION = "0123456789abcdef0123456789abcdef";
@@ -81,7 +82,7 @@ w.addEventListener("message", (e) => {
 });
 `,
   );
-  const child = Bun.spawn([process.execPath, join(dir, "host.ts")], { stdout: "pipe", stderr: "ignore", timeout: 10_000, env: { ...process.env, HOME: dir, KIWI_HOME: dir, CHANNELS_HOME: dir } });
+  const child = spawnOwned([process.execPath, join(dir, "host.ts")], { stdout: "pipe", stderr: "ignore", timeout: 10_000, env: { ...process.env, HOME: dir, KIWI_HOME: dir, CHANNELS_HOME: dir } });
   const said = await new Response(child.stdout).text();
   expect(said).toContain("boom with …");
   expect(said).not.toContain("A1b2C3d4");
