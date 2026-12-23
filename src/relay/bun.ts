@@ -78,6 +78,31 @@ import { GithubApp, githubAppFrom, GithubPush, githubPushFrom, type GithubAppApi
 import { pushConfigFrom, pusherFrom, type Pusher } from "./push.ts";
 import { edgePage, PAGE_CACHE_SECONDS, PAGE_PATH, type PageCache } from "./pages.ts";
 
+// A mux's room is a real room socket on this same server, so every check a room socket
+// gets (signature, membership, limits) runs unchanged.
+export const dialRoomAt =
+  (address: () => string): DialRoom =>
+  (room, query, auth, on, signal) =>
+    new Promise((resolve) => {
+      const at = `${address()}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
+      const ws = new WebSocket(`ws://${at}`, [WS_PROTOCOL, auth]);
+      signal.addEventListener("abort", () => ws.close());
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
+      };
+      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+      ws.onclose = (e) => {
+        if (opened) return on.closed(e.code, e.reason);
+        if (signal.aborted) return;
+        // The upgrade was refused: ask the same path over HTTP to learn why.
+        fetch(`http://${at}`, { headers: { authorization: `Bearer ${auth}` }, signal })
+          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
+          .catch(() => on.closed(4500, "the room didn't open"));
+      };
+    });
+
 interface SocketData {
   machine?: string;
   /** A /v1/mux connection: its rooms are loopback room sockets, piped. */
@@ -557,27 +582,10 @@ export function startRelay(
   }
 
   let proxyHinted = false;
-  // A mux's room is a real room socket on this same server, so every check a room socket
-  // gets (signature, membership, limits) runs unchanged.
-  const dialLoopback: DialRoom = (room, query, auth, on) =>
-    new Promise((resolve) => {
-      const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
-      const path = `/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
-      const ws = new WebSocket(`ws://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, [WS_PROTOCOL, auth]);
-      let opened = false;
-      ws.onopen = () => {
-        opened = true;
-        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
-      };
-      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
-      ws.onclose = (e) => {
-        if (opened) return on.closed(e.code, e.reason);
-        // The upgrade was refused: ask the same path over HTTP to learn why.
-        fetch(`http://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, { headers: { authorization: `Bearer ${auth}` } })
-          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
-          .catch(() => on.closed(4500, "the room didn't open"));
-      };
-    });
+  const dialLoopback = dialRoomAt(() => {
+    const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+    return `${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+  });
   const server = Bun.serve<SocketData>({
     port: opts.port ?? 8787,
     hostname: opts.hostname ?? "0.0.0.0",
