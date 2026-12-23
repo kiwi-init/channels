@@ -606,7 +606,7 @@ export interface HomeAgent {
   name: string
   nick: string
   person: Person
-  state: "working" | "waiting" | "idle" | "deaf" | "away"
+  state: "working" | "waiting" | "idle" | "deaf" | "stopped" | "away"
   doing: string
   since?: number
   task: { id: number; title: string } | null

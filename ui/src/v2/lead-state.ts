@@ -12,6 +12,8 @@ export function lineOf(state: AgentState): StateLine {
   switch (state.kind) {
     case "ended":
       return { tone: "off", word: t("v2.agents.ended", { why: state.why }) }
+    case "stopped":
+      return { tone: "off", word: t("v2.agents.stopped") }
     case "starting":
       return { tone: "unsure", word: t("v2.agents.starting") }
     case "deaf":

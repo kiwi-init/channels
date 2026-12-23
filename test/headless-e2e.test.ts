@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { endWords } from "@kiwi/core/finished.ts";
+import { fold, rosterOf } from "@kiwi/core/state.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join_ } from "node:path";
@@ -148,6 +150,9 @@ describe("v2 headless lifecycle e2e harness", () => {
     await env.until(() => env!.liveAgents(coord.handle).length === 0, "agent stopped");
     expect(env.readRunners().some((r) => r.as === coord.handle)).toBe(false);
     expect((await env.revive()).started).toEqual([]);
+    const state = fold((await env.owner.ownerCh.history(0)).messages, rosterOf(await env.owner.ownerCh.members()), Date.now());
+    expect(state.lead).toBe(coord.handle);
+    expect(endWords(state, coord.handle)).toBe("stopped");
 
     const again = await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle]);
     expect([again.code, again.stdout.trim()]).toEqual([0, "clever-fox in " + alias + " isn't running"]);
@@ -229,7 +234,7 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect((await env.kiwi(["status"], { env: asLead })).stdout).not.toContain("finished and still running");
   });
 
-  test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent a person stops is noted as ended until it runs again; the coordinator isn't", async () => {
+  test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent a person stops is noted as stopped until it runs again, the coordinator too", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true } });
     const coord = await env.spawnCoordinator({ handle: "clever-fox" });
     const alias = Object.keys(env.readConfig().channels)[0]!;
@@ -252,8 +257,23 @@ describe("v2 headless lifecycle e2e harness", () => {
     await env.until(async () => (await noted(worker.handle)).length === 2, "its end cleared");
     expect(await noted(worker.handle)).toEqual(["fact.set", "fact.del"]);
 
+    const ended = await env.kiwi(["agent", "end", worker.handle], { env: asLead });
+    expect([ended.code, ended.stderr]).toEqual([0, ""]);
+    await env.until(async () => (await noted(worker.handle)).length === 3, "its end noted without a reason");
+    const started = await env.kiwi(["run", "--harness", "claude", "-c", alias, "--as", worker.handle], { cwd: worker.dir });
+    expect([started.code, started.stderr]).toEqual([0, ""]);
+    await env.until(async () => (await noted(worker.handle)).length === 4, "its start clears the end");
+    expect(await noted(worker.handle)).toEqual(["fact.set", "fact.del", "fact.set", "fact.del"]);
+
     expect((await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle])).code).toBe(0);
-    expect(await noted(coord.handle)).toEqual([]);
+    expect(await noted(coord.handle)).toEqual(["fact.set"]);
+    expect((await env.revive()).started).toEqual([]);
+
+    const restarted = await env.kiwi(["run", "--switch", "claude", "-c", alias, "--as", coord.handle]);
+    expect([restarted.code, restarted.stderr]).toEqual([0, ""]);
+    await env.until(async () => (await noted(coord.handle)).length === 2, "the coordinator's stop cleared");
+    expect(await noted(coord.handle)).toEqual(["fact.set", "fact.del"]);
+    await env.until(() => env!.liveAgents(coord.handle).length === 1, "the coordinator runs again");
   });
 
   test("T705: kiwi end waits for the agent's turn to end before it stops it", async () => {

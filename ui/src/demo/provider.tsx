@@ -282,6 +282,27 @@ const LEAD_BACK: Partial<Person> = { presence: "online", activity: { state: "idl
 
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
 
+function withStoppedLead(c: Channel): Channel {
+  const at = Date.now() - 6 * 60_000
+  const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
+  return {
+    ...withLead(c, { ...LEAD_OFF, deaf: true }),
+    facts: [...(c.facts ?? []), { key: `ended.${c.lead}`, value: "stopped", by: c.lead ?? "", at }],
+    messages: [
+      ...c.messages,
+      {
+        seq,
+        from: "jow",
+        at: at + 60_000,
+        text: wrote("@atlas how far is the release?"),
+        where: { kind: "room", room: "general" },
+        sign: { gone: "The lead was stopped; start it to get an answer" },
+        canChange: true,
+      },
+    ],
+  }
+}
+
 function withLeftOut(c: Channel): Channel {
   const at = Date.now() - 20_000
   const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
@@ -540,6 +561,7 @@ export type Scenario =
   | "full"
   | "agent-limit"
   | "lead-off"
+  | "lead-stopped"
   | "lead-busy"
   | "side-unread"
   | "slow-open"
@@ -799,7 +821,9 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                                                 ? withTheirs(DEMO_CHANNEL)
                                                                 : scenario === "lead-off" || scenario === "lead-busy"
                                                                   ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
-                                                                  : DEMO_CHANNEL,
+                                                                  : scenario === "lead-stopped"
+                                                                    ? withStoppedLead(DEMO_CHANNEL)
+                                                                    : DEMO_CHANNEL,
       DEMO_EMPTY,
       DEMO_WAITING,
       DEMO_INTERLINKED,

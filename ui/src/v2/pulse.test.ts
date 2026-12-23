@@ -11,7 +11,7 @@ describe("the orchestrator's pulse line", () => {
     expect(pulseWords({ kind: "listening" }, "atlas").spoken).not.toBe(a.spoken)
   })
   test("other states say the same thing on screen and aloud", () => {
-    for (const kind of ["listening", "asleep", "unsure", "off", "deaf"] as const) {
+    for (const kind of ["listening", "asleep", "unsure", "off", "deaf", "stopped"] as const) {
       const w = pulseWords({ kind }, "atlas")
       expect(w.spoken).toBe(w.shown)
       expect(w.shown).toContain("atlas")

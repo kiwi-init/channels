@@ -25,6 +25,7 @@ export default {
   "live.receipts.on.it.for": "{name} is on it · {doing} {time}",
   "live.receipts.asleep": "{names} can't be woken",
   "live.receipts.silent": { one: "{names} isn't listening", other: "{names} aren't listening" },
+  "live.receipts.lead.stopped": "The lead was stopped; start it to get an answer",
   "live.receipts.names.more": "{names} and {count} more",
   "live.receipts.busy.task": "{name} is busy on {task}",
   "live.receipts.busy.doing": "{name} is busy · {doing}",

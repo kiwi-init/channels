@@ -25,6 +25,7 @@ export default {
   "live.receipts.on.it.for": "{name} 正在处理 · {doing} {time}",
   "live.receipts.asleep": "无法唤醒 {names}",
   "live.receipts.silent": { other: "{names} 未在监听" },
+  "live.receipts.lead.stopped": "负责人已被停止；启动后才能得到回复",
   "live.receipts.names.more": "{names} 等另外 {count} 个",
   "live.receipts.busy.task": "{name} 正忙于 {task}",
   "live.receipts.busy.doing": "{name} 正忙 · {doing}",

@@ -3,7 +3,7 @@ import "~/i18n/en/v2"
 import { agentStateOf } from "~/agent-state"
 import type { Person } from "~/model"
 import { lineOf, tally } from "~/v2/lead-state"
-import { leadStateOf } from "~/v2/parts"
+import { leadGone, leadStateOf } from "~/v2/parts"
 
 const NOW = 10_000_000
 
@@ -56,6 +56,8 @@ describe("a channel's row knows when its orchestrator is off", () => {
     expect(leadStateOf("atlas", [{ name: "atlas", state: "working" }])).toBe("working")
     expect(leadStateOf("atlas", [{ name: "atlas", state: "away" }])).toBe("off")
     expect(leadStateOf("atlas", [{ name: "atlas", state: "deaf" }])).toBe("deaf")
+    expect(leadStateOf("atlas", [{ name: "atlas", state: "stopped" }])).toBe("stopped")
+    expect(leadGone({ lead: "stopped", coordinator: "atlas" })).toBe("atlas was stopped · no lead is running")
     expect(leadStateOf("atlas", [{ name: "atlas", state: "idle" }])).toBeNull()
     expect(leadStateOf(null, [])).toBeNull()
   })

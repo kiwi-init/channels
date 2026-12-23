@@ -64,7 +64,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const joined = useMemo(() => peopleOf(state, roster, online, me, wakes, asleep), [state, roster, online, me, wakes, asleep])
   const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
   const turns = useMemo(() => turnsOf(messages), [messages])
-  const people = useStarting(joined, facts, turns)
+  const people = useStarting(joined, facts)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const tasks = useTasksNow(state, asks.held, me, messages)
   const board = useBoard(state)

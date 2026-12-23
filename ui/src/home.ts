@@ -54,7 +54,7 @@ export function lineOf(c: Source, a: Ask): { what: string; text: string; act: Ho
   }
 }
 
-const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, deaf: 3, away: 4 }
+const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, deaf: 3, stopped: 4, away: 5 }
 
 function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeAgent {
   const live = liveOf(p)
@@ -66,7 +66,7 @@ function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeA
     nick: nickname(c, p.name),
     person: p,
     state,
-    doing: state === "away" ? t("doing.offline") : state === "deaf" ? t("doing.deaf.short") : (live?.text ?? restOf(p)),
+    doing: state === "away" ? t("doing.offline") : state === "deaf" ? t("doing.deaf.short") : state === "stopped" ? t("v2.agents.stopped") : (live?.text ?? restOf(p)),
     ...(live?.since ? { since: live.since } : {}),
     task: task ? { id: task.id, title: wordsPlain(task.title, c.nicknames) } : null,
   }

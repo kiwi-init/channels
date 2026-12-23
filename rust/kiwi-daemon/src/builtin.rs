@@ -165,6 +165,7 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ..Launch::new(&channel, &agent)
     };
     let (h, row) = launch(shared, spec).await?;
+    crate::cmds::run::started_again(shared, &channel, &agent).await;
     done(
         format!("started {agent} in {channel} at {}", row.dir),
         h.view(),
@@ -445,7 +446,9 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
-    end_agent(shared, &channel, &agent).await
+    let ended = end_agent(shared, &channel, &agent).await?;
+    crate::cmds::run::note_end(shared, &channel, &agent, "no reason given").await;
+    Ok(ended)
 }
 
 /// End `agent` in `channel` as `kiwi agent end` does: stop its task, forget it in kiwi.db,

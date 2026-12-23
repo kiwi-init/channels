@@ -25,6 +25,7 @@ export default {
   "live.receipts.on.it.for": "{name} が対応中 · {doing} {time}",
   "live.receipts.asleep": "{names} を起こせません",
   "live.receipts.silent": { other: "{names} は待ち受けていません" },
+  "live.receipts.lead.stopped": "リードは停止されています。返答を得るには起動してください",
   "live.receipts.names.more": "{names} ほか {count}",
   "live.receipts.busy.task": "{name} は {task} で作業中",
   "live.receipts.busy.doing": "{name} は作業中 · {doing}",

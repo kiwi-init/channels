@@ -35,10 +35,10 @@ function markStarting(people: Person[], ends: Ends, graceOf: ReturnType<typeof g
   return { people: until === null ? people : marked, until }
 }
 
-export function useStarting(people: Person[], facts: NonNullable<Channel["facts"]>, turns: NonNullable<Channel["turns"]>): Person[] {
+export function useStarting(people: Person[], facts: NonNullable<Channel["facts"]>): Person[] {
   const [graceOf] = useState(graces)
   const [now, setNow] = useState(() => performance.now())
-  const { people: marked, until } = useMemo(() => markStarting(people, { facts, turns }, graceOf, now), [people, facts, turns, graceOf, now])
+  const { people: marked, until } = useMemo(() => markStarting(people, { facts }, graceOf, now), [people, facts, graceOf, now])
   useEffect(() => {
     if (until === null) return
     const timer = setTimeout(() => setNow(Math.max(until, performance.now())), Math.max(0, until - performance.now()))
