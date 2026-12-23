@@ -18,7 +18,7 @@ fn is_false(b: &bool) -> bool {
 /// `PROTOCOL_VERSION`: the only `v` a payload may carry.
 pub const PROTOCOL_VERSION: u64 = 1;
 /// `EVENT_OPS_VERSION`: the ops this build knows, as a number senders stamp in `ops`.
-pub const EVENT_OPS_VERSION: u64 = 36;
+pub const EVENT_OPS_VERSION: u64 = 37;
 /// `FOLD_RULES`: bump when folding the same log gives a different state.
 pub const FOLD_RULES: u64 = 36;
 pub const GENERAL_ROOM: &str = "general";

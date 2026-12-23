@@ -5,6 +5,7 @@ import type { ForkedFrom, Card, CheckpointOwed, Color, IssueRef, KeptHow, Landin
 import type { CheckpointDaily } from "../checkpoint-schedule.ts";
 import type { GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState } from "./github.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
+import type { TaskPlace } from "../task-place.ts";
 import type { Persona } from "../personality.ts";
 import type { Power } from "../protocol.ts";
 import type { RoomMember, RoomMeta, RoomSeal } from "../room-rules.ts";
@@ -211,6 +212,17 @@ export interface Task {
   first?: number;
   snapshot?: TaskSnapshot;
   wait?: TaskWait;
+  assigned?: { seq: number; since: number; hold?: string; place?: TaskPlace };
+  freed?: number;
+  past?: PastAssignment[];
+}
+
+interface PastAssignment {
+  seq: number;
+  owner: string;
+  place?: TaskPlace;
+  snapshot?: TaskSnapshot;
+  late?: TaskSnapshot;
 }
 
 interface TaskWait {
@@ -363,6 +375,7 @@ export interface ChannelStateDraft {
   branchPrefix: string | null;
   quietMs: number;
   reviewReset: boolean;
+  numbered: number | null;
   tapToAnswer: boolean;
   mainLeadOnly: boolean;
   checkpointDaily: CheckpointDaily | null;
@@ -506,6 +519,7 @@ export interface FoldBase {
   branchPrefix?: string | null;
   quietMs?: number;
   reviewReset?: true;
+  numbered?: number;
   tapToAnswer?: true;
   mainLeadOnly?: true;
   checkpointDaily?: CheckpointDaily;
