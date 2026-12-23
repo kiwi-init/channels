@@ -27,7 +27,7 @@ import { owedBy } from "@kiwi/core/state/checkpoint-asks.ts";
 import { commitDelivered, noteHeard } from "./delivered.ts";
 import { isRecord } from "./files.ts";
 import { loopDelivery } from "./loop-wait.ts";
-import { LISTENER_ASKS, listenerAsked, nextListenerAsk, noteListenerAsk, noteListenerHeard } from "./listener-asks.ts";
+import { LISTENER_ASKS, lastReminder, listenerAsked, nextListenerAsk, noteListenerAsk, noteListenerHeard } from "./listener-asks.ts";
 import { liveListeners, refreshListeners } from "./listeners.ts";
 import { notePersonaTold, personaChange, personaMark, personaTold } from "./persona-line.ts";
 import { howMessagesReachYou, startListener, wakeYourself } from "./reach.ts";
@@ -218,10 +218,6 @@ const rearmText = Effect.fn("Hooks.rearmText")(function* (input: HookInput, b: B
   };
   return ask === LISTENER_ASKS ? lastReminder(reminder) : reminder;
 });
-
-const LAST_ASK = "This is the last time Kiwi asks in this session. Without a listener you won't hear the channel by yourself from now on: messages wait until something else starts your next turn.";
-
-export const lastReminder = (r: Reminder): Reminder => ({ full: `${r.full}\n${LAST_ASK}`, short: `${r.short} ${LAST_ASK}` });
 
 export function fitReminder(r: Reminder | null, budget: number): string | null {
   if (!r) return null;

@@ -35,7 +35,6 @@ import {
   grokMonitorListens,
   handOver,
   hookOutput,
-  lastReminder,
   kimiReason,
   noticeKind,
   printed,
@@ -53,7 +52,7 @@ import {
 } from "../../../src/hooks/answer.ts";
 import { crossing, nudgeShort, nudgeText, openTasksOf } from "../../../src/hooks/context-line.ts";
 import { owedMark, owedText } from "../../../src/hooks/checkpoint-ask.ts";
-import { LISTENER_ASKS, nextListenerAsk } from "../../../src/hooks/listener-asks.ts";
+import { LISTENER_ASKS, lastReminder, nextListenerAsk } from "../../../src/hooks/listener-asks.ts";
 import { personaChange, personaMark } from "../../../src/hooks/persona-line.ts";
 import { howMessagesReachYou, runInBackground, startListener, wakeYourself, wokenBy } from "../../../src/hooks/reach.ts";
 import { docWakeLine } from "../../../src/agent/docs.ts";

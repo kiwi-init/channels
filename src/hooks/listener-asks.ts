@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { home } from "../config.ts";
 import type { Here } from "../seats.ts";
+import type { Reminder } from "./answer.ts";
 
 export const LISTENER_ASKS = 3;
 
@@ -11,6 +12,10 @@ export function nextListenerAsk(mark: string | null): number | "enough" | "uncou
   const asked = Number(mark);
   return asked < LISTENER_ASKS ? asked + 1 : "enough";
 }
+
+const LAST_ASK = "This is the last time Kiwi asks in this session. Without a listener you won't hear the channel by yourself from now on: messages wait until something else starts your next turn.";
+
+export const lastReminder = (r: Reminder): Reminder => ({ full: `${r.full}\n${LAST_ASK}`, short: `${r.short} ${LAST_ASK}` });
 
 function markFile(alias: string, as: string, who: Here): string {
   const session = who.session || (who.pid ? `pid-${who.pid}` : "none");
