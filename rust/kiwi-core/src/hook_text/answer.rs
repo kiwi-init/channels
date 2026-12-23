@@ -1086,17 +1086,17 @@ mod tests {
     }
 
     // checkpoint.test.ts: "what a hook emits stays inside the seat's share"
-    const SHARE_MC: &str = "kiwi -c inquizit-workflow --as opus-coordinator";
+    const SHARE_MC: &str = "kiwi -c platform-workflow --as opus-coordinator";
 
     #[test]
     fn cursor_follow_never_passes_the_share() {
-        let r = rearm_reminder("inquizit-workflow", SHARE_MC, Some(WakeHarness::Cursor)).unwrap();
+        let r = rearm_reminder("platform-workflow", SHARE_MC, Some(WakeHarness::Cursor)).unwrap();
         let long_alias = "c".repeat(50);
         let long_mc = format!("kiwi -c {long_alias} --as {}", "a".repeat(55));
         let huge_alias = "c".repeat(140);
         let huge_mc = format!("kiwi -c {huge_alias} --as {}", "a".repeat(145));
         for (alias, cmd) in [
-            ("inquizit-workflow", SHARE_MC),
+            ("platform-workflow", SHARE_MC),
             (long_alias.as_str(), long_mc.as_str()),
             (huge_alias.as_str(), huge_mc.as_str()),
         ] {
@@ -1136,7 +1136,7 @@ mod tests {
         );
         for harness in [WakeHarness::Kimi, WakeHarness::Grok] {
             // The test's reminder has no subagent line; the same budgets hold for both.
-            let r = rearm_reminder("inquizit-workflow", SHARE_MC, Some(harness)).unwrap();
+            let r = rearm_reminder("platform-workflow", SHARE_MC, Some(harness)).unwrap();
             assert!(len(&r.full) > seat_budget(16));
             for seats in 1..=50 {
                 let budget = seat_budget(seats);
