@@ -7,13 +7,12 @@ use crate::session::doc_write::doc_place_of;
 use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
-use kiwi_core::format::{Online, Snapshot, format_status, is_quiet, status_json};
+use kiwi_core::format::{Snapshot, format_status, is_quiet, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
     schema_text,
 };
 use kiwi_core::send::SendOptions;
-use kiwi_core::serde_util::OMap;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::places::{ThreadAsk, choose_thread, went_to};
@@ -1741,11 +1740,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
-    let beacons = crate::presence::who(shared, &alias, &agent, crate::presence::PROBE_WAIT).await?;
-    let online: OMap<String, Online> = beacons
-        .into_iter()
-        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
-        .collect();
+    let online = crate::presence::online(shared, &alias, &agent).await?;
     let now = now_ms();
     let (view, unread, room, me) = {
         let mut s = seat.lock().await;

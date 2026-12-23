@@ -5,7 +5,9 @@
 
 use crate::agent::{AgentHandle, Ctl, beacon_ms};
 use crate::{Failure, Shared};
+use kiwi_core::format::Online;
 use kiwi_core::presence::{BEACON_SLACK_MS, kept, signed};
+use kiwi_core::serde_util::OMap;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -70,6 +72,19 @@ pub async fn who(
     }
     found.insert(agent.to_string(), mine(&h));
     Ok(found)
+}
+
+/// `who`, read as status reads it.
+pub async fn online(
+    shared: &Shared,
+    channel: &str,
+    agent: &str,
+) -> Result<OMap<String, Online>, Failure> {
+    Ok(who(shared, channel, agent, PROBE_WAIT)
+        .await?
+        .into_iter()
+        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
+        .collect())
 }
 
 /// Ask the room and listen until answers stop for QUIET, or `wait` runs out.

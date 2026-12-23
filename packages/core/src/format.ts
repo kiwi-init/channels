@@ -35,7 +35,7 @@ import {
   type Task,
 } from "./state.ts";
 import { evidenceOf, prLines, refText, stageOf, stageText } from "./stage.ts";
-import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf } from "./state/specs.ts";
+import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf, type Reaches } from "./state/specs.ts";
 import { commentsLine, commentsWaiting, specLine } from "./spec-lines.ts";
 import { landingWaits, reviewStillRequired, rulesText } from "./prs.ts";
 import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type LandingStep, type StepEdit } from "./steps.ts";
@@ -668,6 +668,14 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
   return on.client !== "daemon" || on.reach !== "unreachable" || (isWakeVia(on.wake) && !wakesInSession(on.wake));
 }
 
+export function reachesOf(online: ReadonlyMap<string, Parameters<typeof presenceAnswers>[0]>): Reaches | undefined {
+  if (!online.size) return undefined;
+  return (name) => {
+    const on = online.get(name);
+    return !!on && presenceAnswers(on);
+  };
+}
+
 const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
 
 export function presenceWords(
@@ -948,8 +956,9 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   if (specs.length) {
     out.push("", `specs (${specs.length} open) — read one with: kiwi spec show N`);
     const waiting = new Map(commentsWaiting(state, me).map((w) => [w.spec.ask, w.seqs]));
+    const reaches = reachesOf(online);
     for (const sp of specs) {
-      out.push(`  ${specLine(state, sp)}`);
+      out.push(`  ${specLine(state, sp, reaches)}`);
       const seqs = waiting.get(sp.ask);
       if (seqs) out.push(`    ${commentsLine(sp.ask, seqs)}`);
     }

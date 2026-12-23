@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { formatSpec, formatSpecs, planningText, specLine } from "@kiwi/core/spec-lines.ts";
-import { parseDuration } from "@kiwi/core/format.ts";
+import { parseDuration, reachesOf } from "@kiwi/core/format.ts";
 import { specTasks, taskId } from "@kiwi/core/state.ts";
 import { oneLook } from "../../agent.ts";
 import { args, opt } from "../args.ts";
@@ -33,8 +33,8 @@ export const specCommands: Record<string, Command> = {
     oneLook(
       Effect.gen(function* () {
         const s = yield* readSession();
-        const { state } = yield* s.state();
-        out(formatSpecs(state, opt.all));
+        const [{ state }, online] = yield* Effect.all([s.state(), s.who()], { concurrency: "unbounded" });
+        out(formatSpecs(state, opt.all, reachesOf(online)));
       }),
     ),
 
@@ -46,9 +46,9 @@ export const specCommands: Record<string, Command> = {
         const s = yield* sub === "show" ? readSession() : session();
         if (sub === "show") {
           const ask = yield* askArg(2);
-          const { state } = yield* s.state();
+          const [{ state }, online] = yield* Effect.all([s.state(), s.who()], { concurrency: "unbounded" });
           const spec = state.specs.get(ask) ?? (yield* die(`#${ask} has no spec: kiwi spec write ${ask} --file spec.md writes one`));
-          return out(formatSpec(state, spec));
+          return out(formatSpec(state, spec, reachesOf(online)));
         }
         if (sub === "write" || sub === "set") {
           const ask = yield* askArg(2);

@@ -458,17 +458,7 @@ impl Runners {
             ..Default::default()
         };
         let msgs = s.unread(&shared.store, now, &d).await.ok()?.messages;
-        let ended = view
-            .state
-            .facts
-            .get(&format!("ended.{agent}"))
-            .map(|f| f.ts)
-            .filter(|at| {
-                view.state
-                    .members
-                    .get(agent)
-                    .is_none_or(|m| m.joined <= *at)
-            });
+        let ended = kiwi_core::finished::ended_at(&view.state, agent);
         let by_person = |name: &str| {
             view.state
                 .members
