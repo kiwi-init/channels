@@ -2,12 +2,14 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test }
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type { Channel } from "@kiwi/core/client.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
-import { AgentSession, runAgent } from "../src/agent.ts";
+import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
-import { appendCache, PRIVATE_LEFT, readCache, updateConfig, wipeChannel } from "../src/config.ts";
+import { appendCache, PRIVATE_LEFT, readCache, updateConfig, wipeChannel, writeCursor } from "../src/config.ts";
 import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -335,25 +337,113 @@ for (const why of ["older rules", "outgrown", "poisoned", "holed", "plain"])
     rmSync(short, { recursive: true, force: true });
   });
 
-test("a short relay takes no private room from its member: a gap", async () => {
-  const { messages } = await sealedLater();
-  await privateTextSeenBy(inside);
-  await chatter(6);
+async function withoutTheFirst(n: number): Promise<string> {
   server.stop(true);
   const { Database } = await import("bun:sqlite");
   const pruned = mkdtempSync(join(tmpdir(), "kiwi-private-pruned-"));
   cpSync(dataDir, pruned, { recursive: true });
   for (const f of readdirSync(pruned, { recursive: true })
     .map(String)
-    .filter((n) => /\.(db|sqlite)$/.test(n))) {
+    .filter((name) => /\.(db|sqlite)$/.test(name))) {
     const db = new Database(join(pruned, f));
     for (const { name } of db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
       const cols = db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${name}')`).all();
-      if (cols.some((c) => c.name === "seq") && cols.some((c) => c.name === "ct")) db.run(`DELETE FROM "${name}" WHERE seq <= ${messages.length + 2}`);
+      if (cols.some((c) => c.name === "seq") && cols.some((c) => c.name === "ct")) db.run(`DELETE FROM "${name}" WHERE seq <= ${n}`);
     }
     db.close();
   }
   serveFrom(pruned);
+  return pruned;
+}
+
+function listening(seat: Seat) {
+  const heard: Message[] = [];
+  writeCursor("ch", seat.id.name, 0);
+  const session = readBy(seat);
+  const running = Effect.runFork(
+    Effect.provide(
+      session.listen((m) => Effect.sync(() => void heard.push(m)), { all: true, hold: false, marks: false }),
+      AgentLive,
+    ),
+  );
+  const until = async (words: string) => {
+    for (let i = 0; i < 400 && !text(heard).includes(words); i++) await Bun.sleep(25);
+    expect(text(heard)).toContain(words);
+  };
+  return { heard, until, stop: () => Effect.runPromise(Fiber.interrupt(running)) };
+}
+
+const filesOnDisk = () =>
+  readdirSync(join(home, "cache"))
+    .map((f) => join(home, "cache", f))
+    .filter((f) => statSync(f).isFile())
+    .map((f) => readFileSync(f, "utf8"))
+    .join("");
+
+test("a listener shows a private message to its member and saves it closed, before anyone else reads", async () => {
+  await s.ownerCh.send("hello all");
+  const wren = listening(inside);
+  await wren.until("hello all");
+  const room = new OldRoom(s.ownerCh, s.roomId);
+  await room.seal(ROOM_NAME, [pick(s.owner), pick(inside.id)]);
+  const late = await room.letter(s.owner, LATE);
+  await wren.until(LATE);
+  const disk = filesOnDisk();
+  for (const words of [LATE, ROOM_NAME]) expect(disk).not.toContain(words);
+  expect(readCache(s.roomId).find((m) => m.seq === late)?.ev?.op).toBe("room.msg");
+  await wren.stop();
+
+  const pruned = await withoutTheFirst(1);
+  for (let look = 0; look < 2; look++) {
+    expect(text((await runAgent(readBy(outside).state())).messages)).not.toContain(LATE);
+    expect(text((await runAgent(readBy(inside).state())).messages)).toContain(LATE);
+  }
+  expect(asides()).toEqual([]);
+  expect(filesOnDisk()).not.toContain(LATE);
+  rmSync(pruned, { recursive: true, force: true });
+});
+
+test("a listener outside a private room leaves no gap where its messages are", async () => {
+  const room = await makeRoom();
+  const finch = listening(outside);
+  await finch.until("Water the plants");
+  const late = await room.letter(s.owner, LATE);
+  await s.ownerCh.send("dinner is ready");
+  await finch.until("dinner is ready");
+  await finch.stop();
+  expect(text(finch.heard)).not.toContain(LATE);
+  expect(readCache(s.roomId).find((m) => m.seq === late)?.ev?.op).toBe("room.msg");
+  expect(text((await runAgent(readBy(inside).state())).messages)).toContain(LATE);
+});
+
+test("a private message below the relay's snapshot is shown to its member only", async () => {
+  await s.ownerCh.send("hello all");
+  await makeRoom();
+  await chatter(3);
+  expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(0);
+  await s.ownerCh.send("later");
+  const { messages } = await inside.ch.history(0);
+  const letter = messages.find((m) => m.body === LETTER)!.seq;
+  const pruned = await withoutTheFirst(1);
+  for (const [seat, seen] of [
+    [outside, false],
+    [inside, true],
+    [outside, false],
+  ] as const) {
+    const session = readBy(seat);
+    const { messages: held } = await runAgent(session.state());
+    expect(seqs(held)).not.toContain(letter);
+    expect((await runAgent(session.message(letter, held)))?.body === LETTER).toBe(seen);
+  }
+  expect(filesOnDisk()).not.toContain(LETTER);
+  rmSync(pruned, { recursive: true, force: true });
+});
+
+test("a short relay takes no private room from its member: a gap", async () => {
+  const { messages } = await sealedLater();
+  await privateTextSeenBy(inside);
+  await chatter(6);
+  const pruned = await withoutTheFirst(messages.length + 2);
   expect((await inside.ch.history(0)).first).toBe(messages.length + 3);
   for (let look = 0; look < 2; look++) {
     expect(await privateTextSeenBy(outside)).toEqual([]);
