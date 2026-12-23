@@ -92,9 +92,12 @@ try {
     await (route.request().url().includes("Italic") ? files.last : files.first).promise;
     await route.continue();
   });
+  await page.route("**/?shot=long-feed", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace("</head>", `<style>${FACES}</style></head>`) });
+  });
   await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
   await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
-  await page.addStyleTag({ content: FACES });
   await page.evaluate(() => Promise.all(["Wide", "Wider"].flatMap((name) => ["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "${name}"`)))));
   await rests(page, () => true, 10_000);
   const fitted = (): Promise<number> => page.evaluate(() => document.querySelectorAll(".main article.is-mine .msg-text[style*='width']").length);
