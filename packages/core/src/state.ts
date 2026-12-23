@@ -61,6 +61,7 @@ export {
   doneWhen,
   changedAfterApproval,
   freeAgents,
+  type Reaches,
   judgesSpec,
   onSpec,
   setAsideBySpec,

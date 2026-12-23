@@ -364,16 +364,17 @@ mod tests {
         m.note_persona_told(&kiwi_core::hook_text::persona_line::persona_mark(None));
         m.note_owed_shown("12::");
         m.note_over_line(true, 7);
+        assert!(m.note_listener_ask(3));
         crate::session::resolve::note_heard(home.path(), Some("s/1"), "my channel", "wren", &[7]);
         super::super::listen::note_delivered(home.path(), "my channel", "wren", "s/1", 7);
-        assert_eq!(left(home.path()).len(), 5);
+        assert_eq!(left(home.path()).len(), 6);
         assert_eq!(prune(home.path(), &[]), 0);
         let later = SystemTime::now() + OLD;
         assert_eq!(
             prune_hook_files(home.path(), later, &["s/1".into()], &|| false),
             0
         );
-        assert_eq!(prune_hook_files(home.path(), later, &[], &|| false), 5);
+        assert_eq!(prune_hook_files(home.path(), later, &[], &|| false), 6);
     }
 
     #[test]

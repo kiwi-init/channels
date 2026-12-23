@@ -227,6 +227,38 @@ pub fn rearm_reminder(alias: &str, mc: &str, harness: Option<WakeHarness>) -> Op
     })
 }
 
+pub const LISTENER_ASKS: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerAsk {
+    Ask(u32),
+    Enough,
+    Uncounted,
+}
+
+pub fn next_listener_ask(mark: Option<&str>) -> ListenerAsk {
+    let Some(mark) = mark else {
+        return ListenerAsk::Ask(1);
+    };
+    let count = Some(mark)
+        .filter(|m| (1..=4).contains(&m.len()) && m.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|m| m.parse::<u32>().ok());
+    match count {
+        Some(asked) if asked < LISTENER_ASKS => ListenerAsk::Ask(asked + 1),
+        Some(_) => ListenerAsk::Enough,
+        None => ListenerAsk::Uncounted,
+    }
+}
+
+const LAST_ASK: &str = "This is the last time Kiwi asks in this session. Without a listener you won't hear the channel by yourself from now on: messages wait until something else starts your next turn.";
+
+pub fn last_reminder(r: &Reminder) -> Reminder {
+    Reminder {
+        full: format!("{}\n{LAST_ASK}", r.full),
+        short: format!("{} {LAST_ASK}", r.short),
+    }
+}
+
 /// `fitReminder`: the reminder whole, short, or the short one cut, inside `budget`.
 pub fn fit_reminder(r: Option<&Reminder>, budget: i64) -> Option<String> {
     let r = r?;

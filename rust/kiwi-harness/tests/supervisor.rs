@@ -852,6 +852,43 @@ async fn a_turn_that_hangs_is_restarted_and_after_the_limit_the_agent_is_stuck_u
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_message_after_a_long_idle_time_gets_the_whole_limit_and_later_ones_do_not_extend_it() {
+    let stall = Duration::from_millis(900);
+    let mut w = World::new(
+        "idle",
+        Knobs {
+            stall,
+            park_after: None,
+            ..knobs()
+        },
+    );
+    w.add(HarnessKind::Claude, "wren", None);
+    w.sup.deliver("wren", "hello");
+    let (pid, ..) = w.spawned("wren").await;
+    assert!(ok(&w.answer("wren").await));
+    tokio::time::sleep(stall * 2).await;
+
+    w.sup.deliver("wren", "#hangforever");
+    let asked = tokio::time::Instant::now();
+    tokio::time::sleep(stall * 2 / 3).await;
+    w.sup.deliver("wren", "are you there? #hangforever");
+    let e = w
+        .until("stall", |e| matches!(e, SupEvent::Stalled { .. }))
+        .await;
+    let waited = asked.elapsed();
+    let SupEvent::Stalled { quiet, .. } = e else {
+        unreachable!()
+    };
+    assert!(waited >= stall, "killed after {waited:?}");
+    assert!(
+        quiet + stall / 2 > waited,
+        "counted {quiet:?} of {waited:?}"
+    );
+    assert!(gone(pid).await);
+    w.sup.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn parking_and_ending_kill_everything_the_harness_started() {
     let mut w = World::new(
         "group",

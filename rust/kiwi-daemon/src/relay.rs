@@ -115,6 +115,7 @@ pub struct RelayHub {
     /// Relays that don't offer `/v1/mux`: their seats get a socket each.
     no_mux: Arc<Mutex<std::collections::HashSet<String>>>,
     use_mux: bool,
+    pub(crate) open_answer: Duration,
 }
 
 impl Default for RelayHub {
@@ -132,7 +133,14 @@ impl RelayHub {
             muxes: Arc::default(),
             no_mux: Arc::default(),
             use_mux,
+            open_answer: crate::mux::OPEN_ANSWER,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn answering_within(mut self, wait: Duration) -> Self {
+        self.open_answer = wait;
+        self
     }
 
     pub fn no_mux_for(&self, relay: &str) -> bool {

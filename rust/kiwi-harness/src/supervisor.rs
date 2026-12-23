@@ -350,6 +350,13 @@ struct Slot {
 }
 
 impl Slot {
+    fn owe(&mut self, more: Owed) {
+        if self.owed.is_empty() {
+            self.last = Instant::now();
+        }
+        self.owed.push_back(more);
+    }
+
     fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
         self.reminder = None;
         self.fresh |= self.session.is_none();
@@ -492,7 +499,7 @@ impl Actor {
                     State::Parked | State::Stuck => {}
                     State::Live(_) if slot.stopping.is_none() && text.is_empty() => {}
                     State::Live(host) if slot.stopping.is_none() => {
-                        slot.owed.push_back(Owed {
+                        slot.owe(Owed {
                             reminds: true,
                             ..Owed::default()
                         });
@@ -592,7 +599,7 @@ impl Actor {
             return;
         };
         slot.briefed |= standing.is_some() && matches!(slot.state, State::Live(_));
-        slot.owed.push_back(Owed {
+        slot.owe(Owed {
             text: text.clone(),
             standing,
             reminds: false,

@@ -259,9 +259,9 @@ pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
 pub enum ListenCheck {
     /// Nothing to check: no reminder.
     Skip,
-    /// A listener of this session (by session id or pid) must be live; `settles` asks to look
-    /// again after a moment before reminding.
-    Live { settles: bool },
+    /// A listener of this session (by session id or pid) must be live, looked for again after
+    /// a moment before reminding; without `asks` it is only looked for.
+    Live { asks: bool },
     /// Grok: one of its background monitors must run the listener.
     Grok {
         tasks: Option<Vec<BackgroundTask>>,
@@ -285,15 +285,13 @@ pub fn listen_check(
         if h == Some("kimi") && who.pid.is_some_and(|p| kimi_server(env, p).is_some()) {
             return ListenCheck::Skip;
         }
-        if h == Some("agy")
-            && (input
-                .get("stop_hook_active")
-                .is_some_and(|v| v.as_bool() == Some(true))
-                || tmux_place_from(env).is_some())
-        {
+        if h == Some("agy") && tmux_place_from(env).is_some() {
             return ListenCheck::Skip;
         }
-        return ListenCheck::Live { settles: true };
+        let asked = input.get("stop_hook_active").and_then(Value::as_bool) == Some(true);
+        return ListenCheck::Live {
+            asks: !(h == Some("agy") && asked),
+        };
     }
     if h != Some("grok") {
         return ListenCheck::Skip;
