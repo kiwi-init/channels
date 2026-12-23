@@ -52,6 +52,7 @@ impl DaemonLock {
             {
                 Ok(mut f) => {
                     f.write_all(me.to_string().as_bytes())?;
+                    write_start(path, me);
                     return Ok(DaemonLock {
                         path: path.to_owned(),
                     });
@@ -62,6 +63,7 @@ impl DaemonLock {
             let h = holder(path);
             if let Some((Some(pid), _)) = h {
                 if pid == me {
+                    write_start(path, me);
                     return Ok(DaemonLock {
                         path: path.to_owned(),
                     });
@@ -83,7 +85,7 @@ impl DaemonLock {
                 continue;
             }
             if let Some((Some(pid), _)) = h {
-                if running(pid) && is_ours(pid) && !stop(pid) {
+                if running(pid) && !pid_reused(path, pid) && is_ours(pid) && !stop(pid) {
                     return Err(std::io::Error::new(
                         ErrorKind::WouldBlock,
                         format!(
@@ -125,6 +127,7 @@ impl DaemonLock {
 impl Drop for DaemonLock {
     fn drop(&mut self) {
         if self.owned() {
+            let _ = fs::remove_file(started_path(&self.path));
             let _ = fs::remove_file(&self.path);
         }
     }
@@ -137,8 +140,37 @@ fn guard(path: &Path) -> std::io::Result<Option<fs::File>> {
 }
 
 fn guard_path(path: &Path) -> PathBuf {
+    beside(path, ".guard")
+}
+
+fn started_path(path: &Path) -> PathBuf {
+    beside(path, ".started")
+}
+
+fn write_start(path: &Path, me: u32) {
+    let at = started_path(path);
+    let _ = match System.start(me) {
+        Some(start) => fs::write(at, format!("{me} {start}\n")),
+        None => fs::remove_file(at),
+    };
+}
+
+fn pid_reused(path: &Path, pid: u32) -> bool {
+    let Ok(text) = fs::read_to_string(started_path(path)) else {
+        return false;
+    };
+    let whole = text.strip_suffix('\n');
+    match whole.and_then(|w| w.split_once(' ')) {
+        Some((of, start)) if of == pid.to_string() => {
+            System.start(pid).is_some_and(|now| now != start)
+        }
+        _ => false,
+    }
+}
+
+fn beside(path: &Path, ending: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
-    name.push(".guard");
+    name.push(ending);
     PathBuf::from(name)
 }
 
@@ -418,17 +450,21 @@ mod tests {
         assert_eq!(image_in(none, 4242), None);
     }
 
-    #[cfg(unix)]
     struct Sleeper {
         pid: u32,
         exited: mpsc::Receiver<std::process::ExitStatus>,
     }
 
-    #[cfg(unix)]
     impl Sleeper {
         fn start() -> Sleeper {
-            let mut child = std::process::Command::new("sleep")
-                .arg("30")
+            let sleep = if cfg!(windows) {
+                &["ping", "-n", "30", "127.0.0.1"][..]
+            } else {
+                &["sleep", "30"]
+            };
+            let mut child = std::process::Command::new(sleep[0])
+                .args(&sleep[1..])
+                .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
             let pid = child.id();
@@ -446,7 +482,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     impl Drop for Sleeper {
         fn drop(&mut self) {
             if self.alive() {
@@ -455,7 +490,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn stale_lock_of(p: &Path, pid: u32) {
         fs::write(p, pid.to_string()).unwrap();
         age_back(p, Duration::from_secs(60));
@@ -484,6 +518,78 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), vec![holder.pid]);
         let status = holder.exited.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(status.signal(), Some(9));
+    }
+
+    fn stopped_by_taking(p: &Path) -> Vec<u32> {
+        let stopped = std::sync::Mutex::new(Vec::new());
+        let stop = |pid| {
+            stopped.lock().unwrap().push(pid);
+            true
+        };
+        let l = DaemonLock::take_with(p, &|_| true, &stop, &|| {}).unwrap();
+        assert!(l.owned());
+        stopped.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_process_that_got_the_holders_pid_is_not_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let other = Sleeper::start();
+        stale_lock_of(&p, other.pid);
+        let before = format!("{} the daemon before it\n", other.pid);
+        fs::write(started_path(&p), before).unwrap();
+        assert_eq!(stopped_by_taking(&p), Vec::<u32>::new());
+        assert!(other.alive());
+    }
+
+    #[test]
+    fn a_holder_is_stopped_when_its_start_matches_or_nobody_wrote_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let holder = Sleeper::start();
+        let start = System.start(holder.pid).unwrap();
+        let of_another = holder.pid + 1;
+        for written in [
+            Some(format!("{} {start}\n", holder.pid)),
+            Some(format!("{} {}", holder.pid, &start[..start.len() / 2])),
+            Some(format!("{of_another} the daemon before it\n")),
+            Some(holder.pid.to_string()),
+            Some(String::new()),
+            None,
+        ] {
+            stale_lock_of(&p, holder.pid);
+            let _ = fs::remove_file(started_path(&p));
+            if let Some(text) = &written {
+                fs::write(started_path(&p), text).unwrap();
+            }
+            assert_eq!(stopped_by_taking(&p), vec![holder.pid], "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_holder_writes_its_start_beside_the_lock_and_takes_it_away_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let l = DaemonLock::take(&p).unwrap();
+        let me = std::process::id();
+        let start = System.start(me).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), me.to_string());
+        assert_eq!(
+            fs::read_to_string(started_path(&p)).unwrap(),
+            format!("{me} {start}\n")
+        );
+        drop(l);
+        assert!(!p.exists() && !started_path(&p).exists());
+
+        fs::write(&p, me.to_string()).unwrap();
+        fs::write(started_path(&p), format!("{me} the daemon before it\n")).unwrap();
+        let _l = DaemonLock::take(&p).unwrap();
+        assert_eq!(
+            fs::read_to_string(started_path(&p)).unwrap(),
+            format!("{me} {start}\n"),
+            "a crashed daemon had the same pid"
+        );
     }
 
     #[cfg(unix)]
@@ -561,7 +667,10 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, vec!["daemon.lock", "daemon.lock.guard"]);
+        assert_eq!(
+            names,
+            vec!["daemon.lock", "daemon.lock.guard", "daemon.lock.started"]
+        );
         drop(locks);
     }
 
