@@ -62,7 +62,7 @@ import { inHeadless, HEADLESS, SEAT_TOKEN } from "../../../src/hold.ts";
 import { hooksListen } from "../../../src/hooks/install/claude.ts";
 import { piInstalled } from "../../../src/hooks/install/pi.ts";
 import { mimoInstalled } from "../../../src/hooks/install/mimo.ts";
-import { mcBin } from "../../../src/hooks/self.ts";
+import { shellQuote } from "../../../src/hooks/self.ts";
 
 type Case = { test: string; messages: Message[]; roster: never; now: number; roomsFloor: never; guardFloor: never; state?: unknown };
 
@@ -450,7 +450,7 @@ const grok = RAW_TASKS.map((raw) => {
   return { raw: raw === undefined ? "(undefined)" : raw, tasks, listens: SEAT_COMMANDS.map((c) => (tasks ? grokMonitorListens(tasks, c) : null)), joins: tasks ? grokMonitorJoins(tasks) : null };
 });
 const listenerAsks = { most: LISTENER_ASKS, last: lastReminder({ full: "whole\nü", short: "short" }), next: [null, "", "0", "1", "2", "3", "4", "03", "9999", "10000", "-1", "+1", " 1", "1\n", "1.0", "x", "２"].map((mark) => ({ mark, out: nextListenerAsk(mark) })) };
-const bin = mcBin();
+const bin = shellQuote("/opt/kiwi cli/bin/kiwi");
 const listenCommands = ALIASES.concat(["-x", "it's"]).map((alias) => ({ alias, as: alias === "-x" ? "-y" : "g w", bin, mc: "kiwi", out: [COMMANDS.join("kiwi"), COMMANDS.join(`${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")}`), "kiwi listen", `${bin} ${channelOption(alias)} ${asOption(alias === "-x" ? "-y" : "g w")} listen`] }));
 
 // ---- reach ----
