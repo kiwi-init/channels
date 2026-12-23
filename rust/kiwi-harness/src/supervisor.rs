@@ -17,7 +17,7 @@
 use crate::codex::Codex;
 use crate::mux::{CodexMux, Route};
 use crate::process::{Proc, ProcMsg};
-use crate::protocol::{Harness, Out};
+use crate::protocol::{Answered, Harness, Out};
 use crate::spec::{AgentEvent, SessionSpec};
 use crate::{HarnessKind, adapter, argv};
 use std::collections::{HashMap, VecDeque};
@@ -333,6 +333,7 @@ struct Slot {
     state: State,
     /// Messages delivered that no turn has answered yet, oldest first.
     owed: VecDeque<Owed>,
+    unsure: bool,
     reminder: Option<String>,
     fresh: bool,
     briefed: bool,
@@ -351,10 +352,35 @@ struct Slot {
 
 impl Slot {
     fn owe(&mut self, more: Owed) {
-        if self.owed.is_empty() {
+        if self.idle() {
             self.last = Instant::now();
         }
+        self.unsure = false;
         self.owed.push_back(more);
+    }
+
+    fn idle(&self) -> bool {
+        self.owed.is_empty() || self.unsure
+    }
+
+    fn turn_ended(&mut self, answered: Answered) {
+        self.unsure = answered == Answered::OldestAtLeast;
+        let these = match answered {
+            Answered::Oldest | Answered::OldestAtLeast => vec![0],
+            Answered::These(these) => these,
+        };
+        let mut done = Vec::new();
+        for (n, owed) in std::mem::take(&mut self.owed).into_iter().enumerate() {
+            if these.contains(&n) {
+                done.push(owed);
+            } else {
+                self.owed.push_back(owed);
+            }
+        }
+        self.fresh &= !done.iter().any(|o| o.reminds || o.standing.is_some());
+        if done.iter().any(|o| o.reminds) && !self.owed.iter().any(|o| o.reminds) {
+            self.reminder = None;
+        }
     }
 
     fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
@@ -466,6 +492,7 @@ impl Actor {
                     session,
                     state: State::Parked,
                     owed: VecDeque::new(),
+                    unsure: false,
                     reminder: None,
                     fresh: false,
                     briefed: false,
@@ -523,11 +550,15 @@ impl Actor {
                         slot.reminder = None;
                     }
                 } else {
+                    self.drop_owed(&agent);
                     self.stop(&agent, Why::Park);
                 }
             }
             Cmd::Park(agent) => match self.slots.get_mut(&agent) {
-                Some(slot) if matches!(slot.state, State::Live(_)) => self.stop(&agent, Why::Park),
+                Some(slot) if matches!(slot.state, State::Live(_)) => {
+                    self.drop_owed(&agent);
+                    self.stop(&agent, Why::Park);
+                }
                 Some(slot) => {
                     slot.owed.clear();
                     slot.reminder = None;
@@ -636,6 +667,7 @@ impl Actor {
         let standing = slot.owed.iter().find_map(|o| o.standing.clone());
         let owed = whole(slot.owed.drain(..).map(|o| o.text));
         slot.briefed = standing.is_some();
+        slot.unsure = false;
         // The brief is one turn, so it is one thing owed.
         slot.owed.push_back(Owed {
             text: owed.clone(),
@@ -842,6 +874,7 @@ impl Actor {
         {
             slot.last = now;
         }
+        let mut answered = out.answered;
         for event in out.events {
             let started = self.slots.get(agent).is_some_and(|s| s.said_started);
             if let AgentEvent::TurnEnd {
@@ -855,22 +888,14 @@ impl Actor {
             let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
                 slot.last = now;
+                slot.unsure = false;
                 match &event {
                     AgentEvent::Started { session_id, .. } if !session_id.is_empty() => {
                         slot.session = Some(session_id.clone());
                         slot.said_started = true;
                     }
                     AgentEvent::Started { .. } => slot.said_started = true,
-                    AgentEvent::TurnEnd { .. } => {
-                        let ended = slot.owed.pop_front();
-                        slot.fresh &= !ended
-                            .as_ref()
-                            .is_some_and(|o| o.reminds || o.standing.is_some());
-                        if ended.is_some_and(|o| o.reminds) && !slot.owed.iter().any(|o| o.reminds)
-                        {
-                            slot.reminder = None;
-                        }
-                    }
+                    AgentEvent::TurnEnd { .. } => slot.turn_ended(std::mem::take(&mut answered)),
                     AgentEvent::Compacted => compacted = Some(slot.run),
                     _ => {}
                 }
@@ -913,6 +938,13 @@ impl Actor {
         }
     }
 
+    fn drop_owed(&mut self, agent: &AgentId) {
+        if let Some(slot) = self.slots.get_mut(agent) {
+            slot.owed.clear();
+            slot.unsure = false;
+        }
+    }
+
     /// Asks an agent's harness to end. Its exit then decides what happens next.
     fn stop(&mut self, agent: &AgentId, why: Why) {
         let Some(slot) = self.slots.get_mut(agent) else {
@@ -923,7 +955,6 @@ impl Actor {
         };
         slot.stopping = Some(why);
         if why == Why::Park {
-            slot.owed.clear();
             slot.reminder = None;
         }
         let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
@@ -1080,7 +1111,7 @@ impl Actor {
             Some(Why::Park) => {
                 slot.state = State::Parked;
                 slot.quick_ends = 0;
-                let woken = !slot.owed.is_empty();
+                let woken = !slot.idle();
                 self.emit(SupEvent::Parked {
                     agent: agent.clone(),
                     session,
@@ -1169,9 +1200,9 @@ impl Actor {
             match slot.state {
                 State::Live(host) if slot.stopping.is_none() => {
                     let quiet = now.saturating_duration_since(slot.last);
-                    if !slot.owed.is_empty() && quiet >= self.knobs.stall {
+                    if !slot.idle() && quiet >= self.knobs.stall {
                         stall.push((agent.clone(), quiet));
-                    } else if slot.owed.is_empty()
+                    } else if slot.idle()
                         && self.knobs.park_after.is_some_and(|after| quiet >= after)
                     {
                         park.push(agent.clone());

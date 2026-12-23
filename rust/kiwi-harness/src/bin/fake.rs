@@ -10,7 +10,10 @@
 //! Every message is answered `echo: <message>`. Words in a message change what happens:
 //! `#hang` never answers and `#crash` exits 3 mid-turn (unless the message is a revive),
 //! `#hangforever` never answers at all, `#fail` fails the turn, `#child` starts a
-//! `sleep 300` grandchild first. A session id starting `dead-` can't be resumed. With `FAKE_LOG` set,
+//! `sleep 300` grandchild first. `#takes2` waits for two more messages and answers all three in
+//! one turn, `#alone` has Claude Code start and end a turn of its own first, and `#oldid` names a
+//! message from another run as answered too. With `FAKE_NO_LIST` set, Claude Code doesn't say which
+//! messages a turn answered, like its older versions. A session id starting `dead-` can't be resumed. With `FAKE_LOG` set,
 //! each start, message and child is appended to that file as a JSON line.
 
 use serde_json::{Value, json};
@@ -135,8 +138,30 @@ fn lines() -> impl Iterator<Item = Value> {
 
 fn claude(session: String) {
     let mut init = false;
-    for row in lines() {
-        let text = row["message"]["content"].as_str().unwrap_or("").to_owned();
+    let mut rows = lines();
+    while let Some(row) = rows.next() {
+        let mut took = vec![row.clone()];
+        if row["message"]["content"]
+            .as_str()
+            .is_some_and(|t| t.contains("#takes2"))
+        {
+            took.extend(rows.by_ref().take(2));
+        }
+        let texts: Vec<&str> = took
+            .iter()
+            .filter_map(|r| r["message"]["content"].as_str())
+            .collect();
+        let text = texts.join(" + ");
+        let mut ids: Vec<Value> = took.iter().map(|r| r["uuid"].clone()).collect();
+        if text.contains("#oldid") {
+            ids.push(json!("6f1c1b1e-0000-4000-8000-000000000000"));
+        }
+        let result = |mut v: Value| {
+            if std::env::var_os("FAKE_NO_LIST").is_none() {
+                v["user_message_uuids"] = json!(ids);
+            }
+            say(v);
+        };
         if !init {
             init = true;
             say(
@@ -146,16 +171,21 @@ fn claude(session: String) {
         if text.contains("#compact") {
             say(json!({ "type": "system", "subtype": "compact_boundary" }));
         }
+        if text.contains("#alone") {
+            say(
+                json!({ "type": "result", "subtype": "success", "is_error": false, "result": "by itself", "origin": { "kind": "task-notification" } }),
+            );
+        }
         match act(&text) {
             Act::Hang => {}
-            Act::Fail => say(
+            Act::Fail => result(
                 json!({ "type": "result", "subtype": "error_during_execution", "is_error": true, "errors": ["it failed"] }),
             ),
             Act::Answer => {
                 say(
                     json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": format!("echo: {text}") }] } }),
                 );
-                say(
+                result(
                     json!({ "type": "result", "subtype": "success", "is_error": false, "result": format!("echo: {text}") }),
                 );
             }

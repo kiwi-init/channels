@@ -1,9 +1,10 @@
 //! Claude Code, headless over stream-json, the way the Agent SDK runs it. Port of `src/headless/claude.ts`.
 
 use crate::kind::HarnessKind;
-use crate::protocol::{Harness, Out, obj, parse, s, tool_summary};
+use crate::protocol::{Answered, Harness, Out, obj, parse, s, tool_summary};
 use crate::spec::{AgentEvent, Capabilities, SessionSpec, TurnUsage};
 use serde_json::{Map, Value, json};
+use std::collections::VecDeque;
 
 pub fn argv(spec: &SessionSpec) -> Vec<String> {
     let mut a: Vec<String> = [
@@ -46,8 +47,25 @@ pub fn argv(spec: &SessionSpec) -> Vec<String> {
     a
 }
 
-pub fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+pub fn user_line(text: &str, id: &str) -> String {
+    json!({ "type": "user", "uuid": id, "message": { "role": "user", "content": text } })
+        .to_string()
+}
+
+fn new_id() -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 fn count(v: Option<&Value>) -> f64 {
@@ -170,6 +188,8 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
 pub struct Claude {
     brief: String,
     session: Option<String>,
+    open: VecDeque<String>,
+    names_answered: bool,
 }
 
 impl Claude {
@@ -177,7 +197,40 @@ impl Claude {
         Claude {
             brief: spec.brief.clone(),
             session: spec.resume.clone(),
+            open: VecDeque::new(),
+            names_answered: false,
         }
+    }
+
+    fn say(&mut self, text: &str, out: &mut Out) {
+        let id = new_id();
+        out.write(user_line(text, &id));
+        self.open.push_back(id);
+    }
+
+    fn answered(&mut self, result: &str) -> Answered {
+        let row = parse(result).unwrap_or_default();
+        let named = row.get("user_message_uuids").and_then(Value::as_array);
+        self.names_answered |= named.is_some();
+        let origin = s(obj(row.get("origin")).get("kind"));
+        if named.is_none() && origin == Some("task-notification") {
+            return Answered::These(vec![]);
+        }
+        if !self.names_answered {
+            self.open.pop_front();
+            return Answered::OldestAtLeast;
+        }
+        let named: Vec<&str> = named
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let is_named = |id: &String| named.contains(&id.as_str());
+        let these = (0..self.open.len())
+            .filter(|n| is_named(&self.open[*n]))
+            .collect();
+        self.open.retain(|id| !is_named(id));
+        Answered::These(these)
     }
 }
 
@@ -193,10 +246,11 @@ impl Harness for Claude {
         }
     }
     fn start(&mut self, out: &mut Out) {
-        out.write(user_line(&self.brief));
+        let brief = std::mem::take(&mut self.brief);
+        self.say(&brief, out);
     }
     fn send(&mut self, text: &str, out: &mut Out) {
-        out.write(user_line(text));
+        self.say(text, out);
     }
     /// Claude Code in headless mode can't interrupt a turn: stop the session and resume it.
     fn interrupt(&mut self, _out: &mut Out) -> bool {
@@ -206,6 +260,9 @@ impl Harness for Claude {
         for e in events(line) {
             if let AgentEvent::Started { session_id, .. } = &e {
                 self.session = Some(session_id.clone());
+            }
+            if matches!(e, AgentEvent::TurnEnd { .. }) {
+                out.answered = self.answered(line);
             }
             out.event(e);
         }
@@ -278,8 +335,8 @@ mod tests {
     #[test]
     fn a_user_message_is_one_json_line() {
         assert_eq!(
-            serde_json::from_str::<Value>(&user_line("hi")).unwrap(),
-            json!({ "type": "user", "message": { "role": "user", "content": "hi" } })
+            serde_json::from_str::<Value>(&user_line("hi", "u-1")).unwrap(),
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } })
         );
     }
 
@@ -343,6 +400,47 @@ mod tests {
                 tokens: Some(7)
             })
         );
+    }
+
+    #[test]
+    fn a_result_says_which_of_the_messages_given_so_far_it_answered() {
+        let mut c = Claude::new(&spec());
+        let mut out = Out::default();
+        c.start(&mut out);
+        c.send("two", &mut out);
+        c.send("three", &mut out);
+        let ids: Vec<String> = out
+            .writes
+            .iter()
+            .map(|l| {
+                let row = serde_json::from_str::<Value>(l).unwrap();
+                row["uuid"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        assert!(ids.iter().all(|id| kiwi_id(id)), "{ids:?}");
+        assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+        let mut ends = |list: Option<Vec<&str>>| {
+            let mut out = Out::default();
+            let mut row = json!({ "type": "result", "subtype": "success", "result": "ok" });
+            if let Some(list) = list {
+                row["user_message_uuids"] = json!(list);
+            }
+            c.line(&row.to_string(), &mut out);
+            out.answered
+        };
+        assert_eq!(ends(None), Answered::OldestAtLeast);
+        assert_eq!(
+            ends(Some(vec!["not-ours", &ids[2]])),
+            Answered::These(vec![1])
+        );
+        assert_eq!(ends(None), Answered::These(vec![]));
+        assert_eq!(ends(Some(vec![&ids[1]])), Answered::These(vec![0]));
+        assert_eq!(ends(Some(vec![&ids[1]])), Answered::These(vec![]));
+    }
+
+    fn kiwi_id(id: &str) -> bool {
+        let parts: Vec<&str> = id.split('-').collect();
+        parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts[2].starts_with('4')
     }
 
     #[test]
