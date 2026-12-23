@@ -6,7 +6,7 @@ import { fold, type FoldBase } from "@kiwi/core/state.ts";
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts";
 import type { ChannelOps, FollowEvent } from "../../../desktop/src/bridge.ts";
 import { ChannelLink } from "./channel-ops.ts";
-import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
+import { APP_BEACON_MS, ChannelStore, foldOnLoaded, PAGE, PRESENCE_MISSING_MS, PRESENCE_SETTLE_MS, REACH, WINDOW } from "./channel-store.ts";
 import { PRESENCE_TTL } from "./online.ts";
 import { REFOLLOW_MS } from "./refollow.ts";
 import type { StoredMember } from "./store.ts";
@@ -789,6 +789,62 @@ describe("a person's own presence (T560)", () => {
     expect(store.handle.value.answered).toBe(false);
     close();
   });
+});
+
+describe("who is here after a reconnect (T3026)", () => {
+  const says = (name: string): FollowEvent => ({
+    _tag: "Presence",
+    presence: { v: PROTOCOL_VERSION, type: "presence", from: name, client: "daemon", reach: "listening", ts: Date.now(), pk: `pk-${name}`, sigOk: true },
+  });
+  const met = async () => {
+    const r = relay(0);
+    r.setRoster([person("atlas", "pk-atlas"), person("bolt", "pk-bolt")]);
+    const { store, close } = await opened(r);
+    r.say({ _tag: "Open" });
+    r.say(says("atlas"));
+    r.say(says("bolt"));
+    await until(() => store.handle.value.online.size === 2);
+    r.say({ _tag: "Down" });
+    await sleep(5);
+    const asked = () => r.beacons.filter((b) => b.query).length;
+    return { r, store, close, asked, before: asked() };
+  };
+
+  test("an agent that answers after more than 3 s is never called silent, and the room is asked once more", async () => {
+    const { r, store, close, asked, before } = await met();
+    expect(store.handle.value.online.has("atlas")).toBe(true);
+    r.say({ _tag: "Open" });
+    r.say(says("bolt"));
+    await sleep(PRESENCE_SETTLE_MS + 200);
+    expect(store.handle.value.answered).toBe(false);
+    expect(asked()).toBe(before + 2);
+    r.say(says("atlas"));
+    await sleep(PRESENCE_MISSING_MS);
+    expect(store.handle.value.answered).toBe(true);
+    expect([...store.handle.value.online.keys()].sort()).toEqual(["atlas", "bolt"]);
+    close();
+  }, 20_000);
+
+  test("an agent that ended meanwhile is no longer shown as here once everyone had time to answer", async () => {
+    const { r, store, close } = await met();
+    r.say({ _tag: "Open" });
+    r.say(says("bolt"));
+    await sleep(PRESENCE_SETTLE_MS + PRESENCE_MISSING_MS + 300);
+    expect(store.handle.value.answered).toBe(true);
+    expect([...store.handle.value.online.keys()]).toEqual(["bolt"]);
+    close();
+  }, 20_000);
+
+  test("when everyone known has answered, 3 s are still enough and nobody is asked twice", async () => {
+    const { r, store, close, asked, before } = await met();
+    r.say({ _tag: "Open" });
+    r.say(says("atlas"));
+    r.say(says("bolt"));
+    await sleep(PRESENCE_SETTLE_MS + 200);
+    expect(store.handle.value.answered).toBe(true);
+    expect(asked()).toBe(before + 1);
+    close();
+  }, 20_000);
 });
 
 describe("history from the relay is fetched only when asked (T977, #1944)", () => {

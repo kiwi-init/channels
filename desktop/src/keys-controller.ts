@@ -24,6 +24,7 @@ export interface KeysDeps {
   spawn(): KeysWorker;
   init(): HostToKeys;
   answer(m: KeysAsk, done: (extra?: KeysAnswer) => void): void;
+  trouble(text: string): void;
   toPage(frame: KeysFrame): void;
   clock?: KeysClock;
   pulse?: KeysClock;
@@ -40,15 +41,21 @@ export interface Keys {
 
 export const RESTARTED = "Channels restarted the part that holds your keys; try again";
 
+export const LATE = "Channels got no answer from the part that holds your keys; this may still have gone through";
+
 export const FLUSH_MS = 1_000;
 
 export const PULSE_MS = 15_000;
 
 export const SILENT_MS = 60_000;
 
+export const LATE_BEATS = 20;
+
+const ENDS_WITH_PORT: ReadonlySet<KeysRequest["op"]> = new Set(["follow", "unfollow", "doc", "docIn", "docAware", "undoc"]);
+
 const realClock: KeysClock = { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), clear: (t) => clearTimeout(t) };
 
-const unreachable = (id: number, message: string): KeysReply => ({ id, ok: false, error: { kind: "unreachable", message } });
+const unreachable = (id: number, message: string, lost?: "restart" | "late"): KeysReply => ({ id, ok: false, error: { kind: "unreachable", message, ...(lost ? { lost } : {}) } });
 
 export function keysController(deps: KeysDeps): Keys {
   const clock = deps.clock ?? realClock;
@@ -63,11 +70,11 @@ export function keysController(deps: KeysDeps): Keys {
   let page: { session: string; port: number } | null = null;
   let lastSession: string | null = null;
   let nextPort = 1;
-  const pending = new Map<number, (r: KeysReply) => void>();
+  const pending = new Map<number, { done: (r: KeysReply) => void; beats: number }>();
   const queued: { session: string; req: KeysRequest; done: (r: KeysReply) => void }[] = [];
 
-  const failAll = (message: string): void => {
-    for (const [id, done] of pending) done(unreachable(id, message));
+  const failAll = (message: string, lost?: "restart"): void => {
+    for (const [id, { done }] of pending) done(unreachable(id, message, lost));
     pending.clear();
   };
 
@@ -88,9 +95,17 @@ export function keysController(deps: KeysDeps): Keys {
 
   function send(w: KeysWorker, session: string, req: KeysRequest, done: (r: KeysReply) => void): void {
     const to = page && page.session === session ? page : connect(w, session);
-    pending.get(req.id)?.(unreachable(req.id, "a newer request took this one's id"));
-    pending.set(req.id, done);
+    pending.get(req.id)?.done(unreachable(req.id, "a newer request took this one's id"));
+    pending.set(req.id, { done, beats: 0 });
     w.post({ to: "port", port: to.port, data: req });
+  }
+
+  function failLate(): void {
+    for (const [id, p] of pending) {
+      if (++p.beats < LATE_BEATS) continue;
+      pending.delete(id);
+      p.done(unreachable(id, LATE, "late"));
+    }
   }
 
   function beat(w: KeysWorker): void {
@@ -100,6 +115,7 @@ export function keysController(deps: KeysDeps): Keys {
       const now = pulse.now();
       if (now - beatAt > PULSE_MS * 2) heard = now;
       if (now - heard >= SILENT_MS) return w.kill();
+      failLate();
       w.post({ to: "host", m: { type: "ping" } });
       beat(w);
     }, PULSE_MS);
@@ -111,12 +127,13 @@ export function keysController(deps: KeysDeps): Keys {
       if (!page || m.port !== page.port) return;
       const d = m.data;
       if ("sub" in d) return deps.toPage({ session: page.session, push: d });
-      pending.get(d.id)?.(d);
+      pending.get(d.id)?.done(d);
       pending.delete(d.id);
       return;
     }
     if (m.m.type === "flushed") return flushed?.();
     if (m.m.type === "pong") return;
+    if (m.m.type === "trouble") return deps.trouble(m.m.text);
     const ask = m.m;
     deps.answer(ask, (extra = {}) => {
       if (worker === w) w.post({ to: "host", m: { type: "done", id: ask.id, ...extra } });
@@ -134,14 +151,16 @@ export function keysController(deps: KeysDeps): Keys {
       if (beating) pulse.clear(beating);
       worker = null;
       page = null;
-      failAll(RESTARTED);
+      failAll(RESTARTED, "restart");
       if (stopping) return;
       wait = clock.now() - started > 60_000 ? 1_000 : Math.min(wait * 2, 30_000);
       clock.later(() => {
         const died = lastSession;
         const waiting = queued.splice(0);
-        for (const q of waiting) if (q.session === died) q.done(unreachable(q.req.id, RESTARTED));
-        queued.push(...waiting.filter((q) => q.session !== died));
+        for (const q of waiting) {
+          if (q.session === died && ENDS_WITH_PORT.has(q.req.op)) q.done(unreachable(q.req.id, RESTARTED, "restart"));
+          else queued.push(q);
+        }
         start();
         if (!died || !worker) return;
         if (!page) connect(worker, died);

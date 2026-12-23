@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +28,7 @@ function start() {
     },
     init: () => ({ type: "init", relay: "https://relay.invalid", dir, seats: [], person: null, mine: [] }),
     answer: (_m, done) => done(),
+    trouble: () => {},
     toPage: (f) => void frames.push(f),
     clock: { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms === FLUSH_MS ? ms : 10), clear: (t) => clearTimeout(t) },
   });
@@ -58,4 +59,31 @@ test("a Worker that ends is started again: what was waiting gets the restart err
   expect(s.workers.length).toBe(2);
   expect(await s.keys.request(SESSION, nudge(2))).toEqual({ id: 2, ok: true, value: null });
   await s.keys.flush();
+});
+
+test("a promise that fails with nobody waiting for it is told to the host without what may be a key, and the Worker lives on (T3026)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kiwi-keys-worker-"));
+  dirs.push(dir);
+  const secret = "A1b2C3d4".repeat(6);
+  writeFileSync(join(dir, "worker.ts"), `import ${JSON.stringify(WORKER)};\nsetTimeout(() => void Promise.reject(new Error("boom with ${secret}")), 50);\n`);
+  writeFileSync(
+    join(dir, "host.ts"),
+    `const w = new Worker(${JSON.stringify(join(dir, "worker.ts"))});
+const ended = (last: string): void => {
+  console.log(last);
+  process.exit(0);
+};
+w.addEventListener("close", () => ended("closed"));
+w.addEventListener("message", (e) => {
+  console.log(JSON.stringify(e.data));
+  if (e.data.m.type === "trouble") w.postMessage({ to: "host", m: { type: "ping" } });
+  if (e.data.m.type === "pong") ended("alive");
+});
+`,
+  );
+  const child = Bun.spawn([process.execPath, join(dir, "host.ts")], { stdout: "pipe", stderr: "ignore", timeout: 10_000, env: { ...process.env, HOME: dir, KIWI_HOME: dir, CHANNELS_HOME: dir } });
+  const said = await new Response(child.stdout).text();
+  expect(said).toContain("boom with …");
+  expect(said).not.toContain("A1b2C3d4");
+  expect(said.trim().split("\n").at(-1)).toBe("alive");
 });
