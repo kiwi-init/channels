@@ -262,7 +262,7 @@ const nudges = USED.concat([0, 400, 1_000_000, 999_499]).flatMap((used) =>
 if (tokensWord(CONTEXT_LINE) !== "250k") throw new Error("CONTEXT_LINE moved");
 
 // ---- the answer's budget math ----
-const ALIASES = ["proj", "inquizit-workflow", "c".repeat(50), "c".repeat(140), "ünï-🙂"];
+const ALIASES = ["proj", "platform-workflow", "c".repeat(50), "c".repeat(140), "ünï-🙂"];
 const mcOf = (alias: string, n: number) => (n === 0 ? "kiwi" : `kiwi -c ${alias} --as ${"a".repeat(n)}`);
 const HARNESSES: (WakeHarness | undefined)[] = [undefined, "claude", "codex", "gemini", "cursor", "grok", "opencode", "kimi", "mimo", "grok-bot", "pi", "zcode", "agy", "deepcode", "mcode"];
 const BUDGET_SWEEP = [-5, 0, 1, 2, 3, 10, 40, 60, 100, 150, 186, 200, 300, 400, 600, 900, 1_200, 1_600, 2_000, 3_164, 4_000, 6_000, 9_498, 20_000];
