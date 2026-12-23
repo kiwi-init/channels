@@ -5,6 +5,7 @@ import { type Proc, procOf, procTable } from "../src/daemon/procs.ts";
 
 export const LEDGER_ENV = "KIWI_TEST_SPAWNS";
 export const OWNER_ENV = "KIWI_TEST_OWNER";
+export const RUN_ENV = "KIWI_TEST_RUN";
 export const GRACE_MS = 2_000;
 const KILLED_MS = 1_000;
 const POLL_MS = 50;
@@ -105,9 +106,10 @@ function owned(roots: Entry[], marker: string | null): Proc[] {
   return [...found.values()];
 }
 
-function signal(pid: number, sig: NodeJS.Signals): void {
+export function signalSame(p: Pick<Proc, "pid" | "start">, sig: NodeJS.Signals): void {
+  if (procOf(p.pid)?.start !== p.start) return;
   try {
-    process.kill(pid, sig);
+    process.kill(p.pid, sig);
   } catch {
     // It exited between the snapshot and the signal: already stopped.
   }
@@ -122,7 +124,7 @@ export async function stopOwned(path = process.env[LEDGER_ENV], from = 0, option
   const until = Date.now() + (options.grace ?? GRACE_MS);
   for (let live = owned(roots, marker); live.length && Date.now() < until; live = owned(roots, marker)) {
     for (const p of live.filter((p) => !termed.has(p.pid))) {
-      signal(p.pid, "SIGTERM");
+      signalSame(p, "SIGTERM");
       termed.add(p.pid);
     }
     await Bun.sleep(POLL_MS);
@@ -130,7 +132,7 @@ export async function stopOwned(path = process.env[LEDGER_ENV], from = 0, option
   const killedBy = Date.now() + KILLED_MS;
   for (let live = owned(roots, marker); live.length && Date.now() < killedBy; live = owned(roots, marker)) {
     for (const p of live) {
-      signal(p.pid, "SIGKILL");
+      signalSame(p, "SIGKILL");
       termed.add(p.pid);
     }
     await Bun.sleep(POLL_MS);

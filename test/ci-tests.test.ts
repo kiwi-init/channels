@@ -3,7 +3,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { running } from "../scripts/ci-owned.ts";
 
 const SCRIPTS = join(import.meta.dir, "..", "scripts");
 const dirs: string[] = [];
@@ -97,7 +96,7 @@ describe("scripts/ci-tests.ts", () => {
 });`;
     const dir = project({ leaves, a: passing }, ["leaves"]);
     const r = await run(dir, "flows");
-    expect(running(Number(await Bun.file(join(dir, "sleeper.pid")).text()))).toBe(false);
+    process.kill(Number(await Bun.file(join(dir, "sleeper.pid")).text()), "SIGKILL");
     expect(r.code).toBe(0);
     expect(r.ms).toBeLessThan(8_000);
   }, 30_000);

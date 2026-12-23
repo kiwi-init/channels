@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
-import { GRACE_MS, removeTree, running, stopOwned } from "../scripts/ci-owned.ts";
+import { GRACE_MS, removeTree, RUN_ENV, running, signalSame, stopOwned } from "../scripts/ci-owned.ts";
+import { procOf } from "../src/daemon/procs.ts";
 import { ledgerSize, pidIn, spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(60_000);
@@ -103,7 +104,7 @@ test("a parallel run under scripts/ci-tests.ts stopped by SIGINT or SIGTERM leav
   }
 });
 
-test("a test that ignores the stop is stopped before the temp root goes, so nothing makes it again: run by bun itself or by a worker, after SIGINT, after SIGTERM, and when bun is killed", async () => {
+test("a test that ignores the stop is stopped before the temp root goes, so nothing makes it again, and a process outside the run that has its environment lives on: run by bun itself or by a worker, after SIGINT, after SIGTERM, and when bun is killed", async () => {
   const late = "./test/fixtures/owned-late.ts";
   const two = `${late},./test/ci-watchdog.test.ts`;
   const cases = [
@@ -125,14 +126,28 @@ test("a test that ignores the stop is stopped before the temp root goes, so noth
         stderr: "ignore",
       });
       const worker = await pidIn(report, 30_000, "worker");
+      const { run } = JSON.parse(readFileSync(report, "utf8"));
+      const stranger = spawnOwned(["sleep", "300"], { env: { ...process.env, [RUN_ENV]: run } });
       if (how === "bun killed") process.kill(await pidIn(report, 1_000, "coordinator"), "SIGKILL");
       else runner.kill(how);
       const code = await Promise.race([runner.exited, Bun.sleep(20_000).then(() => null)]);
       await Bun.sleep(500);
-      return { files, how, exited: code !== null, alive: running(worker), left: readdirSync(own) };
+      return { files, how, exited: code !== null, alive: running(worker), stranger: running(stranger.pid), left: readdirSync(own) };
     }),
   );
-  expect(results).toEqual(cases.map((c) => ({ ...c, exited: true, alive: false, left: [] })));
+  expect(results).toEqual(cases.map((c) => ({ ...c, exited: true, alive: false, stranger: true, left: [] })));
+});
+
+test("a stop signals a process only while it is still the one that was recorded: a process id taken over by another is left alone", async () => {
+  const p = spawnOwned(["sleep", "300"]);
+  const { pid, start } = procOf(p.pid) ?? { pid: 0, start: "" };
+  expect(pid).toBe(p.pid);
+  signalSame({ pid, start: `${start}0` }, "SIGKILL");
+  await Bun.sleep(200);
+  expect(running(pid)).toBe(true);
+  signalSame({ pid, start }, "SIGKILL");
+  expect(await p.exited).not.toBe(0);
+  expect(running(pid)).toBe(false);
 });
 
 test("removing a run's temp root goes on until it is gone, and says so when it can't: a removal that meets another one can return early without an error", () => {
