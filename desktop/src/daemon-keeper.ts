@@ -32,14 +32,15 @@ export function startOutcome(f: StartFacts): StartResult {
   return f.after !== null && f.after === f.before ? { kind: "same" } : { kind: "started" };
 }
 
-function leaveRunning(patient: HelloCheck): boolean {
+function leftRunning(pid: number, patient: HelloCheck): string | null {
   switch (patient) {
     case "answers":
     case "silent":
-      return true;
-    case "outdated":
+      return `the daemon (pid ${pid}) is slow to answer; leaving it running`;
     case "unusable":
-      return false;
+      return `the daemon (pid ${pid}) answers, but not in a way this app can use; starting no second one beside it`;
+    case "outdated":
+      return null;
     default: {
       const never: never = patient;
       throw new Error(`unknown hello check ${JSON.stringify(never)}`);
@@ -49,24 +50,25 @@ function leaveRunning(patient: HelloCheck): boolean {
 
 export async function keepAlive(d: KeeperDeps): Promise<void> {
   let failures = 0;
-  let slow: number | null = null;
+  let noted: string | null = null;
   while (!d.stopped()) {
     await d.wait(failures ? retryAfter(failures) : CHECK_EVERY_MS);
     if (d.stopped()) return;
     const hello = await d.hello("quick");
     if (hello === "answers") {
       failures = 0;
-      slow = null;
+      noted = null;
       continue;
     }
-    const holder = hello === "silent" ? d.holder() : null;
-    if (holder !== null && leaveRunning(await d.hello("patient"))) {
-      if (holder !== slow) d.log(`the daemon (pid ${holder}) is slow to answer; leaving it running`);
-      slow = holder;
+    const holder = hello === "outdated" ? null : d.holder();
+    const left = holder === null ? null : leftRunning(holder, hello === "silent" ? await d.hello("patient") : hello);
+    if (left !== null) {
+      if (left !== noted) d.log(left);
+      noted = left;
       failures = 0;
       continue;
     }
-    slow = null;
+    noted = null;
     const started = await d.start();
     switch (started.kind) {
       case "started":
