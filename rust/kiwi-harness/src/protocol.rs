@@ -10,12 +10,21 @@ use crate::spec::{AgentEvent, Capabilities};
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Answered {
+    #[default]
+    Oldest,
+    These(Vec<usize>),
+    OldestAtLeast,
+}
+
 /// What one step of an adapter produced.
 #[derive(Debug, Default)]
 pub struct Out {
     /// Lines to write to the harness's stdin, without the newline.
     pub writes: Vec<String>,
     pub events: Vec<AgentEvent>,
+    pub answered: Answered,
     /// The session can't go on: end the process.
     pub kill: bool,
     /// The harness showed a sign of life (output, a moving screen): its stall clock restarts.

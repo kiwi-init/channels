@@ -62,6 +62,8 @@ export default {
   "v2.agents.stopping": "停止中",
   "v2.agents.switching": "切り替え中",
   "v2.agents.starting": "起動中",
+  "v2.agents.start.late": "未参加",
+  "v2.agents.dismiss": "閉じる",
   "v2.agents.undo": "取り消す",
   "v2.spawn.title": "エージェントを起動",
   "v2.spawn.more": "別のコンピュータ…",

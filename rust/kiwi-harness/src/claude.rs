@@ -1,9 +1,43 @@
 //! Claude Code, headless over stream-json, the way the Agent SDK runs it. Port of `src/headless/claude.ts`.
 
 use crate::kind::HarnessKind;
-use crate::protocol::{Harness, Out, obj, parse, s, tool_summary};
+use crate::protocol::{Answered, Harness, Out, clip, obj, parse, s, tool_summary};
 use crate::spec::{AgentEvent, Capabilities, SessionSpec, TurnUsage};
 use serde_json::{Map, Value, json};
+use std::collections::VecDeque;
+
+const REMEMBERED: usize = 256;
+pub const UNDESCRIBED: &str = "a background command";
+
+fn may_hold_a_secret(word: &str) -> bool {
+    let long = word.chars().count();
+    word.contains(['/', '\\', '~', '=', '$', '@', '`', '<', '>', '|'])
+        || word.trim_end_matches(':').contains(':')
+        || long >= 32
+        || long >= 16 && word.contains(|c: char| c.is_ascii_digit())
+}
+
+fn shareable(input: &Value) -> Option<String> {
+    let line = |k: &str| {
+        let words: Vec<&str> = s(input.get(k))?.split_whitespace().collect();
+        Some(words.join(" "))
+    };
+    let said = line("description")?;
+    let is_command =
+        line("command").is_some_and(|c| c.contains(&said) || said.contains(c.as_str()));
+    (!is_command && !said.split(' ').any(may_hold_a_secret)).then(|| clip(&said))
+}
+
+fn remember(list: &mut VecDeque<(String, String)>, id: &str, what: String) {
+    list.push_back((id.to_owned(), what));
+    if list.len() > REMEMBERED {
+        list.pop_front();
+    }
+}
+
+fn recall<'a>(list: &'a VecDeque<(String, String)>, id: &str) -> Option<&'a String> {
+    list.iter().rev().find(|(k, _)| k == id).map(|(_, v)| v)
+}
 
 pub fn argv(spec: &SessionSpec) -> Vec<String> {
     let mut a: Vec<String> = [
@@ -46,8 +80,25 @@ pub fn argv(spec: &SessionSpec) -> Vec<String> {
     a
 }
 
-pub fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+pub fn user_line(text: &str, id: &str) -> String {
+    json!({ "type": "user", "uuid": id, "message": { "role": "user", "content": text } })
+        .to_string()
+}
+
+fn new_id() -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 fn count(v: Option<&Value>) -> f64 {
@@ -102,6 +153,18 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
                 )],
                 None => vec![],
             }
+        }
+        Some("system")
+            if row.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
+        {
+            vec![AgentEvent::Compacted]
+        }
+        Some("system")
+            if row.get("subtype").and_then(Value::as_str) == Some("background_tasks_changed") =>
+        {
+            let tasks = row.get("tasks").and_then(Value::as_array);
+            let running = vec![UNDESCRIBED.to_owned(); tasks.map_or(0, Vec::len)];
+            vec![AgentEvent::Background { running }]
         }
         Some("assistant") => {
             let Some(content) = obj(row.get("message"))
@@ -165,6 +228,11 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
 pub struct Claude {
     brief: String,
     session: Option<String>,
+    open: VecDeque<String>,
+    names_answered: bool,
+    calls: VecDeque<(String, String)>,
+    named: VecDeque<(String, String)>,
+    running: Vec<String>,
 }
 
 impl Claude {
@@ -172,7 +240,78 @@ impl Claude {
         Claude {
             brief: spec.brief.clone(),
             session: spec.resume.clone(),
+            open: VecDeque::new(),
+            names_answered: false,
+            calls: VecDeque::new(),
+            named: VecDeque::new(),
+            running: Vec::new(),
         }
+    }
+
+    fn say(&mut self, text: &str, out: &mut Out) {
+        let id = new_id();
+        out.write(user_line(text, &id));
+        self.open.push_back(id);
+    }
+
+    fn note_calls(&mut self, row: &Map<String, Value>) {
+        let blocks = obj(row.get("message")).get("content");
+        for b in blocks.and_then(Value::as_array).into_iter().flatten() {
+            if let (Some(id), Some(said)) = (s(b.get("id")), b.get("input").and_then(shareable)) {
+                remember(&mut self.calls, id, said);
+            }
+        }
+    }
+
+    fn note_tasks(&mut self, row: &Map<String, Value>) {
+        let tasks = row.get("tasks").and_then(Value::as_array);
+        let ids = tasks.into_iter().flatten();
+        self.running = ids
+            .map(|t| s(t.get("task_id")).unwrap_or_default().to_owned())
+            .collect();
+    }
+
+    fn note_started(&mut self, row: &Map<String, Value>) -> bool {
+        let (Some(task), Some(call)) = (s(row.get("task_id")), s(row.get("tool_use_id"))) else {
+            return false;
+        };
+        let Some(said) = recall(&self.calls, call).cloned() else {
+            return false;
+        };
+        remember(&mut self.named, task, said);
+        self.running.iter().any(|id| id == task)
+    }
+
+    fn background(&self) -> AgentEvent {
+        let name = |id: &String| recall(&self.named, id).map_or(UNDESCRIBED, String::as_str);
+        AgentEvent::Background {
+            running: self.running.iter().map(|id| name(id).to_owned()).collect(),
+        }
+    }
+
+    fn answered(&mut self, result: &str) -> Answered {
+        let row = parse(result).unwrap_or_default();
+        let named = row.get("user_message_uuids").and_then(Value::as_array);
+        self.names_answered |= named.is_some();
+        let origin = s(obj(row.get("origin")).get("kind"));
+        if named.is_none() && origin == Some("task-notification") {
+            return Answered::These(vec![]);
+        }
+        if !self.names_answered {
+            self.open.pop_front();
+            return Answered::OldestAtLeast;
+        }
+        let named: Vec<&str> = named
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let is_named = |id: &String| named.contains(&id.as_str());
+        let these = (0..self.open.len())
+            .filter(|n| is_named(&self.open[*n]))
+            .collect();
+        self.open.retain(|id| !is_named(id));
+        Answered::These(these)
     }
 }
 
@@ -188,19 +327,36 @@ impl Harness for Claude {
         }
     }
     fn start(&mut self, out: &mut Out) {
-        out.write(user_line(&self.brief));
+        let brief = std::mem::take(&mut self.brief);
+        self.say(&brief, out);
     }
     fn send(&mut self, text: &str, out: &mut Out) {
-        out.write(user_line(text));
+        self.say(text, out);
     }
     /// Claude Code in headless mode can't interrupt a turn: stop the session and resume it.
     fn interrupt(&mut self, _out: &mut Out) -> bool {
         false
     }
     fn line(&mut self, line: &str, out: &mut Out) {
-        for e in events(line) {
+        let row = parse(line).unwrap_or_default();
+        let kind = |k: &str| row.get(k).and_then(Value::as_str);
+        match (kind("type"), kind("subtype")) {
+            (Some("assistant"), _) => self.note_calls(&row),
+            (Some("system"), Some("background_tasks_changed")) => self.note_tasks(&row),
+            (Some("system"), Some("task_started")) if self.note_started(&row) => {
+                out.event(self.background());
+            }
+            _ => {}
+        }
+        for mut e in events(line) {
+            if matches!(e, AgentEvent::Background { .. }) {
+                e = self.background();
+            }
             if let AgentEvent::Started { session_id, .. } = &e {
                 self.session = Some(session_id.clone());
+            }
+            if matches!(e, AgentEvent::TurnEnd { .. }) {
+                out.answered = self.answered(line);
             }
             out.event(e);
         }
@@ -270,11 +426,110 @@ mod tests {
         assert!(!argv(&d).iter().any(|w| w == "--permission-mode"));
     }
 
+    fn named(calls: &[(&str, Value)], rows: &[Value]) -> Vec<String> {
+        let mut h = Claude::new(&spec());
+        let mut out = Out::default();
+        for (id, input) in calls {
+            let call = json!({ "type": "tool_use", "id": id, "name": "Bash", "input": input });
+            let row = json!({ "type": "assistant", "message": { "content": [call] } });
+            h.line(&row.to_string(), &mut out);
+        }
+        for row in rows {
+            h.line(&row.to_string(), &mut out);
+        }
+        match out.events.pop() {
+            Some(AgentEvent::Background { running }) => running,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn started(task: &str, call: &str, says: &str) -> Value {
+        json!({ "type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call, "description": says })
+    }
+
+    fn tasks(all: &[(&str, &str)]) -> Value {
+        let tasks: Vec<Value> = all
+            .iter()
+            .map(|(id, says)| json!({ "task_id": id, "description": says }))
+            .collect();
+        json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks })
+    }
+
+    #[test]
+    fn a_background_command_is_named_only_by_the_description_of_its_own_call() {
+        let calls = [
+            (
+                "t1",
+                json!({ "command": "sleep 1", "description": "npm test" }),
+            ),
+            ("t2", json!({ "command": "npm test" })),
+            (
+                "t3",
+                json!({ "command": "sleep 9", "description": "Fetch\nthe report" }),
+            ),
+        ];
+        let list = tasks(&[("b2", "npm test"), ("b3", "Fetch\nthe report")]);
+        let [two, three] = [
+            started("b2", "t2", "npm test"),
+            started("b3", "t3", "Fetch\nthe report"),
+        ];
+        assert_eq!(
+            named(&calls, std::slice::from_ref(&list)),
+            [UNDESCRIBED, UNDESCRIBED],
+            "nothing says yet which call a task belongs to"
+        );
+        let want = [UNDESCRIBED, "Fetch the report"];
+        assert_eq!(
+            named(&calls, &[list.clone(), two.clone(), three.clone()]),
+            want
+        );
+        assert_eq!(named(&calls, &[two, three, list.clone()]), want);
+        assert_eq!(
+            named(&calls, &[list, started("b3", "t9", "Fetch\nthe report")]),
+            [UNDESCRIBED, UNDESCRIBED],
+            "a call nobody saw"
+        );
+    }
+
+    #[test]
+    fn a_description_that_may_hold_a_command_a_path_or_a_token_is_not_shown() {
+        let shown = |command: &str, says: &str| {
+            let calls = [("t1", json!({ "command": command, "description": says }))];
+            let rows = [tasks(&[("b1", says)]), started("b1", "t1", says)];
+            named(&calls, &rows).remove(0)
+        };
+        for says in [
+            "Run the tests",
+            "Build: step 2 of 3 (slow)",
+            "Wait 30s for CI",
+        ] {
+            assert_eq!(shown("make all", says), says);
+        }
+        let token = format!("Log in with {}", "ab12".repeat(5));
+        let far = format!("Wait {} /home/me/key", "and wait ".repeat(40));
+        for says in [
+            "sleep 9",
+            "Now sleep 9 then stop",
+            "sleep",
+            "Read /home/me/key",
+            r"Read C:\Users\me\key",
+            "Open ~me",
+            "Use TOKEN=x",
+            "Log in as me:secret",
+            "Mail me@example.com",
+            "Print $HOME",
+            &token,
+            &far,
+        ] {
+            assert_eq!(shown("sleep 9", says), UNDESCRIBED, "{says}");
+        }
+    }
+
     #[test]
     fn a_user_message_is_one_json_line() {
         assert_eq!(
-            serde_json::from_str::<Value>(&user_line("hi")).unwrap(),
-            json!({ "type": "user", "message": { "role": "user", "content": "hi" } })
+            serde_json::from_str::<Value>(&user_line("hi", "u-1")).unwrap(),
+            json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } })
         );
     }
 
@@ -283,6 +538,10 @@ mod tests {
         assert_eq!(
             events(&json!({ "type": "system", "subtype": "init", "session_id": "s-9", "model": "claude-opus-5-5" }).to_string()),
             [AgentEvent::started("s-9", Some("claude-opus-5-5".into()))]
+        );
+        assert_eq!(
+            events(&json!({ "type": "system", "subtype": "compact_boundary", "session_id": "s-9", "compact_metadata": { "trigger": "auto", "pre_tokens": 150_000 } }).to_string()),
+            [AgentEvent::Compacted]
         );
         let assistant = json!({ "type": "assistant", "message": { "content": [
             { "type": "thinking", "thinking": "…" },
@@ -304,6 +563,23 @@ mod tests {
         assert_eq!(
             events(&json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not signed in" }).to_string()),
             [AgentEvent::TurnEnd { ok: false, result: Some("Not signed in".into()), error: Some("Not signed in".into()), usage: None }]
+        );
+        let background = |tasks: Value| {
+            let row =
+                json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks });
+            events(&row.to_string())
+        };
+        assert_eq!(
+            background(
+                json!([{ "task_id": "b1", "description": "npm test" }, { "task_id": "b2" }])
+            ),
+            [AgentEvent::Background {
+                running: vec![UNDESCRIBED.into(), UNDESCRIBED.into()]
+            }]
+        );
+        assert_eq!(
+            background(json!([])),
+            [AgentEvent::Background { running: vec![] }]
         );
         assert!(events(r#"{"type":"stream_event"}"#).is_empty());
         assert!(events("not json").is_empty());
@@ -334,6 +610,47 @@ mod tests {
                 tokens: Some(7)
             })
         );
+    }
+
+    #[test]
+    fn a_result_says_which_of_the_messages_given_so_far_it_answered() {
+        let mut c = Claude::new(&spec());
+        let mut out = Out::default();
+        c.start(&mut out);
+        c.send("two", &mut out);
+        c.send("three", &mut out);
+        let ids: Vec<String> = out
+            .writes
+            .iter()
+            .map(|l| {
+                let row = serde_json::from_str::<Value>(l).unwrap();
+                row["uuid"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        assert!(ids.iter().all(|id| kiwi_id(id)), "{ids:?}");
+        assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+        let mut ends = |list: Option<Vec<&str>>| {
+            let mut out = Out::default();
+            let mut row = json!({ "type": "result", "subtype": "success", "result": "ok" });
+            if let Some(list) = list {
+                row["user_message_uuids"] = json!(list);
+            }
+            c.line(&row.to_string(), &mut out);
+            out.answered
+        };
+        assert_eq!(ends(None), Answered::OldestAtLeast);
+        assert_eq!(
+            ends(Some(vec!["not-ours", &ids[2]])),
+            Answered::These(vec![1])
+        );
+        assert_eq!(ends(None), Answered::These(vec![]));
+        assert_eq!(ends(Some(vec![&ids[1]])), Answered::These(vec![0]));
+        assert_eq!(ends(Some(vec![&ids[1]])), Answered::These(vec![]));
+    }
+
+    fn kiwi_id(id: &str) -> bool {
+        let parts: Vec<&str> = id.split('-').collect();
+        parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12]) && parts[2].starts_with('4')
     }
 
     #[test]

@@ -634,6 +634,11 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   "for X" only when it's someone else's; model and sponsor on hover), then
   its tasks with PR and check ticks, Up next, Watching, and its last moves
   with mono times.
+- **First run.** One centred column: the mark, one quiet line, one primary
+  button. Until the relay has said whether it takes sign-in, nothing is
+  created. When it can't be reached, the line says so and that the app keeps
+  trying, and the button is Try again; the next screen comes by itself once
+  it answers. Somebody who already has an account goes straight in.
 - **Settings.** The sidebar trades the channels for Settings' sections (the
   open one on `wash-2`) under a `‹ Settings` back
   button. The page is a pane beside them, reaching the window's right edge, its

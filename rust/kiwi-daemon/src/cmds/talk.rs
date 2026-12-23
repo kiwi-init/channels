@@ -4,16 +4,16 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::doc_write::doc_place_of;
+use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
-use kiwi_core::format::{Online, Snapshot, format_status, is_quiet, status_json};
+use kiwi_core::format::{Snapshot, format_status, is_quiet, status_json};
 use kiwi_core::query::{
     Cell, Checked, MAX_ROWS, QUERY_MS, Tables, USAGE as QUERY_USAGE, query_tables, read_only_sql,
     schema_text,
 };
 use kiwi_core::send::SendOptions;
-use kiwi_core::serde_util::OMap;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
 use kiwi_core::state::places::{ThreadAsk, choose_thread, went_to};
@@ -305,7 +305,8 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?
         .filter(|_| !ignored(view.state.trust.get(&seq).copied()))
-        .ok_or_else(|| fail(format!("no message #{seq}")))?;
+        .map(|m| as_kept(m, &view.state))
+        .ok_or_else(|| fail(not_shown(seq)))?;
     // messaging.ts withBlockMedia: a line the app posted with only its block ref has its
     // images and files in the shared doc, not on the message: read them from there.
     let no_media = ["imgs", "files"].iter().all(|k| {
@@ -387,7 +388,12 @@ async fn show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .to
             .as_ref()
             .is_some_and(|t| t.iter().any(|n| n == s.me()));
-    let thread = s.with_thread(&said, &view.messages, &view.state).await;
+    let mut thread = s.with_thread(&said, &view.messages, &view.state).await;
+    thread.messages = thread
+        .messages
+        .into_iter()
+        .map(|m| as_kept(m, &view.state))
+        .collect();
     let text = format_shown(
         &said,
         &thread.messages,
@@ -1634,7 +1640,13 @@ async fn query(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
-        query_tables(&view.state, &view.messages, s.me())
+        let state = &view.state;
+        let kept: Vec<_> = view
+            .messages
+            .into_iter()
+            .map(|m| as_kept(m, state))
+            .collect();
+        query_tables(state, &kept, s.me())
     };
     tokio::task::spawn_blocking(move || run_query(&sql, &tables))
         .await
@@ -1741,11 +1753,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat: SeatSession = shared
         .session(&alias, &agent)
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
-    let beacons = crate::presence::who(shared, &alias, &agent, crate::presence::PROBE_WAIT).await?;
-    let online: OMap<String, Online> = beacons
-        .into_iter()
-        .filter_map(|(name, v)| serde_json::from_value::<Online>(v).ok().map(|o| (name, o)))
-        .collect();
+    let online = crate::presence::online(shared, &alias, &agent).await?;
     let now = now_ms();
     let (view, unread, room, me) = {
         let mut s = seat.lock().await;
@@ -1932,8 +1940,12 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(e) => return Err(fail(e.text())),
         None => {}
     }
-    let shown: Vec<&kiwi_core::wire::Message> =
-        read.messages.iter().filter(|m| visible(m)).collect();
+    let shown: Vec<kiwi_core::wire::Message> = read
+        .messages
+        .into_iter()
+        .filter(visible)
+        .map(|m| as_kept(m, state))
+        .collect();
     let start = shown.len().saturating_sub(count);
     let last = &shown[start..];
     let text = last

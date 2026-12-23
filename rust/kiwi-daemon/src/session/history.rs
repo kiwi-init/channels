@@ -373,7 +373,7 @@ mod tests {
             let n = s.read(&mut buf).await.unwrap();
             assert!(
                 String::from_utf8_lossy(&buf[..n])
-                    .starts_with("GET /v1/rooms/ROOM/messages?since=0&pages=1&ops=36 ")
+                    .starts_with("GET /v1/rooms/ROOM/messages?since=0&pages=1&ops=37 ")
             );
             s.write_all(
                 format!(

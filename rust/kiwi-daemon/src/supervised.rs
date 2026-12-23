@@ -4,19 +4,21 @@
 
 use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
-use crate::runner_live::{Carry, Start, Try, Wanted};
+use crate::runner_live::{Carry, LostTrack, Start, Try, Wanted};
 use crate::store::Store;
-use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
+use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
     sup: Supervisor,
-    added: Mutex<HashSet<String>>,
+    added: Arc<Mutex<HashSet<String>>>,
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     home: PathBuf,
@@ -48,10 +50,14 @@ pub fn nudge(ask: &WakeAsk) -> String {
         } else {
             "kiwi listen --now --for-me"
         };
-        return if ask.unread == 1 {
+        let waiting = if ask.unread == 1 {
             format!("A message waits for you: read with `{cmd}`.")
         } else {
             format!("{} messages wait for you: read with `{cmd}`.", ask.unread)
+        };
+        return match ask.why.as_str() {
+            "" | UNREAD_MESSAGES => waiting,
+            why => format!("{why}\n\n{waiting}"),
         };
     }
     match ask.unread {
@@ -99,10 +105,47 @@ fn nudge_again(now: &Wanted, carry: &Carry) -> String {
     parts.join("\n\n")
 }
 
+#[derive(Debug, PartialEq)]
+enum Look {
+    Done,
+    Failed,
+}
+
+struct Looking {
+    ask: Mutex<Option<WakeAsk>>,
+    again: AtomicBool,
+    bell: Notify,
+}
+
+type Lookers = Arc<Mutex<HashMap<String, Arc<Looking>>>>;
+
+struct Looker {
+    all: Lookers,
+    id: String,
+    mine: Arc<Looking>,
+}
+
+impl Drop for Looker {
+    fn drop(&mut self) {
+        let Ok(mut all) = self.all.lock() else {
+            return;
+        };
+        if all
+            .get(&self.id)
+            .is_some_and(|l| Arc::ptr_eq(l, &self.mine))
+        {
+            all.remove(&self.id);
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Turns {
+    looking: Lookers,
     sup: Supervisor,
     runners: crate::runner_live::Runners,
+    added: Arc<Mutex<HashSet<String>>>,
+    active: Arc<Mutex<HashSet<String>>>,
     home: PathBuf,
     first_ms: u64,
 }
@@ -110,31 +153,105 @@ struct Turns {
 impl Turns {
     fn begin(&self, id: String, why: Start, ask: Option<WakeAsk>) {
         let turns = self.clone();
-        tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+        if why != Start::Messages {
+            tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+            return;
+        }
+        let looker = {
+            let mut all = self.looking.lock().unwrap();
+            if let Some(looking) = all.get(&id) {
+                *looking.ask.lock().unwrap() = ask;
+                looking.again.store(true, Ordering::Relaxed);
+                looking.bell.notify_one();
+                return;
+            }
+            let mine = Arc::new(Looking {
+                ask: Mutex::new(ask),
+                again: AtomicBool::new(false),
+                bell: Notify::new(),
+            });
+            all.insert(id.clone(), mine.clone());
+            Looker {
+                all: self.looking.clone(),
+                id,
+                mine,
+            }
+        };
+        tokio::spawn(async move { turns.look(looker).await });
     }
 
-    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) {
+    async fn look(&self, looker: Looker) {
+        let (id, looking) = (looker.id.as_str(), looker.mine.as_ref());
+        let mut pause = crate::runner_live::first_pause(self.first_ms);
+        loop {
+            looking.again.store(false, Ordering::Relaxed);
+            let ask = looking.ask.lock().unwrap().clone();
+            let seen = self.when_it_may(id, Start::Messages, ask).await;
+            if seen == Look::Failed && self.added.lock().unwrap().contains(id) {
+                let _ = tokio::time::timeout(pause, looking.bell.notified()).await;
+                pause = (pause * 2).min(Duration::from_millis(self.first_ms * 10));
+                continue;
+            }
+            let mut all = self.looking.lock().unwrap();
+            if !looking.again.load(Ordering::Relaxed) {
+                all.remove(id);
+                return;
+            }
+        }
+    }
+
+    fn after(&self, id: &str) {
+        let (turns, agent) = (self.clone(), id.to_string());
+        let home = self.home.clone();
+        self.runners
+            .after_turn(id, self.first_ms, home, move |why| {
+                turns.begin(agent, why, None)
+            });
+    }
+
+    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) -> Look {
         let Some((channel, agent)) = split(id) else {
-            return;
+            return Look::Done;
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
         let now = loop {
             let now = self.runners.wanted(channel, agent).await;
-            let nothing = now.as_ref().is_some_and(|w| w.unread == 0);
-            if headless && nothing && why == Start::Messages {
-                return;
+            if headless && why == Start::Messages {
+                match now.as_ref().map(|w| w.unread) {
+                    None => return Look::Failed,
+                    Some(0) => return Look::Done,
+                    Some(_) => {}
+                }
             }
             match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
                 Try::Now => break now,
-                Try::Later => return,
+                Try::Later => return Look::Done,
                 Try::After(wait) => tokio::time::sleep(wait).await,
             }
         };
+        let in_order = self.runners.in_order(id);
+        let _turn = in_order.lock().await;
+        {
+            let added = self.added.lock().unwrap();
+            if !added.contains(id) {
+                return Look::Done;
+            }
+            self.active.lock().unwrap().insert(id.to_string());
+        }
         let carry = self.runners.carry(id);
+        let standing = ask
+            .as_ref()
+            .filter(|ask| !ask.why.is_empty())
+            .and_then(|ask| ask.standing.clone());
+        let untold = ask
+            .as_ref()
+            .filter(|ask| ask.headless && ask.session.is_none())
+            .filter(|_| standing.is_none() && !self.runners.is_briefed(id))
+            .map(|ask| ask.brief.clone());
         let text = if let Some(mut ask) = ask {
             if let Some(now) = &now
                 && headless
-                && matches!(why, Start::Messages | Start::Doc)
+                && !matches!(why, Start::First)
             {
                 ask.unread = now.unread;
                 ask.lead = now.lead;
@@ -154,7 +271,23 @@ impl Turns {
             self.runners.renudged(id);
             text
         };
-        self.sup.deliver(id.to_string(), text);
+        let (text, standing) = if let Some(saved) = untold
+            && let Some(brief) = self.runners.instructions(channel, agent, saved).await
+        {
+            let mut parts = vec![brief.text, text];
+            parts.retain(|p| !p.is_empty());
+            (parts.join("\n\n"), Some(brief.if_briefed))
+        } else {
+            (text, standing)
+        };
+        match standing {
+            Some(standing) => {
+                self.runners.briefed(id);
+                self.sup.brief(id, text, standing);
+            }
+            None => self.sup.deliver(id, text),
+        }
+        Look::Done
     }
 }
 
@@ -237,7 +370,11 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
         let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
-        Supervised::start_with(home, store, runners, renudge_ms)
+        let mut knobs = Knobs::default();
+        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
+            knobs.stall = std::time::Duration::from_millis(ms);
+        }
+        Supervised::start_with(home, store, runners, renudge_ms, knobs)
     }
 
     pub(crate) fn start_with(
@@ -245,17 +382,18 @@ impl Supervised {
         store: Store,
         runners: crate::runner_live::Runners,
         renudge_ms: u64,
+        knobs: Knobs,
     ) -> Supervised {
-        let mut knobs = Knobs::default();
-        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
-            knobs.stall = std::time::Duration::from_millis(ms);
-        }
         let (sup, events) = Supervisor::start(knobs);
+        let added = Arc::new(Mutex::new(HashSet::new()));
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
         let turns = Turns {
+            looking: Default::default(),
             sup: sup.clone(),
             runners: runners.clone(),
+            added: added.clone(),
+            active: active.clone(),
             home: home.clone(),
             first_ms: renudge_ms,
         };
@@ -271,7 +409,7 @@ impl Supervised {
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
-            added: Mutex::new(HashSet::new()),
+            added,
             active,
             ended,
             home,
@@ -390,7 +528,9 @@ impl Harness for Supervised {
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
         if self.added.lock().unwrap().insert(id.clone()) {
-            self.active.lock().unwrap().insert(id.clone());
+            if ask.why != UNREAD_MESSAGES {
+                self.active.lock().unwrap().insert(id.clone());
+            }
             match self.spec(&ask, kind) {
                 Ok(spec) => self
                     .sup
@@ -403,12 +543,12 @@ impl Harness for Supervised {
             }
         }
         let why = match ask.why.as_str() {
-            _ if first => Start::First,
             UNREAD_MESSAGES => Start::Messages,
             DOC_LINE => Start::Doc,
+            _ if first && ask.standing.is_some() => Start::First,
             due => Start::Due(due.to_string()),
         };
-        if first {
+        if why == Start::First {
             self.runners
                 .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
         }
@@ -474,6 +614,22 @@ impl Harness for Supervised {
     }
 }
 
+const BOARD_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn lost_track(e: &SupEvent) -> Option<(&str, Run, LostTrack)> {
+    match e {
+        SupEvent::Reviving {
+            agent,
+            fresh: true,
+            run,
+            ..
+        } => Some((agent, *run, LostTrack::Fresh)),
+        SupEvent::Reviving { agent, run, .. } => Some((agent, *run, LostTrack::Restarted)),
+        SupEvent::Compacted { agent, run } => Some((agent, *run, LostTrack::Compacted)),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn keep_sessions(
     home: PathBuf,
@@ -485,14 +641,46 @@ async fn keep_sessions(
     turns: Turns,
 ) {
     while let Some(e) = events.recv().await {
+        match &e {
+            SupEvent::Spawned { agent, .. } => runners.began(agent),
+            SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),
+            SupEvent::BackgroundCut { agent, after } => runners.background_cut(agent, *after),
+            SupEvent::Failed {
+                agent,
+                given_again: true,
+                ..
+            } => {
+                runners.stopped(agent, true);
+            }
+            SupEvent::Failed { agent, .. } | SupEvent::Stuck { agent, .. } => {
+                let blocked = runners.stopped(agent, false);
+                if blocked {
+                    turns.after(agent);
+                }
+            }
+            _ => {}
+        }
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
-                let (turns, id) = (turns.clone(), agent.clone());
-                runners.after_turn(agent, turns.first_ms, home.clone(), move |why| {
-                    turns.begin(id, why, None)
-                });
+                turns.after(agent);
             }
+        }
+        if let Some((id, run, lost)) = lost_track(&e)
+            && let Some((channel, name)) = split(id)
+        {
+            let (r, sup, id) = (runners.clone(), turns.sup.clone(), id.to_string());
+            let (channel, name) = (channel.to_string(), name.to_string());
+            let wait = match &e {
+                SupEvent::Reviving { after, .. } => after.saturating_sub(BOARD_READ),
+                _ => std::time::Duration::ZERO,
+            };
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Some(reminder) = r.standing(&channel, &name, lost).await {
+                    sup.remind(id, run, reminder);
+                }
+            });
         }
         if let SupEvent::Stalled { agent, quiet } = &e
             && let Some((_, name)) = split(agent)
@@ -534,7 +722,13 @@ async fn keep_sessions(
                     append_agent_log(&home, name, &event.log_line());
                 }
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Unanswered { agent, error } => {
+                if let Some((_, name)) = split(agent) {
+                    let line = AgentEvent::turn_failed(error).log_line();
+                    append_agent_log(&home, name, &line);
+                }
+            }
+            SupEvent::Failed { agent, error, .. } => {
                 if let Some((_, name)) = split(agent) {
                     append_agent_log(&home, name, &format!("harness didn't start: {error}"));
                 }
@@ -568,7 +762,7 @@ async fn keep_sessions(
                 );
                 continue;
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Failed { agent, error, .. } => {
                 eprintln!("daemon: {agent}'s harness didn't start: {error}");
                 continue;
             }
@@ -595,6 +789,39 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
+        let agent = || "main/wren".to_owned();
+        let reviving = |fresh| SupEvent::Reviving {
+            agent: agent(),
+            after: std::time::Duration::ZERO,
+            resume: Some("s-1".to_owned()),
+            fresh,
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&reviving(false)),
+            Some(("main/wren", Run::default(), LostTrack::Restarted))
+        );
+        assert_eq!(
+            lost_track(&reviving(true)),
+            Some(("main/wren", Run::default(), LostTrack::Fresh))
+        );
+        let compacted = SupEvent::Compacted {
+            agent: agent(),
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&compacted),
+            Some(("main/wren", Run::default(), LostTrack::Compacted))
+        );
+        let said = SupEvent::Agent {
+            agent: agent(),
+            event: AgentEvent::Compacted,
+        };
+        assert_eq!(lost_track(&said), None);
+    }
 
     #[test]
     fn a_nudge_after_a_turn_always_says_something() {

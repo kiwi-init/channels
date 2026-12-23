@@ -86,13 +86,14 @@ async fn a_list_heard_live_is_taken_and_a_removal_while_the_daemon_was_off_is_ta
     put(h, &take(RENEWED)["start"]);
     relay.say(
         4,
+        0,
         &key,
-        &json!({"from": "kit", "kind": "msg", "body": "hi"}),
+        json!({"from": "kit", "kind": "msg", "body": "hi"}),
     );
     let d = daemon(h).await;
     until("the first read", || mark(&d) == Some(4)).await;
 
-    relay.say(5, &key, &devices(&relay.owner, &take(RENEWED)["links"]));
+    relay.say(5, 0, &key, devices(&relay.owner, &take(RENEWED)["links"]));
     until("the newer list", || {
         machine(h)["device"]["links"] == take(RENEWED)["links"]
     })
@@ -101,11 +102,12 @@ async fn a_list_heard_live_is_taken_and_a_removal_while_the_daemon_was_off_is_ta
     end(d).await;
 
     put(h, &take(REVOKED)["start"]);
-    relay.say(6, &key, &devices(&relay.owner, &take(REVOKED)["links"]));
+    relay.say(6, 0, &key, devices(&relay.owner, &take(REVOKED)["links"]));
     relay.say(
         7,
+        0,
         &key,
-        &json!({"from": "kit", "kind": "msg", "body": "later"}),
+        json!({"from": "kit", "kind": "msg", "body": "later"}),
     );
     let d = daemon(h).await;
     until("the removal", || machine(h).get("device").is_none()).await;
@@ -121,7 +123,7 @@ async fn a_removal_posted_before_this_daemon_ever_read_the_channel_is_taken() {
     let home = relay.home(&key);
     let h = home.path();
     put(h, &take(REVOKED)["start"]);
-    relay.say(4, &key, &devices(&relay.owner, &take(REVOKED)["links"]));
+    relay.say(4, 0, &key, devices(&relay.owner, &take(REVOKED)["links"]));
     let d = daemon(h).await;
     until("the removal", || machine(h).get("device").is_none()).await;
     end(d).await;
@@ -137,25 +139,26 @@ async fn unsigned_older_and_branching_lists_leave_the_kept_list_alone() {
     put(h, &start);
     let mut unsigned = devices(&relay.owner, &take(BRANCH)["links"]);
     unsigned["body"] = json!("changed after signing");
-    relay.say(4, &key, &unsigned);
+    relay.say(4, 0, &key, unsigned);
     relay.say(
         5,
+        0,
         &key,
-        &devices(&relay.owner, &take(OLDER_WITH_LOST)["links"]),
+        devices(&relay.owner, &take(OLDER_WITH_LOST)["links"]),
     );
-    relay.say(6, &key, &devices(&relay.owner, &take(FORGED)["links"]));
+    relay.say(6, 0, &key, devices(&relay.owner, &take(FORGED)["links"]));
     let d = daemon(h).await;
     until("the first read", || mark(&d) == Some(6)).await;
     assert!(machine(h)["device"] == start["device"]);
 
-    relay.say(7, &key, &devices(&relay.owner, &take(BRANCH)["links"]));
+    relay.say(7, 0, &key, devices(&relay.owner, &take(BRANCH)["links"]));
     until("the split to be noted", || {
         machine(h)["device"]["split"]["kind"] == "open"
     })
     .await;
     assert!(machine(h)["device"]["links"] == start["device"]["links"]);
     let noted = machine(h);
-    relay.say(8, &key, &devices(&relay.owner, &take(BRANCH)["links"]));
+    relay.say(8, 0, &key, devices(&relay.owner, &take(BRANCH)["links"]));
     until("the copy to be read", || mark(&d) == Some(8)).await;
     assert!(machine(h) == noted);
     end(d).await;
@@ -177,7 +180,7 @@ async fn a_computer_nobody_paired_reads_nothing() {
             .is_some_and(|a| a.state.lock().unwrap().link == "open")
     })
     .await;
-    relay.say(4, &key, &devices(&relay.owner, &take(RENEWED)["links"]));
+    relay.say(4, 0, &key, devices(&relay.owner, &take(RENEWED)["links"]));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(machine(h).get("device").is_none());
     assert_eq!((mark(&d), relay.reads()), (None, 0));

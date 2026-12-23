@@ -17,12 +17,16 @@ export type SignInMode = "loading" | "off" | "github" | "dev";
 
 let mode: Promise<SignInMode> | null = null;
 
-/** Whether this relay has sign-in, and which; a relay that doesn't answer has none. */
 function signInMode(): Promise<SignInMode> {
   mode ??= run(
     relayFx.relayConfig(relayUrl()).pipe(
       Effect.map((c): SignInMode => (c.dev ? "dev" : c.githubSignIn && c.githubClientId ? "github" : "off")),
-      Effect.catchCause(() => Effect.succeed<SignInMode>("off")),
+      Effect.catchCause(() =>
+        Effect.sync((): SignInMode => {
+          mode = null;
+          return "off";
+        }),
+      ),
     ),
   );
   return mode;

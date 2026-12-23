@@ -17,7 +17,7 @@
 use crate::codex::Codex;
 use crate::mux::{CodexMux, Route};
 use crate::process::{Proc, ProcMsg};
-use crate::protocol::{Harness, Out};
+use crate::protocol::{Answered, Harness, Out};
 use crate::spec::{AgentEvent, SessionSpec};
 use crate::{HarnessKind, adapter, argv};
 use std::collections::{HashMap, VecDeque};
@@ -33,6 +33,8 @@ pub type AgentId = String;
 pub struct Knobs {
     /// Park an agent with nothing to answer after this long. `None` keeps harnesses running.
     pub park_after: Option<Duration>,
+    /// Its harness still runs a background command: park it this long after its last turn.
+    pub background_limit: Duration,
     /// A turn with no output for this long is a hang.
     pub stall: Duration,
     /// How long a stopped harness gets before its group is killed.
@@ -57,6 +59,7 @@ impl Default for Knobs {
     fn default() -> Self {
         Knobs {
             park_after: Some(Duration::from_secs(5 * 60)),
+            background_limit: Duration::from_secs(2 * 60 * 60),
             stall: Duration::from_secs(20 * 60),
             grace: Duration::from_secs(5),
             quick_end: Duration::from_secs(30),
@@ -81,30 +84,61 @@ impl Knobs {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Run(u64);
+
+impl Run {
+    fn next(&mut self) -> Run {
+        self.0 += 1;
+        *self
+    }
+}
+
 /// What the supervisor tells the daemon.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SupEvent {
     /// Something the agent's harness reported.
-    Agent { agent: AgentId, event: AgentEvent },
+    Agent {
+        agent: AgentId,
+        event: AgentEvent,
+    },
     /// A harness process started (or, shared, took on this agent's thread).
     Spawned {
         agent: AgentId,
         pid: u32,
         resume: Option<String>,
         shared: bool,
+        run: Run,
+    },
+    Compacted {
+        agent: AgentId,
+        run: Run,
+    },
+    Unanswered {
+        agent: AgentId,
+        error: String,
     },
     /// No process runs for the agent now. The session is kept for the next message.
     Parked {
         agent: AgentId,
         session: Option<String>,
     },
+    BackgroundCut {
+        agent: AgentId,
+        after: Duration,
+    },
     /// A turn gave no sign of life for this long; the harness is being restarted.
-    Stalled { agent: AgentId, quiet: Duration },
+    Stalled {
+        agent: AgentId,
+        quiet: Duration,
+    },
     /// The harness ended while it still owed an answer; it starts again after `after`.
     Reviving {
         agent: AgentId,
         after: Duration,
         resume: Option<String>,
+        fresh: bool,
+        run: Run,
     },
     /// The session can't be resumed, or kept failing: the next start is fresh.
     SessionDropped {
@@ -113,11 +147,20 @@ pub enum SupEvent {
         why: String,
     },
     /// Hung `stalls` times on the same work: not restarted until something new is delivered.
-    Stuck { agent: AgentId, stalls: u32 },
+    Stuck {
+        agent: AgentId,
+        stalls: u32,
+    },
     /// The harness couldn't be started at all.
-    Failed { agent: AgentId, error: String },
+    Failed {
+        agent: AgentId,
+        error: String,
+        given_again: bool,
+    },
     /// The agent is gone from the supervisor.
-    Ended { agent: AgentId },
+    Ended {
+        agent: AgentId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,9 +192,17 @@ pub enum Launch {
     Tmux(crate::tmux::TmuxSpec),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reminder {
+    pub text: String,
+    pub if_briefed: String,
+}
+
 enum Cmd {
     Add(AgentId, Box<Launch>, Option<String>),
     Deliver(AgentId, String),
+    Brief(AgentId, String, String),
+    Remind(AgentId, Run, Reminder),
     Interrupt(AgentId),
     Park(AgentId),
     End(AgentId),
@@ -178,6 +229,7 @@ impl Supervisor {
             slots: HashMap::new(),
             hosts: HashMap::new(),
             next_host: 1,
+            last_run: Run::default(),
             io_tx,
             closing: None,
         };
@@ -195,6 +247,21 @@ impl Supervisor {
     /// Gives the agent a message, starting its harness if it's parked.
     pub fn deliver(&self, agent: impl Into<AgentId>, text: impl Into<String>) {
         let _ = self.tx.send(Cmd::Deliver(agent.into(), text.into()));
+    }
+
+    pub fn brief(
+        &self,
+        agent: impl Into<AgentId>,
+        text: impl Into<String>,
+        standing: impl Into<String>,
+    ) {
+        let _ = self
+            .tx
+            .send(Cmd::Brief(agent.into(), text.into(), standing.into()));
+    }
+
+    pub fn remind(&self, agent: impl Into<AgentId>, run: Run, reminder: Reminder) {
+        let _ = self.tx.send(Cmd::Remind(agent.into(), run, reminder));
     }
 
     /// Stops the running turn. Claude Code can't do that mid-process, so its agent is parked instead.
@@ -243,13 +310,48 @@ enum State {
     Stuck,
 }
 
+#[derive(Default)]
+struct Owed {
+    text: String,
+    standing: Option<String>,
+    reminds: bool,
+}
+
+impl Owed {
+    fn forget_standing(&mut self) {
+        if let Some(old) = self.standing.as_mut().filter(|old| !old.is_empty()) {
+            self.text =
+                self.text
+                    .replacen(&format!("\n\n{old}"), "", 1)
+                    .replacen(old.as_str(), "", 1);
+            old.clear();
+        }
+    }
+}
+
+fn whole(parts: impl IntoIterator<Item = String>) -> String {
+    let said: Vec<String> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    said.join("\n\n")
+}
+
 struct Slot {
     launch: Launch,
     session: Option<String>,
     state: State,
     /// Messages delivered that no turn has answered yet, oldest first.
-    owed: VecDeque<String>,
+    owed: VecDeque<Owed>,
+    unsure: bool,
+    own_turn: bool,
+    background: Vec<String>,
+    cut: Vec<(String, Instant)>,
+    reminder: Option<String>,
+    fresh: bool,
+    briefed: bool,
+    unanswered: bool,
+    failed_starts: u32,
+    run: Run,
     began: Instant,
+    turned: Instant,
     last: Instant,
     resumed: Option<String>,
     said_started: bool,
@@ -257,6 +359,83 @@ struct Slot {
     quick_ends: u32,
     stalls: u32,
     pid: Option<u32>,
+}
+
+impl Slot {
+    fn owe(&mut self, more: Owed) {
+        if self.idle() {
+            self.last = Instant::now();
+        }
+        self.unsure = false;
+        self.owed.push_back(more);
+    }
+
+    fn idle(&self) -> bool {
+        !self.own_turn && (self.owed.is_empty() || self.unsure)
+    }
+
+    fn cut_background(&mut self) {
+        let now = Instant::now();
+        let cut = self.background.drain(..).map(|what| (what, now));
+        self.cut.extend(cut);
+    }
+
+    fn told_of_cut(&mut self) -> String {
+        let Some((_, first)) = self.cut.first() else {
+            return String::new();
+        };
+        let ago = match first.elapsed().as_secs() / 60 {
+            0 => "just now".to_owned(),
+            1 => "1 minute ago".to_owned(),
+            n @ 2..120 => format!("{n} minutes ago"),
+            n => format!("{} hours ago", n / 60),
+        };
+        let names: Vec<String> = self
+            .cut
+            .drain(..)
+            .map(|(what, _)| format!("“{what}”"))
+            .collect();
+        format!(
+            "Your harness was stopped {ago}, and what it ran in the background ended with it: {}. Start it again if you still need it.",
+            names.join(", ")
+        )
+    }
+
+    fn turn_ended(&mut self, answered: Answered) {
+        self.own_turn = false;
+        self.turned = Instant::now();
+        self.unsure = answered == Answered::OldestAtLeast;
+        let these = match answered {
+            Answered::Oldest | Answered::OldestAtLeast => vec![0],
+            Answered::These(these) => these,
+        };
+        let mut done = Vec::new();
+        for (n, owed) in std::mem::take(&mut self.owed).into_iter().enumerate() {
+            if these.contains(&n) {
+                done.push(owed);
+            } else {
+                self.owed.push_back(owed);
+            }
+        }
+        self.fresh &= !done.iter().any(|o| o.reminds || o.standing.is_some());
+        if done.iter().any(|o| o.reminds) && !self.owed.iter().any(|o| o.reminds) {
+            self.reminder = None;
+        }
+    }
+
+    fn revive(&mut self, agent: &AgentId, after: Duration) -> SupEvent {
+        self.reminder = None;
+        self.fresh |= self.session.is_none();
+        self.owed.iter_mut().for_each(Owed::forget_standing);
+        self.state = State::Reviving(Instant::now() + after);
+        SupEvent::Reviving {
+            agent: agent.clone(),
+            after,
+            resume: self.session.clone(),
+            fresh: self.fresh,
+            run: self.run,
+        }
+    }
 }
 
 enum Io {
@@ -299,6 +478,7 @@ struct Actor {
     slots: HashMap<AgentId, Slot>,
     hosts: HashMap<u64, Host>,
     next_host: u64,
+    last_run: Run,
     io_tx: mpsc::UnboundedSender<(u64, ProcMsg)>,
     closing: Option<(oneshot::Sender<()>, Instant)>,
 }
@@ -352,7 +532,18 @@ impl Actor {
                     session,
                     state: State::Parked,
                     owed: VecDeque::new(),
+                    unsure: false,
+                    own_turn: false,
+                    background: Vec::new(),
+                    cut: Vec::new(),
+                    reminder: None,
+                    fresh: false,
+                    briefed: false,
+                    unanswered: false,
+                    failed_starts: 0,
+                    run: self.last_run.next(),
                     began: now,
+                    turned: now,
                     last: now,
                     resumed: None,
                     said_started: false,
@@ -363,18 +554,32 @@ impl Actor {
                 };
                 self.slots.insert(agent, slot);
             }
-            Cmd::Deliver(agent, text) => {
-                let Some(slot) = self.slots.get_mut(&agent) else {
+            Cmd::Deliver(agent, text) => self.deliver(&agent, text, None),
+            Cmd::Brief(agent, text, standing) => self.deliver(&agent, text, Some(standing)),
+            Cmd::Remind(agent, run, reminder) => {
+                let Some(slot) = self.slots.get_mut(&agent).filter(|s| s.run == run) else {
                     return;
                 };
-                slot.owed.push_back(text.clone());
-                slot.stalls = 0;
+                let owes_brief = slot.owed.iter().any(|o| o.standing.is_some());
+                let text = if slot.briefed || owes_brief {
+                    reminder.if_briefed
+                } else {
+                    reminder.text
+                };
                 match slot.state {
-                    State::Parked | State::Stuck => self.wake(&agent, false),
-                    // A harness on its way out: the message waits for the next start.
-                    State::Live(_) if slot.stopping.is_some() => {}
-                    State::Live(host) => self.on_lane(host, &agent, |h, out| h.send(&text, out)),
-                    State::Reviving(_) => {}
+                    State::Parked | State::Stuck => {}
+                    State::Live(_) if slot.stopping.is_none() && text.is_empty() => {}
+                    State::Live(host) if slot.stopping.is_none() => {
+                        slot.owe(Owed {
+                            reminds: true,
+                            ..Owed::default()
+                        });
+                        slot.reminder = Some(text.clone());
+                        self.on_lane(host, &agent, |h, out| h.send(&text, out));
+                    }
+                    State::Live(_) | State::Reviving(_) => {
+                        slot.reminder = Some(text);
+                    }
                 }
             }
             Cmd::Interrupt(agent) => {
@@ -386,15 +591,22 @@ impl Actor {
                 if can {
                     if let Some(slot) = self.slots.get_mut(&agent) {
                         slot.owed.clear();
+                        slot.reminder = None;
                     }
                 } else {
+                    self.drop_owed(&agent);
                     self.stop(&agent, Why::Park);
                 }
             }
             Cmd::Park(agent) => match self.slots.get_mut(&agent) {
-                Some(slot) if matches!(slot.state, State::Live(_)) => self.stop(&agent, Why::Park),
+                Some(slot) if matches!(slot.state, State::Live(_)) => {
+                    self.drop_owed(&agent);
+                    self.stop(&agent, Why::Park);
+                }
                 Some(slot) => {
                     slot.owed.clear();
+                    slot.reminder = None;
+                    slot.run = self.last_run.next();
                     if slot.state != State::Parked {
                         slot.state = State::Parked;
                         let session = slot.session.clone();
@@ -457,25 +669,69 @@ impl Actor {
         }
     }
 
+    fn deliver(&mut self, agent: &AgentId, text: String, standing: Option<String>) {
+        let Some(slot) = self.slots.get_mut(agent) else {
+            return;
+        };
+        slot.briefed |= standing.is_some() && matches!(slot.state, State::Live(_));
+        slot.owe(Owed {
+            text: text.clone(),
+            standing,
+            reminds: false,
+        });
+        slot.stalls = 0;
+        match slot.state {
+            State::Parked => self.wake(agent, false),
+            State::Stuck => {
+                let resume = slot.session.clone();
+                slot.fresh |= resume.is_none();
+                let (fresh, run) = (slot.fresh, slot.run);
+                self.emit(SupEvent::Reviving {
+                    agent: agent.clone(),
+                    after: Duration::ZERO,
+                    resume,
+                    fresh,
+                    run,
+                });
+                self.wake(agent, false);
+            }
+            // A harness on its way out: the message waits for the next start.
+            State::Live(_) if slot.stopping.is_some() => {}
+            State::Live(host) => self.on_lane(host, agent, |h, out| h.send(&text, out)),
+            State::Reviving(_) => {}
+        }
+    }
+
     /// Starts (or revives) an agent's harness with everything it owes as the brief.
     fn wake(&mut self, agent: &AgentId, revive: bool) {
         let knobs = self.knobs.clone();
         let Some(slot) = self.slots.get_mut(agent) else {
             return;
         };
-        let mut parts: Vec<String> = slot.owed.drain(..).collect();
-        if revive {
-            parts.insert(0, knobs.revive_text.clone());
-        }
-        let brief = parts.join("\n\n");
+        let standing = slot.owed.iter().find_map(|o| o.standing.clone());
+        let untold = slot.cut.clone();
+        let cut = slot.told_of_cut();
+        let owed = whole(std::iter::once(cut).chain(slot.owed.drain(..).map(|o| o.text)));
+        slot.briefed = standing.is_some();
+        slot.unsure = false;
         // The brief is one turn, so it is one thing owed.
-        slot.owed.push_back(brief.clone());
+        slot.owed.push_back(Owed {
+            text: owed.clone(),
+            standing,
+            reminds: slot.reminder.is_some(),
+        });
+        let reminder = slot.reminder.clone().unwrap_or_default();
+        let notice = revive.then(|| knobs.revive_text.clone());
+        let brief = whole([reminder, notice.unwrap_or_default(), owed]);
+        let run = slot.run;
         let resume = slot.session.clone();
         let now = Instant::now();
         slot.began = now;
+        slot.turned = now;
         slot.last = now;
         slot.resumed = resume.clone();
         slot.said_started = false;
+        slot.unanswered = false;
         slot.stopping = None;
         let launch = slot.launch.clone();
         let started = match launch {
@@ -496,23 +752,38 @@ impl Actor {
                 if let Some(slot) = self.slots.get_mut(agent) {
                     slot.state = State::Live(host);
                     slot.pid = Some(pid);
+                    slot.failed_starts = 0;
                 }
                 self.emit(SupEvent::Spawned {
                     agent: agent.clone(),
                     pid,
                     resume,
                     shared,
+                    run,
                 });
             }
             Err(error) => {
+                let mut reviving = None;
                 if let Some(slot) = self.slots.get_mut(agent) {
-                    slot.state = State::Parked;
-                    slot.owed.clear();
+                    slot.run = self.last_run.next();
+                    if revive {
+                        slot.failed_starts += 1;
+                        reviving = Some(slot.revive(agent, knobs.backoff_for(slot.failed_starts)));
+                    } else {
+                        slot.state = State::Parked;
+                        slot.owed.clear();
+                        slot.reminder = None;
+                        slot.cut = untold;
+                    }
                 }
                 self.emit(SupEvent::Failed {
                     agent: agent.clone(),
                     error,
+                    given_again: revive,
                 });
+                if let Some(reviving) = reviving {
+                    self.emit(reviving);
+                }
             }
         }
     }
@@ -646,23 +917,50 @@ impl Actor {
             }
         }
         let now = Instant::now();
+        let background = |e: &AgentEvent| matches!(e, AgentEvent::Background { .. });
+        let only_background = !out.events.is_empty() && out.events.iter().all(background);
         if out.activity
             && let Some(slot) = self.slots.get_mut(agent)
+            && (slot.idle() || !only_background)
         {
             slot.last = now;
         }
+        let mut answered = out.answered;
+        let starts_turns = self
+            .hosts
+            .get(&host)
+            .and_then(|h| h.lanes.get(agent))
+            .is_some_and(|lane| lane.kind() == HarnessKind::Claude);
         for event in out.events {
+            let started = self.slots.get(agent).is_some_and(|s| s.said_started);
+            if let AgentEvent::TurnEnd {
+                ok: false, error, ..
+            } = &event
+                && (out.kill || !started)
+            {
+                self.unanswered(agent, error.clone().unwrap_or_default());
+                continue;
+            }
+            let mut compacted = None;
             if let Some(slot) = self.slots.get_mut(agent) {
-                slot.last = now;
+                if slot.idle() || !background(&event) {
+                    slot.last = now;
+                }
                 match &event {
-                    AgentEvent::Started { session_id, .. } if !session_id.is_empty() => {
-                        slot.session = Some(session_id.clone());
+                    AgentEvent::Started { session_id, .. } => {
+                        if !session_id.is_empty() {
+                            slot.session = Some(session_id.clone());
+                        }
                         slot.said_started = true;
+                        slot.own_turn = starts_turns;
+                        slot.unsure = false;
                     }
-                    AgentEvent::Started { .. } => slot.said_started = true,
-                    AgentEvent::TurnEnd { .. } => {
-                        slot.owed.pop_front();
+                    AgentEvent::Text { .. } | AgentEvent::Tool { .. } => slot.unsure = false,
+                    AgentEvent::Background { running } if slot.stopping.is_none() => {
+                        slot.background.clone_from(running);
                     }
+                    AgentEvent::TurnEnd { .. } => slot.turn_ended(std::mem::take(&mut answered)),
+                    AgentEvent::Compacted => compacted = Some(slot.run),
                     _ => {}
                 }
             }
@@ -670,6 +968,12 @@ impl Actor {
                 agent: agent.clone(),
                 event,
             });
+            if let Some(run) = compacted {
+                self.emit(SupEvent::Compacted {
+                    agent: agent.clone(),
+                    run,
+                });
+            }
         }
         if out.kill {
             let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
@@ -685,6 +989,26 @@ impl Actor {
         }
     }
 
+    fn unanswered(&mut self, agent: &AgentId, error: String) {
+        let Some(slot) = self.slots.get_mut(agent) else {
+            return;
+        };
+        slot.last = Instant::now();
+        if !std::mem::replace(&mut slot.unanswered, true) {
+            self.emit(SupEvent::Unanswered {
+                agent: agent.clone(),
+                error,
+            });
+        }
+    }
+
+    fn drop_owed(&mut self, agent: &AgentId) {
+        if let Some(slot) = self.slots.get_mut(agent) {
+            slot.owed.clear();
+            slot.unsure = false;
+        }
+    }
+
     /// Asks an agent's harness to end. Its exit then decides what happens next.
     fn stop(&mut self, agent: &AgentId, why: Why) {
         let Some(slot) = self.slots.get_mut(agent) else {
@@ -694,8 +1018,9 @@ impl Actor {
             return;
         };
         slot.stopping = Some(why);
+        slot.cut_background();
         if why == Why::Park {
-            slot.owed.clear();
+            slot.reminder = None;
         }
         let shared = self.hosts.get(&host).is_some_and(|h| h.mux.is_some());
         if shared {
@@ -813,13 +1138,18 @@ impl Actor {
             if let Some(lane) = h.lanes.get_mut(&agent) {
                 lane.closed(&mut out);
             }
-            out.writes.clear();
-            out.kill = false;
-            out.events.push(AgentEvent::Exit {
-                code,
-                error: error.clone(),
+            for event in out.events {
+                if let AgentEvent::TurnEnd { error, .. } = event {
+                    self.unanswered(&agent, error.unwrap_or_default());
+                }
+            }
+            self.emit(SupEvent::Agent {
+                agent: agent.clone(),
+                event: AgentEvent::Exit {
+                    code,
+                    error: error.clone(),
+                },
             });
-            self.apply(host, &agent, out);
             self.ended(&agent);
         }
     }
@@ -831,7 +1161,11 @@ impl Actor {
             return;
         };
         let why = slot.stopping.take();
+        slot.cut_background();
+        let own_turn = std::mem::take(&mut slot.own_turn);
         slot.pid = None;
+        slot.briefed = false;
+        slot.run = self.last_run.next();
         let session = slot.session.clone();
         match why {
             Some(Why::End) => {
@@ -844,11 +1178,18 @@ impl Actor {
             Some(Why::Park) => {
                 slot.state = State::Parked;
                 slot.quick_ends = 0;
-                let woken = !slot.owed.is_empty();
+                let woken = !slot.idle();
+                let cut = !slot.cut.is_empty() && !woken;
                 self.emit(SupEvent::Parked {
                     agent: agent.clone(),
                     session,
                 });
+                if cut {
+                    self.emit(SupEvent::BackgroundCut {
+                        agent: agent.clone(),
+                        after: knobs.background_limit,
+                    });
+                }
                 if woken {
                     // Something came in while it was stopping.
                     self.wake(agent, false);
@@ -890,6 +1231,7 @@ impl Actor {
             if slot.stalls >= knobs.stall_limit {
                 slot.state = State::Stuck;
                 slot.owed.clear();
+                slot.reminder = None;
                 events.push(SupEvent::Stuck {
                     agent: agent.clone(),
                     stalls: slot.stalls,
@@ -902,7 +1244,7 @@ impl Actor {
         }
         // runner.ts restarts a headless harness that died on its own even with nothing
         // owed, resuming its session; an interactive pane someone closed stays parked.
-        let crashed = why.is_none() && matches!(slot.launch, Launch::Headless(_));
+        let crashed = (why.is_none() || own_turn) && matches!(slot.launch, Launch::Headless(_));
         if slot.owed.is_empty() && !crashed {
             slot.state = State::Parked;
             events.push(SupEvent::Parked {
@@ -915,12 +1257,7 @@ impl Actor {
             } else {
                 knobs.backoff_for(slot.quick_ends.max(1))
             };
-            slot.state = State::Reviving(Instant::now() + after);
-            events.push(SupEvent::Reviving {
-                agent: agent.clone(),
-                after,
-                resume: slot.session.clone(),
-            });
+            events.push(slot.revive(agent, after));
         }
         for e in events {
             self.emit(e);
@@ -937,10 +1274,14 @@ impl Actor {
             match slot.state {
                 State::Live(host) if slot.stopping.is_none() => {
                     let quiet = now.saturating_duration_since(slot.last);
-                    if !slot.owed.is_empty() && quiet >= self.knobs.stall {
+                    if !slot.idle() && quiet >= self.knobs.stall {
                         stall.push((agent.clone(), quiet));
-                    } else if slot.owed.is_empty()
-                        && self.knobs.park_after.is_some_and(|after| quiet >= after)
+                    } else if slot.idle()
+                        && self.knobs.park_after.is_some_and(|after| {
+                            let turned = now.saturating_duration_since(slot.turned);
+                            slot.background.is_empty() && quiet >= after
+                                || turned >= after.max(self.knobs.background_limit)
+                        })
                     {
                         park.push(agent.clone());
                     } else {

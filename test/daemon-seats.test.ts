@@ -642,6 +642,10 @@ describe("presenceWords", () => {
     expect(presenceWords({ client: "daemon", reach: "listening", wake: "listener" }, now)).toBe("reachable · wakes via its background listener · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working" } }, now)).toBe("reachable · working; reads its messages when this turn ends · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle" } }, now)).toBe("reachable · idle · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle", tool: "waits for its command: Run the tests" } }, now)).toBe(
+      "reachable · idle; waits for its command: Run the tests · not read yet",
+    );
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "waiting", tool: "Bash" } }, now)).toBe("reachable · waiting for a person · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · activity unknown · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");

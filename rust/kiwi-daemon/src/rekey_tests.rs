@@ -19,6 +19,9 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
+#[path = "restored_tests.rs"]
+mod restored;
+
 pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
 #[derive(Default)]
@@ -357,20 +360,16 @@ impl FakeRelay {
     }
 
     fn post(&self, seq: u64, epoch: u64, key: &str) {
-        self.put(
+        self.say(
             seq,
             epoch,
             key,
-            &json!({"from": "kit", "text": format!("m{seq}")}),
+            json!({"from": "kit", "text": format!("m{seq}")}),
         );
     }
 
-    pub(crate) fn say(&self, seq: u64, key: &str, message: &Value) {
-        self.put(seq, 0, key, message);
-    }
-
-    fn put(&self, seq: u64, epoch: u64, key: &str, message: &Value) {
-        let sealed = seal(key, ROOM, message, false).unwrap();
+    pub(crate) fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
+        let sealed = seal(key, ROOM, &m, false).unwrap();
         let f =
             json!({"t": "msg", "seq": seq, "ts": 9, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
                 .to_string();

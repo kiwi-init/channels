@@ -33,6 +33,7 @@ export type Color = (typeof COLORS)[number]
 
 export interface Activity {
   state: CoreActivity["state"]
+  command?: CoreActivity["command"]
   tool?: string
   since?: number
   context?: { used: number; window?: number }
@@ -730,7 +731,7 @@ export interface Channel {
   loading?: boolean
   rosterPending?: true
   behind?: true
-  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; owner?: string }
+  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
 }
 
 export interface Computer {
@@ -958,6 +959,7 @@ export interface Actions {
   linkGithub(): void
   signInWithGithub(): void
   cancelGithubSignIn(): void
+  retrySignInCheck(): void
   unlinkGithub(): void
   installUpdate(): void
   checkUpdate(): Promise<UpdateCheck | null>
@@ -1044,7 +1046,11 @@ export interface App {
 }
 
 /** Signing in with GitHub, the first thing on a relay that takes it: where it stands. */
-export type GithubSignIn = { stage: "checking" } | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null } | { stage: "signed-in"; login: string }
+export type GithubSignIn =
+  | { stage: "checking" }
+  | { stage: "unreachable" }
+  | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null }
+  | { stage: "signed-in"; login: string }
 
 export function memberOf(channel: Pick<Channel, "people" | "former">, name: string): Person | undefined {
   return channel.people.find((p) => p.name === name) ?? channel.former?.find((p) => p.name === name)

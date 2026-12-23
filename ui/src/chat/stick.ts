@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react"
 
+import { onRefit } from "~/chat/hug"
 import { motionOk } from "~/kit/motion"
 
 const NEAR_BOTTOM = 48
@@ -226,7 +227,20 @@ export function useStick(following = true, still = false) {
     const watch = new ResizeObserver(settle)
     watch.observe(list)
     watch.observe(box)
-    return () => watch.disconnect()
+    let on = true
+    const forget = onRefit((rows) => {
+      if (!rows.some((row) => list.contains(row))) return
+      watch.unobserve(list)
+      settle()
+      requestAnimationFrame(() => {
+        if (on) watch.observe(list)
+      })
+    })
+    return () => {
+      on = false
+      forget()
+      watch.disconnect()
+    }
   }, [settle])
 
   useLayoutEffect(() => {

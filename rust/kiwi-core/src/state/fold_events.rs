@@ -20,6 +20,10 @@ use crate::room_rules::{dm_pair, in_room, leave_seal, root_of, self_only};
 use crate::scopes::read_scopes;
 use crate::serde_util::OMap;
 use crate::stage::{approved_at, same_head};
+use crate::state::assignments::{
+    Sender, claim_refusal, hold_refusal, holder_refusal, judge_refusal, move_refusal, moves,
+    place_in, reassign, save_snapshot, take_hold,
+};
 use crate::state::checkpoint_asks::{AskEvent, AskView, checkpoint_ask_refusal, keep_ask};
 use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv, step_mark};
 
@@ -47,9 +51,9 @@ use crate::steps::{
 };
 use crate::wire::{
     CheckpointOwed, ForkedFrom, GENERAL_ROOM, GithubNote, IssueRef, KeptEvidence, KeptHow,
-    MAX_CHARTER, MAX_NICKNAME, MAX_ROOMS, MAX_TAGS, MemberPicture, Message, PROOF_MAX, Power,
-    RoomMember, RoomSeal, TASK_TITLE_MAX_LENGTH, TaskState, Verdict, clean_forked_from,
-    has_landing, power_change, truthy,
+    MAX_CHARTER, MAX_NICKNAME, MAX_ROOMS, MAX_TAGS, MemberPicture, Message, NUMBERED_OPS,
+    PROOF_MAX, Power, RoomMember, RoomSeal, TASK_TITLE_MAX_LENGTH, TaskState, Verdict,
+    clean_forked_from, has_landing, power_change, truthy,
 };
 
 fn fork_mark(x: Option<&Value>) -> Option<ForkedFrom> {
@@ -853,6 +857,33 @@ impl Cursor {
                 }
             }
 
+            "numbered.set" => {
+                if !member.owner {
+                    self.no(seq, "only the owner turns numbered assignments on or off");
+                    return Ok(());
+                }
+                if ev.truthy("on") && m.ops.unwrap_or(0) < NUMBERED_OPS {
+                    self.no(
+                        seq,
+                        "numbered assignments are turned on from a newer version of Channels",
+                    );
+                    return Ok(());
+                }
+                if ev.truthy("on") {
+                    self.numbered = self.numbered.or(Some(seq));
+                } else {
+                    self.numbered = None;
+                    let ids: Vec<i64> = self.tasks.keys().copied().collect();
+                    for id in ids {
+                        if self.tasks[&id].assigned.is_some() || self.tasks[&id].freed.is_some() {
+                            let task = self.tasks.get_mut(&id).unwrap();
+                            task.assigned = None;
+                            task.freed = None;
+                        }
+                    }
+                }
+            }
+
             "asks.tap.set" => {
                 if !member.owner {
                     self.no(
@@ -1251,14 +1282,45 @@ impl Cursor {
                     .filter(|o| !o.is_empty() && *o != m.from && !self.departed(o))
                 {
                     self.no(seq, format!("{tid} is owned by {owner}"));
+                } else if let Some(w) =
+                    claim_refusal(self.numbered, task, &ev, &m.from, is_person(&member))
+                {
+                    self.no(seq, w);
                 } else {
+                    let numbered = self.numbered;
                     let task = self.tasks.get_mut(&id).unwrap();
+                    if let Some(n) =
+                        numbered.filter(|_| task.owner.as_deref() != Some(m.from.as_str()))
+                    {
+                        let hold = ev.str("hold").map(str::to_owned);
+                        reassign(n, task, seq, Some(&m.from), hold, place_in(&ev));
+                    }
                     task.owner = Some(m.from.clone());
                     if task.state == TaskState::Todo {
                         task.state = TaskState::Doing;
                     }
                     task.updated_at = at;
                     worked(task, &m.from);
+                }
+            }
+
+            "task.hold" => {
+                let Some(id) = ev.i64("task").filter(|id| self.tasks.contains_key(id)) else {
+                    self.no(seq, format!("no task T{}", jsv(ev.get("task"))));
+                    return Ok(());
+                };
+                let wrong = hold_refusal(self.numbered, &self.tasks[&id], ev.i64("on"), &m.from);
+                if let Some(w) = wrong {
+                    self.no(seq, w);
+                } else if let Some(n) = self.numbered {
+                    let hold = ev.str("hold").ok_or(Malformed)?.to_owned();
+                    take_hold(
+                        n,
+                        self.tasks.get_mut(&id).unwrap(),
+                        seq,
+                        hold,
+                        place_in(&ev),
+                    );
                 }
             }
 
@@ -1272,6 +1334,17 @@ impl Cursor {
                         seq,
                         format!("only a person or the lead deletes {}", task_id(id)),
                     );
+                } else if let Some(w) = holder_refusal(
+                    self.numbered,
+                    &self.tasks[&id],
+                    &ev,
+                    Sender {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead: self.leads(&member),
+                    },
+                ) {
+                    self.no(seq, w);
                 } else {
                     self.tasks.delete(&id);
                 }
@@ -1285,7 +1358,7 @@ impl Cursor {
                     return Ok(());
                 };
                 let task = &self.tasks[&id];
-                if task.owner.as_deref() != Some(m.from.as_str()) {
+                if self.numbered.is_none() && task.owner.as_deref() != Some(m.from.as_str()) {
                     self.no(
                         seq,
                         format!("only {}'s owner saves its snapshot", task_id(id)),
@@ -1297,12 +1370,22 @@ impl Cursor {
                         ev.0.as_object().cloned().unwrap_or_default();
                     facts.remove("op");
                     facts.remove("task");
+                    facts.remove("on");
                     facts.insert("seq".to_owned(), Value::from(seq));
                     facts.insert("by".to_owned(), Value::from(m.from.clone()));
                     facts.insert("ts".to_owned(), Value::from(at));
                     let snap: TaskSnapshot =
                         serde_json::from_value(Value::Object(facts)).map_err(|_| Malformed)?;
-                    self.tasks.get_mut(&id).unwrap().snapshot = Some(snap);
+                    let numbered = self.numbered;
+                    let task = self.tasks.get_mut(&id).unwrap();
+                    match numbered {
+                        None => task.snapshot = Some(snap),
+                        Some(n) => {
+                            if let Some(w) = save_snapshot(n, task, ev.i64("on"), snap) {
+                                self.no(seq, w);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1315,6 +1398,17 @@ impl Cursor {
                 let tid = task_id(id);
                 if task.state == TaskState::Done {
                     self.no(seq, format!("{tid} is already done"));
+                } else if let Some(w) = holder_refusal(
+                    self.numbered,
+                    task,
+                    &ev,
+                    Sender {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead: self.leads(&member),
+                    },
+                ) {
+                    self.no(seq, w);
                 } else if task.owner.as_deref() != Some(m.from.as_str())
                     && !is_person(&member)
                     && !self.leads(&member)
@@ -1353,6 +1447,17 @@ impl Cursor {
                     self.no(seq, format!("{} is already done", task_id(id)));
                 } else if or_none(task.owner.as_deref()).is_none() {
                     self.no(seq, format!("{} has no owner to go first for", task_id(id)));
+                } else if let Some(w) = holder_refusal(
+                    self.numbered,
+                    task,
+                    &ev,
+                    Sender {
+                        name: &m.from,
+                        person: is_person(&member),
+                        lead: self.leads(&member),
+                    },
+                ) {
+                    self.no(seq, w);
                 } else {
                     self.tasks.get_mut(&id).unwrap().first = Some(seq);
                 }
@@ -1367,15 +1472,21 @@ impl Cursor {
                 };
                 let edit: StepEdit = ev.typed("edit")?.ok_or(Malformed)?;
                 let lead = self.leads(&member);
-                let refused = step_edit_refusal(
-                    &self.tasks[&id],
-                    &edit,
-                    Editor {
+                let task = &self.tasks[&id];
+                let person = is_person(&member);
+                let sender = Sender {
+                    name: &m.from,
+                    person,
+                    lead,
+                };
+                let refused = holder_refusal(self.numbered, task, &ev, sender).or_else(|| {
+                    let editor = Editor {
                         name: &m.from,
-                        person: is_person(&member),
+                        person,
                         lead,
-                    },
-                );
+                    };
+                    step_edit_refusal(task, &edit, editor)
+                });
                 if let Some(r) = refused {
                     self.no(seq, r);
                 } else {
@@ -1785,6 +1896,9 @@ impl Cursor {
             first: None,
             snapshot: None,
             wait: None,
+            assigned: None,
+            freed: None,
+            past: None,
         };
         if let Some(steps) = &steps {
             seed_steps(&mut added, steps, false);
@@ -1801,6 +1915,9 @@ impl Cursor {
         step_mark!(closed, mark, m.seq, &m.from, at);
         see_answered(&mut added, &self.passed_asks, &mark);
         self.closed_notes(closed);
+        if let (Some(n), Some(owner)) = (self.numbered, added.owner.clone()) {
+            reassign(n, &mut added, seq, Some(&owner), None, None);
+        }
         self.tasks.insert(seq, added);
         Ok(())
     }
@@ -1812,6 +1929,15 @@ impl Cursor {
             return Ok(());
         };
         let tid = task_id(id);
+        let sender = Sender {
+            name: &m.from,
+            person: is_person(member),
+            lead: self.leads(member),
+        };
+        if let Some(w) = holder_refusal(self.numbered, &self.tasks[&id], &ev, sender) {
+            self.no(seq, w);
+            return Ok(());
+        }
         let prefix = self.branch_prefix.clone();
         if ev.has("step") {
             let step_id = match ev.get("step") {
@@ -1990,6 +2116,17 @@ impl Cursor {
         let run_id = run.as_ref().map(|r| r.0.as_str());
 
         let task = &self.tasks[&id];
+        let sender = Sender {
+            name: from,
+            person,
+            lead,
+        };
+        let late = holder_refusal(self.numbered, task, &ev, sender)
+            .or_else(|| move_refusal(self.numbered, task, &ev, ev_owner, sender));
+        if let Some(w) = late {
+            self.no(seq, w);
+            return Ok(());
+        }
         let review_refused = if ev.truthy("claim") {
             review_claim_refusal(task, from, ev_review.flatten())
         } else {
@@ -2082,6 +2219,9 @@ impl Cursor {
                 open.map(|i| &task.rounds[i]),
             )
         });
+        let verdict_wrong = verdict_wrong.or_else(|| {
+            judge_refusal(self.numbered, task, &ev, ev_review.flatten(), ev_at, sender)
+        });
         if let Some(w) = verdict_wrong {
             self.no(seq, w);
             return Ok(());
@@ -2115,7 +2255,8 @@ impl Cursor {
             );
             return Ok(());
         }
-        let reopens = landing_reopens(task, &change);
+        let moved = self.numbered.filter(|_| moves(task, ev_owner));
+        let reopens = moved.is_none() && landing_reopens(task, &change);
         let cancel = ev_state == Some("cancelled") && task.state != TaskState::Done;
         let lands = ev_verdict == Some("approved") && has_open_steps(task);
         let asked: Option<TaskState> = if ev_state == Some("cancelled") {
@@ -2361,6 +2502,9 @@ impl Cursor {
         }
         if let Some(o) = ev_owner {
             let next = or_none(o).map(str::to_owned);
+            if let Some(n) = moved {
+                reassign(n, task, seq, next.as_deref(), None, None);
+            }
             if or_none(task.owner.as_deref()).is_some() && next != task.owner {
                 task.handed_off = Some(HandedOff {
                     seq,

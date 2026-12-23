@@ -52,6 +52,8 @@ pub mod supervised;
 mod turn_reason;
 pub mod wake_log;
 mod wake_pane;
+#[cfg(windows)]
+mod win;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -417,6 +419,19 @@ impl Shared {
         swept
     }
 
+    pub(crate) fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
+    }
+
     pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
         self.agents
             .lock()
@@ -437,6 +452,26 @@ pub struct Daemon {
 
 pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+const SLOW_STEP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) async fn timed<T>(
+    say: &(dyn Fn(String) + Sync),
+    step: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let from = tokio::time::Instant::now();
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return done,
+        () = tokio::time::sleep(SLOW_STEP) => {}
+    }
+    say(format!("still {step} after {} s", SLOW_STEP.as_secs()));
+    let done = work.await;
+    say(format!("{step} took {:.1} s", from.elapsed().as_secs_f64()));
+    done
 }
 
 impl Daemon {
@@ -515,7 +550,10 @@ impl Daemon {
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
-                shared.host(&row);
+                let h = shared.host(&row);
+                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                    h.tell(agent::Ctl::Brief(String::new().into()));
+                }
             } else {
                 log(format!(
                     "{} in {}: its folder {} is gone, so it stays ended",
