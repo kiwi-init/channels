@@ -13,7 +13,7 @@ import { decodedWhole, GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, 
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
 import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
-import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
+import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
 type WholeLog = Effect.Success<ReturnType<Channel["fx"]["history"]>>;
@@ -445,7 +445,7 @@ export class SessionState {
       return this.whileOurs(moves);
     };
     yield* this.unheld;
-    return { messages: unread, state, commit };
+    return { messages: unread.map((m) => asKept(m, state)), state, commit };
   });
 
   readonly read = Effect.fn("AgentSession.read")({ self: this }, function* (this: SessionState, d: Delivery = {}) {
