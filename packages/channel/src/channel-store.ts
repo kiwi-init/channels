@@ -125,21 +125,17 @@ const merged = (prev: Message[], more: Message[]) => {
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
-const inTurn = <T>(load: () => Promise<T>): (() => Promise<T>) => {
-  let running: Promise<T> | null = null;
-  let next: Promise<T> | null = null;
-  const start = (): Promise<T> => {
-    const mine = load();
-    const ended = () => void (running = null);
-    running = mine;
-    void mine.then(ended, ended);
-    return mine;
+const newest = (): (() => () => boolean) => {
+  let asked = 0;
+  let shown = 0;
+  return () => {
+    const mine = ++asked;
+    return () => {
+      if (mine < shown) return false;
+      shown = mine;
+      return true;
+    };
   };
-  const again = (): Promise<T> => {
-    next = null;
-    return start();
-  };
-  return () => next ?? (running ? (next = running.then(again, again)) : start());
 };
 
 export class ChannelStore {
@@ -192,6 +188,12 @@ export class ChannelStore {
   private guardIn = false;
   private roomsIn = false;
   private closed = false;
+  private readonly askRequests = newest();
+  private readonly askTitle = newest();
+  private readonly askGuard = newest();
+  private readonly askRooms = newest();
+  private rosterLoad: Promise<boolean> | null = null;
+  private rosterAgain: Promise<boolean> | null = null;
   private snapshotNext = nextSnapshotTry(0, 0);
   private snapshotBusy = false;
   private checksBusy = false;
@@ -393,16 +395,18 @@ export class ChannelStore {
     }
   };
 
-  refreshRequests = inTurn(async (): Promise<void> => {
+  refreshRequests = async (): Promise<void> => {
     if (!this.ch.isOwner) return;
+    const fresh = this.askRequests();
     try {
       const lead = this.state.value.lead;
       const leadPk = lead ? this.roster.value.find((m) => m.active && m.name === lead)?.pk : undefined;
-      this.requests.value = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
+      const requests = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
+      if (fresh()) this.requests.value = requests;
     } catch (err) {
       this.onGone(err);
     }
-  });
+  };
 
   open(): () => void {
     this.closed = false;
@@ -479,7 +483,19 @@ export class ChannelStore {
     };
   }
 
-  private readonly loadRoster = inTurn(async (): Promise<boolean> => {
+  private loadRoster(): Promise<boolean> {
+    if (this.rosterLoad)
+      return (this.rosterAgain ??= this.rosterLoad.then(() => {
+        this.rosterAgain = null;
+        return this.loadRoster();
+      }));
+    const load = this.askRoster();
+    this.rosterLoad = load;
+    void load.then(() => (this.rosterLoad = null));
+    return load;
+  }
+
+  private async askRoster(): Promise<boolean> {
     if (this.closed) return false;
     try {
       const next = await this.ch.members();
@@ -491,7 +507,7 @@ export class ChannelStore {
       if (!this.closed) this.onGone(err);
       return false;
     }
-  });
+  }
 
   private keepWarm(): void {
     if (this.gone.value) return dropWarm(this.code);
@@ -534,16 +550,19 @@ export class ChannelStore {
     return () => clearTimeout(t);
   }
 
-  private readonly readInfo = inTurn(async (): Promise<void> => {
+  private async readInfo(): Promise<void> {
+    const [freshTitle, freshGuard, freshRooms] = [this.askTitle(), this.askGuard(), this.askRooms()];
     const title = this.ch
       .title()
       .then((name) => {
+        if (!freshTitle()) return;
         const stored = loadMember(this.code);
         if (name && stored && stored.name !== name) void renameChannel(this.code, name);
       })
       .catch(() => {});
     const guard = this.ch.guard().then(
       (g) => {
+        if (!freshGuard()) return;
         this.guardIn = true;
         this.guardFloor.value = g;
       },
@@ -551,13 +570,14 @@ export class ChannelStore {
     );
     const rooms = this.ch.rooms().then(
       (r) => {
+        if (!freshRooms()) return;
         this.roomsIn = true;
         this.roomsFloor.value = r;
       },
       () => {},
     );
     await Promise.all([title, guard, rooms]);
-  });
+  }
 
   private follow(): () => void {
     if (this.human === null) return () => {};
