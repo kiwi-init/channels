@@ -404,23 +404,45 @@ fn holder(path: &Path) -> Option<(Option<u32>, Duration)> {
 
 /// Whether a process with this pid exists.
 pub fn running(pid: u32) -> bool {
+    alive(pid) == Alive::Runs
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alive {
+    Runs,
+    Gone,
+    Unknown,
+}
+
+pub fn alive(pid: u32) -> Alive {
     #[cfg(unix)]
     {
+        use rustix::io::Errno;
         let Some(p) = i32::try_from(pid)
             .ok()
             .and_then(rustix::process::Pid::from_raw)
         else {
-            return false;
+            return Alive::Gone;
         };
         match rustix::process::test_kill_process(p) {
-            Ok(()) => true,
-            Err(e) => e == rustix::io::Errno::PERM,
+            Ok(()) | Err(Errno::PERM) => Alive::Runs,
+            Err(Errno::SRCH) => Alive::Gone,
+            Err(_) => Alive::Unknown,
         }
     }
     #[cfg(windows)]
     {
-        crate::win::running(pid)
+        crate::win::alive(pid)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn brief_process() -> std::process::Child {
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--help")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
 }
 
 #[cfg(test)]
@@ -441,6 +463,15 @@ mod tests {
         fs::write(&p, "999999").unwrap();
         let l = DaemonLock::take(&p).unwrap();
         assert!(l.owned());
+    }
+
+    #[test]
+    fn a_process_runs_until_it_has_ended() {
+        assert_eq!(alive(std::process::id()), Alive::Runs);
+        let mut ended = brief_process();
+        ended.wait().unwrap();
+        assert_eq!(alive(ended.id()), Alive::Gone);
+        assert!(!running(ended.id()));
     }
 
     fn age_back(p: &Path, by: Duration) {
