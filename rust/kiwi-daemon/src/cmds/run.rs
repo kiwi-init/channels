@@ -1717,6 +1717,7 @@ mod tests {
         d.wait().await;
     }
 
+    #[cfg(unix)]
     struct Desk {
         _tmp: tempfile::TempDir,
         home: PathBuf,
@@ -1725,6 +1726,7 @@ mod tests {
         d: Daemon,
     }
 
+    #[cfg(unix)]
     const ROOM: &str = "abababababababababababababababab";
 
     #[cfg(unix)]
@@ -1804,6 +1806,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn git(dir: &Path, args: &[&str]) {
         let ran = std::process::Command::new("git")
             .arg("-C")
