@@ -540,8 +540,6 @@ function withCompact(c: Channel, approved: boolean): Channel {
 export type Scenario =
   | "full"
   | "agent-limit"
-  | "agent-late"
-  | "waiting-failing"
   | "lead-off"
   | "lead-busy"
   | "side-unread"
@@ -602,6 +600,8 @@ export type Scenario =
   | "task-quote"
   | "task-quote-read-only"
   | "github-checking"
+  | "agent-late"
+  | "waiting-failing"
   | "thread-fetching"
   | "thread-unloaded"
   | "specs"
@@ -804,7 +804,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                                                   ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
                                                                   : DEMO_CHANNEL,
       DEMO_EMPTY,
-      scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request: the relay answered 400" } } : DEMO_WAITING,
+      scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,
       scenario === "member" ? DEMO_GUEST_MEMBER : DEMO_GUEST,
     ].map((c) => [c.code, { ...c, docs: demoDocs(c.code) }])

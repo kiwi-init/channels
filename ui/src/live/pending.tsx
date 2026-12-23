@@ -4,7 +4,7 @@ import { decodeJoinCode } from "@kiwi/core/crypto.ts"
 import { type PendingJoin } from "@kiwi/channel/store.ts"
 import { t } from "~/i18n/i18n"
 import { inviteOwner } from "~/live/invites"
-import { OPEN_POLL_MS, pollJoin, type JoinNews } from "~/live/pending-joins"
+import { hearJoin, type JoinNews } from "~/live/pending-joins"
 import { closeOpened, publish } from "~/live/store"
 import type { Channel } from "~/model"
 
@@ -13,7 +13,7 @@ const sameNews = (a: JoinNews, b: JoinNews): boolean => JSON.stringify(a) === JS
 function waitingOn(news: JoinNews): Pick<NonNullable<Channel["waiting"]>, "state" | "problem"> {
   switch (news.kind) {
     case "failing":
-      return { state: "waiting", problem: t("live.pending.check.failed", { why: news.why }) }
+      return { state: "waiting", problem: t("live.pending.check.failed") }
     case "waiting":
     case "unreachable":
     case "declined":
@@ -40,7 +40,7 @@ export const OpenPending = memo(function OpenPending({ pending }: { pending: Pen
 
   useEffect(
     () =>
-      pollJoin(pending, OPEN_POLL_MS, (next) => {
+      hearJoin(pending, (next) => {
         setNews((was) => (sameNews(was, next) ? was : next))
         if (next.kind === "waiting") setVerify(next.code ?? "")
       }),

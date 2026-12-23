@@ -100,7 +100,7 @@ export default {
   "live.pending.title.owner": "{owner}'s channel",
   "live.pending.title.code": "Channel {id}",
   "live.pending.title": "A channel",
-  "live.pending.check.failed": "Couldn't check the request: {why}",
+  "live.pending.check.failed": "Couldn't check the request. Still trying…",
   "live.wakes.desktop.only": "Only the desktop app wakes agents on this computer",
   "live.wakes.not.here": "{agent} doesn't run on this computer, so it can't wake it",
   "live.computer.desktop.only": "this needs the Channels desktop app",

@@ -13,7 +13,7 @@ import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { lineOf } from "~/v2/lead-state"
 import { makeHolds, type Held } from "~/v2/agent-holds"
-import { forgetJoined, forgetStarting, isLate, spawnIn, startingIn, subscribeStarting, type Starting } from "~/v2/spawning"
+import { forgetJoined, forgetStarting, hasJoined, isLate, spawnIn, startingIn, subscribeStarting, undoStarting, type Starting } from "~/v2/spawning"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Title } from "~/kit/title"
 import { spawnChoices } from "~/live/harness-rows"
@@ -209,9 +209,9 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
   const rows = () => startingIn(channel.code)
   const starting = useSyncExternalStore(subscribeStarting, rows, rows)
   const now = useNow(starting.length ? 5_000 : null)
-  const here = new Set(agents.map((p) => p.name))
-  const joined = [...here].join(" ")
-  useEffect(() => forgetJoined(channel.code, new Set(joined.split(" "))), [channel.code, joined, starting])
+  const here = agents.map((p) => p.name).join(" ")
+  const known = channel.people.map((p) => p.name).join(" ")
+  useEffect(() => forgetJoined(channel.code, new Set(here.split(" ")), new Set(known.split(" ")), now), [channel.code, here, known, now, starting])
   const spawn = (role: string, harness: SpawnHarness) => {
     haptic("alignment")
     const start = () => app.actions.spawnAgent(channel.code, role, roleWord(role))
@@ -222,14 +222,11 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
   }
   const cancel = (s: Starting & { late: boolean }) => {
     haptic("levelChange")
-    if (s.handle && !s.late) app.actions.stopAgent(channel.code, s.handle)
-    forgetStarting(channel.code, s.id)
+    if (s.late) forgetStarting(channel.code, s.id)
+    else undoStarting(channel.code, s.id, (handle) => app.actions.stopAgent(channel.code, handle))
   }
-  const known = new Set(channel.people.map((p) => p.name))
-  const shownStarting = starting.flatMap((s) => {
-    const late = isLate(s, now)
-    return s.handle && (late ? known : here).has(s.handle) ? [] : [{ ...s, late }]
-  })
+  const [hereNow, knownNow] = [new Set(here.split(" ")), new Set(known.split(" "))]
+  const shownStarting = starting.filter((s) => !hasJoined(s, hereNow, knownNow, now)).map((s) => ({ ...s, late: isLate(s, now) }))
   const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
   return (
     <>

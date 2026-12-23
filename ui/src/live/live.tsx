@@ -33,6 +33,7 @@ import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
 import { pairThisComputer } from "~/live/pair-computer"
 import type { Go } from "~/nav"
+import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
 
@@ -129,7 +130,8 @@ export function useLive(open: string | null): App {
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
   useDuties(rows, useSecrets().person?.pk)
-  useWaitingJoins(open)
+  useWaitingJoins()
+  useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
   const harnesses = useHarnesses()
   const ownPersonalities = useOwnPersonalities()
