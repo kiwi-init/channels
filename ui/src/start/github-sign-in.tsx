@@ -114,6 +114,21 @@ function Checking() {
   )
 }
 
+function Unreachable() {
+  const { app } = useApp()
+  return (
+    <div className="start-first-box">
+      <Mark />
+      <p className="start-lede" role="status">
+        {t("start.waiting.unreachable")}
+      </p>
+      <button type="button" className="btn is-primary start-gh" autoFocus onClick={() => app.actions.retrySignInCheck()}>
+        {t("start.enroll.missed.again")}
+      </button>
+    </div>
+  )
+}
+
 const OTHER_MS = 5000
 
 export default function GithubSignIn({ signIn }: { signIn: SignIn }) {
@@ -128,6 +143,7 @@ export default function GithubSignIn({ signIn }: { signIn: SignIn }) {
     return () => clearTimeout(timer)
   }, [going, enrollBegin])
   if (signIn.stage === "checking" || going) return <Checking />
+  if (signIn.stage === "unreachable") return <Unreachable />
   return (
     <div className="start-first-box">
       <Mark />
