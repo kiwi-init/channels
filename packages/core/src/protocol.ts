@@ -6,7 +6,7 @@
 
 import { wellFormedArtifact, wellFormedCheck, wellFormedRunId, type CheckArtifact, type CheckAsk } from "./checks.ts";
 import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
-import { wellFormedStepEdit, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
+import { wellFormedStepEdit, wellFormedStepId, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
 import { DEVICE_BRANCHES_MAX, DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
 import { wellFormedSnapshot, type SnapshotFacts } from "./task-snapshot.ts";
 import { isHoldId, isTaskPlace, type TaskPlace } from "./task-place.ts";
@@ -313,6 +313,7 @@ export type Event =
       link?: number;
       on?: number;
       seen?: number;
+      step?: string;
     }
   | { op: "task.first"; task: number; on?: number; seen?: number }
   | { op: "task.nudge"; task: number; mover: string; since: number; step: NudgeStep; day?: number; wake?: WakeSeen; waited?: string }
@@ -323,7 +324,7 @@ export type Event =
   | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number; seen?: number }
   | ({ op: "task.landed"; task: number; on?: number; seen?: number } & StepLanded)
   | { op: "task.steps"; task: number; edit: StepEdit; on?: number; seen?: number }
-  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number; round?: number; at?: string }
+  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number; round?: number; at?: string; step?: string }
   /** What a member is and has, said by itself: where it runs, what runs it, what it can use. Shown in People. */
   | ({ op: "card" } & Card)
   /** Claims are gone. Older clients still send these; they fold to nothing. */
@@ -1319,7 +1320,7 @@ function eventCheck(ev: unknown): boolean | null {
     case "task.steps":
       return n(e.task) && opt(e.on, n) && opt(e.seen, n) && wellFormedStepEdit(e.edit);
     case "task.delete":
-      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500)) && opt(e.round, isRoundNumber) && opt(e.at, isRoundPin);
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500)) && opt(e.round, isRoundNumber) && opt(e.at, isRoundPin) && opt(e.step, wellFormedStepId);
     case "task.update":
       return (
         n(e.task) &&
@@ -1356,6 +1357,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.link === undefined || (Number.isSafeInteger(e.link) && (e.link as number) > 0)) &&
         opt(e.on, n) &&
         opt(e.seen, n) &&
+        opt(e.step, wellFormedStepId) &&
         opt(e.proof, (x): x is { url: string; label?: string } => {
           const p = x as { url?: unknown; label?: unknown } | null;
           return (

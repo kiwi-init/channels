@@ -10,9 +10,14 @@ use crate::hooks::procs;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
 use crate::store::Store;
-use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, seen_by};
+use kiwi_core::membership::inline_text;
+use kiwi_core::state::assignments::{
+    PAST_ASSIGNMENTS_KEPT, assignment_of, ends, landing_step, seen_by,
+};
+use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::{ChannelState, Task};
+use kiwi_core::state::types::{ChannelState, LandingStep, StepEnd, StepProgress, Task};
+use kiwi_core::steps::{current_step, landed_step_refusal, step_by_id, step_text};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
 use kiwi_core::wire::TaskState;
 use serde::{Deserialize, Serialize};
@@ -32,6 +37,7 @@ const NUMBERED_OPS: [&str; 9] = [
     "task.delete",
 ];
 const SESSION: &str = "This session hasn't";
+const WORDS_SHOWN: i64 = 80;
 const NOTE_FIELDS: [&str; 3] = ["op", "task", "note"];
 
 #[derive(Clone, Debug)]
@@ -467,6 +473,52 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
     Ok(ev)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaidFor {
+    ThisStep,
+    EndedStep,
+}
+
+fn at_step(task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
+    if !ends(&Ev(&ev)) {
+        return Ok(ev);
+    }
+    let open = landing_step(task);
+    let shown = match known {
+        Known::Nothing => return Ok(ev),
+        Known::Now => open.map(|s| s.id.as_str()),
+        Known::Read { looks, reads } => looks.landing_shown(task.id, *reads).flatten(),
+    };
+    if shown != open.map(|s| s.id.as_str()) {
+        let id = task_id(task.id);
+        let what = match open {
+            Some(step) => format!("{id} is at step {} now", words_of(step)),
+            None => format!("{id} has no landing step open now"),
+        };
+        return Err(reread(SESSION, &what, task.id));
+    }
+    if let Some(step) = shown {
+        ev["step"] = json!(step);
+    }
+    Ok(ev)
+}
+
+pub(super) fn words_of(step: &LandingStep) -> String {
+    step_text(&step.id, &inline_text(&step.words, WORDS_SHOWN))
+}
+
+fn ended_by(step: &LandingStep) -> Option<(&str, bool)> {
+    let StepProgress::Ended { end } = &step.progress else {
+        return None;
+    };
+    Some(match end {
+        StepEnd::Said { by, .. } => (by, true),
+        StepEnd::Detected { by, .. } | StepEnd::Skipped { by, .. } | StepEnd::Landed { by, .. } => {
+            (by, false)
+        }
+    })
+}
+
 pub(super) fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
     let id = task_id(task);
     rejected(match start {
@@ -608,9 +660,10 @@ impl Session {
             }
             ev = seen(numbered, task, ev, &known)?;
             if op != "task.claim" || !free(task) {
-                return Ok(ev);
+                return at_step(task, ev, &known);
             }
         }
+        ev = at_step(task, ev, &known)?;
         let mut record = self.hold_record(store, id)?;
         let before = record.clone();
         let place = place_at(cwd.as_deref()).await;
@@ -655,6 +708,85 @@ impl Session {
         }
         let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
         who.session().map(str::to_string)
+    }
+
+    pub(super) async fn step_to_end(
+        &self,
+        store: &Store,
+        numbered: Option<i64>,
+        task: &Task,
+        said: Option<&str>,
+        again: impl Fn(&str, SaidFor) -> String,
+    ) -> Result<String, SendError> {
+        let id = task_id(task.id);
+        let steps = task.steps.as_deref();
+        let open = current_step(steps);
+        let none_left = || rejected(format!("{id} has no step left to end"));
+        if self.person {
+            let step = said.or_else(|| open.map(|s| s.id.as_str()));
+            return step.map(str::to_string).ok_or_else(none_left);
+        }
+        let read = match said {
+            Some(_) => None,
+            None => {
+                let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
+                if let Some(numbered) = numbered {
+                    let landed = json!({ "op": "task.landed", "task": task.id });
+                    self.known(store, &who, numbered, task, &landed)?;
+                }
+                match (&who, started(store)) {
+                    (Who::Loop, _) => open.map(|s| s.id.clone()),
+                    (Who::Session { id: session, .. }, Started::After(reads)) => {
+                        let looks = self.looks(store, session);
+                        let shown = looks.step_shown(task.id, reads).flatten();
+                        shown.map(str::to_string)
+                    }
+                    (Who::Session { .. }, Started::Unknown(_)) | (Who::Unknown, _) => None,
+                }
+            }
+        };
+        let endable = open.filter(|s| {
+            task.state == TaskState::Landing && landed_step_refusal(task.id, steps, &s.id).is_none()
+        });
+        let go_on = |open: &LandingStep, words: SaidFor| match endable {
+            Some(_) => format!(
+                "Once {} is finished, end it with `{}`",
+                open.id,
+                again(&open.id, words)
+            ),
+            None => format!("Look at it with `kiwi task show {id}`"),
+        };
+        let Some(named) = said.map(str::to_string).or(read) else {
+            let open = open.ok_or_else(none_left)?;
+            if endable.is_none() {
+                return Ok(open.id.clone());
+            }
+            return Err(rejected(format!(
+                "{id} is at step {} and this command doesn't come from a session that read it, so nothing was sent. {}",
+                words_of(open),
+                go_on(open, SaidFor::ThisStep)
+            )));
+        };
+        let step = step_by_id(steps, &named);
+        let ended = step.and_then(ended_by);
+        let retry = ended.is_some_and(|(by, said)| said && by == self.me());
+        let moved = ended.is_some() || (said.is_none() && open.is_none_or(|s| s.id != named));
+        if !moved || retry {
+            return Ok(named);
+        }
+        let named = step.map_or(named, words_of);
+        let was = match ended {
+            Some((by, _)) => format!("step {named} of {id} has already ended (by {by})"),
+            None => format!("step {named} of {id}, the one this session read, isn't open now"),
+        };
+        Err(rejected(match open {
+            Some(open) => format!(
+                "{was}, so nothing was sent. The open step is {}. {}",
+                words_of(open),
+                go_on(open, SaidFor::EndedStep)
+            ),
+            None => format!("{was}, and no step is open now: nothing was sent"),
+        }))
     }
 
     fn known(

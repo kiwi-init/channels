@@ -1722,6 +1722,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && opt(g("why"), |x| str_ok(Some(x), 500))
                 && (g("round").is_none() || pos(g("round")))
                 && opt(g("at"), round_pin)
+                && opt(g("step"), crate::steps::well_formed_step_id)
         }
         "task.update" => {
             let state = g("state");
@@ -1765,6 +1766,7 @@ pub fn event_check(ev: &Value) -> Option<bool> {
                 && (g("link").is_none() || pos(g("link")))
                 && opt(g("on"), |x| nat(Some(x)))
                 && opt(g("seen"), |x| nat(Some(x)))
+                && opt(g("step"), crate::steps::well_formed_step_id)
                 && opt(g("proof"), update_proof)
         }
         "card" => {

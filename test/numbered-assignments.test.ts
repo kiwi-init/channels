@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { EVENT_OPS_VERSION, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
 import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
-import { seenBy } from "@kiwi/core/state/assignments.ts";
+import { landingStep, seenBy } from "@kiwi/core/state/assignments.ts";
 
 const HEAD = "a".repeat(40);
 const NEXT = "b".repeat(40);
@@ -51,12 +51,14 @@ const state = () => {
 };
 const SEEN = ["task.update", "task.claim", "task.first", "task.delete", "task.wait", "task.wait.end", "task.landed", "task.steps"];
 const seenNow = (id: number): number => seenBy(state().numbered!, task(id));
+const endsTask = (ev: Event): boolean => ev.op === "task.delete" || (ev.op === "task.update" && (ev.state === "done" || ev.state === "cancelled"));
 
 async function send(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
   const now = fold(log, roster, seq);
   const about = "task" in ev && ev.task !== undefined && SEEN.includes(ev.op) ? now.tasks.get(ev.task) : undefined;
   if (now.numbered === null || !about || about.owner === from || "on" in ev || "seen" in ev) return raw(from, ev, ops);
-  return raw(from, { ...ev, seen: seenBy(now.numbered, about) } as Event, ops);
+  const step = endsTask(ev) && !("step" in ev) ? landingStep(about)?.id : undefined;
+  return raw(from, { ...ev, seen: seenBy(now.numbered, about), ...(step ? { step } : {}) } as Event, ops);
 }
 
 const task = (id: number) => state().tasks.get(id)!;
@@ -697,6 +699,10 @@ test("the new events and fields are checked before they reach the fold", () => {
       expect([ev.op, ok({ ...ev, task: 1, [field]: 3 })]).toEqual([ev.op, true]);
       expect([ev.op, field, ok({ ...ev, task: 1, [field]: "3" })]).toEqual([ev.op, field, false]);
     }
+  for (const ev of [{ op: "task.delete" }, { op: "task.update", state: "cancelled" }]) {
+    expect(ok({ ...ev, task: 1, step: "s2" })).toBe(true);
+    for (const step of ["2", "s0", "", 2]) expect([ev.op, step, ok({ ...ev, task: 1, step })]).toEqual([ev.op, step, false]);
+  }
   expect(ok({ op: "task.delete", task: 1, round: 2, at: HEAD })).toBe(true);
   for (const bad of [{ round: 0 }, { round: "2" }, { at: " " }, { at: "a\nb" }, { at: 3 }]) expect([bad, ok({ op: "task.delete", task: 1, ...bad })]).toEqual([bad, false]);
 });
@@ -795,5 +801,75 @@ describe("a person's decision", () => {
       expect([ev, refusal(await decision(ev))]).toEqual([ev, undefined]);
     await send("jon", { op: "numbered.set", on: false });
     expect(refusal(await decision({ op: "task.update", task: t, state: "done" }))).toBeUndefined();
+  });
+});
+
+describe("ending a task counts for the landing step its sender saw", () => {
+  const ENDINGS: { name: string; ev: (id: number) => Event }[] = [
+    { name: "done", ev: (id) => ({ op: "task.update", task: id, state: "done" }) },
+    { name: "cancel", ev: (id) => ({ op: "task.update", task: id, state: "cancelled", note: "no" }) },
+    { name: "close", ev: (id) => ({ op: "task.update", task: id, state: "done", close: "not needed" }) },
+    { name: "delete", ev: (id) => ({ op: "task.delete", task: id }) },
+  ];
+  const steps = [
+    { words: "merge", by: "rev" },
+    { words: "release", by: "rev" },
+  ];
+  async function landing(): Promise<number> {
+    const t = await send("owl", { op: "task.add", title: "Work", owner: "ann", review: "rev", steps });
+    const h = task(t).assigned ? await hold("ann", t, t) : undefined;
+    await send("ann", { op: "task.update", task: t, state: "review", at: HEAD, ...(h ? { on: h } : {}) });
+    await send("rev", { op: "task.update", task: t, state: "done", verdict: "approved", round: 1, at: HEAD });
+    expect(landingStep(task(t))?.id).toBe("s1");
+    return t;
+  }
+  const endFirst = async (t: number) => expect(refusal(await send("rev", { op: "task.landed", task: t, step: "s1" }))).toBeUndefined();
+
+  for (const from of ["jon", "owl"])
+    for (const { name, ev } of ENDINGS)
+      test(`${name} by ${from === "jon" ? "a person" : "the lead"}: refused when another step is open by then, and judged as before after a fresh look`, async () => {
+        await on();
+        const t = await landing();
+        const seen = seenNow(t);
+        await endFirst(t);
+        const before = task(t);
+        expect(refusal(await raw(from, { ...ev(t), seen, step: "s1" } as Event))).toBe(`T${t} is at step s2 “release” now, not at s1: nothing changed, look at it again and decide`);
+        expect(refusal(await raw(from, { ...ev(t), seen } as Event))).toBe(
+          `T${t} is at step s2 “release” now, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back`,
+        );
+        expect(task(t)).toEqual(before);
+        const fresh = refusal(await raw(from, { ...ev(t), seen, step: "s2" } as Event));
+        if (name === "done") expect(fresh).toMatch(/lands by its step|needs review by rev/);
+        else expect([fresh, state().tasks.get(t)?.state]).toEqual([undefined, name === "delete" ? undefined : "done"]);
+      });
+
+  test("the owner's own late cancel is refused too", async () => {
+    await on();
+    const t = await landing();
+    const cancel = { op: "task.update", task: t, state: "cancelled", note: "no", on: task(t).assigned!.seq } as const;
+    await endFirst(t);
+    expect(refusal(await raw("ann", { ...cancel, step: "s1" }))).toContain("is at step s2 “release” now, not at s1");
+    expect(refusal(await raw("ann", { ...cancel, step: "s2" }))).toBeUndefined();
+  });
+
+  test("a task that left landing since is refused, and one that isn't landing names no step", async () => {
+    await on();
+    const t = await landing();
+    await send("jon", { op: "task.update", task: t, state: "doing" });
+    const seen = seenNow(t);
+    const cancel = { op: "task.update", task: t, state: "cancelled", note: "no", seen } as const;
+    expect(refusal(await raw("jon", { ...cancel, step: "s1" }))).toBe(`T${t} was at step s1 and has no step open now: nothing changed, look at it again and decide`);
+    expect(refusal(await raw("jon", cancel))).toBeUndefined();
+    expect(task(t)).toMatchObject({ state: "done", cancelled: true });
+  });
+
+  test("with numbering off a step on the event changes nothing", async () => {
+    for (const { ev } of ENDINGS.filter((e) => e.name !== "done"))
+      for (const step of [{}, { step: "s1" }]) {
+        const t = await landing();
+        await endFirst(t);
+        expect(refusal(await raw("jon", { ...ev(t), ...step } as Event))).toBeUndefined();
+        expect(state().tasks.get(t)?.state).not.toBe("landing");
+      }
   });
 });

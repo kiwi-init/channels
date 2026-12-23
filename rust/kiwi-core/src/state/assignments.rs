@@ -3,7 +3,8 @@ use serde_json::Value;
 use crate::js;
 use crate::state::fold::Ev;
 use crate::state::tasks::{open_round, revised_out, task_id};
-use crate::state::types::{Assigned, PastAssignment, RoundResult, Task, TaskSnapshot};
+use crate::state::types::{Assigned, LandingStep, PastAssignment, RoundResult, Task, TaskSnapshot};
+use crate::steps::{current_step, step_text};
 use crate::task_place::TaskPlace;
 use crate::wire::TaskState;
 
@@ -120,8 +121,44 @@ fn decision_refusal(numbered: i64, task: &Task, ev: &Ev) -> Option<String> {
     ))
 }
 
+pub fn landing_step(task: &Task) -> Option<&LandingStep> {
+    current_step(task.steps.as_deref()).filter(|_| task.state == TaskState::Landing)
+}
+
+pub fn ends(ev: &Ev) -> bool {
+    ev.op() == "task.delete"
+        || (ev.op() == "task.update" && matches!(ev.str("state"), Some("done" | "cancelled")))
+}
+
+fn step_refusal(task: &Task, ev: &Ev) -> Option<String> {
+    let open = landing_step(task);
+    let said = ev.str("step");
+    if !ends(ev) || said == open.map(|s| s.id.as_str()) {
+        return None;
+    }
+    let id = task_id(task.id);
+    let Some(open) = open else {
+        return Some(format!(
+            "{id} was at step {} and has no step open now: nothing changed, look at it again and decide",
+            said.unwrap_or_default()
+        ));
+    };
+    let now = format!("{id} is at step {} now", step_text(&open.id, &open.words));
+    Some(match said {
+        None => format!(
+            "{now}, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back"
+        ),
+        Some(said) => format!("{now}, not at {said}: nothing changed, look at it again and decide"),
+    })
+}
+
 pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
     let switch = numbered?;
+    assignment_refusal(switch, task, ev, from).or_else(|| step_refusal(task, ev))
+}
+
+fn assignment_refusal(switch: i64, task: &Task, ev: &Ev, from: Sender) -> Option<String> {
+    let numbered = Some(switch);
     if from.person {
         return decision_refusal(switch, task, ev);
     }

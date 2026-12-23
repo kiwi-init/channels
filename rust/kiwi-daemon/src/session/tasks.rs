@@ -1343,8 +1343,8 @@ impl Session {
         self.confirm(store, seq).await
     }
 
-    /// tasks.ts taskLanded: end landing step `step` (the current one when None) of task
-    /// `id`, with a link or note. The state after, and the step ended.
+    /// tasks.ts taskLanded: end landing step `step` (when None, the one the caller was shown)
+    /// of task `id`, with a link or note. The state after, and the step ended.
     pub async fn task_landed(
         &mut self,
         store: &Store,
@@ -1352,8 +1352,9 @@ impl Session {
         step: Option<&str>,
         link: Option<&str>,
         note: Option<&str>,
+        again: impl Fn(&str, super::holds::SaidFor) -> String,
     ) -> Result<(ChannelState, String), SendError> {
-        use kiwi_core::steps::{current_step, landed_step_refusal, step_by_id};
+        use kiwi_core::steps::{landed_step_refusal, step_by_id};
         let view = self.state(store, crate::store::now_ms()).await?;
         let tid = task_id(id);
         let Some(t) = view.state.tasks.get(&id).cloned() else {
@@ -1365,12 +1366,9 @@ impl Session {
                 "{tid} has no landing steps: it finishes on approval"
             )));
         }
-        let Some(step) = step
-            .map(str::to_string)
-            .or_else(|| current_step(steps).map(|s| s.id.clone()))
-        else {
-            return Err(rejected(format!("{tid} has no step left to end")));
-        };
+        let step = self
+            .step_to_end(store, view.state.numbered, &t, step, again)
+            .await?;
         if let Some(why) = landed_step_refusal(id, steps, &step) {
             return Err(rejected(why));
         }

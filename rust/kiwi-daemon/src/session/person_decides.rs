@@ -1,14 +1,14 @@
-use super::holds::{Caller, caller, reread, started, unknown_start, with_whom};
+use super::holds::{Caller, caller, reread, started, unknown_start, with_whom, words_of};
 use super::send::SendError;
 use super::shown::{Look, Looks, Round, Started, UnknownStart, round_of};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
-use kiwi_core::state::assignments::{decides, seen_by};
+use kiwi_core::state::assignments::{decides, ends, landing_step, seen_by};
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::{LandingStep, Task};
-use kiwi_core::steps::{current_step, step_text, well_formed_step_id};
+use kiwi_core::steps::{current_step, well_formed_step_id};
 use kiwi_ipc::Question;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -73,11 +73,10 @@ fn short(at: &str) -> &str {
 }
 
 fn step_now<'a>(ev: &Value, task: &'a Task) -> Option<&'a LandingStep> {
+    if ends(&Ev(ev)) {
+        return landing_step(task);
+    }
     current_step(task.steps.as_deref()).filter(|s| ev["step"] == json!(s.id))
-}
-
-fn step_words(step: &LandingStep) -> String {
-    step_text(&step.id, &inline_text(&step.words, TITLE_SHOWN))
 }
 
 fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
@@ -95,7 +94,7 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
     let deed = match (ev["op"].as_str(), ev["state"].as_str()) {
         (Some("task.delete"), _) => "Delete".to_string(),
         (Some("task.landed"), _) => match step {
-            Some(s) => format!("End step {} of", step_words(s)),
+            Some(s) => format!("End step {} of", words_of(s)),
             None => "End the landing of".into(),
         },
         _ if ev["verdict"] == "approved" => "Approve".into(),
@@ -109,7 +108,10 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
             format!("round {} of {id} {}, {owner}", r.n, at(r))
         }
         Some(r) => format!("{id}, {owner}, with round {} open {}", r.n, at(r)),
-        None => format!("{id}, {owner}"),
+        None => match step.filter(|_| ev["op"] != "task.landed") {
+            Some(s) => format!("{id}, {owner}, at step {}", words_of(s)),
+            None => format!("{id}, {owner}"),
+        },
     };
     Question {
         text: format!(
@@ -130,7 +132,7 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
 fn standing(ev: &Value, numbered: i64, task: &Task) -> String {
     let who = with_whom(task, numbered);
     if let Some(step) = step_now(ev, task) {
-        return format!("{who}, at step {}", step_words(step));
+        return format!("{who}, at step {}", words_of(step));
     }
     match round_of(task) {
         Some(r) => format!(
@@ -158,6 +160,15 @@ fn shown(ev: &Value, numbered: i64, task: &Task, looks: &Looks, reads: i64) -> S
             Some(_) => Shown::Older,
             None => Shown::Never,
         };
+    }
+    if ends(&Ev(ev)) {
+        let step = landing_step(task).map(|s| s.id.as_str());
+        match looks.landing_shown(task.id, reads) {
+            Some(shown) if shown == step => {}
+            Some(_) => return Shown::Older,
+            None if step.is_none() => {}
+            None => return Shown::Never,
+        }
     }
     let open = round_of(task);
     let judged = ev["round"].as_i64();
@@ -249,6 +260,9 @@ impl Session {
             if let Some(at) = round.at {
                 ev["at"] = json!(at);
             }
+        }
+        if let Some(step) = step_now(&ev, task).map(|s| s.id.clone()) {
+            ev["step"] = json!(step);
         }
         Ok(ev)
     }

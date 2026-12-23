@@ -6,6 +6,7 @@ use kiwi_core::state::assignments::{assignment_of, seen_by};
 use kiwi_core::state::tasks::open_round;
 use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::steps::current_step;
+use kiwi_core::wire::TaskState;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
@@ -20,12 +21,16 @@ pub(super) struct Round {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct InFull {
+    round: Option<Round>,
+    step: Option<String>,
+    landing: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Board,
-    Task {
-        round: Option<Round>,
-        step: Option<String>,
-    },
+    Task(InFull),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +135,11 @@ impl Look {
             seen,
             number: None,
             at: 0,
-            source: Source::Task { round, step },
+            source: Source::Task(InFull {
+                round,
+                step,
+                landing: true,
+            }),
         }
     }
 }
@@ -195,21 +204,26 @@ impl Looks {
     }
 
     pub(super) fn round_shown(&self, task: i64, started: i64) -> Option<Option<Round>> {
-        Some(self.task_shown(task, started)?.0.clone())
+        Some(self.task_shown(task, started)?.round.clone())
     }
 
     pub(super) fn step_shown(&self, task: i64, started: i64) -> Option<Option<&str>> {
-        Some(self.task_shown(task, started)?.1.as_deref())
+        Some(self.task_shown(task, started)?.step.as_deref())
     }
 
-    fn task_shown(&self, task: i64, started: i64) -> Option<(&Option<Round>, &Option<String>)> {
+    pub(super) fn landing_shown(&self, task: i64, started: i64) -> Option<Option<&str>> {
+        let shown = self.task_shown(task, started)?;
+        Some(shown.step.as_deref().filter(|_| shown.landing))
+    }
+
+    fn task_shown(&self, task: i64, started: i64) -> Option<&InFull> {
         self.tasks
             .get(&task)?
             .iter()
             .rev()
             .filter(|l| l.at <= started)
             .find_map(|l| match &l.source {
-                Source::Task { round, step } => Some((round, step)),
+                Source::Task(shown) => Some(shown),
                 Source::Board => None,
             })
     }
@@ -257,10 +271,20 @@ impl Session {
         self.keep_read(store, session, |looks, at| looks.moved_it(seq, at));
     }
 
-    async fn note_looks(&self, store: &Store, state: &ChannelState, seen: Vec<(&Task, Source)>) {
-        let Some(numbered) = state.numbered.filter(|_| !seen.is_empty()) else {
+    async fn note_looks(
+        &self,
+        store: &Store,
+        state: &ChannelState,
+        mut seen: Vec<(&Task, Source)>,
+    ) {
+        if state.numbered.is_none() {
+            seen.retain(|(_, source)| {
+                !self.person && matches!(source, Source::Task(InFull { step: Some(_), .. }))
+            });
+        }
+        if seen.is_empty() {
             return;
-        };
+        }
         let Some(session) = self.calling_session().await else {
             return;
         };
@@ -273,8 +297,8 @@ impl Session {
             });
             for (task, source) in seen {
                 let look = Look {
-                    seen: seen_by(numbered, task),
-                    number: assignment_of(Some(numbered), task),
+                    seen: seen_by(state.numbered.unwrap_or_default(), task),
+                    number: assignment_of(state.numbered, task),
                     at,
                     source,
                 };
@@ -284,10 +308,11 @@ impl Session {
     }
 
     pub async fn read_task(&self, store: &Store, state: &ChannelState, task: &Task) {
-        let source = Source::Task {
+        let source = Source::Task(InFull {
             round: round_of(task),
             step: current_step(task.steps.as_deref()).map(|s| s.id.clone()),
-        };
+            landing: task.state == TaskState::Landing,
+        });
         self.note_looks(store, state, vec![(task, source)]).await;
     }
 
