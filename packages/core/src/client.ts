@@ -132,6 +132,10 @@ export class Channel {
     return this.core.relay;
   }
 
+  get unopened(): Map<number, number> {
+    return this.core.unopened;
+  }
+
   dropped(seq: number): boolean {
     return this.core.malformed.has(seq);
   }

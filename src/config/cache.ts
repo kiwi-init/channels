@@ -127,6 +127,8 @@ export interface LoadedCache {
   aside: boolean;
 }
 
+export type Unopened = readonly (readonly [seq: number, epoch: number])[];
+
 function asideFiles(roomId: string): { base: boolean; path: string }[] {
   const dir = join(home(), "cache");
   if (!existsSync(dir)) return [];
@@ -228,6 +230,7 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
       }
       case "trim": {
         if (log.some((m) => m.seq <= change.base.n && isPrivate(m))) return false;
+        if ([...unopenedAt(path).keys()].some((seq) => seq <= change.base.n)) return false;
         putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
@@ -251,12 +254,34 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
   });
 }
 
+const unopenedAt = (path: string): Map<number, number> => {
+  try {
+    const kept: unknown = JSON.parse(readFileSync(`${path}.unopened`, "utf8"));
+    return new Map(Array.isArray(kept) ? kept.filter((k): k is [number, number] => Array.isArray(k) && k.length === 2 && k.every(Number.isSafeInteger)) : []);
+  } catch {
+    // Missing or torn: no message here is known to wait for its key.
+    return new Map();
+  }
+};
+
+export const readUnopened = (roomId: string): Unopened => [...unopenedAt(cachePath(roomId))];
+
+export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): void {
+  locked(roomId, (path) => {
+    const kept = unopenedAt(path);
+    for (const [seq, e] of add) kept.set(seq, e);
+    for (const seq of gone) kept.delete(seq);
+    if (kept.size) writePrivate(`${path}.unopened`, JSON.stringify([...kept].sort(([a], [b]) => a - b)));
+    else rmSync(`${path}.unopened`, { force: true });
+  });
+}
+
 export function forgetCache(roomId: string): boolean {
   if (!existsSync(join(home(), "cache"))) return false;
   return locked(roomId, (path) => {
     const [log, base] = [parseLog(readText(path)).messages, baseAt(`${path}.base`)];
     if (readable(log, base) || (holdsPrivate(log, base) && !ours(path))) moveAside(path, ["", ".base"]);
-    for (const end of ["", ".seq", ".base", ".form"]) rmSync(path + end, { force: true });
+    for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
     return asideFiles(roomId).length > 0;
   });
 }

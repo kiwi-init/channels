@@ -62,6 +62,8 @@ test("a trim folded under a short roster refolds with the whole roster before it
     load: () => Effect.succeed({ log: [] as Message[], base: null, aside: false }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
+    unopened: () => Effect.succeed([]),
+    noteUnopened: () => Effect.void,
     change: (_room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "trim") trims.push(c.base);
@@ -127,6 +129,8 @@ test("a cached log that starts past the base refetches the gap instead of foldin
     load: () => Effect.succeed({ log: live, base: base, aside: false }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
+    unopened: () => Effect.succeed([]),
+    noteUnopened: () => Effect.void,
     change: (_room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "merge") replaced.push([...c.messages]);
@@ -168,6 +172,8 @@ test("a cached base that called a current member a non-member is dropped and reb
     load: () => Effect.succeed({ log: messages.filter((m) => m.seq > bad.n), base: bad, aside: false }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
+    unopened: () => Effect.succeed([]),
+    noteUnopened: () => Effect.void,
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "dropBase") dropped.push(room);
@@ -197,6 +203,8 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
     load: () => Effect.succeed({ log: [] as Message[], base: base, aside: false }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
+    unopened: () => Effect.succeed([]),
+    noteUnopened: () => Effect.void,
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "dropBase") dropped.push(room);

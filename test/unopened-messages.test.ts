@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import type { Channel } from "@kiwi/core/client.ts";
+import { ChannelGone } from "@kiwi/core/client/errors.ts";
+import type { ChannelFx } from "@kiwi/core/client/core.ts";
+import type { Identity } from "@kiwi/core/identity.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
+import type { FoldBase } from "@kiwi/core/state.ts";
+import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
+import { readCache, writeCursor } from "../src/config.ts";
+import { changeCache, noteUnopened, readUnopened } from "../src/config/cache.ts";
+import { readCursor } from "../src/config/cursors.ts";
+import { startRelay } from "../src/relay/bun.ts";
+import { OPEN_POLICY } from "../src/relay/policy.ts";
+import { OldRoom } from "./old-rooms.ts";
+import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
+
+setDefaultTimeout(60_000);
+
+const LETTER = "the spare key is under the blue pot";
+const ROOM_NAME = "party planning";
+
+type Seat = { id: Identity; ch: Channel };
+
+let dataDir: string;
+let home: string;
+let was: string | undefined;
+let server: ReturnType<typeof startRelay>;
+let s: OwnerSetup;
+let wren: Seat;
+let finch: Seat;
+let leaves: Seat;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "kiwi-unopened-relay-"));
+  home = mkdtempSync(join(tmpdir(), "kiwi-unopened-home-"));
+  was = process.env.KIWI_HOME;
+  process.env.KIWI_HOME = home;
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, policy: OPEN_POLICY });
+  s = await setupChannel(server.url.origin);
+  const computer = await pairComputer(s.person);
+  wren = await joinAgent(s, "wren", computer);
+  finch = await joinAgent(s, "finch", computer);
+  leaves = await joinAgent(s, "robin", computer);
+});
+
+afterEach(() => {
+  server.stop(true);
+  if (was === undefined) delete process.env.KIWI_HOME;
+  else process.env.KIWI_HOME = was;
+  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
+
+const bodies = (messages: readonly Message[]) => messages.filter((m) => m.kind === "msg").map((m) => m.body);
+const saved = () => bodies(readCache(s.roomId));
+const pick = (id: Identity) => {
+  if (!id.xpk) throw new Error(`${id.name} has no exchange key`);
+  return { name: id.name, pk: id.pk, xpk: id.xpk };
+};
+
+function reader(seat: Seat) {
+  const session = new AgentSession("ch", { ...seat.ch.access, relay: s.relay, code: s.code }, seat.id, () => {});
+  const fx = session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+  const { refreshKeys, envelopes } = fx;
+  const asked: number[] = [];
+  let online = true;
+  fx.refreshKeys = () => Effect.suspend(() => (online ? refreshKeys() : Effect.fail(new ChannelGone("closed"))));
+  fx.envelopes = (since, limit) => Effect.suspend(() => (asked.push(since + 1), envelopes(since, limit)));
+  return { session, asked, keys: (on: boolean) => void (online = on), read: async () => bodies((await runAgent(session.state())).messages) };
+}
+
+const newKey = async () => {
+  await s.ownerCh.remove(leaves.id.pk);
+  expect(s.ownerCh.access.epoch).toBe(1);
+};
+
+async function waitFor(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 400 && !done(); i++) await Bun.sleep(25);
+  expect(done()).toBe(true);
+}
+
+function listenTo(session: AgentSession) {
+  const heard: Message[] = [];
+  const running = Effect.runFork(
+    Effect.provide(
+      session.listen((m) => Effect.sync(() => void heard.push(m)), { all: true, hold: false, marks: false }),
+      AgentLive,
+    ),
+  );
+  return { heard, stop: () => Effect.runPromise(Fiber.interrupt(running)) };
+}
+
+test("a listener that gets the channel's new key late hears what it missed, once and in order, and saves it", async () => {
+  await s.ownerCh.send("one");
+  writeCursor("ch", wren.id.name, 0);
+  const late = reader(wren);
+  const ears = listenTo(late.session);
+  await waitFor(() => bodies(ears.heard).includes("one"));
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  await waitFor(() => readUnopened(s.roomId).some(([seq]) => seq === two));
+  expect(readCursor("ch", wren.id.name)).toBeLessThan(two);
+  late.keys(true);
+  const three = await s.ownerCh.send("three");
+  await waitFor(() => bodies(ears.heard).includes("three") && readCursor("ch", wren.id.name) === three);
+  await ears.stop();
+  expect(bodies(ears.heard)).toEqual(["one", "two", "three"]);
+  expect(saved()).toEqual(["one", "two", "three"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+  for (const seat of [wren, finch]) expect(await reader(seat).read()).toEqual(["one", "two", "three"]);
+});
+
+test("a message read past without its key is unread after a restart, once, for every agent on the computer", async () => {
+  await s.ownerCh.send("one");
+  for (const seat of [wren, finch]) writeCursor("ch", seat.id.name, 0);
+  const late = reader(wren);
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  expect(bodies((await runAgent(late.session.read({ all: true }))).messages)).toEqual(["one"]);
+  expect(readCursor("ch", wren.id.name)).toBe(two - 1);
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+
+  expect(bodies((await runAgent(reader(wren).session.read({ all: true }))).messages)).toEqual(["two"]);
+  expect(bodies((await runAgent(reader(wren).session.read({ all: true }))).messages)).toEqual([]);
+  expect(bodies((await runAgent(reader(finch).session.read({ all: true }))).messages)).toEqual(["one", "two"]);
+  expect(saved()).toEqual(["one", "two"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a private message that waited for its key is saved closed and shown to its member only", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  await late.read();
+  late.keys(false);
+  await newKey();
+  const room = new OldRoom(s.ownerCh, s.roomId);
+  await room.seal(ROOM_NAME, [pick(s.owner), pick(wren.id)]);
+  await room.letter(s.owner, LETTER);
+  await s.ownerCh.send("two");
+  expect(await late.read()).toEqual(["one"]);
+
+  const other = reader(finch);
+  expect(await other.read()).toEqual(["one", "two"]);
+  expect(await reader(wren).read()).toEqual(["one", LETTER, "two"]);
+  const disk = readdirSync(join(home, "cache"))
+    .map((f) => join(home, "cache", f))
+    .filter((f) => statSync(f).isFile())
+    .map((f) => readFileSync(f, "utf8"))
+    .join("");
+  for (const words of [LETTER, ROOM_NAME]) expect(disk).not.toContain(words);
+
+  other.asked.length = 0;
+  await s.ownerCh.send("three");
+  expect(await other.read()).toEqual(["one", "two", "three"]);
+  const again = reader(finch);
+  expect(await again.read()).toEqual(["one", "two", "three"]);
+  expect([...other.asked, ...again.asked]).toEqual([]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a waiting message the relay no longer has is let go after one question", async () => {
+  await s.ownerCh.send("one");
+  const two = await s.ownerCh.send("two");
+  await reader(wren).read();
+  changeCache(s.roomId, { kind: "replay", head: two, messages: readCache(s.roomId).filter((m) => m.seq !== two - 1) });
+  noteUnopened(s.roomId, [[two - 1, 0]], []);
+  const first = reader(wren);
+  (first.session.ch.fx as { envelopes: ChannelFx["envelopes"] }).envelopes = (since) => Effect.sync(() => (first.asked.push(since + 1), { head: two, messages: [] }));
+  await first.read();
+  await first.read();
+  expect(first.asked).toEqual([two - 1]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("the saved history is not trimmed past a message that still waits for its key", async () => {
+  const last = await s.ownerCh.send("one");
+  await reader(wren).read();
+  const base = { n: last } as FoldBase;
+  noteUnopened(s.roomId, [[last, 1]], []);
+  expect(changeCache(s.roomId, { kind: "trim", base })).toBe(false);
+  expect(saved()).toEqual(["one"]);
+  noteUnopened(s.roomId, [], [last]);
+  expect(existsSync(join(home, "cache", `${s.roomId}.jsonl.unopened`))).toBe(false);
+  expect(changeCache(s.roomId, { kind: "trim", base })).toBe(true);
+});
