@@ -4,43 +4,15 @@
 //! event in the room for each finished turn, with its session and the folder's HEAD commit.
 
 use crate::Shared;
-use crate::session::send::Post;
+use crate::session::send::{Post, SendError};
+use crate::turn_reason::{Reason, limit_in_answer, why_failed};
 use kiwi_harness::AgentEvent;
 use kiwi_harness::spec::TurnUsage;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-
-/// runner.ts LIMIT_RE.
-const LIMIT_WORDS: &[&str] = &[
-    "quota",
-    "usage limit",
-    "rate limit",
-    "limit reached",
-    "out of credits",
-    "insufficient credits",
-    "credit balance",
-    "upgrade your plan",
-    "upgrade your subscription",
-];
-const LIMIT_MAX: usize = 300;
-
-/// runner.ts limitOf: what the harness said when it is out of quota, else None.
-pub fn limit_of(said: Option<&str>) -> Option<String> {
-    let text = said?.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.chars().count() > LIMIT_MAX {
-        return None;
-    }
-    let low = text.to_lowercase();
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let hit = LIMIT_WORDS.iter().any(|w| {
-        low.match_indices(w).any(|(i, _)| {
-            !word(low[..i].chars().next_back()) && !word(low[i + w.len()..].chars().next())
-        })
-    });
-    hit.then_some(text)
-}
+use std::time::{Duration, Instant};
 
 /// A finished turn: session, ok, harness, model, folder, usage.
 type Turn = (
@@ -59,17 +31,27 @@ struct Live {
     model: Option<String>,
     said: Option<String>,
     tools: u32,
-    limit: Option<String>,
+    blocked: Option<String>,
+    fails: u32,
+    missed: bool,
+    retry_at: Option<Instant>,
+    retries: u32,
+    person_tried: Heard,
+    held_doc: bool,
+    held: Vec<String>,
+    given: Vec<String>,
+    person_at: Option<Instant>,
+    news: VecDeque<Pending>,
+    telling: bool,
     /// The seat's harness as configured (`claude`), its model, and its folder.
     provider: String,
     seat_model: Option<String>,
     dir: PathBuf,
     /// runner.ts serve's re-nudge bookkeeping: whether the last turn failed, the unread
-    /// (latest seq, count) the last turn left, re-nudges sent on it, and the quota notice told.
+    /// (latest seq, count) the last turn left, and re-nudges sent on it.
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
-    limit_told: Option<String>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -79,6 +61,67 @@ pub const RENUDGE_MS: u64 = 30_000;
 const RENUDGE_MAX_MS: u64 = 10 * 60_000;
 const RENUDGE_LIMIT: u32 = 5;
 
+const BLOCKED_AFTER: u32 = 3;
+const BLOCKED_WAITS: u64 = 20;
+const BLOCKED_WAITS_MAX: u64 = 120;
+const PERSON_WAITS: u64 = 2;
+const SETTLE: Duration = Duration::from_secs(30);
+const NEWS_WAIT: Duration = Duration::from_secs(2);
+const NEWS_WAIT_MAX: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub message: i64,
+    pub doc: i64,
+}
+
+impl Heard {
+    fn beyond(self, tried: Heard) -> bool {
+        self.message > tried.message || self.doc > tried.doc
+    }
+
+    fn with(self, other: Heard) -> Heard {
+        Heard {
+            message: self.message.max(other.message),
+            doc: self.doc.max(other.doc),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Start {
+    First,
+    Messages,
+    Doc,
+    Due(String),
+    Again(u64),
+    Retry(u64),
+}
+
+#[derive(Default)]
+pub struct Carry {
+    pub failed: bool,
+    pub held: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Try {
+    Now,
+    After(Duration),
+    Later,
+}
+
+fn blocked_delay(retries: u32, first: u64) -> u64 {
+    first
+        .saturating_mul(BLOCKED_WAITS)
+        .saturating_mul(1u64 << retries.min(30))
+        .min(first.saturating_mul(BLOCKED_WAITS_MAX))
+}
+
+fn interrupted(error: Option<&str>) -> bool {
+    matches!(error, Some("interrupted" | "aborted" | "cancelled"))
+}
+
 /// runner.ts renudgeDelay: doubling from `first`, capped at ten minutes.
 pub fn renudge_delay(tries: u32, first: u64) -> u64 {
     first
@@ -87,14 +130,19 @@ pub fn renudge_delay(tries: u32, first: u64) -> u64 {
 }
 
 /// What the seat wants now (runner.ts look).
+#[derive(Default)]
 pub struct Wanted {
     /// Unread for it: everything for the lead, only what is for it otherwise.
     pub unread: usize,
     pub lead: bool,
-    /// The newest of those unread.
+    /// The newest of those unread, and the newest message and doc line a person wrote to it.
     pub latest: Option<i64>,
-    /// Who leads the channel.
+    pub person: Heard,
+    pub docs: usize,
+    pub owes: Vec<String>,
+    /// Who leads the channel, and who owns it.
     pub lead_name: Option<String>,
+    pub owner: Option<String>,
     pub seqs: Vec<i64>,
     /// When it was ended or stopped, unless it joined again since.
     pub ended: Option<i64>,
@@ -135,9 +183,9 @@ impl Runners {
             l.busy = true;
             l.failed = false;
             l.generation += 1;
+            l.held_doc = false;
             l.said = None;
             l.tools = 0;
-            l.limit = None;
             activity(l, "working", None)
         };
         self.report(id, act);
@@ -163,6 +211,7 @@ impl Runners {
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
         let mut turn = None;
+        let mut tell = false;
         let act = {
             let mut all = self.live.lock().unwrap();
             let l = all.entry(id.to_string()).or_default();
@@ -183,14 +232,19 @@ impl Runners {
                     let state = if l.busy { "working" } else { "idle" };
                     Some(activity(l, state, None))
                 }
-                AgentEvent::TurnEnd { ok, usage, .. } => {
+                AgentEvent::TurnEnd {
+                    ok,
+                    usage,
+                    result,
+                    error,
+                } => {
                     l.busy = false;
                     l.failed = !*ok;
-                    l.limit = if l.tools > 0 {
-                        None
-                    } else {
-                        limit_of(l.said.as_deref())
-                    };
+                    let agent = split(id).map_or(id, |(_, agent)| agent);
+                    if let Some(news) = l.judge(agent, *ok, error.as_deref().or(result.as_deref()))
+                    {
+                        tell = l.queue(news);
+                    }
                     turn = l.session.clone().map(|s| {
                         (
                             s,
@@ -215,11 +269,134 @@ impl Runners {
         if let Some(t) = turn {
             self.post_turn(id, t);
         }
+        if tell {
+            self.announce(id);
+        }
+    }
+
+    fn announce(&self, id: &str) {
+        let Some((channel, agent)) = split(id) else {
+            return;
+        };
+        let (this, channel, agent) = (self.clone(), channel.to_string(), agent.to_string());
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let mut wait = NEWS_WAIT;
+            loop {
+                let (cid, news) = {
+                    let mut all = this.live.lock().unwrap();
+                    let Some(l) = all.get_mut(&id) else { return };
+                    let Some(next) = l.news.front() else {
+                        l.telling = false;
+                        return;
+                    };
+                    (next.cid.clone(), next.news.clone())
+                };
+                match this.deliver_news(&id, &channel, &agent, &cid, &news).await {
+                    Ok(()) => {
+                        wait = NEWS_WAIT;
+                        continue;
+                    }
+                    Err(e) => crate::log(format!(
+                        "{agent} in {channel}: couldn't tell the lead about its turns yet: {e}"
+                    )),
+                }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(NEWS_WAIT_MAX);
+            }
+        });
+    }
+
+    async fn deliver_news(
+        &self,
+        id: &str,
+        channel: &str,
+        agent: &str,
+        cid: &str,
+        news: &News,
+    ) -> Result<(), String> {
+        let shared = self.shared().ok_or("Kiwi is stopping")?;
+        let w = self
+            .wanted(channel, agent)
+            .await
+            .ok_or("the channel can't be read")?;
+        let to = [w.lead_name, w.owner]
+            .into_iter()
+            .flatten()
+            .find(|name| name != agent)
+            .ok_or("the channel has no lead or owner")?;
+        let seat = shared
+            .session(channel, agent)
+            .ok_or("its seat can't be read")?;
+        let mut seat = seat.lock().await;
+        let view = seat
+            .state(&shared.store, crate::store::now_ms())
+            .await
+            .map_err(|e| e.text())?;
+        let there = view.messages.iter().any(|m| m.from == agent && m.id == cid);
+        let (to, text) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(next) = all.get_mut(id).and_then(|l| l.news_front(cid)) else {
+                return Ok(());
+            };
+            next.letter
+                .get_or_insert_with(|| (to, news.text(agent, &w.owes)))
+                .clone()
+        };
+        let sent = if there {
+            Ok(0)
+        } else {
+            let opts = kiwi_core::send::SendOptions {
+                to: Some(vec![to]),
+                dm: true,
+                id: Some(cid.to_string()),
+                cid: Some(cid.to_string()),
+                ..Default::default()
+            };
+            seat.post_msg(&shared.store, &text, opts).await
+        };
+        let mut all = self.live.lock().unwrap();
+        let Some(l) = all.get_mut(id) else {
+            return Ok(());
+        };
+        let Some(next) = l.news_front(cid) else {
+            return Ok(());
+        };
+        let Err(e) = sent else {
+            l.news.pop_front();
+            return Ok(());
+        };
+        if let SendError::Rejected(_) = &e {
+            next.letter = None;
+        }
+        Err(e.text())
+    }
+
+    pub fn start(&self, id: &str, why: &Start, now: Option<&Wanted>, first_ms: u64) -> Try {
+        let mut all = self.live.lock().unwrap();
+        match (all.get_mut(id), why) {
+            (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
+            (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
+            (None, _) => Try::Now,
+        }
+    }
+
+    pub fn carry(&self, id: &str) -> Carry {
+        let mut all = self.live.lock().unwrap();
+        let Some(l) = all.get_mut(id) else {
+            return Carry::default();
+        };
+        let held = std::mem::take(&mut l.held);
+        l.given.extend(held.iter().cloned());
+        Carry {
+            failed: l.missed,
+            held,
+        }
     }
 
     /// runner.ts look: how many unread messages the seat wants now (all of them for the
     /// lead, only those for it otherwise), and whether it leads. None when its session
-    /// can't be read: the wake then goes ahead as asked.
+    /// can't be read: the wake then goes ahead as asked, unless the agent is blocked.
     pub async fn wanted(&self, channel: &str, agent: &str) -> Option<Wanted> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
@@ -248,12 +425,43 @@ impl Runners {
                     .get(agent)
                     .is_none_or(|m| m.joined <= *at)
             });
+        let by_person = |name: &str| {
+            view.state
+                .members
+                .get(name)
+                .is_some_and(kiwi_core::state::people::is_person)
+        };
+        let message = msgs
+            .iter()
+            .filter(|m| {
+                let named =
+                    m.to.as_ref()
+                        .is_some_and(|to| to.iter().any(|n| n == agent));
+                (named || kiwi_core::agent_state::mentions_me(m, agent)) && by_person(&m.from)
+            })
+            .map(|m| m.seq)
+            .max();
+        let docs = crate::doc_wakes::DocWakes::new(&shared.home, channel, agent).pending();
+        let doc = docs
+            .iter()
+            .filter(|line| by_person(&line.author))
+            .map(|line| line.at)
+            .max();
+        let person = Heard {
+            message: message.unwrap_or(0),
+            doc: doc.unwrap_or(0),
+        };
+        let owes = owed(&view.state, agent, now);
         Some(Wanted {
             ended,
+            person,
+            docs: docs.len(),
+            owes,
             unread: msgs.len(),
             lead,
             latest: msgs.iter().map(|m| m.seq).max(),
             lead_name,
+            owner: kiwi_core::mover::channel_owner(&view.state),
             seqs: msgs.iter().map(|m| m.seq).collect(),
         })
     }
@@ -269,124 +477,76 @@ impl Runners {
             .unwrap_or_else(|| "harness".into())
     }
 
-    /// runner.ts serve, after a turn ends: work left unread (or a failed turn on it) is
-    /// nudged again, doubling the wait each time; after five nudges on the same work, or
-    /// at once when the harness is out of quota, Kiwi says so in the channel and waits for
-    /// something new. `nudge(unread, lead)` is the text a re-nudge gives.
+    /// runner.ts serve, after a turn ends: work left unread (or a failed turn) is nudged
+    /// again, doubling the wait each time; after five nudges on the same work Kiwi says so
+    /// in the channel and waits for something new. A blocked agent is tried on, far less
+    /// often, whatever comes in. `begin` starts the turn if it may start by then.
     pub fn after_turn(
         &self,
         id: &str,
         first_ms: u64,
         home: PathBuf,
-        deliver: impl Fn(usize, bool) + Send + 'static,
+        begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let Some((channel, agent)) = split(id) else {
-            return;
+        let retry = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
+                return;
+            };
+            l.blocked.is_some().then(|| {
+                let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
+                l.retry_at = Some(Instant::now() + wait);
+                l.generation
+            })
         };
-        let (me, channel, agent, id) = (
-            agent.to_string(),
-            channel.to_string(),
-            agent.to_string(),
-            id.to_string(),
-        );
-        let this = self.clone();
+        if let Some(generation) = retry {
+            return begin(Start::Retry(generation));
+        }
+        let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            let Some(w) = this.wanted(&channel, &agent).await else {
-                return;
-            };
-            let log = home.join("agents").join("logs").join(format!("{me}.log"));
-            let (generation, delay) = {
-                let mut all = this.live.lock().unwrap();
-                let Some(l) = all.get_mut(&id) else { return };
-                if l.busy {
-                    return;
-                }
-                if w.unread == 0 {
-                    l.key = None;
-                    l.tries = 0;
-                    if l.limit.is_none() {
-                        l.limit_told = None;
-                    }
-                    return;
-                }
-                let key = (w.latest, w.unread);
-                if l.key != Some(key) {
-                    l.key = Some(key);
-                    l.tries = 0;
-                }
-                if let Some(limit) = l.limit.clone() {
-                    let told: String = limit
-                        .chars()
-                        .map(|c| if c.is_ascii_digit() { '#' } else { c })
-                        .collect();
-                    l.tries = RENUDGE_LIMIT + 1;
-                    if l.limit_told.as_deref() != Some(told.as_str()) {
-                        l.limit_told = Some(told);
-                        let text = format!(
-                            "**{me} can't work right now.** Its {} says: \u{201c}{limit}\u{201d} Kiwi stops nudging it until something new comes in.",
-                            l.provider
-                        );
-                        crate::log(format!(
-                            "{me} in {channel}: {} is out of quota or rate limited; not nudging it until something new comes in",
-                            l.provider
-                        ));
-                        drop(all);
-                        this.tell(&channel, &me, w.lead_name.clone(), text);
-                    }
-                    return;
-                }
-                l.limit_told = None;
-                if l.tries >= RENUDGE_LIMIT {
-                    if l.tries > RENUDGE_LIMIT {
-                        return;
-                    }
-                    l.tries += 1;
-                    let why = if l.failed {
-                        "its last turn failed".to_string()
-                    } else {
-                        format!("{} still unread", w.unread)
-                    };
-                    let text = format!(
-                        "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
-                        log.display()
-                    );
-                    drop(all);
-                    this.tell(&channel, &me, w.lead_name.clone(), text);
-                    return;
-                }
-                (l.generation, renudge_delay(l.tries, first_ms))
-            };
-            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            {
-                let all = this.live.lock().unwrap();
-                match all.get(&id) {
-                    Some(l) if l.generation == generation && !l.busy => {}
-                    _ => return,
-                }
+            if let Some((generation, wait)) = this.renudge_in(&id, first_ms, home).await {
+                tokio::time::sleep(wait).await;
+                begin(Start::Again(generation));
             }
-            let Some(now) = this.wanted(&channel, &agent).await else {
-                return;
-            };
-            {
-                let mut all = this.live.lock().unwrap();
-                let Some(l) = all.get_mut(&id) else { return };
-                if l.generation != generation
-                    || l.busy
-                    || now.unread == 0
-                    || l.key != Some((now.latest, now.unread))
-                {
-                    return;
-                }
-                l.tries += 1;
-                let what = if l.failed {
-                    "the last turn failed".to_string()
-                } else {
-                    format!("{} still unread", now.unread)
-                };
-                crate::log(format!("{me} in {channel}: {what}; nudging {me} again"));
-            }
-            deliver(now.unread, now.lead);
         });
+    }
+
+    async fn renudge_in(&self, id: &str, first_ms: u64, home: PathBuf) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
+        let w = self.wanted(channel, me).await?;
+        let log = home.join("agents").join("logs").join(format!("{me}.log"));
+        let mut all = self.live.lock().unwrap();
+        let l = all.get_mut(id).filter(|l| !l.busy)?;
+        if !l.wants_a_turn(&w) {
+            l.key = None;
+            l.tries = 0;
+            return None;
+        }
+        let key = (w.latest, w.unread);
+        if l.key != Some(key) {
+            l.key = Some(key);
+            l.tries = 0;
+        }
+        if l.tries < RENUDGE_LIMIT {
+            let wait = Duration::from_millis(renudge_delay(l.tries, first_ms));
+            return Some((l.generation, wait));
+        }
+        if l.tries > RENUDGE_LIMIT {
+            return None;
+        }
+        l.tries += 1;
+        let why = if l.failed {
+            "its last turn failed".to_string()
+        } else {
+            format!("{} still unread", w.unread)
+        };
+        let text = format!(
+            "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
+            log.display()
+        );
+        drop(all);
+        self.tell(channel, me, w.lead_name, text);
+        None
     }
 
     /// runner.ts tell: Kiwi's word about the agent, from its seat, to the lead when the
@@ -454,6 +614,7 @@ impl Runners {
             let session = ev["session"].as_str().unwrap_or_default();
             let short: String = session.chars().take(8).collect();
             let body = match ev["commit"].as_str() {
+                _ if !ok => format!("had a turn fail in session {short}"),
                 Some(c) => format!(
                     "finished a turn in session {short} at {}",
                     c.chars().take(7).collect::<String>()
@@ -491,6 +652,201 @@ impl Runners {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum News {
+    Blocked { why: String, fails: Option<u32> },
+    Works { fails: u32 },
+}
+
+struct Pending {
+    cid: String,
+    news: News,
+    letter: Option<(String, String)>,
+}
+
+impl News {
+    fn text(&self, agent: &str, owes: &[String]) -> String {
+        match self {
+            News::Works { fails } => {
+                format!("**{agent} works again.** A turn succeeded after {fails} that didn't.")
+            }
+            News::Blocked { why, fails } => {
+                let count = fails
+                    .map(|n| format!(" {n} turns in a row failed."))
+                    .unwrap_or_default();
+                let waits = if owes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Waiting for it: {}.", owes.join(", "))
+                };
+                format!(
+                    "**{agent} can't work right now.**{count} The reason: {why}.{waits} Kiwi keeps trying it, less and less often, and says when it works again."
+                )
+            }
+        }
+    }
+}
+
+const OWES_MAX: usize = 6;
+
+fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) -> Vec<String> {
+    use kiwi_core::mover::{MoveFor, Mover, mover_of};
+    state
+        .tasks
+        .values()
+        .filter_map(|t| match mover_of(state, t, now) {
+            Some(Mover::Member(m)) if m.name == agent => match m.move_ {
+                MoveFor::Review => Some(format!("the review of T{}", t.id)),
+                MoveFor::Work | MoveFor::Revise | MoveFor::Land => Some(format!("T{}", t.id)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .take(OWES_MAX)
+        .collect()
+}
+
+impl Live {
+    fn wants_a_turn(&self, now: &Wanted) -> bool {
+        now.unread > 0 || self.missed || (self.held_doc && now.docs > 0) || !self.held.is_empty()
+    }
+
+    fn start(&mut self, why: &Start, now: Option<&Wanted>, first_ms: u64, at: Instant) -> Try {
+        let person = now.map(|w| w.person).unwrap_or_default();
+        let when = match why {
+            Start::First => Try::Now,
+            Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
+            Start::Again(generation) => match now {
+                Some(w)
+                    if self.idle_since(*generation)
+                        && self.blocked.is_none()
+                        && self.key == Some((w.latest, w.unread))
+                        && self.wants_a_turn(w) =>
+                {
+                    self.tries += 1;
+                    self.claim();
+                    Try::Now
+                }
+                _ => Try::Later,
+            },
+            Start::Retry(generation) => {
+                if !self.idle_since(*generation) || self.blocked.is_none() {
+                    Try::Later
+                } else if let Some(due) = self.retry_at.filter(|due| *due > at) {
+                    Try::After(due - at)
+                } else if now.is_none() {
+                    Try::After(Duration::from_millis(first_ms))
+                } else {
+                    self.retries += 1;
+                    self.claim();
+                    Try::Now
+                }
+            }
+        };
+        match why {
+            Start::Doc => self.held_doc |= when == Try::Later,
+            Start::Due(text)
+                if self.blocked.is_some()
+                    && !matches!(when, Try::After(_))
+                    && !self.held.contains(text) =>
+            {
+                self.held.push(text.clone())
+            }
+            _ => {}
+        }
+        if when == Try::Now {
+            self.person_tried = self.person_tried.with(person);
+        }
+        when
+    }
+
+    fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {
+        let new = person.beyond(self.person_tried);
+        if self.blocked.is_some() {
+            if !new {
+                if self.busy || self.retry_at.is_some_and(|at| at > now) {
+                    return Try::Later;
+                }
+                self.retries += 1;
+                self.claim();
+                return Try::Now;
+            }
+            let gap = Duration::from_millis(first_ms.saturating_mul(PERSON_WAITS));
+            let due = self.person_at.map_or(now, |at| at + gap);
+            if due > now {
+                return Try::After(due - now);
+            }
+            if self.busy {
+                return Try::After(gap);
+            }
+            self.person_at = Some(now);
+            self.claim();
+        }
+        Try::Now
+    }
+
+    fn claim(&mut self) {
+        self.busy = true;
+        self.generation += 1;
+    }
+
+    fn idle_since(&self, generation: u64) -> bool {
+        !self.busy && self.generation == generation
+    }
+
+    fn news_front(&mut self, cid: &str) -> Option<&mut Pending> {
+        self.news.front_mut().filter(|p| p.cid == cid)
+    }
+
+    fn queue(&mut self, news: News) -> bool {
+        self.news.push_back(Pending {
+            cid: crate::session::send::random_b64(16),
+            news,
+            letter: None,
+        });
+        !std::mem::replace(&mut self.telling, true)
+    }
+
+    fn judge(&mut self, agent: &str, ok: bool, error: Option<&str>) -> Option<News> {
+        let given = std::mem::take(&mut self.given);
+        if !ok && interrupted(error) {
+            self.held.splice(0..0, given);
+            return None;
+        }
+        self.missed = false;
+        let now = crate::store::now_ms();
+        let said = self.said.as_deref().filter(|_| self.tools == 0);
+        let notice = limit_in_answer(said, now);
+        if ok && notice.is_none() {
+            let fails = std::mem::take(&mut self.fails);
+            self.retries = 0;
+            self.retry_at = None;
+            self.blocked.take()?;
+            return Some(News::Works { fails });
+        }
+        self.fails += 1;
+        self.missed = true;
+        self.held.splice(0..0, given);
+        let failed = why_failed(error.filter(|_| !ok), now);
+        let (reason, spent) = match notice {
+            Some(limit) if failed.0 == Reason::Unknown => (limit, true),
+            _ => failed,
+        };
+        if !spent && self.blocked.is_none() && self.fails < BLOCKED_AFTER {
+            return None;
+        }
+        let why = reason.words(agent);
+        self.retry_at = Some(Instant::now() + SETTLE);
+        if self.blocked.replace(why.clone()).is_some() {
+            return None;
+        }
+        Some(News::Blocked {
+            why,
+            fails: (!spent).then_some(self.fails),
+        })
+    }
+}
+
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     let harness = crate::cmds::join::canonical_harness(Some(&l.provider))
         .unwrap_or_else(|| l.provider.clone());
@@ -504,8 +860,8 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     if let Some(m) = &l.model {
         a.insert("model".into(), json!(m));
     }
-    if let Some(lim) = &l.limit {
-        a.insert("limit".into(), json!(lim));
+    if let Some(why) = &l.blocked {
+        a.insert("limit".into(), json!(why));
     }
     Value::Object(a)
 }
@@ -550,19 +906,13 @@ fn turn_record(
     Value::Object(ev)
 }
 
+#[cfg(all(test, unix))]
+#[path = "runner_live_tests.rs"]
+mod blocked_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn limits_are_read_from_what_the_harness_said() {
-        let said = "⚠ Individual quota reached. Please upgrade your subscription. Resets in 72h.";
-        assert_eq!(limit_of(Some(said)).as_deref(), Some(said));
-        assert_eq!(limit_of(Some("ok")), None);
-        assert_eq!(limit_of(Some("quotation marks")), None);
-        assert_eq!(limit_of(Some(&"rate limit ".repeat(40))), None);
-        assert_eq!(limit_of(None), None);
-    }
 
     #[test]
     fn a_turn_record_carries_the_session_and_harness() {

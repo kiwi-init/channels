@@ -899,7 +899,9 @@ pub fn describe_event_with(
         "doc.open" => say("doc.open", &[("thread", &inline_of(ev, "thread", 60))]),
         "turn" => {
             let session = js::slice_to(str_of(ev, "session").unwrap_or(""), 8).to_owned();
-            if t("commit") {
+            if ev.get("ok") == Some(&Value::Bool(false)) {
+                say("turn.failed", &[("session", &session)])
+            } else if t("commit") {
                 let commit = js::slice_to(str_of(ev, "commit").unwrap_or(""), 7).to_owned();
                 say("turn", &[("session", &session), ("commit", &commit)])
             } else {
@@ -2276,9 +2278,11 @@ pub struct Online {
     pub activity: Option<OnlineActivity>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlineActivity {
     pub state: ActivityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2309,9 +2313,13 @@ pub fn presence_words(on: &Online, now: i64) -> String {
     if on.client != "daemon" {
         return format!("online ({})", inline_text(&on.client, 40));
     }
-    let doing = on.activity.map(|a| a.state);
+    let doing = on.activity.as_ref().map(|a| a.state);
     let working = doing == Some(ActivityState::Working);
+    let limit = on.activity.as_ref().and_then(|a| a.limit.as_deref());
     let wake = match wake_via(on.wake.as_deref()) {
+        _ if limit.is_some() => {
+            format!("blocked: {}", inline_text(limit.unwrap_or_default(), 300))
+        }
         Some(via) if working => format!("working · wakes via {}", crate::wake::wake_words(via)),
         Some(via) => format!("wakes via {}", crate::wake::wake_words(via)),
         None if working && on.reach == Some(crate::wire::Reach::Listening) => {
@@ -3625,6 +3633,14 @@ mod status_m_tests {
             (json!({ "state": "waiting" }), "waiting for a person"),
             (json!({ "state": "idle", "since": 1 }), "idle"),
             (json!({ "state": "unknown" }), "activity unknown"),
+            (
+                json!({ "state": "idle", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
+            (
+                json!({ "state": "working", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
             (Value::Null, "activity unknown"),
         ] {
             assert_eq!(
