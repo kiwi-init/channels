@@ -8,10 +8,16 @@ type Cut = Member & { why?: string };
 
 const SEEN_KEY = "mc.devices.seen";
 const POSTED_KEY = "mc.devices.posted";
+const PLACED_KEY = "mc.devices.placed";
 const GONE_KEY = "mc.devices.gone";
 const KEEP_KEY = "mc.devices.keep";
 
 type Seen = Record<string, { through: number; links: Record<string, DeviceLink[]>; keeps?: Record<string, DeviceClaim> }>;
+
+type Placed = Record<string, { seq: number; n: number }>;
+
+const PHONE_READS_BACK = 400;
+const REPOST_AFTER = PHONE_READS_BACK / 2;
 
 type Kept = Record<string, { links: DeviceLink[]; keep: DeviceKeep }>;
 
@@ -111,14 +117,68 @@ export async function tendLists(code: string, own: readonly DeviceLink[], api: L
   return { lists, cut };
 }
 
-export async function postList(code: string, links: readonly DeviceLink[], api: PostApi): Promise<boolean> {
-  const posted = read<Record<string, number>>(POSTED_KEY);
-  if (!links.length || (posted[code] ?? 0) >= links.length) return false;
+export interface PlacedApi extends PostApi {
+  head: () => Promise<number>;
+  members: () => Promise<Pick<Member, "active" | "device">[]>;
+}
+
+const desktopChanged = (links: readonly DeviceLink[]): number => {
+  const desktops = new Set(links.flatMap((l) => (l.op === "add" && l.as === "desktop" ? [l.device] : [])));
+  return links.findLast((l) => desktops.has(l.device))?.seq ?? 0;
+};
+
+async function send(code: string, links: readonly DeviceLink[], api: PostApi): Promise<void> {
   const kept = read<Kept>(KEEP_KEY)[code];
-  await api.send("updated their list of devices", {
+  const seq = await api.send("updated their list of devices", {
     kind: "event",
     ev: { op: "devices", links: [...links], ...(kept ? { keep: kept.keep } : {}) },
   });
+  write(PLACED_KEY, { ...read<Placed>(PLACED_KEY), [code]: { seq, n: links.length } });
+}
+
+export async function placeList(codes: readonly string[], links: readonly DeviceLink[], apiOf: (code: string) => PlacedApi | null, now = Date.now()): Promise<string[]> {
+  if (!links.length) return [];
+  const got = await readDeviceList(links);
+  if (!got.ok) return [];
+  const since = desktopChanged(links);
+  const behind = new Set(got.list.devices.filter((d) => d.as === "phone" && d.until > now && d.seq < since).map((d) => d.device));
+  const placed = read<Placed>(PLACED_KEY);
+  const open: { code: string; api: PlacedApi; passed: number; phones: string[] }[] = [];
+  const order = [...codes].sort((a, b) => Number(!!placed[b]) - Number(!!placed[a]));
+  for (const code of order) {
+    if (!behind.size) return [];
+    const api = apiOf(code);
+    if (!api) continue;
+    try {
+      const phones = (await api.members()).flatMap((m) => (m.active && m.device?.pk && behind.has(m.device.pk) ? [m.device.pk] : []));
+      if (!phones.length) continue;
+      const at = placed[code];
+      const passed = at && at.n >= since ? (await api.head()) - at.seq : 0;
+      if (at && at.n >= since && passed < REPOST_AFTER) for (const p of phones) behind.delete(p);
+      else open.push({ code, api, passed, phones });
+    } catch {
+      // This channel can't be read now: another one may carry the list, or the next pass tries again.
+    }
+  }
+  const sent: string[] = [];
+  for (const o of open.sort((a, b) => a.passed - b.passed)) {
+    if (!o.phones.some((p) => behind.has(p))) continue;
+    try {
+      await send(o.code, links, o.api);
+    } catch {
+      // Not posted: the phones stay behind, so the next channel is tried.
+      continue;
+    }
+    sent.push(o.code);
+    for (const p of o.phones) behind.delete(p);
+  }
+  return sent;
+}
+
+export async function postList(code: string, links: readonly DeviceLink[], api: PostApi): Promise<boolean> {
+  const posted = read<Record<string, number>>(POSTED_KEY);
+  if (!links.length || (posted[code] ?? 0) >= links.length) return false;
+  await send(code, links, api);
   write(POSTED_KEY, { ...read<Record<string, number>>(POSTED_KEY), [code]: links.length });
   return true;
 }

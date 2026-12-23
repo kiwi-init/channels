@@ -167,6 +167,7 @@ describe("following the book (T30)", () => {
     expect(nextEntries(first, [], 20)).toEqual(first);
     const left = nextEntries(first, [{ label: "b", code: b }], 30);
     expect(nextEntries(left, [], 40)).toEqual(left);
+    expect(nextEntries(first, [], 50, new Set([roomA]))).toEqual([{ room: roomA, at: 50, left: true }, first[1]!]);
   });
 
   test("the newest word on a channel wins across desktops", () => {

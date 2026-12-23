@@ -766,6 +766,7 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listUnsent?: "relay" | "signed-out" | "expired"
   listNotes?: ListNote[]
   githubCode?: { code: string; url: string }
 }
