@@ -686,6 +686,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return;
         }
     };
+    let turn = shared.turns.start(&alias, &task.handle);
     let bound = {
         let (home, alias, task, token) = (
             shared.home.clone(),
@@ -699,6 +700,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         .await
     };
     if let Err(e) = bound {
+        shared.turns.settled(&alias, &task.handle, turn);
         append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
         return;
     }
@@ -706,8 +708,12 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
     );
-    write_runner_entry(&shared.home, &alias, &task);
+    shared.turns.if_last(&alias, &task.handle, turn, || {
+        write_runner_entry(&shared.home, &alias, &task);
+    });
 
+    let still = || shared.turns.is_last(&alias, &task.handle, turn);
+    let mut uncleared = None;
     let (head, lead, brief) = match shared.session(&alias, &task.handle) {
         Some(seat) => {
             let mut s = seat.lock().await;
@@ -723,8 +729,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .get(&task.handle)
                         .map(|m| m.scopes.clone())
                         .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
-                    let may_post = kiwi_core::scopes::can_post(&scopes);
+                    let may_post = still() && kiwi_core::scopes::can_post(&scopes);
                     if joined.resumed {
+                        if still() {
+                            uncleared = super::run::clear_end(&mut s, &shared, &v.state).await;
+                        }
                         if let Ok(None) =
                             shared.store.cursor_read(&shared.home, &alias, &task.handle)
                         {
@@ -819,9 +828,8 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         brief: Some(brief.text.clone()),
         at: now_ms(),
     };
-    let _ = shared.store.put_agent(&row);
     let spec = AgentSpec {
-        channel: alias,
+        channel: alias.clone(),
         agent: task.handle.clone(),
         harness: task.harness.clone(),
         dir: task.dir.clone(),
@@ -834,7 +842,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         session: None,
         worktree: task.worktree.clone(),
         brief: Some(brief.text.clone()),
-        token: Some(token),
+        token: Some(token.clone()),
         path: task.caller_env.get("PATH").cloned(),
         bin: Some(task.bin.clone()),
         extra_env: forwarded_extra_env(&task.caller_env),
@@ -842,7 +850,17 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         lead,
         initial_since: head,
     };
-    let h = shared.host_spec(&row, spec);
+    let hosted = shared.turns.if_last(&alias, &task.handle, turn, || {
+        let _ = shared.store.put_agent(&row);
+        super::run::keep_uncleared(&shared.home, &alias, &task.handle, uncleared);
+        shared.host_spec(&row, spec)
+    });
+    shared.turns.settled(&alias, &task.handle, turn);
+    let Some(h) = hosted else {
+        super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
+        append_log(&task.log_path, "stopped while it was starting");
+        return;
+    };
     h.tell(Ctl::Brief(brief));
 }
 
@@ -1858,8 +1876,7 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
     }
-    super::run::forget_runner(&shared.home, &alias, &name);
-    super::run::clear_claim(&shared.home, &alias, &name);
+    super::run::forget_for_good(shared, &alias, &name);
     let harness = shared.plugins.harness.clone();
     let stopping = harness.mid_turn(&alias, &name);
     let mut lines = Vec::new();

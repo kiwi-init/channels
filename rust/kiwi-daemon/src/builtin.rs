@@ -2,6 +2,7 @@
 //! Anything else goes to the registered [`crate::Commands`] (kiwi-core's handlers).
 
 use crate::agent::{self, AgentHandle, AgentSpec, SeatSpec};
+use crate::seat_turns::Turn;
 use crate::store::{AgentRow, now_ms};
 use crate::worktree;
 use crate::{Failure, Shared};
@@ -164,8 +165,8 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         nick: arg(c, "nick").map(str::to_owned),
         ..Launch::new(&channel, &agent)
     };
-    let (h, row) = launch(shared, spec).await?;
-    crate::cmds::run::started_again(shared, &channel, &agent).await;
+    let (h, row, turn) = launch_in_turn(shared, spec).await?;
+    crate::cmds::run::started_again(shared, &channel, &agent, turn).await;
     done(
         format!("started {agent} in {channel} at {}", row.dir),
         h.view(),
@@ -226,6 +227,34 @@ pub async fn launch(
     shared: &Arc<Shared>,
     spec: Launch,
 ) -> Result<(AgentHandle, AgentRow), Failure> {
+    let (h, row, _) = launch_in_turn(shared, spec).await?;
+    Ok((h, row))
+}
+
+async fn launch_in_turn(
+    shared: &Arc<Shared>,
+    spec: Launch,
+) -> Result<(AgentHandle, AgentRow, Turn), Failure> {
+    let (channel, agent) = (spec.channel.clone(), spec.agent.clone());
+    if shared.agent(&channel, &agent).is_some() {
+        return Err(Failure {
+            error: format!("{agent} is already running in {channel}"),
+            fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
+            exit: None,
+        });
+    }
+    let turn = shared.turns.start(&channel, &agent);
+    let launched = launch_as(shared, spec, turn).await;
+    shared.turns.settled(&channel, &agent, turn);
+    let (h, row) = launched?;
+    Ok((h, row, turn))
+}
+
+async fn launch_as(
+    shared: &Arc<Shared>,
+    spec: Launch,
+    turn: Turn,
+) -> Result<(AgentHandle, AgentRow), Failure> {
     let Launch {
         channel,
         agent,
@@ -241,13 +270,6 @@ pub async fn launch(
         invite,
         nick,
     } = spec;
-    if shared.agent(&channel, &agent).is_some() {
-        return Err(Failure {
-            error: format!("{agent} is already running in {channel}"),
-            fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
-            exit: None,
-        });
-    }
     let (relay, room) = match invite {
         None => (relay, room),
         Some(token) => {
@@ -294,11 +316,19 @@ pub async fn launch(
         brief,
         at: now_ms(),
     };
-    shared
-        .store
-        .put_agent(&row)
-        .map_err(|e| fail(e.to_string()))?;
-    let h = shared.host(&row);
+    let hosted = shared.turns.if_last(&row.channel, &row.agent, turn, || {
+        shared
+            .store
+            .put_agent(&row)
+            .map_err(|e| fail(e.to_string()))?;
+        Ok(shared.host(&row))
+    });
+    let h = hosted.unwrap_or_else(|| {
+        Err(fail(format!(
+            "{} in {} didn't start: it was stopped or started again in the meantime",
+            row.agent, row.channel
+        )))
+    })?;
     Ok((h, row))
 }
 
@@ -446,8 +476,8 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
-    let ended = end_agent(shared, &channel, &agent).await?;
-    crate::cmds::run::note_end(shared, &channel, &agent, "no reason given").await;
+    let (ended, turn) = end_in_turn(shared, &channel, &agent).await?;
+    crate::cmds::run::note_end(shared, &channel, &agent, "no reason given", turn).await;
     Ok(ended)
 }
 
@@ -455,6 +485,25 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
 /// and remove its worktree unless it holds uncommitted work. The answer is the command's
 /// `{text, data}` (`data.ended`, and `removed` or `kept` with `why`).
 pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Result<Value, Failure> {
+    Ok(end_in_turn(shared, channel, agent).await?.0)
+}
+
+async fn end_in_turn(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+) -> Result<(Value, Turn), Failure> {
+    let (turn, was_stopped) = crate::cmds::run::forget_for_good(shared, channel, agent);
+    let ended = end_hosted(shared, channel, agent, was_stopped).await?;
+    Ok((ended, turn))
+}
+
+async fn end_hosted(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+    was_stopped: bool,
+) -> Result<Value, Failure> {
     let (channel, agent) = (channel.to_string(), agent.to_string());
     let h = shared
         .agents
@@ -468,7 +517,7 @@ pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Resu
     let row = rows
         .into_iter()
         .find(|r| r.channel == channel && r.agent == agent);
-    if h.is_none() && row.is_none() {
+    if h.is_none() && row.is_none() && !was_stopped {
         return Err(fail(format!("no agent named {agent} in {channel}")));
     }
     let _ = shared.store.drop_agent(&channel, &agent);

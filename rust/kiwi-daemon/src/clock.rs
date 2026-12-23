@@ -49,6 +49,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         if t >= seats_at {
             seats_at = t + SEATS;
             shared.sync_seats();
+            crate::cmds::run::retry_uncleared(&shared);
         }
         if t >= running_at {
             running_at = t + RUNNING;

@@ -269,12 +269,39 @@ describe("v2 headless lifecycle e2e harness", () => {
     expect(await noted(coord.handle)).toEqual(["fact.set"]);
     expect((await env.revive()).started).toEqual([]);
 
+    await env.owner.ownerCh.send("Written while you were stopped", { kind: "msg" });
+
     const restarted = await env.kiwi(["run", "--switch", "claude", "-c", alias, "--as", coord.handle]);
     expect([restarted.code, restarted.stderr]).toEqual([0, ""]);
     await env.until(async () => (await noted(coord.handle)).length === 2, "the coordinator's stop cleared");
     expect(await noted(coord.handle)).toEqual(["fact.set", "fact.del"]);
     await env.until(() => env!.liveAgents(coord.handle).length === 1, "the coordinator runs again");
+    await env.until(() => env!.events(coord.handle).some((e) => e.ev === "listened" && e.out?.includes("Written while you were stopped")), "the coordinator reads what came while it was stopped");
   });
+
+  test.skipIf(!process.env["KIWI_PARITY_BIN"])(
+    "a stop is cleared once the relay is back, when the agent was started without it",
+    async () => {
+      env = await createHeadlessE2e({ stub: { autoListen: true } });
+      const coord = await env.spawnCoordinator({ handle: "clever-fox" });
+      const alias = Object.keys(env.readConfig().channels)[0]!;
+      const stopped = async () => {
+        const state = fold((await env!.owner.ownerCh.history(0)).messages, rosterOf(await env!.owner.ownerCh.members()), Date.now());
+        return endWords(state, coord.handle) === "stopped";
+      };
+      expect((await env.kiwi(["run", "--stop", "-c", alias, "--as", coord.handle])).code).toBe(0);
+      expect(await stopped()).toBe(true);
+
+      await env.stopRelay();
+      const restarted = await env.kiwi(["run", "--switch", "claude", "-c", alias, "--as", coord.handle]);
+      expect([restarted.code, restarted.stderr]).toEqual([0, ""]);
+      await env.startRelay();
+      expect(await stopped()).toBe(true);
+      await env.until(async () => !(await stopped()), "the stop is cleared after the relay is back", 90_000);
+      expect(env.seatHolder(coord.handle)).not.toBeNull();
+    },
+    180_000,
+  );
 
   test("T705: kiwi end waits for the agent's turn to end before it stops it", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true } });
