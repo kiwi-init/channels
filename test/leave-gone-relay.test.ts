@@ -1,7 +1,7 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRelay } from "../src/relay/bun.ts";
@@ -106,10 +106,15 @@ test("with its relay gone, a channel is forgotten only when asked, one agent at 
 
   const one = await ok(gone.url, agent, "-c", "away", "--as", "ann", "leave", "--here");
   expect(one).toContain('forgot ann in "away" on this computer: its key and what it had read are deleted here. The channel stays here for bob');
+  expect(one).not.toContain("set aside");
   expect(one).toContain(`the relay at ${gone.url} couldn't be reached, so it may still list ann, with its tasks in its name. To come back, ann needs a new join code from the owner`);
   expect(Object.keys(channelHere("away").keys)).toEqual(["bob.json"]);
 
-  expect(await ok(gone.url, agent, "-c", "away", "--as", "bob", "leave", "--here")).toContain(`forgot "away" on this computer: bob's key, the channel's messages and its downloads are deleted here`);
+  mkdirSync(join(agent, "cache"), { recursive: true });
+  writeFileSync(join(agent, "cache", `${roomId}.jsonl.aside`), `${JSON.stringify({ seq: 1, ev: { op: "room.msg" } })}\n`);
+  const last = await ok(gone.url, agent, "-c", "away", "--as", "bob", "leave", "--here");
+  expect(last).toContain(`forgot "away" on this computer: bob's key, the channel's messages and its downloads are deleted here`);
+  expect(last).toContain("Some older private messages from this channel are still on this computer, set aside.");
   expect(Object.keys(config().channels)).toEqual(["near"]);
   expect(existsSync(join(agent, "identities", roomId))).toBe(false);
   expect(channelHere("near")).toEqual(near);

@@ -1990,7 +1990,7 @@ fn take_spec(m: &Message, state: Option<&ChannelState>, me: Option<&str>) -> Str
     {
         return String::new();
     }
-    if state.lead.as_deref() == Some(me) || free_agents(state).iter().any(|a| a == me) {
+    if state.lead.as_deref() == Some(me) || free_agents(state, None).iter().any(|a| a == me) {
         format!("; it waits for an agent, so take it now: kiwi spec start {ask}")
     } else {
         String::new()
@@ -2292,6 +2292,8 @@ pub struct Online {
 pub struct OnlineActivity {
     pub state: ActivityState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<String>,
 }
 
@@ -2316,6 +2318,11 @@ pub fn presence_answers(on: &Online) -> bool {
             && !crate::wake::wakes_in_session(on.wake.as_deref()))
 }
 
+/// `reachesOf`: who can be reached, or `None` when nobody's presence is known.
+pub fn reaches_of(online: &OMap<String, Online>) -> Option<impl Fn(&str) -> bool + '_> {
+    (!online.is_empty()).then_some(|name: &str| online.get(name).is_some_and(presence_answers))
+}
+
 const WORKING_WORDS: &str = "working; reads its messages when this turn ends";
 
 /// `presenceWords`: how a seat online is reached, as status says it.
@@ -2336,12 +2343,15 @@ pub fn presence_words(on: &Online, now: i64) -> String {
             WORKING_WORDS.to_owned()
         }
         None if on.reach == Some(crate::wire::Reach::Running) => match doing {
-            Some(ActivityState::Working) => WORKING_WORDS,
-            Some(ActivityState::Waiting) => "waiting for a person",
-            Some(ActivityState::Idle) => "idle",
-            Some(ActivityState::Unknown) | None => "activity unknown",
-        }
-        .to_owned(),
+            Some(ActivityState::Working) => WORKING_WORDS.to_owned(),
+            Some(ActivityState::Waiting) => "waiting for a person".to_owned(),
+            Some(ActivityState::Idle) => match on.activity.as_ref().and_then(|a| a.tool.as_deref())
+            {
+                Some(why) => format!("idle; {}", inline_text(why, 60)),
+                None => "idle".to_owned(),
+            },
+            Some(ActivityState::Unknown) | None => "activity unknown".to_owned(),
+        },
         None => "can't be woken".to_owned(),
     };
     let for_ = |since: i64| {
@@ -3042,8 +3052,12 @@ pub fn format_status(snap: &Snapshot) -> String {
             specs.len()
         ));
         let waiting = crate::spec_lines::comments_waiting(state, me);
+        let reaches = reaches_of(online);
         for sp in specs {
-            out.push(format!("  {}", crate::spec_lines::spec_line(state, sp)));
+            out.push(format!(
+                "  {}",
+                crate::spec_lines::spec_line(state, sp, reaches.as_ref().map(|r| r as _))
+            ));
             // A Map from ask to seqs: a later entry for the same ask wins.
             if let Some((_, seqs)) = waiting.iter().rev().find(|(w, _)| w.ask == sp.ask) {
                 out.push(format!(
@@ -3673,6 +3687,14 @@ mod status_m_tests {
             ),
             (json!({ "state": "waiting" }), "waiting for a person"),
             (json!({ "state": "idle", "since": 1 }), "idle"),
+            (
+                json!({ "state": "idle", "tool": "waits for its command: Run the tests" }),
+                "idle; waits for its command: Run the tests",
+            ),
+            (
+                json!({ "state": "waiting", "tool": "Bash" }),
+                "waiting for a person",
+            ),
             (json!({ "state": "unknown" }), "activity unknown"),
             (
                 json!({ "state": "idle", "limit": "not signed in" }),

@@ -4,6 +4,7 @@
 //! event in the room for each finished turn, with its session and the folder's HEAD commit.
 
 use crate::Shared;
+use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
 use crate::turn_reason::{Reason, limit_in_answer, why_failed};
 use kiwi_harness::AgentEvent;
@@ -27,6 +28,8 @@ type Turn = (
 #[derive(Default)]
 struct Live {
     busy: bool,
+    background: Vec<String>,
+    cut: Option<Duration>,
     session: Option<String>,
     model: Option<String>,
     said: Option<String>,
@@ -52,6 +55,9 @@ struct Live {
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
+    nudged: Option<i64>,
+    briefed: bool,
+    in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -171,6 +177,10 @@ fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
     (out.status.success() && !line.is_empty()).then_some(line)
 }
 
+pub fn first_pause(first_ms: u64) -> Duration {
+    Duration::from_millis((first_ms / 6).max(1))
+}
+
 impl Runners {
     /// The harness was handed work: it is busy until its turn ends.
     pub fn delivered(&self, id: &str, provider: &str, model: Option<&str>, dir: &Path) {
@@ -242,6 +252,16 @@ impl Runners {
         blocked
     }
 
+    pub fn background_cut(&self, id: &str, after: Duration) {
+        let act = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else { return };
+            l.cut = Some(after);
+            activity(l, "idle", None)
+        };
+        self.report(id, act);
+    }
+
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
         self.heard(id, e, false);
@@ -267,6 +287,9 @@ impl Runners {
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
                     }
+                    l.cut = None;
+                    let harness = crate::cmds::join::canonical_harness(Some(&l.provider));
+                    l.busy |= harness.as_deref() == Some("claude-code");
                     let state = if l.busy { "working" } else { "idle" };
                     Some(activity(l, state, None))
                 }
@@ -301,8 +324,13 @@ impl Runners {
                     Some(activity(l, "idle", None))
                 }
                 AgentEvent::Compacted => None,
+                AgentEvent::Background { running } => {
+                    l.background.clone_from(running);
+                    (!l.busy).then(|| activity(l, "idle", None))
+                }
                 AgentEvent::Exit { .. } => {
                     l.busy = false;
+                    l.background.clear();
                     Some(activity(l, "unknown", None))
                 }
             }
@@ -421,7 +449,26 @@ impl Runners {
         match (all.get_mut(id), why) {
             (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
             (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
-            (None, _) => Try::Now,
+            (None, _) => {
+                all.entry(id.to_string())
+                    .or_default()
+                    .start(why, now, first_ms, Instant::now())
+            }
+        }
+    }
+
+    pub fn in_order(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let all = self.live.lock().unwrap();
+        all.get(id).map(|l| l.in_order.clone()).unwrap_or_default()
+    }
+
+    pub fn is_briefed(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
+    }
+
+    pub fn briefed(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.briefed = true;
         }
     }
 
@@ -458,17 +505,7 @@ impl Runners {
             ..Default::default()
         };
         let msgs = s.unread(&shared.store, now, &d).await.ok()?.messages;
-        let ended = view
-            .state
-            .facts
-            .get(&format!("ended.{agent}"))
-            .map(|f| f.ts)
-            .filter(|at| {
-                view.state
-                    .members
-                    .get(agent)
-                    .is_none_or(|m| m.joined <= *at)
-            });
+        let ended = kiwi_core::finished::ended_at(&view.state, agent);
         let by_person = |name: &str| {
             view.state
                 .members
@@ -516,15 +553,42 @@ impl Runners {
         agent: &str,
         lost: LostTrack,
     ) -> Option<kiwi_harness::Reminder> {
+        self.read_standing(channel, agent, lost)
+            .await?
+            .unwrap_or_else(|_| Some(unread_reminder()))
+    }
+
+    pub async fn instructions(
+        &self,
+        channel: &str,
+        agent: &str,
+        saved: Option<String>,
+    ) -> Option<kiwi_harness::Reminder> {
+        match self.read_standing(channel, agent, LostTrack::Fresh).await {
+            Some(Ok(fresh)) => fresh,
+            _ => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        }
+    }
+
+    async fn read_standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<Result<Option<kiwi_harness::Reminder>, Refusal>> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        match s.state(&shared.store, now).await {
-            Ok(view) => reminder_of(&view.state, channel, agent, lost, now),
-            Err(_) => Some(unread_reminder()),
-        }
+        let view = s.state(&shared.store, now).await;
+        Some(view.map(|view| {
+            let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+            reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
+        }))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -549,32 +613,55 @@ impl Runners {
         home: PathBuf,
         begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let retry = {
+        let (generation, blocked) = {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
                 return;
             };
-            l.blocked.is_some().then(|| {
+            let blocked = l.blocked.is_some();
+            if blocked {
                 let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
                 l.retry_at = Some(Instant::now() + wait);
-                l.generation
-            })
+            }
+            (l.generation, blocked)
         };
-        if let Some(generation) = retry {
+        if blocked {
             return begin(Start::Retry(generation));
         }
         let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            if let Some((generation, wait)) = this.renudge_in(&id, first_ms, home).await {
+            let Some(now) = this.wanted_while(&id, generation, first_ms).await else {
+                return;
+            };
+            if let Some((generation, wait)) = this.renudge_in(&id, now, first_ms, home) {
                 tokio::time::sleep(wait).await;
                 begin(Start::Again(generation));
             }
         });
     }
 
-    async fn renudge_in(&self, id: &str, first_ms: u64, home: PathBuf) -> Option<(u64, Duration)> {
+    async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
         let (channel, me) = split(id)?;
-        let w = self.wanted(channel, me).await?;
+        let mut pause = first_pause(first_ms);
+        loop {
+            if let Some(now) = self.wanted(channel, me).await {
+                return Some(now);
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(first_ms * 10));
+            let all = self.live.lock().unwrap();
+            all.get(id).filter(|l| l.idle_since(generation))?;
+        }
+    }
+
+    fn renudge_in(
+        &self,
+        id: &str,
+        w: Wanted,
+        first_ms: u64,
+        home: PathBuf,
+    ) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
         let log = home.join("agents").join("logs").join(format!("{me}.log"));
         let mut all = self.live.lock().unwrap();
         let l = all.get_mut(id).filter(|l| !l.busy)?;
@@ -776,8 +863,12 @@ impl Live {
         let person = now.map(|w| w.person).unwrap_or_default();
         let when = match why {
             Start::First => Try::Now,
+            Start::Messages if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
+                None if self.idle_since(*generation) && self.blocked.is_none() => {
+                    Try::After(Duration::from_millis(first_ms))
+                }
                 Some(w)
                     if self.idle_since(*generation)
                         && self.blocked.is_none()
@@ -817,8 +908,16 @@ impl Live {
         }
         if when == Try::Now {
             self.person_tried = self.person_tried.with(person);
+            if *why != Start::First {
+                self.nudged = now.and_then(|w| w.latest);
+            }
         }
         when
+    }
+
+    fn knows_of(&self, now: Option<&Wanted>) -> bool {
+        let latest = now.and_then(|w| w.latest);
+        self.busy && self.blocked.is_none() && latest.is_some() && latest <= self.nudged
     }
 
     fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {
@@ -908,6 +1007,14 @@ impl Live {
     }
 }
 
+fn long(t: Duration) -> String {
+    let (n, unit) = match t.as_secs() / 60 {
+        m if m > 0 && m % 60 == 0 => (m / 60, "hour"),
+        m => (m, "minute"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     let harness = crate::cmds::join::canonical_harness(Some(&l.provider))
         .unwrap_or_else(|| l.provider.clone());
@@ -915,8 +1022,23 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     a.insert("state".into(), json!(state));
     a.insert("since".into(), json!(crate::store::now_ms()));
     a.insert("harness".into(), json!(harness));
-    if let Some(t) = tool {
+    let command = match (l.background.first(), l.cut) {
+        _ if state != "idle" => None,
+        (Some(what), _) => Some((
+            format!("waits for its command: {what}"),
+            json!({"kind": "waits", "what": what}),
+        )),
+        (None, Some(after)) => Some((
+            format!("its command was ended after {}", long(after)),
+            json!({"kind": "ended", "after": after.as_millis() as u64}),
+        )),
+        (None, None) => None,
+    };
+    if let Some(t) = tool.or(command.as_ref().map(|(words, _)| words.as_str())) {
         a.insert("tool".into(), json!(t));
+    }
+    if let Some((_, command)) = command {
+        a.insert("command".into(), command);
     }
     if let Some(m) = &l.model {
         a.insert("model".into(), json!(m));
@@ -986,6 +1108,7 @@ fn reminder_of(
     state: &kiwi_core::ChannelState,
     channel: &str,
     agent: &str,
+    role: Option<&str>,
     lost: LostTrack,
     now: i64,
 ) -> Option<kiwi_harness::Reminder> {
@@ -996,7 +1119,7 @@ fn reminder_of(
     };
     match lost {
         LostTrack::Fresh => {
-            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", None);
+            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", role);
             Some(kiwi_harness::Reminder {
                 text: brief.text,
                 if_briefed: brief.standing,
@@ -1004,7 +1127,11 @@ fn reminder_of(
         }
         LostTrack::Restarted => Some(kiwi_harness::Reminder {
             text: if lead { resumed() } else { String::new() },
-            if_briefed: resumed(),
+            if_briefed: if lead {
+                resumed()
+            } else {
+                kiwi_core::brief::with_role(state, role, resumed())
+            },
         }),
         LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
             text: resumed(),
@@ -1039,7 +1166,8 @@ mod tests {
 
     #[test]
     fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
-        let of = |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", lost, 2);
+        let of =
+            |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", None, lost, 2);
         let open = || vec![asked(4, "still open?")];
         let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
         let both = |text: &str| {
@@ -1099,7 +1227,7 @@ mod tests {
                     SupEvent::Reviving { run, .. } => sup.remind(
                         "lab/boss",
                         run,
-                        reminder_of(&is, "lab", "boss", LostTrack::Restarted, 3).unwrap(),
+                        reminder_of(&is, "lab", "boss", None, LostTrack::Restarted, 3).unwrap(),
                     ),
                     _ => {}
                 }

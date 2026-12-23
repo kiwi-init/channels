@@ -454,6 +454,12 @@ pub fn role_brief(state: &ChannelState, role: Option<&str>) -> String {
     .join(" ")
 }
 
+pub fn with_role(state: &ChannelState, role: Option<&str>, text: String) -> String {
+    let mut parts = vec![role_brief(state, role), text];
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Briefing {
     pub text: String,
@@ -491,7 +497,12 @@ pub fn briefing(
     role: Option<&str>,
 ) -> Briefing {
     let lead = state.lead.as_deref() == Some(me);
-    let standing = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let standing = if lead {
+        open_work
+    } else {
+        with_role(state, role, open_work)
+    };
     let parts = [
         format!(
             "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. Read and send this channel's messages with the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
@@ -509,7 +520,7 @@ pub fn briefing(
         if lead {
             roles_line(state, mc)
         } else {
-            role_brief(state, role)
+            String::new()
         },
         if lead {
             schedules_line(state, mc)

@@ -10,6 +10,8 @@ import { isLocalRefusal } from "@kiwi/core/refusals.ts";
 import type { ChannelState, GuardFloor, Roster, RoomsFloor } from "@kiwi/core/state.ts";
 import type { SessionState } from "./state.ts";
 
+export { asKept } from "@kiwi/core/as-kept.ts";
+
 export const MARK_EVERY_MS = 1_000;
 export const LAST_MARK_MS = 2_000;
 export const EVERYONE = new Set(["all", "everyone", "*"]);
@@ -36,6 +38,8 @@ export type Agent = Relay | Keystore | Cache | Cursor;
 export const AgentLive: Layer.Layer<Agent> = Layer.mergeAll(Layer.succeed(Relay, fetchRelay), LocalFiles);
 
 export const runAgent = <A, E>(effect: Effect.Effect<A, E, Agent>): Promise<A> => Effect.runPromiseExit(Effect.provide(effect, AgentLive)).then(settle);
+
+export const notShown = (seq: number) => `#${seq} can't be shown here: it isn't sent yet, is no longer stored, isn't for you, or its signature doesn't check out`;
 
 export const isAnswer = (err: unknown) => err instanceof ChannelGone || isLocalRefusal(err) || (err instanceof RelayError && err.status < 500 && err.status !== 429);
 

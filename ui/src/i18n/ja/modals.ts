@@ -59,7 +59,7 @@ export default {
   "modals.channel.settings.transcript": "トランスクリプト",
   "modals.channel.settings.transcript.hint": "Markdown、どこでも読めます",
   "modals.channel.settings.signed.log": "署名付きログ",
-  "modals.channel.settings.signed.log.hint": "JSON Lines、全メッセージ署名付き",
+  "modals.channel.settings.signed.log.hint": "JSON Lines、削除済みも含め全メッセージ署名付き",
   "modals.channel.settings.saving": "保存中…",
   "modals.channel.settings.download": "ダウンロード",
   "modals.channel.settings.history.failed": "履歴を保存できませんでした。",

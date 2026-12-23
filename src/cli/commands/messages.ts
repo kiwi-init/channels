@@ -38,6 +38,7 @@ import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
 import { parseWhere } from "../where.ts";
 import { docPlaceOf } from "../../agent/docs.ts";
+import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
 
@@ -277,7 +278,7 @@ export const messageCommands: Record<string, Command> = {
       const seq = link?.seq ?? (Number((args[1] ?? "").replace(/^#/, "")) || (yield* die("usage: kiwi show N|LINK [dir] | kiwi show N|LINK --raw")));
       const { messages, state } = yield* s.state();
       const found = yield* s.message(seq, messages);
-      const said = found && !ignored(state.trust.get(seq)) ? found : yield* die(`no message #${seq}`);
+      const said = found && !ignored(state.trust.get(seq)) ? asKept(found, state) : yield* die(notShown(seq));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
         yield* noteRead(s);
@@ -290,8 +291,8 @@ export const messageCommands: Record<string, Command> = {
         }),
       );
       const root = state.threadOf.get(seq) ?? seq;
-      const thread = yield* s.threadMessages(root, messages, state);
-      const known = [...messages, ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
+      const thread = (yield* s.threadMessages(root, messages, state)).map((x) => asKept(x, state));
+      const known = [...messages.map((x) => asKept(x, state)), ...thread.filter((x) => !messages.some((y) => y.seq === x.seq))];
       const dir = args[2] ?? joinPath(home(), "downloads", s.ch.roomId);
       const { images, kept } = yield* saveMessage(s.ch, m, dir);
       const missing = m.imgs?.length ? missingImages(seq, m.imgs.length, images.length) : null;
@@ -332,7 +333,7 @@ export const messageCommands: Record<string, Command> = {
         if (!Number.isInteger(n) || n < 0) return yield* die(`-n takes a number of messages, like -n 30`);
         if (n === 0) return;
         const shown = (yield* s.earlier(held, n, visible)).filter(visible);
-        for (const m of shown.slice(-n)) out(render(m, state));
+        for (const m of shown.slice(-n)) out(render(asKept(m, state), state));
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;
         const doc = yield* s.docText(at, LOG_DOC_MS, true).pipe(Effect.orElseSucceed(() => null));

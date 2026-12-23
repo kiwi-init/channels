@@ -1,3 +1,4 @@
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -32,6 +33,7 @@ export type Color = (typeof COLORS)[number]
 
 export interface Activity {
   state: CoreActivity["state"]
+  command?: CoreActivity["command"]
   tool?: string
   since?: number
   context?: { used: number; window?: number }
@@ -729,7 +731,7 @@ export interface Channel {
   loading?: boolean
   rosterPending?: true
   behind?: true
-  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; owner?: string }
+  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
 }
 
 export interface Computer {
@@ -748,7 +750,7 @@ export interface Account {
   handle?: string
   email?: string
   github?: { login: string }
-  githubSignIn?: boolean
+  githubSignIn?: "yes" | "no"
   computers: Computer[]
   version: string
   update?: { version: string; ready: boolean; state?: "downloading" | "ready" | "available"; progress?: number; blocked?: true; stuck?: true }
@@ -764,6 +766,7 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listNotes?: ListNote[]
   githubCode?: { code: string; url: string }
 }
 
@@ -956,6 +959,7 @@ export interface Actions {
   linkGithub(): void
   signInWithGithub(): void
   cancelGithubSignIn(): void
+  retrySignInCheck(): void
   unlinkGithub(): void
   installUpdate(): void
   checkUpdate(): Promise<UpdateCheck | null>
@@ -1042,7 +1046,11 @@ export interface App {
 }
 
 /** Signing in with GitHub, the first thing on a relay that takes it: where it stands. */
-export type GithubSignIn = { stage: "checking" } | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null } | { stage: "signed-in"; login: string }
+export type GithubSignIn =
+  | { stage: "checking" }
+  | { stage: "unreachable" }
+  | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null }
+  | { stage: "signed-in"; login: string }
 
 export function memberOf(channel: Pick<Channel, "people" | "former">, name: string): Person | undefined {
   return channel.people.find((p) => p.name === name) ?? channel.former?.find((p) => p.name === name)

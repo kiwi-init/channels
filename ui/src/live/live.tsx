@@ -18,11 +18,13 @@ import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
+import { linkTaker } from "~/live/link-taker"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
 import { harnessAsk, harnessChoices } from "~/live/harness-rows"
 import { askAgain } from "~/live/paced"
 import { OpenPending, pendingTitle } from "~/live/pending"
+import { useWaitingJoins } from "~/live/pending-joins"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
@@ -32,6 +34,7 @@ import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
 import { pairThisComputer } from "~/live/pair-computer"
 import type { Go } from "~/nav"
+import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
 
@@ -128,6 +131,8 @@ export function useLive(open: string | null): App {
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
   useDuties(rows, useSecrets().person?.pk)
+  useWaitingJoins()
+  useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
   const harnesses = useHarnesses()
   const ownPersonalities = useOwnPersonalities()
@@ -145,14 +150,13 @@ export function useLive(open: string | null): App {
   )
 }
 
-function useOpenLinks(go: (g: Go) => void, ready: boolean) {
+function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
+  const [taker] = useState(() => linkTaker((code) => !!loadMember(code) || !!loadPending(code)))
   const take = useRef<(code: string, jump?: true) => void>(() => {})
   useEffect(() => {
-    take.current = (code: string, jump?: true) => {
-      if (loadMember(code) || loadPending(code)) return go({ to: "channel", code, ...(jump ? { jump } : {}) })
-      go({ to: "invite", code })
-    }
-  }, [go])
+    take.current = (code: string, jump?: true) => taker.take(go, code, jump)
+  }, [go, taker])
+  useEffect(() => taker.know(go, known), [go, taker, known])
   useEffect(() => {
     if (!ready) return
     const fromHash = () => {
@@ -189,7 +193,7 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean) {
 export function LiveDuties({ open, view, go }: { open: string | null; view: View; go: (g: Go) => void }) {
   const { person, channels } = useSecrets()
   const gate = useGithubGate()
-  useOpenLinks(go, !!person && gate !== "needed" && gate !== "unknown")
+  useOpenLinks(go, !!person && gate !== "needed", !!person && (gate === "off" || gate === "signed-in"))
   const restored = useRef(false)
   useEffect(() => {
     if (restored.current || !person || !channels.length) return

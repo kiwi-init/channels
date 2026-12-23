@@ -64,7 +64,7 @@ import {
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
 import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
-import { EVERYONE, Look, oneLook, type Agent } from "./shared.ts";
+import { EVERYONE, Look, notShown, oneLook, type Agent } from "./shared.ts";
 
 const ANSWERING_TTL = 600_000;
 const READ_RETRY_FIRST_MS = 1_000;
@@ -279,7 +279,7 @@ export class SessionMessaging extends SessionListen {
     function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
       const { messages, state } = yield* this.state();
       const orig = yield* this.message(seq, messages);
-      if (!orig) return yield* new Rejected(`no message #${seq}`);
+      if (!orig) return yield* new Rejected(notShown(seq));
       const lead = orig.from === this.me ? null : leadHoldsFor(state, this.me);
       if (lead !== null && handedToLead(state, seq))
         return yield* new Rejected(`#${seq} is handed to ${lead}, the Lead: only the Lead or a person answers it, so tell @${lead} what you know in a message instead`);
@@ -325,7 +325,7 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number) {
       const { messages, state } = yield* this.state();
-      if (!(yield* this.message(seq, messages)) || ignored(state.trust.get(seq))) return yield* new Rejected(`no message #${seq}`);
+      if (!(yield* this.message(seq, messages)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
       const sent = yield* this.event({ op: "fact.set", key: answeringKey(seq), value: this.me, ttl: ANSWERING_TTL / 1000 }, `answering #${seq}`, undefined, undefined, {
         slot: { name: `re:${seq}`, ttl: ANSWERING_TTL },
       }).pipe(this.taken((who) => `${who} is already answering #${seq}; a reply of yours still goes out, under theirs`));
@@ -416,7 +416,7 @@ export class SessionMessaging extends SessionListen {
       const me = state.members.get(this.me);
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
-      if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(`no message #${re}`);
+      if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(notShown(re));
       const to = escalationTargets(state, this.me);
       if (!to.length) return yield* new Rejected("there's no person in this channel to escalate to");
       if (ask.choices && handoff) return yield* new Rejected("a browser handoff has its own Done and Couldn't answers; leave out the options");

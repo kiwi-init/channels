@@ -100,7 +100,7 @@ export default {
   "live.pending.title.owner": "Canal de {owner}",
   "live.pending.title.code": "Canal {id}",
   "live.pending.title": "Um canal",
-  "live.pending.check.failed": "Não deu para verificar o pedido: {why}",
+  "live.pending.check.failed": "Não deu para verificar o pedido. Tentando de novo…",
   "live.update.not.in.place": "O Channels {version} não foi instalado. Tente de novo ou baixe na página da versão",
   "live.update.current": "O Channels está atualizado",
   "live.update.github.failed": "O GitHub não respondeu, tente de novo em um minuto",

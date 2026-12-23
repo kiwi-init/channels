@@ -53,12 +53,12 @@ import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 const OLDER_PAGE = 500;
 const DOC_SYNC_MS = 4_000;
 const OLD_WRITER = "A newer Channels writes in this thread. Switch to the new look or restart Channels to keep typing";
-import { channelAccess, publicChannel } from "./seats.ts";
+import { channelAccess, publicChannel, REQUEST_GONE } from "./seats.ts";
 
 export interface KeyHost {
   relay(): string;
   seats(): readonly ChannelIdentityView[];
-  save(entry: ChannelIdentityView): Promise<void>;
+  save(entry: ChannelIdentityView, approvedRequest?: string): Promise<void>;
   access(code: string, pk: string, access: ChannelAccess): Promise<void>;
   forget(code: string): Promise<void>;
   prove(code: string, memberPk: string): Promise<JoinClaims | null>;
@@ -127,6 +127,7 @@ function watched(ev: Live): FollowEvent | null {
 
 export class Keyring implements ChannelOps {
   private readonly open = new Map<string, Channel>();
+  private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
   private nextSub = 1;
@@ -252,20 +253,37 @@ export class Keyring implements ChannelOps {
   }
 
   async joinStatus(code: string): Promise<JoinCheck> {
+    const check = { code, cancelled: false };
+    this.joinChecks.add(check);
+    try {
+      return await this.checkJoin(code, check);
+    } finally {
+      this.joinChecks.delete(check);
+    }
+  }
+
+  private async checkJoin(code: string, check: { cancelled: boolean }): Promise<JoinCheck> {
     const seat = this.seat(code, false);
+    const requestId = seat.requestId ?? "";
     const id = identityOf(seat);
-    const st = await Channel.joinStatus(this.host.relay(), code, id, seat.requestId ?? "");
+    const st = await Channel.joinStatus(this.host.relay(), code, id, requestId);
     if (st.status === "denied" || st.status === "refused") return { status: "denied" };
     if (st.status === "pending") return { status: "pending", code: st.code };
     const members: Member[] = await new Channel(st.access, this.host.relay(), id).members().catch(() => []);
     const record = members.find((x) => x.pk === id.pk && !x.unverified);
     const idName = record && record.name !== id.name ? record.name : id.name;
     const entry: ChannelIdentityView = { label: idName, idName, ...keysOf(id), roomId: st.access.roomId, code, access: st.access, at: Date.now() };
-    await this.host.save(entry);
+    const stillWanted = () => {
+      if (check.cancelled) throw new Error(REQUEST_GONE);
+    };
+    stillWanted();
+    await this.host.save(entry, requestId);
+    stillWanted();
     return { status: "in", channel: publicChannel(entry) };
   }
 
   async forget(code: string): Promise<void> {
+    for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
     await this.searcher()?.host.forget(code);
     for (const [sub, f] of this.follows) {
       if (f.code !== code) continue;

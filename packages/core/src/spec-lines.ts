@@ -1,12 +1,12 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
-import { changedSinceApproval, doneWhen, freeAgents, onSpec, specPlanner, specQueue, specStage, specTasks, specTitle, unansweredComments, type SpecStage } from "./state/specs.ts";
+import { changedSinceApproval, doneWhen, freeAgents, onSpec, specPlanner, specQueue, specStage, specTasks, specTitle, unansweredComments, type Reaches, type SpecStage } from "./state/specs.ts";
 import { taskId } from "./state/tasks.ts";
 import type { ChannelState, Spec } from "./state/types.ts";
 
 const ordinal = (n: number): string => (n === 1 ? "next" : `${n}${n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"} in line`);
 
-function specStageText(state: ChannelState, spec: Frozen<Spec>): string {
+function specStageText(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
   const stage: SpecStage = specStage(state, spec);
   const asker = state.askHeads.get(spec.ask)?.by;
   switch (stage) {
@@ -24,7 +24,8 @@ function specStageText(state: ChannelState, spec: Frozen<Spec>): string {
       const planner = specPlanner(state, spec.ask);
       if (planner) return `approved: ${planner} is planning it`;
       const place = specQueue(state).findIndex((s) => s.ask === spec.ask) + 1;
-      const free = freeAgents(state).length;
+      if (!reaches) return `approved: starts when an agent is free (${ordinal(place)})`;
+      const free = freeAgents(state, reaches).length;
       return `approved: starts when an agent is free (${ordinal(place)}; ${free === 1 ? "1 agent is" : `${free} agents are`} free)`;
     }
     case "working": {
@@ -47,9 +48,9 @@ function doneLine(spec: Frozen<Spec>): string {
 
 const roomName = (state: ChannelState, spec: Frozen<Spec>): string | null => (spec.room ? (state.rooms.get(spec.room)?.name ?? null) : null);
 
-export function specLine(state: ChannelState, spec: Frozen<Spec>): string {
+export function specLine(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
   const room = roomName(state, spec);
-  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)}${room ? ` (#${room})` : ""} · ${specStageText(state, spec)}${doneLine(spec)}`;
+  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)}${room ? ` (#${room})` : ""} · ${specStageText(state, spec, reaches)}${doneLine(spec)}`;
 }
 
 export function commentsWaiting(state: ChannelState, me: string): Frozen<{ spec: Spec; seqs: number[] }[]> {
@@ -66,17 +67,17 @@ export function commentsLine(ask: number, seqs: readonly number[], mc = "kiwi"):
   return `${seqs.length === 1 ? "a comment waits" : `${seqs.length} comments wait`} for your answer: ${shown.join(", ")}${more} (${mc} show ${ask}; answer with ${mc} spec comment ${ask} "…")`;
 }
 
-export function formatSpecs(state: ChannelState, all = false): string {
+export function formatSpecs(state: ChannelState, all = false, reaches?: Reaches): string {
   const list = [...state.specs.values()].filter((s) => all || !s.result).sort((a, b) => a.ask - b.ask);
   if (!list.length) return all ? "no specs yet" : "no open specs (kiwi specs --all shows accepted and dropped ones)";
-  return list.map((s) => specLine(state, s)).join("\n");
+  return list.map((s) => specLine(state, s, reaches)).join("\n");
 }
 
-export function formatSpec(state: ChannelState, spec: Frozen<Spec>): string {
+export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
   const head = state.askHeads.get(spec.ask);
   const tasks = specTasks(state, spec.ask);
   const lines = [
-    `#${spec.ask} · ${specStageText(state, spec)}`,
+    `#${spec.ask} · ${specStageText(state, spec, reaches)}`,
     head ? `asked by ${head.by}: “${inlineText(head.words, 200)}”` : null,
     `version ${spec.v} by ${spec.by}${spec.edits > 1 ? ` (${spec.edits} edits by ${spec.editors.join(", ")})` : ""}`,
     spec.approved

@@ -4,7 +4,8 @@ import { checkDevice, rootLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey } from "@kiwi/core/identity.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { answerKeys, type KeysAnswer } from "../desktop/src/keys-host.ts";
-import { mutate, openStore, requirePerson, snapshot, type StoreFile } from "../desktop/src/store.ts";
+import { REQUEST_GONE } from "../desktop/src/seats.ts";
+import { mutate, openStore, requirePerson, snapshot, store, type StoreFile } from "../desktop/src/store.ts";
 import { fakeHost } from "./fake-host.ts";
 
 const { host, told } = fakeHost();
@@ -53,4 +54,21 @@ test("the app holding the person key proves joins with its device claim too, nev
   expect(await checkDevice(claim?.device, roomId, member.pk)).toMatchObject({ person: person.pk, device: { device: device.pk } });
   openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: { person: held }, resave: false }), save: () => {} });
   expect((await asked({ type: "prove", id: 3, code, memberPk: member.pk })).claim).toBeNull();
+});
+
+test("the app writes an approval only over the request it answers, whatever the keys process still believes", async () => {
+  const waiting = { label: "Bo", pk: "pk", sk: "made-up", code: "mc2-late", requestId: "first" };
+  const joined = { label: "Bo", pk: "pk", sk: "made-up", code: "mc2-late", roomId: "room", access: { roomId: "room", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: { "0": "made-up" } } };
+  const approve = async (channels: StoreFile["channels"]) => {
+    openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: {}, resave: false }), save: () => {} });
+    mutate((s) => (s.channels = channels));
+    const { error } = await asked({ type: "save", id: 4, entry: joined, approvedRequest: "first" });
+    return { error, channels: store.channels };
+  };
+  expect(await approve([])).toEqual({ error: REQUEST_GONE, channels: [] });
+  const newer = [{ ...waiting, requestId: "second" }];
+  expect(await approve(newer)).toEqual({ error: REQUEST_GONE, channels: newer });
+  const otherKey = [{ ...waiting, pk: "other" }];
+  expect(await approve(otherKey)).toEqual({ error: REQUEST_GONE, channels: otherKey });
+  expect(await approve([waiting])).toEqual({ error: undefined, channels: [joined] });
 });

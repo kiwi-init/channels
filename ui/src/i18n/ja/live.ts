@@ -100,7 +100,7 @@ export default {
   "live.pending.title.owner": "{owner} のチャンネル",
   "live.pending.title.code": "チャンネル {id}",
   "live.pending.title": "チャンネル",
-  "live.pending.check.failed": "リクエストを確認できませんでした: {why}",
+  "live.pending.check.failed": "リクエストを確認できませんでした。再試行中…",
   "live.update.not.in.place": "Channels {version} を適用できませんでした。もう一度試すか、リリースページから入手してください",
   "live.update.current": "Channels は最新です",
   "live.update.github.failed": "GitHub から応答がありません。1分後にもう一度試してください",

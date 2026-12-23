@@ -1,7 +1,9 @@
+import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
+import { listNotesHere } from "../../list-notes.ts";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { allSeats, home, Keystore, loadConfig, updateConfig } from "../../config.ts";
+import { allSeats, home, Keystore, loadConfig, PRIVATE_LEFT, updateConfig } from "../../config.ts";
 import { taskId } from "@kiwi/core/state.ts";
 import { finishedAgents } from "@kiwi/core/finished.ts";
 import { spawnedHere } from "../../headless/spawned.ts";
@@ -41,13 +43,14 @@ export const channelCommands: Record<string, Command> = {
             `couldn't reach the relay at ${at} (${reason(unreached)}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, \`kiwi leave --here ${channelOption(s.alias)} ${asOption(s.me)}\` forgets the channel on this computer only; the relay may still list ${s.me}`,
           );
         const keys = yield* Keystore;
-        yield* keys.forgetMember(s.alias, s.me);
+        const kept = yield* keys.forgetMember(s.alias, s.me);
         const others = yield* keys.identitiesIn(s.cfg.roomId);
         out(
           others.length
             ? `forgot ${s.me} in "${s.alias}" on this computer: its key and what it had read are deleted here. The channel stays here for ${others.join(", ")}`
             : `forgot "${s.alias}" on this computer: ${s.me}'s key, the channel's messages and its downloads are deleted here`,
         );
+        if (kept) out(PRIVATE_LEFT);
         return out(`the relay at ${at} couldn't be reached, so it may still list ${s.me}, with its tasks in its name. To come back, ${s.me} needs a new join code from the owner`);
       }
       const back = yield* s.handBack().pipe(
@@ -60,8 +63,9 @@ export const channelCommands: Record<string, Command> = {
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
       yield* s.ch.fx.leave();
-      yield* (yield* Keystore).forgetMember(s.alias, s.me);
+      const kept = yield* (yield* Keystore).forgetMember(s.alias, s.me);
       out(`${s.me} left "${s.alias}"; its key is gone from this machine`);
+      if (kept) out(PRIVATE_LEFT);
     }),
 
   channels: () =>
@@ -174,6 +178,7 @@ export const channelCommands: Record<string, Command> = {
         out(formatStatus({ ...snap, all, localSeatNotes }));
         const finished = state.lead === s.me ? finishedAgents(state, spawnedHere(s.alias)) : [];
         if (finished.length) out(["", `finished and still running (end each with kiwi end NAME "why"):`, ...finished.map((f) => `  @${f.name}: ${f.tasks.map(taskId).join(", ")} done`)].join("\n"));
+        for (const note of yield* Effect.promise(listNotesHere)) out(`\n${LIST_NOTE_WORDS[note]}`);
         const shared = sharedLines(yield* sharedSeats(cfg, s.alias));
         if (shared.length) out(["", "sessions this machine shares with other channels:", ...shared.map((l) => `  ${l}`)].join("\n"));
       }

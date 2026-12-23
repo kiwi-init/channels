@@ -19,6 +19,7 @@ import { selfArgv } from "../hooks/self.ts";
 import { SESSION_MARKERS } from "../loop/login-argv.ts";
 import { word } from "../up/launch.ts";
 import { briefText, nudge, RESTARTED, scheduledRun, type Seen } from "./brief.ts";
+import { endedKey } from "@kiwi/core/finished.ts";
 import { RAN_FACT } from "@kiwi/core/schedules.ts";
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import type { AgentEvent, TurnUsage } from "./session.ts";
@@ -350,6 +351,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
     let limitTold: string | null = null;
     if (resume) yield* say(`resuming session ${resume}`);
     const done = () => stop.asked || !!stop.afterTurn;
+    let started = false;
     while (!done()) {
       let opened: { s: ChannelSession; seen: Seen } | null = null;
       let bootFails = 0;
@@ -376,6 +378,11 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
       if (!opened) break;
       const { s } = opened;
       let { seen } = opened;
+      if (!started && seen.state.facts.has(endedKey(seat.me))) {
+        const cleared = yield* Effect.exit(s.delFact(endedKey(seat.me)));
+        if (Exit.isFailure(cleared)) yield* say(`couldn't clear its end: ${reason(Cause.squash(cleared.cause))}`);
+      }
+      started = true;
       const first = nudge(seen, seat.me, null);
       let last = first.key;
       let heard = seen.forMe;

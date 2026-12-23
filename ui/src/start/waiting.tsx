@@ -61,6 +61,7 @@ export function Waiting({ channel }: { channel: Channel }) {
         </p>
         <h1 className="start-title">{owner ? t("start.waiting.for.named", { owner }) : t("start.waiting.for.owner", { name: channel.title })}</h1>
         {waiting.state === "unreachable" && <p className="start-hint is-error">{t("start.waiting.unreachable")}</p>}
+        {waiting.problem && <p className="start-hint is-error">{waiting.problem}</p>}
         {waiting.code ? (
           <>
             <p className="start-sub">{t("start.waiting.tell.code")}</p>

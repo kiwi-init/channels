@@ -8,7 +8,7 @@ Rotation is to be removed: the owner adopted one fresh session per task in its p
 ## The problem, measured
 
 A channel runs three kinds of agent: a **lead**, **coders** and **reviewers**. On opus-vm each
-runs in a window of one tmux session (`inquizit`: `coordinator`, `opus-coder`, `astra-reviewer`,
+runs in a window of one tmux session (`platform`: `coordinator`, `opus-coder`, `astra-reviewer`,
 `glm-reviewer`, `grok`) and stays in one harness session for days, so its context only grows.
 Agents can't run `/clear` or `/compact` themselves; those are commands a person types.
 
@@ -225,7 +225,7 @@ Built for Codex windows in tmux, with the same switch, trigger (`rotationAt`), l
   (`/proc/<pid>/cwd`, or `lsof` on macOS), on the app-server's tmux server or the default one. With
   none or more than one, it stays and says so in `rotate.log` (`src/rotate/codex.ts`).
 - **The thread.** Codex sets the pane title to the thread's name and the folder (`Join review
-  room | inquizit`), with a spinner in front while a turn runs, and only the folder for a fresh
+  room | platform`), with a spinner in front while a turn runs, and only the folder for a fresh
   thread. The sender sends a key, the erase included, only while the title names the seat's
   thread, as recorded in `session_index.jsonl`; otherwise the outcome is `not-its-thread`. This
   keeps it out of a window where someone used `/new` or `/resume`, while the seat's old thread was

@@ -7,6 +7,7 @@ import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import type { ListNote } from "@kiwi/core/list-notes.ts";
 import type { HarnessRow, HookHarness, HookRow } from "@kiwi/core/harnesses.ts";
 import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
 import type { WakeSeat } from "@kiwi/core/wake.ts";
@@ -218,7 +219,7 @@ export interface FollowOptions {
 export type WireError =
   | { kind: "gone"; why: "removed" | "closed" }
   | { kind: "relay"; status: number; message: string; tag?: string }
-  | { kind: "unreachable"; message: string }
+  | { kind: "unreachable"; message: string; lost?: "restart" | "late" }
   | { kind: "other"; message: string; tag?: string };
 
 export type KeysAsk =
@@ -348,7 +349,7 @@ export type EnrollStatusView = { stage: "asking" } | { stage: "digits"; digits: 
 
 /** "kiwi daemon" as the app sees it. */
 export type DaemonStatus =
-  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null }
+  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null; listNotes?: ListNote[] }
   | { kind: "slow"; running: true }
   | { kind: "stopped"; running: false };
 
@@ -370,6 +371,7 @@ export interface GithubStatus {
   available: boolean;
   /** The relay takes GitHub sign-in, so this link is how the person signs in. */
   signIn?: boolean;
+  unreachable?: true;
   account: { login: string; id: number; at: number } | null;
 }
 
@@ -397,6 +399,7 @@ export interface KiwiBridge {
   migrateChannels(entries: ChannelIdentityView[]): Promise<number>;
   readonly channels: KeysPort;
   saveComputers(computers: ComputerView[]): Promise<void>;
+  forgetComputer(machinePk: string): Promise<void>;
   setPending(pending: PendingItem[]): Promise<void>;
   /** GitHub sign-in (the device flow, in the system browser, polled in main), or { dev } for a dev relay. */
   signIn(): Promise<SignInResult>;
@@ -408,6 +411,7 @@ export interface KiwiBridge {
   githubStatus(): Promise<GithubStatus>;
   /** GitHub's device flow: onGithubCode gets the code to type, then this resolves once it's typed and approved. */
   githubLink(): Promise<GithubStatus>;
+  githubCancel(): Promise<void>;
   githubUnlink(): Promise<GithubStatus>;
   /** The repos the linked account can reach through the App, most recently pushed first. The token stays in main. */
   githubRepos(): Promise<GithubRepoView[]>;

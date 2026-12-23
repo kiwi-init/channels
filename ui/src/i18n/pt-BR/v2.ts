@@ -62,6 +62,8 @@ export default {
   "v2.agents.stopping": "Parando",
   "v2.agents.switching": "Trocando",
   "v2.agents.starting": "Iniciando",
+  "v2.agents.start.late": "Não entrou",
+  "v2.agents.dismiss": "Dispensar",
   "v2.agents.undo": "Desfazer",
   "v2.spawn.title": "Iniciar um agente",
   "v2.spawn.more": "Outro computador…",

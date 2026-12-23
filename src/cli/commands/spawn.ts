@@ -7,7 +7,7 @@ import { harnessId } from "@kiwi/core/outcomes.ts";
 import { detectCard } from "../../card.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts";
 import { taskAreas } from "@kiwi/core/routing.ts";
-import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState } from "@kiwi/core/state.ts";
+import { freeAgents, fullyTrusted, isPerson, newRoomId, parseTaskId, specTasks, taskId, type ChannelState, type Reaches } from "@kiwi/core/state.ts";
 import { cleanNeeds, fits, missingFor } from "@kiwi/core/needs.ts";
 import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
 import { agentsRoot, removeWorktree, underAgents } from "../../headless/worktrees.ts";
@@ -22,7 +22,8 @@ import { mintInvite } from "@kiwi/core/invite.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { agentLog, detach, readRunners, stopRunner } from "../../headless/registry.ts";
 import { forgetSpawned, noteSpawned, spawnedHere } from "../../headless/spawned.ts";
-import { endedKey } from "@kiwi/core/finished.ts";
+import { endedKey, isEnded } from "@kiwi/core/finished.ts";
+import { reachesOf } from "@kiwi/core/format.ts";
 import { HEADLESS, SEAT_TOKEN } from "../../hold.ts";
 import { selfArgv } from "../../hooks/self.ts";
 import { SESSION_MARKERS } from "../../loop/login-argv.ts";
@@ -157,16 +158,25 @@ export function fullModels(pref: RolePref, installed: (h: SpawnHarness) => boole
     .map((m) => `${modelWords(m)} (${load(m)} of ${m.max} running)`);
 }
 
-export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string): { free?: string; busy: string[] } {
-  const free = new Set(freeAgents(state));
+type Routed = { free?: string; busy: string[]; gone: string[] };
+
+export function routedFor(state: Pick<ChannelState, "facts" | "members" | "tasks" | "lead">, role: string, reaches: Reaches): Routed {
+  const free = new Set(freeAgents(state, reaches));
   const busy: string[] = [];
+  const gone: string[] = [];
   for (const name of readRoute(state.facts.get(`${ROUTE_FACT}${role}`)?.value ?? "")) {
     const m = state.members.get(name);
     if (!m?.active || isPerson(m) || m.kind === "computer" || name === state.lead) continue;
-    if (free.has(name)) return { free: name, busy };
-    busy.push(name);
+    if (free.has(name)) return { free: name, busy, gone };
+    (isEnded(state, name) || !reaches(name) ? gone : busy).push(name);
   }
-  return { busy };
+  return { busy, gone };
+}
+
+export function routeLine(role: string, { busy, gone }: Routed): string | undefined {
+  const passed = (names: string[], why: string) => (names.length ? [`${listed(names.map((n) => `@${n}`))} ${names.length === 1 ? "is" : "are"} routed for ${role} but ${why}`] : []);
+  const parts = [...passed(busy, "busy"), ...passed(gone, "ended or can't be reached")];
+  return parts.length ? `${parts.join("; ")}, so a new agent starts` : undefined;
 }
 
 export function worktree(from: string, dir: string, branch: string, base?: string): { dir: string } | { why: string } | null {
@@ -499,7 +509,11 @@ export const spawnCommands: Record<string, Command> = {
       const role = opt.role ?? byArea?.role;
       const areaLine = byArea && t ? `${taskId(t.id)} touches ${listed(byArea.areas)}, which the ${byArea.role} role takes` : undefined;
       const fresh = opt.new === true;
-      const routed = role && !fresh ? routedFor(state, role) : { busy: [] };
+      const routed = yield* Effect.gen(function* () {
+        if (!role || fresh || !readRoute(state.facts.get(`${ROUTE_FACT}${role}`)?.value ?? "").length) return { busy: [], gone: [] };
+        const reaches = reachesOf(yield* s.who());
+        return routedFor(state, role, reaches ?? (() => false));
+      });
       if (routed.free) {
         if (opt.json) return out(JSON.stringify({ routed: routed.free }));
         const give = t ? `kiwi task assign ${taskId(t.id)} ${routed.free}` : `kiwi task add "…" --owner ${routed.free}`;
@@ -534,9 +548,19 @@ export const spawnCommands: Record<string, Command> = {
       };
       const started = yield* launch(l);
       noteSpawned(s.alias, handle, s.me);
-      const busyLine = routed.busy.length ? `${listed(routed.busy.map((n) => `@${n}`))} ${routed.busy.length === 1 ? "is" : "are"} routed for ${role} but busy, so a new agent starts` : undefined;
-      if (opt.json) return out(JSON.stringify({ handle, dir, place: started.log, ...(started.note ? { note: started.note } : {}), ...(routed.busy.length ? { busy: routed.busy } : {}) }));
-      out([areaLine, busyLine, started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
+      const passedOver = role ? routeLine(role, routed) : undefined;
+      if (opt.json)
+        return out(
+          JSON.stringify({
+            handle,
+            dir,
+            place: started.log,
+            ...(started.note ? { note: started.note } : {}),
+            ...(routed.busy.length ? { busy: routed.busy } : {}),
+            ...(routed.gone.length ? { gone: routed.gone } : {}),
+          }),
+        );
+      out([areaLine, passedOver, started.note, said(started.l, started.log)].filter(Boolean).join("\n"));
       const until = Date.now() + (opt.timeout ? Number.parseInt(opt.timeout, 10) * 1000 || WAIT_MS : WAIT_MS);
       while (Date.now() < until) {
         yield* sleep(POLL_MS);

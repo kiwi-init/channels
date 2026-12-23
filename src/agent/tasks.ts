@@ -56,7 +56,7 @@ import { handBackText, heldBy, reviewedBy } from "@kiwi/core/handback.ts";
 import { branchAreas } from "../areas.ts";
 import type { AskBody } from "@kiwi/core/state/checkpoint-asks.ts";
 import { SessionMessaging } from "./messaging.ts";
-import { oneLook } from "./shared.ts";
+import { notShown, oneLook } from "./shared.ts";
 
 const TICK_TRIES = 8;
 
@@ -102,7 +102,7 @@ export class SessionTasks extends SessionMessaging {
       if (opts.detail && opts.detail.length > TASK_BODY_MAX_LENGTH)
         return yield* new Rejected(`the body is ${opts.detail.length} characters, the most a task's body takes is ${TASK_BODY_MAX_LENGTH}: link the rest (a doc, an issue) instead`);
       const { state } = yield* this.state();
-      if (opts.re !== undefined && (!state.placeOf.has(opts.re) || ignored(state.trust.get(opts.re)))) return yield* new Rejected(`no message #${opts.re}`);
+      if (opts.re !== undefined && (!state.placeOf.has(opts.re) || ignored(state.trust.get(opts.re)))) return yield* new Rejected(notShown(opts.re));
       if (opts.from !== undefined && !state.tasks.has(opts.from)) return yield* new Rejected(`no task ${taskId(opts.from)} to come from`);
       const owner = opts.owner && (yield* this.resolveTo([opts.owner], state))?.[0];
       const lead = owner && owner !== this.me ? leadHoldsFor(state, this.me) : null;

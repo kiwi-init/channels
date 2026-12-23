@@ -1,12 +1,14 @@
 //! What a computer's card says about it: port of the host half of `detectCard` in
 //! src/card.ts (OS, CPU, memory, tools on PATH). Only coarse facts. Which harness asked
 //! is kiwi-harness's `detect_harness`.
-//! Linux reads /proc; macOS asks `sysctl`; Windows asks `reg` and `powershell` once.
+//! Linux reads /proc; macOS asks `sysctl`; Windows is asked directly.
 
 use crate::hooks::procs::Env;
+use kiwi_core::wire::Card;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// card.ts TOOLS: the tag shown, and the program looked for on PATH.
 const TOOLS: &[(&str, &str)] = &[
@@ -34,7 +36,7 @@ pub struct HostFacts {
     /// `8 cores · Apple M2`, or `8 cores` when the chip has no name.
     pub cpu: String,
     /// Total memory in whole GB: `16 GB`.
-    pub memory: String,
+    pub memory: Option<String>,
     /// The TOOLS tags found on PATH, in TOOLS order.
     pub tools: Vec<String>,
 }
@@ -124,31 +126,14 @@ fn linux_machine() -> (Option<String>, u64) {
     (chip, mem)
 }
 
+#[cfg(windows)]
 fn windows_machine() -> (Option<String>, u64) {
-    let chip = run(
-        "reg",
-        &[
-            "query",
-            r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-            "/v",
-            "ProcessorNameString",
-        ],
-    )
-    .and_then(|o| {
-        o.lines()
-            .find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().to_string()))
-    });
-    let mem = run(
-        "powershell",
-        &[
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-        ],
-    )
-    .and_then(|s| s.parse().ok())
-    .unwrap_or(0);
-    (chip, mem)
+    (crate::win::chip(), crate::win::memory().unwrap_or(0))
+}
+
+#[cfg(not(windows))]
+fn windows_machine() -> (Option<String>, u64) {
+    (None, 0)
 }
 
 /// `Bun.which`: whether `bin` is an executable file in one of `path`'s folders.
@@ -205,25 +190,34 @@ pub fn tools_on(path: &str, env: &Env) -> Vec<String> {
 /// This computer's card facts, for a caller with environment `env` (its PATH decides
 /// the tools).
 pub fn host_facts(env: &Env) -> HostFacts {
-    facts_with(env, machine())
+    let path = env.get("PATH").map_or("", String::as_str);
+    facts_of(tools_on(path, env), machine())
 }
 
 pub fn warm_machine() {
     machine();
 }
 
-pub async fn host_facts_off_thread(env: Env) -> HostFacts {
-    let caller = env.clone();
-    match crate::codex_queue::on_blocking_pool(move || host_facts(&caller)).await {
-        Ok(facts) => facts,
-        Err(_) => {
-            let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-            facts_with(&env, &(cores, None, 0))
-        }
+const FACTS_WAIT: Duration = Duration::from_secs(10);
+
+pub async fn host_facts_soon(env: Env) -> Result<HostFacts, String> {
+    let look = crate::codex_queue::on_blocking_pool(move || host_facts(&env));
+    match tokio::time::timeout(FACTS_WAIT, look).await {
+        Ok(Ok(facts)) => Ok(facts),
+        _ => Err(format!(
+            "couldn't read what this computer has within {} s: try again in a moment",
+            FACTS_WAIT.as_secs()
+        )),
     }
 }
 
-fn facts_with(env: &Env, (cores, chip, mem): &(usize, Option<String>, u64)) -> HostFacts {
+pub fn facts_at_hand() -> HostFacts {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = linux_cores().unwrap_or(cores);
+    facts_of(Vec::new(), &(cores, None, 0))
+}
+
+fn facts_of(tools: Vec<String>, (cores, chip, mem): &(usize, Option<String>, u64)) -> HostFacts {
     HostFacts {
         os: os_name(),
         arch: arch_name(),
@@ -231,8 +225,22 @@ fn facts_with(env: &Env, (cores, chip, mem): &(usize, Option<String>, u64)) -> H
             Some(c) => format!("{cores} cores · {c}"),
             None => format!("{cores} cores"),
         },
-        memory: format!("{} GB", (*mem as f64 / (1u64 << 30) as f64).round() as u64),
-        tools: tools_on(env.get("PATH").map_or("", String::as_str), env),
+        memory: (*mem > 0)
+            .then(|| format!("{} GB", (*mem as f64 / (1u64 << 30) as f64).round() as u64)),
+        tools,
+    }
+}
+
+impl HostFacts {
+    pub fn card(self) -> Card {
+        Card {
+            os: Some(self.os),
+            arch: Some(self.arch),
+            cpu: Some(self.cpu),
+            memory: self.memory,
+            tools: (!self.tools.is_empty()).then_some(self.tools),
+            ..Card::default()
+        }
     }
 }
 
@@ -245,7 +253,7 @@ mod tests {
         let env: Env = std::env::vars().collect();
         let f = host_facts(&env);
         assert!(f.cpu.contains(" cores"), "{}", f.cpu);
-        assert!(f.memory.ends_with(" GB"));
+        assert!(f.memory.is_some_and(|m| m.ends_with(" GB") && m != "0 GB"));
         assert!(!f.os.is_empty() && !f.arch.is_empty());
     }
 

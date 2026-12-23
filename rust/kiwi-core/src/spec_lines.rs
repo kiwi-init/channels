@@ -2,8 +2,8 @@
 
 use crate::membership::inline_text;
 use crate::state::specs::{
-    SpecStage, changed_since_approval, done_when, free_agents, on_spec, spec_planner, spec_queue,
-    spec_stage, spec_tasks, spec_title, unanswered_comments,
+    Reaches, SpecStage, changed_since_approval, done_when, free_agents, on_spec, spec_planner,
+    spec_queue, spec_stage, spec_tasks, spec_title, unanswered_comments,
 };
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Spec, Task};
@@ -41,7 +41,7 @@ fn task_states(tasks: &[&Task]) -> String {
         .join(", ")
 }
 
-fn spec_stage_text(state: &ChannelState, spec: &Spec) -> String {
+fn spec_stage_text(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
     let stage = spec_stage(&state.tasks, spec);
     let asker = state.ask_heads.get(&spec.ask).map(|h| h.by.as_str());
     let ready = spec.ready.as_ref().is_some_and(|r| r.v == spec.v);
@@ -79,7 +79,13 @@ fn spec_stage_text(state: &ChannelState, spec: &Spec) -> String {
                 .iter()
                 .position(|s| s.ask == spec.ask)
                 .map_or(0, |i| i as i64 + 1);
-            let free = free_agents(state).len();
+            if reaches.is_none() {
+                return format!(
+                    "approved: starts when an agent is free ({})",
+                    ordinal(place)
+                );
+            }
+            let free = free_agents(state, reaches).len();
             format!(
                 "approved: starts when an agent is free ({}; {} free)",
                 ordinal(place),
@@ -147,7 +153,7 @@ fn room_name<'a>(state: &'a ChannelState, spec: &Spec) -> Option<&'a str> {
     state.rooms.get(room).map(|r| r.name.as_str())
 }
 
-pub fn spec_line(state: &ChannelState, spec: &Spec) -> String {
+pub fn spec_line(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
     let room = room_name(state, spec).filter(|r| !r.is_empty());
     format!(
         "#{} {}{} · {}{}",
@@ -160,7 +166,7 @@ pub fn spec_line(state: &ChannelState, spec: &Spec) -> String {
             Some(r) => format!(" (#{r})"),
             None => String::new(),
         },
-        spec_stage_text(state, spec),
+        spec_stage_text(state, spec, reaches),
         done_line(spec)
     )
 }
@@ -199,7 +205,7 @@ pub fn comments_line(ask: i64, seqs: &[i64], mc: &str) -> String {
     )
 }
 
-pub fn format_specs(state: &ChannelState, all: bool) -> String {
+pub fn format_specs(state: &ChannelState, all: bool, reaches: Option<Reaches>) -> String {
     let mut list: Vec<&Spec> = state
         .specs
         .values()
@@ -214,17 +220,18 @@ pub fn format_specs(state: &ChannelState, all: bool) -> String {
         };
     }
     list.iter()
-        .map(|s| spec_line(state, s))
+        .map(|s| spec_line(state, s, reaches))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-pub fn format_spec(state: &ChannelState, spec: &Spec) -> String {
+pub fn format_spec(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
     let head = state.ask_heads.get(&spec.ask);
     let tasks = spec_tasks(&state.tasks, spec.ask);
     let room = room_name(state, spec).filter(|r| !r.is_empty());
+    let stage = spec_stage_text(state, spec, reaches);
     let mut lines: Vec<Option<String>> = vec![
-        Some(format!("#{} · {}", spec.ask, spec_stage_text(state, spec))),
+        Some(format!("#{} · {}", spec.ask, stage)),
         head.map(|h| format!("asked by {}: “{}”", h.by, inline_text(&h.words, 200))),
         Some(format!(
             "version {} by {}{}",

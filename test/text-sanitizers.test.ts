@@ -91,6 +91,26 @@ describe(`sanitizer output matches original callers at ${base.SANITIZER_BASE}`, 
     expect(cleanActivity({ state: "unknown", tool: "hidden", model: "shown" })).toEqual({ state: "unknown", model: "shown" });
   });
 
+  test("an idle agent keeps what became of its command, and only a clean one", () => {
+    const command = (state: string, said: unknown) => cleanActivity({ state, command: said })?.command;
+    expect(command("idle", { kind: "waits", what: " Run\nthe tests ", x: 1 })).toEqual({ kind: "waits", what: "Run the tests" });
+    expect(command("working", { kind: "waits", what: "Run the tests" })).toBeUndefined();
+    expect(command("idle", { kind: "waits", what: "x".repeat(300) })).toEqual({ kind: "waits", what: "x".repeat(200) });
+    expect(command("idle", { kind: "waits", what: "x".repeat(199) + "😀" })).toEqual({ kind: "waits", what: "x".repeat(199) });
+    expect(command("idle", { kind: "waits", what: "x".repeat(198) + "😀" })).toEqual({ kind: "waits", what: "x".repeat(198) + "😀" });
+    expect(command("idle", { kind: "ended", after: 7_200_000 })).toEqual({ kind: "ended", after: 7_200_000 });
+    for (const bad of [
+      "waits",
+      { kind: "waits", what: " " },
+      { kind: "ended" },
+      { kind: "ended", after: 0 },
+      { kind: "ended", after: 1.5 },
+      { kind: "ended", after: 1e12 },
+      { kind: "other", what: "x" },
+    ])
+      expect(command("idle", bad)).toBeUndefined();
+  });
+
   test("inline text retains its distinct character, whitespace and ellipsis policies", () => {
     const input = "a  b\u202ec";
     expect(inlineText(input)).toBe(base.inlineText(input));

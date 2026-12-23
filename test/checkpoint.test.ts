@@ -368,13 +368,13 @@ describe("handing unread messages to a hook", () => {
 });
 
 describe("what a hook emits stays inside the seat's share", () => {
-  const mc = "kiwi -c inquizit-workflow --as opus-coordinator";
+  const mc = "kiwi -c platform-workflow --as opus-coordinator";
   const reminderFor = (harness: "kimi" | "grok") => {
     const how = wakeYourself(mc, harness)!;
     const start = startListener(mc, harness)!;
     return {
-      full: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow, so nothing would wake you when a message for you arrives.\n${how}`,
-      short: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow. ${start}`,
+      full: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow, so nothing would wake you when a message for you arrives.\n${how}`,
+      short: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow. ${start}`,
     };
   };
   const head = `Before stopping: unread Kiwi Channels messages for you. Handle them (answer with \`${mc} reply N "…"\`):`;
@@ -382,15 +382,15 @@ describe("what a hook emits stays inside the seat's share", () => {
   test("Cursor's stop follow-up, nudge and reminder together, never passes the share, from one seat to fifty", () => {
     const start = startListener(mc, "cursor")!;
     const r = {
-      full: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow, so nothing would wake you when a message for you arrives.\n${wakeYourself(mc, "cursor")!}`,
-      short: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow. ${start}`,
+      full: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow, so nothing would wake you when a message for you arrives.\n${wakeYourself(mc, "cursor")!}`,
+      short: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow. ${start}`,
     };
     const longAlias = "c".repeat(50);
     const longMc = `kiwi -c ${longAlias} --as ${"a".repeat(55)}`;
     const hugeAlias = "c".repeat(140);
     const hugeMc = `kiwi -c ${hugeAlias} --as ${"a".repeat(145)}`;
     for (const [alias, cmd] of [
-      ["inquizit-workflow", mc],
+      ["platform-workflow", mc],
       [longAlias, longMc],
       [hugeAlias, hugeMc],
     ] as const)

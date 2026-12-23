@@ -4,7 +4,7 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::session::people::{
-    Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, forget_member, identities_in,
+    Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, PRIVATE_LEFT, forget_member, identities_in,
 };
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
@@ -121,11 +121,12 @@ fn flag(c: &CmdParams, k: &str) -> bool {
 
 struct Forgotten {
     others: Vec<String>,
+    kept: bool,
 }
 
 impl Forgotten {
     fn text(&self, me: &str, alias: &str) -> String {
-        match self.others.as_slice() {
+        let said = match self.others.as_slice() {
             [] => format!(
                 "forgot \"{alias}\" on this computer: {me}'s key, the channel's messages and its downloads are deleted here"
             ),
@@ -133,27 +134,32 @@ impl Forgotten {
                 "forgot {me} in \"{alias}\" on this computer: its key and what it had read are deleted here. The channel stays here for {}",
                 others.join(", ")
             ),
+        };
+        match self.kept {
+            true => format!("{said}\n{PRIVATE_LEFT}"),
+            false => said,
         }
     }
 }
 
 fn forget_here(shared: &Shared, alias: &str, me: &str, room: &str) -> Result<Forgotten, Failure> {
-    forget_member(&shared.home, alias, me).map_err(fail)?;
+    let mut kept = forget_member(&shared.home, &shared.store, alias, me).map_err(fail)?;
     if let Some(h) = shared.agent(alias, me).filter(|h| h.spec.harness == "none") {
         shared.close_seat(alias, me);
         h.tell(crate::agent::Ctl::Stop);
     }
-    let kept = |e: rusqlite::Error| {
+    let stays = |e: rusqlite::Error| {
         fail(format!(
             "{me}'s key is deleted, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
         ))
     };
-    shared.store.forget_reads(alias, me).map_err(kept)?;
+    shared.store.forget_reads(alias, me).map_err(stays)?;
     let others = identities_in(&shared.home, room);
     if others.is_empty() {
-        shared.store.forget_room(room).map_err(kept)?;
+        kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
+        shared.store.forget_members(room).map_err(stays)?;
     }
-    Ok(Forgotten { others })
+    Ok(Forgotten { others, kept })
 }
 
 /// `kiwi leave [--here]`: this seat leaves the channel and its key is forgotten here
@@ -213,7 +219,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             );
         }
     };
-    forget_here(shared, &alias, &me, &room)?;
+    let gone = forget_here(shared, &alias, &me, &room)?;
     let mut lines = Vec::new();
     if !back.is_empty() {
         let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();
@@ -225,6 +231,9 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     lines.push(format!(
         "{me} left \"{alias}\"; its key is gone from this machine"
     ));
+    if gone.kept {
+        lines.push(PRIVATE_LEFT.into());
+    }
     done(
         lines.join("\n"),
         json!({

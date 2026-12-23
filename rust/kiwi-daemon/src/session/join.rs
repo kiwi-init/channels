@@ -119,6 +119,7 @@ pub struct Ask<'a> {
     /// When given, and the request reaches this computer as the owner's delegate, each
     /// wait also runs this computer's admitter (`kiwi run` pokes the daemon's for that).
     pub store: Option<&'a crate::store::Store>,
+    pub say: &'a (dyn Fn(String) + Sync),
 }
 
 /// A seat let in: its key and the channel's access, as config.json keeps it.
@@ -272,8 +273,14 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         card,
         wait,
         store,
+        say,
     } = ask;
-    let pinned = pinned_info(relay, room, owner_fp).await?;
+    let pinned = crate::timed(
+        say,
+        "reading the owner's keys from the relay",
+        pinned_info(relay, room, owner_fp),
+    )
+    .await?;
     let (id, had) = load_identity(home, room, name)?;
     let joined = |epoch, keys, resumed| Joined {
         id: id.clone(),
@@ -377,16 +384,16 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         body.insert("isig".into(), json!(isig));
     }
     let body = Value::Object(body).to_string();
-    let made = relay_api::call(
-        relay,
-        room,
-        "/requests",
-        &Call {
-            method: "POST",
-            body: &body,
-            params: vec![("fp", owner_fp.to_string())],
-            ..Default::default()
-        },
+    let ask = Call {
+        method: "POST",
+        body: &body,
+        params: vec![("fp", owner_fp.to_string())],
+        ..Default::default()
+    };
+    let made = crate::timed(
+        say,
+        "sending the join request",
+        relay_api::call(relay, room, "/requests", &ask),
     )
     .await
     .map_err(|e| e.text())?;
@@ -395,7 +402,9 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         .and_then(Value::as_str)
         .ok_or("the relay gave the request no id")?
         .to_string();
-    let deadline = tokio::time::Instant::now() + wait;
+    let asked_at = tokio::time::Instant::now();
+    let deadline = asked_at + wait;
+    let mut said_waiting = false;
     let path = format!("/requests/{request}");
     let mut revealed = false;
     let machine = crate::invite::machine_identity(home)
@@ -478,6 +487,10 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
                     }
                 }
             }
+        }
+        if !said_waiting && asked_at.elapsed() > crate::SLOW_STEP {
+            said_waiting = true;
+            say("asked to join, still waiting to be let in".into());
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(
@@ -765,6 +778,7 @@ mod tests {
                 card: json!({"os": "linux"}),
                 wait: Duration::from_secs(10),
                 store: None,
+                say: &|_| (),
             },
         )
         .await

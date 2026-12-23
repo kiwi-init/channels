@@ -100,7 +100,7 @@ export default {
   "live.pending.title.owner": "{owner}的频道",
   "live.pending.title.code": "频道 {id}",
   "live.pending.title": "一个频道",
-  "live.pending.check.failed": "无法检查请求：{why}",
+  "live.pending.check.failed": "无法检查请求。正在重试…",
   "live.update.not.in.place": "Channels {version} 未能完成安装。请重试，或从发布页面获取",
   "live.update.current": "Channels 已是最新版本",
   "live.update.github.failed": "GitHub 没有响应，请稍后再试",
