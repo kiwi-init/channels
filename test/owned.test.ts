@@ -1,10 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseSync } from "oxc-parser";
-import { GRACE_MS, running, stopOwned } from "../scripts/ci-owned.ts";
-import { ledgerSize, spawnOwned } from "./owned.ts";
+import { GRACE_MS, HARNESS_DIR, ledgerLine, ledgersIn, removeTree, RUN_ENV, running, signalSame, stopOwned } from "../scripts/ci-owned.ts";
+import { procOf } from "../src/daemon/procs.ts";
+import { ledgerSize, pidIn, spawnOwned } from "./owned.ts";
 
 setDefaultTimeout(60_000);
 
@@ -101,6 +102,81 @@ test("a parallel run under scripts/ci-tests.ts stopped by SIGINT or SIGTERM leav
     expect({ signal, sentinel: running(sentinel.pid) }).toEqual({ signal, sentinel: true });
     sentinel.kill();
   }
+});
+
+test("a test that ignores the stop is stopped before the temp root goes, so nothing makes it again, and a process outside the run that has its environment lives on: run by bun itself or by a worker, after SIGINT, after SIGTERM, and when bun is killed", async () => {
+  const late = "./test/fixtures/owned-late.ts";
+  const two = `${late},./test/ci-watchdog.test.ts`;
+  const cases = [
+    { files: late, how: "SIGINT" },
+    { files: late, how: "SIGTERM" },
+    { files: two, how: "SIGINT" },
+    { files: two, how: "SIGTERM" },
+    { files: two, how: "bun killed" },
+  ] as const;
+  const results = await Promise.all(
+    cases.map(async ({ files, how }, i) => {
+      const report = join(dir, `late-${i}.json`);
+      const own = join(dir, `late-tmp-${i}`);
+      mkdirSync(own);
+      const runner = spawnOwned([process.execPath, "scripts/ci-tests.ts", "all"], {
+        cwd: ROOT,
+        env: { ...process.env, TMPDIR: own, KIWI_CI_ONLY: files, OWNED_REPORT: report },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      const worker = await pidIn(report, 30_000, "worker");
+      const { run } = JSON.parse(readFileSync(report, "utf8"));
+      const stranger = spawnOwned(["sleep", "300"], { env: { ...process.env, [RUN_ENV]: run } });
+      if (how === "bun killed") process.kill(await pidIn(report, 1_000, "coordinator"), "SIGKILL");
+      else runner.kill(how);
+      const code = await Promise.race([runner.exited, Bun.sleep(20_000).then(() => null)]);
+      await Bun.sleep(500);
+      return { files, how, exited: code !== null, alive: running(worker), stranger: running(stranger.pid), left: readdirSync(own) };
+    }),
+  );
+  expect(results).toEqual(cases.map((c) => ({ ...c, exited: true, alive: false, stranger: true, left: [] })));
+});
+
+test("a stop signals a process only while it is still the one that was recorded: a process id taken over by another is left alone", async () => {
+  const p = spawnOwned(["sleep", "300"]);
+  const { pid, start } = procOf(p.pid) ?? { pid: 0, start: "" };
+  expect(pid).toBe(p.pid);
+  signalSame({ pid, start: `${start}0` }, "SIGKILL");
+  await Bun.sleep(200);
+  expect(running(pid)).toBe(true);
+  signalSame({ pid, start }, "SIGKILL");
+  expect(await p.exited).not.toBe(0);
+  expect(running(pid)).toBe(false);
+});
+
+test("a run reads only the ledgers in its own folders: through a link to its temp root, but never through a linked folder or a linked ledger", async () => {
+  const real = join(dir, "ledgers");
+  const link = `${real}.link`;
+  const other = join(dir, "other-run");
+  for (const d of [join(real, `${HARNESS_DIR}own`), join(real, `${HARNESS_DIR}none`), join(real, `${HARNESS_DIR}file-link`), other]) mkdirSync(d, { recursive: true });
+  symlinkSync(real, link);
+  const [mine, stranger] = [spawnOwned(["sleep", "300"]), spawnOwned(["sleep", "300"])];
+  writeFileSync(join(real, `${HARNESS_DIR}own`, "spawns.jsonl"), ledgerLine(mine.pid, false, ["sleep"]));
+  writeFileSync(join(other, "spawns.jsonl"), ledgerLine(stranger.pid, false, ["sleep"]));
+  symlinkSync(other, join(real, `${HARNESS_DIR}dir-link`));
+  symlinkSync(join(other, "spawns.jsonl"), join(real, `${HARNESS_DIR}file-link`, "spawns.jsonl"));
+  const found = ledgersIn(link);
+  expect(found).toEqual([join(link, `${HARNESS_DIR}own`, "spawns.jsonl")]);
+  for (const ledger of found) await stopOwned(ledger, 0, { sweep: true });
+  expect({ mine: running(mine.pid), stranger: running(stranger.pid) }).toEqual({ mine: false, stranger: true });
+});
+
+test("removing a run's temp root goes on until it is gone, and says so when it can't: a removal that meets another one can return early without an error", () => {
+  const root = join(dir, "half-removed");
+  mkdirSync(join(root, "kept"), { recursive: true });
+  let calls = 0;
+  removeTree(root, (d) => {
+    if (++calls === 2) rmSync(d, { recursive: true, force: true });
+  });
+  expect({ calls, left: existsSync(root) }).toEqual({ calls: 2, left: false });
+  mkdirSync(root);
+  expect(() => removeTree(root, () => {})).toThrow("is still there");
 });
 
 const fields = (node: unknown): Record<string, unknown> => (node && typeof node === "object" && !Array.isArray(node) ? Object.fromEntries(Object.entries(node)) : {});
