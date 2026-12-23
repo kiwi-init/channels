@@ -1,0 +1,201 @@
+use super::relay_api::Refusal;
+use super::state::{Session, View};
+use crate::store::Store;
+use kiwi_core::wire::Message;
+
+impl Session {
+    pub async fn start_reading(
+        &mut self,
+        store: &Store,
+        resumed: bool,
+        since: i64,
+        now: i64,
+    ) -> Result<View, Refusal> {
+        let me = self.me().to_string();
+        if !resumed {
+            let _ = store.position_forget(&self.home, &self.alias, &me);
+        }
+        let view = self.state(store, now).await?;
+        let head = self.head().await?;
+        let at = if !resumed {
+            Some(seen_before(&view.messages, head, since, &me))
+        } else if let Ok(None) = store.cursor_read(&self.home, &self.alias, &me) {
+            Some(head)
+        } else {
+            None
+        };
+        if let Some(at) = at {
+            let _ = store.cursor_write(&self.home, &self.alias, &me, at);
+        }
+        Ok(view)
+    }
+}
+
+/// join.ts seenBefore: where the joiner's cursor starts, just before the first message
+/// it hasn't seen (its own join events and anything older than `since` count as seen).
+fn seen_before(messages: &[Message], head: i64, since: i64, me: &str) -> i64 {
+    let mut ordered: Vec<&Message> = messages.iter().collect();
+    ordered.sort_by_key(|m| m.seq);
+    let first = ordered.first().map(|m| m.seq).unwrap_or(head + 1);
+    let mut at = (first - 1).max(0);
+    for m in &ordered {
+        if m.rts.unwrap_or(m.ts) < since {
+            at = m.seq;
+        }
+    }
+    for m in &ordered {
+        if m.seq <= at {
+            continue;
+        }
+        if m.kind != "event" && m.from != me {
+            break;
+        }
+        at = m.seq;
+    }
+    head.min(at)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::history::Access;
+    use super::super::state::tests::{envelope, record, relay_with};
+    use super::*;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    const LATER: i64 = 5_000;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Refuses {
+        Nothing,
+        Head,
+        Everything,
+    }
+
+    async fn through(relay: String, refuses: Refuses) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut from, _)) = l.accept().await {
+                let mut asked = vec![];
+                while !asked.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = from.read_u8().await else {
+                        break;
+                    };
+                    asked.push(byte);
+                }
+                let text = String::from_utf8_lossy(&asked).to_string();
+                let path = text.split([' ', '?']).nth(1).unwrap_or_default();
+                let head = path.trim_end_matches('/') == "/v1/rooms/ROOM";
+                let mut said = b"HTTP/1.1 403 Forbidden\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"error\":\"busy\"}".to_vec();
+                if refuses == Refuses::Nothing || (refuses == Refuses::Head && !head) {
+                    let mut to = TcpStream::connect(relay.trim_start_matches("http://"))
+                        .await
+                        .unwrap();
+                    to.write_all(&asked).await.unwrap();
+                    said.clear();
+                    to.read_to_end(&mut said).await.unwrap();
+                }
+                let _ = from.write_all(&said).await;
+            }
+        });
+        url
+    }
+
+    struct Seat {
+        s: Session,
+        store: Store,
+        _home: tempfile::TempDir,
+    }
+
+    impl Seat {
+        fn cursor(&self) -> Option<i64> {
+            self.store.cursor_read(&self.s.home, "ch", "wren").unwrap()
+        }
+
+        fn seen(&self) -> Vec<i64> {
+            let seen = self.store.seen_read(&self.s.home, "ch", "wren").unwrap();
+            seen.into_iter().collect()
+        }
+
+        fn read_before(&self) {
+            let home = &self.s.home;
+            self.store.cursor_write(home, "ch", "wren", 1).unwrap();
+            self.store.seen_mark(home, "ch", "wren", &[3]).unwrap();
+        }
+
+        async fn unread(&mut self) -> Vec<i64> {
+            let all = kiwi_core::agent_state::Delivery::default();
+            let u = self.s.unread(&self.store, LATER, &all).await.unwrap();
+            u.messages.iter().map(|m| m.seq).collect()
+        }
+    }
+
+    async fn seat(refuses: Refuses) -> Seat {
+        let ash = kiwi_proto::Identity::generate("ash");
+        let wren = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let said = (1..=3)
+            .map(|s| envelope(&ash, &key, s, &format!("@wren look {s}")))
+            .collect();
+        let (relay, _) = relay_with(said, members).await;
+        let home = tempfile::tempdir().unwrap();
+        let access = Access {
+            relay: through(relay, refuses).await,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        Seat {
+            s: Session::new("ch", home.path().to_path_buf(), access),
+            store: Store::memory().unwrap(),
+            _home: home,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_join_that_gets_no_newest_number_does_not_start_at_zero() {
+        for resumed in [false, true] {
+            let mut w = seat(Refuses::Head).await;
+            w.s.start_reading(&w.store, resumed, LATER, LATER)
+                .await
+                .unwrap();
+            assert_eq!(w.cursor(), Some(3), "resumed: {resumed}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_join_forgets_what_the_same_name_read_before() {
+        let mut w = seat(Refuses::Nothing).await;
+        w.read_before();
+        w.s.start_reading(&w.store, false, 1_002, LATER)
+            .await
+            .unwrap();
+        assert_eq!((w.cursor(), w.seen()), (Some(1), vec![]));
+        assert_eq!(w.unread().await, [2, 3]);
+    }
+
+    #[tokio::test]
+    async fn a_resumed_join_keeps_what_it_read() {
+        let mut w = seat(Refuses::Nothing).await;
+        w.read_before();
+        w.s.start_reading(&w.store, true, LATER, LATER)
+            .await
+            .unwrap();
+        assert_eq!((w.cursor(), w.seen()), (Some(1), vec![3]));
+        assert_eq!(w.unread().await, [2]);
+    }
+
+    #[tokio::test]
+    async fn a_new_join_that_cannot_read_the_channel_leaves_no_old_position() {
+        let mut w = seat(Refuses::Everything).await;
+        w.read_before();
+        let got = w.s.start_reading(&w.store, false, LATER, LATER).await;
+        assert!(got.is_err());
+        assert_eq!((w.cursor(), w.seen()), (None, vec![]));
+    }
+}
