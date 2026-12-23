@@ -337,15 +337,18 @@ impl LateFacts {
         let Some(held) = held else {
             return Some(kiwi_core::card::merge_card(&self.card, None, &self.given));
         };
-        if held.memory.is_some() || !same_computer(held, &self.card) {
+        if !same_computer(held, &self.card) {
             return None;
         }
+        let chip_missing = held.cpu.as_ref().is_some_and(|c| !c.contains(" · "));
+        let cpu = if chip_missing { &self.card } else { held };
         let nowhere = held.repo.is_none() && held.branch.is_none();
         let place = if nowhere { &self.card } else { held };
+        let held_tools = held.tools.clone().filter(|t| !t.is_empty());
         Some(Card {
-            cpu: self.card.cpu.clone(),
-            memory: self.card.memory.clone(),
-            tools: kiwi_core::card::merge_card(&self.card, Some(held), &Given::default()).tools,
+            cpu: cpu.cpu.clone(),
+            memory: held.memory.clone().or_else(|| self.card.memory.clone()),
+            tools: held_tools.or_else(|| self.card.tools.clone()),
             repo: place.repo.clone(),
             branch: place.branch.clone(),
             ..held.clone()
@@ -810,6 +813,72 @@ mod tests {
         assert_eq!(now.repo.as_deref(), Some("newer/place"));
         assert_eq!(now.session, Some(session_fingerprint("ROOM", "session b")));
         assert_eq!(scene.fill(&old).await, Filled::NothingToAdd);
+        scene.d.shared.stop();
+    }
+
+    fn with_chip(chip: &str) -> Option<String> {
+        Some(format!("{} · {chip}", at_hand().cpu.unwrap()))
+    }
+
+    #[tokio::test]
+    async fn late_facts_keep_the_chip_and_tools_of_a_newer_card_without_memory() {
+        let scene = Scene::new(true).await;
+        let mut old = scene.late().await;
+        old.card.cpu = with_chip("A");
+        let newer = Card {
+            cpu: with_chip("B"),
+            tools: Some(vec!["git".into(), "docker".into()]),
+            ..at_hand()
+        };
+        scene
+            .refresh(Detected::Whole(newer.clone()), Some("session b"))
+            .await;
+        assert_eq!(scene.fill(&old).await, Filled::Sent);
+        let now = scene.shown().await.unwrap();
+        assert_eq!(now.cpu, newer.cpu);
+        assert_eq!(now.tools, newer.tools);
+        assert_eq!(now.memory.as_deref(), Some("32 GB"));
+        assert_eq!(now.repo.as_deref(), Some("late/place"));
+        assert_eq!(now.session, Some(session_fingerprint("ROOM", "session b")));
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_fill_what_a_card_with_memory_lacks() {
+        let scene = Scene::new(true).await;
+        let before = Card {
+            memory: Some("16 GB".into()),
+            ..at_hand()
+        };
+        scene.refresh(Detected::Whole(before), None).await;
+        let (_go, late) = hanging("32 GB");
+        scene.refresh(late, None).await;
+        let mut found = scene.late().await;
+        found.card.cpu = with_chip("A");
+        found.card.branch = Some("main".into());
+        assert_eq!(scene.fill(&found).await, Filled::Sent);
+        let now = scene.shown().await.unwrap();
+        assert_eq!(now.memory.as_deref(), Some("16 GB"));
+        assert_eq!(now.cpu, with_chip("A"));
+        assert_eq!(now.tools, Some(vec!["git".into()]));
+        assert_eq!(now.repo.as_deref(), Some("late/place"));
+        assert_eq!(now.branch.as_deref(), Some("main"));
+        assert_eq!(scene.fill(&found).await, Filled::NothingToAdd);
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_are_not_for_a_card_from_another_computer() {
+        let scene = Scene::new(true).await;
+        let old = scene.late().await;
+        let elsewhere = Card {
+            os: Some("plan9".into()),
+            ..at_hand()
+        };
+        scene.refresh(Detected::Whole(elsewhere), None).await;
+        let shown = scene.shown().await;
+        assert_eq!(scene.fill(&old).await, Filled::NothingToAdd);
+        assert_eq!(scene.shown().await, shown);
         scene.d.shared.stop();
     }
 
