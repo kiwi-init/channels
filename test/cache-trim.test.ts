@@ -29,6 +29,7 @@ let roomId = "";
 let earlyLetter = 0;
 let lateLetter = 0;
 type Changed = { removed: number; edit: number; above: number; below: number; kept: number; keptEdit: number };
+let ownerCh: Channel;
 let early: Changed;
 let late: Changed;
 
@@ -55,7 +56,7 @@ beforeAll(async () => {
   for (let i = 0; i < SENDERS; i++) senders.push(await generateIdentity(`s${i}`));
   const made = await Channel.create(relay, owner, { name: "human" }, [{ ...reader, info: { name: "claude" } }, ...senders.map((s) => ({ ...s, info: { name: s.name } }))]);
   roomId = made.access.roomId;
-  const ownerCh = new Channel(made.access, relay, owner);
+  ownerCh = new Channel(made.access, relay, owner);
   await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } });
   await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
   earlyLetter = await ownerCh.send("", { kind: "event", ev: letter });
@@ -144,5 +145,22 @@ test("a removed message stays removed before and after trimming, in its edit, it
     expect(await kiwi(["show", String(at.above)])).toContain("[deleted]");
     expect(await kiwi(["show", String(at.below)])).toContain("[deleted]");
     expect(await kiwi(["show", String(at.kept)])).toContain("better words");
+  }
+});
+
+test("the log, the unread messages and a query show no text of a removed message or its edits", async () => {
+  await kiwi(["listen", "--now"]);
+  await changed(ownerCh);
+  const reads = [
+    ["log", "--all", "-n", "2000"],
+    ["log", "--all", "-n", "2000", "--json"],
+    ["query", `select body from messages where seq = ${late.removed}`],
+    ["listen", "--now", "--all", "--json"],
+  ];
+  for (const args of reads) {
+    const said = await kiwi(args);
+    expect(said).not.toContain("said by mistake");
+    expect(said).toContain("[deleted]");
+    if (args[0] !== "query") expect(said).toContain("better words");
   }
 });
