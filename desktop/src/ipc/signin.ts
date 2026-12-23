@@ -2,7 +2,7 @@ import type { SignInResult } from "../bridge.ts";
 import type { Serves } from "../calls.ts";
 import type { Host } from "../host.ts";
 import { githubSignInToken, githubSignsIn, relayConfig, signInToken } from "../signin.ts";
-import { signInWithGithub } from "./github.ts";
+import { signInWithGithub, stopLinking } from "./github.ts";
 import { mutate, store } from "../store.ts";
 
 export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getToken" | "signOut"> {
@@ -21,6 +21,7 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
     },
     getToken: () => signInToken(),
     signOut: async () => {
+      stopLinking();
       const dev = !!(await relayConfig(store.relayUrl).catch(() => null))?.dev;
       mutate((s) => {
         s.signin = undefined;

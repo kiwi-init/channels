@@ -397,6 +397,7 @@ export interface KiwiBridge {
   migrateChannels(entries: ChannelIdentityView[]): Promise<number>;
   readonly channels: KeysPort;
   saveComputers(computers: ComputerView[]): Promise<void>;
+  forgetComputer(machinePk: string): Promise<void>;
   setPending(pending: PendingItem[]): Promise<void>;
   /** GitHub sign-in (the device flow, in the system browser, polled in main), or { dev } for a dev relay. */
   signIn(): Promise<SignInResult>;
@@ -408,6 +409,7 @@ export interface KiwiBridge {
   githubStatus(): Promise<GithubStatus>;
   /** GitHub's device flow: onGithubCode gets the code to type, then this resolves once it's typed and approved. */
   githubLink(): Promise<GithubStatus>;
+  githubCancel(): Promise<void>;
   githubUnlink(): Promise<GithubStatus>;
   /** The repos the linked account can reach through the App, most recently pushed first. The token stays in main. */
   githubRepos(): Promise<GithubRepoView[]>;

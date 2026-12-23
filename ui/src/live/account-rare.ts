@@ -145,10 +145,12 @@ export async function enrollDeny(id: string): Promise<void> {
 
 let linkDropped = false
 
-export function dropGithubCode(): void {
+export async function dropGithubCode(): Promise<void> {
   linkDropped = true
   githubCode.set(null)
   githubBusy.set(null)
+  const b = bridge()
+  if (b && typeof b.githubCancel === "function") await b.githubCancel()
 }
 
 export async function linkGithub(): Promise<void> {
@@ -174,6 +176,7 @@ export async function linkGithub(): Promise<void> {
 export async function unlinkGithub(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.github.desktop"))
+  await dropGithubCode()
   const s = await b.githubUnlink()
   github.set(s.account ? { login: s.account.login } : null)
 }
@@ -211,6 +214,7 @@ export async function applyUi(): Promise<void> {
 export async function signOut(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
+  await dropGithubCode()
   await b.signOut()
   announce(t("live.account.signed.out"))
 }

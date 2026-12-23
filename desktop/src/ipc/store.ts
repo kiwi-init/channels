@@ -5,14 +5,22 @@ import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, public
 import type { Host } from "../host.ts";
 import { unpairAt } from "../remote.ts";
 import { mutate, personSigner, store } from "../store.ts";
+import { stopLinking } from "./github.ts";
 
 let makingPerson = false;
 
-export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "saveComputers" | "setPending"> {
+function unpair(gone: readonly ComputerView[]): void {
+  if (!gone.length || (!store.person && !store.enrolled)) return;
+  const asker = { ...personSigner(), relay: store.relayUrl };
+  for (const c of gone) void unpairAt(asker, c.machinePk);
+}
+
+export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | "saveChannels" | "migrateChannels" | "saveComputers" | "forgetComputer" | "setPending"> {
   return {
     setRelayUrl: (url: string) => {
       const norm = normalizeRelay(url);
       if (!norm) throw new Error("that isn't a relay URL (https, or http on localhost)");
+      stopLinking();
       mutate((s) => {
         s.channels = movedRelay(s.channels, s.relayUrl, norm);
         s.relayUrl = norm;
@@ -55,9 +63,13 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
       const kept = new Set(computers.map((c) => c.machinePk));
       const gone = store.computers.filter((c) => !c.own && !kept.has(c.machinePk));
       mutate((s) => (s.computers = computers.map(publicComputer)));
-      if (!gone.length || (!store.person && !store.enrolled)) return;
-      const asker = { ...personSigner(), relay: store.relayUrl };
-      for (const c of gone) void unpairAt(asker, c.machinePk);
+      unpair(gone);
+    },
+    forgetComputer: (machinePk: string) => {
+      const gone = store.computers.filter((c) => c.machinePk === machinePk);
+      if (!gone.length) return;
+      mutate((s) => (s.computers = s.computers.filter((c) => c.machinePk !== machinePk)));
+      unpair(gone.filter((c) => !c.own));
     },
     setPending: (pending: PendingItem[]) => mutate((s) => (s.pending = pending)),
   };
