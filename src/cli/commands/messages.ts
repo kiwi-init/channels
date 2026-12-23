@@ -394,7 +394,7 @@ export const messageCommands: Record<string, Command> = {
       const ids = [...new Set([...(task !== undefined ? [task] : []), ...(holds ?? [])])];
       const decidedBefore = (state: ChannelState, messages: readonly Message[]) => {
         for (const { ask, answer } of decidedOnWork(state, messages, ids))
-          out(`decided before on this work: #${ask.seq} ${ask.from}: ${firstLine(ask.body)} → ${answer.from}: ${firstLine(answer.body)}`);
+          out(`decided before on this work: #${ask.seq} ${ask.from}: ${firstLine(asKept(ask, state).body)} → ${answer.from}: ${firstLine(asKept(answer, state).body)}`);
       };
       const sameWork = (seq: number, to: readonly string[]) =>
         Effect.gen(function* () {
