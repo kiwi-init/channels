@@ -1422,6 +1422,10 @@ mod tests {
         assert!(cfg["bindings"]["/p"].get("hold").is_none());
     }
 
+    async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+        Box::pin(super::cmd(shared, c)).await
+    }
+
     fn params(path: &[&str], args: Value, cwd: &Path, env: Value) -> CmdParams {
         CmdParams {
             path: path.iter().map(|s| (*s).to_string()).collect(),
