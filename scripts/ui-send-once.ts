@@ -75,11 +75,17 @@ try {
   });
   let lost = false;
   let lostPosts = 0;
-  await context.route("**/messages", async (route) => {
-    if (!lost || route.request().method() !== "POST") return route.fallback();
-    lostPosts += 1;
-    return route.abort("connectionreset");
-  });
+  const storedAs = new Set<number | undefined>();
+  await context.route(
+    (url) => url.pathname.endsWith("/messages"),
+    async (route) => {
+      if (!lost || route.request().method() !== "POST") return route.fallback();
+      const answer: { seq?: number } = await (await route.fetch()).json();
+      storedAs.add(answer.seq);
+      lostPosts += 1;
+      return route.abort("connectionreset");
+    },
+  );
   await context.routeWebSocket(/\/ws\?/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => server.send(m));
@@ -105,6 +111,7 @@ try {
   const lostBy = Date.now() + 120_000;
   while (lostPosts < 3 && Date.now() < lostBy) await page.waitForTimeout(250);
   check("the relay stored a message whose every answer was lost", lostPosts >= 3 ? null : `only ${lostPosts} lost answers in 120 s`);
+  check("the relay took every retry for the same message", storedAs.size === 1 && !storedAs.has(undefined) ? null : `it answered with ${[...storedAs].join(", ") || "nothing"}`);
   await page.waitForTimeout(5000);
   lost = false;
   const unsure = await settled(page, UNSURE, 60_000);
