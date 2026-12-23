@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { leftAfterUninstall, shortcutsLeft, uninstallEnds, uninstallNotes } from "../scripts/footprint.ts";
+import { leftAfterUninstall, shortcutsLeft, startUninstaller, uninstall, uninstallNotes } from "../scripts/footprint.ts";
 
 const MB = 1024 * 1024;
 const made: string[] = [];
@@ -76,7 +76,20 @@ test("PowerShell's module cache is named but not counted, and nothing beside it 
   expect(named[0]).toMatch(/not counted, .* \d{4} KB in /);
 });
 
-test("the uninstall has ended once the shortcuts are gone too, and one that stays is found", async () => {
+test("PowerShell's module cache is known on Windows however its path is written, and a file beside it still counts", () => {
+  const home = scratch();
+  const folder = path.join(home, "AppData", "Local", "Microsoft", "WINDOWS", "powershell");
+  fs.mkdirSync(folder, { recursive: true });
+  for (const name of ["moduleanalysiscache", "moduleanalysiscache.bak"]) fs.writeFileSync(path.join(folder, name), Buffer.alloc(8 * 1024, 1));
+  const counted = (platform: NodeJS.Platform): string[] =>
+    leftAfterUninstall(home, platform)
+      .files.map((f) => path.basename(f.path))
+      .sort();
+  expect(counted("win32")).toEqual(["moduleanalysiscache.bak"]);
+  expect(counted("linux")).toEqual(["moduleanalysiscache", "moduleanalysiscache.bak"]);
+});
+
+function installed(): { home: string; uninstaller: string; inMenu: string; onDesktop: string } {
   const home = scratch();
   const uninstaller = path.join(home, "Uninstall Channels.exe");
   const menu = path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs");
@@ -85,17 +98,59 @@ test("the uninstall has ended once the shortcuts are gone too, and one that stay
   fs.mkdirSync(menu, { recursive: true });
   fs.mkdirSync(path.dirname(onDesktop));
   for (const f of [uninstaller, inMenu, onDesktop, path.join(menu, "Other.lnk")]) fs.writeFileSync(f, "x");
-  const ends = uninstallEnds(home, uninstaller, 10_000, 10);
+  return { home, uninstaller, inMenu, onDesktop };
+}
+
+test("an uninstall has ended once the shortcuts are gone too, also when their folder goes", async () => {
+  const { home, uninstaller, inMenu, onDesktop } = installed();
+  const ends = uninstall(home, uninstaller, () => null, 10_000, 10);
   fs.rmSync(uninstaller);
   await Bun.sleep(50);
   fs.rmSync(inMenu);
   await Bun.sleep(50);
-  fs.rmSync(onDesktop);
-  expect(await ends).toEqual([]);
-  fs.writeFileSync(inMenu, "x");
-  expect(await uninstallEnds(home, uninstaller, 50, 10)).toEqual([inMenu]);
-  expect(shortcutsLeft(home)).toEqual([inMenu]);
+  fs.rmSync(path.dirname(onDesktop), { recursive: true });
+  expect(await ends).toEqual({ failed: null, shortcuts: [] });
   expect(shortcutsLeft(scratch())).toEqual([]);
+});
+
+test("a shortcut that stays is counted, and an uninstaller that stays, is missing or can't start fails", async () => {
+  const { home, uninstaller, inMenu, onDesktop } = installed();
+  const both = [onDesktop, inMenu];
+  expect(await uninstall(home, uninstaller, () => null, 50, 10)).toEqual({ failed: `${uninstaller} was still there after 0.05 s`, shortcuts: both });
+  expect(await uninstall(home, uninstaller, () => "it exited 2", 10_000, 10)).toEqual({ failed: "it exited 2", shortcuts: both });
+  const removes = (): null => {
+    fs.rmSync(uninstaller);
+    return null;
+  };
+  expect(await uninstall(home, uninstaller, removes, 50, 10)).toEqual({ failed: null, shortcuts: both });
+  expect(await uninstall(home, uninstaller, () => null, 10_000, 10)).toEqual({ failed: `there is no ${uninstaller}`, shortcuts: both });
+});
+
+test.skipIf(process.platform === "win32")("the uninstaller's own failure is told apart: it can't run, it exits badly, it takes too long", () => {
+  const dir = scratch();
+  const script = (name: string, body: string): string => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  const env = { PATH: process.env["PATH"] };
+  expect(startUninstaller(script("fine", '[ "$1" = /S ]'), env, 5_000)).toBeNull();
+  expect(startUninstaller(script("bad", "exit 3"), env, 5_000)).toBe("it exited 3");
+  expect(startUninstaller(path.join(dir, "missing"), env, 5_000)).toBe("it couldn't be run (ENOENT)");
+  expect(startUninstaller(script("slow", "exec sleep 20"), env, 100)).toBe("it couldn't be run (ETIMEDOUT)");
+});
+
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a shortcut folder that can't be read fails the uninstall instead of looking empty", async () => {
+  const { home, uninstaller, inMenu } = installed();
+  const menu = path.dirname(inMenu);
+  fs.chmodSync(menu, 0o000);
+  const removes = (): null => {
+    fs.rmSync(uninstaller);
+    return null;
+  };
+  const ended = await uninstall(home, uninstaller, removes, 50, 10);
+  fs.chmodSync(menu, 0o700);
+  expect(ended).toEqual({ failed: "couldn't look for what is left (EACCES)", shortcuts: null });
 });
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("what can't be read after an uninstall is named, and the rest still counts", () => {

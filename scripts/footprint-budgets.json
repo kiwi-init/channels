@@ -33,6 +33,11 @@
       "unit": "MB",
       "what": "what uninstalling the app leaves in AppData, its own data folder and PowerShell's module cache aside (Windows)"
     },
+    "install.uninstall_failed": {
+      "max": 0,
+      "unit": "",
+      "what": "the app's uninstaller was missing, didn't start or wasn't done after 60 s (Windows)"
+    },
     "install.shortcuts_left": {
       "max": 0,
       "unit": "shortcuts",
