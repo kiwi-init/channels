@@ -164,6 +164,56 @@ describe("a channel's transcript, for a person to read without tools (T967)", ()
   });
 });
 
+describe("a deleted message in the two downloads", () => {
+  const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }];
+  const T = 1_760_000_000_000;
+  const said = (seq: number, body: string, rest: Partial<Message> = {}): Message => ({
+    v: 1,
+    seq,
+    id: `m${seq}`,
+    kind: "msg",
+    rts: T + seq,
+    ts: T + seq,
+    from: "jow",
+    pk: "pk-jow",
+    sig: `sig-${seq}`,
+    sigOk: true,
+    body,
+    ...rest,
+  });
+  const messages = [
+    said(1, "said by mistake", {
+      imgs: [{ name: "mistake.png", mime: "image/png", data: "QUJD" }],
+      files: [{ name: "mistake.csv", mime: "text/csv", size: 3, pieces: [] }],
+    }),
+    said(2, "edited #1", { kind: "event", ev: { op: "msg.edit", seq: 1, body: "said by mistake, twice" } }),
+    said(3, "deleted #1", { kind: "event", ev: { op: "msg.delete", seq: 1 } }),
+    said(4, "first words", { imgs: [{ name: "kept.png", mime: "image/png", data: "QUJD" }] }),
+    said(5, "edited #4", { kind: "event", ev: { op: "msg.edit", seq: 4, body: "better words" } }),
+  ];
+  const log = logExport({ head: 5, messages, first: 1 });
+
+  test("the transcript keeps its place and says [deleted], without its words, its edit's or its files' names; one that stands stays whole", () => {
+    const md = transcript({ title: "Relay", log, state: fold(messages, roster, T + 100), nameOf: (n) => n, at: new Date(T + 100) });
+    const [removed, edit, gone, stands, better] = md.split(/^(?=\*\*#)/m).slice(1);
+    for (const entry of [removed, edit]) expect(entry).toContain("\\[deleted\\]");
+    expect(gone).toContain("**#3 ");
+    expect(md).not.toContain("mistake");
+    expect(stands).toContain("first words");
+    expect(stands).toContain("kept.png");
+    expect(better).toContain("better words");
+  });
+
+  test("the signed log keeps every message as it was signed", () => {
+    expect(
+      log.text
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as unknown),
+    ).toEqual(JSON.parse(JSON.stringify(messages)));
+  });
+});
+
 describe("no message's Markdown can reach another's or load anything when the transcript is opened (T1374)", () => {
   const roster: Roster = [
     { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" },
