@@ -9,6 +9,7 @@ pub mod card;
 pub mod doc_write;
 pub mod fork;
 pub mod history;
+pub mod holds;
 pub mod http;
 pub mod info;
 pub mod join;
@@ -24,6 +25,7 @@ pub mod relay_api;
 pub mod replies;
 pub mod resolve;
 pub mod send;
+pub mod shown;
 pub mod state;
 pub mod tasks;
 

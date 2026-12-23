@@ -89,6 +89,8 @@ pub struct SendOptions {
     pub settled: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on: Option<i64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dm: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -315,6 +317,9 @@ pub fn build(me: &str, body: &str, opts: &SendOptions, id: &str, ts: i64) -> Map
     }
     if let Some(t) = o.task.filter(|&t| t != 0 && !ev) {
         put("task", t.into());
+    }
+    if let Some(n) = o.on {
+        put("on", n.into());
     }
     if o.dm && !ev && o.to.as_ref().is_some_and(|t| t.len() == 1) {
         put("dm", true.into());

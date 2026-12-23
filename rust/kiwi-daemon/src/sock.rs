@@ -144,7 +144,9 @@ where
             };
             let shared = shared.clone();
             tokio::spawn(async move {
-                let r = match crate::cmds::stream::cmd(&shared, &f, &c).await {
+                let caller = crate::session::holds::Caller::of(&c);
+                let ran = crate::cmds::stream::cmd(&shared, &f, &c);
+                let r = match crate::session::holds::called_by(caller, ran).await {
                     Some(r) => reply_of(id, r),
                     None => fail(id, not_yet(&c.path.join(" ")), None),
                 };
@@ -681,7 +683,9 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     if let Some(e) = held_away_refusal(shared.home.clone(), &c).await {
         return fail(id, e, None);
     }
-    if let Some(r) = crate::builtin::cmd(shared, &c).await {
+    let caller = crate::session::holds::Caller::of(&c);
+    let ran = crate::session::holds::called_by(caller, crate::builtin::cmd(shared, &c)).await;
+    if let Some(r) = ran {
         return reply_of(id, gone_text(shared, &c, r).await);
     }
     match shared.plugins.commands.as_ref() {

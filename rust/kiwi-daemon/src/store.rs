@@ -114,6 +114,7 @@ pub struct ImportReport {
 pub struct Store {
     db: Arc<Mutex<Connection>>,
     pub path: PathBuf,
+    pub(crate) reads: Arc<crate::session::shown::Reads>,
 }
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
@@ -142,6 +143,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: path.to_owned(),
+            reads: Arc::default(),
         })
     }
 
@@ -151,6 +153,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: PathBuf::from(":memory:"),
+            reads: Arc::default(),
         })
     }
 

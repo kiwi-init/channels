@@ -6,6 +6,7 @@ use clap::CommandFactory;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value};
 use std::io::{IsTerminal, Read};
+use std::sync::OnceLock;
 
 /// The tag fields the tree's enums carry, outermost first.
 const TAGS: &[&str] = &["noun", "sub", "spec"];
@@ -52,6 +53,7 @@ const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 /// The CLI's own pid, sent as `CHANNELS_CALLER_PID`. The daemon walks up from it to find the
 /// harness that ran this command (`here()` in the TypeScript CLI read the same chain).
 pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
+static STARTED: OnceLock<String> = OnceLock::new();
 
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
@@ -67,6 +69,19 @@ pub fn env() -> Map<String, Value> {
         if ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n))) {
             m.insert(k.to_string(), Value::String(v.to_string()));
         }
+    }
+    m
+}
+
+pub(crate) fn note_start() {
+    let _ = STARTED.set(kiwi_ipc::reads_at(&crate::client::home()));
+}
+
+fn started_env() -> Map<String, Value> {
+    let mut m = env();
+    m.remove(kiwi_ipc::READS);
+    if let Some(reads) = STARTED.get() {
+        m.insert(kiwi_ipc::READS.into(), Value::String(reads.clone()));
     }
     m
 }
@@ -206,7 +221,7 @@ pub fn of_in_matches(
         path,
         args,
         cwd: std::env::current_dir().unwrap_or_default(),
-        env: env(),
+        env: started_env(),
         json: cli.global.json,
         stream,
     }

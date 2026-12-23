@@ -1,0 +1,838 @@
+use super::resolve;
+use super::send::{Post, SendError, event_payload, random_b64};
+use super::shown::round_of;
+use super::shown::{Looks, Started, UnknownStart};
+use super::state::{Session, View};
+use crate::hooks::config as cfgf;
+use crate::hooks::here;
+use crate::hooks::procs;
+use crate::hooks::seats;
+use crate::hooks::snapshot;
+use crate::store::Store;
+use kiwi_core::room_rules::is_person;
+use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, seen_by};
+use kiwi_core::state::tasks::task_id;
+use kiwi_core::state::types::{ChannelState, Task};
+use kiwi_core::task_place::{TaskPlace, is_task_place};
+use kiwi_core::wire::TaskState;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+
+const RECORDS: &str = "holds";
+const NUMBERED_OPS: [&str; 9] = [
+    "task.update",
+    "task.claim",
+    "task.wait",
+    "task.wait.end",
+    "task.snapshot",
+    "task.landed",
+    "task.steps",
+    "task.first",
+    "task.delete",
+];
+const NOTE_FIELDS: [&str; 3] = ["op", "task", "note"];
+
+#[derive(Clone, Debug)]
+pub enum Caller {
+    Command {
+        env: Map<String, Value>,
+        cwd: PathBuf,
+        reads: Option<String>,
+    },
+    Hook {
+        session: Option<String>,
+    },
+    Loop,
+}
+
+impl Caller {
+    pub fn of(c: &kiwi_ipc::CmdParams) -> Caller {
+        let reads = c.env.get(kiwi_ipc::READS).and_then(Value::as_str);
+        Caller::Command {
+            env: c.env.clone(),
+            cwd: c.cwd.clone(),
+            reads: reads.map(str::to_string),
+        }
+    }
+}
+
+tokio::task_local! {
+    static CALLER: Caller;
+}
+
+pub async fn called_by<F: Future>(caller: Caller, work: F) -> F::Output {
+    CALLER.scope(caller, Box::pin(work)).await
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Stage {
+    Asked { on: Option<i64> },
+    Held { number: i64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Holder {
+    session: Option<String>,
+    hold: String,
+    path: Option<String>,
+    stage: Stage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Left {
+    number: i64,
+    session: Option<String>,
+    path: Option<String>,
+    saved: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    sessions: Vec<String>,
+    holder: Option<Holder>,
+    left: Vec<Left>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Who {
+    Session { id: String, serves: bool },
+    Unknown,
+    Loop,
+}
+
+impl Who {
+    fn session(&self) -> Option<&str> {
+        match self {
+            Who::Session { id, .. } => Some(id),
+            Who::Unknown | Who::Loop => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Stamp(i64),
+    Hold { id: String, on: i64 },
+    Claim { id: String },
+    Refuse(String),
+}
+
+fn rejected(t: impl Into<String>) -> SendError {
+    SendError::Rejected(t.into())
+}
+
+fn owned_by(task: &Task, me: &str) -> bool {
+    task.owner.as_deref() == Some(me)
+}
+
+fn free(task: &Task) -> bool {
+    task.owner.as_deref().is_none_or(str::is_empty)
+}
+
+fn plain_note(ev: &Value) -> bool {
+    ev["op"] == "task.update"
+        && ev.get("note").is_some()
+        && ev
+            .as_object()
+            .is_some_and(|e| e.keys().all(|k| NOTE_FIELDS.contains(&k.as_str())))
+}
+
+fn accepted_hold(view: &View, me: &str, hold: &str) -> Option<i64> {
+    view.messages
+        .iter()
+        .find(|m| {
+            m.from == me
+                && m.ev
+                    .as_ref()
+                    .and_then(|e| e.get("hold"))
+                    .and_then(Value::as_str)
+                    == Some(hold)
+                && !view.state.rejected.contains_key(&m.seq)
+        })
+        .map(|m| m.seq)
+}
+
+impl Record {
+    fn held(&mut self, session: Option<&str>) {
+        if let Some(s) = session
+            && !self.sessions.iter().any(|x| x == s)
+        {
+            self.sessions.push(s.to_string());
+        }
+    }
+
+    fn leave(&mut self, number: i64, holder: Holder) {
+        self.left.push(Left {
+            number,
+            session: holder.session,
+            path: holder.path,
+            saved: false,
+        });
+        let over = self.left.len().saturating_sub(PAST_ASSIGNMENTS_KEPT);
+        self.left.drain(..over);
+    }
+
+    fn ask(&mut self, who: &Who, path: Option<String>, on: Option<i64>) -> String {
+        let id = random_b64(16);
+        self.holder = Some(Holder {
+            session: who.session().map(str::to_string),
+            hold: id.clone(),
+            path,
+            stage: Stage::Asked { on },
+        });
+        id
+    }
+
+    fn close(&mut self, accepted: Option<i64>) {
+        let Some(holder) = self.holder.take() else {
+            return;
+        };
+        let number = match holder.stage {
+            Stage::Held { number } => Some(number),
+            Stage::Asked { .. } => accepted,
+        };
+        if let Some(number) = number {
+            self.leave(number, holder);
+        }
+    }
+
+    fn settle(&mut self, task: &Task, current: Option<i64>, accepted: Option<i64>) -> bool {
+        let Some(holder) = self.holder.clone() else {
+            return false;
+        };
+        let mine = task.assigned.as_ref().and_then(|a| a.hold.as_deref()) == Some(&holder.hold);
+        match (holder.stage.clone(), current) {
+            (Stage::Held { number }, Some(now)) if number == now => false,
+            (Stage::Held { number }, _) => {
+                self.holder = None;
+                self.leave(number, holder);
+                false
+            }
+            (Stage::Asked { .. }, Some(now)) if mine => {
+                self.held(holder.session.as_deref());
+                if let Some(h) = &mut self.holder {
+                    h.stage = Stage::Held { number: now };
+                }
+                false
+            }
+            (Stage::Asked { .. }, _) if accepted.is_some() => {
+                self.held(holder.session.as_deref());
+                self.holder = None;
+                if let Some(number) = accepted {
+                    self.leave(number, holder);
+                }
+                true
+            }
+            (Stage::Asked { on }, now) if on.is_some() && on != now => {
+                self.holder = None;
+                true
+            }
+            (Stage::Asked { .. }, _) => false,
+        }
+    }
+}
+
+fn with_whom(task: &Task, numbered: i64) -> String {
+    let id = task_id(task.id);
+    match task.owner.as_deref().filter(|o| !o.is_empty()) {
+        Some(o) => format!(
+            "{id} is with {o} since #{}",
+            task.assigned.as_ref().map_or(numbered, |a| a.since)
+        ),
+        None => format!("{id} is with nobody now"),
+    }
+}
+
+fn ref_part(alias: &str, room: &str) -> String {
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect()
+    };
+    let room: String = room.chars().take(8).collect();
+    format!("{}-{}", clean(alias), clean(&room))
+}
+
+struct Ask<'a> {
+    task: &'a Task,
+    numbered: i64,
+    me: &'a str,
+    computer: &'a str,
+    op: &'a str,
+    path: Option<String>,
+    accepted: Option<i64>,
+}
+
+fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
+    let Ask { task, numbered, .. } = ask;
+    let id = task_id(task.id);
+    let current = assignment_of(Some(numbered), task).filter(|_| owned_by(task, ask.me));
+    if record.settle(task, current, ask.accepted) {
+        return Next::Refuse(format!(
+            "{}: it moved on before this session had it, so nothing was sent",
+            with_whom(task, numbered)
+        ));
+    }
+    if let (Some(now), Some(holder)) = (current, record.holder.clone())
+        && matches!(holder.stage, Stage::Held { .. })
+    {
+        let binds = ask.op != "task.snapshot"
+            && holder.session.is_none()
+            && matches!(who, Who::Session { id, serves: true } if !record.sessions.contains(id));
+        if binds {
+            let session = who.session().map(str::to_string);
+            record.held(session.as_deref());
+            if let Some(h) = &mut record.holder {
+                h.session = session;
+            }
+        }
+        if binds || (*who != Who::Unknown && holder.session.as_deref() == who.session()) {
+            if let Some(h) = record.holder.as_mut().filter(|h| h.path.is_none()) {
+                h.path = ask.path;
+            }
+            return Next::Stamp(now);
+        }
+    }
+    if ask.op == "task.snapshot" {
+        return Next::Refuse(format!("{id} is held by another session"));
+    }
+    match who {
+        Who::Unknown => {
+            return Next::Refuse(format!(
+                "this command doesn't say which agent session it comes from, and {id} only takes work from the session that holds it: run it from the agent's own session"
+            ));
+        }
+        Who::Session { id: s, .. } if record.sessions.contains(s) => {
+            return Next::Refuse(format!(
+                "{}, and this session held it before: start a new session to work on it again",
+                with_whom(task, numbered)
+            ));
+        }
+        Who::Session { serves: false, .. } => {
+            return Next::Refuse(format!(
+                "this session doesn't serve as {}, so it can't take {id}",
+                ask.me
+            ));
+        }
+        Who::Loop if ask.op != "task.claim" => {
+            return Next::Refuse(format!("{id} is held by a session, not by the loop"));
+        }
+        Who::Session { .. } | Who::Loop => {}
+    }
+    let pending = record
+        .holder
+        .as_ref()
+        .filter(|h| {
+            h.session.as_deref() == who.session() && h.stage == (Stage::Asked { on: current })
+        })
+        .map(|h| h.hold.clone());
+    let Some(on) = current else {
+        let id = pending.unwrap_or_else(|| record.ask(who, ask.path, None));
+        return Next::Claim { id };
+    };
+    if record.holder.is_none()
+        && let Some(held) = task.assigned.as_ref().filter(|a| a.hold.is_some())
+        && held.place.as_ref().map(|p| p.computer.as_str()) != Some(ask.computer)
+    {
+        let computer = held
+            .place
+            .as_ref()
+            .map_or("another computer", |p| &p.computer);
+        return Next::Refuse(format!(
+            "{id} is held by {me}'s session on {computer}. To move it here, the lead first frees it with `kiwi task drop {id}`, then gives it to {me} again",
+            me = ask.me
+        ));
+    }
+    if let Some(holder) = record.holder.clone()
+        && let Stage::Held { number } = holder.stage
+    {
+        record.leave(number, holder);
+    }
+    let id = pending.unwrap_or_else(|| record.ask(who, ask.path, Some(on)));
+    Next::Hold { id, on }
+}
+
+fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
+    let same = match who {
+        Who::Session { id, .. } => holder.session.as_deref() == Some(id),
+        Who::Loop => holder.session.is_none(),
+        Who::Unknown => false,
+    };
+    same && holder.stage == (Stage::Held { number: current })
+}
+
+fn started(store: &Store) -> Started {
+    CALLER
+        .try_with(|c| match c {
+            Caller::Command { reads, .. } => store.reads.started(reads.as_deref()),
+            Caller::Hook { .. } | Caller::Loop => store.reads.now(),
+        })
+        .unwrap_or(Started::Unknown(UnknownStart::Unsaid))
+}
+
+pub(super) fn gives_a_task(ev: &Value) -> bool {
+    match ev["op"].as_str() {
+        Some("task.add" | "task.claim") => true,
+        Some("task.update") => ev.get("owner").is_some(),
+        _ => false,
+    }
+}
+
+fn judges(ev: &Value) -> bool {
+    ev["op"] == "task.update"
+        && matches!(ev["state"].as_str(), Some("done" | "landing"))
+        && ev.get("close").is_none()
+        && ev.get("round").is_none()
+}
+
+enum Known {
+    Now,
+    Read { looks: Looks, reads: i64 },
+    Nothing,
+}
+
+fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
+    let open = round_of(task);
+    let read = match known {
+        Known::Nothing => return Ok(ev),
+        Known::Now => open.clone(),
+        Known::Read { looks, reads } => looks.round(task.id, *reads),
+    };
+    ev["seen"] = json!(seen_by(numbered, task));
+    if !judges(&ev) || (open.is_none() && task.review.is_none()) {
+        return Ok(ev);
+    }
+    let Some(round) = read.filter(|r| Some(r) == open.as_ref()) else {
+        let id = task_id(task.id);
+        let what = match open {
+            Some(r) => format!(
+                "round {} of {id} is open at {}",
+                r.n,
+                r.at.as_deref().unwrap_or("no commit")
+            ),
+            None => format!("{id} has no review round open"),
+        };
+        return Err(reread(&what, task.id));
+    };
+    ev["round"] = json!(round.n);
+    if let Some(at) = round.at {
+        ev["at"] = json!(at);
+    }
+    Ok(ev)
+}
+
+fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
+    let id = task_id(task);
+    rejected(match start {
+        UnknownStart::BeforeRestart => format!(
+            "Kiwi restarted since this session read {id}, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+        ),
+        UnknownStart::Unreadable => format!(
+            "`kiwi` can't read {} here, so it can't tell what this session had read of {id}, and nothing was sent: reading {id} again won't help until `kiwi` may read that file",
+            kiwi_ipc::reads_path(home).display()
+        ),
+        UnknownStart::Unsaid => format!(
+            "this command doesn't say what this session had read when it was started, so nothing was sent: update the `kiwi` command if it's older than the running daemon, read {id} with `kiwi task show {id}`, then run it again"
+        ),
+    })
+}
+
+fn reread(what: &str, task: i64) -> SendError {
+    let id = task_id(task);
+    rejected(format!(
+        "{what}. This session hasn't read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+    ))
+}
+
+async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
+    let (env, cwd) = match CALLER.try_with(Clone::clone) {
+        Ok(Caller::Command { env, cwd, .. }) => (env, cwd),
+        Ok(Caller::Hook { session: Some(id) }) => return (Who::Session { id, serves: true }, None),
+        Ok(Caller::Loop) => return (Who::Loop, None),
+        Ok(Caller::Hook { session: None }) | Err(_) => return (Who::Unknown, None),
+    };
+    let (home, alias, me) = (home.to_path_buf(), alias.to_string(), me.to_string());
+    let who = crate::codex_queue::on_blocking_pool(move || {
+        let id = resolve::session_in(&env)
+            .or_else(|| seats::token_key(&env).map(|k| format!("seat-{k}")));
+        match (id, cfgf::load(&home)) {
+            (Some(id), Ok(cfg)) => {
+                let serves = seats::serves(&cfg, &alias, &me, &id, &env);
+                Who::Session { id, serves }
+            }
+            _ => Who::Unknown,
+        }
+    })
+    .await
+    .unwrap_or(Who::Unknown);
+    (who, Some(cwd))
+}
+
+async fn place_at(cwd: Option<&Path>) -> Option<TaskPlace> {
+    let tree = snapshot::tree_at(&cwd?.to_string_lossy()).await?;
+    let place = TaskPlace {
+        computer: here::hostname(),
+        path: tree.path,
+        branch: tree.branch,
+        head: tree.head,
+    };
+    serde_json::to_value(&place)
+        .is_ok_and(|v| is_task_place(&v))
+        .then_some(place)
+}
+
+impl Session {
+    fn hold_key(&self, task: i64) -> String {
+        format!("{}/{}/{task}", self.access.room, self.me())
+    }
+
+    fn hold_record(&self, store: &Store, task: i64) -> Result<Record, SendError> {
+        let unread = |why: String| {
+            rejected(format!(
+                "couldn't read which session holds {} ({why}): nothing was sent",
+                task_id(task)
+            ))
+        };
+        match store.doc(RECORDS, &self.hold_key(task)) {
+            Ok(None) => Ok(Record::default()),
+            Ok(Some(v)) => serde_json::from_value(v).map_err(|e| unread(e.to_string())),
+            Err(e) => Err(unread(e.to_string())),
+        }
+    }
+
+    fn keep_hold(&self, store: &Store, task: i64, record: &Record) -> Result<(), SendError> {
+        serde_json::to_value(record)
+            .map_err(|e| e.to_string())
+            .and_then(|v| {
+                store
+                    .put_doc(RECORDS, &self.hold_key(task), &v)
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(|e| {
+                rejected(format!(
+                    "couldn't save which session holds {} ({e}): nothing was sent",
+                    task_id(task)
+                ))
+            })
+    }
+
+    pub(super) async fn numbered(
+        &mut self,
+        store: &Store,
+        mut ev: Value,
+    ) -> Result<Value, SendError> {
+        let op = ev["op"].as_str().unwrap_or("").to_string();
+        let Some(id) = ev["task"]
+            .as_i64()
+            .filter(|_| NUMBERED_OPS.contains(&op.as_str()))
+        else {
+            return Ok(ev);
+        };
+        if self.numbering == Some(None) {
+            return Ok(ev);
+        }
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let me = self.me().to_string();
+        let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
+            return Ok(ev);
+        };
+        if view.state.members.get(&me).is_some_and(is_person) || ev.get("on").is_some() {
+            return Ok(ev);
+        }
+        let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
+        let known = self.known(store, &who, numbered, task, &ev)?;
+        if owned_by(task, &me) && (plain_note(&ev) || task.state == TaskState::Done) {
+            if let Some(on) = self.speaks_on(store, &view.state, Some(id)).await {
+                ev["on"] = json!(on);
+            }
+            return Ok(ev);
+        }
+        if !owned_by(task, &me) {
+            if op == "task.snapshot" {
+                return Ok(ev);
+            }
+            ev = seen(numbered, task, ev, &known)?;
+            if op != "task.claim" || !free(task) {
+                return Ok(ev);
+            }
+        }
+        let mut record = self.hold_record(store, id)?;
+        let before = record.clone();
+        let place = place_at(cwd.as_deref()).await;
+        let ask = Ask {
+            task,
+            numbered,
+            me: &me,
+            computer: &here::hostname(),
+            op: &op,
+            path: place.as_ref().map(|p| p.path.clone()),
+            accepted: record
+                .holder
+                .as_ref()
+                .and_then(|h| accepted_hold(&view, &me, &h.hold)),
+        };
+        let step = next(&mut record, ask, &who);
+        if record != before {
+            self.keep_hold(store, id, &record)?;
+        }
+        let on = match step {
+            Next::Refuse(why) => return Err(rejected(why)),
+            Next::Stamp(on) => on,
+            Next::Claim { id: hold } => {
+                ev["hold"] = json!(hold);
+                if let Some(p) = place {
+                    ev["place"] = json!(p);
+                }
+                return Ok(ev);
+            }
+            Next::Hold { id: hold, on } => {
+                let number = self.take_hold(store, id, record, &hold, on, place).await?;
+                if let Some(session) = who.session() {
+                    self.knows(store, session, number);
+                }
+                number
+            }
+        };
+        ev["on"] = json!(on);
+        Ok(ev)
+    }
+
+    pub(super) async fn calling_session(&self) -> Option<String> {
+        let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
+        who.session().map(str::to_string)
+    }
+
+    fn known(
+        &self,
+        store: &Store,
+        who: &Who,
+        numbered: i64,
+        task: &Task,
+        ev: &Value,
+    ) -> Result<Known, SendError> {
+        let id = task_id(task.id);
+        let read = match (who, started(store)) {
+            (Who::Loop, _) => return Ok(Known::Now),
+            (Who::Session { id: session, .. }, Started::After(reads)) => {
+                let looks = self.looks(store, session);
+                let saw = match owned_by(task, self.me()) {
+                    true => looks.saw_number(numbered, task, reads),
+                    false => looks.saw(numbered, task, reads),
+                };
+                match saw {
+                    true => Ok(Known::Read { looks, reads }),
+                    false => Err(reread(&with_whom(task, numbered), task.id)),
+                }
+            }
+            (Who::Session { .. }, Started::Unknown(why)) => {
+                Err(unknown_start(why, &self.home, task.id))
+            }
+            (Who::Unknown, _) => Err(rejected(format!(
+                "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {id}: run it from the agent's own session"
+            ))),
+        };
+        match read {
+            Err(_) if ev["op"] == "task.snapshot" || plain_note(ev) => Ok(Known::Nothing),
+            read => read,
+        }
+    }
+
+    pub(super) async fn speaks_on(
+        &self,
+        store: &Store,
+        state: &ChannelState,
+        about: Option<i64>,
+    ) -> Option<i64> {
+        let task = state.tasks.get(&about?)?;
+        let me = self.me();
+        let current = assignment_of(state.numbered, task).filter(|_| owned_by(task, me))?;
+        let mut record = self.hold_record(store, task.id).ok()?;
+        if matches!(record.holder.as_ref()?.stage, Stage::Asked { .. }) {
+            record.settle(task, Some(current), None);
+            let held = record.holder.as_ref()?.stage == (Stage::Held { number: current });
+            if !held || self.keep_hold(store, task.id, &record).is_err() {
+                return None;
+            }
+        }
+        let holder = record.holder?;
+        let (who, _) = who_calls(&self.home, &self.alias, me).await;
+        speaks(&holder, &who, current).then_some(current)
+    }
+
+    async fn take_hold(
+        &mut self,
+        store: &Store,
+        task: i64,
+        mut record: Record,
+        hold: &str,
+        on: i64,
+        place: Option<TaskPlace>,
+    ) -> Result<i64, SendError> {
+        let mut ev = json!({ "op": "task.hold", "task": task, "on": on, "hold": hold });
+        if let Some(p) = place {
+            ev["place"] = json!(p);
+        }
+        let body = format!("a session took {}", task_id(task));
+        let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
+        let seq = self.send(store, payload, &Post::default()).await?;
+        let state = match self.confirm(store, seq).await {
+            Ok(state) => state,
+            Err(SendError::Rejected(why)) => {
+                record.holder = None;
+                self.keep_hold(store, task, &record)?;
+                return Err(SendError::Rejected(why));
+            }
+            Err(e) => return Err(e),
+        };
+        let me = self.me().to_string();
+        let Some(t) = state.tasks.get(&task) else {
+            return Err(rejected(format!("no task {}", task_id(task))));
+        };
+        let current = assignment_of(state.numbered, t).filter(|_| owned_by(t, &me));
+        record.settle(t, current, Some(seq));
+        self.keep_hold(store, task, &record)?;
+        match record.holder {
+            Some(Holder {
+                stage: Stage::Held { number },
+                ..
+            }) => Ok(number),
+            _ => Err(rejected(format!(
+                "{}: it moved on before this command, so nothing else was sent",
+                with_whom(t, on)
+            ))),
+        }
+    }
+
+    pub async fn save_left_work(&mut self, store: &Store) {
+        if self.numbering == Some(None) {
+            return;
+        }
+        let prefix = format!("{}/{}/", self.access.room, self.me());
+        let open: Vec<(i64, Record)> = store
+            .doc_keys(RECORDS)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|k| k.strip_prefix(&prefix)?.parse().ok())
+            .filter_map(|t| Some((t, self.hold_record(store, t).ok()?)))
+            .filter(|(_, r)| r.holder.is_some() || !r.left.is_empty())
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let Ok(view) = self.state(store, crate::store::now_ms()).await else {
+            return;
+        };
+        let me = self.me().to_string();
+        for (id, mut record) in open {
+            let before = record.clone();
+            let task = view.state.tasks.get(&id);
+            if view.state.numbered.is_none() {
+                record.holder = None;
+                record.left.clear();
+            } else {
+                let accepted = record
+                    .holder
+                    .as_ref()
+                    .and_then(|h| accepted_hold(&view, &me, &h.hold));
+                match task {
+                    Some(task) => {
+                        let current = assignment_of(view.state.numbered, task)
+                            .filter(|_| owned_by(task, &me));
+                        record.settle(task, current, accepted);
+                    }
+                    None => record.close(accepted),
+                }
+                for left in std::mem::take(&mut record.left) {
+                    let kept = self.save_left(store, id, task, left).await;
+                    record.left.extend(kept);
+                }
+            }
+            if record != before {
+                let _ = self.keep_hold(store, id, &record);
+            }
+        }
+    }
+
+    async fn has_ended(&self, session: Option<&str>) -> bool {
+        let Some(session) = session.map(str::to_string) else {
+            return false;
+        };
+        let (home, alias, me) = (self.home.clone(), self.alias.clone(), self.me().to_string());
+        crate::codex_queue::on_blocking_pool(move || {
+            cfgf::load(&home)
+                .is_ok_and(|cfg| !seats::may_run(&cfg, &alias, &me, &session, &procs::System))
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn save_left(
+        &mut self,
+        store: &Store,
+        id: i64,
+        task: Option<&Task>,
+        mut left: Left,
+    ) -> Option<Left> {
+        let past = task
+            .and_then(|t| t.past.as_ref())
+            .into_iter()
+            .flatten()
+            .find(|p| p.seq == left.number && p.owner == self.me());
+        let path = left
+            .path
+            .clone()
+            .or_else(|| Some(past?.snapshot.as_ref()?.path.clone()))
+            .filter(|p| Path::new(p).is_dir())?;
+        left.path = Some(path.clone());
+        let over = task.is_none_or(|t| t.state == TaskState::Done);
+        let ended = over && self.has_ended(left.session.as_deref()).await;
+        let Some(tree) = snapshot::tree_at(&path).await else {
+            return Some(left);
+        };
+        if left.saved && tree.branch.is_some() {
+            return (!ended).then_some(left);
+        }
+        let name = format!(
+            "refs/kiwi/left/{}/{}-{}",
+            ref_part(&self.alias, &self.access.room),
+            task_id(id),
+            left.number
+        );
+        if !snapshot::keep_commit(&path, &name, &tree.head).await {
+            return Some(left);
+        }
+        if ended {
+            return None;
+        }
+        if left.saved || over {
+            left.saved = true;
+            return Some(left);
+        }
+        let Some(facts) = snapshot::facts_at(&path).await else {
+            return Some(left);
+        };
+        let told = past.is_none_or(|p| {
+            p.late.is_some()
+                || p.snapshot
+                    .as_ref()
+                    .is_some_and(|old| snapshot::same_as(old, &facts))
+        });
+        if !told {
+            let mut ev = snapshot::event_of(id, &facts);
+            ev["on"] = json!(left.number);
+            let body = format!("{}: the work left in {path}", task_id(id));
+            let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
+            if self.send(store, payload, &Post::default()).await.is_err() {
+                return Some(left);
+            }
+        }
+        left.saved = true;
+        Some(left)
+    }
+}
+
+#[cfg(test)]
+#[path = "holds_tests.rs"]
+mod tests;

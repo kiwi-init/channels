@@ -328,6 +328,12 @@ impl Session {
             sending.task = None;
             sending.dm = false;
         }
+        let about = match parent_place {
+            Some(Place::Task { task }) => Some(*task),
+            Some(_) => None,
+            None => sending.task,
+        };
+        sending.on = self.speaks_on(store, &state, about).await;
         sending.wake = Some(wake_list(&state, &me, &sending));
         self.post_payload(store, body, &sending).await
     }
@@ -379,6 +385,11 @@ impl Session {
         replying.kind = Some(kind.into());
         replying.re = Some(vec![seq]);
         replying.side = true;
+        let about = match state.place_of.get(&seq) {
+            Some(Place::Task { task }) => Some(*task),
+            _ => None,
+        };
+        replying.on = self.speaks_on(store, &state, about).await;
         replying.room = kiwi_core::state::rooms::wire_room(&state, room_of.as_deref()).room;
         replying.wake = Some(wake_list(&state, &me, &replying));
         let seat = state.members.get(&me);

@@ -78,6 +78,45 @@ pub fn holds_seat(b: &Binding, env: &Env) -> bool {
     var(env, SEAT_TOKEN).is_some_and(|t| s(hold, "key") == Some(key_of(t).as_str()))
 }
 
+pub fn token_key(env: &Map<String, Value>) -> Option<String> {
+    env.get(SEAT_TOKEN)
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())
+        .map(key_of)
+}
+
+pub fn serves(cfg: &Config, al: &str, ag: &str, session: &str, env: &Map<String, Value>) -> bool {
+    let key = token_key(env);
+    records_of(cfg, al, ag).iter().any(|b| {
+        let token = b
+            .get("hold")
+            .and_then(Value::as_object)
+            .and_then(|h| s(h, "key"));
+        s(b, "session") == Some(session) || (token.is_some() && token == key.as_deref())
+    })
+}
+
+pub fn may_run(cfg: &Config, al: &str, ag: &str, session: &str, procs: &dyn procs::Procs) -> bool {
+    let ended = |of: &Map<String, Value>| {
+        pid_of(of).is_some_and(|pid| {
+            let known = s(of, "started").filter(|x| !x.is_empty());
+            !procs.alive(pid)
+                || matches!((procs.start(pid), known), (Some(now), Some(then)) if now != then)
+        })
+    };
+    records_of(cfg, al, ag).iter().any(|b| {
+        let hold = b.get("hold").and_then(Value::as_object);
+        let key = hold.and_then(|h| s(h, "key"));
+        let names = s(b, "session") == Some(session)
+            || key.is_some_and(|k| session.strip_prefix("seat-") == Some(k));
+        let held = hold.is_some_and(|h| {
+            let holder = h.get("holder").and_then(Value::as_object);
+            holder.is_none_or(|x| !ended(x))
+        });
+        names && (held || !ended(b) && (pid_of(b).is_some() || hold.is_none()))
+    })
+}
+
 fn holder_gone(hold: &Map<String, Value>, ctx: &Ctx) -> bool {
     let Some(holder) = hold.get("holder").and_then(Value::as_object) else {
         return false;

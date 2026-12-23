@@ -327,3 +327,26 @@ fn a_permission_is_not_asked_twice() {
     let (o, new) = hook_lost_midway("permission");
     assert_eq!(new.asked("hook"), 0, "{}", said(&o));
 }
+
+#[test]
+fn a_command_says_how_many_reads_the_daemon_had_counted_when_it_started() {
+    let home = Home::new();
+    let _fake = Fake::start(&home, "0.0.0", true, |req, _| {
+        (req["path"] == json!(["lock"]))
+            .then(|| json!({ "text": format!("reads {}", req["env"]["CHANNELS_READS"]) }))
+    });
+    let says = |reads: &str| {
+        let o = home
+            .command("lock")
+            .env("CHANNELS_READS", "999")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), reads);
+    };
+    says("reads \"none\"");
+    write(&home.kiwi().join("reads"), "gen 12\n");
+    says("reads \"gen 12\"");
+    std::fs::remove_file(home.kiwi().join("reads")).unwrap();
+    std::fs::create_dir(home.kiwi().join("reads")).unwrap();
+    says("reads \"unreadable\"");
+}

@@ -1003,6 +1003,7 @@ export interface Payload {
    * question to its own human and the owner. Older clients see it as the blocking question it also is.
    */
   esc?: true;
+  on?: number;
   handoff?: Handoff;
   choices?: string[];
   holds?: number[];
@@ -1571,6 +1572,7 @@ const PAYLOAD: readonly Clause[] = [
   ["it answers at most 20 messages, by number", (m) => opt(m.re, (x): x is number[] => nums(x, 20))],
   ["its room isn't a room id", (m) => opt(m.room, roomId)],
   ["its task must be a task number", (m) => m.task === undefined || (Number.isSafeInteger(m.task) && (m.task as number) > 0)],
+  ["its assignment must be a number", (m) => m.on === undefined || (Number.isSafeInteger(m.on) && (m.on as number) > 0)],
   ["a direct message is marked with true", (m) => m.dm === undefined || m.dm === true],
   ["a side answer is marked with true", (m) => m.side === undefined || m.side === true],
   ["a pick answers a question and isn't an event", (m) => m.pick === undefined || (m.pick === true && m.kind !== "event" && Array.isArray(m.re) && m.re.length > 0)],
