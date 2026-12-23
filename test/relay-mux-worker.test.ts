@@ -35,9 +35,13 @@ class UpgradableResponse extends RealResponse {
 Object.assign(globalThis, { WebSocketRequestResponsePair: class {}, WebSocketPair: Pair, Response: UpgradableResponse });
 afterAll(() => Object.assign(globalThis, { Response: RealResponse }));
 
-test("on Cloudflare a room still opening when the client closes it is cancelled, not asked for again", async () => {
+async function relayWorker() {
   const path = "../src/relay/worker.ts";
-  const { default: worker } = (await import(path)) as { default: { fetch(req: Request, env: unknown): Promise<Response> } };
+  return ((await import(path)) as { default: { fetch(req: Request, env: unknown): Promise<Response> } }).default;
+}
+
+test("on Cloudflare a room still opening when the client closes it is cancelled, not asked for again", async () => {
+  const worker = await relayWorker();
   const asked: Request[] = [];
   const env = {
     CHANNELS: {
@@ -69,3 +73,35 @@ test("on Cloudflare a room still opening when the client closes it is cancelled,
     logged.mockRestore();
   }
 });
+
+for (const [when, failures] of [
+  ["the room fails", 1],
+  ["it is asked a second time", 2],
+] as const) {
+  test(`on Cloudflare a client that leaves while ${when} gets a quiet answer`, async () => {
+    const worker = await relayWorker();
+    const leaving = new AbortController();
+    let asked = 0;
+    const env = {
+      CHANNELS: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          fetch: async () => {
+            if (++asked === failures) leaving.abort();
+            throw Object.assign(new Error("failed"), { retryable: true });
+          },
+        }),
+      },
+    };
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const req = new Request(`https://relay.test/v1/rooms/${"a".repeat(32)}/messages?since=0`, { headers: { authorization: "Bearer x" }, signal: leaving.signal });
+      const res = await worker.fetch(req, env);
+      expect(res.status).toBe(503);
+      expect(asked).toBe(failures);
+      expect(logged).toHaveBeenCalledTimes(failures - 1);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+}

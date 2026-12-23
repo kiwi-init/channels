@@ -976,7 +976,10 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
   try {
     return withCors(await stub().fetch(req));
   } catch (err) {
-    if (req.signal.aborted) throw err;
+    const busy = read
+      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
+      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
+    if (req.signal.aborted) return withCors(errorResponse(busy));
     const e = err as Error & { retryable?: boolean; overloaded?: boolean };
     // No room id or path in the log: only what went wrong.
     console.error(JSON.stringify({ at: "room-stub", method: req.method, retryable: !!e.retryable, overloaded: !!e.overloaded, error: e.message }));
@@ -985,12 +988,9 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
       try {
         return withCors(await stub().fetch(req));
       } catch (again) {
-        console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
+        if (!req.signal.aborted) console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
       }
     }
-    const busy = read
-      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
-      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
     return withCors(errorResponse(busy));
   }
 }
