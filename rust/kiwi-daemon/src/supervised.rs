@@ -144,6 +144,10 @@ impl Turns {
             .as_ref()
             .filter(|ask| ask.unread == 0)
             .and_then(|ask| ask.standing.clone());
+        let unbriefed = standing.is_none()
+            && ask
+                .as_ref()
+                .is_some_and(|ask| why == Start::First && ask.headless && ask.session.is_none());
         let text = if let Some(mut ask) = ask {
             if let Some(now) = &now
                 && headless
@@ -166,6 +170,16 @@ impl Turns {
             append_agent_log(&self.home, agent, &format!("nudging {agent} again: {text}"));
             self.runners.renudged(id);
             text
+        };
+        let (text, standing) = if unbriefed
+            && let Some(brief) = self
+                .runners
+                .standing(channel, agent, LostTrack::Fresh)
+                .await
+        {
+            (format!("{}\n\n{text}", brief.text), Some(brief.if_briefed))
+        } else {
+            (text, standing)
         };
         match standing {
             Some(standing) => self.sup.brief(id, text, standing),

@@ -1008,7 +1008,11 @@ fn reminder_of(
         }
         LostTrack::Restarted => Some(kiwi_harness::Reminder {
             text: if lead { resumed() } else { String::new() },
-            if_briefed: resumed(),
+            if_briefed: if lead {
+                resumed()
+            } else {
+                kiwi_core::brief::with_role(state, role, resumed())
+            },
         }),
         LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
             text: resumed(),

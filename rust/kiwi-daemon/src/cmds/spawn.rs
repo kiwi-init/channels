@@ -518,7 +518,7 @@ pub fn spawned_here(home: &Path, alias: &str) -> Vec<String> {
         .collect()
 }
 
-fn change_spawned(home: &Path, edit: impl FnOnce(&mut Vec<Value>)) {
+fn change_spawned(home: &Path, edit: impl FnOnce(&mut Vec<Value>)) -> Result<(), String> {
     let path = home.join("agents").join("spawned.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -537,9 +537,17 @@ fn change_spawned(home: &Path, edit: impl FnOnce(&mut Vec<Value>)) {
         crate::paths::write_private(&path, format!("{text}\n").as_bytes())
             .map_err(|e| e.to_string())
     });
-    if let Err(why) = changed.and_then(|written| written) {
-        crate::log(format!("couldn't update {}: {why}", path.display()));
-    }
+    changed.and_then(|written| written).map_err(|why| {
+        let why = format!("couldn't update {}: {why}", path.display());
+        crate::log(why.clone());
+        why
+    })
+}
+
+fn still_has_record(name: &str, why: &str) -> String {
+    format!(
+        "its record stays, so a new agent called @{name} could be told the same role: {why}. Run it again once that is fixed"
+    )
 }
 
 fn is_record_of(v: &Value, alias: &str, handle: &str) -> bool {
@@ -548,10 +556,10 @@ fn is_record_of(v: &Value, alias: &str, handle: &str) -> bool {
 }
 
 /// spawned.ts forgetSpawned.
-pub fn forget_spawned(home: &Path, alias: &str, handle: &str) {
+pub fn forget_spawned(home: &Path, alias: &str, handle: &str) -> Result<(), String> {
     change_spawned(home, |list| {
         list.retain(|v| !is_record_of(v, alias, handle))
-    });
+    })
 }
 
 pub fn role_here(home: &Path, alias: &str, handle: &str) -> Option<String> {
@@ -571,7 +579,7 @@ pub(crate) fn note_spawned(home: &Path, alias: &str, handle: &str, by: &str, rol
     if let Some(role) = role {
         entry["role"] = json!(role);
     }
-    change_spawned(home, |list| {
+    let _ = change_spawned(home, |list| {
         list.retain(|v| !is_record_of(v, alias, handle));
         list.push(entry);
     });
@@ -1902,10 +1910,14 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     }
     {
         let (home, alias, name) = (shared.home.clone(), alias.clone(), name.clone());
-        let _ = crate::codex_queue::on_blocking_pool(move || {
-            forget_spawned(&home, &alias, &name);
+        let forgot = crate::codex_queue::on_blocking_pool({
+            let name = name.clone();
+            move || forget_spawned(&home, &alias, &name)
         })
         .await;
+        if let Err(why) = forgot.and_then(|done| done) {
+            lines.push(still_has_record(&name, &why));
+        }
     }
     {
         let mut s = seat.lock().await;
@@ -1942,7 +1954,7 @@ mod tests {
         std::thread::scope(|all| {
             for name in &names {
                 all.spawn(|| note_spawned(home, "lab", name, "bee", Some(name)));
-                all.spawn(|| forget_spawned(home, "den", name));
+                all.spawn(|| forget_spawned(home, "den", name).unwrap());
             }
         });
         for name in &names {
@@ -1950,6 +1962,26 @@ mod tests {
         }
         assert!(spawned_here(home, "den").is_empty());
         assert!(!home.join("agents/spawned.json.lock").exists());
+    }
+
+    #[test]
+    fn a_name_used_again_has_no_role_or_the_failed_cleanup_is_reported() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        note_spawned(home, "lab", "wren", "bee", Some("security"));
+        let in_the_way = home.join(format!("agents/spawned.tmp{}", std::process::id()));
+        std::fs::create_dir(&in_the_way).unwrap();
+        let why = forget_spawned(home, "lab", "wren").unwrap_err();
+        assert!(why.contains("spawned.json"), "{why}");
+        let said = still_has_record("wren", &why);
+        assert!(said.contains(&why) && said.contains("@wren"), "{said}");
+        assert_eq!(role_here(home, "lab", "wren").as_deref(), Some("security"));
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        forget_spawned(home, "lab", "wren").unwrap();
+        assert_eq!(role_here(home, "lab", "wren"), None);
+        note_spawned(home, "lab", "wren", "bee", None);
+        assert_eq!(role_here(home, "lab", "wren"), None);
     }
 
     #[test]
@@ -1997,7 +2029,7 @@ mod tests {
         assert_eq!(spawned_here(home, "lab"), ["old", "wren", "finch"]);
         note_spawned(home, "lab", "wren", "bee", Some("coder"));
         assert_eq!(of("lab", "wren").as_deref(), Some("coder"));
-        forget_spawned(home, "lab", "wren");
+        forget_spawned(home, "lab", "wren").unwrap();
         assert_eq!(of("lab", "wren"), None);
         assert_eq!(of("den", "wren").as_deref(), Some("docs"));
     }

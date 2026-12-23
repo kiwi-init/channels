@@ -565,6 +565,24 @@ impl Scene {
         asked.lines().map(str::to_string).collect()
     }
 
+    fn last_told(&self) -> String {
+        let row: Value = serde_json::from_str(&self.last_ask()).unwrap();
+        row["message"]["content"].as_str().unwrap().to_string()
+    }
+
+    async fn until_last_told(&self, at_least: usize, fits: impl Fn(&str) -> bool) -> String {
+        for _ in 0..600 {
+            if self.asks().len() >= at_least {
+                let last = self.last_told();
+                if fits(&last) {
+                    return last;
+                }
+            }
+            pause(25).await;
+        }
+        panic!("{:#?}", self.asks());
+    }
+
     fn mark(&self, what: &str) {
         std::fs::write(self.work.path().join(what), "").unwrap();
     }
@@ -1008,6 +1026,78 @@ async fn a_role_is_told_as_it_is_now_and_not_at_all_once_it_is_removed() {
     assert!(told.contains("You're wren in the Kiwi Channels"), "{told}");
     assert!(!told.contains(line), "{told}");
     s.stop();
+}
+
+#[tokio::test]
+async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it_is_now() {
+    for says in ["", INIT] {
+        let mut s = Scene::start_with("", 60_000, quick()).await;
+        let script = format!(
+            "#!/bin/sh\nread -r line\n{says}printf '%s\\n' \"$line\" >> DIR/asked\nsleep 0.1\nexit 3\n"
+        );
+        s.runs("claude", &script);
+        has_role(&mut s).await;
+        let now = crate::store::now_ms();
+        s.watcher.session.look_again();
+        let view = s.watcher.session.state(&s.watcher.store, now).await;
+        let state = view.unwrap().state;
+        let role = Some("security");
+        let brief =
+            kiwi_core::brief::briefing(&state, "wren", "ch", Some("THE WORK"), 1, "kiwi", role);
+        assert_eq!(brief.text.matches(ROLE).count(), 1);
+        s.ask.why = brief.text;
+        s.ask.standing = Some(brief.standing);
+        s.ask.unread = 0;
+        s.wake();
+        let ash = s.ash.clone();
+        let line = "You were started for";
+        let last = s.until_last_told(3, |t| t.matches(ROLE).count() == 1).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+
+        let edit = json!({ "op": "fact.set", "key": "brief.security", "value": "reads logins" });
+        s.ch.event(&ash, edit).await;
+        let last = s.until_last_told(4, |t| t.contains("reads logins")).await;
+        assert_eq!(last.matches(line).count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+
+        for key in ["brief.security", "areas.security"] {
+            s.ch.event(&ash, json!({ "op": "fact.del", "key": key }))
+                .await;
+        }
+        let last = s.until_last_told(5, |t| !t.contains(line)).await;
+        assert_eq!(last.matches("THE WORK").count(), 1, "{last}");
+        assert_eq!(last.matches("You're wren in the Kiwi").count(), 1, "{last}");
+        s.stop();
+    }
+}
+
+const INIT: &str = r#"echo '{"type":"system","subtype":"init","session_id":"s1"}'
+"#;
+
+#[tokio::test]
+async fn an_agent_without_a_session_is_told_its_instructions_when_a_message_wakes_it() {
+    for session in [None, Some("s1".to_string())] {
+        let mut s = Scene::start("", 60_000).await;
+        s.mend();
+        has_role(&mut s).await;
+        s.ask.session = session.clone();
+        s.wake();
+        s.until_asked(1).await;
+        let first = s.last_told();
+        let times = usize::from(session.is_none());
+        assert_eq!(first.matches("You're wren in the Kiwi").count(), times);
+        assert_eq!(first.matches(ROLE).count(), times, "{first}");
+        assert!(first.contains("A message waits for you"), "{first}");
+        s.watcher.until("finished a turn").await;
+
+        s.read_all().await;
+        let bee = s.bee.clone();
+        s.ch.tell_wren(&bee, "and this").await;
+        s.wake();
+        s.until_asked(2).await;
+        assert!(!s.last_told().contains("You're wren in the Kiwi"));
+        s.stop();
+    }
 }
 
 #[tokio::test]
