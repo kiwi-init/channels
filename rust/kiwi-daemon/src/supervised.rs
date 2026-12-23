@@ -4,9 +4,9 @@
 
 use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
-use crate::runner_live::{Carry, Start, Try, Wanted};
+use crate::runner_live::{Carry, LostTrack, Start, Try, Wanted};
 use crate::store::Store;
-use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
+use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -113,6 +113,15 @@ impl Turns {
         tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
     }
 
+    fn after(&self, id: &str) {
+        let (turns, agent) = (self.clone(), id.to_string());
+        let home = self.home.clone();
+        self.runners
+            .after_turn(id, self.first_ms, home, move |why| {
+                turns.begin(agent, why, None)
+            });
+    }
+
     async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) {
         let Some((channel, agent)) = split(id) else {
             return;
@@ -131,6 +140,10 @@ impl Turns {
             }
         };
         let carry = self.runners.carry(id);
+        let standing = ask
+            .as_ref()
+            .filter(|ask| ask.unread == 0)
+            .and_then(|ask| ask.standing.clone());
         let text = if let Some(mut ask) = ask {
             if let Some(now) = &now
                 && headless
@@ -154,7 +167,10 @@ impl Turns {
             self.runners.renudged(id);
             text
         };
-        self.sup.deliver(id.to_string(), text);
+        match standing {
+            Some(standing) => self.sup.brief(id, text, standing),
+            None => self.sup.deliver(id, text),
+        }
     }
 }
 
@@ -237,7 +253,11 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
         let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
-        Supervised::start_with(home, store, runners, renudge_ms)
+        let mut knobs = Knobs::default();
+        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
+            knobs.stall = std::time::Duration::from_millis(ms);
+        }
+        Supervised::start_with(home, store, runners, renudge_ms, knobs)
     }
 
     pub(crate) fn start_with(
@@ -245,11 +265,8 @@ impl Supervised {
         store: Store,
         runners: crate::runner_live::Runners,
         renudge_ms: u64,
+        knobs: Knobs,
     ) -> Supervised {
-        let mut knobs = Knobs::default();
-        if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
-            knobs.stall = std::time::Duration::from_millis(ms);
-        }
         let (sup, events) = Supervisor::start(knobs);
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
@@ -474,6 +491,22 @@ impl Harness for Supervised {
     }
 }
 
+const BOARD_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn lost_track(e: &SupEvent) -> Option<(&str, Run, LostTrack)> {
+    match e {
+        SupEvent::Reviving {
+            agent,
+            fresh: true,
+            run,
+            ..
+        } => Some((agent, *run, LostTrack::Fresh)),
+        SupEvent::Reviving { agent, run, .. } => Some((agent, *run, LostTrack::Restarted)),
+        SupEvent::Compacted { agent, run } => Some((agent, *run, LostTrack::Compacted)),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn keep_sessions(
     home: PathBuf,
@@ -485,14 +518,45 @@ async fn keep_sessions(
     turns: Turns,
 ) {
     while let Some(e) = events.recv().await {
+        match &e {
+            SupEvent::Spawned { agent, .. } => runners.began(agent),
+            SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),
+            SupEvent::Failed {
+                agent,
+                given_again: true,
+                ..
+            } => {
+                runners.stopped(agent, true);
+            }
+            SupEvent::Failed { agent, .. } | SupEvent::Stuck { agent, .. } => {
+                let blocked = runners.stopped(agent, false);
+                if blocked {
+                    turns.after(agent);
+                }
+            }
+            _ => {}
+        }
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
-                let (turns, id) = (turns.clone(), agent.clone());
-                runners.after_turn(agent, turns.first_ms, home.clone(), move |why| {
-                    turns.begin(id, why, None)
-                });
+                turns.after(agent);
             }
+        }
+        if let Some((id, run, lost)) = lost_track(&e)
+            && let Some((channel, name)) = split(id)
+        {
+            let (r, sup, id) = (runners.clone(), turns.sup.clone(), id.to_string());
+            let (channel, name) = (channel.to_string(), name.to_string());
+            let wait = match &e {
+                SupEvent::Reviving { after, .. } => after.saturating_sub(BOARD_READ),
+                _ => std::time::Duration::ZERO,
+            };
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Some(reminder) = r.standing(&channel, &name, lost).await {
+                    sup.remind(id, run, reminder);
+                }
+            });
         }
         if let SupEvent::Stalled { agent, quiet } = &e
             && let Some((_, name)) = split(agent)
@@ -534,7 +598,13 @@ async fn keep_sessions(
                     append_agent_log(&home, name, &event.log_line());
                 }
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Unanswered { agent, error } => {
+                if let Some((_, name)) = split(agent) {
+                    let line = AgentEvent::turn_failed(error).log_line();
+                    append_agent_log(&home, name, &line);
+                }
+            }
+            SupEvent::Failed { agent, error, .. } => {
                 if let Some((_, name)) = split(agent) {
                     append_agent_log(&home, name, &format!("harness didn't start: {error}"));
                 }
@@ -568,7 +638,7 @@ async fn keep_sessions(
                 );
                 continue;
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Failed { agent, error, .. } => {
                 eprintln!("daemon: {agent}'s harness didn't start: {error}");
                 continue;
             }
@@ -595,6 +665,39 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
+        let agent = || "main/wren".to_owned();
+        let reviving = |fresh| SupEvent::Reviving {
+            agent: agent(),
+            after: std::time::Duration::ZERO,
+            resume: Some("s-1".to_owned()),
+            fresh,
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&reviving(false)),
+            Some(("main/wren", Run::default(), LostTrack::Restarted))
+        );
+        assert_eq!(
+            lost_track(&reviving(true)),
+            Some(("main/wren", Run::default(), LostTrack::Fresh))
+        );
+        let compacted = SupEvent::Compacted {
+            agent: agent(),
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&compacted),
+            Some(("main/wren", Run::default(), LostTrack::Compacted))
+        );
+        let said = SupEvent::Agent {
+            agent: agent(),
+            event: AgentEvent::Compacted,
+        };
+        assert_eq!(lost_track(&said), None);
+    }
 
     #[test]
     fn a_nudge_after_a_turn_always_says_something() {
