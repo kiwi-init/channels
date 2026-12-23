@@ -125,15 +125,25 @@ const merged = (prev: Message[], more: Message[]) => {
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
-const newest = (): (() => () => boolean) => {
+interface Turn {
+  current: () => boolean;
+  take: () => boolean;
+}
+
+const newest = (opening: () => number | null): (() => Turn) => {
   let asked = 0;
   let shown = 0;
   return () => {
     const mine = ++asked;
-    return () => {
-      if (mine < shown) return false;
-      shown = mine;
-      return true;
+    const from = opening();
+    const current = () => from !== null && opening() === from && mine >= shown;
+    return {
+      current,
+      take: () => {
+        if (!current()) return false;
+        shown = mine;
+        return true;
+      },
     };
   };
 };
@@ -182,16 +192,19 @@ export class ChannelStore {
   private readonly reconcileDue: ReadonlySignal<string>;
 
   private syncing = false;
+  private syncAgain = false;
   private readonly checksDue: ReadonlySignal<string>;
   private readonly rulesDue: ReadonlySignal<string>;
 
   private guardIn = false;
   private roomsIn = false;
   private closed = false;
-  private readonly askRequests = newest();
-  private readonly askTitle = newest();
-  private readonly askGuard = newest();
-  private readonly askRooms = newest();
+  private opens = 0;
+  private readonly opening = (): number | null => (this.closed ? null : this.opens);
+  private readonly askRequests = newest(this.opening);
+  private readonly askTitle = newest(this.opening);
+  private readonly askGuard = newest(this.opening);
+  private readonly askRooms = newest(this.opening);
   private rosterLoad: Promise<boolean> | null = null;
   private rosterAgain: Promise<boolean> | null = null;
   private snapshotNext = nextSnapshotTry(0, 0);
@@ -387,29 +400,31 @@ export class ChannelStore {
   };
 
   refreshRoster = async (): Promise<void> => {
-    if (!(await this.loadRoster()) || !this.ch.isOwner || this.closed) return;
+    const from = this.opening();
+    if (!(await this.loadRoster()) || !this.ch.isOwner || from === null || this.opening() !== from) return;
     try {
       if (await this.ch.rotateIfDue()) await this.loadRoster();
     } catch (err) {
-      if (!this.closed) this.onGone(err);
+      if (this.opening() === from) this.onGone(err);
     }
   };
 
   refreshRequests = async (): Promise<void> => {
     if (!this.ch.isOwner) return;
-    const fresh = this.askRequests();
+    const turn = this.askRequests();
     try {
       const lead = this.state.value.lead;
       const leadPk = lead ? this.roster.value.find((m) => m.active && m.name === lead)?.pk : undefined;
       const requests = await this.ch.requests(leadPk ? { inviters: [leadPk] } : {});
-      if (fresh()) this.requests.value = requests;
+      if (turn.take()) this.requests.value = requests;
     } catch (err) {
-      this.onGone(err);
+      if (turn.current()) this.onGone(err);
     }
   };
 
   open(): () => void {
     this.closed = false;
+    this.opens++;
     const stops = [
       effect(() => this.keepWarm()),
       effect(() => this.keepSealed()),
@@ -496,15 +511,16 @@ export class ChannelStore {
   }
 
   private async askRoster(): Promise<boolean> {
-    if (this.closed) return false;
+    const from = this.opening();
+    if (from === null) return false;
     try {
       const next = await this.ch.members();
-      if (this.closed) return false;
+      if (this.opening() !== from) return false;
       this.takeRoster(next);
       this.rosterIn.value = true;
       return true;
     } catch (err) {
-      if (!this.closed) this.onGone(err);
+      if (this.opening() === from) this.onGone(err);
       return false;
     }
   }
@@ -551,18 +567,18 @@ export class ChannelStore {
   }
 
   private async readInfo(): Promise<void> {
-    const [freshTitle, freshGuard, freshRooms] = [this.askTitle(), this.askGuard(), this.askRooms()];
-    const title = this.ch
+    const [titleTurn, guardTurn, roomsTurn] = [this.askTitle(), this.askGuard(), this.askRooms()];
+    void this.ch
       .title()
       .then((name) => {
-        if (!freshTitle()) return;
+        if (!titleTurn.take()) return;
         const stored = loadMember(this.code);
         if (name && stored && stored.name !== name) void renameChannel(this.code, name);
       })
       .catch(() => {});
     const guard = this.ch.guard().then(
       (g) => {
-        if (!freshGuard()) return;
+        if (!guardTurn.take()) return;
         this.guardIn = true;
         this.guardFloor.value = g;
       },
@@ -570,13 +586,13 @@ export class ChannelStore {
     );
     const rooms = this.ch.rooms().then(
       (r) => {
-        if (!freshRooms()) return;
+        if (!roomsTurn.take()) return;
         this.roomsIn = true;
         this.roomsFloor.value = r;
       },
       () => {},
     );
-    await Promise.all([title, guard, rooms]);
+    await Promise.all([guard, rooms]);
   }
 
   private follow(): () => void {
@@ -888,7 +904,11 @@ export class ChannelStore {
   }
 
   private syncSettings(): void {
-    if (!this.ch.isOwner || !this.caughtUp.peek() || !this.guardIn || !this.roomsIn || this.syncing) return;
+    if (this.closed || !this.ch.isOwner || !this.caughtUp.peek() || !this.guardIn || !this.roomsIn) return;
+    if (this.syncing) {
+      this.syncAgain = true;
+      return;
+    }
     this.syncing = true;
     void import("./settings-sync.ts")
       .then((m) => m.syncSettings(this.ch, this.state.peek(), this.guardFloor.peek(), this.roomsFloor.peek()))
@@ -896,7 +916,12 @@ export class ChannelStore {
         (changed) => (changed ? this.readInfo() : undefined),
         () => {},
       )
-      .finally(() => (this.syncing = false));
+      .finally(() => {
+        this.syncing = false;
+        if (!this.syncAgain) return;
+        this.syncAgain = false;
+        this.syncSettings();
+      });
   }
 
   private reconcile(): void {
