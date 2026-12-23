@@ -3,7 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
-use super::older::not_shown;
+use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
 use super::state::Session;

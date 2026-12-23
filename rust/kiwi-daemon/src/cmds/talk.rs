@@ -4,7 +4,7 @@
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
 use crate::session::doc_write::doc_place_of;
-use crate::session::older::{as_kept, not_shown};
+use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};

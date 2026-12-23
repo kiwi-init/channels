@@ -3,7 +3,7 @@
 //! pass are kiwi-core's (state/tasks.rs); this reads the channel, refuses as TS does,
 //! builds the `task.*` event and confirms it was folded.
 
-use super::older::not_shown;
+use super::not_shown::not_shown;
 use super::post::resolve_to;
 use super::relay_api::{Call, Refusal};
 use super::send::{Post, SendError};

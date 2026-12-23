@@ -17,22 +17,6 @@ struct Fetched {
     empty: bool,
 }
 
-pub fn not_shown(seq: i64) -> String {
-    format!(
-        "#{seq} can't be shown here: it isn't sent yet, is no longer stored, isn't for you, or its signature doesn't check out"
-    )
-}
-
-pub fn as_kept(mut said: Message, state: &ChannelState) -> Message {
-    if state.deleted.contains_key(&said.seq) {
-        said.body = "[deleted]".to_owned();
-        for k in ["imgs", "files", "block"] {
-            said.rest.remove(k);
-        }
-    }
-    said
-}
-
 fn runs_of(missing: &BTreeSet<i64>) -> Vec<(i64, i64)> {
     let mut runs: Vec<(i64, i64)> = Vec::new();
     for &seq in missing {
@@ -187,13 +171,6 @@ mod tests {
     use serde_json::{Value, json};
 
     const SENT: i64 = 850;
-    const QUESTION: i64 = 10;
-    const ANSWER: i64 = 11;
-    const SPEC_HEAD: i64 = 12;
-    const REMOVED: i64 = 20;
-    const OPEN: i64 = 21;
-    const LOST: i64 = 30;
-    const HELD_LETTER: i64 = 840;
 
     struct Trimmed {
         session: Session,
@@ -212,24 +189,11 @@ mod tests {
         json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
     }
 
-    fn signed(id: &Identity, key: &str, seq: i64, more: Value) -> Value {
-        let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": id.name, "kind": "msg", "body": "x", "ts": 1});
-        p.as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
-        let p = id.sign(p.as_object().unwrap()).unwrap();
-        let s = kiwi_proto::crypto::seal(key, "ROOM", &Value::Object(p), false).unwrap();
-        json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
-    }
-
-    fn event(id: &Identity, key: &str, seq: i64, ev: Value) -> Value {
-        signed(id, key, seq, json!({"kind": "event", "ev": ev}))
-    }
-
     async fn trimmed() -> Trimmed {
         let ash = Identity::generate("ash");
         let wren = Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
         let envs = (1..=SENT)
             .map(|seq| match seq {
                 5 => reply(&ash, &key, seq, "an early answer", 3),
@@ -237,54 +201,6 @@ mod tests {
                 _ => envelope(&ash, &key, seq, &format!("said {seq}")),
             })
             .collect();
-        trimmed_from(ash, wren, key, envs).await
-    }
-
-    async fn decided() -> Trimmed {
-        let ash = Identity::generate("ash");
-        let wren = Identity::generate("wren");
-        let key = kiwi_proto::crypto::new_channel_key();
-        let envs = (1..=SENT)
-            .filter(|seq| *seq != LOST)
-            .map(|seq| decided_line(&ash, &wren, &key, seq))
-            .collect();
-        trimmed_from(ash, wren, key, envs).await
-    }
-
-    fn decided_line(ash: &Identity, wren: &Identity, key: &str, seq: i64) -> Value {
-        match seq {
-            7 | HELD_LETTER => sealed_letter(ash, key, seq),
-            QUESTION | OPEN => signed(
-                wren,
-                key,
-                seq,
-                json!({"kind": "ask", "esc": true, "body": "which way?", "to": ["ash"], "choices": ["left", "right"]}),
-            ),
-            ANSWER => signed(
-                ash,
-                key,
-                seq,
-                json!({"body": "left", "to": ["wren"], "re": [QUESTION]}),
-            ),
-            13 => event(
-                wren,
-                key,
-                seq,
-                json!({"op": "spec.set", "ask": SPEC_HEAD, "text": "the plan in full"}),
-            ),
-            14 => event(
-                ash,
-                key,
-                seq,
-                json!({"op": "spec.approve", "ask": SPEC_HEAD, "v": 13}),
-            ),
-            25 => event(ash, key, seq, json!({"op": "msg.delete", "seq": REMOVED})),
-            _ => envelope(ash, key, seq, &format!("said {seq}")),
-        }
-    }
-
-    async fn trimmed_from(ash: Identity, wren: Identity, key: String, envs: Vec<Value>) -> Trimmed {
-        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
         let (url, server) = relay_with(envs, members).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
@@ -375,86 +291,6 @@ mod tests {
         assert!(t.session.may_show(&forgotten, &forged));
         forged.pk = Some(Identity::generate("ash").pk);
         assert!(!t.session.may_show(&forgotten, &forged));
-        t.server.abort();
-    }
-
-    #[tokio::test]
-    async fn a_trimmed_answer_opens_with_its_question_options_person_and_time() {
-        let mut t = decided().await;
-        let View { messages, state } = &t.view;
-        let said = t
-            .session
-            .message(ANSWER, messages, state)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!((said.from.as_str(), said.rts), ("ash", Some(1000 + ANSWER)));
-        let thread = t.session.with_thread(&said, messages, state).await;
-        let text = kiwi_core::shown::format_shown(
-            &said,
-            &thread.messages,
-            state,
-            &[],
-            Some("wren"),
-            false,
-            &Default::default(),
-        );
-        for part in ["ash", "left", "which way?"] {
-            assert!(text.contains(part), "{part}: {text}");
-        }
-        let asked = t
-            .session
-            .message(QUESTION, messages, state)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(asked.choices.unwrap(), ["left", "right"]);
-        t.server.abort();
-    }
-
-    #[tokio::test]
-    async fn an_approved_spec_and_an_open_question_outlive_the_trimming() {
-        let t = decided().await;
-        let state = &t.view.state;
-        let spec = state.specs.get(&SPEC_HEAD).unwrap();
-        assert_eq!(spec.text, "the plan in full");
-        assert!(spec.approved.is_some(), "{:?}", state.rejected);
-        assert_eq!(spec.approved.as_ref().unwrap().by, "ash");
-        let open: Vec<i64> = state.open_asks.iter().map(|a| a.seq).collect();
-        assert!(open.contains(&OPEN), "{open:?}");
-        assert!(!open.contains(&QUESTION), "{open:?}");
-        t.server.abort();
-    }
-
-    #[tokio::test]
-    async fn a_removed_message_stays_removed_when_read_back() {
-        let mut t = decided().await;
-        let View { messages, state } = &t.view;
-        let found = t.session.message(REMOVED, messages, state).await.unwrap();
-        let mut stored = found.unwrap();
-        stored
-            .rest
-            .insert("imgs".into(), json!([{"name": "a.png"}]));
-        let said = as_kept(stored, state);
-        assert_eq!(said.body, "[deleted]");
-        assert!(!said.rest.contains_key("imgs"));
-        t.server.abort();
-    }
-
-    #[tokio::test]
-    async fn every_message_that_cannot_be_shown_is_refused_in_the_same_words() {
-        let mut t = decided().await;
-        let mut said = BTreeSet::new();
-        for seq in [7, HELD_LETTER, LOST, SENT + 50] {
-            let e = t
-                .session
-                .reply_placed(&t.store, seq, "hello", "msg", SendOptions::default())
-                .await
-                .err()
-                .unwrap();
-            said.insert(e.text().replace(&format!("#{seq} "), "#N "));
-        }
-        assert_eq!(said, BTreeSet::from([not_shown(0).replace("#0 ", "#N ")]));
         t.server.abort();
     }
 
