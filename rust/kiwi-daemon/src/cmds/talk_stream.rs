@@ -155,6 +155,9 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
             r => r?,
         };
         if n > 0 {
+            if mode == Mode::Once {
+                crate::hooks::note_listener_heard(&shared.home, &alias, &agent, &who);
+            }
             got += n;
             first_at.get_or_insert_with(Instant::now);
         }

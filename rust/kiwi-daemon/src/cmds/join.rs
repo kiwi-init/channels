@@ -1824,6 +1824,9 @@ async fn join_code(
             if let Some(seat) = shared.session(&alias, &name) {
                 let n =
                     super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                if mode == Mode::Once && n > 0 {
+                    crate::hooks::note_listener_heard(home, &alias, &name, who);
+                }
                 if mode == Mode::Once && (got || n > 0) {
                     if got || n == 0 {
                         break;
