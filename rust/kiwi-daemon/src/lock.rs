@@ -52,11 +52,16 @@ impl DaemonLock {
                 .open(path)
             {
                 Ok(mut f) => {
-                    let written = f.write_all(me.to_string().as_bytes());
-                    return Self::settled(
-                        path,
-                        written.and_then(|()| record_start(path, start_of)),
-                    );
+                    if let Err(e) = f.write_all(me.to_string().as_bytes()) {
+                        drop(f);
+                        let unwritten = fs::read_to_string(path)
+                            .is_ok_and(|t| t.is_empty() || t == me.to_string());
+                        if unwritten {
+                            let _ = fs::remove_file(path);
+                        }
+                        return Err(e);
+                    }
+                    return Self::settled(path, record_start(path, start_of));
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
@@ -131,15 +136,10 @@ impl DaemonLock {
     }
 
     fn settled(path: &Path, done: std::io::Result<()>) -> std::io::Result<DaemonLock> {
-        match done {
-            Ok(()) => Ok(DaemonLock {
-                path: path.to_owned(),
-            }),
-            Err(e) => {
-                let _ = fs::remove_file(path);
-                Err(e)
-            }
-        }
+        let lock = DaemonLock {
+            path: path.to_owned(),
+        };
+        done.map(|()| lock)
     }
 
     /// Touch the lock so other daemons see it is alive. False once it isn't ours.
@@ -611,7 +611,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("daemon.lock");
         let holder = Sleeper::start();
-        let start = System.start(holder.pid).unwrap();
+        let start = start_now(holder.pid).unwrap();
         let of_another = holder.pid + 1;
         for written in [
             Some(format!("{} {start}\n", holder.pid)),
@@ -636,7 +636,7 @@ mod tests {
         let p = dir.path().join("daemon.lock");
         let l = DaemonLock::take(&p).unwrap();
         let me = std::process::id();
-        let start = System.start(me).unwrap();
+        let start = start_now(me).unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), me.to_string());
         assert_eq!(
             fs::read_to_string(started_path(&p)).unwrap(),
@@ -700,6 +700,23 @@ mod tests {
         }
         fs::remove_dir(started_path(&p)).unwrap();
         assert!(DaemonLock::take(&p).unwrap().owned());
+    }
+
+    #[test]
+    fn a_lock_someone_else_took_meanwhile_stays_when_taking_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        fs::create_dir(started_path(&p)).unwrap();
+        let another = std::process::id() + 1;
+        let replaced = |_| {
+            fs::write(&p, another.to_string()).unwrap();
+            None
+        };
+        let err = DaemonLock::take_with(&p, &|_| true, &replaced, &|_| false, &|| {})
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("can't replace"), "{err}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), another.to_string());
     }
 
     #[test]
