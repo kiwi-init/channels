@@ -382,6 +382,11 @@ impl Harness for Supervised {
                 let (runners, home) = (self.runners.clone(), self.home.clone());
                 let books = self.codex.clone();
                 tokio::spawn(async move {
+                    if !crate::seat_wake::has_way_soon(&runners, &home, &ask.channel, &ask.agent)
+                        .await
+                    {
+                        return;
+                    }
                     let Some(unread) =
                         crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
                     else {
