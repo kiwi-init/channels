@@ -126,6 +126,30 @@ test("a shortcut that stays is counted, and an uninstaller that stays, is missin
   expect(await uninstall(home, uninstaller, () => null, 10_000, 10)).toEqual({ failed: `there is no ${uninstaller}`, shortcuts: both });
 });
 
+test("a shortcut that goes only after the limit still counts, however long the pause between two looks", async () => {
+  const { home, uninstaller, inMenu, onDesktop } = installed();
+  fs.rmSync(onDesktop);
+  const given: number[] = [];
+  const late = Bun.sleep(250).then(() => fs.rmSync(inMenu));
+  const ended = await uninstall(
+    home,
+    uninstaller,
+    (within) => {
+      given.push(within);
+      fs.rmSync(uninstaller);
+      return null;
+    },
+    50,
+    500,
+  );
+  expect(ended).toEqual({ failed: null, shortcuts: [inMenu] });
+  expect(given[0]).toBeLessThanOrEqual(50);
+  await late;
+  expect(await uninstall(home, inMenu, () => null, 0, 10)).toEqual({ failed: `there is no ${inMenu}`, shortcuts: [] });
+  fs.writeFileSync(uninstaller, "x");
+  expect((await uninstall(home, uninstaller, () => null, 0, 10)).failed).toBe("there was no time left to start it");
+});
+
 test.skipIf(process.platform === "win32")("the uninstaller's own failure is told apart: it can't run, it exits badly, it takes too long", () => {
   const dir = scratch();
   const script = (name: string, body: string): string => {

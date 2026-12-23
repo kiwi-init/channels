@@ -758,10 +758,11 @@ export async function uninstall(home: string, uninstaller: string, start: (withi
     }
   };
   if (!fs.existsSync(uninstaller)) return { ...look(), failed: `there is no ${uninstaller}` };
-  const wrong = start(within);
+  const rest = (): number => until - Date.now();
+  const wrong = rest() > 0 ? start(rest()) : "there was no time left to start it";
   let last = look();
-  while (!wrong && (last.failed || last.shortcuts?.length) && Date.now() < until) {
-    await Bun.sleep(every);
+  while (!wrong && (last.failed || last.shortcuts?.length) && rest() > 0) {
+    await Bun.sleep(Math.min(every, rest()));
     last = look();
   }
   return { ...last, failed: wrong ?? last.failed };
