@@ -222,6 +222,7 @@ export class SessionListen extends SessionState {
           from: this.me,
           client: "daemon",
           ts: Date.now(),
+          ...(mine.activity ? { activity: mine.activity } : {}),
           ...(isReach(mine.reach) ? { reach: mine.reach } : {}),
           ...(mine.read ? { readAt: mine.read.at } : {}),
           ...(myWake ? { wake: myWake } : {}),

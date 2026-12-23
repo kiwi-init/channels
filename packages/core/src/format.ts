@@ -664,6 +664,8 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
   return on.client !== "daemon" || on.reach !== "unreachable" || (isWakeVia(on.wake) && !wakesInSession(on.wake));
 }
 
+const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
+
 export function presenceWords(
   on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit"> },
   now = Date.now(),
@@ -674,7 +676,7 @@ export function presenceWords(
     : isWakeVia(on.wake)
       ? `wakes via ${wakeWords(on.wake)}`
       : on.reach === "running"
-        ? "working; reads its messages when this turn ends"
+        ? RUNNING_WORDS[on.activity?.state ?? "unknown"]
         : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";

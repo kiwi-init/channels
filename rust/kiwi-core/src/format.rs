@@ -2306,15 +2306,15 @@ pub fn presence_answers(on: &Online) -> bool {
             && !crate::wake::wakes_in_session(on.wake.as_deref()))
 }
 
+const WORKING_WORDS: &str = "working; reads its messages when this turn ends";
+
 /// `presenceWords`: how a seat online is reached, as status says it.
 pub fn presence_words(on: &Online, now: i64) -> String {
     if on.client != "daemon" {
         return format!("online ({})", inline_text(&on.client, 40));
     }
-    let working = on
-        .activity
-        .as_ref()
-        .is_some_and(|a| a.state == ActivityState::Working);
+    let doing = on.activity.as_ref().map(|a| a.state);
+    let working = doing == Some(ActivityState::Working);
     let limit = on.activity.as_ref().and_then(|a| a.limit.as_deref());
     let wake = match wake_via(on.wake.as_deref()) {
         _ if limit.is_some() => {
@@ -2322,11 +2322,16 @@ pub fn presence_words(on: &Online, now: i64) -> String {
         }
         Some(via) if working => format!("working · wakes via {}", crate::wake::wake_words(via)),
         Some(via) => format!("wakes via {}", crate::wake::wake_words(via)),
-        None if on.reach == Some(crate::wire::Reach::Running)
-            || (working && on.reach == Some(crate::wire::Reach::Listening)) =>
-        {
-            "working; reads its messages when this turn ends".to_owned()
+        None if working && on.reach == Some(crate::wire::Reach::Listening) => {
+            WORKING_WORDS.to_owned()
         }
+        None if on.reach == Some(crate::wire::Reach::Running) => match doing {
+            Some(ActivityState::Working) => WORKING_WORDS,
+            Some(ActivityState::Waiting) => "waiting for a person",
+            Some(ActivityState::Idle) => "idle",
+            Some(ActivityState::Unknown) | None => "activity unknown",
+        }
+        .to_owned(),
         None => "can't be woken".to_owned(),
     };
     let for_ = |since: i64| {
@@ -3599,7 +3604,7 @@ mod status_m_tests {
             "not listening · wakes via Claude Code's hooks · read 2m ago"
         );
         let unarmed = on(json!({
-            "client": "daemon", "reach": "running",
+            "client": "daemon", "reach": "running", "activity": { "state": "working" },
             "unarmed": { "since": 0, "why": "no hook" }, "untaken": { "since": 0, "why": "busy" },
         }));
         assert_eq!(
@@ -3612,5 +3617,36 @@ mod status_m_tests {
         assert!(presence_answers(&on(
             json!({ "client": "daemon", "reach": "unreachable", "wake": "webhook" })
         )));
+    }
+
+    #[test]
+    fn a_running_seat_is_said_to_work_only_when_its_activity_says_so() {
+        let said = |activity: Value| {
+            let on = json!({ "client": "daemon", "reach": "running", "activity": activity });
+            presence_words(&serde_json::from_value(on).unwrap(), 0)
+        };
+        for (activity, words) in [
+            (
+                json!({ "state": "working" }),
+                "working; reads its messages when this turn ends",
+            ),
+            (json!({ "state": "waiting" }), "waiting for a person"),
+            (json!({ "state": "idle", "since": 1 }), "idle"),
+            (json!({ "state": "unknown" }), "activity unknown"),
+            (
+                json!({ "state": "idle", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
+            (
+                json!({ "state": "working", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
+            (Value::Null, "activity unknown"),
+        ] {
+            assert_eq!(
+                said(activity),
+                format!("reachable · {words} · not read yet")
+            );
+        }
     }
 }
