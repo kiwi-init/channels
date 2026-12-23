@@ -61,9 +61,9 @@ export function localOps(): ChannelOps {
   const keyring = new PageKeyring({
     relay: relayUrl,
     seats,
-    save: async (entry) => {
+    save: async (entry, approvedRequest) => {
       const { acceptSeat } = await import("../../../desktop/src/seats.ts");
-      writeLocal({ channels: acceptSeat(seats(), entry) });
+      writeLocal({ channels: acceptSeat(seats(), entry, approvedRequest) });
     },
     access: async (code, pk, access) => {
       const { withAccess } = await import("../../../desktop/src/seats.ts");
