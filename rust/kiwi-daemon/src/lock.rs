@@ -1,7 +1,7 @@
 //! `daemon.lock`: one daemon per kiwi home. Same file and rules as src/daemon/lock.ts,
 //! so a TypeScript daemon and a Rust one never both run on the same home.
 
-use crate::hooks::procs::{Procs, System};
+use crate::hooks::procs::{Procs, System, start_now};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -23,12 +23,13 @@ impl DaemonLock {
     /// Take the lock, waiting up to 5 s for a live holder. A holder that is gone or
     /// stopped beating (30 s) is cleared.
     pub fn take(path: &Path) -> std::io::Result<DaemonLock> {
-        Self::take_with(path, &holder_is_daemon, &stop, &|| {})
+        Self::take_with(path, &holder_is_daemon, &start_now, &stop, &|| {})
     }
 
     fn take_with(
         path: &Path,
         is_ours: &dyn Fn(u32) -> bool,
+        start_of: &dyn Fn(u32) -> Option<String>,
         stop: &dyn Fn(u32) -> bool,
         clearing: &dyn Fn(),
     ) -> std::io::Result<DaemonLock> {
@@ -51,11 +52,11 @@ impl DaemonLock {
                 .open(path)
             {
                 Ok(mut f) => {
-                    f.write_all(me.to_string().as_bytes())?;
-                    write_start(path, me);
-                    return Ok(DaemonLock {
-                        path: path.to_owned(),
-                    });
+                    let written = f.write_all(me.to_string().as_bytes());
+                    return Self::settled(
+                        path,
+                        written.and_then(|()| record_start(path, start_of)),
+                    );
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e),
@@ -63,10 +64,10 @@ impl DaemonLock {
             let h = holder(path);
             if let Some((Some(pid), _)) = h {
                 if pid == me {
-                    write_start(path, me);
-                    return Ok(DaemonLock {
-                        path: path.to_owned(),
-                    });
+                    return Self::settled(
+                        path,
+                        freshen(path).and_then(|()| record_start(path, start_of)),
+                    );
                 }
             }
             if busy(h) {
@@ -85,14 +86,35 @@ impl DaemonLock {
                 continue;
             }
             if let Some((Some(pid), _)) = h {
-                if running(pid) && !pid_reused(path, pid) && is_ours(pid) && !stop(pid) {
-                    return Err(std::io::Error::new(
-                        ErrorKind::WouldBlock,
-                        format!(
-                            "another kiwi daemon (pid {pid}) holds {} and did not stop",
-                            path.display()
-                        ),
-                    ));
+                if running(pid) && is_ours(pid) {
+                    match process_at(path, pid, start_of) {
+                        AtPid::AnotherProcess => {}
+                        AtPid::Holder => {
+                            if !stop(pid) {
+                                return Err(std::io::Error::new(
+                                    ErrorKind::WouldBlock,
+                                    format!(
+                                        "another kiwi daemon (pid {pid}) holds {} and did not stop",
+                                        path.display()
+                                    ),
+                                ));
+                            }
+                        }
+                        AtPid::Unknown => {
+                            drop(held);
+                            if Instant::now() > until {
+                                return Err(std::io::Error::new(
+                                    ErrorKind::WouldBlock,
+                                    format!(
+                                        "can't tell whether pid {pid} is the kiwi daemon that holds {0} or a newer process with its number. Try again; if it stays this way, end pid {pid}, or delete {0} if that process is something else",
+                                        path.display()
+                                    ),
+                                ));
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                            continue;
+                        }
+                    }
                 }
             }
             if busy(holder(path)) {
@@ -108,14 +130,24 @@ impl DaemonLock {
         }
     }
 
+    fn settled(path: &Path, done: std::io::Result<()>) -> std::io::Result<DaemonLock> {
+        match done {
+            Ok(()) => Ok(DaemonLock {
+                path: path.to_owned(),
+            }),
+            Err(e) => {
+                let _ = fs::remove_file(path);
+                Err(e)
+            }
+        }
+    }
+
     /// Touch the lock so other daemons see it is alive. False once it isn't ours.
     pub fn beat(&self) -> bool {
         if !self.owned() {
             return false;
         }
-        if let Ok(f) = fs::OpenOptions::new().append(true).open(&self.path) {
-            let _ = f.set_modified(SystemTime::now());
-        }
+        let _ = freshen(&self.path);
         true
     }
 
@@ -147,24 +179,53 @@ fn started_path(path: &Path) -> PathBuf {
     beside(path, ".started")
 }
 
-fn write_start(path: &Path, me: u32) {
-    let at = started_path(path);
-    let _ = match System.start(me) {
-        Some(start) => fs::write(at, format!("{me} {start}\n")),
-        None => fs::remove_file(at),
-    };
+fn freshen(path: &Path) -> std::io::Result<()> {
+    let lock = fs::OpenOptions::new().append(true).open(path)?;
+    lock.set_modified(SystemTime::now())
 }
 
-fn pid_reused(path: &Path, pid: u32) -> bool {
-    let Ok(text) = fs::read_to_string(started_path(path)) else {
-        return false;
-    };
-    let whole = text.strip_suffix('\n');
-    match whole.and_then(|w| w.split_once(' ')) {
-        Some((of, start)) if of == pid.to_string() => {
-            System.start(pid).is_some_and(|now| now != start)
+fn record_start(path: &Path, start_of: &dyn Fn(u32) -> Option<String>) -> std::io::Result<()> {
+    let at = started_path(path);
+    let me = std::process::id();
+    if let Some(start) = start_of(me) {
+        if fs::write(&at, format!("{me} {start}\n")).is_ok() {
+            return Ok(());
         }
-        _ => false,
+    }
+    match fs::remove_file(&at) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(std::io::Error::new(
+            e.kind(),
+            format!(
+                "can't replace {}: {e}. Delete it and start again",
+                at.display()
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+enum AtPid {
+    Holder,
+    AnotherProcess,
+    Unknown,
+}
+
+fn process_at(path: &Path, pid: u32, start_of: &dyn Fn(u32) -> Option<String>) -> AtPid {
+    let text = match fs::read_to_string(started_path(path)) {
+        Ok(text) => text,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {
+            return AtPid::Holder;
+        }
+        Err(_) => return AtPid::Unknown,
+    };
+    let whole = text.strip_suffix('\n').and_then(|w| w.split_once(' '));
+    let Some((_, recorded)) = whole.filter(|(of, _)| *of == pid.to_string()) else {
+        return AtPid::Holder;
+    };
+    match start_of(pid) {
+        Some(now) if now == recorded => AtPid::Holder,
+        Some(_) => AtPid::AnotherProcess,
+        None => AtPid::Unknown,
     }
 }
 
@@ -365,6 +426,7 @@ pub fn running(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
 
     #[test]
     fn one_holder_then_stale_cleared() {
@@ -452,7 +514,7 @@ mod tests {
 
     struct Sleeper {
         pid: u32,
-        exited: mpsc::Receiver<std::process::ExitStatus>,
+        child: Arc<Mutex<std::process::Child>>,
     }
 
     impl Sleeper {
@@ -462,31 +524,30 @@ mod tests {
             } else {
                 &["sleep", "30"]
             };
-            let mut child = std::process::Command::new(sleep[0])
+            let child = std::process::Command::new(sleep[0])
                 .args(&sleep[1..])
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
             let pid = child.id();
-            let (tx, exited) = mpsc::channel();
+            let child = Arc::new(Mutex::new(child));
+            let watched = child.clone();
             std::thread::spawn(move || {
-                if let Ok(status) = child.wait() {
-                    let _ = tx.send(status);
+                while matches!(watched.lock().unwrap().try_wait(), Ok(None)) {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
             });
-            Sleeper { pid, exited }
+            Sleeper { pid, child }
         }
 
         fn alive(&self) -> bool {
-            matches!(self.exited.try_recv(), Err(mpsc::TryRecvError::Empty))
+            matches!(self.child.lock().unwrap().try_wait(), Ok(None))
         }
     }
 
     impl Drop for Sleeper {
         fn drop(&mut self) {
-            if self.alive() {
-                kill(self.pid);
-            }
+            let _ = self.child.lock().unwrap().kill();
         }
     }
 
@@ -503,30 +564,32 @@ mod tests {
         let p = dir.path().join("daemon.lock");
         let holder = Sleeper::start();
         stale_lock_of(&p, holder.pid);
-        let asked = std::sync::Mutex::new(Vec::new());
+        let asked = Mutex::new(Vec::new());
         let l = DaemonLock::take_with(
             &p,
             &|pid| {
                 asked.lock().unwrap().push(pid);
                 true
             },
+            &start_now,
             &stop,
             &|| {},
         )
         .unwrap();
         assert!(l.owned());
         assert_eq!(*asked.lock().unwrap(), vec![holder.pid]);
-        let status = holder.exited.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(eventually(|| !holder.alive()));
+        let status = holder.child.lock().unwrap().wait().unwrap();
         assert_eq!(status.signal(), Some(9));
     }
 
     fn stopped_by_taking(p: &Path) -> Vec<u32> {
-        let stopped = std::sync::Mutex::new(Vec::new());
+        let stopped = Mutex::new(Vec::new());
         let stop = |pid| {
             stopped.lock().unwrap().push(pid);
             true
         };
-        let l = DaemonLock::take_with(p, &|_| true, &stop, &|| {}).unwrap();
+        let l = DaemonLock::take_with(p, &|_| true, &start_now, &stop, &|| {}).unwrap();
         assert!(l.owned());
         stopped.into_inner().unwrap()
     }
@@ -582,9 +645,10 @@ mod tests {
         drop(l);
         assert!(!p.exists() && !started_path(&p).exists());
 
-        fs::write(&p, me.to_string()).unwrap();
+        stale_lock_of(&p, me);
         fs::write(started_path(&p), format!("{me} the daemon before it\n")).unwrap();
         let _l = DaemonLock::take(&p).unwrap();
+        assert!(busy(holder(&p)), "the lock is fresh before the first beat");
         assert_eq!(
             fs::read_to_string(started_path(&p)).unwrap(),
             format!("{me} {start}\n"),
@@ -594,12 +658,102 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_start_that_cannot_be_written_takes_the_old_one_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let me = std::process::id();
+        stale_lock_of(&p, me);
+        fs::write(started_path(&p), format!("{me} the daemon before it\n")).unwrap();
+        fs::set_permissions(started_path(&p), fs::Permissions::from_mode(0o444)).unwrap();
+        let l = DaemonLock::take(&p).unwrap();
+        assert!(busy(holder(&p)));
+        let left = fs::read_to_string(started_path(&p)).unwrap_or_default();
+        assert!(!left.contains("the daemon before it"), "{left}");
+        assert!(l.owned());
+    }
+
+    #[test]
+    fn an_unknown_start_takes_the_old_one_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let me = std::process::id();
+        stale_lock_of(&p, me);
+        fs::write(started_path(&p), format!("{me} the daemon before it\n")).unwrap();
+        let _l = DaemonLock::take_with(&p, &|_| true, &|_| None, &|_| false, &|| {}).unwrap();
+        assert!(busy(holder(&p)));
+        assert!(!started_path(&p).exists());
+    }
+
+    #[test]
+    fn the_lock_is_not_taken_while_an_old_start_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        fs::create_dir(started_path(&p)).unwrap();
+        for same_pid in [false, true] {
+            if same_pid {
+                stale_lock_of(&p, std::process::id());
+            }
+            let err = DaemonLock::take(&p).err().unwrap();
+            assert!(err.to_string().contains("can't replace"), "{err}");
+            assert!(!p.exists());
+        }
+        fs::remove_dir(started_path(&p)).unwrap();
+        assert!(DaemonLock::take(&p).unwrap().owned());
+    }
+
+    #[test]
+    fn a_holder_whose_start_is_unknown_is_neither_stopped_nor_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let holder = Sleeper::start();
+        stale_lock_of(&p, holder.pid);
+        let record = format!("{} its start\n", holder.pid);
+        fs::write(started_path(&p), &record).unwrap();
+        let asked = Mutex::new(0);
+        let unknown = |_| {
+            *asked.lock().unwrap() += 1;
+            None
+        };
+        let stop = |_| -> bool { panic!("stopped a process nobody could name") };
+        let cleared = || panic!("cleared a lock that may be held");
+        let err = DaemonLock::take_with(&p, &|_| true, &unknown, &stop, &cleared)
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), ErrorKind::WouldBlock);
+        assert!(err.to_string().contains(&format!("end pid {}", holder.pid)));
+        assert!(*asked.lock().unwrap() > 1);
+        assert_eq!(fs::read_to_string(&p).unwrap(), holder.pid.to_string());
+        assert_eq!(fs::read_to_string(started_path(&p)).unwrap(), record);
+        assert!(holder.alive());
+    }
+
+    #[test]
+    fn a_start_that_becomes_known_settles_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("daemon.lock");
+        let other = Sleeper::start();
+        stale_lock_of(&p, other.pid);
+        fs::write(started_path(&p), format!("{} before\n", other.pid)).unwrap();
+        let asked = Mutex::new(0);
+        let late = |_| {
+            let mut n = asked.lock().unwrap();
+            *n += 1;
+            (*n > 2).then(|| "after".to_string())
+        };
+        let stop = |_| -> bool { panic!("stopped another process") };
+        let l = DaemonLock::take_with(&p, &|_| true, &late, &stop, &|| {}).unwrap();
+        assert!(l.owned() && other.alive());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_daemon_that_does_not_stop_keeps_its_lock() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("daemon.lock");
         let holder = Sleeper::start();
         stale_lock_of(&p, holder.pid);
-        let err = DaemonLock::take_with(&p, &|_| true, &|_| false, &|| {})
+        let err = DaemonLock::take_with(&p, &|_| true, &start_now, &|_| false, &|| {})
             .err()
             .unwrap();
         assert_eq!(err.kind(), ErrorKind::WouldBlock);
@@ -647,7 +801,7 @@ mod tests {
                 .map(|_| {
                     s.spawn(|| {
                         start.wait();
-                        DaemonLock::take_with(&p, &|_| false, &|_| true, &|| {
+                        DaemonLock::take_with(&p, &|_| false, &start_now, &|_| true, &|| {
                             cleared.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                             std::thread::sleep(Duration::from_millis(50));
                         })
