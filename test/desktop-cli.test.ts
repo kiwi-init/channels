@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -305,6 +305,35 @@ test.skipIf(process.platform === "win32")(
     writeFileSync(busy, "");
     const fixed = bundleOf("fixed", 'echo "channels 9.9.9"');
     expect(await Promise.all([update(fixed), update(fixed)])).toEqual([exe, exe]);
+    expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
+    expect(readdirSync(join(dir, "versions", "9.9.9"))).toEqual(["channels"]);
+  },
+  30_000,
+);
+
+test.skipIf(process.platform === "win32")(
+  "another Channels app installing the same version at the same time keeps its install when this one's check fails",
+  async () => {
+    const dir = folder();
+    const dest = join(dir, "bin", "kiwi");
+    process.env["KIWI_INSTALL"] = join(dir, "bin");
+    const asked = join(dir, "asked");
+    const slow = join(dir, "slow", "channels");
+    const good = join(dir, "good", "channels");
+    for (const at of [slow, good]) mkdirSync(join(at, ".."));
+    writeFileSync(slow, `#!/bin/sh\necho >> ${JSON.stringify(asked)}\nexec sleep 20\n`, { mode: 0o755 });
+    writeFileSync(good, '#!/bin/sh\necho "channels 9.9.9"\n', { mode: 0o755 });
+    const script = join(dir, "other.ts");
+    writeFileSync(
+      script,
+      `import { versioned } from ${JSON.stringify(join(import.meta.dir, "../desktop/src/cli.ts"))};\n` +
+        `await versioned(${JSON.stringify(slow)}, "9.9.9", ${JSON.stringify(dest)}, null, { probe: 1500, patient: 1500 }).then(() => console.log("installed"), (e: Error) => console.log(e.message));\n`,
+    );
+    const other = new Promise<string>((resolve, reject) => execFile(process.execPath, [script], { timeout: 20_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
+    for (let i = 0; i < 200 && !existsSync(asked); i++) await Bun.sleep(25);
+    expect(existsSync(asked)).toBe(true);
+    await keepCli(good, "9.9.9", []);
+    expect(await other).toContain("didn't say its version within 1.5 s");
     expect(execFileSync(dest, ["--version"], { encoding: "utf8" }).trim()).toBe("channels 9.9.9");
     expect(readdirSync(join(dir, "versions", "9.9.9"))).toEqual(["channels"]);
   },

@@ -302,14 +302,18 @@ async function checked(bundled: string, version: string, dest: string, bun: stri
   )
     return exe;
   const fresh = !fs.existsSync(folder);
-  const next = path.join(folder, `new-${path.basename(exe)}`);
+  const next = path.join(folder, `new-${process.pid}-${randomUUID()}-${path.basename(exe)}`);
+  unfinished.add(next);
   try {
     await place(bundled, next, bun, dest);
     await verify(next, version, waits);
     await fs.promises.rename(next, exe);
   } catch (e) {
-    await fs.promises.rm(fresh ? folder : next, { recursive: true, force: true });
+    await fs.promises.rm(next, { force: true }).catch(() => undefined);
+    if (fresh) await fs.promises.rmdir(folder).catch(() => undefined);
     throw e;
+  } finally {
+    unfinished.delete(next);
   }
   return exe;
 }
