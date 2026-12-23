@@ -82,6 +82,10 @@ fn ps_all(field: &str) -> Option<std::collections::HashMap<u32, String>> {
     )
 }
 
+fn ps_now(pid: u32, field: &str) -> Option<String> {
+    ps_all(field)?.remove(&pid)
+}
+
 fn linux() -> bool {
     Path::new("/proc/self/stat").exists()
 }
@@ -107,6 +111,26 @@ fn win_start(pid: u32) -> Option<String> {
 #[cfg(not(windows))]
 fn win_start(_pid: u32) -> Option<String> {
     None
+}
+
+fn start_by(pid: u32, ps: fn(u32, &str) -> Option<String>) -> Option<String> {
+    if linux() {
+        let (_, f) = stat_fields(pid)?;
+        let ticks = f.get(19)?.clone();
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        let boot = boot.trim();
+        return (!ticks.is_empty() && !boot.is_empty()).then(|| format!("{boot}:{ticks}"));
+    }
+    if cfg!(windows) {
+        return win_start(pid);
+    }
+    let s = ps(pid, "lstart=")?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+pub fn start_now(pid: u32) -> Option<String> {
+    start_by(pid, ps_now)
 }
 
 impl Procs for System {
@@ -154,19 +178,7 @@ impl Procs for System {
     }
 
     fn start(&self, pid: u32) -> Option<String> {
-        if linux() {
-            let (_, f) = stat_fields(pid)?;
-            let ticks = f.get(19)?.clone();
-            let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-            let boot = boot.trim();
-            return (!ticks.is_empty() && !boot.is_empty()).then(|| format!("{boot}:{ticks}"));
-        }
-        if cfg!(windows) {
-            return win_start(pid);
-        }
-        let s = ps(pid, "lstart=")?;
-        let s = s.trim();
-        (!s.is_empty()).then(|| s.to_string())
+        start_by(pid, ps)
     }
 
     fn alive(&self, pid: u32) -> bool {
@@ -476,6 +488,19 @@ mod tests {
         assert_eq!(ps(me, "ppid=,comm="), Some(line));
         assert_eq!(ps(u32::MAX - 1, "ppid=,comm="), None);
         assert!(ps(me, "lstart=").is_some_and(|s| s.trim().len() >= 20));
+        assert_eq!(ps_now(me, "lstart="), ps(me, "lstart="));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_started_just_now_has_a_start_at_once() {
+        let _ = ps(std::process::id(), "lstart=");
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let read = ps_now(child.id(), "lstart=");
+        let start = start_now(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(read.is_some() && start.is_some());
     }
 
     #[test]
