@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
+import { mkdirSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { resolve } from "node:path"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
 import type { Plugin } from "vite"
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "../packages/core/src/agent-start.ts"
 
@@ -12,14 +15,27 @@ const ROOT = resolve(import.meta.dirname, "..")
 const START_MS = 60_000
 const MAX_BODY = 8_192
 
-function kiwi(): { argv: string[]; source: boolean } {
-  if (process.env.KIWI_BIN) return { argv: [process.env.KIWI_BIN], source: false }
-  return { argv: ["bun", resolve(ROOT, "src/cli/main.ts")], source: true }
+type Home = { kind: "scratch" | "asked"; dir: string }
+
+function devHome(): Home {
+  const asked = process.env.KIWI_DEV_HOME
+  if (asked) return { kind: "asked", dir: resolve(asked.replace(/^~(?=$|\/)/, homedir())) }
+  const checkout = createHash("sha256").update(ROOT).digest("hex").slice(0, 8)
+  return { kind: "scratch", dir: join(homedir(), ".cache", "kiwi-ui-dev", checkout) }
 }
 
-function revive(): void {
-  const { argv, source } = kiwi()
-  const env = { ...process.env, ...(source ? { KIWI_SOURCE_HOOKS: "1" } : {}) }
+const OWN_SETTINGS = /^(KIWI|CHANNELS)_/
+
+function kiwi(home: Home): { argv: string[]; env: NodeJS.ProcessEnv } {
+  const bin = process.env.KIWI_BIN
+  const argv = bin ? [bin] : ["bun", resolve(ROOT, "src/cli/main.ts")]
+  const at = { KIWI_HOME: home.dir, CHANNELS_HOME: home.dir }
+  if (home.kind === "asked") return { argv, env: { ...process.env, ...at, ...(bin ? {} : { KIWI_SOURCE_HOOKS: "1" }) } }
+  const plain = Object.fromEntries(Object.entries(process.env).filter(([key]) => !OWN_SETTINGS.test(key)))
+  return { argv, env: { ...plain, ...at, KIWI_NO_HOOKS: "1" } }
+}
+
+function revive({ argv, env }: ReturnType<typeof kiwi>): void {
   execFile(argv[0]!, [...argv.slice(1), "run", "--revive"], { timeout: START_MS, env }, (err, stdout, stderr) => {
     const said = String(stdout).trim() || String(stderr).trim()
     if (said) console.log(`kiwi: ${said}`)
@@ -50,11 +66,18 @@ export function devSpawn(): Plugin {
     name: "kiwi-dev-spawn",
     apply: "serve",
     configureServer(server) {
-      revive()
+      const home = devHome()
+      const { argv, env } = kiwi(home)
+      if (home.kind === "asked") {
+        console.log(`kiwi: using ${home.dir}, as KIWI_DEV_HOME asks, and starting its agents again`)
+        revive({ argv, env })
+      } else {
+        mkdirSync(home.dir, { recursive: true, mode: 0o700 })
+        console.log(`kiwi: using the scratch home ${home.dir}; your own agents and keys stay untouched (KIWI_DEV_HOME=<folder> picks another home)`)
+      }
       server.middlewares.use(HARNESSES, (req, res) => {
         if (req.method !== "GET" || req.headers["sec-fetch-site"] !== "same-origin") return reply(res, 403, { error: "only this dev page reads harnesses" })
-        const { argv } = kiwi()
-        execFile(argv[0]!, [...argv.slice(1), "harnesses", "--json"], { timeout: START_MS, env: process.env }, (err, stdout) => {
+        execFile(argv[0]!, [...argv.slice(1), "harnesses", "--json"], { timeout: START_MS, env }, (err, stdout) => {
           try {
             reply(res, 200, err ? [] : JSON.parse(String(stdout)))
           } catch {
@@ -76,8 +99,7 @@ export function devSpawn(): Plugin {
             }
             const args = stopArgs(given)
             if (!args) return reply(res, 400, { error: "that stop is missing its project or handle" })
-            const { argv } = kiwi()
-            execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env: process.env }, (_err, stdout, stderr) => {
+            execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env }, (_err, stdout, stderr) => {
               const stopped = readStopped(String(stdout))
               if (stopped) reply(res, 200, { stopped })
               else
@@ -104,8 +126,6 @@ export function devSpawn(): Plugin {
             }
             const args = switchArgs(given)
             if (!args) return reply(res, 400, { error: "that switch is missing its project, handle or harness" })
-            const { argv, source } = kiwi()
-            const env = { ...process.env, ...(source ? { KIWI_SOURCE_HOOKS: "1" } : {}) }
             execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env }, (_err, stdout, stderr) => {
               const switched = readSwitched(String(stdout))
               if (switched) reply(res, 200, { switched })
@@ -133,8 +153,6 @@ export function devSpawn(): Plugin {
             }
             const args = spawnArgs(given)
             if (!args) return reply(res, 400, { error: "that start is missing its project, handle, folder, invite or harness" })
-            const { argv, source } = kiwi()
-            const env = { ...process.env, ...(source ? { KIWI_SOURCE_HOOKS: "1" } : {}) }
             execFile(argv[0]!, [...argv.slice(1), ...args], { timeout: START_MS, env }, (_err, stdout, stderr) => {
               const started = readStarted(String(stdout))
               if (started) reply(res, 200, started)
