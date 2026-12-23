@@ -9,8 +9,8 @@ import { Keystore, type ChannelConfig } from "./config.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { personaScopes, type Persona } from "@kiwi/core/personality.ts";
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts";
-import { MAX_CHARTER, SNAPSHOT_EVERY, type Event } from "@kiwi/core/protocol.ts";
-import { fold, newRoomId, type FoldBase } from "@kiwi/core/state.ts";
+import { MAX_CHARTER, SNAPSHOT_EVERY, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { fold, newRoomId, type Roster } from "@kiwi/core/state.ts";
 
 class OwnerSession extends AgentSession {
   private snapshotAt: number | null = null;
@@ -51,16 +51,17 @@ class OwnerSession extends AgentSession {
     return this.forced || (this.snapshotAt !== null && head - this.snapshotAt >= SNAPSHOT_EVERY && head > this.failedAt);
   }
 
-  protected override publish(base: FoldBase): Effect.Effect<void, never, Relay> {
+  protected override publish(head: number, messages: readonly Message[], roster: Roster): Effect.Effect<void, never, Relay> {
     return Effect.catchCause(
       Effect.gen({ self: this }, function* () {
-        const n = yield* this.ch.fx.putSnapshot(base);
+        const n = yield* this.ch.fx.putSnapshot({ messages, roster, now: Date.now(), rooms: this.roomsFloor, guard: this.guardFloor, from: this.base });
+        if (n === null) return;
         this.snapshotAt = n;
         this.published = n;
       }),
       () =>
         Effect.sync(() => {
-          this.failedAt = base.n;
+          this.failedAt = head;
         }),
     );
   }

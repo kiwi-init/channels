@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { allSeats, home, Keystore, loadConfig, updateConfig } from "../../config.ts";
+import { allSeats, home, Keystore, loadConfig, PRIVATE_LEFT, updateConfig } from "../../config.ts";
 import { taskId } from "@kiwi/core/state.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
 import { forgetDeparted } from "../../seats.ts";
@@ -38,8 +38,9 @@ export const channelCommands: Record<string, Command> = {
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
       yield* s.ch.fx.leave();
-      yield* (yield* Keystore).forgetMember(s.alias, s.me);
+      const kept = yield* (yield* Keystore).forgetMember(s.alias, s.me);
       out(`${s.me} left "${s.alias}"; its key is gone from this machine`);
+      if (kept) out(PRIVATE_LEFT);
     }),
 
   channels: () =>

@@ -194,6 +194,10 @@ export class Channel {
     return this.core.isOwner;
   }
 
+  keepLetters(): ReadonlyMap<number, Message> {
+    return (this.core.letters ??= new Map());
+  }
+
   set opensRooms(on: boolean) {
     this.core.opensRooms = on;
   }
