@@ -8,6 +8,7 @@ use kiwi_core::wire::Card;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// card.ts TOOLS: the tag shown, and the program looked for on PATH.
 const TOOLS: &[(&str, &str)] = &[
@@ -197,14 +198,22 @@ pub fn warm_machine() {
     machine();
 }
 
-pub async fn host_facts_off_thread(env: Env) -> HostFacts {
-    crate::codex_queue::on_blocking_pool(move || host_facts(&env))
-        .await
-        .unwrap_or_else(|_| facts_at_hand())
+const FACTS_WAIT: Duration = Duration::from_secs(10);
+
+pub async fn host_facts_soon(env: Env) -> Result<HostFacts, String> {
+    let look = crate::codex_queue::on_blocking_pool(move || host_facts(&env));
+    match tokio::time::timeout(FACTS_WAIT, look).await {
+        Ok(Ok(facts)) => Ok(facts),
+        _ => Err(format!(
+            "couldn't read what this computer has within {} s: try again in a moment",
+            FACTS_WAIT.as_secs()
+        )),
+    }
 }
 
 pub fn facts_at_hand() -> HostFacts {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = linux_cores().unwrap_or(cores);
     facts_of(Vec::new(), &(cores, None, 0))
 }
 

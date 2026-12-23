@@ -1205,7 +1205,9 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         chosen_pref(&roles_of(&state.facts.0), role.as_deref(), &given_of(c)).map_err(fail)?;
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
-        let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
+        let facts = crate::host::host_facts_soon(caller_env.clone())
+            .await
+            .map_err(fail)?;
         let missing = fits(Some(&facts.card()), needs).missing;
         if !missing.is_empty() {
             return Err(fail(format!(
@@ -1503,7 +1505,9 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let pref = chosen_pref(&roles_of(&state.facts.0), None, &given_of(c)).map_err(fail)?;
     let caller_env = env_of(c);
     if let Some(needs) = pref.needs.as_deref().filter(|n| !n.is_empty()) {
-        let facts = crate::host::host_facts_off_thread(caller_env.clone()).await;
+        let facts = crate::host::host_facts_soon(caller_env.clone())
+            .await
+            .map_err(fail)?;
         let missing = fits(Some(&facts.card()), needs).missing;
         if !missing.is_empty() {
             return Err(fail(format!(

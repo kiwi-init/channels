@@ -376,6 +376,7 @@ async fn redeem(
     )
     .await
     .map_err(fail)?;
+    let seat = joined.id.clone();
     let kept = {
         let (home, channel, relay, room, agent) = (
             shared.home.clone(),
@@ -400,7 +401,7 @@ async fn redeem(
         .map_err(|e| fail(format!("couldn't keep the channel's keys ({e})")))?
     };
     kept.and_then(|k| k).map_err(fail)?;
-    detected.follow(shared, channel, agent, given);
+    detected.follow(shared, channel, &seat, given);
     Ok((relay, invite.room))
 }
 

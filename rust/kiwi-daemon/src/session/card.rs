@@ -2,6 +2,7 @@
 //! refreshWhere and markFresh in src/agent/messaging.ts, with detectWhere and mergeCard
 //! from src/card.ts. A card goes out only when something on it changed.
 
+use super::relay_api::Refusal;
 use super::send::{Post, SendError};
 use super::state::Session;
 use crate::Shared;
@@ -9,6 +10,7 @@ use crate::hooks::procs::Env;
 use crate::store::Store;
 use kiwi_core::card::Given;
 use kiwi_core::wire::Card;
+use kiwi_proto::Identity;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -193,58 +195,162 @@ impl Detected {
         given: Given,
         real: Option<&str>,
     ) {
-        match self {
-            Detected::Whole(card) => {
-                let _ = s.refresh_card(&shared.store, &card, &given, real).await;
+        let now = match &self {
+            Detected::Whole(card) => card.clone(),
+            Detected::Late { at_hand, .. } => {
+                let state = s.state(&shared.store, crate::store::now_ms()).await;
+                let held = state
+                    .ok()
+                    .and_then(|v| v.state.members.get(s.me()).cloned());
+                with_facts_of(at_hand, held.and_then(|m| m.card).map(|c| c.card))
             }
-            Detected::Late { whole, .. } => {
-                let real = real.map(str::to_string);
-                follow(
-                    shared,
-                    s.alias.clone(),
-                    s.me().to_string(),
-                    whole,
-                    given,
-                    real,
-                );
-            }
-        }
+        };
+        let _ = s.refresh_card(&shared.store, &now, &given, real).await;
+        let (alias, seat) = (s.alias.clone(), s.access.id.clone());
+        self.follow(shared, &alias, &seat, given);
     }
 
-    pub fn follow(self, shared: &Arc<Shared>, alias: &str, me: &str, given: Given) {
-        if let Detected::Late { whole, .. } = self {
-            follow(
-                shared,
-                alias.to_string(),
-                me.to_string(),
-                whole,
-                given,
-                None,
-            );
-        }
+    pub fn follow(self, shared: &Arc<Shared>, alias: &str, seat: &Identity, given: Given) {
+        let Detected::Late { whole, .. } = self else {
+            return;
+        };
+        let (shared, alias, seat) = (shared.clone(), alias.to_string(), seat.clone());
+        tokio::spawn(async move {
+            let Ok(card) = whole.await else { return };
+            let late = LateFacts { card, given, seat };
+            if late.fill(&shared, &alias, &LOOK_AGAIN).await == Filled::GaveUp {
+                crate::log(format!(
+                    "{} in {alias}: couldn't add this computer's facts to its card",
+                    late.seat.name
+                ));
+            }
+        });
     }
 }
 
-fn follow(
-    shared: &Arc<Shared>,
-    alias: String,
-    me: String,
-    whole: JoinHandle<Card>,
+fn with_facts_of(at_hand: &Card, held: Option<Card>) -> Card {
+    let Some(held) = held.filter(|h| same_computer(h, at_hand)) else {
+        return at_hand.clone();
+    };
+    Card {
+        cpu: held.cpu,
+        memory: held.memory,
+        tools: held.tools,
+        repo: held.repo,
+        branch: held.branch,
+        ..at_hand.clone()
+    }
+}
+
+fn same_computer(a: &Card, b: &Card) -> bool {
+    let cores = |c: &Card| {
+        let cpu = c.cpu.as_deref().unwrap_or_default();
+        cpu.split(" · ").next().map(str::to_string)
+    };
+    a.os == b.os && a.arch == b.arch && cores(a) == cores(b)
+}
+
+const LOOK_AGAIN: [Duration; 5] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum Filled {
+    Sent,
+    NothingToAdd,
+    GaveUp,
+}
+
+struct LateFacts {
+    card: Card,
     given: Given,
-    real: Option<String>,
-) {
-    let shared = shared.clone();
-    tokio::spawn(async move {
-        let Ok(card) = whole.await else { return };
-        let Some(seat) = shared.session(&alias, &me) else {
-            return;
-        };
+    seat: Identity,
+}
+
+impl LateFacts {
+    async fn fill(&self, shared: &Arc<Shared>, alias: &str, again: &[Duration]) -> Filled {
+        let mut again = again.iter();
+        loop {
+            if let Some(done) = self.fill_now(shared, alias).await {
+                return done;
+            }
+            let Some(wait) = again.next() else {
+                return Filled::GaveUp;
+            };
+            tokio::time::sleep(*wait).await;
+        }
+    }
+
+    async fn fill_now(&self, shared: &Arc<Shared>, alias: &str) -> Option<Filled> {
+        let seat = shared.session(alias, &self.seat.name)?;
         let mut s = seat.lock().await;
+        if s.access.id.pk != self.seat.pk {
+            return Some(Filled::NothingToAdd);
+        }
         s.look_again();
-        let _ = s
-            .refresh_card(&shared.store, &card, &given, real.as_deref())
-            .await;
-    });
+        let state = match s.state(&shared.store, crate::store::now_ms()).await {
+            Ok(view) => view.state,
+            Err(Refusal::Gone(_)) => return Some(Filled::NothingToAdd),
+            Err(_) => return None,
+        };
+        let me = state.members.get(&self.seat.name)?;
+        let ended = state
+            .facts
+            .contains_key(&format!("ended.{}", self.seat.name));
+        if ended
+            || !me.active
+            || me.pk != self.seat.pk
+            || kiwi_core::state::people::is_person(me)
+            || !kiwi_core::scopes::can_post(&me.scopes)
+        {
+            return Some(Filled::NothingToAdd);
+        }
+        if state.hold.is_some() {
+            return None;
+        }
+        let held = me.card.as_ref().map(|c| &c.card);
+        let runs = me.runs.is_some();
+        let Some(mut card) = self.added_to(held) else {
+            return Some(Filled::NothingToAdd);
+        };
+        if runs {
+            card.harness = None;
+            card.model = None;
+        }
+        if same_card(held, &card) {
+            return Some(Filled::NothingToAdd);
+        }
+        match s.send_card(&shared.store, &card, runs).await {
+            Ok(_) => Some(Filled::Sent),
+            Err(SendError::Rejected(_) | SendError::Refused(Refusal::Gone(_))) => {
+                Some(Filled::NothingToAdd)
+            }
+            Err(SendError::Refused(_)) => None,
+        }
+    }
+
+    fn added_to(&self, held: Option<&Card>) -> Option<Card> {
+        let Some(held) = held else {
+            return Some(kiwi_core::card::merge_card(&self.card, None, &self.given));
+        };
+        if held.memory.is_some() || !same_computer(held, &self.card) {
+            return None;
+        }
+        let nowhere = held.repo.is_none() && held.branch.is_none();
+        let place = if nowhere { &self.card } else { held };
+        Some(Card {
+            cpu: self.card.cpu.clone(),
+            memory: self.card.memory.clone(),
+            tools: kiwi_core::card::merge_card(&self.card, Some(held), &Given::default()).tools,
+            repo: place.repo.clone(),
+            branch: place.branch.clone(),
+            ..held.clone()
+        })
+    }
 }
 
 /// session-print.ts sessionFingerprint: what a card shows of a harness session id.
@@ -523,74 +629,238 @@ mod tests {
         assert_eq!(quick.card(), &card("8 GB"));
     }
 
-    #[tokio::test]
-    async fn a_late_card_follows_and_never_blanks_the_one_the_seat_has() {
-        use crate::session::state::tests::{record, relay_with};
-        let [ash, wren] = ["ash", "wren"].map(kiwi_proto::Identity::generate);
-        let key = kiwi_proto::crypto::new_channel_key();
-        let members = serde_json::json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
-        let (url, _relay) = relay_with(vec![], members).await;
-        let home = tempfile::tempdir().unwrap();
-        let d = crate::Daemon::start(home.path(), crate::Plugins::default())
-            .await
-            .unwrap();
-        let access = crate::session::history::Access {
-            relay: url,
-            room: "ROOM".into(),
-            owner_pk: ash.pk.clone(),
-            epoch: 0,
-            keys: serde_json::json!({ "0": key })
-                .as_object()
-                .cloned()
-                .unwrap(),
-            id: wren,
-        };
-        let seat = Arc::new(tokio::sync::Mutex::new(Session::new(
-            "ch",
-            home.path().to_path_buf(),
-            access,
-        )));
-        let at = ("ch".to_string(), "wren".to_string());
-        d.shared.sessions.lock().unwrap().insert(at, seat.clone());
-        let shown = async || {
-            let mut s = seat.lock().await;
-            s.look_again();
-            let state = s.state(&d.shared.store, crate::store::now_ms()).await;
-            let held = state.unwrap().state.members["wren"].card.clone();
-            held.and_then(|c| c.card.memory)
-        };
-        let whole = Detected::Whole(card("16 GB"));
-        let mut s = seat.lock().await;
-        whole
-            .refresh(&d.shared, &mut s, Given::default(), None)
-            .await;
-        drop(s);
-        assert_eq!(shown().await.as_deref(), Some("16 GB"));
+    struct Scene {
+        d: crate::Daemon,
+        seat: crate::SeatSession,
+        url: String,
+        _home: tempfile::TempDir,
+    }
 
+    const SOON: [Duration; 3] = [Duration::from_millis(100); 3];
+
+    impl Scene {
+        async fn new(may_post: bool) -> Scene {
+            use crate::session::state::tests::{record, relay_with};
+            let [ash, wren] = ["ash", "wren"].map(Identity::generate);
+            let key = kiwi_proto::crypto::new_channel_key();
+            let mut row = record(&ash, &key, &wren);
+            if !may_post {
+                let muted = serde_json::json!({
+                    "room": "ROOM", "member": wren.pk, "mxpk": wren.xpk, "name": "wren",
+                    "kind": "agent", "at": 1, "scopes": []
+                });
+                let signed = ash.sign(muted.as_object().unwrap()).unwrap();
+                let ad = kiwi_core::member_record::record_ad("ROOM");
+                let text = Value::Object(signed).to_string();
+                row["rec"] =
+                    serde_json::json!(kiwi_proto::crypto::seal_with(&key, &text, &ad).unwrap());
+            }
+            let members = serde_json::json!([record(&ash, &key, &ash), row]);
+            let (url, _) = relay_with(vec![], members).await;
+            let home = tempfile::tempdir().unwrap();
+            let d = crate::Daemon::start(home.path(), crate::Plugins::default())
+                .await
+                .unwrap();
+            let access = crate::session::history::Access {
+                relay: url.clone(),
+                room: "ROOM".into(),
+                owner_pk: ash.pk.clone(),
+                epoch: 0,
+                keys: serde_json::json!({ "0": key })
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                id: wren,
+            };
+            let seat = Session::new("ch", home.path().to_path_buf(), access);
+            let seat = Arc::new(tokio::sync::Mutex::new(seat));
+            let at = ("ch".to_string(), "wren".to_string());
+            d.shared.sessions.lock().unwrap().insert(at, seat.clone());
+            Scene {
+                d,
+                seat,
+                url,
+                _home: home,
+            }
+        }
+
+        async fn shown(&self) -> Option<Card> {
+            let mut s = self.seat.lock().await;
+            s.look_again();
+            let state = s.state(&self.d.shared.store, crate::store::now_ms()).await;
+            let held = state.unwrap().state.members["wren"].card.clone();
+            held.map(|c| c.card)
+        }
+
+        async fn refresh(&self, detected: Detected, real: Option<&str>) {
+            let mut s = self.seat.lock().await;
+            s.look_again();
+            let given = Given::default();
+            detected.refresh(&self.d.shared, &mut s, given, real).await;
+        }
+
+        async fn say(&self, ev: Value) {
+            let mut s = self.seat.lock().await;
+            s.event(&self.d.shared.store, ev, "", &[], None, &Post::default())
+                .await
+                .unwrap();
+        }
+
+        async fn late(&self) -> LateFacts {
+            LateFacts {
+                card: here("32 GB", "late/place"),
+                given: Given::default(),
+                seat: self.seat.lock().await.access.id.clone(),
+            }
+        }
+
+        async fn fill(&self, late: &LateFacts) -> Filled {
+            late.fill(&self.d.shared, "ch", &SOON).await
+        }
+    }
+
+    fn at_hand() -> Card {
+        crate::host::facts_at_hand().card()
+    }
+
+    fn here(memory: &str, repo: &str) -> Card {
+        Card {
+            memory: Some(memory.into()),
+            tools: Some(vec!["git".into()]),
+            repo: Some(repo.into()),
+            ..at_hand()
+        }
+    }
+
+    fn hanging(memory: &'static str) -> (std::sync::mpsc::Sender<()>, Detected) {
         let (go, wait) = std::sync::mpsc::channel::<()>();
         let late = Detected::Late {
-            at_hand: crate::host::facts_at_hand().card(),
+            at_hand: at_hand(),
             whole: tokio::task::spawn_blocking(move || {
-                wait.recv().unwrap();
-                card("32 GB")
+                let _ = wait.recv();
+                here(memory, "late/place")
             }),
         };
-        let mut s = seat.lock().await;
-        late.refresh(&d.shared, &mut s, Given::default(), None)
-            .await;
-        drop(s);
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(shown().await.as_deref(), Some("16 GB"));
+        (go, late)
+    }
+
+    #[tokio::test]
+    async fn a_first_card_goes_out_at_once_and_its_facts_follow() {
+        let scene = Scene::new(true).await;
+        let (go, late) = hanging("32 GB");
+        scene.refresh(late, Some("session a")).await;
+        let first = scene.shown().await.unwrap();
+        assert!(first.memory.is_none() && first.session.is_some());
         go.send(()).unwrap();
         let follows = async {
-            while shown().await.as_deref() != Some("32 GB") {
+            loop {
+                let now = scene.shown().await.unwrap();
+                if now.memory.is_some() {
+                    return now;
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), follows)
+        let now = tokio::time::timeout(Duration::from_secs(10), follows)
             .await
-            .expect("the card never followed");
-        d.shared.stop();
+            .expect("the facts never followed");
+        assert_eq!(now.memory.as_deref(), Some("32 GB"));
+        assert_eq!(now.repo.as_deref(), Some("late/place"));
+        assert_eq!(now.session, first.session);
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_change_nothing_a_newer_join_said() {
+        let scene = Scene::new(true).await;
+        let (_go, late) = hanging("32 GB");
+        scene.refresh(late, Some("session a")).await;
+        let old = scene.late().await;
+
+        let newer = Detected::Whole(here("16 GB", "newer/place"));
+        scene.refresh(newer, Some("session b")).await;
+        let shown = scene.shown().await;
+        assert_eq!(scene.fill(&old).await, Filled::NothingToAdd);
+        assert_eq!(scene.shown().await, shown);
+
+        let (_go, slow_too) = hanging("32 GB");
+        scene.refresh(slow_too, Some("session c")).await;
+        let now = scene.shown().await.unwrap();
+        let print = |real| Some(session_fingerprint("ROOM", real));
+        assert_eq!(now.session, print("session c"));
+        assert_eq!(now.memory.as_deref(), Some("16 GB"), "it was blanked");
+        assert_eq!(now.repo.as_deref(), Some("newer/place"));
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_keep_the_place_a_newer_card_names() {
+        let scene = Scene::new(true).await;
+        let old = scene.late().await;
+        let moved = Card {
+            repo: Some("newer/place".into()),
+            ..at_hand()
+        };
+        scene
+            .refresh(Detected::Whole(moved), Some("session b"))
+            .await;
+        assert_eq!(scene.fill(&old).await, Filled::Sent);
+        let now = scene.shown().await.unwrap();
+        assert_eq!(now.memory.as_deref(), Some("32 GB"));
+        assert_eq!(now.repo.as_deref(), Some("newer/place"));
+        assert_eq!(now.session, Some(session_fingerprint("ROOM", "session b")));
+        assert_eq!(scene.fill(&old).await, Filled::NothingToAdd);
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_are_not_for_another_seat_of_that_name() {
+        let scene = Scene::new(true).await;
+        let old = LateFacts {
+            seat: Identity::generate("wren"),
+            ..scene.late().await
+        };
+        assert_eq!(scene.fill(&old).await, Filled::NothingToAdd);
+        assert!(scene.shown().await.is_none());
+        scene.d.shared.stop();
+    }
+
+    #[tokio::test]
+    async fn late_facts_are_not_sent_for_an_agent_that_ended_left_or_may_not_post() {
+        let ended = Scene::new(true).await;
+        let fact = serde_json::json!({ "op": "fact.set", "key": "ended.wren", "value": "done" });
+        ended.say(fact).await;
+        let late = ended.late().await;
+        assert_eq!(ended.fill(&late).await, Filled::NothingToAdd);
+        assert!(ended.shown().await.is_none());
+
+        let left = Scene::new(true).await;
+        let late = left.late().await;
+        let gone = serde_json::json!({ "op": "member.gone", "member": "wren", "pk": late.seat.pk });
+        left.say(gone).await;
+        assert_eq!(left.fill(&late).await, Filled::NothingToAdd);
+
+        let muted = Scene::new(false).await;
+        let late = muted.late().await;
+        assert_eq!(muted.fill(&late).await, Filled::NothingToAdd);
+        assert!(muted.shown().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn late_facts_wait_for_a_relay_that_is_away_but_not_for_ever() {
+        let scene = Scene::new(true).await;
+        let late = scene.late().await;
+        scene.seat.lock().await.access.relay = "http://127.0.0.1:9".into();
+        assert_eq!(scene.fill(&late).await, Filled::GaveUp);
+        let back = async {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            scene.seat.lock().await.access.relay = scene.url.clone();
+        };
+        let (filled, ()) = tokio::join!(scene.fill(&late), back);
+        assert_eq!(filled, Filled::Sent);
+        let now = scene.shown().await.unwrap();
+        assert_eq!(now.memory.as_deref(), Some("32 GB"));
+        scene.d.shared.stop();
     }
 
     #[test]
