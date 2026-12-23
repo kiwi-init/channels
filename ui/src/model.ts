@@ -13,6 +13,7 @@ import type { Reason } from "@kiwi/core/routing.ts"
 import type { Turn } from "@kiwi/core/turns.ts"
 import type { Frozen } from "@kiwi/core/state.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
+import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
@@ -257,6 +258,7 @@ export interface Task {
   leftBy?: string
   mentions?: number
   areas?: string[]
+  onScreen?: OnScreen
 }
 
 type SpecStage = "draft" | "queued" | "working" | "delivered" | "accepted" | "dropped"
@@ -591,7 +593,7 @@ export type HomeAct =
   | { kind: "options"; options: { shown: string; answer: string }[] }
   | { kind: "allow" }
   | { kind: "approve-spec"; ask: number; v: number }
-  | { kind: "approve-task"; task: number }
+  | { kind: "approve-task"; task: number; on?: OnScreen }
   | { kind: "open" }
 
 export interface HomeAsk {
@@ -878,14 +880,15 @@ export interface Actions {
   overrule(code: string, id: string, text: string): void
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void
-  approveTask(code: string, task: number, approve: boolean, why?: string): void
-  endStep(code: string, task: number, step: string): void
+  approveTask(code: string, task: number, approve: boolean, on: OnScreen | undefined, why?: string): boolean
+  endStep(code: string, task: number, step: string, on: OnScreen | undefined): boolean
   addTask(code: string, ask: number, title: string): void
-  setTaskStatus(code: string, task: number, status: TaskStatus): void
-  cancelTask(code: string, task: number, why: string): void
-  closeTask(code: string, task: number, why: string): void
+  finishTask(code: string, task: number, on: OnScreen | undefined): boolean
+  reopenTask(code: string, task: number): void
+  cancelTask(code: string, task: number, why: string, on: OnScreen | undefined): boolean
+  closeTask(code: string, task: number, why: string, on: OnScreen | undefined): boolean
   editTask(code: string, task: number, change: { title?: string; detail?: string }): void
-  deleteTask(code: string, task: number): void
+  deleteTask(code: string, task: number, on: OnScreen | undefined): boolean
   assignTask(code: string, task: number, to: string, why: string): void
   setReviewer(code: string, task: number, reviewer: string): void
   nameGoal(code: string, ask: number, name: string | null): void

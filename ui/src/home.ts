@@ -1,6 +1,7 @@
 import "~/i18n/en/live-later"
 import { crewOf, type Crew } from "~/crew"
 import { liveOf, restOf } from "~/doing"
+import { targetWords } from "~/tasks/round-words"
 import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel } from "~/model"
 import { nickname } from "~/names"
 import { openAsks } from "~/needs/open"
@@ -34,9 +35,9 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
     case "review": {
       const task = c.tasks.find((t) => t.id === a.task)
       return {
-        what: t("live.home.review", { id: String(a.task) }),
+        what: [t("live.home.review", { id: String(a.task) }), targetWords(task?.onScreen, task?.owner ? nickname(c, task.owner) : null)].filter(Boolean).join(" · "),
         text: clip(task ? wordsPlain(task.title, c.nicknames) : `T${a.task}`),
-        act: task ? { kind: "approve-task", task: a.task } : { kind: "open" },
+        act: task ? { kind: "approve-task", task: a.task, ...(task.onScreen ? { on: task.onScreen } : {}) } : { kind: "open" },
       }
     }
     case "quiet": {

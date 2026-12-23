@@ -32,7 +32,10 @@ import type { DetailView } from "~/panes/place"
 import { SENT } from "~/sent"
 import { openImage } from "~/specs/comment-item"
 import { moverWords, quietWords, useTaskNow } from "~/tasks/mover"
+import { useAsShown } from "~/tasks/as-shown"
+import { roundWords } from "~/tasks/round-words"
 import { SendBack } from "~/tasks/send-back"
+import { useShown, type Live } from "~/tasks/settled"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 import { cutText } from "~/kit/cut-text"
 
@@ -54,6 +57,7 @@ export interface Ctx {
   ui: Ui
   setUi: Dispatch<SetStateAction<Ui>>
   open: (dialog: Dialog) => void
+  press: Live["press"]
 }
 
 const FRESH: Ui = { all: false, full: new Set(), checks: false }
@@ -110,7 +114,7 @@ function review(channel: Channel, task: Task, m: Maker, x: Ctx): string {
           ? t("panels.task.review.unworked")
           : t("panels.task.review.waits")
   const approve = () => {
-    x.actions.approveTask(channel.code, task.id, true)
+    if (!x.press((on) => x.actions.approveTask(channel.code, task.id, true, on))) return
     x.toast(t("panels.task.approved", { task: String(task.id) }))
   }
   return card([
@@ -159,9 +163,9 @@ export function taskPage(channel: Channel, id: number, m: Maker, x: Ctx): TaskTe
   const may = !memberOf(channel, channel.you)?.readOnly
   const open = may && task.status !== "done"
   const parts = detailParts(inert(wordsRaw(task.title)), task.detail ? inert(wordsRaw(task.detail)) : undefined)
-  const facts = [`T${task.id}`, statusWord(task), task.archived ? t("panes.page.archived") : "", taskSince(task.updatedAt)]
+  const facts = [`T${task.id}`, statusWord(task), task.archived ? t("panes.page.archived") : "", taskSince(task.updatedAt), inert(roundWords(task.onScreen))]
   const status =
-    task.status === "done" ? m.act(t("panels.task.reopen"), () => actions.setTaskStatus(code, id, "todo")) : m.act(t("panels.task.mark.done"), () => actions.setTaskStatus(code, id, "done"))
+    task.status === "done" ? m.act(t("panels.task.reopen"), () => actions.reopenTask(code, id)) : m.act(t("panels.task.mark.done"), () => void x.press((on) => actions.finishTask(code, id, on)))
   const acts = [
     may ? main(status) : "",
     m.act(t("panels.task.conversation"), () => x.go({ to: "where", where: { kind: "task", task: id } })),
@@ -211,7 +215,7 @@ export function taskPage(channel: Channel, id: number, m: Maker, x: Ctx): TaskTe
     const meta = [s.by ? nickname(channel, s.by) : "", stepState(s, x.now) ?? ""].filter(Boolean).join(" · ")
     const why = s.held ?? s.wait
     const wait = why ? `: ${inert(wordsPlain(why.reason, channel.nicknames))}` : ""
-    const end = s.yours ? ` · ${m.act(t("panels.task.step.end"), () => actions.endStep(code, id, s.id))}` : ""
+    const end = s.yours ? ` · ${m.act(t("panels.task.step.end"), () => void x.press((on) => actions.endStep(code, id, s.id, on)))}` : ""
     return `- [${s.state === "done" ? "x" : " "}] ${inert(wordsRaw(s.words))}${meta ? ` · ${meta}${wait}` : ""}${end}`
   })
   const notes = task.notes.map((n) => `**@${n.by}** ${inert(wordsRaw(n.text))}`)
@@ -322,9 +326,12 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
   const now = useTaskNow()
   const [ui, setUi] = useState<Ui>(FRESH)
   const [dialog, setDialog] = useState<Dialog | null>(null)
-  const x = useMemo((): Ctx => ({ actions, go, toast, now, ui, setUi, open: setDialog }), [actions, go, toast, now, ui])
   const kind = view.kind
   const id = view.kind === "task" ? view.task : 0
+  const task = kind === "task" ? channel.tasks.find((k) => k.id === id) : undefined
+  const live = useShown(channel.code, id, task?.onScreen)
+  const { press } = live
+  const x = useMemo((): Ctx => ({ actions, go, toast, now, ui, setUi, open: setDialog, press }), [actions, go, toast, now, ui, press])
   const repo = view.kind === "task" ? "" : view.repo
   const number = view.kind === "task" ? 0 : view.number
   const built = useMemo(() => {
@@ -332,11 +339,11 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
     const text = kind === "task" ? taskPage(channel, id, m, x) : { head: kind === "pr" ? prPage(channel, repo, number, m, x) : issuePage(channel, repo, number, m, x), body: "", rest: "" }
     return { ...text, seal: m.seal }
   }, [channel, kind, id, repo, number, x])
-  const task = kind === "task" ? channel.tasks.find((k) => k.id === id) : undefined
   const close = () => setDialog(null)
+  const [asShown, lookAgain] = useAsShown(dialog === "send-back" || dialog === "delete", live.on, task?.onScreen)
   const sendBack = (why: string) => {
     if (!task) return
-    actions.approveTask(channel.code, task.id, false, why)
+    if (!actions.approveTask(channel.code, task.id, false, asShown, why)) return lookAgain()
     close()
     toast(task.owner ? t("panels.task.sent.back.to", { task: String(task.id), name: nickname(channel, task.owner) }) : t("panels.task.sent.back", { task: String(task.id) }))
   }
@@ -345,14 +352,14 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
       <Assign channel={channel} task={task} open={dialog === "assign"} onClose={close} />
       <PickReviewer channel={channel} task={task} open={dialog === "reviewer"} onClose={close} />
       <EditTask channel={channel} task={task} open={dialog === "edit"} onClose={close} />
-      <Cancel channel={channel} task={task} open={dialog === "cancel"} onClose={close} />
+      <Cancel channel={channel} task={task} live={live} open={dialog === "cancel"} onClose={close} />
       <Confirm
         open={dialog === "delete"}
         title={t("panels.task.delete.title", { task: String(task.id) })}
         sub={t("panels.task.delete.sub")}
         action={t("panels.task.delete.yes")}
         onConfirm={() => {
-          actions.deleteTask(channel.code, task.id)
+          if (!actions.deleteTask(channel.code, task.id, asShown)) return lookAgain()
           close()
         }}
         onClose={close}

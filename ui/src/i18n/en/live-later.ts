@@ -59,7 +59,6 @@ const words = {
   "live.rare.message.not.loaded": "that message isn't loaded",
   "live.rare.step.gone": "that step is gone",
   "live.rare.terminal.only": "this one can only be answered in the terminal",
-  "live.rare.task.waits": "a task waits on its own, when something holds it",
   "live.account.enroll.desktop": "signing in as one of your devices works in the Channels desktop app",
   "live.account.enroll.failed": "Couldn't sign in as one of your devices: {why}",
   "live.account.enroll.gone": "Your other computer turned this one away, or the ask ran out",

@@ -1,6 +1,18 @@
 import "~/i18n/en/live-later"
 import { memberName } from "@kiwi/app/format.ts"
-import { ANYONE, approveTask as approving, cancelTask as cancelling, changeReviewer, closeLanding, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
+import {
+  ANYONE,
+  approveTask as approving,
+  cancelTask as cancelling,
+  changeReviewer,
+  closeLanding,
+  deleteTask as deleting,
+  endStep as endingStep,
+  finishTask as finishing,
+  sendBackTask,
+  type OnScreen,
+  type TaskSend,
+} from "@kiwi/channel/task-actions.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
@@ -17,13 +29,21 @@ import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
 import { ownPrefs, setPrefs } from "~/live/prefs"
 import { muteKey } from "~/live/mute"
+import { unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
 import type { Run } from "~/live/store"
-import type { TaskStatus, UpdateCheck } from "~/model"
+import type { UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 
 async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
   for (const { body, opts } of all) await run.send(body, opts)
+}
+
+async function decides(run: Run, id: number, on: OnScreen | undefined, decision: TaskSend, ...after: TaskSend[]): Promise<void> {
+  unlessChanged(run, id, on)
+  const seq = await run.send(decision.body, decision.opts)
+  await unlessRefused(run.code, id, on, seq)
+  await sends(run, ...after)
 }
 
 export async function approveCompact(code: string, proposal: number): Promise<void> {
@@ -41,22 +61,22 @@ export async function askCompact(code: string): Promise<void> {
   announce(lead ? t("live.rare.asked.summary", { name: memberName(run.state.members.get(lead), lead) }) : t("live.rare.asked.agents.summary"))
 }
 
-export async function cancelTask(code: string, id: number, why: string): Promise<void> {
+export async function cancelTask(code: string, id: number, why: string, on: OnScreen | undefined): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
   const note = why.trim()
   if (!note) throw new Error(t("live.rare.say.why.cancelled"))
-  await sends(run, cancelling(task, note, run.me), closedDigest(run.state, [...run.messages], task, { by: run.me, cancelled: note }))
+  await decides(run, id, on, cancelling(task, note, run.me, on), closedDigest(run.state, [...run.messages], task, { by: run.me, cancelled: note }))
 }
 
-export async function closeTask(code: string, id: number, why: string): Promise<void> {
+export async function closeTask(code: string, id: number, why: string, on: OnScreen | undefined): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
   const note = why.trim()
   if (!note) throw new Error(t("live.rare.say.why.closed"))
-  await sends(run, closeLanding(task, note))
+  await decides(run, id, on, closeLanding(task, note, on))
 }
 
 export async function editTask(code: string, id: number, change: { title?: string; detail?: string }): Promise<void> {
@@ -74,12 +94,11 @@ export async function editTask(code: string, id: number, change: { title?: strin
   announce(t("live.rare.saved", { task: taskId(id) }))
 }
 
-export async function deleteTask(code: string, id: number): Promise<void> {
+export async function deleteTask(code: string, id: number, on: OnScreen | undefined): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  const to = [...new Set([task.owner, task.createdBy].filter((n): n is string => !!n && n !== run.me))]
-  await event(run, `deleted ${taskId(id)}`, { op: "task.delete", task: id }, to)
+  await decides(run, id, on, deleting(task, run.me, on))
   announce(t("live.rare.deleted", { task: taskId(id) }))
 }
 
@@ -185,32 +204,33 @@ export async function answerPermission(code: string, id: string, allow: boolean)
   return run.send(allow ? ALLOW_ONCE : DENY, { to: [m.from], re: [m.seq], kind: "msg", side: true, perm })
 }
 
-const STATES: Partial<Record<TaskStatus, "todo" | "doing" | "review" | "done">> = { todo: "todo", doing: "doing", review: "review", done: "done" }
-
-export async function approveTask(code: string, id: number, approve: boolean, why?: string): Promise<void> {
+export async function approveTask(code: string, id: number, approve: boolean, on: OnScreen | undefined, why?: string): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  if (approve) await sends(run, approving(task), closedDigest(run.state, [...run.messages], task, { by: run.me }))
-  else await sends(run, sendBackTask(task, why?.trim() || SENT.sentBack))
+  if (approve) await decides(run, id, on, approving(task, on), closedDigest(run.state, [...run.messages], task, { by: run.me }))
+  else await decides(run, id, on, sendBackTask(task, why?.trim() || SENT.sentBack, on))
 }
 
-export async function endStep(code: string, id: number, step: string): Promise<void> {
+export async function endStep(code: string, id: number, step: string, on: OnScreen | undefined): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
   const wrong = landedStepRefusal(task, step)
   if (wrong) throw new Error(wrong)
-  const to = [...new Set([task.owner, task.lander, ...(task.steps ?? []).map((x) => x.by)].filter((n): n is string => !!n && n !== run.me))]
-  await run.send(`${taskId(id)} step ${step} done`, { kind: "event", ev: { op: "task.landed", task: id, step }, ...(to.length ? { to } : {}) })
+  await decides(run, id, on, endingStep(task, step, run.me, on))
 }
 
-export async function setTaskStatus(code: string, id: number, status: TaskStatus): Promise<void> {
+export async function finishTask(code: string, id: number, on: OnScreen | undefined): Promise<void> {
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  const state = STATES[status]
-  if (!state) throw new Error(t("live.rare.task.waits"))
-  const to = task.owner && task.owner !== run.me ? [task.owner] : undefined
-  await event(run, `${taskId(id)} ${state}`, { op: "task.update", task: id, state }, to)
+  await decides(run, id, on, finishing(task, run.me, on))
+}
+
+export async function reopenTask(code: string, id: number): Promise<void> {
+  const run = need(code)
+  const task = run.state.tasks.get(id)
+  if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
+  await event(run, `${taskId(id)} todo`, { op: "task.update", task: id, state: "todo" }, task.owner && task.owner !== run.me ? [task.owner] : undefined)
 }
