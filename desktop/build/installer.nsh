@@ -26,28 +26,31 @@
     ${OrIf} $4 = $6
       ${Continue}
     ${EndIf}
-    System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p .r5'
+    StrCpy $5 0
+    !if ${_END} == 1
+      System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r4) p .r5'
+    !endif
+    ${If} $5 P= 0
+      System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p .r5'
+    ${EndIf}
     ${If} $5 P= 0
       ${Continue}
     ${EndIf}
     System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r3, *i ${NSIS_MAX_STRLEN}) i .r9'
+    ${If} $9 <> 0
+      !insertmacro longPath $3
+      StrCpy $8 $3 $7
+      ${If} $8 == $ownFolder
+        IntOp $ownRunning $ownRunning + 1
+        !if ${_END} == 1
+          System::Call 'kernel32::TerminateProcess(p r5, i 1) i .r9'
+          ${If} $9 <> 0
+            System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+          ${EndIf}
+        !endif
+      ${EndIf}
+    ${EndIf}
     System::Call 'kernel32::CloseHandle(p r5)'
-    ${If} $9 = 0
-      ${Continue}
-    ${EndIf}
-    !insertmacro longPath $3
-    StrCpy $8 $3 $7
-    ${If} $8 == $ownFolder
-      IntOp $ownRunning $ownRunning + 1
-      !if ${_END} == 1
-        System::Call 'kernel32::OpenProcess(i 0x100001, i 0, i r4) p .r5'
-        ${If} $5 P<> 0
-          System::Call 'kernel32::TerminateProcess(p r5, i 1)'
-          System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
-          System::Call 'kernel32::CloseHandle(p r5)'
-        ${EndIf}
-      !endif
-    ${EndIf}
   ${Loop}
   System::Free $0
 !macroend
