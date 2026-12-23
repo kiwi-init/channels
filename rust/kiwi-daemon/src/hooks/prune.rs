@@ -317,7 +317,16 @@ mod tests {
 
     fn write(home: &Path, file: &str, text: &str, age: Duration) {
         let path = home.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        let name = path.file_name().unwrap();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let there = e.unwrap().file_name();
+            assert!(
+                there == name || !there.eq_ignore_ascii_case(name),
+                "{file} and {there:?} are one file where case is ignored"
+            );
+        }
         std::fs::write(&path, text).unwrap();
         File::options()
             .write(true)
@@ -402,9 +411,9 @@ mod tests {
             ("hook-state/s.42.answering", "43"),
             ("hook-state/s.pid.answering", "pid"),
             ("hook-state/sub/main.wren.s.persona", "none"),
-            ("listen-hooks/a.b.txt", "42"),
-            ("listen-hooks/main.wren.pending", "42"),
-            ("listen-hooks/main.wren.s", "42"),
+            ("listen-hooks/a.b.txt", "42\nblock"),
+            ("listen-hooks/main.wren.pending", "42\nblock"),
+            ("listen-hooks/main.wren.s", "42\nblock"),
             ("listen-hooks/main.wren.s.delivered", "7 0 other wren"),
             ("listen-hooks/main.wren.s.persona", "none"),
             ("listen-hooks/main.wren.s.draft.pending", "42\nmy notes"),
@@ -417,8 +426,8 @@ mod tests {
                 "my notes",
             ),
             (
-                "listen-hooks/main.wren.s.0B9F5A52-6C1E-4D0E-9A53-2F7C1D8E4B01.pending",
-                "42",
+                "listen-hooks/main.wren.s.0B9F5A52-6C1E-4D0E-9A53-2F7C1D8E4B03.pending",
+                "42\nblock",
             ),
             ("listen-hooks/notes", "42"),
             ("listen-hooks/notes.heard", "I heard this"),
