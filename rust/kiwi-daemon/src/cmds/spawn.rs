@@ -237,7 +237,12 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
         .stdin(Stdio::null())
         .output()
     {
-        Ok(o) if o.status.success() => WorktreeOutcome::Created(dir.to_path_buf()),
+        Ok(o) if o.status.success() => match crate::worktree::record_made(dir) {
+            Ok(()) => WorktreeOutcome::Created(dir.to_path_buf()),
+            Err(e) => {
+                WorktreeOutcome::Failed(format!("couldn't note that Kiwi made {dir_str}: {e}"))
+            }
+        },
         Ok(o) => {
             let said: String = String::from_utf8_lossy(&o.stderr)
                 .trim()
@@ -1855,9 +1860,7 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .as_ref()
                 .and_then(|v| v["data"]["why"].as_str())
                 .unwrap_or_default();
-            lines.push(format!(
-                "its folder {kept} stays ({why_kept}); the daemon's sweep removes it once it's idle"
-            ));
+            lines.push(format!("its folder {kept} stays: {why_kept}"));
         } else if entry_dir.is_none() {
             lines.push(format!(
                 "its folder stays: this computer has no runner listed for @{name}"

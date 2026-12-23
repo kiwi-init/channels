@@ -37,7 +37,9 @@ import org.json.JSONObject
 import com.kiwiinit.channels.R
 import com.kiwiinit.channels.model.Words
 
-class EngineException(message: String) : Exception(message)
+open class EngineException(message: String) : Exception(message)
+
+class SentException(message: String) : EngineException(message)
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 class Engine(private val app: Context, private val words: () -> Words, private val onPush: (Push) -> Unit, private val onLost: () -> Unit) {
@@ -111,7 +113,8 @@ class Engine(private val app: Context, private val words: () -> Words, private v
             throw EngineException(words()(R.string.engine_unreadable, e.message.orEmpty()))
         }
         if (reply["ok"]?.jsonPrimitive?.booleanOrNull != true) {
-            throw EngineException(reply["error"]?.jsonPrimitive?.contentOrNull ?: words()(R.string.something_wrong))
+            val why = reply["error"]?.jsonPrimitive?.contentOrNull ?: words()(R.string.something_wrong)
+            throw if (reply["sent"]?.jsonPrimitive?.booleanOrNull == true) SentException(why) else EngineException(why)
         }
         return reply["value"] ?: JsonNull
     }

@@ -61,7 +61,7 @@ export interface Picture {
   data: string;
 }
 
-export type Reply = { ok: true; value: unknown } | { ok: false; error: string };
+export type Reply = { ok: true; value: unknown } | { ok: false; error: string; sent: boolean };
 
 export type Fetched = { id: number; status: number; body: string } | { id: number; error: string };
 

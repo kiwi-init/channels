@@ -60,6 +60,8 @@ export default {
   "live.actions.agent.stopped": "{name} parado",
   "live.actions.agent.stopping": "Parando {name}",
   "live.actions.agent.not.here": "{name} não está rodando neste computador",
+  "live.computer.pair.failed": "Não deu para adicionar este computador aos seus dispositivos.",
+  "live.computer.pair.again": "O Channels tenta de novo na próxima vez que abrir.",
   "live.actions.agent.not.switched": "Agente não trocado",
   "live.actions.agent.switched": "{name} agora roda no {harness}",
   "live.actions.agent.switching": "{name} troca para o {harness} quando o turno acabar",

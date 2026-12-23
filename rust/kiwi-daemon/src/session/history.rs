@@ -106,7 +106,7 @@ pub struct Page {
     pub malformed: Vec<i64>,
 }
 
-const PAGE_LIMIT: i64 = 1_000;
+pub const PAGE_LIMIT: i64 = 1_000;
 
 fn safe_int(v: Option<&Value>) -> Option<i64> {
     v.and_then(Value::as_i64)
@@ -217,6 +217,38 @@ pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refus
             }
         }
         if since <= from || since >= page.head {
+            break;
+        }
+    }
+    Ok(page)
+}
+
+pub async fn range(a: &mut Access, since: i64, through: i64, now: i64) -> Result<Page, Refusal> {
+    let mut since = since;
+    let mut page = Page {
+        head: through,
+        through: since,
+        ..Page::default()
+    };
+    while since < through {
+        let from = since;
+        let limit = (through - since).min(PAGE_LIMIT);
+        let got = a
+            .request(
+                "/messages",
+                Call {
+                    params: vec![("since", since.to_string()), ("limit", limit.to_string())],
+                    ..Call::default()
+                },
+            )
+            .await?;
+        let mut envelopes = list_in(&got, "GET /messages", &a.relay)?;
+        envelopes.retain(|e| safe_int(e.get("seq")).is_some_and(|s| s > from && s <= through));
+        if page.first.is_none() {
+            page.first = envelopes.first().and_then(|e| safe_int(e.get("seq")));
+        }
+        take(a, &envelopes, &mut since, &mut page, now).await;
+        if since <= from {
             break;
         }
     }

@@ -50,12 +50,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: darwin-arm64, os: depot-macos-26, target: aarch64-apple-darwin }
-          - { name: darwin-x64, os: depot-macos-26, target: x86_64-apple-darwin }
-          - { name: linux-x64, os: depot-ubuntu-24.04, target: x86_64-unknown-linux-musl }
-          - { name: linux-arm64, os: depot-ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { name: windows-x64, os: depot-windows-2025, target: x86_64-pc-windows-msvc, exe: .exe }
-          - { name: windows-arm64, os: depot-windows-2025, target: aarch64-pc-windows-msvc, exe: .exe, cross: true }
+          - { name: darwin-arm64, os: macos-26, target: aarch64-apple-darwin }
+          - { name: darwin-x64, os: macos-26, target: x86_64-apple-darwin }
+          - { name: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, exe: .exe }
+          - { name: windows-arm64, os: windows-2025, target: aarch64-pc-windows-msvc, exe: .exe, cross: true }
     defaults:
       run:
         shell: bash

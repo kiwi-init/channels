@@ -38,13 +38,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Depot CI's Mac legs passed on this commit too
-        if: github.event_name == 'workflow_run'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-        run: bash scripts/ci-passed.sh "$SHA" "ci / ci-ok"
-
       - name: Publish only what main's full CI passed, and only when the UI changed
         id: gate
         env:

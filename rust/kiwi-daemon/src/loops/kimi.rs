@@ -40,7 +40,7 @@ const WORKING_EVENTS: [&str; 6] = [
 ];
 
 /// `kimiHome`.
-fn kimi_home(env: &BTreeMap<String, String>) -> PathBuf {
+pub(crate) fn kimi_home(env: &BTreeMap<String, String>) -> PathBuf {
     match files::var(env, "KIMI_CODE_HOME") {
         Some(d) => PathBuf::from(d),
         None => files::home_of(env).join(".kimi-code"),

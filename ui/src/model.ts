@@ -714,6 +714,7 @@ export interface Channel {
   nicknames: ReadonlyMap<string, string>
   messages: Message[]
   since?: number
+  partial?: true
   leftOut?: Message[]
   tasks: Task[]
   taskGroups: TaskGroup[]

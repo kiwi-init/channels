@@ -66,7 +66,8 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
   rmSync(data, { recursive: true, force: true });
   throw e;
 });
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const page = await context.newPage();
 await pageErrors(page, (e) => errors.push(`${at}: ${e}`));
 page.on("console", (m) => {
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
@@ -361,6 +362,75 @@ try {
   await shot("answered");
   step(at);
 
+  at = "the v2 Board: every button works, an answer lands under Decided, and a decision opens its message";
+  const v2 = await context.newPage();
+  await pageErrors(v2, (e) => errors.push(`${at}: ${e}`));
+  await v2.goto(`${BASE}?v2=1`);
+  const rail = v2.getByRole("complementary", { name: "Threads and agents" });
+  const main = v2.locator(".v2-main");
+  const openBoard = async () => {
+    await rail.getByRole("button", { name: "Board", exact: true }).click({ timeout: 30000 });
+    await main.getByRole("heading", { name: "Board", exact: true }).waitFor({ timeout: 15000 });
+  };
+  const section = (name: string) => main.locator("section.v2-specs-group").filter({ has: v2.getByRole("heading", { name: new RegExp(`^${name}`) }) });
+  const line = (name: string, text: string) => section(name).locator("li").filter({ hasText: text });
+  const newSpec = async (words: string, title: string): Promise<string> => {
+    await openBoard();
+    await main.getByRole("button", { name: "New spec" }).click();
+    await main.getByRole("textbox", { name: "What do you want?" }).fill(words);
+    await main.getByRole("button", { name: "Post and start the draft" }).click();
+    const seq = await poll(`the agent hears "${words}"`, CALL_MS, 200, async () => {
+      const found = (await said("bot")).find((m) => m.body === words);
+      return found ? { done: true, value: String(found.seq) } : { done: false, seen: "nothing yet" };
+    });
+    await kiwi(["-c", "smoke", "--as", "bot", "spec", "write", seq, `# ${title}\n\nPeople copy it by hand.\n\n## Done when\n- [ ] the list is saved`]);
+    await kiwi(["-c", "smoke", "--as", "bot", "spec", "ready", seq]);
+    return seq;
+  };
+  const exported = await newSpec("let me save the list", "Export the list");
+  await newSpec("let me print the list", "Print the list");
+  await openBoard();
+  await section("Needs you").getByRole("button", { name: "Approve all 2" }).click();
+  await section("Needs you").getByRole("button", { name: "Undo all" }).click();
+  await line("Needs you", "Export the list").getByRole("button", { name: "Approve", exact: true }).click();
+  await line("Needs you", "Export the list").getByRole("button", { name: "Undo", exact: true }).click();
+  for (const title of ["Export the list", "Print the list"]) {
+    await line("Needs you", title).getByRole("button", { name: "Approve", exact: true }).click();
+    await line("Decided", `Approved: ${title}`).filter({ hasText: "People copy it by hand." }).waitFor({ timeout: 15000 });
+    await line("Open", title).waitFor({ timeout: 15000 });
+  }
+  const saving = /\bT(\d+)\b/.exec(await kiwi(["-c", "smoke", "--as", "bot", "task", "add", "Save the list", "--owner", "bot", "--ask", exported]))?.[1];
+  if (saving === undefined) throw new Error("kiwi task add printed no task id for the exported list");
+  await kiwi(["-c", "smoke", "--as", "bot", "ask-human", "Save it as CSV or JSON?", "--holds", `T${saving}`, "--option", "CSV", "--option", "JSON"]);
+  await line("Needs you", "Save it as CSV or JSON?").getByRole("button").click();
+  await v2.getByRole("button", { name: "CSV" }).first().click({ timeout: 15000 });
+  await openBoard();
+  const decision = line("Decided", "Save it as CSV or JSON?");
+  await decision.filter({ hasText: "CSV" }).waitFor({ timeout: 15000 });
+  await line("Needs you", "Save it as CSV or JSON?").waitFor({ state: "detached", timeout: 15000 });
+  await kiwi(["-c", "smoke", "--as", "bot", "spec", "tick", exported, "the list is saved"]);
+  await kiwi(["-c", "smoke", "--as", "bot", "task", "done", `T${saving}`]);
+  await line("Done", "Export the list").waitFor({ timeout: 15000 });
+  const decided = section("Decided");
+  if (await line("Decided", "Accepted: Export the list").count()) throw new Error("a spec that closed by itself shows as a decision somebody made");
+  const rows = await decided.locator("li").count();
+  if (rows !== 3) throw new Error(`Decided shows ${rows} rows before Show more, not 3`);
+  await decided.getByRole("button", { name: /^Show \d+ more$/ }).click();
+  await line("Decided", "Approved: Smoke").waitFor({ timeout: 5000 });
+  if (process.env.SMOKE_SHOTS) await v2.screenshot({ path: join(process.env.SMOKE_SHOTS, "board.png") });
+  await decided.getByRole("button", { name: "Show fewer" }).click();
+  if ((await decided.locator("li").count()) !== 3) throw new Error("Show fewer left the whole list open");
+  await decision.getByRole("button").click();
+  await main.locator(`article.msg`).filter({ hasText: "Save it as CSV or JSON?" }).first().waitFor({ timeout: 15000 });
+  await openBoard();
+  await line("Decided", "Approved: Print the list").getByRole("button").click();
+  await main.getByText("the list is saved").first().waitFor({ timeout: 15000 });
+  await openBoard();
+  await line("Open", "Smoke").getByRole("button").click();
+  await main.getByText("the smoke passes").first().waitFor({ timeout: 15000 });
+  await v2.close();
+  step(at);
+
   at = "an agent proposes a compact, the owner approves it, and the history folds";
   const proposed = await kiwi(["-c", "smoke", "--as", "bot", "compact", `Smoke summary: T${task} is open, asked in #${ask}.`]);
   if (!proposed.includes("proposed #")) throw new Error(`kiwi compact did not propose: ${proposed.trim()}`);
@@ -418,7 +488,12 @@ try {
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);
 } finally {
-  if (errors.length) await page.screenshot({ path: join(tmpdir(), "kiwi-app-smoke-failure.png") }).catch(() => {});
+  if (errors.length)
+    await context
+      .pages()
+      .at(-1)
+      ?.screenshot({ path: join(tmpdir(), "kiwi-app-smoke-failure.png") })
+      .catch(() => {});
   await browser.close();
   relay.kill();
   rmSync(data, { recursive: true, force: true });

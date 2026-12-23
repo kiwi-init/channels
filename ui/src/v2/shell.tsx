@@ -26,6 +26,7 @@ import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
 import { WindowControls } from "~/shell/rail"
 import { isSideKey } from "~/shell/side"
+import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
@@ -79,6 +80,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
   const [column, setColumn] = useState(storedColumn)
   const channel = app.channel
+  useWantedJump(channel ?? null, find.jump, find.setJump)
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
@@ -86,6 +88,8 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     <Title value={thread.title} />
   ) : nav.tab === "chat" && nav.where.kind === "dm" ? (
     nickname(channel, nav.where.with)
+  ) : view?.kind === "specs" ? (
+    t("v2.board")
   ) : view || place ? (
     placeName(channel, nav)
   ) : null
@@ -566,6 +570,10 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
             <span className="v2-rail-count num is-needs">{asks}</span>
           </button>
         )}
+        <button type="button" className={cx("v2-rail-row", nav.tab === "specs" && nav.spec === undefined && "is-current")} onClick={() => leave(() => go({ to: "spec", ask: null }))}>
+          <span className="v2-dot is-todo" aria-hidden="true" />
+          <span className="v2-rail-name">{t("v2.board")}</span>
+        </button>
         <GithubRow channel={channel} onPick={leave} />
       </div>
       <SpecsSection channel={channel} onPick={() => leave(() => {})} />

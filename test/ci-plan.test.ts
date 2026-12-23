@@ -66,7 +66,7 @@ describe("which jobs CI runs (T5174)", () => {
     expect(() => plan({ EVENT: "workflow_dispatch", JOBS: "iphone" })).toThrow("no job named iphone");
   });
 
-  test("GitHub Actions plans only the jobs it has, and Depot CI only its Mac jobs", () => {
+  test("GitHub Actions plans only the jobs it has, and Depot CI only its own", () => {
     for (const { path, ci, script } of sides) {
       const own = Object.keys(ci.jobs).filter((j) => j !== "plan" && j !== "ci-ok");
       expect(Object.keys(planOf(script, { EVENT: "push" })).sort(), path).toEqual(own.sort());

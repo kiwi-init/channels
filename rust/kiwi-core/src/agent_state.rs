@@ -154,7 +154,7 @@ fn in_my_thread(state: Option<&ChannelState>, seq: i64, me: &str) -> bool {
     })
 }
 
-fn mentions_me(m: &Message, me: &str) -> bool {
+pub fn mentions_me(m: &Message, me: &str) -> bool {
     mentions_of(&m.body).contains(&js::lower(me))
 }
 

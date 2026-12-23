@@ -477,18 +477,25 @@ pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Resu
     };
     let root = crate::paths::agents_dir(&shared.home);
     let t = tree.clone();
-    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root))
+    let live = shared.folders_in_use();
+    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root, &live))
         .await
         .map_err(|e| fail(e.to_string()))?;
     match r {
-        worktree::Removal::Removed => done(
-            format!("ended {agent} and removed {}", tree.display()),
-            json!({ "ended": agent, "removed": tree }),
-        ),
-        worktree::Removal::Kept(why) => Ok(json!({
-            "text": format!("ended {agent}; kept {} ({why}): commit or discard it, and the next sweep removes it", tree.display()),
-            "data": { "ended": agent, "kept": tree, "why": why }
-        })),
+        worktree::Removal::Removed => {
+            crate::log(format!("ended {agent} and removed {}", tree.display()));
+            done(
+                format!("ended {agent} and removed {}", tree.display()),
+                json!({ "ended": agent, "removed": tree }),
+            )
+        }
+        worktree::Removal::Kept(why) => {
+            crate::log(format!("ended {agent} and kept {}: {why}", tree.display()));
+            Ok(json!({
+                "text": format!("ended {agent}; kept {} ({why})", tree.display()),
+                "data": { "ended": agent, "kept": tree, "why": why }
+            }))
+        }
     }
 }
 

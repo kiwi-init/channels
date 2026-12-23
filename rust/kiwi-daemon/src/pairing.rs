@@ -404,7 +404,7 @@ pub fn ensure_machine(home: &Path, relay: &str) -> Result<Machine, String> {
     Ok(m)
 }
 
-fn key_ok(s: &str) -> bool {
+pub(crate) fn key_ok(s: &str) -> bool {
     s.len() == 43
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
@@ -539,6 +539,60 @@ pub fn adopt(
         ));
     }
     save_machine(home, &paired)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub pk: String,
+    pub name: String,
+}
+
+fn owner_of(m: &Machine) -> Option<Owner> {
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    if let Some(p) = present(device_person(m)).or_else(|| present(m.get("person"))) {
+        return Some(Owner {
+            pk: text(p, "pk"),
+            name: text(p, "name"),
+        });
+    }
+    let cert = m.get("cert").filter(|c| truthy(Some(c)))?;
+    Some(Owner {
+        pk: text(cert, "pk"),
+        name: String::new(),
+    })
+}
+
+pub enum ForLogin {
+    New { machine: Machine, label: String },
+    Owned { label: String, owner: Owner },
+}
+
+pub fn login_machine(home: &Path, relay: &str) -> Result<ForLogin, String> {
+    let here = load_machine(home)?;
+    let mut machine = new_machine(relay)?;
+    let kept = here.as_ref().and_then(|m| m.get("label"));
+    if let Some(label) = kept.filter(|l| l.is_string()) {
+        machine.insert("label".into(), label.clone());
+    }
+    let label = machine.get("label").map(js_text).unwrap_or_default();
+    Ok(match here.as_ref().and_then(owner_of) {
+        Some(owner) => ForLogin::Owned { label, owner },
+        None => ForLogin::New { machine, label },
+    })
+}
+
+pub fn keep_login(home: &Path, machine: &Machine) -> Result<Option<Owner>, String> {
+    let _held = PAIRING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(owner) = load_machine(home)?.as_ref().and_then(owner_of) {
+        return Ok(Some(owner));
+    }
+    save_machine(home, machine)?;
+    Ok(None)
 }
 
 pub fn unpair(home: &Path) -> Result<Option<Machine>, String> {

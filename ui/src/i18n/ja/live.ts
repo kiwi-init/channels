@@ -60,6 +60,8 @@ export default {
   "live.actions.agent.stopped": "{name} を停止しました",
   "live.actions.agent.stopping": "{name} を停止しています",
   "live.actions.agent.not.here": "{name} はこのコンピューターで動いていません",
+  "live.computer.pair.failed": "このコンピューターをデバイスに追加できませんでした。",
+  "live.computer.pair.again": "次に Channels を開いたときにもう一度試します。",
   "live.actions.agent.not.switched": "エージェントを切り替えられませんでした",
   "live.actions.agent.switched": "{name} は {harness} で動いています",
   "live.actions.agent.switching": "{name} は今のターンが終わると {harness} に切り替わります",

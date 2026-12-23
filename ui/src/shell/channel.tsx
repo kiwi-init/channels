@@ -10,8 +10,7 @@ import { later } from "~/kit/later"
 import { useMedia, WIDE } from "~/kit/media"
 import type { Channel } from "~/model"
 import { drawerNews } from "~/live/links"
-import { dropMessage, findWanted, specOfWanted, useWantedMessage } from "~/live/open-message"
-import { sameWhere, useGo, useNav, useActions } from "~/nav"
+import { sameWhere, useGo, useNav } from "~/nav"
 import { whereKey } from "~/places"
 import { useSidebarHidden } from "@kiwi/app/sidebar-hidden.ts"
 import { Frame } from "~/shell/frame"
@@ -23,6 +22,7 @@ import { Sidebar } from "~/shell/sidebar"
 import { ModalView } from "~/shell/modal-view"
 import { useTabs } from "~/shell/top-layout"
 import { ActivityButton } from "~/chat/events"
+import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 
 const Panes = later(() => import("~/panes/panes").then((m) => m.Panes))
@@ -45,7 +45,6 @@ function KeptSpecs({ channel, shown }: { channel: Channel; shown: boolean }) {
 export function ChannelScreen({ channel }: { channel: Channel }) {
   const nav = useNav()
   const go = useGo()
-  const actions = useActions()
   const hidden = useSidebarHidden()
   const tabs = useTabs()
   const [jumpAt, setJumpAt] = useState<{ jump: Jump; visit: number } | null>(null)
@@ -62,32 +61,7 @@ export function ChannelScreen({ channel }: { channel: Channel }) {
   const [keptAt, setKeptAt] = useState<{ code: string; tabs: readonly KeptTab[] }>({ code: channel.code, tabs: [] })
   const kept = keptAt.code === channel.code ? keptAt.tabs : []
   if (keptAt.code !== channel.code || (board && !kept.includes(board))) setKeptAt({ code: channel.code, tabs: board && !kept.includes(board) ? [...kept, board] : kept })
-  const wanted = useWantedMessage()
-  const found = findWanted(wanted, channel.code, channel.messages, channel.since)
-  const target = found.kind === "found" ? found.m : null
-  const root = specOfWanted(wanted, channel.code, target, (seq) => (channel.specs ?? []).some((s) => s.ask === seq))
-  const anchor = root === undefined ? target : null
-  const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(anchor.where, nav.where)
-  if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })
-  const earlierTo = actions.earlierTo
-  useEffect(() => {
-    if (!wanted || found.kind !== "older" || root !== undefined) return
-    void earlierTo(wanted.code, wanted.seq).then((held) => {
-      if (!held) dropMessage(wanted)
-    })
-  }, [wanted, found.kind, earlierTo, root])
-  useEffect(() => {
-    if (!wanted) return
-    if (root !== undefined) {
-      go({ to: "spec", ask: root, part: "spec" })
-      return dropMessage(wanted)
-    }
-    if (found.kind === "missing") return dropMessage(wanted)
-    if (!anchor) return
-    if (!atAnchor) return go({ to: "where", where: anchor.where, replace: true })
-    if (jump?.m.seq !== anchor.seq) return
-    dropMessage(wanted)
-  }, [wanted, found.kind, anchor, root, atAnchor, jump, go])
+  useWantedJump(channel, jump, setJump)
   const room = nav.where.kind === "room" ? nav.where.room : null
   const gone = room !== null && !channel.loading && channel.connection === "live" && nav.tab === "chat" && !channel.rooms.some((r) => r.id === room)
   useEffect(() => {

@@ -27,11 +27,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux, os: depot-ubuntu-24.04 }
-          - { name: mac, os: depot-macos-26 }
-          - { name: windows, os: depot-windows-2025 }
+          - { name: linux, os: ubuntu-24.04 }
+          - { name: mac, os: macos-26 }
+          - { name: windows, os: windows-2025 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash

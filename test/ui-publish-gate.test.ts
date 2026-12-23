@@ -110,13 +110,12 @@ describe("the UI channel ships only what main's full CI passed (T904)", () => {
       expect(cond).toContain(part);
   });
 
-  test("after GitHub's ci, it also waits for Depot CI's ci / ci-ok on that commit, where the Mac legs run", () => {
-    const steps = flow.jobs["gate"]?.steps ?? [];
-    const wait = steps.findIndex((s) => s.run === 'bash scripts/ci-passed.sh "$SHA" "ci / ci-ok"');
-    expect(wait).toBeGreaterThan(-1);
-    expect(steps[wait]?.if).toBe("github.event_name == 'workflow_run'");
-    expect(steps[wait]?.env?.["SHA"]).toBe("${{ github.event.workflow_run.head_sha }}");
-    expect(steps.findIndex((s) => s.run === "bash scripts/ui-publish-gate.sh")).toBeGreaterThan(wait);
+  test("the ci run it waits for holds the Mac jobs, and ci-ok fails without them", async () => {
+    const ci = Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text()) as { jobs: Record<string, { needs?: string | string[]; "runs-on"?: string }> };
+    for (const job of ["desktop-mac", "cli-macos"]) {
+      expect(ci.jobs[job]?.["runs-on"]).toBe("macos-26");
+      expect(ci.jobs["ci-ok"]?.needs).toContain(job);
+    }
   });
 
   test("publish builds and stamps the commit CI passed, not the branch tip", () => {

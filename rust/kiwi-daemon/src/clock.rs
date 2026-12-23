@@ -22,6 +22,7 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
     let mut sweep_at = Instant::now() + SWEEP;
     let mut seats_at = Instant::now() + SEATS;
     let mut running_at = Instant::now();
+    let mut told: Vec<(std::path::PathBuf, String)> = Vec::new();
     loop {
         let now = now_ms();
         let next_job = fire_due(&shared, now);
@@ -59,10 +60,11 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
         }
         if t >= sweep_at {
             sweep_at = t + SWEEP;
-            let s = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
-            if !s.removed.is_empty() {
-                eprintln!("daemon: removed {} stale agent worktrees", s.removed.len());
+            let swept = shared.sweep(crate::worktree::SWEEP_IDLE_MS).await;
+            for (dir, why) in swept.kept.iter().filter(|k| !told.contains(*k)) {
+                crate::log(format!("kept {}: {why}", dir.display()));
             }
+            told = swept.kept;
         }
         // Expired leases go on the next read; reading here drops them now.
         let _ = shared.store.locks(now_ms());

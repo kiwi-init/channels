@@ -82,23 +82,38 @@ function holds(last: Fitted, room: number, tall: number): boolean {
 }
 
 const rows = new Map<Element, Hugged>()
-let fonts: Promise<unknown> | null = null
+const faces = new WeakSet<FontFace>()
+let known = 0
+let refitting = false
 
-function refitAfterFonts(): void {
-  if (!("fonts" in document) || document.fonts.status !== "loading") return
-  const ready = document.fonts.ready
-  if (ready === fonts) return
-  fonts = ready
-  void ready.then(() => fit(rows.keys(), true))
+function refitAll(): void {
+  if (refitting) return
+  refitting = true
+  queueMicrotask(() => {
+    refitting = false
+    fit(rows.keys(), true)
+  })
 }
 
-function fit(due: Iterable<Element>, all = false): void {
+function refitAsFontsArrive(): void {
+  if (!("fonts" in document) || document.fonts.size === known) return
+  known = document.fonts.size
+  document.fonts.forEach((face) => {
+    if (face.status === "loaded" || faces.has(face)) return
+    faces.add(face)
+    face.loaded.then(refitAll, () => {
+      // a font that never arrives changes no line
+    })
+  })
+}
+
+function fit(due: Iterable<Element>, all = false): HTMLElement[] {
   const seen = [...due].flatMap((row) => {
     const hugged = rows.get(row)
-    return hugged?.bubble.isConnected && row instanceof HTMLElement ? [{ row, hugged, tall: row.offsetHeight }] : []
+    return hugged?.bubble.isConnected && row instanceof HTMLElement ? [{ row, hugged, tall: row.offsetHeight, was: row.getBoundingClientRect().height }] : []
   })
   const rooms = new Map<Element | null, number>()
-  const stale = seen.flatMap(({ row, hugged, tall }) => {
+  const stale = seen.flatMap(({ row, hugged, tall, was }) => {
     let room = rooms.get(row.parentElement)
     if (room === undefined) {
       room = roomFor(hugged.bubble)
@@ -108,7 +123,7 @@ function fit(due: Iterable<Element>, all = false): void {
       hugged.last.room = room
       return []
     }
-    return [{ row, hugged, room }]
+    return [{ row, hugged, room, was }]
   })
   for (const { hugged } of stale) hugged.bubble.style.width = ""
   const loose = stale.map(({ row, hugged, room }) => ({ row, hugged, room, tall: row.offsetHeight, ...measure(hugged.bubble) }))
@@ -118,10 +133,41 @@ function fit(due: Iterable<Element>, all = false): void {
     if (width !== null && !kept) hugged.bubble.style.width = ""
     hugged.last = { room, tall, width: kept ? width : null, natural, grow }
   }
-  refitAfterFonts()
+  refitAsFontsArrive()
+  return stale.flatMap(({ row, was }) => (row.getBoundingClientRect().height === was ? [] : [row]))
 }
 
-const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => fit(entries.map((e) => e.target)))
+const feeds = new Set<(rows: readonly HTMLElement[]) => void>()
+
+export function onRefit(settle: (rows: readonly HTMLElement[]) => void): () => void {
+  feeds.add(settle)
+  return () => void feeds.delete(settle)
+}
+
+function settleAfter(changed: readonly HTMLElement[]): void {
+  if (!watch || changed.length === 0) return
+  for (const row of changed) watch.unobserve(row)
+  requestAnimationFrame(() => {
+    for (const row of changed) if (rows.has(row)) watch.observe(row)
+  })
+  for (const settle of feeds) settle(changed)
+}
+
+const watch: ResizeObserver | null = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => settleAfter(fit(entries.map((e) => e.target))))
+
+const lettering = ({ lang, dataset, style }: HTMLElement): string => [lang, dataset.font, style.getPropertyValue("--text-scale")].join()
+
+function refitOnNewLettering(root: HTMLElement): void {
+  let was = lettering(root)
+  new MutationObserver(() => {
+    const now = lettering(root)
+    if (now === was) return
+    was = now
+    fit(rows.keys(), true)
+  }).observe(root, { attributes: true, attributeFilter: ["lang", "data-font", "style"] })
+}
+
+if (watch && typeof MutationObserver !== "undefined") refitOnNewLettering(document.documentElement)
 
 export function useHug(ref: RefObject<HTMLElement | null>, on: boolean, content: unknown): void {
   useLayoutEffect(() => {

@@ -35,6 +35,7 @@ export default {
   "events.doc.open": "创建了 {thread} 的共享文档",
   "events.turn": "在 {commit} 完成了会话 {session} 的一轮",
   "events.turn.nocommit": "完成了会话 {session} 的一轮",
+  "events.turn.failed": "会话 {session} 中有一轮失败了",
   "events.room.rename.now": "把一个房间重命名为 #{room}（现在是 #{now}）",
   "events.room.rename": "把一个房间重命名为 #{room}",
   "events.seat.reclaim": "把{name}的席位移到了新密钥（{from} → {to}）：旧密钥已失效",

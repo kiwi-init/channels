@@ -9,13 +9,15 @@
 //! already a member resumes. `channel join` with no code reads what's waiting.
 //!
 //! Not ported yet: the legacy-seat upgrade and the session rebind on a code-less join
-//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, the
+//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, and the
 //! once/stream listener after a join for harnesses that keep one (kimi, cursor, zcode,
-//! agy, mcode, grok), and the model read from harnesses other than Claude Code.
+//! agy, mcode, grok).
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
+use crate::codex_queue::on_blocking_pool;
+use crate::harness_model;
 use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
 use crate::hooks::procs::{self, Env, Tree};
@@ -327,74 +329,21 @@ fn shell_key(who: &Here, tree: &Tree) -> Option<String> {
 
 // ---- the model and the card ----------------------------------------------------------------
 
-/// harness.ts slug: a model id as a harness writes it, one short token.
-fn slug(v: Option<&Value>) -> Option<String> {
-    let m = v?.as_str()?.trim();
-    (!m.is_empty() && m.len() <= 80 && !m.contains(char::is_whitespace)).then(|| m.to_string())
-}
-
-/// harness.ts claudeModel: the model on the last assistant line of the session's transcript.
-fn claude_model(env: &Env) -> Option<String> {
-    let dir = var(env, &["CLAUDE_CONFIG_DIR"])
-        .map(std::path::PathBuf::from)
-        .or_else(|| var(env, &["HOME", "USERPROFILE"]).map(|h| Path::new(h).join(".claude")))?;
-    let mut session = var(env, &["CLAUDE_CODE_SESSION_ID"]).map(str::to_string);
-    if session.is_none() {
-        if let Some(pid) = var(env, &["CLAUDE_PID"]).and_then(|p| p.parse::<u32>().ok()) {
-            let reg = dir.join("sessions").join(format!("{pid}.json"));
-            session = std::fs::read_to_string(reg)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .and_then(|v| v.get("sessionId")?.as_str().map(str::to_string));
-        }
-    }
-    let session = session.filter(|s| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    })?;
-    let file = std::fs::read_dir(dir.join("projects"))
-        .ok()?
-        .flatten()
-        .map(|p| p.path().join(format!("{session}.jsonl")))
-        .find(|f| f.is_file())?;
-    let text = tail(&file, 256 * 1024)?;
-    text.lines().rev().find_map(|line| {
-        if !line.contains("\"assistant\"") || !line.contains("\"model\"") {
-            return None;
-        }
-        let row: Value = serde_json::from_str(line).ok()?;
-        let assistant = row.get("type").and_then(Value::as_str) == Some("assistant")
-            || row.pointer("/message/role").and_then(Value::as_str) == Some("assistant");
-        assistant
-            .then(|| slug(row.pointer("/message/model")))
-            .flatten()
-    })
-}
-
-fn tail(file: &Path, max: u64) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(file).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// card.ts detectModel: KIWI_MODEL, else what the harness keeps (Claude Code's transcript
-/// here), waiting up to `wait_ms` for a harness that hasn't written it yet.
-async fn detect_model(env: &Env, wait_ms: i64) -> Option<String> {
+/// card.ts detectModel: KIWI_MODEL, else what the harness keeps, waiting up to `wait_ms`
+/// for a harness that hasn't written it yet.
+async fn detect_model(env: &Env, tree: &Tree<'_>, cwd: &Path, wait_ms: i64) -> Option<String> {
     if let Some(m) = var(env, &["KIWI_MODEL", "CHANNELS_MODEL"]) {
         return Some(m.to_string());
     }
+    let ask = Arc::new(harness_model::Ask::new(env, tree, cwd));
     let until = now_ms() + wait_ms;
     loop {
-        let found = if var(env, &["CLAUDECODE"]).is_some() {
-            claude_model(env)
-        } else {
-            None
-        }
-        .or_else(|| here::on_grok_bot(env, &here::hostname()).then(|| "grok-bot".into()));
+        let reader = ask.clone();
+        let found = on_blocking_pool(move || reader.model())
+            .await
+            .ok()
+            .flatten()
+            .or_else(|| here::on_grok_bot(env, &here::hostname()).then(|| "grok-bot".into()));
         if found.is_some() || now_ms() >= until {
             return found;
         }
@@ -1361,7 +1310,7 @@ async fn join_code(
             } else {
                 0
             };
-            detect_model(&w.env, wait).await
+            detect_model(&w.env, &w.tree, &c.cwd, wait).await
         }
     };
     let Some(model) = model else {
@@ -2284,6 +2233,32 @@ mod tests {
         // inviteCheck("") in TS: FNV-1a offset basis.
         assert_eq!(invite_check(""), "811c-9dc5");
         assert_eq!(invite_check("a"), "e40c-292c");
+    }
+
+    #[tokio::test]
+    async fn the_model_is_read_from_the_harness_and_none_is_found_without_one() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("config.toml"), "model = \"gpt-6\"\n").unwrap();
+        let procs = procs::fake::FakeProcs::default();
+        let tree = Tree {
+            procs: &procs,
+            pid: None,
+        };
+        let mut env = Env::from([(
+            "CODEX_HOME".to_string(),
+            home.path().to_string_lossy().into_owned(),
+        )]);
+        assert_eq!(detect_model(&env, &tree, home.path(), 0).await, None);
+        env.insert("CODEX_THREAD_ID".into(), "t-1".into());
+        assert_eq!(
+            detect_model(&env, &tree, home.path(), 0).await.as_deref(),
+            Some("gpt-6")
+        );
+        env.insert("KIWI_MODEL".into(), "said".into());
+        assert_eq!(
+            detect_model(&env, &tree, home.path(), 0).await.as_deref(),
+            Some("said")
+        );
     }
 
     #[test]

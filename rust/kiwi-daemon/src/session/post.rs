@@ -354,7 +354,7 @@ impl Session {
         let view = self.state(store, now).await?;
         let (messages, state) = (view.messages, view.state);
         let me = self.me().to_string();
-        let Some(orig) = messages.iter().find(|m| m.seq == seq).cloned() else {
+        let Some(orig) = self.message(seq, &messages, &state).await? else {
             return Err(rejected(format!("no message #{seq}")));
         };
         if orig.from != me
@@ -434,10 +434,11 @@ impl Session {
                 let answers = |m: &Message| {
                     m.kind != "event" && m.re.as_deref().is_some_and(|r| r.contains(&seq))
                 };
-                let held = (holds > 0)
-                    .then(|| messages.iter().find(|m| m.seq == holds))
-                    .flatten();
-                let first = held.filter(|h| h.from != me).and_then(|h| {
+                let held = self
+                    .message(holds, &messages, &state)
+                    .await
+                    .unwrap_or_default();
+                let first = held.as_ref().filter(|h| h.from != me).and_then(|h| {
                     messages
                         .iter()
                         .find(|m| m.from == h.from && answers(m))
@@ -511,7 +512,7 @@ impl Session {
             }
         }
         if let Some(r) = re
-            && !messages.iter().any(|m| m.seq == r)
+            && self.message(r, &messages, &state).await?.is_none()
         {
             return Err(rejected(format!("no message #{r}")));
         }
@@ -557,12 +558,16 @@ impl Session {
         } else {
             lead_for_ask(&state, &me)
         };
-        let opener_person = lead.is_some()
-            && re
-                .and_then(|r| direct_thread_start(&state, r))
-                .and_then(|start| messages.iter().find(|m| m.seq == start))
-                .and_then(|m| state.members.get(&m.from))
-                .is_some_and(is_person);
+        let start = re
+            .filter(|_| lead.is_some())
+            .and_then(|r| direct_thread_start(&state, r));
+        let opener = match start {
+            Some(start) => self.message(start, &messages, &state).await?,
+            None => None,
+        };
+        let opener_person = opener
+            .and_then(|m| state.members.get(&m.from))
+            .is_some_and(is_person);
         if let Some(lead) = lead.filter(|_| !opener_person) {
             let holds: Option<Vec<String>> = ask.holds.as_ref().map(|hs| {
                 hs.iter()

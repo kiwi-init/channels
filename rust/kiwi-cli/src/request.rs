@@ -43,6 +43,10 @@ const ENV_NAMES: &[&str] = &[
     "HOME",
     "USERPROFILE",
     "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "MINIMAX_DATA_DIR",
+    "MAVIS_DATA_DIR",
+    "MAVIS_PROFILE",
 ];
 /// Never sent: secrets that happen to share a prefix.
 const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
@@ -55,6 +59,11 @@ const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
 static STARTED: OnceLock<String> = OnceLock::new();
 
+fn sent(k: &str) -> bool {
+    let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
+    ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n)))
+}
+
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert(
@@ -65,8 +74,7 @@ pub fn env() -> Map<String, Value> {
         let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
             continue;
         };
-        let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
-        if ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n))) {
+        if sent(k) {
             m.insert(k.to_string(), Value::String(v.to_string()));
         }
     }
@@ -391,6 +399,26 @@ mod tests {
             serde_json::json!(["4"])
         );
         assert_eq!(req("task spec set 4 -").args["_"], serde_json::json!(["4"]));
+    }
+
+    #[test]
+    fn the_daemon_learns_where_each_harness_keeps_its_files() {
+        [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "GROK_HOME",
+            "XDG_DATA_HOME",
+            "KIMI_CODE_HOME",
+            "MIMOCODE_HOME",
+            "ANTIGRAVITY_APP_DATA_DIR",
+            "PI_CODING_AGENT_DIR",
+            "MINIMAX_DATA_DIR",
+            "MAVIS_DATA_DIR",
+            "MAVIS_PROFILE",
+        ]
+        .into_iter()
+        .for_each(|k| assert!(sent(k), "{k}"));
+        assert!(!sent("MINIMAX_API_KEY"));
     }
 
     #[test]
