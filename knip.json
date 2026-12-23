@@ -13,6 +13,7 @@
     "footprint",
     "pkg-config",
     "mksquashfs",
+    "reg",
     "hdiutil",
     "lsappinfo",
     "dbus-send",
