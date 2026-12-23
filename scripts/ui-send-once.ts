@@ -58,6 +58,28 @@ async function settled(page: Page, text: string, ms: number): Promise<{ rows: nu
   return last;
 }
 
+interface Lost {
+  acks: unknown[];
+  answers: unknown[];
+}
+
+function frameOf(m: string | Buffer): { t?: unknown; id?: unknown; cid?: unknown; seq?: unknown } {
+  try {
+    return JSON.parse(m.toString());
+  } catch {
+    // Not one of the app's JSON frames: nothing to read in it.
+    return {};
+  }
+}
+
+function sentOnce({ acks, answers }: Lost): string | null {
+  const seqs = new Set([...acks, ...answers]);
+  const [seq] = seqs;
+  return acks.length && answers.length && seqs.size === 1 && Number.isSafeInteger(seq) && Number(seq) > 0
+    ? null
+    : `the socket's answers said ${acks.join(", ") || "nothing"}, the posts' said ${answers.join(", ") || "nothing"}`;
+}
+
 function fromDisk(path: string): string | null {
   const file = join(DIST, normalize(path === "/" || !path.includes(".") ? "index.html" : path));
   return file.startsWith(DIST) && existsSync(file) && statSync(file).isFile() ? file : null;
@@ -74,24 +96,35 @@ try {
     return route.continue();
   });
   let lost = false;
-  let lostPosts = 0;
-  const storedAs = new Set<number | undefined>();
+  const sends = new Map<unknown, Lost>();
+  const lostBySend = (cid: unknown): Lost => {
+    const known = sends.get(cid) ?? { acks: [], answers: [] };
+    sends.set(cid, known);
+    return known;
+  };
   await context.route(
     (url) => url.pathname.endsWith("/messages"),
     async (route) => {
-      if (!lost || route.request().method() !== "POST") return route.fallback();
-      const answer: { seq?: number } = await (await route.fetch()).json();
-      storedAs.add(answer.seq);
-      lostPosts += 1;
-      return route.abort("connectionreset");
+      const req = route.request();
+      const cid = req.method() === "POST" ? frameOf(req.postData() ?? "").cid : undefined;
+      if (cid === undefined || down || (!lost && !sends.has(cid))) return route.fallback();
+      const response = await route.fetch();
+      lostBySend(cid).answers.push(frameOf(await response.body()).seq);
+      return lost ? route.abort("connectionreset") : route.fulfill({ response });
     },
   );
   await context.routeWebSocket(/\/ws\?/, (ws) => {
     const server = ws.connectToServer();
-    ws.onMessage((m) => server.send(m));
+    const cids = new Map<unknown, unknown>();
+    ws.onMessage((m) => {
+      const f = frameOf(m);
+      if (f.t === "send" && (lost || sends.has(f.cid))) cids.set(f.id, f.cid);
+      server.send(m);
+    });
     server.onMessage((m) => {
-      if (lost && typeof m === "string" && m.includes('"t":"ack"')) return;
-      ws.send(m);
+      const f = frameOf(m);
+      if (f.t === "ack" && cids.has(f.id)) lostBySend(cids.get(f.id)).acks.push(f.seq);
+      if (!lost || f.t !== "ack") ws.send(m);
     });
   });
   const page = await context.newPage();
@@ -109,9 +142,9 @@ try {
   lost = true;
   await say(page, UNSURE);
   const lostBy = Date.now() + 120_000;
-  while (lostPosts < 3 && Date.now() < lostBy) await page.waitForTimeout(250);
-  check("the relay stored a message whose every answer was lost", lostPosts >= 3 ? null : `only ${lostPosts} lost answers in 120 s`);
-  check("the relay took every retry for the same message", storedAs.size === 1 && !storedAs.has(undefined) ? null : `it answered with ${[...storedAs].join(", ") || "nothing"}`);
+  const mostPosts = () => Math.max(0, ...[...sends.values()].map((l) => l.answers.length));
+  while (mostPosts() < 3 && Date.now() < lostBy) await page.waitForTimeout(250);
+  check("the relay stored a message whose every answer was lost", mostPosts() >= 3 ? null : `only ${mostPosts()} lost answers to one message in 120 s`);
   await page.waitForTimeout(5000);
   lost = false;
   const unsure = await settled(page, UNSURE, 60_000);
@@ -163,6 +196,7 @@ try {
     const after = await settled(page, text, 15_000);
     check(`the relay holds "${text}" once`, after.rows === 1 && after.failed === 0 ? null : `${after.rows} rows, ${after.failed} failed`);
   }
+  for (const l of sends.values()) check("the socket and every retry got the same message number", sentOnce(l));
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {
   await browser.close();
