@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 
+const LAST_OUTPUT_MS = 1_000;
+
 const tail = (out: string): string => out.trim().split("\n").slice(-5).join(" | ") || "no output";
 
 export class CallTimedOut extends Error {
@@ -66,8 +68,10 @@ export function runCall(c: Call): Promise<string> {
       },
       Math.max(0, c.limitMs),
     );
+    let lastOutput: ReturnType<typeof setTimeout> | undefined;
     const done = () => {
       clearTimeout(timer);
+      clearTimeout(lastOutput);
       p.stdout.off("data", on);
       p.stderr.off("data", on);
       p.stdout.destroy();
@@ -77,12 +81,17 @@ export function runCall(c: Call): Promise<string> {
       done();
       fail(new CallNotStarted(call, e));
     });
-    p.once("exit", (code) => {
+    const ended = (code: number | null) => {
       done();
       if (late) fail(new CallTimedOut(call, out, c.limitMs));
       else if (code === 0) ok(out);
       else fail(new CallExited(call, code, out));
+    };
+    p.once("exit", (code) => {
+      clearTimeout(timer);
+      lastOutput = setTimeout(() => ended(code), LAST_OUTPUT_MS);
     });
+    p.once("close", ended);
   });
 }
 

@@ -8,6 +8,7 @@ import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { forgetChannelDrafts } from "~/chat/drafts"
+import { askGateNow } from "~/live/account"
 import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -335,6 +336,7 @@ export function makeActions(): Actions {
     linkGithub: () => attempt(t("live.actions.github.not.linked"), async () => (await account()).linkGithub()),
     signInWithGithub: () => attempt(t("live.actions.github.not.signed.in"), async () => (await account()).linkGithub()),
     cancelGithubSignIn: () => attempt(t("live.actions.github.not.signed.in"), async () => (await account()).dropGithubCode()),
+    retrySignInCheck: askGateNow,
     unlinkGithub: () => attempt(t("live.actions.github.not.unlinked"), async () => (await account()).unlinkGithub()),
     windowControl: (action) =>
       void bridge()

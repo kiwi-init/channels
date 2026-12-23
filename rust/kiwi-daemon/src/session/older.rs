@@ -47,7 +47,7 @@ impl Session {
         let read: Vec<Message> = page
             .opened
             .iter()
-            .filter_map(|o| self.reader.message(o))
+            .filter_map(|o| self.reader.older(o))
             .collect();
         Ok(Fetched {
             messages: read
@@ -194,14 +194,15 @@ mod tests {
         let wren = Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
         let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
-        let envs = (1..=SENT)
+        let mut envs: Vec<Value> = (1..=SENT)
             .map(|seq| match seq {
                 5 => reply(&ash, &key, seq, "an early answer", 3),
-                7 => sealed_letter(&ash, &key, seq),
                 _ => envelope(&ash, &key, seq, &format!("said {seq}")),
             })
             .collect();
-        let (url, server) = relay_with(envs, members).await;
+        let (url, unsealed) = relay_with(envs.clone(), members.clone()).await;
+        envs[6] = sealed_letter(&ash, &key, 7);
+        let (later, server) = relay_with(envs, members).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
         let access = Access {
@@ -215,6 +216,8 @@ mod tests {
         let mut session = Session::new("ch", dir.path().to_path_buf(), access);
         let view = session.state(&store, 5_000).await.unwrap();
         assert!(view.messages.iter().all(|m| m.seq > 500));
+        unsealed.abort();
+        session.access.relay = later;
         Trimmed {
             session,
             store,

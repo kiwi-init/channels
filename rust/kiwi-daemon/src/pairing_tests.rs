@@ -111,6 +111,43 @@ fn adopt_stores_and_refuses_exactly_what_typescript_does() {
     });
 }
 
+fn without_split_time(v: &Value) -> Value {
+    let mut out = v.clone();
+    if let Some(s) = out
+        .pointer_mut("/device/split")
+        .and_then(Value::as_object_mut)
+    {
+        s.shift_remove("at");
+    }
+    out
+}
+
+#[test]
+fn a_heard_device_list_changes_what_typescript_changes() {
+    let v = vectors();
+    let takes = v["takes"].as_array().unwrap();
+    assert_eq!(takes.len(), 27);
+    takes.iter().enumerate().for_each(|(i, t)| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), &t["start"]);
+        let got = t["links"].as_array().map_or(Taken::Nothing, |links| {
+            take_device_list(home.path(), links, at(&v)).unwrap()
+        });
+        let want = match t["result"].as_str() {
+            Some("longer") => Taken::Longer,
+            Some("revoked") => Taken::Revoked,
+            Some("split") => Taken::Split,
+            _ => Taken::Nothing,
+        };
+        assert_eq!(got, want, "take {i}");
+        same(
+            &without_split_time(&file(home.path())),
+            &without_split_time(&t["after"]),
+            &format!("take {i}: machine.json"),
+        );
+    });
+}
+
 #[test]
 fn unpair_leaves_what_typescript_leaves() {
     let v = vectors();
