@@ -221,6 +221,9 @@ export default {
   "settings.computers.expires.in": { other: "{count} 天后过期" },
   "settings.computers.agents.only": "仅限智能体",
   "settings.computers.runs.agents": "运行你的智能体",
+  "settings.computers.list.split":
+    "此电脑收到一份与现有列表不衔接的设备列表，并保留了自己的列表。如果你最近添加或移除过设备，而此电脑还不知道，请在此电脑上运行 kiwi unpair，然后重新配对。如果没有，则无需任何操作。",
+  "settings.computers.list.refused": "中继拒绝了此电脑的设备列表，因为它持有更新的或不同的列表。在列表一致之前，你的设备可能无法连接此电脑。它会继续重试。",
   "settings.computers.forgot.here": "{who}移除了此应用：它不能再批准或更改你的设备。",
   "settings.computers.forgot": "{who}在{day}移除了{device}，而你使用{device}的时间更久。如果不是你操作的，请移除{who}。",
   "settings.computers.forget": "移除",

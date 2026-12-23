@@ -437,7 +437,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         || m["device"]["links"]
             .as_array()
             .is_some_and(|l| !l.is_empty());
-    obj(json!({
+    let mut said = obj(json!({
         "version": crate::VERSION,
         "protocol": kiwi_ipc::DAEMON_PROTOCOL,
         "pid": std::process::id(),
@@ -448,7 +448,11 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "person": person,
         "certified": certified,
         "runtime": "rust",
-    }))
+    }));
+    if m["device"]["split"]["kind"] == "open" {
+        said.insert("listNotes".into(), json!(["split"]));
+    }
+    said
 }
 
 fn wake_path_of(shared: &Shared, h: &crate::agent::AgentHandle) -> Value {

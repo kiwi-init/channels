@@ -7,6 +7,7 @@ import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import type { ListNote } from "@kiwi/core/list-notes.ts";
 import type { HarnessRow, HookHarness, HookRow } from "@kiwi/core/harnesses.ts";
 import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
 import type { WakeSeat } from "@kiwi/core/wake.ts";
@@ -348,7 +349,7 @@ export type EnrollStatusView = { stage: "asking" } | { stage: "digits"; digits: 
 
 /** "kiwi daemon" as the app sees it. */
 export type DaemonStatus =
-  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null }
+  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null; listNotes?: ListNote[] }
   | { kind: "slow"; running: true }
   | { kind: "stopped"; running: false };
 

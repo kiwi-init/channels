@@ -1794,6 +1794,9 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     }
+    if crate::pairing::list_split(&shared.home) {
+        text.push_str(&format!("\n\n{}", kiwi_core::doctor::LIST_SPLIT));
+    }
     done(text, json!(null))
 }
 

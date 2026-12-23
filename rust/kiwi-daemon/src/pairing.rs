@@ -557,6 +557,13 @@ pub fn trusts_a_person(home: &Path) -> bool {
         .is_some_and(|m| present(m.get("device")).is_some() || certified_person(&m).is_some())
 }
 
+pub fn list_split(home: &Path) -> bool {
+    read_only(home).ok().flatten().is_some_and(|m| {
+        let split = m.get("device").and_then(|d| d.get("split"));
+        split.and_then(|s| s.get("kind")).and_then(Value::as_str) == Some("open")
+    })
+}
+
 fn certified_person(m: &Machine) -> Option<&Value> {
     let cert = m.get("cert")?;
     let person = m.get("person")?;

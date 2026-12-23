@@ -1,3 +1,5 @@
+import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
+import { listNotesHere } from "../../list-notes.ts";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
@@ -154,6 +156,7 @@ export const channelCommands: Record<string, Command> = {
         out(formatStatus({ ...snap, all, localSeatNotes }));
         const finished = state.lead === s.me ? finishedAgents(state, spawnedHere(s.alias)) : [];
         if (finished.length) out(["", `finished and still running (end each with kiwi end NAME "why"):`, ...finished.map((f) => `  @${f.name}: ${f.tasks.map(taskId).join(", ")} done`)].join("\n"));
+        for (const note of yield* Effect.promise(listNotesHere)) out(`\n${LIST_NOTE_WORDS[note]}`);
         const shared = sharedLines(yield* sharedSeats(cfg, s.alias));
         if (shared.length) out(["", "sessions this machine shares with other channels:", ...shared.map((l) => `  ${l}`)].join("\n"));
       }
