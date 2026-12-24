@@ -18,6 +18,7 @@ import {
   type Power,
   type Trust,
 } from "../protocol.ts";
+import { DELETED } from "../as-kept.ts";
 import { inlineText } from "../membership.ts";
 import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
@@ -97,7 +98,7 @@ import type {
   DutyNote,
 } from "./types.ts";
 import { inRoom } from "../room-rules.ts";
-import { DUTY_SAID_MAX, keptOffDuty, newlyTicked } from "./duty-notes.ts";
+import { DUTY_SAID_MAX, keptOffDuty, newlyTicked, withoutDeleted } from "./duty-notes.ts";
 import { packAuthors, unpackAuthors } from "./authors.ts";
 import { same } from "./same.ts";
 
@@ -386,7 +387,7 @@ export function cursor(
   let duty: Duty | null = from?.duty ?? null;
   let checkpoint: LeadCheckpoint | null = from?.checkpoint ?? null;
   const dutyLeft = new Map<string, number>(from?.offDuty?.left);
-  const dutyNotes: DutyNote[] = [...(from?.offDuty?.notes ?? [])];
+  let dutyNotes = withoutDeleted(from?.offDuty?.notes ?? [], new Map(from?.deleted));
   const dutyNote = (note: DutyNote): void => void (dutyLeft.size && dutyNotes.push(note));
   const closedNote = (task: Pick<Task, "id" | "title">, seq: number): void => dutyNote({ kind: "closed", task: task.id, title: task.title, seq });
   const standbys = new Map<string, Standby>(from?.standbys);
@@ -475,7 +476,7 @@ export function cursor(
   const permBySeq = new Map<number, Message>();
   const threadOf = shown<number, number>(from?.threadOf);
   const threadPeople = shown<number, Set<string>>(from?.threadPeople.map(([seq, people]) => [seq, new Set(people)]));
-  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, h]));
+  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, deleted.has(h.id) ? { ...h, words: DELETED } : h]));
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
   const checks = shown<number, CheckState>(from?.checks?.map((c) => [c.seq, checkFrom(c)]));
@@ -946,6 +947,9 @@ export function cursor(
         else {
           deleted.set(ev.seq, at);
           edits.delete(ev.seq);
+          const head = askHeads.get(ev.seq);
+          if (head) askHeads.set(ev.seq, { ...head, words: DELETED });
+          dutyNotes = withoutDeleted(dutyNotes, deleted);
         }
         return;
       }

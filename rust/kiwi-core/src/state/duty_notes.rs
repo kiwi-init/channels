@@ -7,6 +7,7 @@ use crate::serde_util::OMap;
 use crate::state::types::{DutyNote, OffDuty};
 
 pub const DUTY_SAID_MAX: usize = 160;
+pub const DELETED: &str = "[deleted]";
 
 /// `/^\s*- \[[xX]\]/`: the rest of the line after the box, if the line starts with one.
 fn after_box(line: &str) -> Option<&str> {
@@ -38,6 +39,16 @@ fn note_seq(n: &DutyNote) -> i64 {
         | DutyNote::Unhold { seq, .. }
         | DutyNote::Ticked { seq, .. }
         | DutyNote::Closed { seq, .. } => *seq,
+    }
+}
+
+pub fn without_deleted(notes: &mut [DutyNote], deleted: &OMap<i64, i64>) {
+    for note in notes {
+        if let DutyNote::Answer { seq, said, .. } = note
+            && deleted.contains_key(seq)
+        {
+            *said = DELETED.to_owned();
+        }
     }
 }
 

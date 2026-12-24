@@ -1,4 +1,5 @@
 use kiwi_core::ChannelState;
+use kiwi_core::state::duty_notes::DELETED;
 use kiwi_core::wire::Message;
 
 pub fn not_shown(seq: i64) -> String {
@@ -9,7 +10,7 @@ pub fn not_shown(seq: i64) -> String {
 
 pub fn as_kept(mut said: Message, state: &ChannelState) -> Message {
     if state.deleted.contains_key(&said.seq) {
-        said.body = "[deleted]".to_owned();
+        said.body = DELETED.to_owned();
         for k in ["imgs", "files", "block"] {
             said.rest.remove(k);
         }
@@ -20,7 +21,7 @@ pub fn as_kept(mut said: Message, state: &ChannelState) -> Message {
             .as_i64()
             .is_some_and(|seq| state.deleted.contains_key(&seq))
     {
-        ev["body"] = "[deleted]".into();
+        ev["body"] = DELETED.into();
     }
     said
 }

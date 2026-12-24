@@ -29,7 +29,9 @@ use crate::state::clocks::{
     ClockView, Mark, Nudge, NudgeWho, QUIET_MS, TickMark, Wake, nudge, rolled, ticked, timed_step,
     wait_ended_by, wake_got,
 };
-use crate::state::duty_notes::{DUTY_SAID_MAX, kept_off_duty, newly_ticked};
+use crate::state::duty_notes::{
+    DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
+};
 use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
 use crate::state::landing_steps::{
     StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
@@ -1129,6 +1131,7 @@ impl Cursor {
             };
             c.edits = f.edits.iter().cloned().collect();
             c.deleted = f.deleted.iter().cloned().collect();
+            without_deleted(&mut c.duty_notes, &c.deleted);
             c.skipped = f.skipped == Some(true);
             c.trust = f.trust.iter().cloned().collect();
             c.rejected = f.rejected.iter().cloned().collect();
@@ -1202,7 +1205,13 @@ impl Cursor {
                 .ask_heads
                 .iter()
                 .flatten()
-                .map(|h| (h.id, h.clone()))
+                .map(|h| {
+                    let mut h = h.clone();
+                    if c.deleted.contains_key(&h.id) {
+                        h.words = DELETED.to_owned();
+                    }
+                    (h.id, h)
+                })
                 .collect();
             c.specs = f
                 .specs
@@ -2488,6 +2497,11 @@ impl Cursor {
                     } else {
                         self.deleted.insert(t, at);
                         self.edits.delete(&t);
+                        if let Some(mut head) = self.ask_heads.get(&t).cloned() {
+                            head.words = DELETED.to_owned();
+                            self.ask_heads.insert(t, head);
+                        }
+                        without_deleted(&mut self.duty_notes, &self.deleted);
                     }
                 }
             }
