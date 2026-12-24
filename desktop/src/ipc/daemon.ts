@@ -4,6 +4,7 @@ import type { Serves } from "../calls.ts";
 import { daemonState, type HelloResult } from "../daemon-client.ts";
 import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
+import { oldPrivateArgs, readOldPrivate, readOldPrivateGone } from "../old-private.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
@@ -27,7 +28,21 @@ const running = (hello: HelloResult): DaemonStatus => ({
 export function daemonCalls(
   devices: DeviceHost,
 ): Serves<
-  "daemonStatus" | "daemonAdopt" | "installCli" | "doctor" | "bringBack" | "upPlan" | "upChoices" | "bringBackOnly" | "upReports" | "setLauncher" | "startAgent" | "stopAgent" | "switchAgent"
+  | "daemonStatus"
+  | "daemonAdopt"
+  | "installCli"
+  | "doctor"
+  | "oldPrivate"
+  | "deleteOldPrivate"
+  | "bringBack"
+  | "upPlan"
+  | "upChoices"
+  | "bringBackOnly"
+  | "upReports"
+  | "setLauncher"
+  | "startAgent"
+  | "stopAgent"
+  | "switchAgent"
 > {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
@@ -48,6 +63,12 @@ export function daemonCalls(
     daemonAdopt: () => adoptDaemon((m) => devices.addComputer({ ...m, os: osName() })),
     installCli: () => installCli(),
     doctor: async () => readDoctorFindings((await runKiwi(["doctor", "--json"])).stdout),
+    oldPrivate: async () => readOldPrivate((await runKiwi(["doctor", "--old-private", "--json"])).stdout),
+    deleteOldPrivate: async (mark) => {
+      const argv = oldPrivateArgs(mark);
+      if (!argv) throw new Error("look at the old private messages before deleting them");
+      return readOldPrivateGone((await runKiwi(argv, REPORTS_MS)).stdout);
+    },
     bringBack: async () => readUpOutcomes((await runKiwi(["up", "--json"], BRING_BACK_MS)).stdout),
     upPlan: async () => readUpOutcomes((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),
     upChoices: async () => readUpChoices((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),

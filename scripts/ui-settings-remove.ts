@@ -71,13 +71,39 @@ async function run(browser: Browser): Promise<string | null> {
   }
 }
 
+async function oldPrivate(browser: Browser): Promise<string | null> {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=settings-agents&v2=1`);
+    const row = page.locator(".ctl-row", { hasText: "Old private messages" });
+    const confirm = page.getByRole("dialog", { name: "Delete old private messages?" });
+    await row.waitFor({ timeout: 20_000 });
+    for (const leave of ["Cancel", "Escape"]) {
+      await row.getByRole("button", { name: "Delete" }).click();
+      await confirm.waitFor({ timeout: 10_000 });
+      if (!(await confirm.innerText()).includes("may be the only copy")) return "the old private messages confirm doesn't say this may be the only copy";
+      if (leave === "Cancel") await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+      else await page.keyboard.press("Escape");
+      await confirm.waitFor({ state: "hidden", timeout: 10_000 });
+      await page.waitForTimeout(400);
+      if ((await row.count()) !== 1) return `${leave} on the old private messages confirm: the row must stay`;
+    }
+    await row.getByRole("button", { name: "Delete" }).click();
+    await confirm.getByRole("button", { name: "Delete for good" }).click();
+    await row.waitFor({ state: "detached", timeout: 10_000 });
+    return null;
+  } finally {
+    await page.close();
+  }
+}
+
 const problems: string[] = [];
 for (const one of [engine]) {
   const browser = one === "chromium" ? await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }) : await webkit.launch();
   try {
-    const bad = await run(browser);
+    const bad = (await run(browser)) ?? (await oldPrivate(browser));
     if (bad) problems.push(`${one}: ${bad}`);
-    else console.log(`${one}: the repo confirm closes only itself, by Remove, Cancel and Escape, and the settings dialog still closes on its own`);
+    else console.log(`${one}: the repo confirm closes only itself, by Remove, Cancel and Escape, and the settings dialog still closes on its own; old private messages go only after the confirm`);
   } finally {
     await browser.close();
   }

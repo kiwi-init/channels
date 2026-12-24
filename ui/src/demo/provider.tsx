@@ -28,7 +28,27 @@ import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
 import { openedTab, TABS_3, TABS_8 } from "~/demo/tabs"
 import { DEMO_FROZEN } from "~/demo/shots"
 import { notAnsweringWhy, placedWhy, type LauncherAnswer, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
-import type { Account, Actions, App, BackRun, Enrolling, Finding, GithubSignIn, ThisComputer, Channel, ChannelTile, GoneChannel, Message, Person, Prefs, Spec, Task, TaskStep, Usage } from "~/model"
+import type {
+  Account,
+  Actions,
+  App,
+  BackRun,
+  Enrolling,
+  Finding,
+  GithubSignIn,
+  ThisComputer,
+  Channel,
+  ChannelTile,
+  GoneChannel,
+  Message,
+  OldPrivate,
+  Person,
+  Prefs,
+  Spec,
+  Task,
+  TaskStep,
+  Usage,
+} from "~/model"
 import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
@@ -146,6 +166,14 @@ const COMPUTER: ThisComputer = {
   pick: true,
   launcher: true,
   run: { at: "idle" },
+}
+
+const OLD_PRIVATE: OldPrivate = {
+  mark: "demo",
+  copies: [
+    { channel: "kiwi", messages: 12, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
+    { channel: null, messages: 1, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 3, 12) },
+  ],
 }
 
 const FINDINGS: Finding[] = [
@@ -1637,6 +1665,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             400
           )
         ),
+      oldPrivate: () => Promise.resolve(OLD_PRIVATE),
+      deleteOldPrivate: () => Promise.resolve(true),
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {
         setComputer((c) => ({ ...c, run: { at: "working" } }))

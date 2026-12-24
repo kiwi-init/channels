@@ -293,7 +293,142 @@ impl Saved {
     }
 }
 
+pub struct SetAside {
+    pub room: String,
+    pub messages: usize,
+    pub first: Option<i64>,
+    pub last: Option<i64>,
+}
+
+pub struct Copies {
+    pub rooms: Vec<SetAside>,
+    pub mark: String,
+}
+
+type RoomCopies = BTreeMap<String, (Option<String>, BTreeMap<String, String>)>;
+
+fn aside_files(home: &Path) -> std::io::Result<BTreeMap<String, String>> {
+    let dir = match std::fs::read_dir(home.join("cache")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        other => other?,
+    };
+    let mut files = BTreeMap::new();
+    for f in dir {
+        let f = f?;
+        let Some(name) = f.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let end = name.split_once(".jsonl").map(|(_, end)| end);
+        if end.is_some_and(|e| e.starts_with(".aside") || e.starts_with(".base.aside")) {
+            let text = std::fs::read(f.path())?;
+            files.insert(name, String::from_utf8_lossy(&text).into_owned());
+        }
+    }
+    Ok(files)
+}
+
+fn copies_in(db: &Connection, files: &BTreeMap<String, String>) -> Result<RoomCopies> {
+    let mut rooms = RoomCopies::new();
+    let mut st = db.prepare_cached("SELECT key, value FROM docs WHERE ns = ?1 ORDER BY key")?;
+    let mut rows = st.query(params![ASIDE])?;
+    while let Some(r) = rows.next()? {
+        rooms.entry(r.get(0)?).or_default().0 = Some(r.get(1)?);
+    }
+    for (name, text) in files {
+        let Some((room, end)) = name.split_once(".jsonl") else {
+            continue;
+        };
+        let kept = rooms.entry(room.to_string()).or_default();
+        kept.1.insert(end.to_string(), text.clone());
+    }
+    Ok(rooms)
+}
+
+fn mark_of(rooms: &RoomCopies) -> String {
+    use sha2::Digest;
+    let bytes = serde_json::to_vec(rooms).unwrap_or_default();
+    kiwi_proto::b64url(&sha2::Sha256::digest(bytes))
+}
+
+fn files_messages<'a>(files: impl Iterator<Item = (&'a String, &'a str)>) -> Vec<Value> {
+    files
+        .filter(|(end, _)| !end.starts_with(".base"))
+        .flat_map(|(_, text)| parse_log(text))
+        .collect()
+}
+
+fn described(room: String, (kept, files): (Option<String>, BTreeMap<String, String>)) -> SetAside {
+    let mut all = files_messages(files.iter().map(|(end, text)| (end, text.as_str())));
+    let copies: Vec<Value> = kept
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    for copy in &copies {
+        let log = copy.get("log").and_then(Value::as_array);
+        all.extend(log.into_iter().flatten().cloned());
+        let files = copy.get("files").and_then(Value::as_object);
+        all.extend(files_messages(
+            files
+                .into_iter()
+                .flatten()
+                .filter_map(|(end, text)| Some((end, text.as_str()?))),
+        ));
+    }
+    let private: BTreeMap<i64, Option<i64>> = all
+        .iter()
+        .filter(|m| m.get("sealed").is_some() || is_letter(m))
+        .filter_map(|m| Some((seq_of(m)?, relay_time(m).map(|t| t as i64))))
+        .collect();
+    SetAside {
+        room,
+        messages: private.len(),
+        first: private.values().flatten().min().copied(),
+        last: private.values().flatten().max().copied(),
+    }
+}
+
+fn is_letter(m: &Value) -> bool {
+    m.pointer("/ev/op").and_then(Value::as_str) == Some("room.msg")
+}
+
 impl Store {
+    pub fn copies(&self, home: &Path) -> std::result::Result<Copies, String> {
+        let files = aside_files(home).map_err(|e| e.to_string())?;
+        let rooms = self
+            .with(|db| copies_in(db, &files))
+            .map_err(|e| e.to_string())?;
+        Ok(Copies {
+            mark: mark_of(&rooms),
+            rooms: rooms
+                .into_iter()
+                .map(|(r, kept)| described(r, kept))
+                .collect(),
+        })
+    }
+
+    pub fn delete_copies(&self, home: &Path, shown: &str) -> std::result::Result<bool, String> {
+        let files = aside_files(home).map_err(|e| e.to_string())?;
+        let same = self
+            .with(|db| {
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let same = mark_of(&copies_in(&tx, &files)?) == shown;
+                if same {
+                    tx.execute("DELETE FROM docs WHERE ns = ?1", params![ASIDE])?;
+                }
+                tx.commit()?;
+                Ok(same)
+            })
+            .map_err(|e| e.to_string())?;
+        if !same {
+            return Ok(false);
+        }
+        for name in files.keys() {
+            std::fs::remove_file(home.join("cache").join(name)).map_err(|e| e.to_string())?;
+        }
+        self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"))
+            .map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
     fn imported(&self, what: &str) -> Result<bool> {
         let k = format!("imported:{what}");
         if self.meta(&k)?.is_some() {

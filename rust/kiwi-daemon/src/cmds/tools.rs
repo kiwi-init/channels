@@ -45,6 +45,9 @@ async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Op
         ["hooks"] | ["hooks", "status"] => Some(status(home, c)),
         ["hooks", "install"] => Some(install(home, c)),
         ["hooks", "uninstall"] => Some(uninstall(home, c)),
+        ["doctor"] if c.args.get("oldPrivate").and_then(Value::as_bool) == Some(true) => {
+            Some(old_private(home, running, c).await)
+        }
         ["doctor"] => Some(doctor(home, c).await),
         ["update"] => Some(update(home, running).await),
         _ => None,
@@ -1271,6 +1274,24 @@ fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
         .map(|cfg| cfg.get("claudeHooks").and_then(Value::as_str) == Some("off"))
         .unwrap_or(false);
     dr::hooks(claude_dir_exists, unreadable, installed, config_off)
+}
+
+async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Out {
+    let store = running.map(|shared| shared.store.clone());
+    let (home, c) = (home.to_path_buf(), c.clone());
+    tokio::task::spawn_blocking(move || {
+        let path = crate::paths::store_path(&home);
+        let store = match store {
+            Some(store) => store,
+            None if path.exists() => {
+                crate::store::Store::open(&path).map_err(|e| fail(e.to_string()))?
+            }
+            None => crate::store::Store::memory().map_err(|e| fail(e.to_string()))?,
+        };
+        super::old_private::answer(&home, &store, &c)
+    })
+    .await
+    .map_err(|e| fail(format!("doctor --old-private: {e}")))?
 }
 
 async fn doctor(home: &Path, c: &CmdParams) -> Out {

@@ -311,6 +311,7 @@ impl Session {
     }
 
     async fn replay_private(&mut self, store: &Store, now: i64) {
+        self.aside = self.aside && store.log_aside(&self.room()).unwrap_or(true);
         if self.replayed || !(self.aside || self.covers_sealed()) {
             return;
         }
