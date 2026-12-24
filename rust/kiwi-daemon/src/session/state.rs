@@ -159,6 +159,11 @@ impl Session {
         &self.access.id.name
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_read(&self) -> bool {
+        self.log.is_some()
+    }
+
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
     pub fn owe(&mut self, seq: i64) {
         self.owed = self.owed.max(seq);

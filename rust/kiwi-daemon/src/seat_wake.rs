@@ -134,6 +134,31 @@ async fn post_wake(
     }
 }
 
+fn has_way_with(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> bool {
+    prepare(home, alias, agent, env).is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
+}
+
+async fn has_way(home: &std::path::Path, alias: &str, agent: &str) -> bool {
+    let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
+    crate::codex_queue::off_thread(move || has_way_with(&home, &alias, &agent, &daemon_env()))
+        .await
+        .unwrap_or(false)
+}
+
+pub(crate) async fn has_way_soon(
+    runners: &crate::runner_live::Runners,
+    home: &std::path::Path,
+    alias: &str,
+    agent: &str,
+) -> bool {
+    if has_way(home, alias, agent).await {
+        return true;
+    }
+    runners.starts_reading(alias, agent);
+    tokio::time::sleep(WAKE_DELAY).await;
+    has_way(home, alias, agent).await
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unread {
     Message(i64),
@@ -569,6 +594,196 @@ mod tests {
             json!({ "channels": {}, "bindings": { "/w": record } }).to_string(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn every_way_to_wake_a_joined_seat_counts_as_one() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let kimi = h.join("kimi");
+        std::fs::create_dir_all(kimi.join("server/instances")).unwrap();
+        std::fs::write(
+            kimi.join("server/instances/1.json"),
+            json!({ "pid": std::process::id(), "host": "", "port": 9 }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(kimi.join("server.token"), "made-up").unwrap();
+        let env: Env = [(
+            "KIMI_CODE_HOME".to_string(),
+            kimi.to_string_lossy().into_owned(),
+        )]
+        .into();
+        let hook = json!({ wake_key("main", "wren"): { "url": "http://127.0.0.1:9" } });
+        let has = |record: Value, hooks: &Value, off: Value| {
+            let mut seat = json!({ "alias": "main", "as": "wren", "at": 1 });
+            let fields = record.as_object().unwrap().clone();
+            seat.as_object_mut().unwrap().extend(fields);
+            let config = json!({ "channels": {}, "bindings": { "/w": seat }, "wakeHooks": hooks, "wakeOff": off });
+            std::fs::write(h.join("config.json"), config.to_string()).unwrap();
+            has_way_with(h, "main", "wren", &env)
+        };
+        let ways = [
+            json!({ "harness": "codex", "session": "t1" }),
+            json!({ "harness": "opencode", "session": "s1" }),
+            json!({ "harness": "gemini", "tmux": { "pane": "%1" } }),
+            json!({ "harness": "agy", "tmux": { "pane": "%1" } }),
+            json!({ "harness": "kimi", "harnessSession": "k1", "pid": std::process::id() }),
+            json!({ "harness": "grok-bot" }),
+        ];
+        for way in ways {
+            assert!(has(way.clone(), &hook, json!([])), "{way}");
+            assert!(
+                !has(way.clone(), &hook, json!([wake_key("main", "wren")])),
+                "waking is off: {way}"
+            );
+        }
+        for wayless in [
+            json!({}),
+            json!({ "harness": "claude", "session": "c1" }),
+            json!({ "harness": "gemini" }),
+            json!({ "harness": "grok-bot" }),
+        ] {
+            assert!(!has(wayless.clone(), &json!({}), json!([])), "{wayless}");
+        }
+    }
+
+    struct Seats {
+        home: tempfile::TempDir,
+        config: Value,
+        daemon: crate::Daemon,
+        sup: crate::supervised::Supervised,
+    }
+
+    impl Seats {
+        async fn start() -> Seats {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let owner = kiwi_proto::Identity::generate("owner");
+            let key = kiwi_proto::crypto::new_channel_key();
+            for name in ["gone", "wayless", "codex"] {
+                let id = kiwi_proto::Identity::generate(name);
+                crate::session::join::save_identity(h, "ROOM", &id).unwrap();
+            }
+            let config = json!({
+                "channels": { "main": {
+                    "roomId": "ROOM", "relay": "http://127.0.0.1:9", "ownerPk": owner.pk,
+                    "epoch": 0, "keys": { "0": key },
+                } },
+                "bindings": {
+                    "/wayless": { "alias": "main", "as": "wayless", "at": 1 },
+                    "/codex": { "alias": "main", "as": "codex", "harness": "codex", "session": "t1", "at": 1 },
+                },
+            });
+            std::fs::write(h.join("config.json"), config.to_string()).unwrap();
+            let daemon = crate::Daemon::start(h, crate::Plugins::default())
+                .await
+                .unwrap();
+            let runners = crate::runner_live::Runners::default();
+            let _ = runners
+                .shared
+                .set(std::sync::Arc::downgrade(&daemon.shared));
+            let sup = crate::supervised::Supervised::start(
+                h.to_path_buf(),
+                daemon.shared.store.clone(),
+                runners,
+            );
+            Seats {
+                home,
+                config,
+                daemon,
+                sup,
+            }
+        }
+
+        fn message_for(&self, agent: &str) {
+            use crate::agent::{Harness, UNREAD_MESSAGES, WakeAsk};
+            let ask = WakeAsk {
+                channel: "main".into(),
+                agent: agent.into(),
+                harness: "none".into(),
+                why: UNREAD_MESSAGES.into(),
+                ..Default::default()
+            };
+            self.sup.wake(ask).unwrap();
+        }
+
+        fn opened(&self) -> Vec<String> {
+            let all = self.daemon.shared.sessions.lock().unwrap();
+            all.iter()
+                .filter(|(_, seat)| seat.try_lock().is_ok_and(|s| s.has_read()))
+                .map(|((_, agent), _)| agent.clone())
+                .collect()
+        }
+
+        async fn opens(&self, agent: &str) {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !self.opened().iter().any(|a| a == agent) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the seat's channel was never read");
+        }
+
+        fn cursor(&self, agent: &str) -> Option<i64> {
+            let store = &self.daemon.shared.store;
+            store.cursor_read(self.home.path(), "main", agent).unwrap()
+        }
+
+        async fn end(self) {
+            self.daemon.shared.stop();
+            self.daemon.wait().await;
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_message_opens_the_channel_only_for_a_seat_that_can_be_woken() {
+        let seats = Seats::start().await;
+        for agent in ["gone", "wayless", "codex"] {
+            seats.message_for(agent);
+        }
+        seats.opens("codex").await;
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert_eq!(seats.opened(), ["codex"]);
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_that_gets_its_way_while_a_message_comes_is_still_looked_at() {
+        let mut seats = Seats::start().await;
+        seats.message_for("gone");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(seats.opened().is_empty());
+        seats.config["bindings"]["/gone"] =
+            json!({ "alias": "main", "as": "gone", "harness": "codex", "session": "t1", "at": 2 });
+        std::fs::write(
+            seats.home.path().join("config.json"),
+            seats.config.to_string(),
+        )
+        .unwrap();
+        seats.opens("gone").await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_nobody_can_wake_still_starts_reading_at_its_first_message() {
+        let seats = Seats::start().await;
+        let hosted = seats.daemon.shared.agent("main", "gone").unwrap();
+        assert!(crate::agent::push_for_test(&hosted, json!({ "seq": 7 })));
+        seats.message_for("gone");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while seats.cursor("gone").is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the seat never got a place to read from");
+        assert!(crate::agent::push_for_test(&hosted, json!({ "seq": 8 })));
+        seats.message_for("gone");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(seats.cursor("gone"), Some(7));
+        assert!(seats.opened().is_empty());
+        seats.end().await;
     }
 
     #[test]

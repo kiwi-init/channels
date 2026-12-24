@@ -485,6 +485,23 @@ impl Runners {
         }
     }
 
+    pub(crate) fn starts_reading(&self, channel: &str, agent: &str) {
+        let Some(shared) = self.shared() else {
+            return;
+        };
+        let Some(head) = shared.agent(channel, agent).map(|h| h.head()) else {
+            return;
+        };
+        if head > 0
+            && let Ok(None) = shared.store.cursor_read(&shared.home, channel, agent)
+            && let Ok(head) = i64::try_from(head)
+        {
+            let _ = shared
+                .store
+                .cursor_write(&shared.home, channel, agent, head);
+        }
+    }
+
     /// runner.ts look: how many unread messages the seat wants now (all of them for the
     /// lead, only those for it otherwise), and whether it leads. None when its session
     /// can't be read: the wake then goes ahead as asked, unless the agent is blocked.
