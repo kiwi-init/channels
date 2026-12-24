@@ -112,6 +112,11 @@ export function backgroundTasks(raw: unknown): BackgroundTask[] | null {
   });
 }
 
+export function grokShellListens(raw: unknown, commands: readonly string[]): boolean {
+  if (!Array.isArray(raw)) return false;
+  return raw.some((t) => isRecord(t) && t.type === "shell" && t.status === "running" && typeof t.description === "string" && ["kiwi join", ...commands].includes(t.description.trim()));
+}
+
 const TAGGED = /^\[[^\]\n]{1,32}\]\s*/;
 
 export function grokMonitorListens(tasks: readonly BackgroundTask[], commands: readonly string[]): boolean {
@@ -177,7 +182,7 @@ function listenCheck(input: HookInput, b: Binding, who: Here, mc: string): Liste
   const commands = [COMMANDS.join(mc), COMMANDS.join(full), `${mc} listen`, `${full} listen`];
   const seatListensHere = () => !!who.session && liveListeners().some((l) => l.alias === b.alias && l.as === b.as && l.session === who.session);
   const listens = () => {
-    const heard = grokMonitorListens(tasks, commands) || (grokMonitorJoins(tasks) && seatListensHere());
+    const heard = grokMonitorListens(tasks, commands) || ((grokMonitorJoins(tasks) || grokShellListens(input.backgroundTasks, commands)) && seatListensHere());
     if (!heard) noteUnheard(b, tasks, commands);
     return heard;
   };

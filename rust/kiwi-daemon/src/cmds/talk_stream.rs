@@ -19,7 +19,7 @@ use crate::session::http;
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::hook_text::docs::doc_wake_line;
-use kiwi_core::hook_text::reach::woken_by;
+use kiwi_core::hook_text::reach::{GROK_LISTENER_ENDS, GROK_SHOWS, woken_by};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -161,7 +161,7 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
             got += n;
             first_at.get_or_insert_with(Instant::now);
         }
-        if mode == Mode::Read {
+        if mode == Mode::Read || (mode == Mode::Stream && ends_full(f, c, &who, got)) {
             return Ok(json!({ "text": "", "data": { "messages": got } }));
         }
         if mode == Mode::Once {
@@ -184,6 +184,15 @@ async fn listen(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Out {
             return Ok(json!({ "text": "", "data": { "messages": got } }));
         }
     }
+}
+
+pub(crate) fn ends_full(f: &Frames, c: &CmdParams, who: &Here, shown: usize) -> bool {
+    let before = c.args.get("shown").and_then(Value::as_u64).unwrap_or(0);
+    let full = who.harness.as_deref() == Some("grok") && before + shown as u64 >= GROK_SHOWS as u64;
+    if full {
+        f.line(GROK_LISTENER_ENDS);
+    }
+    full
 }
 
 struct Caller {

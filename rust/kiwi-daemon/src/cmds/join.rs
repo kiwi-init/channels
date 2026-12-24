@@ -1779,7 +1779,7 @@ async fn join_code(
         f.line(if mode == Mode::Once {
             "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
         } else {
-            "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
+            "Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another; if not, stop it and start it as above."
         });
     }
     if mode != Mode::Read {
@@ -1799,6 +1799,7 @@ async fn join_code(
         // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
         // listener, and ends once a message has come (and a burst behind it has landed).
         let mut got = false;
+        let mut shown = 0;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
                 let n =
@@ -1813,6 +1814,10 @@ async fn join_code(
                     got = true;
                     tokio::time::sleep(Duration::from_millis(400)).await;
                     continue;
+                }
+                shown += n;
+                if mode == Mode::Stream && super::talk_stream::ends_full(f, c, who, shown) {
+                    break;
                 }
             }
             tokio::select! {

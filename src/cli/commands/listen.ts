@@ -8,7 +8,7 @@ import type { ChannelState } from "@kiwi/core/state.ts";
 import type { AgentSession } from "../../agent.ts";
 import { COMMANDS } from "../../brief.ts";
 import { mcFor } from "../../hooks.ts";
-import { listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
+import { GROK_LISTENER_ENDS, GROK_SHOWS, listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
 import { detectCard } from "../../card.ts";
 import { loadConfig } from "../../config.ts";
 import { daemonListeners, wakeHooked, wakeOn } from "../../daemon.ts";
@@ -66,12 +66,32 @@ const readFrom = (s: AgentSession) =>
 const tailFrom = (s: AgentSession) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
-    yield* Effect.forkScoped(pollDocs(s, Effect.void));
-    yield* s.listen((m, state) => Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))), {
-      ...(yield* delivery(s)),
-      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-      onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
-    });
+    const most = here().harness === "grok" ? GROK_SHOWS : Infinity;
+    let shown = 0;
+    const full = yield* Deferred.make<void>();
+    const count = Effect.sync(() => void shown++);
+    yield* Effect.forkScoped(pollDocs(s, count));
+    const listening = s.listen(
+      (m, state) =>
+        shown >= most
+          ? Effect.as(Deferred.succeed(full, undefined), false)
+          : Effect.andThen(
+              Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
+              count,
+            ),
+      {
+        ...(yield* delivery(s)),
+        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+        onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
+      },
+    );
+    yield* Effect.raceFirst(
+      listening,
+      Effect.andThen(
+        Deferred.await(full),
+        Effect.sync(() => out(GROK_LISTENER_ENDS)),
+      ),
+    );
   }).pipe(Effect.scoped);
 
 const waitFrom = (s: AgentSession, wait: string | undefined) =>
