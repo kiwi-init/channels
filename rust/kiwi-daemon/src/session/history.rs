@@ -104,6 +104,7 @@ pub struct Page {
     pub through: i64,
     /// Seqs whose payload didn't open or parse (history.ts ch.malformed).
     pub malformed: Vec<i64>,
+    pub unopened: Vec<(i64, i64)>,
 }
 
 impl Page {
@@ -331,7 +332,12 @@ async fn take(a: &mut Access, envelopes: &[Value], since: &mut i64, page: &mut P
         match open_envelope(a, env) {
             Ok(o) => page.opened.push(o),
             Err(true) => page.malformed.push(at),
-            Err(false) => {}
+            Err(false) => {
+                let e = env.get("e").and_then(Value::as_i64).unwrap_or(0);
+                if e > a.epoch && a.key(e).is_none() {
+                    page.unopened.push((at, e));
+                }
+            }
         }
         *since = at;
         if *since == page.through + 1 {

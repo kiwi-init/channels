@@ -8,6 +8,7 @@ use super::cache::Change;
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
+use super::unopened::Unopened;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
@@ -56,9 +57,9 @@ pub struct Session {
     pub home: PathBuf,
     pub access: Access,
     pub reader: Reader,
-    log: Option<Vec<Message>>,
+    pub(super) log: Option<Vec<Message>>,
     saved: i64,
-    held: i64,
+    pub(super) held: i64,
     owed: i64,
     pub(crate) base: Option<FoldBase>,
     partial: bool,
@@ -89,6 +90,7 @@ pub struct Session {
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
     pub(super) behind: Behind,
+    pub(super) unopened: Unopened,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -163,6 +165,7 @@ impl Session {
             seen: None,
             changes_at: None,
             behind: Behind::default(),
+            unopened: Unopened::default(),
         }
     }
 
@@ -209,6 +212,10 @@ impl Session {
     }
 
     fn shared_form(&self, log: &[Message], above: i64) -> Vec<Value> {
+        to_values(&self.shared_rows(log, above))
+    }
+
+    pub(super) fn shared_rows(&self, log: &[Message], above: i64) -> Vec<Message> {
         let start = log.partition_point(|m| m.seq <= above);
         let mut out = public_view(&log[start..]);
         out.extend(
@@ -219,7 +226,7 @@ impl Session {
                 .map(|(_, m)| m.clone()),
         );
         out.sort_by_key(|m| m.seq);
-        to_values(&out)
+        out
     }
 
     fn covers_sealed(&self) -> bool {
@@ -268,16 +275,21 @@ impl Session {
                 base.map(|b| kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, &b));
             self.partial |= self.covers_sealed();
         }
-        let mut settled: Vec<Message> = Vec::with_capacity(cached.len());
-        for m in cached {
+        self.log = Some(self.open_rows(cached));
+        self.recall_unopened(store);
+        Ok(())
+    }
+
+    pub(super) fn open_rows(&mut self, rows: Vec<Message>) -> Vec<Message> {
+        let mut settled: Vec<Message> = Vec::with_capacity(rows.len());
+        for m in rows {
             if !m.op().is_some_and(|op| op.starts_with("room.")) {
                 settled.push(m);
             } else if let Some(m) = self.reader.unseal(m) {
                 settled.push(self.reader.settle(&m));
             }
         }
-        self.log = Some(settled);
-        Ok(())
+        settled
     }
 
     /// history.ts openRooms: a base's rooms learned, and its private rooms opened for us.
@@ -311,6 +323,7 @@ impl Session {
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
+        self.unopened.add(&page.unopened);
         out
     }
 
@@ -380,6 +393,7 @@ impl Session {
                 self.refused = true;
             }
         }
+        self.read_again(now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let letter = self.reader.letters.range(floor + 1..).next();
@@ -475,6 +489,7 @@ impl Session {
             self.fetched = true;
         }
         let log = self.log.clone().unwrap_or_default();
+        self.keep_unopened(store, &log);
         let unsaved = self.shared_form(&log, self.saved);
         if !unsaved.is_empty() {
             let _ = store.log_append(&room, &unsaved);
@@ -690,6 +705,7 @@ impl Session {
             .map(|m| m.seq)
             .into_iter()
             .chain(self.reader.letters.keys().next().copied())
+            .chain(self.unopened.first())
             .min()
             .unwrap_or(i64::MAX);
         let cut = (above.len() - CACHE_KEEP).min(above.partition_point(|m| m.seq < sealed_at));
@@ -801,7 +817,11 @@ impl Session {
             messages: unread,
             state,
             since,
-            held: held_below.into_iter().chain(held).min(),
+            held: held_below
+                .into_iter()
+                .chain(held)
+                .chain(self.unopened.first_after(since))
+                .min(),
             gone,
             open,
             delivery: d.clone(),
@@ -887,7 +907,7 @@ impl Session {
     }
 }
 
-fn to_values(ms: &[Message]) -> Vec<Value> {
+pub(super) fn to_values(ms: &[Message]) -> Vec<Value> {
     ms.iter()
         .filter_map(|m| serde_json::to_value(m).ok())
         .collect()

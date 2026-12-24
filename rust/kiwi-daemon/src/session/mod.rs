@@ -29,6 +29,7 @@ pub mod resolve;
 pub mod send;
 pub mod state;
 pub mod tasks;
+mod unopened;
 
 use serde_json::{Map, Value};
 use std::path::Path;

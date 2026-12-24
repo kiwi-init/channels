@@ -14,6 +14,7 @@ fn seq_of(m: &Value) -> Option<i64> {
 }
 
 const ASIDE: &str = "log-aside";
+const UNOPENED: &str = "log-unopened";
 
 fn is_private(m: &Value) -> bool {
     m.get("sealed").is_some()
@@ -204,6 +205,41 @@ fn write_rows<'a>(
 fn delete_saved(db: &Connection, room: &str) -> Result<()> {
     db.execute("DELETE FROM log WHERE room = ?1", params![room])?;
     db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+    write_unopened(db, room, &BTreeMap::new())
+}
+
+fn read_unopened(db: &Connection, room: &str) -> Result<BTreeMap<i64, i64>> {
+    let kept: Option<String> = db
+        .query_row(
+            "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+            params![UNOPENED, room],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let kept: Vec<(i64, i64)> = kept
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    Ok(kept.into_iter().collect())
+}
+
+fn write_unopened(db: &Connection, room: &str, waiting: &BTreeMap<i64, i64>) -> Result<()> {
+    if waiting.is_empty() {
+        db.execute(
+            "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
+            params![UNOPENED, room],
+        )?;
+        return Ok(());
+    }
+    let pairs: Vec<(&i64, &i64)> = waiting.iter().collect();
+    db.execute(
+        "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            UNOPENED,
+            room,
+            json!(pairs).to_string(),
+            crate::store::now_ms()
+        ],
+    )?;
     Ok(())
 }
 
@@ -372,7 +408,8 @@ impl Store {
                     let fits = !saved
                         .log
                         .iter()
-                        .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m));
+                        .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m))
+                        && read_unopened(&tx, room)?.range(..=n).next().is_none();
                     if fits {
                         saved.keep_base(&tx, room, base)?;
                         tx.execute(
@@ -440,6 +477,26 @@ impl Store {
                 params![ASIDE, room],
                 |r| r.get(0),
             )
+        })
+    }
+
+    pub(super) fn unopened(&self, room: &str) -> Result<BTreeMap<i64, i64>> {
+        self.with(|db| read_unopened(db, room))
+    }
+
+    pub(super) fn note_unopened(
+        &self,
+        room: &str,
+        new: &BTreeMap<i64, i64>,
+        gone: &BTreeSet<i64>,
+    ) -> Result<()> {
+        self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut waiting = read_unopened(&tx, room)?;
+            waiting.extend(new);
+            waiting.retain(|seq, _| !gone.contains(seq));
+            write_unopened(&tx, room, &waiting)?;
+            tx.commit()
         })
     }
 

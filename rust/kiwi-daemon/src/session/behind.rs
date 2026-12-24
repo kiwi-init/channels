@@ -164,8 +164,12 @@ async fn piece(a: &mut Access, ask: Ask) -> Result<Option<Piece>, Refusal> {
     let Ask { to, end, chunk } = ask;
     let upto = end.min(to + chunk);
     let page = history::range(a, to, upto, crate::store::now_ms()).await?;
+    let waits = page.unopened.first().map(|(seq, _)| *seq);
+    if waits == Some(to + 1) {
+        return Ok(None);
+    }
     if page.through > to {
-        let to = page.through;
+        let to = waits.map_or(page.through, |seq| page.through.min(seq - 1));
         let opened = page.opened.into_iter().filter(|o| o.seq <= to).collect();
         return Ok(Some(Piece {
             opened,
@@ -728,6 +732,29 @@ pub(crate) mod tests {
         assert!(first.messages.is_empty() && first.open);
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
         assert_eq!(seqs(&u), [11]);
+    }
+
+    #[tokio::test]
+    async fn an_older_message_that_waits_for_its_key_is_not_read_past() {
+        let ch = Channel::chatter(850, &[11, 12]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        let opens = std::mem::replace(&mut ch.kept.lock().unwrap().envs[11], waits);
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [11]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        tokio::time::sleep(FIRST_PAUSE * 4).await;
+        let u = ch.look(&wren, &for_me()).await;
+        assert!(u.messages.is_empty() && u.open);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        ch.kept.lock().unwrap().envs[11] = opens;
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [12]);
     }
 
     #[tokio::test]
