@@ -1474,13 +1474,15 @@ fn decided_lines(
     kiwi_core::state::asks::decided_on_work(state, messages, ids, 3)
         .into_iter()
         .map(|d| {
+            let ask = as_kept(d.ask.clone(), state);
+            let answer = as_kept(d.answer.clone(), state);
             format!(
                 "decided before on this work: #{} {}: {} → {}: {}",
-                d.ask.seq,
-                d.ask.from,
-                first_line(&d.ask.body),
-                d.answer.from,
-                first_line(&d.answer.body)
+                ask.seq,
+                ask.from,
+                first_line(&ask.body),
+                answer.from,
+                first_line(&answer.body)
             )
         })
         .collect()
@@ -2122,4 +2124,43 @@ async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
         format!("closed #{ask}{tail}; it leaves Needs you"),
         json!({ "ask": ask }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiwi_core::wire::Message;
+
+    #[test]
+    fn what_was_decided_before_shows_no_text_of_a_deleted_message() {
+        let message = |m: Value| serde_json::from_value::<Message>(m).unwrap();
+        let said = [
+            message(
+                json!({ "v": 1, "id": "a", "from": "dev", "kind": "ask", "esc": true, "body": "Round or square?",
+                "to": ["jon"], "holds": [2], "ts": 0, "seq": 4, "sigOk": true }),
+            ),
+            message(
+                json!({ "v": 1, "id": "b", "from": "jon", "kind": "msg", "body": "round, like the logo",
+                "re": [4], "ts": 0, "seq": 5, "sigOk": true }),
+            ),
+        ];
+        let mut state = kiwi_core::ChannelState::default();
+        let before = "decided before on this work: #4 dev: ";
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!(
+                "{before}Round or square? → jon: round, like the logo"
+            )]
+        );
+        state.deleted.insert(5, 9);
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!("{before}Round or square? → jon: [deleted]")]
+        );
+        state.deleted.insert(4, 9);
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!("{before}[deleted] → jon: [deleted]")]
+        );
+    }
 }
