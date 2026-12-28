@@ -12,17 +12,18 @@ use kiwi_core::ChannelState;
 use kiwi_core::hook_text::answer::{
     Answered, CLIP_MIN, LISTENER_ASKS, ListenerAsk, Unread, background_tasks, context_nudge_text,
     cursor_follow, cursor_stop_followup, fit_reminder, fitting, fresh_at, grok_listen_commands,
-    grok_monitor_joins, grok_monitor_listens, hand_over, hook_output, kimi_reason, last_reminder,
-    next_listener_ask, notice_kind, printed, prompt_head, rearm_reminder, seat_budget,
-    start_budgets, start_context, stop_head, stop_lines_head, stop_reason, stop_style,
-    stop_unread_max, unread_text, with_handed,
+    grok_monitor_joins, grok_monitor_listens, grok_shell_listens, hand_over, hook_output,
+    kimi_reason, last_reminder, next_listener_ask, notice_kind, printed, prompt_head,
+    rearm_reminder, seat_budget, start_budgets, start_context, stop_head, stop_lines_head,
+    stop_reason, stop_style, stop_unread_max, unread_text, with_handed,
 };
 use kiwi_core::hook_text::checkpoint_ask::{owed_mark, owed_text};
 use kiwi_core::hook_text::context_line::{crossing, nudge_short, nudge_text, open_tasks_of};
 use kiwi_core::hook_text::docs::{DocWakeItem, doc_wake_line};
 use kiwi_core::hook_text::persona_line::{persona_change, persona_mark};
 use kiwi_core::hook_text::reach::{
-    ReachFacts, how_messages_reach_you, run_in_background, start_listener, wake_yourself, woken_by,
+    GROK_LISTENER_ENDS, GROK_SHOWS, ReachFacts, how_messages_reach_you, run_in_background,
+    start_listener, wake_yourself, woken_by,
 };
 use kiwi_core::state::checkpoint_asks::{Owed, owed_by};
 use kiwi_core::state::{CheckpointAsk, Persona};
@@ -577,6 +578,11 @@ fn made_up_inputs_match_typescript() {
                 to(tasks.as_ref().map(|t| grok_monitor_listens(t, cmds))),
                 &c["listens"][k],
             );
+            ck.eq(
+                || format!("grokShellListens {raw} {cmds:?}"),
+                to(grok_shell_listens(&raw, cmds)),
+                &c["shell"][k],
+            );
         }
         ck.eq(
             || format!("grokMonitorJoins {raw}"),
@@ -628,6 +634,11 @@ fn made_up_inputs_match_typescript() {
             &c["woken"],
         );
     }
+    ck.eq(
+        || "GROK_SHOWS and GROK_LISTENER_ENDS".into(),
+        json!({ "shows": GROK_SHOWS, "text": GROK_LISTENER_ENDS }),
+        &v["grokEnds"],
+    );
     for c in each("listeners") {
         let h = harness(&c["harness"]);
         let mc = s(&c["mc"]);

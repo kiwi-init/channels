@@ -22,6 +22,7 @@ export interface StoreFile {
   personalities?: Personality[];
   device?: Identity;
   deviceLinks?: DeviceLink[];
+  forgotten?: string[];
   enrolled?: PublicPerson;
   /** The person's own TypeSafe key, for search by meaning. Never in the snapshot the UI gets. */
   typesafe?: { key: string };
@@ -87,6 +88,15 @@ function saveStore(): void {
   vault.save(store);
 }
 
+const listeners = new Set<() => void>();
+
+export function onChannelList(changed: () => void): () => void {
+  listeners.add(changed);
+  return () => void listeners.delete(changed);
+}
+
+export const listedChannels = (s: StoreFile): { label: string; code: string }[] => s.channels.flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
+
 export const snapshot = (): StoreSnapshot => snapshotOf(store);
 export const mutate = (fn: (s: StoreFile) => void) => {
   if (storeBroken !== null) throw brokenError();
@@ -94,10 +104,12 @@ export const mutate = (fn: (s: StoreFile) => void) => {
   const next = structuredClone(store);
   fn(next);
   vault.save(next);
+  const relisted = JSON.stringify(listedChannels(next)) !== JSON.stringify(listedChannels(store));
   store = next;
   const shell = host();
   shell.push("store", snapshot());
   shell.tellKeys({ type: "seats", seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
+  if (relisted) for (const changed of listeners) changed();
 };
 
 export const personPk = (): string | null => store.person?.pk ?? store.enrolled?.pk ?? null;

@@ -38,15 +38,19 @@ import { keysController, type KeysFrame, type KeysWorker } from "./keys-controll
 import { elKeySources, keyService } from "./keys-el.ts";
 import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
-import { catchMainErrors, logMainError, logMainLine } from "./main-log.ts";
+import { catchMainErrors, logFile, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
-import { brokenStore, mutate, openStore, personPk, snapshot, store } from "./store.ts";
+import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
-import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
+import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
+import type { OpenStore } from "./store-v2.ts";
+import { wayTaker } from "./store-ways.ts";
+import { ASK_AGAIN_URL } from "./keyring-wait.ts";
+import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
 import { minWindowWidth } from "./window-size.ts";
 import { windowStart } from "./window-start.ts";
@@ -95,9 +99,11 @@ function utilityWorker(file: string): KeysWorker {
   };
 }
 
+let opened: OpenStore | null = null;
+
 async function openTheStore(): Promise<void> {
   if (fromEnv("KIWI_EL_TEST_STORE") === "1") return openStore(testVault(dataDir));
-  const opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
+  opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
 }
@@ -131,6 +137,36 @@ function openOutside(url: string): void {
   void openInBrowser(ext, (u) => host.openExternal(u)).catch((e: unknown) => logMainError(new Error(`could not open ${ext} in the system browser`, { cause: e })));
 }
 
+function startAgain(): void {
+  const appImage = runningAppImage();
+  if (appImage) host.app.relaunch(appImage);
+  else app.relaunch();
+  app.quit();
+}
+
+const takeWay = wayTaker(
+  () => waysBack(opened),
+  async (box) => (await (page ? dialog.showMessageBox(page.win, box) : dialog.showMessageBox(box))).response,
+);
+
+function fromUnreadablePage(url: string): boolean {
+  if (!brokenStore()) return false;
+  if (url === ASK_AGAIN_URL) startAgain();
+  else {
+    const way = wayOf(url);
+    if (!way) return false;
+    void takeWay(way, startAgain);
+  }
+  return true;
+}
+
+function shownPage(index: string): string {
+  const broken = unreadableStore();
+  if (!broken) return index;
+  const ways = waysBack(opened);
+  return unreadablePage(index, { ...broken, log: logFile(), ...(ways ? { ways } : {}) });
+}
+
 function lockContents(wc: WebContents): void {
   wc.setWindowOpenHandler(({ url }) => {
     openOutside(url);
@@ -140,7 +176,7 @@ function lockContents(wc: WebContents): void {
     const nav = navigation(e.url);
     if (nav.kind === "page") return;
     e.preventDefault();
-    openOutside(nav.url);
+    if (!fromUnreadablePage(nav.url)) openOutside(nav.url);
   });
   wc.on("will-redirect", (e) => {
     if (!isPageUrl(e.url)) e.preventDefault();
@@ -160,7 +196,7 @@ function lockSession(): void {
     const s = served(uiRoot, req.url);
     if (s.kind === "page") {
       const index = await fs.promises.readFile(path.join(uiRoot, "index.html")).catch(() => null);
-      return index ? new Response(index, { headers: pageHeaders(store.relayUrl) }) : new Response("ui/dist isn't built: run bun run ui:build", { status: 404 });
+      return index ? new Response(shownPage(index.toString("utf8")), { headers: pageHeaders(store.relayUrl) }) : new Response("ui/dist isn't built: run bun run ui:build", { status: 404 });
     }
     if (s.kind === "file") {
       const body = await fs.promises.readFile(s.file).catch(() => null);
@@ -347,7 +383,9 @@ else {
     if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
     lockSession();
     attachKeys((m) => keys.tell(m));
-    keys.start();
+    const broken = brokenStore();
+    if (broken) logMainError(broken);
+    else keys.start();
     listen();
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
