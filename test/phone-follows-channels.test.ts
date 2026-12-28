@@ -747,6 +747,33 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
     await expect(second.host.cancelStartOver(seen.id)).rejects.toThrow();
   });
 
+  test("a start that reaches the relay after the app read that there is none stays this computer's only one", async () => {
+    const { laptop } = await reinstalled("late");
+    const desk = await personDeskKeeping("later", laptop);
+    await make(desk, "late", "fresh");
+    await desk.host.poll().catch(() => null);
+    const real = globalThis.fetch;
+    const held: (() => Promise<Response>)[] = [];
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (!held.length && init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) {
+        held.push(() => real(input, init));
+        throw new Error("connection lost");
+      }
+      return real(input, init);
+    };
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    await expect(desk.host.startOver()).rejects.toThrow("connection lost");
+    globalThis.fetch = real;
+    mutate((s) => (s.signin = { access: "dev:later" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "late" });
+    await expect(desk.host.startOver()).rejects.toThrow("already asked");
+    expect((await held[0]!()).status).toBe(202);
+    mutate((s) => (s.signin = { access: "dev:late" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
   test("a computer that already has a device list is offered another account, not a start-over", async () => {
     const user = "listed";
     const { laptop } = await reinstalled(user);

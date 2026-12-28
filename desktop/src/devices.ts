@@ -1,4 +1,5 @@
 import { accountClient, AccountError, type AccountClient, type FreshNotice } from "@kiwi/core/account.ts";
+import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
 import { BookRefused, bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
 import {
   approvingDevice,
@@ -268,7 +269,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return;
     }
     const over = () => deps.saveStarted?.({ ...started, over: true });
-    if (!notice) return (await isOurs(s)) ? undefined : over();
+    const mayStillArrive = !started.id && now() - started.link.at <= 2 * AUTH_SKEW_MS;
+    if (!notice) return mayStillArrive || (await isOurs(s)) ? undefined : over();
     if (started.id) return notice.id === started.id ? undefined : over();
     try {
       const { id } = await s.client.startFresh(started.link);
@@ -335,9 +337,10 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       throw new Error("a start-over from another computer is already waiting for this sign-in");
     }
     const before = deps.started?.();
-    if (before && !before.over) throw new Error(`you already asked to start over with ${before.login}: sign in with that GitHub account to cancel it`);
+    const again = before && !before.over && before.account === account ? before : null;
+    if (before && !before.over && !again) throw new Error(`you already asked to start over with ${before.login}: sign in with that GitHub account to cancel it`);
     const { device } = at;
-    const link = await rootLink(person, { pk: device.pk, xpk: device.xpk!, label: deps.label(), os: deps.os(), as: "desktop" }, now());
+    const link = again?.link ?? (await rootLink(person, { pk: device.pk, xpk: device.xpk!, label: deps.label(), os: deps.os(), as: "desktop" }, now()));
     const started = { account, login: deps.login?.() ?? "", link, id: null, over: false };
     deps.saveStarted?.(started);
     try {
