@@ -446,7 +446,8 @@ impl Session {
                     let place = state.place_of.get(&m.seq);
                     m.kind != "event"
                         && first_re == Some(&seq)
-                        && (place.is_none() || place == state.place_of.get(&seq))
+                        && place.is_some()
+                        && place == state.place_of.get(&seq)
                 };
                 let held = self
                     .message(holds, &messages, &state)

@@ -116,3 +116,15 @@ test("a reply goes under an answer in the same thread", async () => {
   const seq = Number(/sent #(\d+)/.exec(said)?.[1]);
   expect((await kiwi("show", String(seq))).said).toContain("me too");
 });
+
+test("a reply stays under its message when the answer before it was refused", async () => {
+  const asked = await owner.send("who knows?", { task });
+  const slot = { name: `re:${asked}`, ttl: 600_000 };
+  await owner.send("invalid escalation", { re: [asked], esc: true, to: ["worker"], slot });
+  const { code, said } = await kiwi("reply", String(asked), "valid task response");
+  expect(code).toBe(0);
+  const seq = Number(/sent #(\d+)/.exec(said)?.[1]);
+  const [mine] = (await owner.page(seq - 1, 1)) as { re?: number[] }[];
+  expect(mine?.re).toEqual([asked]);
+  expect((await kiwi("show", String(seq))).said).toContain("valid task response");
+});

@@ -110,7 +110,7 @@ function inMainChat(state: ChannelState, seq: number): boolean {
 
 function samePlace(state: ChannelState, answer: number, asked: number): boolean {
   const [at, wanted] = [state.placeOf.get(answer), state.placeOf.get(asked)];
-  return !at || (!!wanted && placeKey(at) === placeKey(wanted));
+  return !!at && !!wanted && placeKey(at) === placeKey(wanted);
 }
 
 function mainChatClosedTo(state: ChannelState, name: string): boolean {
