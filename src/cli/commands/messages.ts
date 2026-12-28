@@ -129,7 +129,7 @@ export const messageCommands: Record<string, Command> = {
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
         const re = reArgs.map((x) => Number(x.replace(/^#/, ""))).filter((n) => n > 0);
         const asked = chosen.room ? findRoom(state, chosen.room) : null;
-        const parentRoom = re.length ? state.roomOf.get(re[0]!) : undefined;
+        const parentRoom = re.length ? (yield* s.whereIs(re[0]!, messages, state)).room : undefined;
         if (asked && parentRoom !== undefined && parentRoom !== asked.id)
           return yield* die(
             `#${re[0]} is in #${findRoom(state, parentRoom)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
@@ -154,7 +154,7 @@ export const messageCommands: Record<string, Command> = {
             ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           });
           out(`sent #${seq}${wentTo(chosen)}, into its shared doc`);
-          for (const n of [...notes, ...(yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room, re: re[0] }))]) out(n);
+          for (const n of [...notes, ...(yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room: room ?? parentRoom, re: re[0] }))]) out(n);
           return;
         }
         const head = asking && opt.wait ? yield* s.ch.fx.head() : 0;
@@ -168,7 +168,7 @@ export const messageCommands: Record<string, Command> = {
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           ...(chosen.dm ? { dm: true } : {}),
         });
-        const waits = yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room, re: re[0] });
+        const waits = yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room: room ?? parentRoom, re: re[0] });
         if (!asking || !opt.wait) {
           out(`${asking ? "asked" : "sent"} #${seq}${wentTo(chosen)}`);
           for (const n of [...notes, ...waits]) out(n);
