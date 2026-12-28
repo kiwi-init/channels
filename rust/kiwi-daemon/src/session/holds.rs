@@ -66,18 +66,19 @@ pub async fn called_by<F: Future>(caller: Caller, work: F) -> F::Output {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Stage {
-    Asked { on: Option<i64> },
-    Held { number: i64 },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Holder {
     session: Option<String>,
     hold: String,
     path: Option<String>,
-    stage: Stage,
+    number: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Attempt {
+    session: Option<String>,
+    hold: String,
+    path: Option<String>,
+    on: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +93,7 @@ struct Left {
 struct Record {
     sessions: Vec<String>,
     holder: Option<Holder>,
+    asked: Option<Attempt>,
     left: Vec<Left>,
 }
 
@@ -163,9 +165,9 @@ impl Record {
         }
     }
 
-    fn leave(&mut self, number: i64, holder: Holder) {
+    fn leave(&mut self, holder: Holder) {
         self.left.push(Left {
-            number,
+            number: holder.number,
             session: holder.session,
             path: holder.path,
             saved: false,
@@ -175,62 +177,61 @@ impl Record {
     }
 
     fn ask(&mut self, who: &Who, path: Option<String>, on: Option<i64>) -> String {
-        let id = random_b64(16);
-        self.holder = Some(Holder {
+        let hold = random_b64(16);
+        self.asked = Some(Attempt {
             session: who.session().map(str::to_string),
-            hold: id.clone(),
+            hold: hold.clone(),
             path,
-            stage: Stage::Asked { on },
+            on,
         });
-        id
+        hold
+    }
+
+    fn accept(&mut self, number: i64, attempt: Attempt) {
+        self.held(attempt.session.as_deref());
+        let before = self.holder.replace(Holder {
+            session: attempt.session,
+            hold: attempt.hold,
+            path: attempt.path,
+            number,
+        });
+        if let Some(before) = before {
+            self.leave(before);
+        }
     }
 
     fn close(&mut self, accepted: Option<i64>) {
-        let Some(holder) = self.holder.take() else {
-            return;
-        };
-        let number = match holder.stage {
-            Stage::Held { number } => Some(number),
-            Stage::Asked { .. } => accepted,
-        };
-        if let Some(number) = number {
-            self.leave(number, holder);
+        if let (Some(attempt), Some(number)) = (self.asked.take(), accepted) {
+            self.accept(number, attempt);
+        }
+        if let Some(holder) = self.holder.take() {
+            self.leave(holder);
         }
     }
 
-    fn settle(&mut self, task: &Task, current: Option<i64>, accepted: Option<i64>) -> bool {
-        let Some(holder) = self.holder.clone() else {
-            return false;
-        };
-        let mine = task.assigned.as_ref().and_then(|a| a.hold.as_deref()) == Some(&holder.hold);
-        match (holder.stage.clone(), current) {
-            (Stage::Held { number }, Some(now)) if number == now => false,
-            (Stage::Held { number }, _) => {
-                self.holder = None;
-                self.leave(number, holder);
-                false
+    fn settle(
+        &mut self,
+        task: &Task,
+        current: Option<i64>,
+        accepted: Option<i64>,
+    ) -> Option<Attempt> {
+        let shown = task.assigned.as_ref().and_then(|a| a.hold.as_deref());
+        let mut lost = None;
+        if let Some(attempt) = self.asked.clone() {
+            let taken = current.filter(|_| shown == Some(&attempt.hold));
+            if let Some(number) = taken.or(accepted) {
+                self.asked = None;
+                self.accept(number, attempt.clone());
+                lost = taken.is_none().then_some(attempt);
+            } else if attempt.on != current {
+                self.asked = None;
+                lost = attempt.on.is_some().then_some(attempt);
             }
-            (Stage::Asked { .. }, Some(now)) if mine => {
-                self.held(holder.session.as_deref());
-                if let Some(h) = &mut self.holder {
-                    h.stage = Stage::Held { number: now };
-                }
-                false
-            }
-            (Stage::Asked { .. }, _) if accepted.is_some() => {
-                self.held(holder.session.as_deref());
-                self.holder = None;
-                if let Some(number) = accepted {
-                    self.leave(number, holder);
-                }
-                true
-            }
-            (Stage::Asked { on }, now) if on.is_some() && on != now => {
-                self.holder = None;
-                true
-            }
-            (Stage::Asked { .. }, _) => false,
         }
+        if let Some(holder) = self.holder.take_if(|h| Some(h.number) != current) {
+            self.leave(holder);
+        }
+        lost
     }
 }
 
@@ -269,15 +270,14 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
     let Ask { task, numbered, .. } = ask;
     let id = task_id(task.id);
     let current = assignment_of(Some(numbered), task).filter(|_| owned_by(task, ask.me));
-    if record.settle(task, current, ask.accepted) {
+    let lost = record.settle(task, current, ask.accepted);
+    if lost.is_some_and(|a| a.session.as_deref() == who.session()) {
         return Next::Refuse(format!(
             "{}: it moved on before this session had it, so nothing was sent",
             with_whom(task, numbered)
         ));
     }
-    if let (Some(now), Some(holder)) = (current, record.holder.clone())
-        && matches!(holder.stage, Stage::Held { .. })
-    {
+    if let (Some(now), Some(holder)) = (current, record.holder.clone()) {
         let binds = ask.op != "task.snapshot"
             && holder.session.is_none()
             && matches!(who, Who::Session { id, serves: true } if !record.sessions.contains(id));
@@ -322,12 +322,10 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
         Who::Session { .. } | Who::Loop => {}
     }
     let pending = record
-        .holder
+        .asked
         .as_ref()
-        .filter(|h| {
-            h.session.as_deref() == who.session() && h.stage == (Stage::Asked { on: current })
-        })
-        .map(|h| h.hold.clone());
+        .filter(|a| a.session.as_deref() == who.session() && a.on == current)
+        .map(|a| a.hold.clone());
     let Some(on) = current else {
         let id = pending.unwrap_or_else(|| record.ask(who, ask.path, None));
         return Next::Claim { id };
@@ -345,11 +343,6 @@ fn next(record: &mut Record, ask: Ask, who: &Who) -> Next {
             me = ask.me
         ));
     }
-    if let Some(holder) = record.holder.clone()
-        && let Stage::Held { number } = holder.stage
-    {
-        record.leave(number, holder);
-    }
     let id = pending.unwrap_or_else(|| record.ask(who, ask.path, Some(on)));
     Next::Hold { id, on }
 }
@@ -360,7 +353,7 @@ fn speaks(holder: &Holder, who: &Who, current: i64) -> bool {
         Who::Loop => holder.session.is_none(),
         Who::Unknown => false,
     };
-    same && holder.stage == (Stage::Held { number: current })
+    same && holder.number == current
 }
 
 fn started(store: &Store) -> Started {
@@ -569,9 +562,9 @@ impl Session {
             op: &op,
             path: place.as_ref().map(|p| p.path.clone()),
             accepted: record
-                .holder
+                .asked
                 .as_ref()
-                .and_then(|h| accepted_hold(&view, &me, &h.hold)),
+                .and_then(|a| accepted_hold(&view, &me, &a.hold)),
         };
         let step = next(&mut record, ask, &who);
         if record != before {
@@ -649,12 +642,10 @@ impl Session {
         let me = self.me();
         let current = assignment_of(state.numbered, task).filter(|_| owned_by(task, me))?;
         let mut record = self.hold_record(store, task.id).ok()?;
-        if matches!(record.holder.as_ref()?.stage, Stage::Asked { .. }) {
+        let shown = task.assigned.as_ref().and_then(|a| a.hold.as_deref());
+        if shown.is_some() && record.asked.as_ref().map(|a| a.hold.as_str()) == shown {
             record.settle(task, Some(current), None);
-            let held = record.holder.as_ref()?.stage == (Stage::Held { number: current });
-            if !held || self.keep_hold(store, task.id, &record).is_err() {
-                return None;
-            }
+            self.keep_hold(store, task.id, &record).ok()?;
         }
         let holder = record.holder?;
         let (who, _) = who_calls(&self.home, &self.alias, me).await;
@@ -680,7 +671,7 @@ impl Session {
         let state = match self.confirm(store, seq).await {
             Ok(state) => state,
             Err(SendError::Rejected(why)) => {
-                record.holder = None;
+                record.asked = None;
                 self.keep_hold(store, task, &record)?;
                 return Err(SendError::Rejected(why));
             }
@@ -694,10 +685,7 @@ impl Session {
         record.settle(t, current, Some(seq));
         self.keep_hold(store, task, &record)?;
         match record.holder {
-            Some(Holder {
-                stage: Stage::Held { number },
-                ..
-            }) => Ok(number),
+            Some(h) if h.hold == hold => Ok(h.number),
             _ => Err(rejected(format!(
                 "{}: it moved on before this command, so nothing else was sent",
                 with_whom(t, on)
@@ -716,7 +704,7 @@ impl Session {
             .iter()
             .filter_map(|k| k.strip_prefix(&prefix)?.parse().ok())
             .filter_map(|t| Some((t, self.hold_record(store, t).ok()?)))
-            .filter(|(_, r)| r.holder.is_some() || !r.left.is_empty())
+            .filter(|(_, r)| r.holder.is_some() || r.asked.is_some() || !r.left.is_empty())
             .collect();
         if open.is_empty() {
             return;
@@ -729,13 +717,15 @@ impl Session {
             let before = record.clone();
             let task = view.state.tasks.get(&id);
             if view.state.numbered.is_none() {
-                record.holder = None;
-                record.left.clear();
+                record = Record {
+                    sessions: record.sessions,
+                    ..Record::default()
+                };
             } else {
                 let accepted = record
-                    .holder
+                    .asked
                     .as_ref()
-                    .and_then(|h| accepted_hold(&view, &me, &h.hold));
+                    .and_then(|a| accepted_hold(&view, &me, &a.hold));
                 match task {
                     Some(task) => {
                         let current = assignment_of(view.state.numbered, task)
