@@ -78,6 +78,9 @@ Look at each one and say in the PR whether it moved.
   `cargo update` moves what the declared ranges allow, and
   `cargo update --dry-run --verbose` lists what they hold back. Decide each
   of those as in step 3.
+  The Rust version is pinned in `rust/rust-toolchain.toml`, for every workflow
+  and every computer. Move it to the latest stable release and fix what its
+  `clippy` finds in the same PR.
 - **Android:** `android/gradle/libs.versions.toml` and
   `android/gradle/wrapper/gradle-wrapper.properties`. Compare each entry with
   its latest stable release. Regenerate the wrapper with Gradle's `wrapper`
