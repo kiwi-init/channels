@@ -17,6 +17,8 @@ import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
 import { ebDataDir } from "./store-eb.ts";
 
+declare const KIWI_EB_TEST: boolean;
+
 interface Bundle {
   identifier: string;
   version: string;
@@ -64,7 +66,8 @@ export const ebHost: Host = {
     ready: () => true,
     relaunch: (execPath) => {
       const after = relaunchAfter(process.pid, execPath, process.env);
-      spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: childEnv(after.env) }).unref();
+      const testHome = KIWI_EB_TEST ? { CFFIXED_USER_HOME: process.env.CFFIXED_USER_HOME } : {};
+      spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: { ...childEnv(after.env), ...testHome } }).unref();
     },
     onQuit: (fn) => Electrobun.events.on("before-quit", fn),
   },
