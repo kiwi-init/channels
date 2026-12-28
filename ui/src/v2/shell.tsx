@@ -30,6 +30,7 @@ import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
+import { LeadSession } from "~/v2/lead-rows"
 import { useDoingNow } from "~/live/doing-now"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
@@ -62,6 +63,7 @@ const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderVie
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
 const AgentSession = later(() => import("~/v2/session").then((m) => m.AgentSession))
+const LeadGap = later(() => import("~/v2/lead-gap").then((m) => m.LeadGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
@@ -764,15 +766,18 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const name = shown(seat.who)
   return (
     <Canvas>
-      <Conversation
-        channel={channel}
-        jump={jump}
-        keep={keep}
-        quiet
-        flat
-        deck={(draft) => <Deck channel={channel} draft={draft} />}
-        placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
-      />
+      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name}>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          quiet
+          flat
+          gap={LeadGap}
+          deck={(draft) => <Deck channel={channel} draft={draft} />}
+          placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
+        />
+      </LeadSession>
     </Canvas>
   )
 }

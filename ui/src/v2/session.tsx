@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { AgentDoing, SessionRow, StepBody, StepState } from "@kiwi/core/agent-session.ts"
+import type { AgentDoing, StepBody, StepState } from "@kiwi/core/agent-session.ts"
 
 import { stateIn } from "~/agent-state"
 import { Body } from "~/chat/body"
@@ -21,61 +21,11 @@ import { sameWhere, useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { STEP_ICONS } from "~/v2/agent-peek"
 import { nowLine, stepWords } from "~/v2/now-line"
-import { blocksOf, keepRows, SHOWN_STEPS, type Step } from "~/v2/session-rows"
+import { blocksOf, SHOWN_STEPS, type Step } from "~/v2/session-rows"
+import { PAGE, useSession } from "~/v2/use-session"
 import { wrote } from "~/words"
 
-const PAGE = 200
-const LIVE_MS = 1_000
-const REST_MS = 3_000
 const LONG_MS = 2_000
-
-interface Read {
-  rows: SessionRow[]
-  more: boolean
-  limit: number
-}
-
-function useSession(code: string, agent: string, limit: number): Read | null {
-  const ask = useActions().agentSession
-  const [read, setRead] = useState<Read | null>(null)
-  useEffect(() => {
-    let live = true
-    let seen: string | undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const look = async () => {
-      clearTimeout(timer)
-      let wait = REST_MS
-      if (!document.hidden) {
-        try {
-          const got = await ask(code, { agent, limit, ...(seen ? { seen } : {}) })
-          if (!live) return
-          if (got?.hosted && got.working) wait = LIVE_MS
-          if (got?.hosted && "rows" in got) {
-            seen = got.seen ?? undefined
-            setRead((was) => ({ rows: keepRows(was?.rows ?? [], got.rows), more: got.more, limit }))
-          } else if (!got?.hosted) setRead((was) => was ?? { rows: [], more: false, limit })
-        } catch {
-          // The daemon is restarting or busy: what was read stays, and the next look asks again.
-          if (!live) return
-          setRead((was) => was ?? { rows: [], more: false, limit })
-        }
-      }
-      clearTimeout(timer)
-      timer = setTimeout(look, wait)
-    }
-    const back = () => {
-      if (!document.hidden) void look()
-    }
-    void look()
-    document.addEventListener("visibilitychange", back)
-    return () => {
-      live = false
-      clearTimeout(timer)
-      document.removeEventListener("visibilitychange", back)
-    }
-  }, [ask, code, agent, limit])
-  return read
-}
 
 const ENDED: Partial<Record<StepState, Key>> = { failed: "v2.step.failed", stopped: "v2.step.stopped" }
 
@@ -161,7 +111,7 @@ function StepRow({ code, agent, step, working }: { code: string; agent: string; 
   )
 }
 
-function Steps({ code, agent, steps, working }: { code: string; agent: string; steps: readonly Step[]; working: boolean }) {
+export function Steps({ code, agent, steps, working }: { code: string; agent: string; steps: readonly Step[]; working: boolean }) {
   const [all, setAll] = useState(false)
   const hidden = Math.max(0, steps.length - SHOWN_STEPS)
   const folds = hidden > 1

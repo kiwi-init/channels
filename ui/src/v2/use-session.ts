@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react"
+import type { SessionRow } from "@kiwi/core/agent-session.ts"
+
+import { useActions } from "~/nav"
+import { keepRows } from "~/v2/session-rows"
+
+export const PAGE = 200
+const LIVE_MS = 1_000
+const REST_MS = 3_000
+
+export interface Read {
+  rows: SessionRow[]
+  more: boolean
+  limit: number
+}
+
+export function useSession(code: string, agent: string, limit: number, on = true): Read | null {
+  const ask = useActions().agentSession
+  const [read, setRead] = useState<Read | null>(null)
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    let seen: string | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = async () => {
+      clearTimeout(timer)
+      let wait = REST_MS
+      if (!document.hidden) {
+        try {
+          const got = await ask(code, { agent, limit, ...(seen ? { seen } : {}) })
+          if (!live) return
+          if (got?.hosted && got.working) wait = LIVE_MS
+          if (got?.hosted && "rows" in got) {
+            seen = got.seen ?? undefined
+            setRead((was) => ({ rows: keepRows(was?.rows ?? [], got.rows), more: got.more, limit }))
+          } else if (!got?.hosted) setRead((was) => was ?? { rows: [], more: false, limit })
+        } catch {
+          // The daemon is restarting or busy: what was read stays, and the next look asks again.
+          if (!live) return
+          setRead((was) => was ?? { rows: [], more: false, limit })
+        }
+      }
+      clearTimeout(timer)
+      timer = setTimeout(look, wait)
+    }
+    const back = () => {
+      if (!document.hidden) void look()
+    }
+    void look()
+    document.addEventListener("visibilitychange", back)
+    return () => {
+      live = false
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", back)
+    }
+  }, [ask, code, agent, limit, on])
+  return on ? read : null
+}

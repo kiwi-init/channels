@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { SessionRow } from "@kiwi/core/agent-session.ts"
 
 import type { Message } from "~/model"
-import { blocksOf, keepRows, lastRows } from "~/v2/session-rows"
+import { blocksOf, keepRows, lastRows, workBetween } from "~/v2/session-rows"
 
 const text = (at: number): SessionRow => ({ id: `x${at}`, at, kind: "text", text: `${at}` })
 const tool = (at: number): SessionRow => ({ id: `t${at}`, at, kind: "tool", does: "run", tool: "Bash", state: "done" })
@@ -31,4 +31,15 @@ test("the hover shows the last few steps and what was written, without thoughts 
   const got = lastRows([tool(1), tool(2), tool(3), said, thought(5), tool(6)])
   expect(got.map((r) => r.at)).toEqual([2, 3, 4, 6])
   expect(got[2]).toMatchObject({ text: "One test fails: join" })
+})
+
+test("the main chat takes the orchestrator's work between two messages, without what only moves messages", () => {
+  const listen: SessionRow = { ...tool(3), about: "kiwi listen --now" } as SessionRow
+  const prompt: SessionRow = { id: "p", at: 4, kind: "prompt", text: "A message waits" }
+  const rows = [tool(1), tool(2), listen, prompt, text(5), tool(6), tool(9)]
+  expect(workBetween(rows, 1, 6, true).map((r) => r.at)).toEqual([2, 5, 6])
+  expect(workBetween(rows, 6, null, true).map((r) => r.at)).toEqual([9])
+  const running = [...rows, { ...tool(10), state: "running" } as SessionRow]
+  expect(workBetween(running, 9, 12, true)).toEqual([])
+  expect(workBetween(running, 12, null, true).map((r) => r.at)).toEqual([10])
 })
