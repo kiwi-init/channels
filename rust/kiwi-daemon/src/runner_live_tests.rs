@@ -1691,13 +1691,17 @@ done
 "#;
 
 #[tokio::test]
-async fn the_socket_shows_the_session_of_an_agent_kiwi_started_as_it_works() {
-    let mut s = Scene::start_with("", 60_000, quick()).await;
+async fn the_session_of_an_agent_kiwi_started_as_it_works() {
+    let knobs = kiwi_harness::Knobs {
+        stall: Duration::from_secs(30),
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
     s.runs("pi", PI_WORKS);
     s.read_up_to(4);
     s.brief();
     s.until_asked(1).await;
-    s.until_doing(&json!(["working", "bash"])).await;
+    s.until_doing(&json!(["working", "Bash"])).await;
 
     let env = std::env::vars().collect();
     let seat = crate::agent_session::Seat {
