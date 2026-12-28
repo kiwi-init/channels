@@ -605,6 +605,8 @@ export type Scenario =
   | "start-blocked"
   | "start-waiting"
   | "start-asked"
+  | "start-asked-lapsed"
+  | "start-elsewhere"
   | "github-sign-in"
   | "github-code"
   | "github-signed-in"
@@ -873,7 +875,9 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "list-unsent") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listUnsent: "relay" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "start-blocked") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "blocked", can: true, cancelled: false } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "start-waiting") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "waiting", mine: true, ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
-  if (scenario === "start-asked") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, startOver: { kind: "asked", ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-elsewhere") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "elsewhere", login: "ojowwalker77" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-asked" || scenario === "start-asked-lapsed")
+    return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, startOver: { kind: "asked", can: scenario === "start-asked", ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "list-unsent-out") return { account: { ...DEMO_ACCOUNT, listUnsent: "signed-out" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "forgot-here") return { account: { ...DEMO_ACCOUNT, forgotHere: { by: "Jow's MacBook Air" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "enroll-desktop") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "asking" } }

@@ -273,6 +273,9 @@ export default {
   "settings.start.waiting.other": "{device}에서 이미 이 GitHub 계정으로 새로 시작하기를 요청했고, {when}에 계정을 넘겨받습니다. {device} 또는 이전 키로 로그인된 컴퓨터에서만 취소할 수 있습니다.",
   "settings.start.asked":
     "{device}에서 {day}에 내 GitHub 계정으로 새로 시작하기를 요청했습니다. {when}에 내 기기들은 이 계정을 쓸 수 없게 됩니다. 직접 요청한 것이 아니라면 지금 취소하고 GitHub 비밀번호를 바꾸세요.",
+  "settings.start.asked.lapsed": "이 컴퓨터는 기기로 등록된 기간이 끝나 취소할 수 없습니다. Channels를 처음 사용한 컴퓨터나 아직 로그인되어 있는 다른 컴퓨터에서 취소하세요.",
+  "settings.start.elsewhere":
+    "이미 GitHub의 @{login} 계정으로 새로 시작하기를 요청했습니다. 이 컴퓨터에서는 한 번에 한 계정으로만 할 수 있습니다. 확인하거나 취소하려면 로그아웃한 뒤 @{login} 계정으로 로그인하세요.",
   "settings.start.no.linking": "이 컴퓨터는 아직 아무것도 승인할 수 없습니다. 이유는 이 페이지 맨 위에 있습니다.",
   "settings.start.account": "다른 GitHub 계정 사용",
   "settings.start.account.title": "다른 GitHub 계정을 사용할까요?",

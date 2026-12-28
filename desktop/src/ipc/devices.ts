@@ -28,6 +28,7 @@ export function storeDeviceHost(): DeviceHost {
     saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
     channels: () => listedChannels(store),
     forgotten: () => store.forgotten ?? [],
+    login: () => store.github?.login ?? store.signin?.access.replace(/^dev:/, "") ?? "",
     started: () => store.startedOver ?? null,
     saveStarted: (started) => mutate((s) => (s.startedOver = started ?? undefined)),
     reachable: () =>

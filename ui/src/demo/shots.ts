@@ -199,6 +199,8 @@ export const SHOTS: Record<string, Shot> = {
   "settings-start-blocked-account": { scenario: "start-blocked", channel: "kiwi", nav: { page: "settings", section: "account" } },
   "settings-start-waiting": { scenario: "start-waiting", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   "settings-start-asked": { scenario: "start-asked", channel: "kiwi", nav: { page: "settings", section: "computers" } },
+  "settings-start-asked-lapsed": { scenario: "start-asked-lapsed", channel: "kiwi", nav: { page: "settings", section: "computers" } },
+  "settings-start-elsewhere": { scenario: "start-elsewhere", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   "settings-update-ready": { scenario: "update-ready", channel: "kiwi", nav: { page: "settings", section: "about" } },
   "settings-update-available": { scenario: "update-available", channel: "kiwi", nav: { page: "settings", section: "about" } },
   "settings-update-downloading": { scenario: "update-downloading", channel: "kiwi", nav: { page: "settings", section: "about" } },

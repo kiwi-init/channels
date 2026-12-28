@@ -274,6 +274,10 @@ export default {
     "{device} がこのGitHubアカウントでのやり直しをすでに申請していて、{when} に引き継ぎます。取り消せるのは {device} か、以前の鍵でサインインしているコンピューターだけです。",
   "settings.start.asked":
     "{day} に {device} が、あなたのGitHubアカウントでのやり直しを申請しました。{when} に、あなたのデバイスはこのアカウントを使えなくなります。心当たりがなければ、今すぐ取り消してGitHubのパスワードを変更してください。",
+  "settings.start.asked.lapsed":
+    "このコンピューターはデバイスとしての期限が切れているため、取り消せません。最初にChannelsを使ったコンピューターか、まだサインインしている別のコンピューターで取り消してください。",
+  "settings.start.elsewhere":
+    "すでにGitHubの @{login} でのやり直しを申請しています。このコンピューターでは一度に1つのアカウントでしかできません。確認や取り消しをするには、サインアウトして @{login} でサインインしてください。",
   "settings.start.no.linking": "このコンピューターはまだ何も承認できません。理由はこのページの上部にあります。",
   "settings.start.account": "別のGitHubアカウントを使う",
   "settings.start.account.title": "別のGitHubアカウントを使いますか?",

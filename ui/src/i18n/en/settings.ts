@@ -272,6 +272,10 @@ const words = {
   "settings.start.waiting.other": "{device} already asked to start over with this GitHub account, and gets it on {when}. Only {device} or a computer signed in with the earlier key can cancel that.",
   "settings.start.asked":
     "{device} asked on {day} to start over with your GitHub account. On {when} your devices lose this account. If that wasn't you, cancel it now and change your GitHub password.",
+  "settings.start.asked.lapsed":
+    "This computer can't cancel it, because its place among your devices ran out. Cancel it on the computer where you first used Channels, or on another one that's still signed in.",
+  "settings.start.elsewhere":
+    "You already asked to start over with @{login} on GitHub, and this computer can do that with one account at a time. Sign out and sign in with @{login} to see it or cancel it.",
   "settings.start.no.linking": "This computer can't let anything in yet. The note at the top of this page says why.",
   "settings.start.account": "Use another GitHub account",
   "settings.start.account.title": "Use another GitHub account?",

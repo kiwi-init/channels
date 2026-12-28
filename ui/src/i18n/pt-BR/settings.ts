@@ -275,6 +275,9 @@ export default {
   "settings.start.waiting.other": "{device} já pediu para recomeçar com esta conta do GitHub, e fica com ela em {when}. Só {device} ou um computador conectado com a chave anterior pode cancelar.",
   "settings.start.asked":
     "{device} pediu em {day} para recomeçar com a sua conta do GitHub. Em {when}, seus dispositivos perdem esta conta. Se não foi você, cancele agora e troque sua senha do GitHub.",
+  "settings.start.asked.lapsed":
+    "Este computador não pode cancelar, porque o lugar dele entre os seus dispositivos venceu. Cancele no computador em que você usou o Channels pela primeira vez, ou em outro que ainda esteja conectado.",
+  "settings.start.elsewhere": "Você já pediu para recomeçar com @{login} no GitHub, e este computador só pode fazer isso com uma conta por vez. Saia e entre com @{login} para ver ou cancelar.",
   "settings.start.no.linking": "Este computador ainda não pode aprovar nada. O aviso no topo desta página diz por quê.",
   "settings.start.account": "Usar outra conta do GitHub",
   "settings.start.account.title": "Usar outra conta do GitHub?",

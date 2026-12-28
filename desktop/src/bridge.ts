@@ -341,7 +341,11 @@ interface StartOverNotice {
   ends: number;
 }
 
-export type StartOverView = { kind: "blocked"; can: boolean; cancelled: boolean } | ({ kind: "waiting"; mine: boolean } & StartOverNotice) | ({ kind: "asked" } & StartOverNotice);
+export type StartOverView =
+  | { kind: "blocked"; can: boolean; cancelled: boolean }
+  | { kind: "elsewhere"; login: string }
+  | ({ kind: "waiting"; mine: boolean } & StartOverNotice)
+  | ({ kind: "asked"; can: boolean } & StartOverNotice);
 
 export type UnsentList = "relay" | "signed-out" | "expired";
 
