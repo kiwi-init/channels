@@ -124,7 +124,6 @@ export default {
   "specs.read.planning": "{who} が計画中",
   "specs.read.starts.when.free": "エージェントが空き次第開始",
   "specs.read.free": "空き {count}",
-  "specs.read.none.free": "まだ空きなし",
   "specs.read.tasks.done": "タスク {total} 件中 {done} 件完了",
   "specs.read.waits.your.verdict": "あなたの判定待ち",
   "specs.read.waits.verdict": "{who} の判定待ち",

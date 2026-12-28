@@ -62,7 +62,7 @@ function shownIn(channel: Channel, node: React.ReactNode): string {
   ).replaceAll("&#x27;", "'")
 }
 
-const chipOf = (channel: Channel) => shownIn(channel, <LeadChip channel={channel} />)
+const chipOf = (channel: Channel, listed = false) => shownIn(channel, <LeadChip channel={channel} agent={channel.people[0]} listed={listed} />)
 const railOf = (channel: Channel) => shownIn(channel, <AgentList channel={channel} />)
 const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", clear: () => {} }} />)
 const tile: ChannelTile = { code: "kiwi", title: "kiwi", state: "member", unread: 0, needsYou: 0, last: 0 }
@@ -109,6 +109,20 @@ describe("the chip, the rail, the composer line and the card say the same about 
     const channel = channelOf(lead, facts ? { facts } : {})
     expect(chipOf(channel).includes("Restart")).toBe(RESTARTS.has(kind))
     expect(deckOf(channel).includes("Restart")).toBe(RESTARTS.has(kind))
+  })
+
+  test.each(CASES)("beside the agents list the chip stays only for Restart: $kind", ({ kind, lead, facts }) => {
+    const channel = channelOf(lead, facts ? { facts } : {})
+    expect(chipOf(channel, true) !== "").toBe(RESTARTS.has(kind))
+  })
+
+  test("away from its own page, an idle orchestrator has no chip", () => {
+    const at = (lead: Partial<Person>) => {
+      const channel = channelOf(lead)
+      return shownIn(channel, <LeadChip channel={channel} />)
+    }
+    expect(at({ reach: "listening" })).toBe("")
+    expect(at({ activity: { state: "waiting" } })).toContain("Waiting for a person")
   })
 
   test("the rail keeps the limit and its harness beside a failed hook", () => {

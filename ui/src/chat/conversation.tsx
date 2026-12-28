@@ -4,7 +4,7 @@ import { useHold } from "~/chat/whole"
 import { Composer, type Draft } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
-import { FlatFeed } from "~/chat/flat"
+import { FlatFeed, replyNextAt } from "~/chat/flat"
 import { showActivity } from "~/chat/activity"
 import { splitUpdates } from "~/chat/split-updates"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
@@ -804,6 +804,7 @@ function Feed({
                             tasks={tasks}
                             quote={quoteOf(list, i, bySeq)}
                             onQuote={onQuote}
+                            replyNext={replyNextAt(list, i)}
                           />
                         )
                       )}

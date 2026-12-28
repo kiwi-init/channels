@@ -61,7 +61,7 @@ export function stageLine(channel: Channel, spec: Spec): StageLine {
       return {
         word: t("specs.read.word.approved"),
         tone: "tone-quiet",
-        line: [t("specs.read.starts.when.free"), ordinal(place), free ? t("specs.read.free", { count: free }) : t("specs.read.none.free")].join(" · "),
+        line: [t("specs.read.starts.when.free"), place > 1 && ordinal(place), free > 0 && t("specs.read.free", { count: free })].filter(Boolean).join(" · "),
       }
     }
     case "working": {

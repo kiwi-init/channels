@@ -39,7 +39,7 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const canRestart = isDown(state) && channel.youOwn && harness !== null
   const restarting = asked === lead.lastSeen
   return (
-    <p className={cx("v2-pulse", tone === "trouble" ? "is-off" : `is-${tone}`)}>
+    <p className={cx("v2-pulse", !line.busy && state.kind === "listening" && "is-resting", tone === "trouble" ? "is-off" : `is-${tone}`)}>
       <span className="sr" role="status">
         {words.spoken}
       </span>
