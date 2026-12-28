@@ -232,6 +232,7 @@ export default {
   "live.rare.accepted": "受け入れました",
   "live.rare.sent.back": "差し戻しました。エージェントの手が空くと再開します",
   "live.rare.dropped": "取り下げました",
+  "live.rare.place.unknown": "そのメッセージの場所がわからないため、何も送信しませんでした",
   "live.rare.message.not.loaded": "そのメッセージは読み込まれていません",
   "live.rare.step.gone": "その手順はもうありません",
   "live.rare.terminal.only": "これはターミナルでしか回答できません",

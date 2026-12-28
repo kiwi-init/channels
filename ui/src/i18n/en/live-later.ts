@@ -56,6 +56,7 @@ const words = {
   "live.rare.accepted": "Accepted",
   "live.rare.sent.back": "Sent back: it starts again when an agent is free",
   "live.rare.dropped": "Dropped",
+  "live.rare.place.unknown": "Channels can't tell where that message is, so nothing was sent",
   "live.rare.message.not.loaded": "that message isn't loaded",
   "live.rare.step.gone": "that step is gone",
   "live.rare.terminal.only": "this one can only be answered in the terminal",

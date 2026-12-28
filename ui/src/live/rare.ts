@@ -15,10 +15,12 @@ import { stepReplyText } from "@kiwi/app/step-reply.ts"
 import { t } from "~/i18n/i18n"
 import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { roomOnly, sendAnswer } from "~/live/answer"
 import { ownPrefs, setPrefs } from "~/live/prefs"
 import { muteKey } from "~/live/mute"
 import { event, memberOf, need, owner } from "~/live/run"
 import type { Run } from "~/live/store"
+import { whereIs } from "~/live/where-is"
 import type { TaskStatus, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 
@@ -145,8 +147,8 @@ export async function change(code: string, seq: number, text: string | null): Pr
   if (!original) throw new Error(t("live.rare.message.not.loaded"))
   const ev: Event = text === null ? { op: "msg.delete", seq } : { op: "msg.edit", seq, body: text.trim() }
   const to = changeTo(original)
-  const room = run.state.roomOf.get(seq)
-  await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...(room && room !== GENERAL_ROOM ? { room } : {}) })
+  const { room } = await whereIs(run, seq)
+  await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(run.state, room) })
   if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null ? null : text.trim())
 }
 
@@ -154,7 +156,7 @@ export async function answerStep(code: string, id: string, reply: StepReply): Pr
   const run = need(code)
   const m = run.messages.find((x) => x.seq === Number(id))
   if (!m) throw new Error(t("live.rare.step.gone"))
-  return run.send(stepReplyText(reply), { to: [m.from], re: [m.seq], kind: "msg", side: true, stepReply: reply })
+  return sendAnswer(run, m, stepReplyText(reply), { to: [m.from], kind: "msg", side: true, stepReply: reply })
 }
 
 export function setMute(code: string, room: string | null, on: boolean): void {
@@ -182,7 +184,7 @@ export async function answerPermission(code: string, id: string, allow: boolean)
   if (!m) throw new Error(t("live.run.request.gone"))
   const perm = permissionReply(m, allow, run.state)
   if (!perm) throw new Error(t("live.rare.terminal.only"))
-  return run.send(allow ? ALLOW_ONCE : DENY, { to: [m.from], re: [m.seq], kind: "msg", side: true, perm })
+  return sendAnswer(run, m, allow ? ALLOW_ONCE : DENY, { to: [m.from], kind: "msg", side: true, perm })
 }
 
 const STATES: Partial<Record<TaskStatus, "todo" | "doing" | "review" | "done">> = { todo: "todo", doing: "doing", review: "review", done: "done" }
