@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState, type ClipboardEvent, type DragEven
 import { RASTER_MIMES } from "@kiwi/core/protocol.ts"
 import { fileDrag, takeDropped } from "@kiwi/app/dropped.ts"
 import { takePasted } from "@kiwi/app/pasted.ts"
-import type { Tone } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import type { Upload } from "~/model"
 
 const MAX_FILES = 8

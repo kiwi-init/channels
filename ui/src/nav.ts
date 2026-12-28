@@ -1,4 +1,4 @@
-import type { Tone } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import { createContext, use, useContext, useEffect } from "react"
 
 import type { Account, Actions, App, Channel, ChannelTile, Prefs, Where } from "~/model"
