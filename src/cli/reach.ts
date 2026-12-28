@@ -6,6 +6,11 @@ export const TRIES_FOR_MS = 30_000;
 
 export type Reach = { kind: "there" } | { kind: "away"; why: string };
 
+export const throughProxy = (relay: string): boolean => {
+  const kind = new URL(relay).protocol === "https:" ? "https_proxy" : "http_proxy";
+  return !!(process.env[kind] || process.env[kind.toUpperCase()]);
+};
+
 const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 export function reach(relay: string, ms = ONE_TRY_MS): Promise<Reach> {

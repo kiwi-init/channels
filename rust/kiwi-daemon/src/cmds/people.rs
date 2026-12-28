@@ -4,10 +4,11 @@
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
-use crate::session::http::{Unreachable, connects};
+use crate::session::http::connects;
 use crate::session::people::{
     Keys, Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, PRIVATE_LEFT, forget_member, keys_in,
 };
+use crate::session::relay_api::origin_of;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
@@ -145,27 +146,22 @@ const TRIES_FOR: Duration = match cfg!(test) {
     false => Duration::from_secs(30),
 };
 
-fn answers_badly(u: &Unreachable) -> Failure {
+fn answers_badly(at: &str, why: &str) -> Failure {
     fail(format!(
-        "the relay at {} is there, but this went wrong ({}), so nothing was forgotten: try again in a moment",
-        u.origin, u.why
+        "the relay at {at} is there, but this went wrong ({why}), so nothing was forgotten: try again in a moment"
     ))
 }
 
-async fn stays_away(u: &Unreachable, f: &Frames) -> Result<(), Failure> {
-    let mut why = u.why.clone();
+async fn stays_away(at: &str, mut why: String, f: &Frames) -> Result<(), Failure> {
     f.err(&format!(
-        "kiwi: no connection to the relay at {} ({why}). Trying for {} s whether it comes back; until then nothing is forgotten",
-        u.origin,
+        "kiwi: no connection to the relay at {at} ({why}). Trying for {} s whether it comes back; until then nothing is forgotten",
         TRIES_FOR.as_secs()
     ));
     let end = Instant::now() + TRIES_FOR;
     loop {
         let last = Instant::now() >= end;
-        match connects(&u.origin, ONE_TRY).await {
-            Ok(()) => {
-                return Err(answers_badly(&Unreachable { why, ..u.clone() }));
-            }
+        match connects(at, ONE_TRY).await {
+            Ok(()) => return Err(answers_badly(at, &why)),
             Err(_) if last => return Ok(()),
             Err(e) => why = e,
         }
@@ -273,41 +269,35 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             p.display()
         )));
     }
+    let at = origin_of(&s.access.relay);
+    if let Err(why) = connects(&at, ONE_TRY).await {
+        let Some(f) = frames else {
+            return Err(fail(format!(
+                "couldn't reach the relay at {at} ({why}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, `kiwi leave --here {flags}` forgets the channel on this computer only; the relay may still list {me}"
+            )));
+        };
+        tokio::select! {
+            away = stays_away(&at, why, f) => away?,
+            () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
+        }
+        let gone = forget_here(shared, &alias, &me, &room)?;
+        return done(
+            format!(
+                "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
+                gone.text(&me, &alias)
+            ),
+            json!({
+                "left": null,
+                "forgotten": alias,
+                "member": me,
+                "stillHere": gone.others,
+            }),
+        );
+    }
     let left = s.leave(&shared.store).await.map_err(|e| fail(e.text()))?;
     let (back, failed) = match left {
         Leaving::Left { back, failed } => (back, failed),
-        Leaving::NotReached(u) if !here => {
-            if connects(&u.origin, ONE_TRY).await.is_ok() {
-                return Err(answers_badly(&u));
-            }
-            return Err(fail(format!(
-                "couldn't reach the relay at {} ({}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, `kiwi leave --here {flags}` forgets the channel on this computer only; the relay may still list {me}",
-                u.origin, u.why
-            )));
-        }
-        Leaving::NotReached(u) => {
-            let Some(f) = frames else {
-                return Err(answers_badly(&u));
-            };
-            tokio::select! {
-                away = stays_away(&u, f) => away?,
-                () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
-            }
-            let gone = forget_here(shared, &alias, &me, &room)?;
-            return done(
-                format!(
-                    "{}\nthe relay at {} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
-                    gone.text(&me, &alias),
-                    u.origin
-                ),
-                json!({
-                    "left": null,
-                    "forgotten": alias,
-                    "member": me,
-                    "stillHere": gone.others,
-                }),
-            );
-        }
+        Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
     };
     let gone = forget_here(shared, &alias, &me, &room)
         .map_err(|e| fail(format!("{me} left \"{alias}\". {}", e.error)))?;

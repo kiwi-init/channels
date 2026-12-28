@@ -19,11 +19,13 @@ import { bindDirectory, seatsFor } from "../../hooks.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { setWake, wakeSeats } from "../../wake-seats.ts";
 import { args, opt } from "../args.ts";
-import { reach, reachWithin, TRIES_FOR_MS } from "../reach.ts";
+import { reach, reachWithin, throughProxy, TRIES_FOR_MS } from "../reach.ts";
 import { agentName, type Command, die, noteRead, out, readSession, seatHere, session } from "../context.ts";
 import { ADMIN_GONE } from "./admin.ts";
 
 const OWNER_KEY_STAYS = "this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back, and if the relay came back, nobody could manage the channel any more";
+
+const isThere = (at: string, why: string) => `the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`;
 
 export const channelCommands: Record<string, Command> = {
   rooms: () =>
@@ -40,17 +42,18 @@ export const channelCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
       if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
-      const unreached = yield* s.ch.fx.unreached();
-      if (unreached) {
-        const at = unreached.url ?? s.cfg.relay;
-        const why = reason(unreached);
-        if (here) process.stderr.write(`kiwi: no connection to the relay at ${at} (${why}). Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is forgotten\n`);
-        const reached = yield* Effect.promise(() => (here ? reachWithin(at) : reach(at)));
-        if (reached.kind === "there") return yield* die(`the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`);
+      const at = new URL(s.cfg.relay).origin;
+      const proxied = throughProxy(at);
+      const first = proxied ? null : yield* Effect.promise(() => reach(at));
+      if (first?.kind === "away") {
+        const { why } = first;
         if (!here)
           return yield* die(
             `couldn't reach the relay at ${at} (${why}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, \`kiwi leave --here ${channelOption(s.alias)} ${asOption(s.me)}\` forgets the channel on this computer only; the relay may still list ${s.me}`,
           );
+        process.stderr.write(`kiwi: no connection to the relay at ${at} (${why}). Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is forgotten\n`);
+        const again = yield* Effect.promise(() => reachWithin(at));
+        if (again.kind === "there") return yield* die(isThere(at, why));
         if (!(yield* keys.identitiesIn(s.cfg.roomId)).includes(s.me)) return yield* die(`${s.me} isn't in ${s.alias} on this computer`);
         const kept = yield* keys.forgetMember(s.alias, s.me);
         const others = yield* keys.identitiesIn(s.cfg.roomId);
@@ -62,6 +65,8 @@ export const channelCommands: Record<string, Command> = {
         if (kept) out(PRIVATE_LEFT);
         return out(`the relay at ${at} couldn't be reached, so it may still list ${s.me}, with its tasks in its name. To come back, ${s.me} needs a new join code from the owner`);
       }
+      const unreached = yield* s.ch.fx.unreached();
+      if (unreached) return yield* die(proxied ? `couldn't reach the relay at ${at} through the proxy set here (${reason(unreached)}), so nothing was forgotten` : isThere(at, reason(unreached)));
       const back = yield* s.handBack().pipe(
         Effect.catch((e) =>
           Effect.sync((): number[] => {

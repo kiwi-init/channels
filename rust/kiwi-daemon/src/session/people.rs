@@ -161,7 +161,10 @@ pub fn wipe_channel(home: &Path, store: &Store, alias: &str) -> Result<bool, Str
             Err(e) => files.failed.push(format!("the channel's messages ({e})")),
         }
         files.dir(&home.join("downloads").join(room));
-        files.dir(&home.join("answers").join(safe(room)));
+        files.note(
+            &home.join("answers").join(safe(room)),
+            super::answers::forget(home, room),
+        );
         files.dir(&home.join("cache").join(format!("{}.blobs", safe(room))));
         files.dir(&docs_dir(home, room));
     }

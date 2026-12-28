@@ -1,7 +1,7 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,10 +170,7 @@ test("with its relay gone, a channel is forgotten only when asked, one agent at 
   expect(plain.err).toContain("`kiwi leave --here -c away --as ann` forgets the channel on this computer only; the relay may still list ann");
   expect(channelHere("away")).toEqual(before);
 
-  for (const answer of [
-    () => new Response("<html>Welcome to this network</html>", { headers: { "content-type": "text/html" } }),
-    () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("{")) }), { status: 503 }),
-  ]) {
+  for (const answer of [() => new Response("<html>Welcome to this network</html>", { headers: { "content-type": "text/html" } }), () => new Response("{}", { status: 503 })]) {
     const other = Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, fetch: answer });
     for (const r of await Promise.all([[], ["--here"]].map((here) => run(gone.url, agent, "-c", "away", "--as", "ann", "leave", ...here)))) {
       expect(r.code).toBe(1);
@@ -215,6 +212,38 @@ test("with its relay gone, a channel is forgotten only when asked, one agent at 
   expect(Object.keys(config(single).channels)).toEqual(["near"]);
   expect(existsSync(join(single, "identities", roomId))).toBe(false);
   expect(channelHere("near", single)).toEqual(singleNear);
+});
+
+test("one connection is enough to keep the channel, even when every later one fails", async () => {
+  await Promise.all(
+    [[], ["--here"]].map(async (here) => {
+      const home = scratch("once");
+      const { away } = config().channels;
+      const keys = join("identities", away!.roomId);
+      cpSync(join(agent, keys), join(home, keys), { recursive: true });
+      const once = createServer((s) => {
+        let asked = "";
+        s.on("error", () => s.destroy());
+        s.on("data", (d) => {
+          asked += d.toString("latin1");
+          if (!process.env["KIWI_PARITY_BIN"] && asked.includes("/info")) once.close();
+          s.end("HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:9/\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        });
+        s.on("close", () => {
+          if (!asked) once.close();
+        });
+      });
+      await new Promise<void>((done) => once.listen(0, "127.0.0.1", done));
+      const relay = `http://127.0.0.1:${(once.address() as AddressInfo).port}`;
+      writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { away: { ...away, relay } } }));
+      const r = await run(relay, home, "-c", "away", "--as", "bob", "leave", ...here);
+      expect(once.listening).toBe(false);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`the relay at ${relay} is there`);
+      expect(r.err).not.toContain(HINT);
+      expect(existsSync(join(home, keys, "bob.json"))).toBe(true);
+    }),
+  );
 });
 
 test("a read that ends after the last agent left brings nothing of the channel back, and leaving says the messages went", async () => {

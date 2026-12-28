@@ -1125,6 +1125,34 @@ fn a_relay_that_answers_is_not_gone_and_a_leave_that_fails_halfway_forgets_nothi
 }
 
 #[test]
+fn one_connection_is_enough_to_keep_the_channel_even_when_every_later_one_fails() {
+    on_the_daemons_stack(async || {
+        use tokio::io::AsyncReadExt;
+        for here in [false, true] {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let until_the_leave_connects = tokio::spawn(async move {
+                loop {
+                    let (mut s, _) = l.accept().await.unwrap();
+                    if s.read(&mut [0u8; 8192]).await.is_ok_and(|n| n == 0) {
+                        return;
+                    }
+                }
+            });
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &url, &["ann"])]).await;
+            let left = leaves(h, "away", "ann", here).await;
+            assert!(until_the_leave_connects.is_finished());
+            let why = left["error"].as_str().unwrap();
+            assert!(why.contains("is there, but"), "{why}");
+            assert!(!why.contains("--here"), "{why}");
+            assert!(has_key(h, "away", "ann"));
+        }
+    });
+}
+
+#[test]
 fn a_relay_that_comes_back_in_time_and_a_caller_that_stops_both_keep_the_channel() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

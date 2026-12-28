@@ -3,18 +3,26 @@
 //! fileAnswerMemory: `answers/<room>/<what>.json`).
 
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-fn path(room: &str, what: &str) -> PathBuf {
-    crate::paths::kiwi_home()
-        .join("answers")
-        .join(crate::keys::safe(room))
-        .join(format!("{what}.json"))
+static WRITING: Mutex<()> = Mutex::new(());
+
+fn dir(home: &Path, room: &str) -> PathBuf {
+    home.join("answers").join(crate::keys::safe(room))
+}
+
+/// Delete what is kept for `room`; nothing is kept again until a key for it is here.
+pub fn forget(home: &Path, room: &str) -> std::io::Result<()> {
+    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    std::fs::remove_dir_all(dir(home, room))
 }
 
 /// The kept answer for `what` in `room`: its etag and data.
 pub fn get(room: &str, what: &str) -> Option<(String, Value)> {
-    let text = std::fs::read_to_string(path(room, what)).ok()?;
+    let text =
+        std::fs::read_to_string(dir(&crate::paths::kiwi_home(), room).join(format!("{what}.json")))
+            .ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let etag = v.get("etag")?.as_str()?.to_string();
     let data = v.get("data").filter(|d| d.is_object())?.clone();
@@ -24,10 +32,41 @@ pub fn get(room: &str, what: &str) -> Option<(String, Value)> {
 /// Keep `data` as the answer for `what` in `room`, with its etag. A failed write only means
 /// the next read is a full one.
 pub fn set(room: &str, what: &str, etag: &str, data: &Value) {
-    let p = path(room, what);
-    if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+    set_in(&crate::paths::kiwi_home(), room, what, etag, data);
+}
+
+fn set_in(home: &Path, room: &str, what: &str, etag: &str, data: &Value) {
+    let _one = WRITING.lock().unwrap_or_else(|p| p.into_inner());
+    if !super::people::identity_dir(home, room).exists() {
+        return;
     }
+    let dir = dir(home, room);
+    let _ = std::fs::create_dir_all(&dir);
     let body = serde_json::json!({ "etag": etag, "data": data }).to_string();
-    let _ = std::fs::write(&p, body);
+    let _ = std::fs::write(dir.join(format!("{what}.json")), body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_answer_that_comes_after_the_leave_is_not_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let keys = super::super::people::identity_dir(h, "ROOM");
+        let kept = || dir(h, "ROOM").join("info.json").exists();
+        let answers = || set_in(h, "ROOM", "info", "1", &json!({}));
+        std::fs::create_dir_all(&keys).unwrap();
+        answers();
+        assert!(kept());
+        std::fs::remove_dir_all(&keys).unwrap();
+        forget(h, "ROOM").unwrap();
+        answers();
+        assert!(!kept());
+        std::fs::create_dir_all(&keys).unwrap();
+        answers();
+        assert!(kept(), "back in the channel");
+    }
 }
