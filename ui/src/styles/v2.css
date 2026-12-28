@@ -724,6 +724,16 @@
   margin: 16px 0 0 calc(var(--av) + 16px);
 }
 
+.v2-session-row.is-lead > .msg-text {
+  --ink: var(--ink-2);
+}
+
+.v2-session-by {
+  margin: 16px 0 -8px calc(var(--av) + 16px);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
 .v2-session-row.is-steps {
   margin-top: 8px;
 }

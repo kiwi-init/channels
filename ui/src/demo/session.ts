@@ -58,3 +58,39 @@ export function demoSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
   if (ask.seen === "1") return { hosted: true, working: true, same: true, seen: "1" }
   return { hosted: true, working: true, rows: ROWS, more: false, seen: "1" }
 }
+
+const NOW = Date.now()
+const ago = (sec: number, does: StepDoes, more: Partial<ToolStep>): ToolStep => ({
+  id: `l${sec}`,
+  at: NOW - sec * 1000,
+  kind: "tool",
+  does,
+  tool: does,
+  state: "done",
+  ended: NOW - sec * 1000 + 900,
+  opens: true,
+  ...more,
+})
+
+const LEAD_NOW: ToolStep = ago(5, "run", { title: "Check the Linux run", about: "gh run watch 5120", state: "running" })
+delete LEAD_NOW.ended
+
+const LEAD_ROWS: SessionRow[] = [
+  ago(41, "run", { about: "kiwi listen --now" }),
+  ago(39, "read", { about: "docs/plan.md" }),
+  ago(37, "search", { about: "step 3" }),
+  ago(35, "read", { about: "scripts/web-bundle.ts" }),
+  ago(32, "run", { about: "kiwi reply 128" }),
+  { id: "lx", at: NOW - 26_000, kind: "text", text: "Step 3 moves to the end. I'll change the plan and see if the Linux run is still green." },
+  ago(22, "edit", { about: "docs/plan.md" }),
+  ago(15, "run", { title: "List the open runs", about: "gh run list" }),
+  LEAD_NOW,
+]
+
+export const leadDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: true, step: LEAD_NOW }]
+
+export function leadSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
+  if (ask.agent !== "atlas" || ask.row) return demoSession(ask)
+  if (ask.seen === "l") return { hosted: true, working: true, same: true, seen: "l" }
+  return { hosted: true, working: true, rows: LEAD_ROWS, more: false, seen: "l" }
+}

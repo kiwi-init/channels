@@ -1,6 +1,7 @@
 import type { SaidRow, SessionRow, ToolStep } from "@kiwi/core/agent-session.ts"
 
 import type { Message } from "~/model"
+import { aboutMessages } from "~/v2/now-line"
 
 export type Step = ToolStep | (SaidRow & { kind: "thought" })
 
@@ -38,6 +39,14 @@ export function blocksOf(rows: readonly SessionRow[], messages: readonly Message
   }
   before(Number.POSITIVE_INFINITY)
   return out
+}
+
+const plumbing = (r: SessionRow): boolean => r.kind === "prompt" || r.kind === "compacted" || (r.kind === "tool" && aboutMessages(r))
+
+export function workBetween(rows: readonly SessionRow[], from: number, to: number | null, working: boolean): SessionRow[] {
+  const last = rows.at(-1)
+  const running = working && last?.kind === "tool" && last.state === "running" ? last : null
+  return rows.filter((r) => (r === running ? to === null : r.at > from && (to === null || r.at <= to)) && !plumbing(r))
 }
 
 const PEEKED = 4

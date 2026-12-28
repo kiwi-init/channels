@@ -341,6 +341,7 @@ export default {
   "v2.step.earlier": "이전 내용 보기",
   "v2.step.message": "{name}에게 메시지",
   "v2.step.more": { other: "이전 단계 {count}개" },
+  "v2.step.count": { other: "단계 {count}개" },
   "v2.step.hide": "이전 단계 숨기기",
   "v2.pulse.working": "작업 중",
   "v2.pulse.listening": "{name} 님이 듣고 있음",
