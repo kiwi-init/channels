@@ -125,6 +125,15 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
+pub async fn connects(origin: &str, timeout: Duration) -> Result<(), String> {
+    let u = Url::parse(origin).ok_or("not an http(s) address")?;
+    match tokio::time::timeout(timeout, TcpStream::connect((u.host.as_str(), u.port))).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("no connection in {}s", timeout.as_secs())),
+    }
+}
+
 /// Send one request and read the whole answer, within `timeout`.
 pub async fn request(
     url: &str,

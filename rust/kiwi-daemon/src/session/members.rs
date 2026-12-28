@@ -27,7 +27,7 @@ impl Store {
     /// fileRecordMemory.set.
     pub fn record_set(&self, room: &str, pk: &str, m: &RecordMember) -> Result<()> {
         let v = serde_json::to_value(m).unwrap_or(Value::Null);
-        self.put_doc(&ns(room), pk, &v)
+        self.put_doc_of(room, &ns(room), pk, &v)
     }
 
     /// What the TypeScript kiwi remembered in `records/<room>.json`, once.
@@ -46,7 +46,7 @@ impl Store {
         };
         for (pk, m) in all {
             if self.doc(&ns(room), &pk)?.is_none() {
-                self.put_doc(&ns(room), &pk, &m)?;
+                self.put_doc_of(room, &ns(room), &pk, &m)?;
             }
         }
         Ok(())

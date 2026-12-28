@@ -2,11 +2,12 @@ import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRelay } from "../src/relay/bun.ts";
 
-setDefaultTimeout(60_000);
+setDefaultTimeout(180_000);
 
 const made: string[] = [];
 const scratch = (tag: string) => {
@@ -19,10 +20,53 @@ const start = (tag: string) => {
   return { server, url: server.url.origin };
 };
 
+async function tapped(port: number) {
+  const held: { armed: boolean; release: (() => void)[]; caught: () => void } = { armed: false, release: [], caught: () => {} };
+  const open = new Set<Socket>();
+  const server = createServer((near) => {
+    const far = connect(port, "127.0.0.1");
+    for (const s of [near, far]) {
+      open.add(s);
+      s.on("error", () => s.destroy());
+      s.on("close", () => {
+        open.delete(s);
+        near.destroy();
+        far.destroy();
+      });
+    }
+    near.on("data", (d) => {
+      if (held.armed && /^GET \S+\/messages/.test(d.toString("latin1"))) {
+        held.armed = false;
+        far.pause();
+        held.release.push(() => far.resume());
+        held.caught();
+      }
+      far.write(d);
+    });
+    far.on("data", (d) => void near.write(d));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    holdNextRead: () =>
+      new Promise<void>((done) => {
+        held.caught = done;
+        held.armed = true;
+      }),
+    release: () => held.release.splice(0).forEach((go) => go()),
+    stop: () => {
+      server.close();
+      for (const s of open) s.destroy();
+    },
+  };
+}
+
 const owner = scratch("owner");
 const agent = scratch("agent");
+const single = scratch("single");
 let gone: ReturnType<typeof start>;
 let kept: ReturnType<typeof start>;
+let tap: Awaited<ReturnType<typeof tapped>>;
 
 const spawn = (relay: string, home: string, args: string[]) =>
   spawnOwned(kiwiCmd(args), {
@@ -45,8 +89,8 @@ async function ok(relay: string, home: string, ...args: string[]): Promise<strin
   return r.out;
 }
 
-async function admit(relay: string, channel: string, code: string, name: string): Promise<void> {
-  const joining = spawn(relay, agent, ["join", code, channel, "--as", name]);
+async function admit(relay: string, channel: string, code: string, name: string, home = agent): Promise<void> {
+  const joining = spawn(relay, home, ["join", code, channel, "--as", name]);
   const end = Date.now() + 20_000;
   let digits: string | undefined;
   while (!digits) {
@@ -60,14 +104,16 @@ async function admit(relay: string, channel: string, code: string, name: string)
 interface Here {
   channels: Record<string, { roomId: string }>;
 }
-const config = () => JSON.parse(readFileSync(join(agent, "config.json"), "utf8")) as Here;
+const config = (home = agent) => JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as Here;
 
 function files(dir: string): Record<string, string> {
   if (!existsSync(dir)) return {};
   const all = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => statSync(join(dir, f)).isFile());
   return Object.fromEntries(all.sort().map((f) => [f, readFileSync(join(dir, f), "base64")]));
 }
-const channelHere = (alias: string) => ({ config: config().channels[alias], keys: files(join(agent, "identities", config().channels[alias]?.roomId ?? "")) });
+const channelHere = (alias: string, home = agent) => ({ config: config(home).channels[alias], keys: files(join(home, "identities", config(home).channels[alias]?.roomId ?? "")) });
+const HINT = "leave --here";
+const WAITING = "Trying for 30 s whether it comes back; until then nothing is forgotten";
 
 beforeAll(async () => {
   gone = start("gone");
@@ -76,12 +122,16 @@ beforeAll(async () => {
   const first = await codeOf(gone.url, "away");
   const second = await codeOf(kept.url, "near");
   for (const name of ["ann", "bob", "cat"]) await admit(gone.url, "away", first, name);
+  await admit(gone.url, "away", first, "eve", single);
   await admit(kept.url, "near", second, "dan");
+  tap = await tapped(kept.server.port!);
+  await admit(tap.url, "near", second, "fay", single);
   await ok(kept.url, agent, "-c", "near", "--as", "dan", "send", "hello");
 });
 
 afterAll(() => {
   gone?.server.stop(true);
+  tap?.stop();
   kept?.server.stop(true);
   for (const d of made) rmSync(d, { recursive: true, force: true });
 });
@@ -91,9 +141,25 @@ test("with its relay up, leave --here is an ordinary leave", async () => {
   expect(await ok(gone.url, owner, "-c", "away", "--as", "lead", "status", "--all")).toMatch(/left or removed: .*cat/);
 });
 
+test("a key that can't be read may be somebody's, so neither way of leaving deletes anything", async () => {
+  const torn = join(agent, "identities", config().channels["away"]!.roomId, "torn.json");
+  writeFileSync(torn, "{");
+  const before = channelHere("away");
+  for (const here of [[], ["--here"]]) {
+    const r = await run(gone.url, agent, "-c", "away", "--as", "ann", "leave", ...here);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(torn);
+    expect(r.err).toContain("so nothing was forgotten");
+    expect(channelHere("away")).toEqual(before);
+  }
+  rmSync(torn);
+});
+
 test("with its relay gone, a channel is forgotten only when asked, one agent at a time, and nothing else is touched", async () => {
   const near = channelHere("near");
+  const singleNear = channelHere("near", single);
   const { roomId } = config().channels["away"]!;
+  const port = gone.server.port!;
   gone.server.stop(true);
 
   const before = channelHere("away");
@@ -104,21 +170,65 @@ test("with its relay gone, a channel is forgotten only when asked, one agent at 
   expect(plain.err).toContain("`kiwi leave --here -c away --as ann` forgets the channel on this computer only; the relay may still list ann");
   expect(channelHere("away")).toEqual(before);
 
-  const one = await ok(gone.url, agent, "-c", "away", "--as", "ann", "leave", "--here");
-  expect(one).toContain('forgot ann in "away" on this computer: its key and what it had read are deleted here. The channel stays here for bob');
-  expect(one).not.toContain("set aside");
-  expect(one).toContain(`the relay at ${gone.url} couldn't be reached, so it may still list ann, with its tasks in its name. To come back, ann needs a new join code from the owner`);
-  expect(Object.keys(channelHere("away").keys)).toEqual(["bob.json"]);
+  for (const answer of [
+    () => new Response("<html>Welcome to this network</html>", { headers: { "content-type": "text/html" } }),
+    () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode("{")) }), { status: 503 }),
+  ]) {
+    const other = Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, fetch: answer });
+    for (const r of await Promise.all([[], ["--here"]].map((here) => run(gone.url, agent, "-c", "away", "--as", "ann", "leave", ...here)))) {
+      expect(r.code).toBe(1);
+      expect(r.err).not.toContain(HINT);
+    }
+    expect(channelHere("away")).toEqual(before);
+    other.stop(true);
+  }
 
-  mkdirSync(join(agent, "cache"), { recursive: true });
-  writeFileSync(join(agent, "cache", `${roomId}.jsonl.aside`), `${JSON.stringify({ seq: 1, ev: { op: "room.msg" } })}\n`);
-  const last = await ok(gone.url, agent, "-c", "away", "--as", "bob", "leave", "--here");
-  expect(last).toContain(`forgot "away" on this computer: bob's key, the channel's messages and its downloads are deleted here`);
-  expect(last).toContain("Some older private messages from this channel are still on this computer, set aside.");
-  expect(Object.keys(config().channels)).toEqual(["near"]);
-  expect(existsSync(join(agent, "identities", roomId))).toBe(false);
+  const waiting = spawn(gone.url, agent, ["-c", "away", "--as", "ann", "leave", "--here"]);
+  let said = "";
+  let back: ReturnType<typeof Bun.serve> | undefined;
+  for await (const part of waiting.stderr) {
+    said += new TextDecoder().decode(part);
+    if (!back && said.includes(WAITING)) back = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("", { status: 502 }) });
+  }
+  expect(await waiting.exited).toBe(1);
+  back?.stop(true);
+  expect(said).toContain(`the relay at ${gone.url} is there`);
+  expect(channelHere("away")).toEqual(before);
+
+  mkdirSync(join(single, "cache"), { recursive: true });
+  writeFileSync(join(single, "cache", `${roomId}.jsonl.aside`), `${JSON.stringify({ seq: 1, ev: { op: "room.msg" } })}\n`);
+  const [one, last] = await Promise.all([run(gone.url, agent, "-c", "away", "--as", "ann", "leave", "--here"), run(gone.url, single, "-c", "away", "--as", "eve", "leave", "--here")]);
+  for (const r of [one, last]) {
+    expect(r.code).toBe(0);
+    expect(r.err).toContain(WAITING);
+    expect(r.err).not.toContain("ignored");
+  }
+  expect(one.out).toContain('forgot ann in "away" on this computer: its key and what it had read are deleted here. The channel stays here for bob');
+  expect(one.out).not.toContain("set aside");
+  expect(one.out).toContain(`the relay at ${gone.url} couldn't be reached, so it may still list ann, with its tasks in its name. To come back, ann needs a new join code from the owner`);
+  expect(Object.keys(channelHere("away").keys)).toEqual(["bob.json"]);
   expect(channelHere("near")).toEqual(near);
   expect(await ok(kept.url, agent, "-c", "near", "--as", "dan", "log")).toContain("hello");
+
+  expect(last.out).toContain(`forgot "away" on this computer: eve's key, the channel's messages and its downloads are deleted here`);
+  expect(last.out).toContain("Some older private messages from this channel are still on this computer, set aside.");
+  expect(Object.keys(config(single).channels)).toEqual(["near"]);
+  expect(existsSync(join(single, "identities", roomId))).toBe(false);
+  expect(channelHere("near", single)).toEqual(singleNear);
+});
+
+test("a read that ends after the last agent left brings nothing of the channel back, and leaving says the messages went", async () => {
+  const { roomId } = config(single).channels["near"]!;
+  await ok(kept.url, agent, "-c", "near", "--as", "dan", "send", "one more");
+  const caught = tap.holdNextRead();
+  const reading = spawn(tap.url, single, ["-c", "near", "--as", "fay", "log"]);
+  await caught;
+  const left = await ok(tap.url, single, "-c", "near", "--as", "fay", "leave");
+  expect(left).toContain("No other agent here is in it, so its messages and downloads are deleted on this computer too.");
+  tap.release();
+  await reading.exited;
+  expect(Object.keys(files(single)).filter((f) => f.includes(roomId))).toEqual([]);
+  expect(config(single).channels).toEqual({});
 });
 
 test("the owner's key is never forgotten, and the refusal says why", async () => {

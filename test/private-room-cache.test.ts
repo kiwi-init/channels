@@ -9,7 +9,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
-import { appendCache, PRIVATE_LEFT, readCache, updateConfig, wipeChannel, writeCursor } from "../src/config.ts";
+import { appendCache, PRIVATE_LEFT, readCache, saveIdentity, updateConfig, wipeChannel, writeCursor } from "../src/config.ts";
 import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -48,6 +48,7 @@ beforeEach(async () => {
   const computer = await pairComputer(s.person);
   inside = await joinAgent(s, "wren", computer);
   outside = await joinAgent(s, "finch", computer);
+  for (const seat of [inside, outside]) saveIdentity(seat.id, s.roomId);
 });
 
 async function makeRoom(): Promise<OldRoom> {
@@ -238,6 +239,7 @@ test("leaving the channel keeps old private messages set aside, and rejoining br
   expect(PRIVATE_LEFT).toContain("still on this computer");
   expect(existsSync(cacheFile())).toBe(false);
   expect(readFileSync(cacheFile(".aside"), "utf8")).toContain(LETTER);
+  for (const seat of [inside, outside]) saveIdentity(seat.id, s.roomId);
   expect(await privateTextSeenBy(outside)).toEqual([]);
   expect(await privateTextSeenBy(inside)).toContain(`log: ${LETTER}`);
   expect(existsSync(cacheFile(".aside"))).toBe(false);

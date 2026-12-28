@@ -16,7 +16,7 @@ import type { ChannelCore } from "./core.ts";
 import { ChannelGone, KeyNotRenewed, NotRemoved, RelayError, StillListed, Unreachable, type MemberRefusal, type Refused } from "./errors.ts";
 import type { ChannelInfo, MemberRow } from "./info.ts";
 import { ownerStatement, wrapFor } from "./keys.ts";
-import { brokenAnswer, downWhy, type Relay } from "./relay.ts";
+import { brokenAnswer, downWhy, standsIn, type Relay } from "./relay.ts";
 import { newestEpoch, stale } from "./sealed.ts";
 
 const NO_RECORD = "that key has no record the owner signed: remove it instead";
@@ -53,7 +53,7 @@ export class ChannelMembers {
       Effect.promise(() => ownerFingerprint(this.ch.access.ownerPk)).pipe(
         Effect.flatMap((fp) => this.ch.request("/info", {}, { fp })),
         Effect.as(null),
-        Effect.catch((err) => (err instanceof Unreachable && !brokenAnswer(err) ? Effect.succeed(err) : Effect.fail(err))),
+        Effect.catch((err) => (err instanceof Unreachable && !brokenAnswer(err) && !standsIn(err) ? Effect.succeed(err) : Effect.fail(err))),
       ),
 
     leave: Effect.fn("Channel.leave")({ self: this }, function* (this: ChannelMembers) {

@@ -962,12 +962,23 @@ async fn in_channels(h: &Path, channels: &[(&str, &str, &[&str])]) -> Daemon {
     d
 }
 
-async fn leaves(h: &Path, channel: &str, name: &str, here: bool) -> Value {
+async fn asks_to_leave(h: &Path, channel: &str, name: &str, here: bool) -> Client {
     let args = json!({ "channel": channel, "as": name, "here": here });
-    Client::new(h)
-        .await
-        .cmd(&["channel", "leave"], args, h)
-        .await
+    let ask =
+        json!({ "path": ["channel", "leave"], "args": args, "cwd": h, "env": {}, "json": true });
+    let mut c = Client::new(h).await;
+    c.send("cmd", ask).await;
+    c
+}
+
+async fn leaves(h: &Path, channel: &str, name: &str, here: bool) -> Value {
+    let mut c = asks_to_leave(h, channel, name, here).await;
+    loop {
+        let line = c.line().await;
+        if line.get("message").is_none() {
+            return line;
+        }
+    }
 }
 
 fn has_key(h: &Path, channel: &str, name: &str) -> bool {
@@ -1090,10 +1101,13 @@ fn a_relay_that_answers_is_not_gone_and_a_leave_that_fails_halfway_forgets_nothi
             )
         };
         let drops_the_leave: Reply = |head| (!head.starts_with("DELETE")).then_some(OK);
+        let sign_in_page: Reply =
+            |_| Some("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n<html>");
         for (relay, said) in [
             (relay_that(fails).await.url(), "the relay returned 500"),
             (relay_that(drops_the_leave).await.url(), "couldn't reach"),
             (relay_that(|_| None).await.url(), "broke off"),
+            (relay_that(sign_in_page).await.url(), "is there, but"),
         ] {
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
@@ -1103,9 +1117,82 @@ fn a_relay_that_answers_is_not_gone_and_a_leave_that_fails_halfway_forgets_nothi
                 assert_eq!(left["ok"], false, "{left}");
                 let why = left["error"].as_str().unwrap();
                 assert!(why.contains(said), "{why}");
+                assert!(!why.contains("--here"), "{why}");
                 assert!(has_key(h, "away", "ann"));
             }
         }
+    });
+}
+
+#[test]
+fn a_relay_that_comes_back_in_time_and_a_caller_that_stops_both_keep_the_channel() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let mut relay = relay_that(|_| None).await;
+        let _d = in_channels(h, &[("away", &relay.url(), &["ann"])]).await;
+        relay.goes_away().await;
+
+        let mut stopped = asks_to_leave(h, "away", "ann", true).await;
+        let said = stopped.line().await["message"]["err"].to_string();
+        assert!(said.contains("nothing is forgotten"), "{said}");
+        drop(stopped);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(has_key(h, "away", "ann"));
+
+        let mut waiting = asks_to_leave(h, "away", "ann", true).await;
+        waiting.line().await;
+        let _back = relay_on(relay.at, |_| None).await;
+        let left = waiting.line().await;
+        assert_eq!(left["ok"], false, "{left}");
+        assert!(left["error"].as_str().unwrap().contains("is there, but"));
+        assert!(has_key(h, "away", "ann"));
+    });
+}
+
+#[test]
+fn a_key_that_cannot_be_read_stops_the_leave_before_anything_is_deleted() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let gone = "http://127.0.0.1:9";
+        let d = in_channels(
+            h,
+            &[("away", gone, &["ann"]), ("near", &relay.url(), &["cat"])],
+        )
+        .await;
+        for (channel, name) in [("away", "ann"), ("near", "cat")] {
+            let keys = h.join("identities").join(format!("room-{channel}"));
+            let theirs = keys.join("boss.json");
+            std::fs::write(&theirs, "{ torn").unwrap();
+            for here in [false, true] {
+                let left = leaves(h, channel, name, here).await;
+                let why = left["error"].as_str().unwrap();
+                assert!(why.contains(&theirs.display().to_string()), "{why}");
+                assert!(has_key(h, channel, name) && theirs.exists());
+                let log = d.shared.store.log_last(&format!("room-{channel}"));
+                assert_eq!(log.unwrap(), 1);
+            }
+        }
+        let calls = relay.seat_calls();
+        assert!(!calls.iter().any(|c| c.starts_with("DELETE")), "{calls:?}");
+    });
+}
+
+#[test]
+fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let d = in_channels(h, &[("away", &relay.url(), &["ann", "bob"])]).await;
+        let deleted = "its messages and downloads are deleted on this computer too";
+        let one = leaves(h, "away", "ann", false).await;
+        assert!(!one["text"].as_str().unwrap().contains(deleted), "{one}");
+        let last = leaves(h, "away", "bob", true).await;
+        assert!(last["text"].as_str().unwrap().contains(deleted), "{last}");
+        assert_eq!(d.shared.store.log_last("room-away").unwrap(), 0);
     });
 }
 

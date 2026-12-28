@@ -683,6 +683,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
       rmSync(dir, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
     };
+    saveIdentity(s.owner, s.roomId);
     const olderBase = async (): Promise<FoldBase> => {
       const { messages } = await s.ownerCh.history(0);
       const kept: { base?: FoldBase } = {};

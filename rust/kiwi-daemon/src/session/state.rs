@@ -2126,6 +2126,8 @@ pub(crate) mod tests {
         assert_eq!(store.log_last("OTHER").unwrap(), 1);
         let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
         assert!(aside.contains(PRIVATE_ASK));
+        std::fs::create_dir_all(&seats).unwrap();
+        std::fs::write(seats.join("wren.json"), json!({"name": "wren"}).to_string()).unwrap();
         r.serve(1, Value::Null).await;
         reads_it(&r.look(&r.inside, &store).await);
         assert!(!store.log_aside("ROOM").unwrap());

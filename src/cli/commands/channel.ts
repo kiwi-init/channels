@@ -19,6 +19,7 @@ import { bindDirectory, seatsFor } from "../../hooks.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { setWake, wakeSeats } from "../../wake-seats.ts";
 import { args, opt } from "../args.ts";
+import { reach, reachWithin, TRIES_FOR_MS } from "../reach.ts";
 import { agentName, type Command, die, noteRead, out, readSession, seatHere, session } from "../context.ts";
 import { ADMIN_GONE } from "./admin.ts";
 
@@ -34,15 +35,23 @@ export const channelCommands: Record<string, Command> = {
   leave: () =>
     Effect.gen(function* () {
       const s = yield* session();
-      if (s.identity.pk === s.cfg.ownerPk) return yield* die(opt.here ? OWNER_KEY_STAYS : "this key owns the channel; close it from the Channels app");
+      const here = !!opt.here;
+      if (s.identity.pk === s.cfg.ownerPk) return yield* die(here ? OWNER_KEY_STAYS : "this key owns the channel; close it from the Channels app");
+      const keys = yield* Keystore;
+      const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
+      if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
       const unreached = yield* s.ch.fx.unreached();
       if (unreached) {
         const at = unreached.url ?? s.cfg.relay;
-        if (!opt.here)
+        const why = reason(unreached);
+        if (here) process.stderr.write(`kiwi: no connection to the relay at ${at} (${why}). Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is forgotten\n`);
+        const reached = yield* Effect.promise(() => (here ? reachWithin(at) : reach(at)));
+        if (reached.kind === "there") return yield* die(`the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`);
+        if (!here)
           return yield* die(
-            `couldn't reach the relay at ${at} (${reason(unreached)}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, \`kiwi leave --here ${channelOption(s.alias)} ${asOption(s.me)}\` forgets the channel on this computer only; the relay may still list ${s.me}`,
+            `couldn't reach the relay at ${at} (${why}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, \`kiwi leave --here ${channelOption(s.alias)} ${asOption(s.me)}\` forgets the channel on this computer only; the relay may still list ${s.me}`,
           );
-        const keys = yield* Keystore;
+        if (!(yield* keys.identitiesIn(s.cfg.roomId)).includes(s.me)) return yield* die(`${s.me} isn't in ${s.alias} on this computer`);
         const kept = yield* keys.forgetMember(s.alias, s.me);
         const others = yield* keys.identitiesIn(s.cfg.roomId);
         out(
@@ -63,8 +72,9 @@ export const channelCommands: Record<string, Command> = {
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
       yield* s.ch.fx.leave();
-      const kept = yield* (yield* Keystore).forgetMember(s.alias, s.me);
+      const kept = yield* keys.forgetMember(s.alias, s.me);
       out(`${s.me} left "${s.alias}"; its key is gone from this machine`);
+      if (!(yield* keys.identitiesIn(s.cfg.roomId)).length) out("No other agent here is in it, so its messages and downloads are deleted on this computer too.");
       if (kept) out(PRIVATE_LEFT);
     }),
 
