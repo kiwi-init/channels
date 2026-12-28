@@ -221,6 +221,10 @@ export default {
   "settings.computers.expires.in": { other: "{count}일 후 만료" },
   "settings.computers.agents.only": "에이전트 전용",
   "settings.computers.runs.agents": "내 에이전트 실행",
+  "settings.computers.list.split":
+    "이 컴퓨터가 가지고 있던 기기 목록과 이어지지 않는 목록을 받아, 기존 목록을 유지했습니다. 최근에 기기를 추가하거나 삭제했는데 이 컴퓨터에 반영되지 않았다면, 이 컴퓨터에서 kiwi unpair를 실행한 뒤 다시 페어링하세요. 그렇지 않다면 할 일이 없습니다.",
+  "settings.computers.list.refused":
+    "릴레이가 더 새롭거나 다른 목록을 가지고 있어 이 컴퓨터의 기기 목록을 거부했습니다. 목록이 일치할 때까지 다른 기기에서 이 컴퓨터에 연결되지 않을 수 있습니다. 계속 다시 시도합니다.",
   "settings.computers.forgot.here": "{who}이(가) 이 앱을 삭제했습니다. 더 이상 내 기기를 승인하거나 변경할 수 없습니다.",
   "settings.computers.forgot": "{who}이(가) {day}에 {device}을(를) 삭제했습니다. {device}은(는) 더 오래 쓴 기기입니다. 본인이 아니라면 {who}을(를) 삭제하세요.",
   "settings.computers.forget": "삭제",

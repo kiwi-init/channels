@@ -15,6 +15,13 @@ afterEach(async () => {
   await current.close();
 });
 
+async function stopDaemonAndRunner(e: HeadlessE2e, handle: string): Promise<void> {
+  await e.stopDaemon();
+  const ownRunner = e.seatHolder(handle);
+  if (ownRunner !== null) process.kill(ownRunner, "SIGTERM");
+  await e.until(() => e.liveAgents(handle).length === 0 && e.seatHolder(handle) === null, "runner and agent stopped");
+}
+
 describe("v2 headless lifecycle e2e harness", () => {
   test("coordinator starts, joins, reads an owner message and replies", async () => {
     env = await createHeadlessE2e({ stub: { autoListen: true, replyPrefix: "ack" } });
@@ -122,6 +129,36 @@ describe("v2 headless lifecycle e2e harness", () => {
     await env.revive();
     const back = await env.until(() => env!.events(coord.handle).find((e) => e.ev === "spawn" && e.pid !== first.pid), "revived agent spawned");
     expect([back.isResume, back.sid]).toEqual([true, first.sid]);
+  });
+
+  test.skipIf(!process.env["KIWI_PARITY_BIN"])("an agent brought back by a new daemon isn't woken by its own messages", async () => {
+    env = await createHeadlessE2e();
+    const { handle, dir } = await env.spawnCoordinator({ handle: "clever-fox" });
+    const inputs = () => env!.events(handle).filter((e) => e.ev === "input").length;
+    await Bun.sleep(2_000);
+    await stopDaemonAndRunner(env, handle);
+
+    const before = inputs();
+    const say = (words: string) => env!.kiwi(["send", words], { cwd: dir, env: { KIWI_AS: handle } });
+    expect(await say("my own words")).toMatchObject({ code: 0 });
+    await Bun.sleep(3_000);
+    expect(await say("my own words again")).toMatchObject({ code: 0 });
+    await Bun.sleep(4_000);
+    expect(inputs()).toBe(before);
+
+    await env.owner.ownerCh.send("words of a person", { kind: "msg" });
+    await env.until(() => env!.events(handle).some((e) => e.ev === "listened" && e.out?.includes("words of a person")), "a person's message read");
+  });
+
+  test("an agent brought back by a new daemon reads what came while there was none", async () => {
+    env = await createHeadlessE2e();
+    const { handle, dir } = await env.spawnCoordinator({ handle: "clever-fox" });
+    await Bun.sleep(2_000);
+    await stopDaemonAndRunner(env, handle);
+
+    await env.owner.ownerCh.send("sent while the daemon was away", { kind: "msg" });
+    await env.kiwi(["status"], { cwd: dir });
+    await env.until(() => env!.events(handle).some((e) => e.ev === "listened" && e.out?.includes("sent while the daemon was away")), "missed message read");
   });
 
   test("stopping an agent's kiwi run forgets the agent, so it isn't started again", async () => {

@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { ChannelGone, goneText, reason, RelayError, Unreachable } from "@kiwi/core/client.ts";
-import { Keystore } from "../config.ts";
+import { Keystore, PRIVATE_LEFT } from "../config.ts";
 import { acting, Quit } from "./context.ts";
 
 function stop(message: string, code = 1): never {
@@ -15,9 +15,9 @@ export const fail = (cause: Cause.Cause<unknown>) =>
     if (err instanceof Quit) return stop(err.message, err.code);
     if (err instanceof ChannelGone) {
       const keys = yield* Keystore;
-      if (acting.alias && err.why === "closed") yield* keys.wipeChannel(acting.alias);
-      else if (acting.alias && acting.name) yield* keys.forgetMember(acting.alias, acting.name);
-      return stop(goneText(err, acting.alias, acting.name), 4);
+      const forgot = acting.alias && err.why === "closed" ? keys.wipeChannel(acting.alias) : acting.alias && acting.name ? keys.forgetMember(acting.alias, acting.name) : Effect.succeed(false);
+      const gone = goneText(err, acting.alias, acting.name);
+      return stop((yield* forgot) ? `${gone}\n${PRIVATE_LEFT}` : gone, 4);
     }
     if (err instanceof Unreachable) return stop(`can't reach the relay${err.url ? ` at ${err.url}` : ""} (${reason(err)}): check your network and whether the relay is up, then try again`);
     if (err instanceof RelayError && err.status === 429 && err.retryAfter === null) return stop(err.message);

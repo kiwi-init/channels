@@ -125,6 +125,28 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn add_form(db: &Connection) -> Result<()> {
+    let has = |table: &str| -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'form')",
+            [table],
+            |r| r.get(0),
+        )
+    };
+    for table in ["log", "log_base"] {
+        if has(table)? {
+            continue;
+        }
+        let added = db.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN form INTEGER NOT NULL DEFAULT 0;"
+        ));
+        if !has(table)? {
+            added?;
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         if let Some(dir) = path.parent() {
@@ -132,8 +154,9 @@ impl Store {
         }
         let db = Connection::open(path)?;
         // Small: the daemon's whole state is kilobytes, and RSS matters more than speed.
-        db.execute_batch("PRAGMA cache_size = -256;")?;
+        db.execute_batch("PRAGMA cache_size = -256; PRAGMA secure_delete = ON;")?;
         db.execute_batch(SCHEMA)?;
+        add_form(&db)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -148,6 +171,7 @@ impl Store {
     pub fn memory() -> Result<Store> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(SCHEMA)?;
+        add_form(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: PathBuf::from(":memory:"),

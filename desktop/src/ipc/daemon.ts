@@ -21,6 +21,7 @@ const running = (hello: HelloResult): DaemonStatus => ({
   version: hello.version,
   machinePk: hello.machine.pk,
   pairedPerson: hello.paired ? { pk: hello.paired.person, name: hello.paired.name } : null,
+  ...(hello.listNotes ? { listNotes: hello.listNotes } : {}),
 });
 
 export function daemonCalls(

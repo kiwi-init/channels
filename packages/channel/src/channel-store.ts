@@ -67,6 +67,7 @@ export interface OlderHistory {
 export const APP_BEACON_MS = 60_000;
 const ANSWER_GAP_MS = 500;
 export const PRESENCE_SETTLE_MS = 3_000;
+export const PRESENCE_MISSING_MS = 7_000;
 const CHECKPOINT_RETRY_MS = 250;
 export interface ChannelHandle {
   ch: ChannelLink;
@@ -606,6 +607,7 @@ export class ChannelStore {
     let beat: ReturnType<typeof setInterval> | undefined;
     let settling: ReturnType<typeof setTimeout> | undefined;
     let answeredAt = 0;
+    let openedAt = 0;
     let synced = false;
     let owed: { occurrence: string; due: number } | null = null;
     let owedRetry: ReturnType<typeof setTimeout> | undefined;
@@ -713,6 +715,26 @@ export class ChannelStore {
         );
       }, 30);
     };
+    const askWhoIsHere = () => void ch.presence({ client: "probe", query: true }).catch(() => {});
+    const settled = () => {
+      const heard = [...this.online.peek()].filter(([, o]) => o.at >= openedAt);
+      batch(() => {
+        if (heard.length !== this.online.peek().size) this.online.value = new Map(heard);
+        this.answered.value = true;
+      });
+    };
+    const waitForAnswers = () => {
+      const known = [...this.online.peek().keys()];
+      openedAt = Date.now();
+      this.answered.value = false;
+      clearTimeout(settling);
+      settling = setTimeout(() => {
+        const online = this.online.peek();
+        if (known.every((pk) => (online.get(pk)?.at ?? 0) >= openedAt)) return settled();
+        askWhoIsHere();
+        settling = setTimeout(settled, PRESENCE_MISSING_MS);
+      }, PRESENCE_SETTLE_MS);
+    };
     const onEvent = (ev: FollowEvent) => {
       switch (ev._tag) {
         case "Open":
@@ -723,11 +745,9 @@ export class ChannelStore {
             void this.refreshRequests();
             void this.refreshRoster();
           }
-          void ch.presence({ client: "probe", query: true }).catch(() => {});
+          askWhoIsHere();
           synced = false;
-          this.answered.value = false;
-          clearTimeout(settling);
-          settling = setTimeout(() => (this.answered.value = true), PRESENCE_SETTLE_MS);
+          waitForAnswers();
           here();
           beat ??= setInterval(here, APP_BEACON_MS);
           return;

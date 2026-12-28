@@ -4,6 +4,7 @@
 //! event in the room for each finished turn, with its session and the folder's HEAD commit.
 
 use crate::Shared;
+use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
 use crate::turn_reason::{Reason, limit_in_answer, why_failed};
 use kiwi_harness::AgentEvent;
@@ -54,6 +55,9 @@ struct Live {
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
+    nudged: Option<i64>,
+    briefed: bool,
+    in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -171,6 +175,10 @@ fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !line.is_empty()).then_some(line)
+}
+
+pub fn first_pause(first_ms: u64) -> Duration {
+    Duration::from_millis((first_ms / 6).max(1))
 }
 
 impl Runners {
@@ -441,7 +449,26 @@ impl Runners {
         match (all.get_mut(id), why) {
             (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
             (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
-            (None, _) => Try::Now,
+            (None, _) => {
+                all.entry(id.to_string())
+                    .or_default()
+                    .start(why, now, first_ms, Instant::now())
+            }
+        }
+    }
+
+    pub fn in_order(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let all = self.live.lock().unwrap();
+        all.get(id).map(|l| l.in_order.clone()).unwrap_or_default()
+    }
+
+    pub fn is_briefed(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
+    }
+
+    pub fn briefed(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.briefed = true;
         }
     }
 
@@ -526,18 +553,42 @@ impl Runners {
         agent: &str,
         lost: LostTrack,
     ) -> Option<kiwi_harness::Reminder> {
+        self.read_standing(channel, agent, lost)
+            .await?
+            .unwrap_or_else(|_| Some(unread_reminder()))
+    }
+
+    pub async fn instructions(
+        &self,
+        channel: &str,
+        agent: &str,
+        saved: Option<String>,
+    ) -> Option<kiwi_harness::Reminder> {
+        match self.read_standing(channel, agent, LostTrack::Fresh).await {
+            Some(Ok(fresh)) => fresh,
+            _ => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        }
+    }
+
+    async fn read_standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<Result<Option<kiwi_harness::Reminder>, Refusal>> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        match s.state(&shared.store, now).await {
-            Ok(view) => {
-                let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
-                reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
-            }
-            Err(_) => Some(unread_reminder()),
-        }
+        let view = s.state(&shared.store, now).await;
+        Some(view.map(|view| {
+            let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+            reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
+        }))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -562,32 +613,55 @@ impl Runners {
         home: PathBuf,
         begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let retry = {
+        let (generation, blocked) = {
             let mut all = self.live.lock().unwrap();
             let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
                 return;
             };
-            l.blocked.is_some().then(|| {
+            let blocked = l.blocked.is_some();
+            if blocked {
                 let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
                 l.retry_at = Some(Instant::now() + wait);
-                l.generation
-            })
+            }
+            (l.generation, blocked)
         };
-        if let Some(generation) = retry {
+        if blocked {
             return begin(Start::Retry(generation));
         }
         let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            if let Some((generation, wait)) = this.renudge_in(&id, first_ms, home).await {
+            let Some(now) = this.wanted_while(&id, generation, first_ms).await else {
+                return;
+            };
+            if let Some((generation, wait)) = this.renudge_in(&id, now, first_ms, home) {
                 tokio::time::sleep(wait).await;
                 begin(Start::Again(generation));
             }
         });
     }
 
-    async fn renudge_in(&self, id: &str, first_ms: u64, home: PathBuf) -> Option<(u64, Duration)> {
+    async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
         let (channel, me) = split(id)?;
-        let w = self.wanted(channel, me).await?;
+        let mut pause = first_pause(first_ms);
+        loop {
+            if let Some(now) = self.wanted(channel, me).await {
+                return Some(now);
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(first_ms * 10));
+            let all = self.live.lock().unwrap();
+            all.get(id).filter(|l| l.idle_since(generation))?;
+        }
+    }
+
+    fn renudge_in(
+        &self,
+        id: &str,
+        w: Wanted,
+        first_ms: u64,
+        home: PathBuf,
+    ) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
         let log = home.join("agents").join("logs").join(format!("{me}.log"));
         let mut all = self.live.lock().unwrap();
         let l = all.get_mut(id).filter(|l| !l.busy)?;
@@ -789,8 +863,12 @@ impl Live {
         let person = now.map(|w| w.person).unwrap_or_default();
         let when = match why {
             Start::First => Try::Now,
+            Start::Messages if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
+                None if self.idle_since(*generation) && self.blocked.is_none() => {
+                    Try::After(Duration::from_millis(first_ms))
+                }
                 Some(w)
                     if self.idle_since(*generation)
                         && self.blocked.is_none()
@@ -830,8 +908,16 @@ impl Live {
         }
         if when == Try::Now {
             self.person_tried = self.person_tried.with(person);
+            if *why != Start::First {
+                self.nudged = now.and_then(|w| w.latest);
+            }
         }
         when
+    }
+
+    fn knows_of(&self, now: Option<&Wanted>) -> bool {
+        let latest = now.and_then(|w| w.latest);
+        self.busy && self.blocked.is_none() && latest.is_some() && latest <= self.nudged
     }
 
     fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {

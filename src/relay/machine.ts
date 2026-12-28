@@ -1,6 +1,6 @@
 import { verifyRequest } from "@kiwi/core/auth.ts";
 import { b64url } from "@kiwi/core/crypto.ts";
-import { isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { continuesList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { ASK_MAX_BYTES } from "@kiwi/core/machine-ask.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge, TooMany, Unauthorized, UpdateRequired } from "./failures.ts";
@@ -141,6 +141,7 @@ async function register(store: MachineStore, mpk: string, body: Record<string, u
     const certAt = (links[links.length - 1] as DeviceLink).at;
     const kept = bound ? await keptList(store, mpk, list.person) : null;
     if (kept && isNewerList(kept, list)) return refuse(new Conflict({ message: "a newer device list was registered for this machine" }));
+    if (kept && !continuesList(links, (await store.links(mpk)) ?? [])) return refuse(new Conflict({ message: "that device list doesn't continue the one registered for this machine" }));
     if (!kept && (bound ? certAt < bound.certAt : floor > 0 && certAt <= floor)) return refuse(new Conflict({ message: "a newer cert was registered for this machine" }));
     await store.bind(mpk, { person: list.person, mxpk: computer.dxpk, label: computer.label, certAt: Math.max(certAt, kept ? bound!.certAt : 0), seenAt: now });
     await store.keepLinks(mpk, links);

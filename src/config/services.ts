@@ -6,8 +6,7 @@ import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { SigningBudget } from "@kiwi/core/sas.ts";
-import type { FoldBase } from "@kiwi/core/state.ts";
-import { appendCache, dropBase, fileAnswerMemory, fileBlobMemory, fileRecordMemory, keepBase, readBase, readCache, replaceCache, trimCache } from "./cache.ts";
+import { appendCache, cacheAside, changeCache, fileAnswerMemory, fileBlobMemory, fileRecordMemory, loadCache, type CacheChange, type LoadedCache } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
 import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, loadIdentity, saveIdentity } from "./identities.ts";
@@ -26,8 +25,8 @@ export interface KeystoreApi {
   readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
   readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
-  readonly forgetMember: (alias: string, name: string) => Effect.Effect<void>;
-  readonly wipeChannel: (alias: string) => Effect.Effect<void>;
+  readonly forgetMember: (alias: string, name: string) => Effect.Effect<boolean>;
+  readonly wipeChannel: (alias: string) => Effect.Effect<boolean>;
   readonly budget: SigningBudget;
   readonly records: RecordMemory;
   readonly answers?: AnswerMemory;
@@ -39,13 +38,10 @@ export class Keystore extends Context.Service<Keystore, KeystoreApi>()("kiwi/Key
 export class Cache extends Context.Service<
   Cache,
   {
-    readonly read: (roomId: string) => Effect.Effect<Message[]>;
+    readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
+    readonly aside: (roomId: string) => Effect.Effect<boolean>;
     readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
-    readonly replace: (roomId: string, messages: Message[]) => Effect.Effect<void>;
-    readonly base: (roomId: string) => Effect.Effect<FoldBase | null>;
-    readonly keepBase: (roomId: string, base: FoldBase) => Effect.Effect<void>;
-    readonly dropBase: (roomId: string) => Effect.Effect<void>;
-    readonly trim: (roomId: string, base: FoldBase) => Effect.Effect<void>;
+    readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
   }
 >()("kiwi/Cache") {}
 
@@ -81,13 +77,10 @@ const fileKeystore: KeystoreApi = {
 export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll(
   Layer.succeed(Keystore, fileKeystore),
   Layer.succeed(Cache, {
-    read: (roomId) => Effect.sync(() => readCache(roomId)),
+    load: (roomId) => Effect.sync(() => loadCache(roomId)),
+    aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
     append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
-    replace: (roomId, messages) => Effect.sync(() => replaceCache(roomId, messages)),
-    base: (roomId) => Effect.sync(() => readBase(roomId)),
-    keepBase: (roomId, base) => Effect.sync(() => keepBase(roomId, base)),
-    dropBase: (roomId) => Effect.sync(() => dropBase(roomId)),
-    trim: (roomId, base) => Effect.sync(() => void trimCache(roomId, base)),
+    change: (roomId, change) => Effect.sync(() => changeCache(roomId, change)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),

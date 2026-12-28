@@ -156,6 +156,7 @@ exports[`the relay's error texts are exactly these 1`] = `
   "409 stale key epoch \${e}; current is \${epoch}",
   "409 that ask was already answered",
   "409 that ask was already revealed",
+  "409 that device list doesn't continue the one registered for this machine",
   "409 that list doesn't extend the one kept",
   "409 the ask changed meanwhile; read it and try again",
   "409 the device list changed meanwhile; read it and try again",

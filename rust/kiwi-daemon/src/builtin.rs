@@ -662,6 +662,12 @@ pub fn spec_of(row: &AgentRow) -> AgentSpec {
         session: row.session.clone(),
         worktree: row.worktree.as_ref().map(PathBuf::from),
         brief: row.brief.clone(),
-        ..Default::default()
+        token: None,
+        path: None,
+        bin: None,
+        extra_env: Vec::new(),
+        headless: row.harness != "none",
+        lead: false,
+        initial_since: 0,
     }
 }
