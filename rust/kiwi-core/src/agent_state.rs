@@ -19,7 +19,9 @@ use crate::state::ChannelState;
 use crate::state::asks::lead_answer_of;
 use crate::state::people::is_person;
 use crate::state::places::thread_members;
-use crate::state::specs::{changed_after_approval, free_agents, on_spec, spec_of_comment};
+use crate::state::specs::{
+    changed_after_approval, free_agents, hears_about_spec, on_spec, spec_of_comment,
+};
 use crate::state::tasks::open_round;
 use crate::state::types::{FoldBase, MemberKind, Place, RosterMember, RoundResult, Task};
 use crate::wire::{GENERAL_ROOM, Message, TaskState, ignored, truthy};
@@ -207,7 +209,7 @@ fn spec_comment(me: &str, m: &Message, state: &ChannelState) -> bool {
     if m.kind == "event" {
         return false;
     }
-    spec_of_comment(state, m.seq).is_some_and(|spec| on_spec(state, spec.ask).contains(me))
+    spec_of_comment(state, m.seq).is_some_and(|spec| hears_about_spec(state, spec.ask, me))
 }
 
 /// `sentTo(m.ev, me, state.members)` for a room event's own member list.

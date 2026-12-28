@@ -37,7 +37,7 @@ export function parseWhere(raw: string | undefined): Where | string {
       places.push(w);
     } else where.to = [...(where.to ?? []), w];
   }
-  if (places.length > 1) return `--to names one place (${places.join(" and ")} are two): #general, #room, T7, @name or #123`;
+  if (places.length > 1) return `--to names one place (${places.join(" and ")} are two): #general, T7, @name or #123`;
   if (where.dm && where.to?.length) return `@${where.dm} is a direct thread with them alone; leave out ${where.to.join(", ")}`;
   return where;
 }

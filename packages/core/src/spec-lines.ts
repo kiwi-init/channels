@@ -1,6 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
-import { changedSinceApproval, doneWhen, freeAgents, onSpec, specPlanner, specQueue, specStage, specTasks, specTitle, unansweredComments, type Reaches, type SpecStage } from "./state/specs.ts";
+import { changedSinceApproval, doneWhen, freeAgents, hearsAboutSpec, specPlanner, specQueue, specStage, specTasks, specTitle, unansweredComments, type Reaches, type SpecStage } from "./state/specs.ts";
 import { taskId } from "./state/tasks.ts";
 import type { ChannelState, Spec } from "./state/types.ts";
 
@@ -46,16 +46,13 @@ function doneLine(spec: Frozen<Spec>): string {
   return boxes.length ? ` · ${boxes.filter((b) => b.done).length}/${boxes.length} done when` : "";
 }
 
-const roomName = (state: ChannelState, spec: Frozen<Spec>): string | null => (spec.room ? (state.rooms.get(spec.room)?.name ?? null) : null);
-
 export function specLine(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
-  const room = roomName(state, spec);
-  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)}${room ? ` (#${room})` : ""} · ${specStageText(state, spec, reaches)}${doneLine(spec)}`;
+  return `#${spec.ask} ${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 80)} · ${specStageText(state, spec, reaches)}${doneLine(spec)}`;
 }
 
 export function commentsWaiting(state: ChannelState, me: string): Frozen<{ spec: Spec; seqs: number[] }[]> {
   return [...state.specs.values()]
-    .filter((sp) => !sp.result && onSpec(state, sp.ask).has(me))
+    .filter((sp) => !sp.result && hearsAboutSpec(state, sp.ask, me))
     .map((spec) => ({ spec, seqs: unansweredComments(spec, me) }))
     .filter((w) => w.seqs.length > 0)
     .sort((a, b) => a.spec.ask - b.spec.ask);
@@ -64,7 +61,7 @@ export function commentsWaiting(state: ChannelState, me: string): Frozen<{ spec:
 export function commentsLine(ask: number, seqs: readonly number[], mc = "kiwi"): string {
   const shown = seqs.slice(-5).map((n) => `#${n}`);
   const more = seqs.length > shown.length ? ` and ${seqs.length - shown.length} earlier` : "";
-  return `${seqs.length === 1 ? "a comment waits" : `${seqs.length} comments wait`} for your answer: ${shown.join(", ")}${more} (${mc} show ${ask}; answer with ${mc} spec comment ${ask} "…")`;
+  return `${seqs.length === 1 ? "a message about it waits" : `${seqs.length} messages about it wait`} for your answer: ${shown.join(", ")}${more} (${mc} show ${ask}; answer with ${mc} reply ${seqs.at(-1) ?? ask} "…")`;
 }
 
 export function formatSpecs(state: ChannelState, all = false, reaches?: Reaches): string {
@@ -84,7 +81,6 @@ export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Re
       ? `approved by ${spec.approved.by} at version ${spec.approved.v}${changedSinceApproval(spec) ? ", changed since: a person approves the changes before new work starts on them" : ""}`
       : null,
     ...spec.backs.map((b) => `sent back by ${b.by}: ${inlineText(b.note, 300)}`),
-    roomName(state, spec) ? `its room: #${roomName(state, spec)}, where its talk and its tasks' threads land` : null,
     tasks.length ? `tasks: ${tasks.map((t) => `${taskId(t.id)} ${t.state}${t.owner ? ` (${t.owner})` : ""}`).join(", ")}` : null,
     "",
     spec.text,
@@ -92,7 +88,7 @@ export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Re
   return lines.filter((l) => l !== null).join("\n");
 }
 
-export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi"): string {
+export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi", lead = false): string {
   const back = spec.backs.at(-1);
   const done = specTasks(state, spec.ask).filter((t) => t.state === "done").length;
   const why = back
@@ -100,10 +96,16 @@ export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi
     : done
       ? "Its tasks are done but some boxes under Done when aren't ticked: prove each one (tick it with its proof), or file the task that does."
       : "Nobody has started it yet.";
+  const split = `Read it with \`${mc} spec show ${spec.ask}\`. Split what's left into tasks filed under it (\`${mc} task add "…" --ask ${spec.ask}\`), each small enough for one session`;
+  if (lead)
+    return [
+      `Spec #${spec.ask} “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}” is approved, and that is the go-ahead: start it now, without asking anyone again. ${why}`,
+      `${split}. Then get agents on every task that can start: give it to a free one (\`${mc} task assign T… NAME "what to know"\`), or start one for it (\`${mc} spawn --role coder\`).`,
+      `When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec needs a person's yes in the main chat first; then write it in with \`${mc} spec write ${spec.ask} --file spec.md\`.`,
+    ].join("\n\n");
   return [
     `Spec #${spec.ask} “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}” is approved and you're free, so it's yours to start. ${why}`,
-    `Read it with \`${mc} spec show ${spec.ask}\`. Split what's left into tasks filed under it (\`${mc} task add "…" --ask ${spec.ask}\`), each small enough for one session, take the first with \`${mc} task start T…\`, and leave the rest open: free agents take them by themselves.`,
-    ...(spec.room && roomName(state, spec) ? [`Talk about it in its room, #${roomName(state, spec)}: \`${mc} send --to '#${spec.room}' "…"\`. Its tasks' threads land there too.`] : []),
-    `Work to the approved spec. When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec is a change to it: edit it with \`${mc} spec write ${spec.ask} --file spec.md\` and a person approves the change, or comment with \`${mc} spec comment ${spec.ask} "…" --on "the line"\`.`,
+    `${split}, take the first with \`${mc} task start T…\`, and leave the rest open: free agents take them by themselves.`,
+    `Work to the approved spec. When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec is a change to it: edit it with \`${mc} spec write ${spec.ask} --file spec.md\` and a person approves the change. If something in it looks wrong, say so in your task's thread.`,
   ].join("\n\n");
 }

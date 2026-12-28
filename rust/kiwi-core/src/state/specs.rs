@@ -431,6 +431,15 @@ pub fn on_spec(state: &ChannelState, ask: i64) -> IndexSet<String> {
         .collect()
 }
 
+/// Whether `me` answers what's said about a spec: the lead, or everyone on it while there is none.
+pub fn hears_about_spec(state: &ChannelState, ask: i64, me: &str) -> bool {
+    let lead = state
+        .lead
+        .as_deref()
+        .filter(|l| state.members.get(*l).is_some_and(|m| m.active));
+    lead.map_or_else(|| on_spec(state, ask).contains(me), |l| l == me)
+}
+
 pub fn unanswered_comments(spec: &Spec, me: &str) -> Vec<i64> {
     let comments = spec.comments.as_deref().unwrap_or(&[]);
     let answered = |i: usize| {

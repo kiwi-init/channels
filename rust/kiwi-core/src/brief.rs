@@ -195,7 +195,7 @@ fn unread_line(n: i64, lead: bool, mc: &str) -> String {
     )
 }
 
-fn work_text(work: &Work, state: &ChannelState, mc: &str) -> String {
+fn work_text(work: &Work, state: &ChannelState, me: &str, mc: &str) -> String {
     match work {
         Work::Answering => String::new(),
         Work::Coding { task } => {
@@ -225,11 +225,29 @@ fn work_text(work: &Work, state: &ChannelState, mc: &str) -> String {
             )
         }
         Work::Planning { ask } => match state.specs.get(ask) {
-            Some(spec) => planning_text(state, spec, mc),
+            Some(spec) => planning_text(state, spec, mc, state.lead.as_deref() == Some(me)),
             None => format!(
                 "Spec #{ask} is approved and waits for a plan: read it with `{mc} spec show {ask}`."
             ),
         },
+    }
+}
+
+const APPROVED_IS_GO: &str = "The approval is the go-ahead: the moment it comes, split the spec into tasks and start agents on them, without asking anyone again.";
+
+/// How the orchestrator turns an ask into work.
+fn hands_out(state: &ChannelState, mc: &str) -> String {
+    let spec = format!(
+        "write a spec under the person's message (`{mc} spec write N --file spec.md`, then `{mc} spec ready N`) and wait for a person to approve it"
+    );
+    if state.specs_only.is_none() {
+        format!(
+            "Give a small, clear ask straight to an agent: file it (`{mc} task add \"…\" --ask N --owner NAME`), no spec needed. When an ask is big, unclear or hard to undo, {spec}. {APPROVED_IS_GO}"
+        )
+    } else {
+        format!(
+            "This channel files tasks only from approved specs, so for each ask {spec}. {APPROVED_IS_GO}"
+        )
     }
 }
 
@@ -291,7 +309,7 @@ pub fn nudge(seen: &Seen, me: &str, last: Option<&str>, mc: &str, now: i64) -> N
         };
     }
     let parts: Vec<String> = [
-        work_text(&work, state, mc),
+        work_text(&work, state, me, mc),
         if seen.for_me > 0 {
             unread_line(seen.for_me, lead, mc)
         } else {
@@ -510,11 +528,12 @@ pub fn briefing(
         ),
         if lead {
             format!(
-                "You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep the main chat to what people need to read."
+                "You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep the main chat to what people need to read. A spec has no chat of its own: people ask for changes to it in the main chat, and you rewrite it and mark it ready again.",
+                hands_out(state, mc)
             )
         } else {
             format!(
-                "Talk about your work inside its spec: `{mc} send \"…\"` while you're doing a task posts in that task's thread, which people read in the spec. Don't DM the orchestrator or other agents about the work."
+                "Talk about your work in its task's thread: `{mc} send \"…\"` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people."
             )
         },
         if lead {

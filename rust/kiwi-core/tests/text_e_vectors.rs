@@ -505,7 +505,10 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
         );
         c.eq(
             || at(&format!("planningText #{}", s.ask)),
-            json!(planning_text(&state, s, "mc")),
+            json!([
+                planning_text(&state, s, "mc", false),
+                planning_text(&state, s, "mc", true)
+            ]),
             &want["planning"],
         );
     }

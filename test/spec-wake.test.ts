@@ -63,7 +63,7 @@ const woken = (log: Message[], seq: number): string[] => {
   return AGENTS.filter((a) => wants(a, log[seq - 1]!, s));
 };
 
-describe("a spec's comments and approvals reach everyone on it", () => {
+describe("what is said about a spec reaches the orchestrator, and its approval everyone on it", () => {
   const steps = [
     say("ana", "export please"),
     write("lead", 1, SPEC),
@@ -84,11 +84,11 @@ describe("a spec's comments and approvals reach everyone on it", () => {
     expect([...onSpec(fold(log, roster, T0), 1)].sort()).toEqual(["ana", "dev", "lead", "ops"]);
   });
 
-  test("who each one wakes: a comment wakes the spec's people, an approval and a send back also the free agents, a tick nobody", async () => {
+  test("who each one wakes: a word about the spec wakes only the lead, an approval and a send back also the free agents, a tick nobody", async () => {
     const log = await signedLog(steps);
     expect(woken(log, 3)).toEqual(["lead"]);
     expect(woken(log, 4)).toEqual(["lead", "dev", "ops", "kim"]);
-    expect(woken(log, 7)).toEqual(["lead", "dev", "ops"]);
+    expect(woken(log, 7)).toEqual(["lead", "ops"]);
     expect(woken(log, 8)).toEqual([]);
     expect(woken(log, 9)).toEqual(["lead", "dev", "ops"]);
     expect(woken(log, 10)).toEqual([]);
@@ -100,7 +100,7 @@ describe("a spec's comments and approvals reach everyone on it", () => {
     const s = fold(log, roster, T0);
     const approval = log[3]!;
     expect(formatMessage(approval, undefined, s, "kim")).toContain("approved the spec of #1: agents start it as soon as one is free; it waits for an agent, so take it now: kiwi spec start 1");
-    expect(formatMessage(approval, undefined, s, "lead")).toContain("kiwi spec start 1");
+    expect(formatMessage(approval, undefined, s, "lead")).toContain("that's the go-ahead, so get its agents working now: kiwi spec start 1");
     const working = await signedLog(steps.slice(0, 6));
     expect(formatMessage(working[3]!, undefined, fold(working, roster, T0), "kim")).not.toContain("kiwi spec start");
   });
@@ -108,22 +108,21 @@ describe("a spec's comments and approvals reach everyone on it", () => {
   test("a comment says it's on the spec, and an edit after approval says the spec changed", async () => {
     const log = await signedLog(steps.slice(0, 9));
     const s = fold(log, roster, T0);
-    expect(formatMessage(log[2]!, undefined, s, "lead")).toStartWith("#3 ops → ana [#general] comment on #1's spec: > PR merged with ci-ok");
-    expect(formatMessage(log[6]!, undefined, s, "dev")).toStartWith("#7 ana (human, owner) → ops [#export-annotations-as-csv] comment on #1's spec: and gzip it too?");
+    expect(formatMessage(log[2]!, undefined, s, "lead")).toStartWith("#3 ops → ana about #1's spec: > PR merged with ci-ok");
+    expect(formatMessage(log[6]!, undefined, s, "dev")).toStartWith("#7 ana (human, owner) → ops about #1's spec: and gzip it too?");
     expect(describeEvent(log[7]!, s)).toBe("wrote the spec of #1: Export annotations as CSV");
     expect(describeEvent(log[8]!, s)).toBe("changed #1's spec after it was approved: Export annotations as CSV");
   });
 
-  test("status and the session's first look list the comments waiting for an answer, until the agent answers", async () => {
-    const log = await signedLog([...steps.slice(0, 7), say("dev", "gzip is a follow-up", 7)]);
+  test("status and the session's first look list what waits for the lead's answer about a spec, until it answers, and nobody else's", async () => {
+    const log = await signedLog([...steps.slice(0, 7), say("lead", "gzip is a follow-up", 1)]);
+    const status = (state: ChannelState, me: string) => formatStatus({ check: "kiwi/review/test", alias: "ch", me, state, online: new Map(), unread: 0, now: T0 });
     const before = fold(log.slice(0, 7), roster, T0);
-    const line = 'a comment waits for your answer: #7 (kiwi show 1; answer with kiwi spec comment 1 "…")';
-    expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "dev", state: before, online: new Map(), unread: 0, now: T0 })).toContain(`    ${line}`);
-    expect(reentryText(before, "dev", T0)).toContain(`#1's spec “Export annotations as CSV”: ${line}`);
-    expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "kim", state: before, online: new Map(), unread: 0, now: T0 })).not.toContain("waits for your answer");
-    const after = fold(log, roster, T0);
-    expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "dev", state: after, online: new Map(), unread: 0, now: T0 })).not.toContain("waits for your answer");
-    expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "ops", state: after, online: new Map(), unread: 0, now: T0 })).toContain("a comment waits for your answer: #8 (kiwi show 1");
+    const line = 'waits for your answer: #7 (kiwi show 1; answer with kiwi reply 7 "…")';
+    expect(status(before, "lead")).toContain(line);
+    expect(reentryText(before, "lead", T0)).toContain(line);
+    for (const me of ["dev", "ops", "kim"]) expect(status(before, me)).not.toContain("your answer");
+    expect(status(fold(log, roster, T0), "lead")).not.toContain("your answer");
   });
 });
 
@@ -161,7 +160,7 @@ describe("in a channel, an approved spec gets started without anyone asking", ()
     for (const d of [dataDir, home]) rmSync(d, { recursive: true, force: true });
   });
 
-  test("the owner approves, the free agent is woken with how to take it, takes it, and its comment wakes the lead", async () => {
+  test("the owner approves, the free agent is woken with how to take it, takes it, and what a person then says about the spec reaches the lead", async () => {
     const ask = await owner.ownerCh.send("export the annotations as CSV");
     await run(lead.writeSpec(ask, SPEC));
     await lines(lead);
@@ -174,8 +173,9 @@ describe("in a channel, an approved spec gets started without anyone asking", ()
     await run(dev.startSpec(ask, 600));
     const s: ChannelState = (await run(lead.state())).state;
     expect(specPlanner(s, ask)).toBe("dev");
-    await run(dev.commentSpec(ask, "does the file need a header row?", "PR merged with ci-ok"));
-    expect(await lines(lead)).toEqual([expect.stringContaining(`comment on #${ask}'s spec: > PR merged with ci-ok`)]);
+    await owner.ownerCh.send("the file needs a header row", { re: [ask] });
+    expect(await lines(lead)).toEqual([expect.stringContaining(`about #${ask}'s spec: the file needs a header row`)]);
+    expect((await lines(dev)).filter((l) => l.includes("header row"))).toEqual([]);
   });
 
   test("two agents tick two boxes of one spec at the same moment, and both ticks land (T1039)", async () => {

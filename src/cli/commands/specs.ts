@@ -15,11 +15,13 @@ const USAGE = [
   '       kiwi spec tick N "words" [--undo]      tick the box under Done when whose line says those words',
   "       kiwi spec ready N [--undo]             mark #N's spec ready once its reviews pass: only then does its approve card reach the person",
   "       kiwi spec start N                      take an approved spec that waits for an agent, and plan it",
-  '       kiwi spec comment N "…" [--on "line"]  comment on #N\'s spec, on one line of it',
   '       kiwi spec cancel N "why"               cancel #N\'s spec and its open tasks (the lead or a person who approves it)',
   "       kiwi spec close N                      close #N's spec once every Done when box is ticked",
   '       kiwi spec delete N ["why"]             take a spec written by mistake off the list, and cancel its open tasks',
 ].join("\n");
+
+const NO_COMMENTS =
+  'specs have no comments any more: say it in your task\'s thread (kiwi send --to T7 "…") and the orchestrator settles it, or as the orchestrator, in the main chat (kiwi send "…")';
 
 const askArg = (i: number) =>
   Effect.gen(function* () {
@@ -75,13 +77,10 @@ export const specCommands: Record<string, Command> = {
           const { spec, lease } = yield* s.startSpec(ask, parseDuration(opt.ttl ?? PLAN_TTL));
           const { state } = yield* s.state();
           if (lease.holder !== s.me) return yield* die(`${lease.holder} is already planning #${ask}: take one of its tasks once they're up (kiwi spec show ${ask})`, 3);
-          return out(planningText(state, spec));
+          return out(planningText(state, spec, undefined, state.lead === s.me));
         }
         if (sub === "comment") {
-          const ask = yield* askArg(2);
-          const said = args.slice(3).join(" ").trim() || (yield* die('say the comment: kiwi spec comment N "…" --on "the line it\'s about"'));
-          const seq = yield* s.commentSpec(ask, said, opt.on);
-          return out(`commented on #${ask}'s spec: #${seq}`);
+          return yield* die(NO_COMMENTS);
         }
         if (sub === "cancel" || sub === "close" || sub === "delete") {
           const ask = yield* askArg(2);
