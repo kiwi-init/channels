@@ -267,21 +267,22 @@ export default {
     "이 GitHub 계정은 아직 이전 Channels 키에 속해 있습니다. 이 컴퓨터의 키는 새 키라서 아직 이 계정으로 휴대폰에서 로그인할 수 없습니다. 여기 있는 채널은 계속 쓸 수 있습니다.",
   "settings.start.blocked.known":
     "이 GitHub 계정은 다른 Channels 키에 속해 있어 휴대폰에서 로그인할 수 없습니다. 여기 있는 채널은 계속 쓸 수 있습니다. 전에 여기서 쓰던 GitHub 계정이나 Channels에서 아직 쓰지 않은 계정으로 로그인하세요.",
-  "settings.start.cancelled": "이전 키의 기기에서 새로 시작하기를 취소했습니다.",
+  "settings.start.cancelled": "이전 키로 로그인된 컴퓨터에서 새로 시작하기를 취소했습니다.",
   "settings.start.waiting":
     "이 GitHub 계정으로 새로 시작하기를 요청했습니다. {when}부터 여기서 쓸 수 있습니다. 그때까지 이 계정으로 휴대폰에서 로그인할 수 없지만, 여기 있는 채널은 계속 쓸 수 있습니다.",
-  "settings.start.waiting.other": "{device}에서 이미 이 GitHub 계정으로 새로 시작하기를 요청했고, {when}에 계정을 넘겨받습니다. {device} 또는 이전 키의 기기에서만 취소할 수 있습니다.",
+  "settings.start.waiting.other": "{device}에서 이미 이 GitHub 계정으로 새로 시작하기를 요청했고, {when}에 계정을 넘겨받습니다. {device} 또는 이전 키로 로그인된 컴퓨터에서만 취소할 수 있습니다.",
   "settings.start.asked":
     "{device}에서 {day}에 내 GitHub 계정으로 새로 시작하기를 요청했습니다. {when}에 내 기기들은 이 계정을 쓸 수 없게 됩니다. 직접 요청한 것이 아니라면 지금 취소하고 GitHub 비밀번호를 바꾸세요.",
   "settings.start.no.linking": "이 컴퓨터는 아직 아무것도 승인할 수 없습니다. 이유는 이 페이지 맨 위에 있습니다.",
   "settings.start.account": "다른 GitHub 계정 사용",
   "settings.start.account.title": "다른 GitHub 계정을 사용할까요?",
-  "settings.start.account.sub": "로그아웃한 뒤 다른 계정으로 로그인합니다. 키, 채널과 그 기록은 이 컴퓨터에 남습니다. 유료 요금제와 한도는 GitHub 계정에 속하므로 옮겨지지 않습니다.",
+  "settings.start.account.sub":
+    "로그아웃한 뒤 다른 계정으로 로그인합니다. 키, 채널과 그 기록은 이 컴퓨터에 남습니다. 유료 요금제와 한도는 GitHub 계정에 속하므로 옮겨지지 않습니다. 다른 계정으로 로그인하면 이 컴퓨터에서는 더 이상 이 계정으로 새로 시작할 수 없습니다.",
   "settings.start.account.go": "로그아웃",
   "settings.start.over": "이 계정으로 새로 시작",
   "settings.start.over.title": "이 GitHub 계정으로 새로 시작할까요?",
   "settings.start.over.sub":
-    "7일이 걸립니다. 다른 사람이 내 로그인을 손에 넣은 경우를 대비한 기간으로, 끝날 때까지 이전 키의 모든 기기에서 취소할 수 있습니다. 여기 있는 채널은 그대로 남습니다. 7일이 지나면 그 기기들은 이 GitHub 계정을 쓸 수 없게 됩니다.",
+    "7일이 걸립니다. 다른 사람이 내 로그인을 손에 넣은 경우를 대비한 기간으로, 끝날 때까지 이전 키로 로그인된 모든 컴퓨터에서 취소할 수 있습니다. 여기 있는 채널은 그대로 남습니다. 7일이 지나면 이전 키의 기기들은 이 GitHub 계정을 쓸 수 없게 됩니다.",
   "settings.start.over.go": "새로 시작",
   "settings.start.cancel": "새로 시작하기 취소",
   "settings.start.cancel.title": "새로 시작하기를 취소할까요?",

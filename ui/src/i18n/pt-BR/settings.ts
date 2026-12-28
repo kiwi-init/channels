@@ -269,22 +269,22 @@ export default {
     "Esta conta do GitHub ainda pertence a uma chave anterior do Channels. Este computador tem uma chave nova, então nenhum celular consegue entrar com a conta por enquanto. Seus canais aqui continuam funcionando.",
   "settings.start.blocked.known":
     "Esta conta do GitHub pertence a outra chave do Channels, então nenhum celular consegue entrar com ela. Seus canais aqui continuam funcionando. Entre com a conta do GitHub que você usava aqui antes, ou com uma que o Channels ainda não conheça.",
-  "settings.start.cancelled": "Seu recomeço foi cancelado em um dispositivo da chave anterior.",
+  "settings.start.cancelled": "Seu recomeço foi cancelado em um computador conectado com a chave anterior.",
   "settings.start.waiting":
     "Você pediu para recomeçar com esta conta do GitHub. Ela passa a ser sua aqui em {when}. Até lá, nenhum celular consegue entrar com ela, e seus canais aqui continuam funcionando.",
-  "settings.start.waiting.other": "{device} já pediu para recomeçar com esta conta do GitHub, e fica com ela em {when}. Só {device} ou um dispositivo da chave anterior pode cancelar.",
+  "settings.start.waiting.other": "{device} já pediu para recomeçar com esta conta do GitHub, e fica com ela em {when}. Só {device} ou um computador conectado com a chave anterior pode cancelar.",
   "settings.start.asked":
     "{device} pediu em {day} para recomeçar com a sua conta do GitHub. Em {when}, seus dispositivos perdem esta conta. Se não foi você, cancele agora e troque sua senha do GitHub.",
   "settings.start.no.linking": "Este computador ainda não pode aprovar nada. O aviso no topo desta página diz por quê.",
   "settings.start.account": "Usar outra conta do GitHub",
   "settings.start.account.title": "Usar outra conta do GitHub?",
   "settings.start.account.sub":
-    "Você sai desta conta e depois entra com a outra. Suas chaves, seus canais e o histórico deles continuam neste computador. Um plano pago e seus limites pertencem à conta do GitHub, então não vão junto.",
+    "Você sai desta conta e depois entra com a outra. Suas chaves, seus canais e o histórico deles continuam neste computador. Um plano pago e seus limites pertencem à conta do GitHub, então não vão junto. Depois de entrar com a outra conta, este computador não pode mais recomeçar com esta.",
   "settings.start.account.go": "Sair",
   "settings.start.over": "Recomeçar com esta conta",
   "settings.start.over.title": "Recomeçar com esta conta do GitHub?",
   "settings.start.over.sub":
-    "Leva 7 dias. A espera protege você se outra pessoa conseguir seu login: até o fim dela, qualquer dispositivo da chave anterior pode cancelar. Seus canais aqui continuam. Depois dos 7 dias, aqueles dispositivos perdem esta conta do GitHub.",
+    "Leva 7 dias. A espera protege você se outra pessoa conseguir seu login: até o fim dela, qualquer computador conectado com a chave anterior pode cancelar. Seus canais aqui continuam. Depois dos 7 dias, os dispositivos da chave anterior perdem esta conta do GitHub.",
   "settings.start.over.go": "Recomeçar",
   "settings.start.cancel": "Cancelar o recomeço",
   "settings.start.cancel.title": "Cancelar o recomeço?",
