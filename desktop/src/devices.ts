@@ -1,5 +1,5 @@
 import { accountClient, type AccountClient } from "@kiwi/core/account.ts";
-import { bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
+import { BookRefused, bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
 import {
   approvingDevice,
   certUntil,
@@ -175,7 +175,11 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     if (!approvingDevice(list, s.device.pk, now())) return "expired";
     const client = bookClient(deps.relayUrl(), s.device, list.person, deps.fetchImpl);
     if (!shared) {
-      const slots = await client.slots();
+      const slots = await client.slots().catch((err: unknown) => {
+        // The relay's device list doesn't name this computer yet: there is no book to read back, and the one sent now brings the newer list.
+        if (err instanceof BookRefused && err.status === 403) return [];
+        throw err;
+      });
       if (!slots) return "relay";
       const mine = slots.find((x) => x.device === s.device.pk);
       const opened = mine ? await openBook(s.device, mine, list, now()) : null;

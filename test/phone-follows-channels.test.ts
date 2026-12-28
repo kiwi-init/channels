@@ -272,6 +272,19 @@ describe("a signed-in phone follows the desktop's channels", () => {
     expect(await settle([desk, laptop], has(second))).toBe(true);
   });
 
+  test("a new computer sends its channels even when the one that approved it closed right after", async () => {
+    const user = "handover";
+    const desk = await personDesk(user);
+    await make(desk, user, "first");
+    await desk.host.poll();
+    const laptop = await laterDesk(desk, user);
+    await signInPhone(laptop, user);
+    const second = await make(laptop, user, "second");
+    await laptop.host.poll();
+    expect((await laptop.host.news())?.unsent).toBeUndefined();
+    expect(await settle([laptop], has(second))).toBe(true);
+  });
+
   test("a channel made or deleted is sent at once, with no round of the window's own", async () => {
     const desk = await personDesk("once");
     const first = await make(desk, "once", "first");
@@ -312,6 +325,14 @@ describe("a signed-in phone follows the desktop's channels", () => {
     expect((await desk.host.news())?.unsent).toBe("relay");
     await desk.host.share();
     expect((await desk.host.news())?.unsent).toBeUndefined();
+    const again = storeDeviceHost();
+    const unread = await refusing(
+      "/book",
+      () => Response.json({ error: "away" }, { status: 503 }),
+      () => again.share(),
+    );
+    expect(unread.refused).toBe(1);
+    expect((await again.news())?.unsent).toBe("relay");
   });
 
   test("the desktop says so when it isn't signed in", async () => {
