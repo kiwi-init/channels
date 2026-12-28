@@ -27,7 +27,7 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { MAIN, placeOfMessage, summarize } from "./places.ts";
+import { MAIN, placeOfMessage, specRoomOf, summarize } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
@@ -507,13 +507,6 @@ export function cursor(
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
   };
-  const specRoomOf = (m: Message, parent: number | undefined): string | undefined => {
-    const parentPlace = parent !== undefined ? placeOf.get(parent) : undefined;
-    const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined && m.task !== undefined ? m.task : undefined;
-    const talk = parent === undefined || parentPlace?.kind !== "main" ? undefined : specs.has(parent) ? parent : [...specs.values()].find((s) => s.comments?.some((c) => c.seq === parent))?.ask;
-    const ask = task !== undefined ? tasks.get(task)?.ask : talk;
-    return ask === undefined ? undefined : specs.get(ask)?.room;
-  };
   const placeOf = shown<number, Place>(from?.placeOf);
   const lineLeft: [number, number][] = [];
   const lastEnds = (ends: [number, number][]): Map<number, number> => {
@@ -773,7 +766,7 @@ export function cursor(
         const inherited = parent !== undefined ? roomOf.get(parent) : undefined;
         const fromSpec = inherited !== undefined && rooms.get(inherited)?.spec !== undefined ? inherited : undefined;
         const said = (fromSpec ? GENERAL_ROOM : inherited) ?? m.room ?? GENERAL_ROOM;
-        const room = fromSpec ?? (said === GENERAL_ROOM ? (specRoomOf(m, parent) ?? said) : said);
+        const room = fromSpec ?? (said === GENERAL_ROOM ? (specRoomOf({ tasks, specs, placeOf }, parent, m.task) ?? said) : said);
         if (!rooms.has(said)) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, `no room ${said}`);

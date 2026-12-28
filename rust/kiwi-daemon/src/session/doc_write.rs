@@ -56,7 +56,7 @@ fn landing(
         (None, Some(task)) => Place::Task { task },
         (None, None) => Place::Main,
     };
-    let room = parent.and_then(|p| p.room.as_deref()).or(room);
+    let room = parent.and_then(|p| p.lands.as_deref()).or(room);
     let general = !dm
         && place == Place::Main
         && room.is_none_or(|r| r.is_empty() || r.eq_ignore_ascii_case(GENERAL_ROOM));
@@ -511,7 +511,8 @@ mod tests {
         s.docs.insert("task:3".into(), "th3".into());
         let doc = |place: Place, room: Option<&str>, named: Option<&str>| {
             let parent = Whereabouts {
-                room: room.map(str::to_owned),
+                room: None,
+                lands: room.map(str::to_owned),
                 place,
                 start: 12,
                 kept: true,

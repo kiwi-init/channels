@@ -35,18 +35,18 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
   const generalDoc = { key: "main", th: "m".repeat(22) };
 
   test("a reply goes into the doc of the thread its message is in, wherever the sender stands (T1256)", () => {
-    const parent = { room: "general", place: main };
+    const parent = { lands: "general", place: main };
     expect(docPlaceOf(state, { parent })).toEqual(generalDoc);
     expect(docPlaceOf(state, { task: 7, parent })).toEqual(generalDoc);
     expect(docPlaceOf(state, { parent: { ...parent, place: inTask(7) } })).toEqual({ key: "task:7", th });
     expect(docPlaceOf(state, { parent: { ...parent, place: inTask(8) } })).toBeNull();
     expect(docPlaceOf(state, { parent: { ...parent, place: { kind: "dm", with: ["jow", "lead"] } } })).toBeNull();
-    expect(docPlaceOf(state, { parent: { ...parent, room: "design" } })).toBeNull();
+    expect(docPlaceOf(state, { parent: { ...parent, lands: "design" } })).toBeNull();
     expect(docPlaceOf(state, { room: "design", parent: { ...parent, place: inTask(7) } })).toEqual({ key: "task:7", th });
   });
 
   test("a reply to something without a room goes into the doc of #general, or into none when a room is named", () => {
-    const parent = { room: undefined, place: main };
+    const parent = { lands: undefined, place: main };
     expect(docPlaceOf(state, { parent })).toEqual(generalDoc);
     expect(docPlaceOf(state, { room: "design", parent })).toBeNull();
   });

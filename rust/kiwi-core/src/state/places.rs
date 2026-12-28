@@ -8,7 +8,7 @@ use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
 use crate::state::tasks::task_id;
-use crate::state::types::{ChannelState, Member, MemberKind, Place, PlaceSummary, Task};
+use crate::state::types::{ChannelState, Member, MemberKind, Place, PlaceSummary, Spec, Task};
 use crate::wire::{GENERAL_ROOM, Message, TaskState, Trust, ignored};
 
 pub const MAIN: Place = Place::Main;
@@ -98,6 +98,28 @@ pub fn own_place(tasks: &OMap<i64, Task>, members: &OMap<String, Member>, m: &Me
         }
         _ => MAIN,
     }
+}
+
+pub fn spec_room_of(
+    place_of: &OMap<i64, Place>,
+    tasks: &OMap<i64, Task>,
+    specs: &OMap<i64, Spec>,
+    parent: Option<i64>,
+    named: Option<i64>,
+) -> Option<String> {
+    let ask = match (parent, parent.and_then(|p| place_of.get(&p))) {
+        (_, Some(Place::Task { task })) => tasks.get(task)?.ask?,
+        (None, _) => tasks.get(&named?)?.ask?,
+        (Some(p), Some(Place::Main)) if specs.contains_key(&p) => p,
+        (Some(p), Some(Place::Main)) => {
+            specs
+                .values()
+                .find(|s| s.comments.iter().flatten().any(|c| c.seq == p))?
+                .ask
+        }
+        _ => return None,
+    };
+    specs.get(&ask)?.room.clone()
 }
 
 pub fn place_of_message(

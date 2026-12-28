@@ -41,7 +41,7 @@ use crate::state::people::{
     AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
     answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
 };
-use crate::state::places::{place_of_message, summarize};
+use crate::state::places::{place_of_message, spec_room_of, summarize};
 use crate::state::repos::repos_of;
 use crate::state::rooms::{room_name, spec_room, spec_room_id};
 use crate::state::specs::{
@@ -1704,38 +1704,6 @@ impl Cursor {
         self.specs.insert(ask, next);
     }
 
-    fn spec_room_of(&self, m: &Message, parent: Option<i64>) -> Option<String> {
-        let parent_place = parent.and_then(|p| self.place_of.get(&p));
-        let task = match parent_place {
-            Some(Place::Task { task }) => Some(*task),
-            _ => {
-                if parent.is_none() {
-                    m.task
-                } else {
-                    None
-                }
-            }
-        };
-        let talk = match (parent, parent_place) {
-            (Some(p), Some(Place::Main)) => {
-                if self.specs.contains_key(&p) {
-                    Some(p)
-                } else {
-                    self.specs
-                        .values()
-                        .find(|s| s.comments.iter().flatten().any(|c| c.seq == p))
-                        .map(|s| s.ask)
-                }
-            }
-            _ => None,
-        };
-        let ask = match task {
-            Some(t) => self.tasks.get(&t).and_then(|t| t.ask),
-            None => talk,
-        };
-        self.specs.get(&ask?)?.room.clone()
-    }
-
     fn name_taken(&self, name: &str, except: Option<&str>) -> bool {
         self.rooms.values().any(|r| {
             Some(r.id.as_str()) != except
@@ -1999,7 +1967,8 @@ impl Cursor {
                 Some(r) => r,
                 None => {
                     if said == GENERAL_ROOM {
-                        self.spec_room_of(m, parent).unwrap_or_else(|| said.clone())
+                        spec_room_of(&self.place_of, &self.tasks, &self.specs, parent, m.task)
+                            .unwrap_or_else(|| said.clone())
                     } else {
                         said.clone()
                     }

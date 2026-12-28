@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { attachToBlock, blocksOf, markPosted, newBlock } from "@kiwi/core/doc/blocks.ts";
+import { fold, rosterOf } from "@kiwi/core/state.ts";
 import type { ThreadDoc } from "@kiwi/core/doc/thread-doc.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
@@ -110,6 +111,29 @@ describe("the line in the shared doc goes where its message goes", () => {
     const deadline = Date.now() + 5_000;
     while (!inDoc("AFTER-CLOSED") && Date.now() < deadline) await Bun.sleep(50);
     expect([inDoc("AFTER-CLOSED"), inDoc("CLOSED-SEND"), inDoc("CLOSED-REPLY")]).toEqual([true, false, false]);
+  });
+
+  test("an answer to a request or an early comment of an approved spec is in the spec's room, with nothing in #general's doc", async () => {
+    const asked = await owner.ownerCh.send("export the board", { to: ["dev"] });
+    const written = await event({ op: "spec.set", ask: asked, text: "# Export the board\n\n## Done when\n- [ ] merged" });
+    const comment = await owner.ownerCh.send("as CSV?", { re: [asked], to: ["dev"] });
+    await event({ op: "spec.approve", ask: asked, v: written });
+    const over = [
+      ["request", asked],
+      ["comment", comment],
+    ] as const;
+    for (const [what, seq] of over) {
+      const long = Array.from({ length: 12 }, (_, i) => `SPEC-SEND ${what} ${i}`).join("\n");
+      const sending = await cli("send", "--re", String(seq), long);
+      expect(sending).toMatchObject({ code: 0 });
+      expect(sending.out).not.toContain("ran long for #general");
+      expect(await cli("reply", String(seq), `SPEC-REPLY ${what}`)).toMatchObject({ code: 0 });
+    }
+    const { messages } = await owner.ownerCh.history(0);
+    const mine = messages.filter((m) => /SPEC-(SEND|REPLY)/.test(m.body));
+    const state = fold(messages, rosterOf(await owner.ownerCh.members()), Date.now());
+    expect(mine.map((m) => [state.roomOf.get(m.seq), m.room, m.block])).toEqual(mine.map(() => [`spec:${asked}`, undefined, undefined]));
+    expect(mine).toHaveLength(4);
   });
 
   test("an answer to an event that only names a room is in #general, unless a room is named", async () => {

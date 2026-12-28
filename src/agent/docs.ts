@@ -24,7 +24,7 @@ export interface Destination {
   task?: number;
   dm?: boolean;
   room?: string;
-  parent?: { room: string | undefined; place: Frozen<Place> };
+  parent?: { lands: string | undefined; place: Frozen<Place> };
 }
 
 export function addressed(text: string, to: readonly string[] | undefined): string {
@@ -35,7 +35,7 @@ export function addressed(text: string, to: readonly string[] | undefined): stri
 
 function landing(where: Destination): { place: Frozen<Place>; general: boolean } {
   const place = where.parent?.place ?? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task });
-  const room = where.parent?.room ?? where.room;
+  const room = where.parent?.lands ?? where.room;
   return { place, general: place.kind === "main" && !where.dm && (!room || room.toLowerCase() === GENERAL_ROOM) };
 }
 

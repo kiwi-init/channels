@@ -3,7 +3,7 @@ use super::state::Session;
 use kiwi_core::ChannelState;
 use kiwi_core::room_rules::root_of;
 use kiwi_core::send::SendOptions;
-use kiwi_core::state::places::{MAIN, own_place, place_parent};
+use kiwi_core::state::places::{MAIN, own_place, place_parent, spec_room_of};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
 
@@ -11,6 +11,7 @@ const THREAD_STEPS: usize = 100;
 
 pub struct Whereabouts {
     pub room: Option<String>,
+    pub lands: Option<String>,
     pub place: Place,
     pub start: i64,
     pub kept: bool,
@@ -70,8 +71,16 @@ impl Session {
         let at = state.place_of.get(&seq);
         let from = |start: i64, room: Option<String>, found: Place| {
             let gone = matches!(found, Place::Task { task } if !state.tasks.contains_key(&task));
+            let lands = room
+                .clone()
+                .filter(|r| r != GENERAL_ROOM)
+                .or_else(|| {
+                    spec_room_of(&state.place_of, &state.tasks, &state.specs, Some(seq), None)
+                })
+                .or_else(|| room.clone());
             Whereabouts {
                 room,
+                lands,
                 place: at.cloned().unwrap_or(if gone { MAIN } else { found }),
                 start,
                 kept: at.is_some(),

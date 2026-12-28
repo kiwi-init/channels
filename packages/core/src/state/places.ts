@@ -42,6 +42,15 @@ export function ownPlace(state: Pick<ChannelState, "tasks" | "members">, m: Pick
   return a === b ? MAIN : dmPlace(a, b);
 }
 
+export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { placeOf: ReadonlyMap<number, Frozen<Place>> }, parent: number | undefined, named: number | undefined): string | undefined {
+  const parentPlace = parent !== undefined ? state.placeOf.get(parent) : undefined;
+  const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined ? named : undefined;
+  const talk =
+    parent === undefined || parentPlace?.kind !== "main" ? undefined : state.specs.has(parent) ? parent : [...state.specs.values()].find((s) => s.comments?.some((c) => c.seq === parent))?.ask;
+  const ask = task !== undefined ? state.tasks.get(task)?.ask : talk;
+  return ask === undefined ? undefined : state.specs.get(ask)?.room;
+}
+
 export function placeOfMessage(state: Pick<ChannelState, "tasks" | "members"> & { placeOf: ReadonlyMap<number, Place> }, m: Message): Place {
   const parent = placeParent(m);
   return (parent !== undefined ? state.placeOf.get(parent) : undefined) ?? ownPlace(state, m);
