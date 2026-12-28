@@ -1,0 +1,55 @@
+name: tmp-win-keyring
+on:
+  push:
+    branches: [jonataswalker/project-thread-9fwtzk]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: |
+          cat > desktop/tmp-look.cjs <<'X'
+          const { AsyncEntry } = require("@napi-rs/keyring");
+          const tag = process.argv[2];
+          const show = (v) => v === null ? "null" : v === undefined ? "undefined" : `${v.constructor.name} length ${v.length}`;
+          (async () => {
+            const open = (n) => AsyncEntry.withTarget(`KiwiLook${tag}/${n}`, `KiwiLook${tag}`, n);
+            const tried = async (what, f) => console.log(tag, what, await f().then(show, (x) => `throws ${x.message}`));
+            const text = Buffer.alloc(32, 7).toString("base64");
+            await tried("read before", () => open("a").getSecret());
+            await tried("write", () => open("a").setSecret(new TextEncoder().encode(text)));
+            for (const ms of [0, 50, 500, 3000]) {
+              await new Promise((r) => setTimeout(r, ms));
+              await tried(`read ${ms} ms later`, () => open("a").getSecret());
+            }
+            await tried("write again", () => open("a").setSecret(new TextEncoder().encode(text)));
+            await tried("read again", () => open("a").getSecret());
+            await tried("delete", () => open("a").deleteCredential());
+            await tried("read after delete", () => open("a").getSecret());
+          })();
+          X
+          cat > desktop/tmp-run.cjs <<'X'
+          const { spawnSync } = require("node:child_process");
+          const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+          const home = path.join(fs.realpathSync(os.tmpdir()), "look-home");
+          fs.mkdirSync(home, { recursive: true });
+          const electron = require("electron");
+          const e = process.env;
+          const bare = { SystemRoot: e.SystemRoot, PATHEXT: e.PATHEXT, ComSpec: e.ComSpec, TEMP: os.tmpdir(), TMP: os.tmpdir(), PATH: e.PATH };
+          const real = { USERPROFILE: e.USERPROFILE, APPDATA: e.APPDATA, LOCALAPPDATA: e.LOCALAPPDATA };
+          const fake = { HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local") };
+          const envs = { full: e, fullfake: { ...e, ...fake }, barereal: { ...bare, ...real }, barefake: { ...bare, ...fake } };
+          for (const [n, env] of Object.entries(envs))
+            for (const [w, exe, more] of [["node", process.execPath, {}], ["electron", electron, { ELECTRON_RUN_AS_NODE: "1" }]]) {
+              const r = spawnSync(exe, ["tmp-look.cjs", `-${w}-${n}`], { env: { ...env, ...more }, encoding: "utf8", timeout: 60000 });
+              console.log(r.stdout, r.stderr, r.status, r.error?.message ?? "");
+            }
+          X
+          cd desktop && (node node_modules/electron/install.js || true) && node tmp-run.cjs
