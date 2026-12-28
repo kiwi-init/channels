@@ -118,6 +118,7 @@ function stopAll(): void {
 
 function start(next: Saved, kept: Record<string, unknown> = {}): number {
   stopAll();
+  post({ type: "twoLists", on: false });
   saved = next;
   const ring = new Keyring({
     relay: () => saved?.relay ?? next.relay,
@@ -286,10 +287,27 @@ const roomOfSeat = (s: ChannelIdentityView): string | null => {
   }
 };
 
+class RoundOver extends Error {}
+
+async function during<T>(current: () => boolean, work: Promise<T>): Promise<T> {
+  const check = () => {
+    if (!current()) throw new RoundOver();
+  };
+  const got = await work.catch((err: unknown) => {
+    check();
+    throw err;
+  });
+  check();
+  return got;
+}
+
 function followBookSoon(): void {
   if (bookRun) return;
   const run = followBook()
-    .catch((err: unknown) => post({ type: "log", line: `channel book: ${said(err)}` }))
+    .catch((err: unknown) => {
+      if (!(err instanceof RoundOver)) post({ type: "log", line: `channel book: ${said(err)}` });
+      else if (bookRun === run) bookAgain = true;
+    })
     .finally(() => {
       if (bookRun !== run) return;
       bookRun = null;
@@ -320,16 +338,17 @@ function noteJoin(room: string, join: BookJoin | null): void {
 
 async function askToJoin(ring: Keyring, c: { label: string; code: string }, room: string | null, name: string): Promise<void> {
   if (!room) return;
+  const here = () => keyring === ring;
   bookAsked.add(room);
   const sent = saved?.joins?.find((j) => j.kind === "sent" && j.room === room);
-  const key = sent?.kind === "sent" ? sent.key : await generateIdentity(name);
-  if (keyring !== ring) return;
+  const key = sent?.kind === "sent" ? sent.key : await during(here, generateIdentity(name));
   noteJoin(room, { kind: "sent", room, key });
   try {
-    await ring.requestJoin(c.code, key.name, key);
-    if (keyring === ring) noteJoin(room, null);
+    await during(here, ring.requestJoin(c.code, key.name, key));
+    noteJoin(room, null);
+    watchJoins();
   } catch (err) {
-    if (keyring !== ring) return;
+    if (err instanceof RoundOver) throw err;
     if (err instanceof RelayError && err.tag === "Denied") noteJoin(room, { kind: "refused", room });
     else if (refusedForGood(err)) noteJoin(room, null);
     else bookAsked.delete(room);
@@ -342,25 +361,25 @@ async function followBook(): Promise<void> {
   const ring = keyring;
   const mine = saved?.device;
   if (!ring || !mine?.key.xsk || !saved) return;
-  const got = await readBooks(ring, saved.relay, mine.key, mine.person.pk);
+  const here = () => keyring === ring;
+  const got = await during(here, readBooks(ring, saved.relay, mine.key, mine.person.pk));
   if (!got) return;
-  if (got.links) await taken(ring, got.links, "relay");
+  if (got.links) await during(here, taken(ring, got.links, "relay"));
   const device = saved?.device;
-  if (!device || keyring !== ring) return;
-  const read = await readDeviceList(device.links);
-  if (!read.ok || keyring !== ring) return;
+  if (!device) return;
+  const sameList = () => here() && saved?.device === device;
+  const read = await during(sameList, readDeviceList(device.links));
+  if (!read.ok) return;
   const books: ChannelBook[] = [];
   for (const slot of got.slots) {
     if ((bookSeen.get(slot.device) ?? -Infinity) > slot.at) continue;
-    const book = await openBook(device.key, slot, read.list);
-    if (keyring !== ring) return;
+    const book = await during(sameList, openBook(device.key, slot, read.list));
     if (!book) continue;
     bookSeen.set(slot.device, book.at);
     books.push(book);
   }
   const name = handleFor(device.person.name);
   for (const entry of followBooks(books).values()) {
-    if (keyring !== ring) return;
     const seat = seats().find((s) => roomOfSeat(s) === entry.room);
     if ("left" in entry) {
       if (seat?.code && !(seat.at && seat.at > entry.at)) hideSeat(seat, entry.at);
@@ -372,24 +391,24 @@ async function followBook(): Promise<void> {
       continue;
     }
     if (seat || tucked || bookAsked.has(entry.room) || saved.joins?.some((j) => j.kind === "refused" && j.room === entry.room)) continue;
-    await askToJoin(ring, entry, entry.room, name);
+    await during(sameList, askToJoin(ring, entry, entry.room, name));
   }
   for (const tucked of saved.hidden ?? []) {
-    if (keyring !== ring || !saved) return;
-    if (await leftForReal(tucked.seat, device.person.pk, saved.relay)) forgetHidden(tucked.seat);
+    if (await during(sameList, leftForReal(sameList, tucked.seat, device.person.pk, saved.relay))) forgetHidden(tucked.seat);
   }
   watchJoins();
 }
 
-async function leftForReal(seat: ChannelIdentityView, person: string, relay: string): Promise<boolean> {
+async function leftForReal(current: () => boolean, seat: ChannelIdentityView, person: string, relay: string): Promise<boolean> {
   const access = channelAccess(seat);
   if (!access) return true;
   const ch = new Channel(access, relay, { name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk });
   try {
-    const members = await ch.members();
+    const members = await during(current, ch.members());
     if (members.some((m) => m.active && m.person === person && m.pk !== seat.pk && m.device?.as !== "phone")) return false;
-    await ch.leave();
+    await during(current, ch.leave());
   } catch (err) {
+    if (err instanceof RoundOver) throw err;
     if (!(err instanceof ChannelGone)) {
       post({ type: "log", line: `couldn't check ${seat.label}: ${said(err)}` });
       return false;

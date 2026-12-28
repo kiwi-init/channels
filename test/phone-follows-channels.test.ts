@@ -6,6 +6,7 @@ import { bookClient } from "@kiwi/core/book.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { accountClient } from "@kiwi/core/account.ts";
 import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { certUntil, nextLink, readDeviceList, rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { tendOwned } from "../packages/app/src/approval-tend.ts";
@@ -321,6 +322,101 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(saved().device!.links).toEqual(held);
   });
 
+  test("every start says that there is no second list, for an app that outlived its engine", async () => {
+    const { first } = await forked("outlived");
+    const asleep = saved();
+    pushes.length = 0;
+    await phone({ op: "start", saved: asleep });
+    expect(pushes.filter((p) => p.type === "twoLists")).toEqual([{ type: "twoLists", on: false }]);
+    pushes.push({ type: "saved", saved: asleep });
+    expect(has(first)()).toBe(true);
+  });
+
+  test("a list that changes while a book is followed stops that round, so a removed computer's next channel isn't asked for", async () => {
+    const user = "midway";
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const laptop = await laterDesk(desk, user);
+    const theirs = [await make(laptop, user, "one"), await make(laptop, user, "two")];
+    const real = globalThis.fetch;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let asked = 0;
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const res = await real(input, init);
+      if (init?.method !== "POST" || !new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/requests")) return res;
+      if (++asked > 1) return res;
+      reached.resolve();
+      await gate.promise;
+      return res;
+    };
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    try {
+      await laptop.host.poll();
+      await phone({ op: "nudge" });
+      await reached.promise;
+      const gone = laptop.links().findLast((l) => l.op === "add")!;
+      await desk.host.forget(gone.device);
+      const cut = desk.links();
+      await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: cut } });
+      const heard = Date.now() + 15_000;
+      while (saved().device!.links.length !== cut.length && Date.now() < heard) await Bun.sleep(50);
+      expect(saved().device!.links).toEqual(cut);
+      gate.resolve();
+      await Bun.sleep(1_000);
+    } finally {
+      gate.resolve();
+      globalThis.fetch = real;
+    }
+    expect(asked).toBe(1);
+    expect(theirs.filter((code) => !lacks(code)())).toHaveLength(1);
+  });
+
+  test.each([
+    { answer: "is gone", user: "outward", reply: () => Response.json({ error: "no such channel", tag: "ChannelGone" }, { status: 404 }) },
+    { answer: "has no computer of yours left", user: "onward", reply: () => Response.json({ members: [] }) },
+  ])("a sign-out while a hidden channel is checked saves and sends nothing afterwards, when it $answer", async ({ user, reply }) => {
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    const second = await make(desk, user, "second");
+    await signInPhone(desk, user);
+    expect(await settle([desk], () => has(first)() && has(second)())).toBe(true);
+    const real = globalThis.fetch;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      if (signedOut) calls.push(`${init?.method ?? "GET"} ${path}`);
+      if (!path.includes(room) || !path.endsWith("/members") || (init?.method ?? "GET") !== "GET") return real(input, init);
+      reached.resolve();
+      await gate.promise;
+      return reply();
+    };
+    let signedOut = false;
+    const hidden = saved().seats.find((s) => s.code === second)!;
+    const room = decodeJoinCode(second).roomId;
+    const asleep: Saved = { ...saved(), seats: saved().seats.filter((s) => s.code !== second), hidden: [{ at: Date.now(), seat: hidden }] };
+    pushes.push({ type: "saved", saved: asleep });
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    try {
+      await phone({ op: "start", saved: asleep });
+      await reached.promise;
+      signedOut = true;
+      await phone({ op: "signOut", relay });
+      pushes.length = 0;
+      gate.resolve();
+      await Bun.sleep(1_000);
+    } finally {
+      gate.resolve();
+      globalThis.fetch = real;
+    }
+    expect(pushes.filter((p) => p.type === "saved")).toEqual([]);
+    expect(calls.filter((c) => c.startsWith("DELETE ") && c.endsWith("/members/me"))).toEqual([]);
+  });
+
   test("a list from a channel that isn't a continuation is ignored without a word", async () => {
     const { desk, first, held, other } = await forked("two-channel");
     await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: other } });
@@ -328,7 +424,7 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: second } });
     expect(await phoneOnly(() => saved().device!.links.length === second.length)).toBe(true);
     expect(saved().device!.links).toEqual(second);
-    expect(pushes.some((p) => p.type === "twoLists" || p.type === "removed")).toBe(false);
+    expect(pushes.some((p) => (p.type === "twoLists" && p.on) || p.type === "removed")).toBe(false);
   });
 
   test("an older relay that sends no list changes nothing", async () => {
