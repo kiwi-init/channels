@@ -38,4 +38,18 @@ describe("what the keys process writes to the log about an error (T3026)", () =>
     ];
     expect(troubleText(thrown("boom", ...frames))).toBe(["Error: boom", ...frames].join("\n"));
   });
+
+  test("a place on a line that ends the Windows way stays readable, and a key there is masked", () => {
+    const e = new Error("boom");
+    const frame = "    at async open (file:///C:/Program Files/Channels/resources/app/keys.js:5:6)";
+    e.stack = ["Error: boom", frame, `    at ${KEY}`, "    at native"].join("\r\n");
+    expect(troubleText(e)).toBe(["Error: boom", frame, "    at …", "    at native"].join("\n"));
+  });
+
+  test("a place inside Node stays readable, and a key that looks like one is masked", () => {
+    const frames = ["    at node:internal/main/run_main_module:36:49", "    at async load (node:internal/modules/esm/loader:639:26)", "    at connect (node:internal/http2/core:12:3)"];
+    expect(troubleText(thrown("boom", ...frames))).toBe(["Error: boom", ...frames].join("\n"));
+    expect(troubleText(thrown("boom", "    at process.processTicksAndRejections (node:internal/process/task_queues:95:5)"))).toBe("Error: boom\n    at … (node:internal/process/task_queues:95:5)");
+    expect(troubleText(thrown("boom", `    at node:${KEY}:1:2`))).toBe("Error: boom\n    at node:…:1:2");
+  });
 });
