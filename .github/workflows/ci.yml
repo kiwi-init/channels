@@ -132,6 +132,7 @@ jobs:
           bunx tsrs --noEmit && bunx tsrs --noEmit -p tsconfig.worker.json
           bunx tsrs --noEmit -p packages/secrets/tsconfig.json && bunx tsrs --noEmit -p packages/channel/tsconfig.json && bunx tsrs --noEmit -p packages/app/tsconfig.json
           bunx tsrs --noEmit -p tsconfig.scripts.json
+          bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json
           cd desktop && bunx tsrs --noEmit
           cd ui && bunx tsrs -b
           bun run lint
