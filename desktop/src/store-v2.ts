@@ -55,7 +55,15 @@ export const keychainKey = (service: string = "Channels", name: string = "store-
 
 export type OpenStore =
   | { kind: "open"; json: Record<string, unknown> | null; sealed: boolean; noKeychain: string | null; unmarked: string | null; imported: string | null; file: string; save: (json: string) => void }
-  | { kind: "unreadable"; why: string; file: string; cause: Refusal };
+  | { kind: "unreadable"; why: string; file: string; cause: Refusal; ways?: Ways };
+
+export type Way = "previous" | "legacy" | "fresh";
+
+export interface Ways {
+  previous: number | null;
+  legacy: string | null;
+  take: (way: Way) => Promise<string | null>;
+}
 
 export type Refusal = "keychain" | "locked" | "keyless" | "deleted" | "legacy" | "legacy-keyless" | "legacy-plain" | "save" | "copy" | "launcher";
 
@@ -63,6 +71,7 @@ export interface StoreOptions {
   dir: string;
   key: StoreKey;
   legacy: () => Promise<LegacyRead>;
+  legacyAt?: () => string | null;
   platform?: NodeJS.Platform;
 }
 
@@ -159,7 +168,7 @@ async function dropMade(key: StoreKey): Promise<void> {
   }
 }
 
-export async function openStore({ dir, key, legacy, platform = process.platform }: StoreOptions): Promise<OpenStore> {
+export async function openStore({ dir, key, legacy, legacyAt = () => null, platform = process.platform }: StoreOptions): Promise<OpenStore> {
   const file = path.join(dir, STORE_FILE);
   const backup = `${file}.bak`;
   const previous = `${file}.prev`;
@@ -192,6 +201,52 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
     file,
     save: saver(k),
   });
+  const clear = (): void => {
+    fs.rmSync(file, { force: true });
+    fs.rmSync(backup, { force: true });
+  };
+  const saveNew = (json: string, k: Buffer | null, from = ""): string | null => {
+    try {
+      saver(k)(json);
+    } catch (e) {
+      clear();
+      return `the new store couldn't be saved: ${reason(e)}`;
+    }
+    const saved = readCopy(bytes(file), k, k === null);
+    if (saved.kind === "ok" && JSON.stringify(saved.json) === json) return null;
+    clear();
+    return `the new store didn't read back, so it wasn't kept${from}${saved.kind === "unreadable" ? `: ${saved.why}` : ""}`;
+  };
+  const waysBack = (k: Buffer): Ways => {
+    const kept = (): Copy => readCopy(bytes(previous), k, false);
+    const chosen = async (way: Way): Promise<{ json: string } | { failed: string }> => {
+      if (way === "fresh") return { json: "{}" };
+      if (way === "previous") {
+        const prev = kept();
+        return prev.kind === "ok" ? { json: JSON.stringify(prev.json) } : { failed: "the previous copy can't be read any more" };
+      }
+      const old = await legacy();
+      if (old.kind === "none") return { failed: "the keys the Electron app saved aren't there any more" };
+      if (old.kind === "unreadable") return { failed: `the keys the Electron app saved can't be read: ${old.why}` };
+      return old.encrypted ? { json: JSON.stringify(old.json) } : { failed: "the keys the Electron app left are in plain text, and it only ever kept them encrypted here" };
+    };
+    return {
+      previous: kept().kind === "ok" ? fs.statSync(previous).mtimeMs : null,
+      legacy: legacyAt(),
+      take: async (way) => {
+        try {
+          const from = await chosen(way);
+          if ("failed" in from) return from.failed;
+          if (bytes(file) !== null || bytes(backup) !== null) return "the store is back, so Channels left it as it is";
+          const prev = bytes(previous);
+          if (way !== "previous" && prev !== null) writePrivate(`${previous}-${Date.now()}`, prev, platform);
+          return saveNew(from.json, k);
+        } catch (e) {
+          return reason(e);
+        }
+      },
+    };
+  };
   try {
     const main = bytes(file);
     const back = bytes(backup);
@@ -208,10 +263,13 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
         );
         if ("failed" in done) return refuse(`the system keychain couldn't say whether the store key is marked ready, which it is once its first save reads back: ${done.failed}`, "keychain");
         if (done.finished)
-          return refuse(
-            "the store was deleted: the keychain still holds its key but both copies are gone, so Channels neither starts over nor imports the Electron app's keys in its place",
-            "deleted",
-          );
+          return {
+            kind: "unreadable",
+            why: "the store was deleted: the keychain still holds its key but both copies are gone, so Channels neither starts over nor imports the Electron app's keys in its place",
+            file,
+            cause: "deleted",
+            ways: waysBack(found.key),
+          };
       }
       const old = await legacy();
       if (old.kind === "unreadable") return refuse(`the keys the Electron app saved can't be read: ${old.why}`, old.keyless ? "legacy-keyless" : "legacy", old.file);
@@ -222,12 +280,6 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
       if (made.kind === "failed" && (await key.running?.().catch(() => false))) return refuse(keychainWhy(made.why), "locked");
       const k = made.kind === "key" ? made.key : null;
       const noKeychain = made.kind === "failed" ? made.why : null;
-      const takeBack = async (why: string): Promise<OpenStore> => {
-        fs.rmSync(file, { force: true });
-        fs.rmSync(backup, { force: true });
-        if (k && made !== found) await dropMade(key);
-        return refuse(why, "save");
-      };
       if (old.kind === "ok" && old.encrypted && !k)
         return refuse(`the keys the Electron app saved in ${old.file} are encrypted, and without a keychain Channels would keep them in plain text: ${noKeychain}`, "keychain");
       if (k && made !== found) {
@@ -235,18 +287,11 @@ export async function openStore({ dir, key, legacy, platform = process.platform 
         if (kept.kind !== "key" || !kept.key.equals(k)) return refuse(keychainWhy("it didn't keep the store key Channels just made"), "keychain");
       }
       const json = old.kind === "ok" ? JSON.stringify(old.json) : "{}";
-      const unsaved = (() => {
-        try {
-          saver(k)(json);
-          return null;
-        } catch (e) {
-          return reason(e);
-        }
-      })();
-      if (unsaved !== null) return takeBack(`the new store couldn't be saved: ${unsaved}`);
-      const saved = readCopy(bytes(file), k, k === null);
-      if (saved.kind !== "ok" || JSON.stringify(saved.json) !== json)
-        return takeBack(`the new store didn't read back, so it wasn't kept${old.kind === "ok" ? ` (the keys from ${old.file})` : ""}${saved.kind === "unreadable" ? `: ${saved.why}` : ""}`);
+      const unsaved = saveNew(json, k, old.kind === "ok" ? ` (the keys from ${old.file})` : "");
+      if (unsaved !== null) {
+        if (k && made !== found) await dropMade(key);
+        return refuse(unsaved, "save");
+      }
       const unmarked = k ? await markFinished(key, k) : null;
       return old.kind === "ok" ? open(old.json, old.file, k, noKeychain, unmarked) : open(null, null, k, noKeychain, unmarked);
     }
