@@ -85,6 +85,8 @@ const CASES: { kind: AgentState["kind"]; lead: Partial<Person>; facts?: typeof e
   { kind: "off", lead: { presence: "offline" }, card: "off", label: "kiwi, atlas is offline" },
 ]
 
+const NOW_WORDS: Partial<Record<AgentState["kind"], string>> = { working: "Running a command", waiting: "Waiting for a person", listening: "Idle", asleep: "Idle" }
+
 const RESTARTS = new Set<AgentState["kind"]>(["ended", "deaf", "off"])
 
 describe("the chip, the rail, the composer line and the card say the same about one agent", () => {
@@ -92,11 +94,12 @@ describe("the chip, the rail, the composer line and the card say the same about 
     const channel = channelOf(lead, facts ? { facts } : {})
     const state = stateIn(channel, agent("atlas", lead))
     expect(state.kind).toBe(kind)
-    const { word } = lineOf(state)
-    expect(chipOf(channel)).toContain(`<span class="v2-lead-word">${word}</span>`)
-    expect(railOf(channel)).toContain(kind === "listening" ? ">Orchestrator</span>" : `>${word}</span>`)
-    const said: Partial<Record<AgentState["kind"], string>> = { listening: "atlas is listening", asleep: "atlas is asleep · your message wakes it", off: "atlas is offline" }
-    expect(deckOf(channel)).toContain(`<span class="v2-pulse-text">${said[kind] ?? `atlas · ${word}`}</span>`)
+    const word = NOW_WORDS[kind] ?? lineOf(state).word
+    const command = lead.activity?.command?.kind === "waits" ? "Running in the background: Run the tests" : word
+    expect(chipOf(channel)).toContain(`<span class="v2-lead-word">${command}</span>`)
+    expect(railOf(channel)).toContain(`>${command}</span>`)
+    const said: Partial<Record<AgentState["kind"], string>> = { listening: "atlas is idle", asleep: "atlas is asleep · your message wakes it", off: "atlas is offline" }
+    expect(deckOf(channel)).toContain(`<span class="v2-pulse-text">${said[kind] ?? `atlas · ${command}`}</span>`)
     const shown = cardOf(channel)
     expect(shown?.lead).toBe(card)
     expect(shown && sideLabel(shown)).toBe(label)

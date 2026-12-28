@@ -258,6 +258,14 @@ export function makeActions(): Actions {
         const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)
         announce(t(done.started ? "live.actions.agent.switched" : "live.actions.agent.switching", { name: handle, harness: harnessName(done.harness) }))
       }),
+    agentsDoing: async (code) => {
+      const b = bridge()
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId) : null
+    },
+    agentSession: async (code, ask) => {
+      const b = bridge()
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId }) : null
+    },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
