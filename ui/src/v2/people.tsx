@@ -101,8 +101,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
     <section className="v2-rail-section">
       <div className="v2-rail-head">
         <h2>{t("shell.sidebar.people")}</h2>
-        {others.length > 0 && <span className="v2-rail-count num">{others.length}</span>}
-        {channel.youOwn && others.length > 0 && (
+        {channel.youOwn && (
           <button
             type="button"
             className="v2-rail-act is-icon"
@@ -139,14 +138,6 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
             }
           />
         ))}
-        {channel.youOwn && !others.length && (
-          <button type="button" className="v2-rail-row is-add" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "invite" } }))}>
-            <span className="v2-rail-logo">
-              <Icon name="plus" size={12} />
-            </span>
-            <span className="v2-rail-name">{t("shell.sidebar.invite.people")}</span>
-          </button>
-        )}
       </div>
       {earlier.length > 0 && (
         <>
@@ -186,10 +177,11 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = where?.kind === "dm" ? (channel.directs.find((d) => d.with === where.with)?.unread ?? 0) : 0
+  const plain = !!person.you || person.presence === "online"
   const row = (
     <button
       type="button"
-      className={cx("v2-rail-row", current && "is-current", person.presence === "offline" && "is-off")}
+      className={cx("v2-rail-row", plain && "is-plain", current && "is-current", person.presence === "offline" && "is-off")}
       aria-current={current ? "page" : undefined}
       title={person.you ? t("shell.sidebar.your.profile") : undefined}
       onClick={() => onPick(() => go(target))}
@@ -203,7 +195,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
       <Avatar person={person} size="sm" pip />
       <span className="v2-rail-text">
         <span className="v2-rail-name">{shown(person)}</span>
-        <span className="v2-rail-meta">{person.you ? t("shell.sidebar.you") : presenceWord(person)}</span>
+        <span className={plain ? "sr" : "v2-rail-meta"}>{person.you ? t("shell.sidebar.you") : presenceWord(person)}</span>
       </span>
       {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
     </button>
@@ -298,8 +290,7 @@ export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then
       aria-label={`${t("shell.channel.github")}${prs.length > 0 ? ` ${prs.length}` : ""}: ${line}`}
       onClick={() => onPick(() => go({ to: "tab", tab: "github" }))}
     >
-      <span className={cx("v2-dot", red && "is-needs")} aria-hidden="true" />
-      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className="v2-rail-count num">{prs.length}</span>}
+      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className={cx("v2-rail-count num", red && "is-needs")}>{prs.length}</span>}
     </button>
   )
 }

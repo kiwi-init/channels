@@ -91,6 +91,7 @@ export default {
   "live.actions.enroll.keep.failed": "Não deu para entrar como um dos seus dispositivos",
   "live.actions.enroll.cancel.failed": "Não deu para retirar o pedido",
   "live.actions.change.failed": "Não deu para mudar",
+  "live.devices.unsent": "Seus celulares podem não ver canais novos: este computador não consegue enviar a lista. Veja o motivo em Configurações, Computadores e celulares",
   "live.account.github.code": "Digite {code} no GitHub (copiado)",
   "live.account.cant.approve": "este app do Channels não pode aprovar dispositivos: atualize-o",
   "live.channel.theirs": "Só os dois escrevem nas mensagens diretas deles",

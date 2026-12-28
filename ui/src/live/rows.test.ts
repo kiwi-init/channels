@@ -107,7 +107,7 @@ describe("read receipts under your newest message (T641)", () => {
     const working = [ask]
     expect([...receiptsOf(fold(working, roster, 0), working, "jow", marks, (n) => `pk-${n}`, String, busy, 181_000)]).toEqual([[ask.seq, { receipt: "win is on it · running Bash 3m" }]])
     const answered = [ask, wire({ from: "win", to: ["jow"], body: "done", re: [ask.seq] })]
-    expect([...receiptsOf(fold(answered, roster, 0), answered, "jow", marks, (n) => `pk-${n}`, String, busy, 181_000)]).toEqual([[ask.seq, { receipt: "Read 1" }]])
+    expect([...receiptsOf(fold(answered, roster, 0), answered, "jow", marks, (n) => `pk-${n}`, String, busy, 181_000)]).toEqual([])
   })
 
   test("nothing when no recipient has ever sent a mark", () => {
@@ -122,19 +122,20 @@ describe("a line written in the doc shows its replies and receipt like any messa
     const line = wire({ from: "jow", to: ["win"], body: "did you see it?", block: { th: "general", id: "b1" } } as Partial<Wire>)
     const reply = wire({ from: "win", to: ["jow"], body: "yes", re: [line.seq] })
     const log = [line, reply]
-    const state = fold(log, roster, 0)
-    const read = receiptsOf(
-      state,
-      log,
-      "jow",
-      addMarks(new Map(), [{ pk: "pk-win", seq: reply.seq, at: 42 }]),
-      (n) => `pk-${n}`,
-      (t) => `t${t}`
-    )
-    const shown = withReceipts(rows(log), read).find((m) => m.seq === line.seq)
+    const readIn = (said: Wire[]) =>
+      receiptsOf(
+        fold(said, roster, 0),
+        said,
+        "jow",
+        addMarks(new Map(), [{ pk: "pk-win", seq: reply.seq, at: 42 }]),
+        (n) => `pk-${n}`,
+        (t) => `t${t}`
+      )
+    const shown = withReceipts(rows(log), readIn(log)).find((m) => m.seq === line.seq)
     expect(shown?.block).toBe("b1")
     expect(shown && inFeed(shown, true)).toBe(true)
     expect(shown?.thread).toMatchObject({ replies: 1, people: ["win"] })
-    expect(shown?.receipt).toBe("Read t42")
+    expect(shown?.receipt).toBeUndefined()
+    expect(withReceipts(rows([line]), readIn([line]))[0]?.receipt).toBe("Read t42")
   })
 })
