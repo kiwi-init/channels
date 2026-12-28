@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
@@ -12,6 +12,7 @@ import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { lineOf, tally } from "~/v2/lead-state"
+import { AgentPeek, usePeek } from "~/v2/agent-peek"
 import { nowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { makeHolds, type Held } from "~/v2/agent-holds"
@@ -128,25 +129,20 @@ function AgentRow({
   const working = doingNow.busy
   const off = state.kind === "ended" || person.presence === "offline"
   const change = held && (held.kind === "stop" ? t("v2.agents.stopping") : t("v2.agents.switching"))
-  const detail = [
-    doingNow.text,
-    line.why,
-    [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
-    [person.machine, machineLine(person)].filter(Boolean).join(" · "),
-    person.specs,
-  ]
-    .filter(Boolean)
-    .join("\n")
+  const facts = [line.why, person.harness ? harnessName(person.harness) : undefined, person.model, person.machine].filter((f): f is string => !!f)
+  const row = useRef<HTMLDivElement>(null)
+  const peek = usePeek(row)
   const target = personGo(channel, person.name)
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
   return (
-    <div className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
+    <div ref={row} className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
       <button
         type="button"
         className="v2-agent-open"
-        title={detail || undefined}
+        aria-description={facts.join(", ") || undefined}
+        {...peek.on}
         aria-current={current ? "page" : undefined}
         onClick={() => go(target)}
         onContextMenu={(e) =>
@@ -171,6 +167,7 @@ function AgentRow({
         </span>
         {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
       </button>
+      {peek.box && !held && <AgentPeek code={channel.code} agent={person.name} hosted={!!doing} line={doingNow} facts={facts} box={peek.box} />}
       {held && onUndo ? (
         <Undo name={shown(person)} onUndo={onUndo} />
       ) : (

@@ -655,6 +655,71 @@
   vertical-align: -1px;
 }
 
+.v2-peek {
+  position: fixed;
+  width: max-content;
+  max-width: 20rem;
+  gap: 4px;
+  padding: 12px;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.45 var(--ui);
+  pointer-events: none;
+}
+
+.v2-peek > p {
+  margin: 0;
+}
+
+.v2-peek-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.v2-peek-step > svg,
+.v2-peek-step > .v2-lead-spin {
+  flex: none;
+  align-self: center;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.v2-peek-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-peek-step.is-now > .v2-peek-words {
+  color: var(--ink);
+}
+
+.v2-peek > .v2-peek-said {
+  margin-inline-start: 20px;
+}
+
+.v2-peek-step.is-now > .v2-peek-words,
+.v2-peek-said {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.v2-peek > p:not(:first-child).v2-peek-facts {
+  margin-top: 4px;
+}
+
+.v2-peek-facts {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-stamp);
+}
+
 .v2-session-row {
   margin: 16px 0 0 calc(var(--av) + 16px);
 }

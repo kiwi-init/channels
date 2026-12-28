@@ -39,3 +39,12 @@ export function blocksOf(rows: readonly SessionRow[], messages: readonly Message
   before(Number.POSITIVE_INFINITY)
   return out
 }
+
+const PEEKED = 4
+
+export function lastRows(rows: readonly SessionRow[]): (ToolStep | SaidRow)[] {
+  return rows
+    .filter((r): r is ToolStep | SaidRow => r.kind === "tool" || r.kind === "text")
+    .slice(-PEEKED)
+    .map((r) => (r.kind === "tool" ? r : { ...r, text: (r.text.trim().split(/\n\s*\n/)[0] ?? "").replace(/[*`#]/g, "").replace(/\s+/g, " ").trim() }))
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import type { AgentDoing, SessionRow, StepBody, StepDoes, StepState } from "@kiwi/core/agent-session.ts"
+import type { AgentDoing, SessionRow, StepBody, StepState } from "@kiwi/core/agent-session.ts"
 
 import { stateIn } from "~/agent-state"
 import { Body } from "~/chat/body"
@@ -19,6 +19,7 @@ import type { Channel, Person, Where } from "~/model"
 import { nickname, shown } from "~/names"
 import { sameWhere, useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
+import { STEP_ICONS } from "~/v2/agent-peek"
 import { nowLine, stepWords } from "~/v2/now-line"
 import { blocksOf, keepRows, SHOWN_STEPS, type Step } from "~/v2/session-rows"
 import { wrote } from "~/words"
@@ -74,19 +75,6 @@ function useSession(code: string, agent: string, limit: number): Read | null {
     }
   }, [ask, code, agent, limit])
   return read
-}
-
-const ICONS: Record<StepDoes, Parameters<typeof Icon>[0]["name"]> = {
-  run: "agent",
-  read: "spec",
-  edit: "edit",
-  search: "search",
-  web: "search",
-  fetch: "route",
-  agent: "people",
-  plan: "tray",
-  think: "info",
-  tool: "gear",
 }
 
 const ENDED: Partial<Record<StepState, Key>> = { failed: "v2.step.failed", stopped: "v2.step.stopped" }
@@ -147,7 +135,7 @@ function StepRow({ code, agent, step, working }: { code: string; agent: string; 
   const ended = ENDED[state]
   const line = (
     <>
-      {running ? <Spin /> : <Icon name={thought ? "info" : ICONS[step.does]} size={13} />}
+      {running ? <Spin /> : <Icon name={thought ? "info" : STEP_ICONS[step.does]} size={13} />}
       <span className="v2-step-words">{words}</span>
       {ended && <span className={cx("v2-step-end", state === "failed" && "is-failed")}>{t(ended)}</span>}
       {running && <Since at={step.at} />}
