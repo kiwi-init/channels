@@ -3,15 +3,6 @@ use crate::session::state::tests::{record, relay_counting};
 use crate::store::now_ms;
 use std::sync::{Arc, Mutex};
 
-fn holder(session: Option<&str>, number: i64) -> Holder {
-    Holder {
-        session: session.map(str::to_string),
-        hold: "hold-one".into(),
-        path: None,
-        number,
-    }
-}
-
 fn session(id: &str) -> Who {
     Who::Session {
         id: id.into(),
@@ -21,15 +12,12 @@ fn session(id: &str) -> Who {
 
 #[test]
 fn only_the_session_that_holds_the_task_speaks_with_its_number() {
-    let held = holder(Some("new"), 9);
-    assert!(speaks(&held, &session("new"), 9));
-    assert!(!speaks(&held, &session("old"), 9), "a replaced session");
-    assert!(!speaks(&held, &session("new"), 12), "the task moved on");
-    assert!(!speaks(&held, &Who::Unknown, 9));
-    assert!(!speaks(&held, &Who::Loop, 9));
-    let looped = holder(None, 9);
-    assert!(speaks(&looped, &Who::Loop, 9));
-    assert!(!speaks(&looped, &session("new"), 9));
+    assert!(speaks(Some("new"), &session("new")));
+    assert!(!speaks(Some("new"), &session("old")), "a replaced session");
+    assert!(!speaks(Some("new"), &Who::Unknown));
+    assert!(!speaks(Some("new"), &Who::Loop));
+    assert!(speaks(None, &Who::Loop));
+    assert!(!speaks(None, &session("new")));
 }
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -527,8 +515,8 @@ async fn losing(relay: &str, loses: Loses) -> String {
     url
 }
 
-async fn fails_to_take(w: &World, t: i64, loses: Option<Loses>) -> String {
-    let mut second = w.seat("ann2");
+async fn fails_to_take(w: &World, name: &str, t: i64, loses: Option<Loses>) -> String {
+    let mut second = w.seat(name);
     second.reads(t).await;
     match loses {
         Some(loses) => {
@@ -538,13 +526,13 @@ async fn fails_to_take(w: &World, t: i64, loses: Option<Loses>) -> String {
         None => {
             let mut record = second.session.hold_record(&w.store, t).unwrap();
             let on = w.task(t).await.assigned.unwrap().seq;
-            record.ask(&session("ann2"), None, Some(on));
+            record.ask(&session(name), None, Some(on));
             second.session.keep_hold(&w.store, t, &record).unwrap();
         }
     }
     let record = second.session.hold_record(&w.store, t).unwrap();
     assert_eq!(record.holder.unwrap().session.as_deref(), Some("ann1"));
-    record.asked.unwrap().hold
+    record.asked.last().unwrap().hold.clone()
 }
 
 #[tokio::test]
@@ -555,7 +543,7 @@ async fn a_replacement_the_channel_never_got_leaves_the_task_with_its_holder() {
             let t = w.add("ann").await;
             w.seat("ann1").starts(t).await;
             let number = w.task(t).await.assigned.unwrap().seq;
-            let hold = fails_to_take(&w, t, loses).await;
+            let hold = fails_to_take(&w, "ann2", t, loses).await;
             let w = if restart { w.restarted() } else { w };
             w.seat("ann1").starts(t).await;
             assert_eq!(w.task(t).await.assigned.unwrap().seq, number);
@@ -576,7 +564,7 @@ async fn a_replacement_whose_answer_is_lost_counts_once_the_channel_shows_it() {
         let w = World::new().await;
         let t = w.add("ann").await;
         w.seat("ann1").starts(t).await;
-        let hold = fails_to_take(&w, t, Some(Loses::Answer)).await;
+        let hold = fails_to_take(&w, "ann2", t, Some(Loses::Answer)).await;
         let taken = w.task(t).await.assigned.unwrap();
         assert_eq!(taken.hold, Some(hold));
         let w = if restart { w.restarted() } else { w };
@@ -586,6 +574,48 @@ async fn a_replacement_whose_answer_is_lost_counts_once_the_channel_shows_it() {
         assert!(why.contains("this session held it before"), "{why}");
         w.seat("ann2").starts(t).await;
         assert_eq!(w.task(t).await.assigned.unwrap().seq, taken.seq);
+    }
+}
+
+async fn takes_with_a_late_answer(w: &World, t: i64, won: (&str, &str), lost: (&str, &str)) {
+    let on = w.task(t).await.assigned.unwrap().seq;
+    for (name, hold) in [won, lost] {
+        let ev = json!({ "op": "task.hold", "task": t, "on": on, "hold": hold });
+        Box::pin(posts(w, name, ev)).await;
+    }
+    let taken = w.task(t).await.assigned.unwrap();
+    assert_eq!(taken.hold.as_deref(), Some(won.1));
+    let said = Box::pin(w.seat(won.0).says(t, "going")).await;
+    assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+    Box::pin(w.seat(won.0).starts(t)).await;
+    assert_eq!(w.task(t).await.assigned.unwrap().seq, taken.seq);
+    let mut first = w.seat("ann1");
+    first.reads(t).await;
+    let why = first.sends(doing(t)).await.unwrap_err();
+    assert!(why.contains("this session held it before"), "{why}");
+}
+
+#[tokio::test]
+async fn of_two_open_attempts_the_one_the_channel_shows_later_counts_and_nobody_stays_locked_out() {
+    for second_wins in [true, false] {
+        for restart in [false, true] {
+            let w = Box::pin(World::new()).await;
+            let t = w.add("ann").await;
+            Box::pin(w.seat("ann1").starts(t)).await;
+            let asks =
+                |name: &'static str| Box::pin(fails_to_take(&w, name, t, Some(Loses::Request)));
+            let (second, third) = (asks("ann2").await, asks("ann3").await);
+            let w = if restart { w.restarted() } else { w };
+            let (second, third) = (("ann2", second.as_str()), ("ann3", third.as_str()));
+            let (won, lost) = match second_wins {
+                true => (second, third),
+                false => (third, second),
+            };
+            Box::pin(takes_with_a_late_answer(&w, t, won, lost)).await;
+            let mut other = w.seat(lost.0);
+            other.reads(t).await;
+            other.sends(doing(t)).await.unwrap();
+        }
     }
 }
 
