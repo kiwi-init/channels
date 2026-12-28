@@ -25,7 +25,7 @@ Object.assign(globalThis, { WebSocketRequestResponsePair: class {} });
 interface Relay {
   account(user: string, req: Request): Promise<Response>;
   book: typeof fetch;
-  deploy(change: "first" | "forgets the notes"): Promise<void>;
+  deploy(change: "first" | "forgets the notes" | "nothing"): Promise<void>;
   peopleAway?(away: boolean): void;
   stop(): void;
 }
@@ -49,10 +49,12 @@ async function bunRelay(): Promise<Relay> {
     book: Object.assign(async (i: Parameters<typeof fetch>[0], o?: RequestInit) => send(new Request(String(i), o)), { preconnect: fetch.preconnect }),
     deploy: async (change) => {
       server.stop(true);
-      const db = new Database(join(dataDir, "people.sqlite"));
-      db.run(change === "first" ? "DROP TABLE account_notes" : "DELETE FROM account_notes");
-      if (change === "first") db.run("DROP TABLE book_claims");
-      db.close();
+      if (change !== "nothing") {
+        const db = new Database(join(dataDir, "people.sqlite"));
+        db.run(change === "first" ? "DROP TABLE account_notes" : "DELETE FROM account_notes");
+        if (change === "first") db.run("DROP TABLE book_claims");
+        db.close();
+      }
       server = start();
     },
     stop: () => {
@@ -123,6 +125,7 @@ async function workerRelay(): Promise<Relay> {
     ),
     deploy: async (change) => {
       live = new Map();
+      if (change === "nothing") return;
       for (const [id, db] of files) {
         if (id.startsWith("account:")) db.run(change === "first" ? "DROP TABLE note" : "DELETE FROM note");
         else if (change === "first") db.run("DROP TABLE book_claims");
@@ -272,6 +275,40 @@ for (const [name, start] of Object.entries(kinds)) {
       await r.visit(real, h.desk);
       expect(await r.write(desk, person.pk, [root])).toBe("409");
       expect(await r.write(h.desk, person.pk, h.real)).toBe("true");
+    });
+
+    test("a plain restart keeps who counts and gives no new marks", async () => {
+      const r = await fresh();
+      const h = await removedLaptop();
+      const [real, other] = [newUser(), newUser()];
+      await r.publish(real, h.desk, h.real);
+      await r.relay.deploy("first");
+      expect(await r.publish(other, h.laptop, h.branch)).toBe(204);
+      await r.relay.deploy("nothing");
+      expect(await r.write(h.laptop, h.person.pk, h.branch)).toBe("true");
+      expect(await r.visit(other, h.laptop)).toBe(200);
+      expect(await r.visit(real, h.desk)).toBe(200);
+      await r.relay.deploy("nothing");
+      expect(await r.write(h.laptop, h.person.pk, h.branch)).toBe("409");
+      expect(await r.write(h.desk, h.person.pk, h.real)).toBe("true");
+    });
+
+    test("a first deploy and a plain restart both keep the book and its slots", async () => {
+      const r = await fresh();
+      const h = await removedLaptop();
+      const real = newUser();
+      await r.publish(real, h.desk, h.before);
+      expect(await r.write(h.desk, h.person.pk, h.before)).toBe("true");
+      expect(await r.write(h.laptop, h.person.pk, h.before)).toBe("true");
+      const both = [h.desk.pk, h.laptop.pk].toSorted();
+      const slots = async () => [...(await r.reads(h.phone, h.person.pk))].toSorted();
+      await r.relay.deploy("first");
+      expect(await slots()).toEqual(both);
+      expect(await r.visit(real, h.desk)).toBe(200);
+      await r.relay.deploy("nothing");
+      expect(await slots()).toEqual(both);
+      expect(await r.write(h.desk, h.person.pk, h.real)).toBe("true");
+      expect(await slots()).toEqual([h.desk.pk]);
     });
 
     test("the mark for an account from before the deploy is given once, not again at a later start", async () => {
