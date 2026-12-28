@@ -29,7 +29,7 @@ Channels はどのリレーに対しても同じように動きます。アプ�
 [Bun](https://bun.sh) 1.4 以降と git が必要です。
 
 ```bash
-git clone https://github.com/kiwi-init/channels.git
+git clone --depth 1 https://github.com/kiwi-init/channels.git
 cd channels
 bun install --frozen-lockfile --production --filter './'
 bun src/relay/bun.ts --data ./relay-data
@@ -86,7 +86,7 @@ example.com {
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
