@@ -35,7 +35,7 @@ import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
 import { clientAddress, parseTrustProxy, trustProxyFromArgs, trustProxyHint, trustsAProxy, untrustedProxy, writeAllowed, type TrustProxy } from "./address.ts";
 import { onAdminHttp, type PeopleAdmin } from "./admin.ts";
 import { onStripeHttp, type StripeBook } from "./stripe.ts";
-import { onBookHttp, type BookStore, type StoredSlot } from "./book.ts";
+import { bookMoved, onBookHttp, type BookStore, type StoredSlot } from "./book.ts";
 import { PeopleBook, type LeaseAsk } from "./people.ts";
 import { Policy, policyFrom, type RelayPolicy, type RoomPolicy } from "./policy.ts";
 import {
@@ -210,11 +210,15 @@ export function startRelay(
         at: r.at,
         boxes: JSON.parse(r.boxes) as Record<string, string>,
       })),
-    keep: async (person, links, slot, drop) =>
+    keep: async (person, was, links, slot, drop) =>
       people.transaction(() => {
+        const held = people.query("SELECT links FROM book_links WHERE person = ?").get(person) as { links: string } | null;
+        const own = people.query("SELECT at FROM book_slots WHERE person = ? AND device = ?").get(person, slot.device) as { at: number } | null;
+        if (bookMoved(held?.links ?? null, was, own?.at ?? null, slot.at)) return false;
         people.query("INSERT OR REPLACE INTO book_links (person, links) VALUES (?, ?)").run(person, JSON.stringify(links));
         people.query("INSERT OR REPLACE INTO book_slots (person, device, at, boxes) VALUES (?, ?, ?, ?)").run(person, slot.device, slot.at, JSON.stringify(slot.boxes));
         for (const device of drop) people.query("DELETE FROM book_slots WHERE person = ? AND device = ?").run(person, device);
+        return true;
       })(),
   };
   const personMachines: PersonMachinesStore = {

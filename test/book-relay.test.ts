@@ -40,6 +40,11 @@ async function household(): Promise<{ person: Identity; desk: Identity; phone: I
   return { person, desk, phone, links: [root, add] };
 }
 
+type Body = Parameters<typeof nextLink>[2];
+
+const adding = (d: Identity, as: "desktop" | "phone"): Body => ({ op: "add", device: d.pk, dxpk: d.xpk!, label: d.name, os: "Linux", as, approve: as === "desktop", until: certUntil(Date.now()) });
+const extend = async (links: DeviceLink[], signer: Identity, body: Body): Promise<DeviceLink[]> => [...links, await nextLink(await listOf(links), signer, body)];
+
 async function publish(writer: Identity, person: string, links: DeviceLink[], entries: BookEntry[], at: number): Promise<boolean> {
   const list = await listOf(links);
   return bookClient(relay, writer, person).put(links, at, await sealBook(writer, person, bookReaders(list), entries, at));
@@ -77,6 +82,44 @@ describe("the channel book at the relay (T30)", () => {
     await publish(h.desk, h.person.pk, h.links, [], at);
     await expect(publish(h.phone, h.person.pk, h.links, [], at + 1)).rejects.toThrow("403");
     await expect(publish(h.desk, h.person.pk, h.links, [], at - 1)).rejects.toThrow("409");
+  });
+
+  test("a list that doesn't continue the kept one is turned away, however long, and changes nothing", async () => {
+    const h = await household();
+    const laptop = await key("laptop");
+    const withLaptop = await extend(h.links, h.desk, adding(laptop, "desktop"));
+    const without = await extend(withLaptop, h.desk, { op: "revoke", device: laptop.pk });
+    const at = Date.now();
+    await publish(h.desk, h.person.pk, without, [], at);
+    const same = await extend(withLaptop, laptop, adding(await key("one"), "phone"));
+    const longer = await extend(same, laptop, adding(await key("two"), "phone"));
+    const cutting = await extend(
+      await extend(await extend(withLaptop, laptop, { op: "revoke", device: h.desk.pk }), laptop, { op: "revoke", device: h.phone.pk }),
+      laptop,
+      adding(await key("three"), "phone"),
+    );
+    for (const links of [same, longer, cutting]) await expect(publish(laptop, h.person.pk, links, [], at + 1)).rejects.toThrow("409");
+    await expect(publish(laptop, h.person.pk, withLaptop, [], at + 1)).rejects.toThrow("403");
+    expect(await publish(h.desk, h.person.pk, h.links, [], at + 2)).toBe(true);
+    await expect(bookClient(relay, laptop, h.person.pk).slots()).rejects.toThrow("403");
+    expect(await read(h.phone, h.person.pk, without)).toHaveLength(1);
+    const more = await extend(without, h.desk, adding(await key("tablet"), "phone"));
+    expect(await publish(h.desk, h.person.pk, more, [], at + 3)).toBe(true);
+  });
+
+  test("of writes that arrive together, none puts back an older list", async () => {
+    for (let round = 0; round < 5; round++) {
+      const h = await household();
+      const laptop = await key("laptop");
+      const withLaptop = await extend(h.links, h.desk, adding(laptop, "desktop"));
+      const without = await extend(withLaptop, h.desk, { op: "revoke", device: laptop.pk });
+      const at = Date.now();
+      await publish(h.desk, h.person.pk, withLaptop, [], at);
+      const put = (who: Identity, links: DeviceLink[], when: number) => publish(who, h.person.pk, links, [], when).catch(() => false);
+      const [, cut] = await Promise.all([put(laptop, withLaptop, at + 1), put(h.desk, without, at + 2), put(laptop, withLaptop, at + 3)]);
+      if (!cut) expect(await put(h.desk, without, at + 4)).toBe(true);
+      await expect(bookClient(relay, laptop, h.person.pk).slots()).rejects.toThrow("403");
+    }
   });
 
   test("two desktops keep a slot each, and a revoked desktop's slot is dropped", async () => {
