@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { peekInvite } from "@kiwi/core/invite.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
+import { homeKeychain } from "../desktop/scripts/eb-home-keychain.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
@@ -898,6 +899,13 @@ async function main(): Promise<void> {
   const notes: string[] = [];
   const sections: string[] = [];
   const skip = [project];
+  if (process.platform === "darwin") {
+    const keychains = path.join(home, "Library", "Keychains");
+    fs.mkdirSync(keychains, { recursive: true });
+    fs.mkdirSync(path.join(home, "Library", "Preferences"), { recursive: true });
+    homeKeychain(home);
+    skip.push(keychains, path.join(home, "Library", "Preferences", "com.apple.security.plist"));
+  }
   let app: ChildProcess | null = null;
   let macBundle = "";
   let afterUninstall: AfterUninstall | null = null;
