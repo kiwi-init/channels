@@ -329,7 +329,10 @@ export interface DeviceNewsView {
   links: DeviceLink[];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
+  unsent?: UnsentList;
 }
+
+export type UnsentList = "relay" | "signed-out" | "expired";
 
 export interface KeepView {
   links: DeviceLink[];

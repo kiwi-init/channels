@@ -160,6 +160,8 @@ export const SHOTS: Record<string, Shot> = {
   "settings-forget-phone": { scenario: "devices", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   "settings-devices-forgotten": { scenario: "devices-forgotten", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   "settings-list-notes": { scenario: "list-notes", channel: "kiwi", nav: { page: "settings", section: "computers" } },
+  "settings-list-unsent": { scenario: "list-unsent", channel: "kiwi", nav: { page: "settings", section: "computers" } },
+  "settings-list-unsent-out": { scenario: "list-unsent-out", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   "settings-forgot-here": { scenario: "forgot-here", channel: "kiwi", nav: { page: "settings", section: "computers" } },
   empty: { scenario: "full", channel: "landing" },
   held: { scenario: "held", channel: "kiwi" },

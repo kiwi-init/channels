@@ -2,6 +2,7 @@ import type { Handlers } from "../calls.ts";
 import type { Host } from "../host.ts";
 import { daemonCalls } from "./daemon.ts";
 import { devicesCalls, storeDeviceHost } from "./devices.ts";
+import { onChannelList } from "../store.ts";
 import { githubCalls } from "./github.ts";
 import { machineCalls } from "./machines.ts";
 import { linkingCalls } from "./linking.ts";
@@ -16,6 +17,7 @@ import { uiCalls } from "./ui.ts";
 
 export function handlers(host: Host): Handlers {
   const devices = storeDeviceHost();
+  onChannelList(() => void devices.share());
   return {
     ...storeCalls(host),
     ...signInCalls(host),

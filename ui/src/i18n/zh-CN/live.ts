@@ -91,6 +91,7 @@ export default {
   "live.actions.enroll.keep.failed": "无法以你的设备身份加入",
   "live.actions.enroll.cancel.failed": "无法撤回请求",
   "live.actions.change.failed": "无法更改",
+  "live.devices.unsent": "新频道可能不会同步到手机：这台电脑无法发送频道列表。原因见设置中的“电脑和手机”",
   "live.account.github.code": "在 GitHub 上输入 {code}（已复制）",
   "live.account.cant.approve": "此 Channels 应用无法批准设备：请更新",
   "live.channel.theirs": "只有他们两人能在私信中发言",
