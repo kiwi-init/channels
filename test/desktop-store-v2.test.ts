@@ -586,6 +586,21 @@ describe("store v2", () => {
 });
 
 describe("the keychain item", () => {
+  test("an empty answer for an item nobody saved, as Windows gives, is no key: the first run makes one and the next opens it", async () => {
+    const items = new Map<string, string>();
+    const secrets = {
+      get: async (i: { service: string; name: string }) => items.get(i.name) ?? "",
+      set: async (i: { service: string; name: string; value: string }) => void items.set(i.name, i.value),
+      delete: async (i: { service: string; name: string }) => items.delete(i.name),
+    };
+    const dir = folder();
+    const start = (): Promise<OpenStore> => openStore({ dir, key: keychainKey("Channels Test", "store-key", secrets), legacy: NO_LEGACY, platform: "win32" });
+    const first = opened(await start());
+    expect({ sealed: first.sealed, unmarked: first.unmarked }).toEqual({ sealed: true, unmarked: null });
+    first.save('{"n":1}');
+    expect(opened(await start()).json).toEqual({ n: 1 });
+  });
+
   test("Bun.secrets under the service and name given", async () => {
     const get = spyOn(Bun.secrets, "get").mockResolvedValue("v");
     const set = spyOn(Bun.secrets, "set").mockResolvedValue(undefined);

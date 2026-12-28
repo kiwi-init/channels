@@ -27,27 +27,28 @@ export const readyMark = (key: string): string => createHash("sha256").update(ke
 
 export const keychainKey = (service: string = "Channels", name: string = "store-key", secrets: Secrets = Bun.secrets): StoreKey => {
   const ready = `${name}-ready`;
+  const held = async (item: string): Promise<string | null> => (await secrets.get({ service, name: item })) || null;
   let made: string | null = null;
   return {
-    get: () => secrets.get({ service, name }),
+    get: () => held(name),
     set: async (value) => {
       await secrets.set({ service, name, value });
       made = value;
     },
     drop: async () => {
-      if (made === null || (await secrets.get({ service, name })) !== made) throw new Error("Channels takes back only a store key it made in this run, while the keychain still holds it");
-      if ((await secrets.get({ service, name: ready })) === readyMark(made)) throw new Error("the store key is marked ready, so Channels keeps it");
+      if (made === null || (await held(name)) !== made) throw new Error("Channels takes back only a store key it made in this run, while the keychain still holds it");
+      if ((await held(ready)) === readyMark(made)) throw new Error("the store key is marked ready, so Channels keeps it");
       await secrets.delete({ service, name });
       made = null;
     },
     finished: async () => {
-      const key = await secrets.get({ service, name });
-      return key !== null && (await secrets.get({ service, name: ready })) === readyMark(key);
+      const key = await held(name);
+      return key !== null && (await held(ready)) === readyMark(key);
     },
     finish: async (key) => {
-      const held = await secrets.get({ service, name });
-      if (held === null) throw new Error("there's no store key to mark ready");
-      if (held !== key) throw new Error("the keychain's store key isn't the one Channels sealed its store under");
+      const now = await held(name);
+      if (now === null) throw new Error("there's no store key to mark ready");
+      if (now !== key) throw new Error("the keychain's store key isn't the one Channels sealed its store under");
       await secrets.set({ service, name: ready, value: readyMark(key) });
     },
   };
