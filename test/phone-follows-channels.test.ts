@@ -215,6 +215,29 @@ async function refusing(path: string, answer: () => Response, run: () => Promise
   return { refused };
 }
 
+const putsBook = (call: string): boolean => call.startsWith("PUT ") && call.endsWith("/book");
+
+async function watching(run: (calls: string[]) => Promise<void>, answered: (call: string) => void = () => {}): Promise<void> {
+  const real = globalThis.fetch;
+  const calls: string[] = [];
+  const seen = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+    const call = `${init?.method ?? "GET"} ${path}`;
+    const res = await real(input, init);
+    if (path.startsWith("/v1/account") || path.endsWith("/book")) {
+      calls.push(call);
+      answered(call);
+    }
+    return res;
+  };
+  globalThis.fetch = Object.assign(seen, { preconnect: real.preconnect });
+  try {
+    await run(calls);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
 describe("a signed-in phone follows the desktop's channels", () => {
   test("a channel left on the desktop goes from the phone", async () => {
     const desk = await personDesk("left");
@@ -303,5 +326,46 @@ describe("a signed-in phone follows the desktop's channels", () => {
     const offline = storeDeviceHost();
     await offline.poll();
     expect((await offline.news())?.unsent).toBe("relay");
+  });
+
+  test("signing out in the running app stops the list, and signing in again sends what was missed", async () => {
+    await watching(async (calls) => {
+      const desk = await personDesk("pause");
+      const first = await make(desk, "pause", "first");
+      await signInPhone(desk, "pause");
+      expect(await settle([desk], has(first))).toBe(true);
+      const second = await make(desk, "pause", "second");
+      mutate((s) => (s.signin = undefined));
+      calls.length = 0;
+      await desk.host.share();
+      await desk.host.poll();
+      expect(calls).toEqual([]);
+      expect((await desk.host.news())?.unsent).toBe("signed-out");
+      expect(lacks(second)()).toBe(true);
+      mutate((s) => (s.signin = { access: "dev:pause" }));
+      await desk.host.share();
+      expect(calls.some(putsBook)).toBe(true);
+      expect((await desk.host.news())?.unsent).toBeUndefined();
+      expect(await settle([desk], has(second))).toBe(true);
+    });
+  });
+
+  test("a list on its way when you sign out isn't sent", async () => {
+    let signOut = false;
+    const answered = (call: string) => {
+      if (signOut && call === "GET /v1/account") mutate((s) => (s.signin = undefined));
+    };
+    await watching(async (calls) => {
+      const desk = await personDesk("queued");
+      await make(desk, "queued", "first");
+      await signInPhone(desk, "queued");
+      await desk.host.poll();
+      await make(desk, "queued", "second");
+      calls.length = 0;
+      signOut = true;
+      await desk.host.share();
+      expect(calls).toEqual(["GET /v1/account"]);
+      expect((await desk.host.news())?.unsent).toBe("signed-out");
+    }, answered);
   });
 });

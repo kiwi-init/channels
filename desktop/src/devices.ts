@@ -75,7 +75,7 @@ async function myDevice(deps: Pick<DeviceHostDeps, "device" | "saveDevice">, nam
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
-  let synced: { relay: string; client: AccountClient; device: Identity } | null = null;
+  let synced: { relay: string; token: string; client: AccountClient; device: Identity } | null = null;
   let removed: DeviceNewsView["removed"] = null;
   let renewedAt = -Infinity;
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
@@ -100,11 +100,20 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return true;
   };
 
+  const reachable = async (): Promise<boolean> => (await deps.reachable?.()) ?? true;
+
   let syncing: Promise<{ client: AccountClient; device: Identity } | null> | null = null;
 
   const sync = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
     if (removed) return null;
-    if (synced?.relay === deps.relayUrl()) return synced;
+    const token = await deps.token();
+    if (removed) return null;
+    if (!token) {
+      if (synced && !(await reachable())) throw new Error("the relay is away");
+      synced = null;
+      return null;
+    }
+    if (synced?.relay === deps.relayUrl() && synced.token === token) return synced;
     syncing ??= firstSync().finally(() => {
       syncing = null;
     });
@@ -117,7 +126,12 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const token = await deps.token();
     if (!who || !token) return null;
     const device = await myDevice(deps, who.name);
-    const client = accountClient(relay, async () => (await deps.token()) ?? token, device, deps.fetchImpl);
+    const current = async () => {
+      const held = await deps.token();
+      if (!held) throw new Error("this app is signed out");
+      return held;
+    };
+    const client = accountClient(relay, current, device, deps.fetchImpl);
     const kept = await client.links();
     if (await revokedHere(kept, device)) return null;
     let ours = deps.links();
@@ -136,7 +150,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     }
     if (!(await readList(ours)).devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
     deps.saveLinks(ours);
-    synced = { relay, client, device };
+    synced = { relay, token, client, device };
     return synced;
   };
 
@@ -172,6 +186,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const key = canonical({ entries, readers, version: list.version });
     if (key === shared.key) return null;
     const at = Math.max(now(), shared.at + 1);
+    if (!(await deps.token())) return (await reachable()) ? "signed-out" : "relay";
     try {
       if (!(await client.put(deps.links(), at, await sealBook(s.device, list.person, readers, entries, at)))) return "relay";
     } catch (err) {
@@ -198,8 +213,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     try {
       const s = await sync();
       if (s && (await refresh(s))) return s;
-      const reachable = (await deps.reachable?.()) ?? true;
-      unsent = removed || !deps.who() ? null : reachable ? "signed-out" : "relay";
+      unsent = removed || !deps.who() ? null : (await reachable()) ? "signed-out" : "relay";
       return null;
     } catch (err) {
       unsent = "relay";

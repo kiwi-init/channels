@@ -127,6 +127,42 @@ test("a list a phone may have missed is posted again only in one quiet channel t
   expect(await placeList(codes, withLaptop, apiOf)).toEqual([]);
 });
 
+test("with a full storage the lists still go out once, and what was sent before it filled up still counts", async () => {
+  const { phone, added } = await lists();
+  const person = await generateIdentity("jow");
+  const desk = await device("desk");
+  const laptop = await device("laptop");
+  const until = certUntil(Date.now());
+  const root = [await rootLink(person, { pk: desk.pk, xpk: desk.xpk!, label: "desk", os: "macOS", as: "desktop" })];
+  const withPhone = await grow(root, desk, { op: "add", device: phone.pk, dxpk: phone.xpk!, label: "phone", os: "iOS", as: "phone", approve: false, until });
+  const links = await grow(withPhone, desk, { op: "add", device: laptop.pk, dxpk: laptop.xpk!, label: "laptop", os: "Linux", as: "desktop", approve: true, until });
+  let head = 10;
+  const api: PlacedApi = {
+    send: async () => ++head,
+    head: async () => head,
+    members: async () => [{ active: true, device: { pk: phone.pk, label: "phone", as: "phone" } }],
+  };
+  await postList("full-a", links, api);
+  head += 200;
+  const { setItem } = localStorage;
+  localStorage.setItem = () => {
+    throw new Error("full");
+  };
+  try {
+    expect(await placeList(["full-a"], links, () => api)).toEqual(["full-a"]);
+    expect(await placeList(["full-a"], links, () => api)).toEqual([]);
+    expect(await postList("full-b", added, api)).toBe(true);
+    expect(await postList("full-b", added, api)).toBe(false);
+    head += 200;
+    expect(await placeList(["full-a"], links, () => api)).toEqual(["full-a"]);
+  } finally {
+    localStorage.setItem = setItem;
+  }
+  await postList("full-c", added, api);
+  expect(await postList("full-b", added, api)).toBe(false);
+  expect(await placeList(["full-a"], links, () => api)).toEqual([]);
+});
+
 test("a person's own app logs the cut of its revoked devices once per channel and list version, and never for a list that revokes nothing (T1408)", async () => {
   const { phone, added, revoked } = await lists();
   const asked: DeviceList[] = [];

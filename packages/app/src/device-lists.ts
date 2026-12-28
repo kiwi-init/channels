@@ -34,9 +34,11 @@ export interface PostApi {
   send: (body: string, opts: { kind: "event"; ev: { op: "devices"; links: DeviceLink[]; keep?: DeviceKeep } }) => Promise<number>;
 }
 
+const unsaved = new Map<string, string>();
+
 function read<T>(key: string): Partial<T> {
   try {
-    const got: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+    const got: unknown = JSON.parse(unsaved.get(key) ?? localStorage.getItem(key) ?? "{}");
     return got && typeof got === "object" && !Array.isArray(got) ? (got as Partial<T>) : {};
   } catch {
     // Storage is off or the value is damaged: start over, the channel logs still hold every list.
@@ -45,10 +47,13 @@ function read<T>(key: string): Partial<T> {
 }
 
 function write(key: string, value: object): void {
+  const text = JSON.stringify(value);
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, text);
+    unsaved.delete(key);
   } catch {
-    // Storage is off or full: the next pass reads the logs again from where it last saved.
+    // Storage is off or full: this value counts until the app closes, so a list that was sent isn't sent again.
+    unsaved.set(key, text);
   }
 }
 
