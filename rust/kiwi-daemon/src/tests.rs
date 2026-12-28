@@ -623,12 +623,15 @@ async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
     });
     is_held.recv().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let holders = Arc::strong_count(&d._lock);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(601)).await;
     tokio::time::resume();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while Arc::strong_count(&d._lock) == holders {
+        while !hooks::prune::AT_A_FILE
+            .lock()
+            .unwrap()
+            .contains(&d.shared.home)
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
