@@ -258,6 +258,8 @@ describe("wake paths, commands and words", () => {
     const grok = howMessagesReachYou("kiwi", true, { harness: "grok", session: "g" });
     expect(grok).toContain('start the monitor tool with command `kiwi join`, description "kiwi join", persistent: true');
     expect(grok).toContain("start it again the same way");
+    expect(grok).toContain('If you have no monitor tool, call the Shell tool instead with command `kiwi join`, description "kiwi join"');
+    expect(grok).toContain("run `kiwi log -n 100` (it marks nothing read)");
     expect(grok).not.toMatch(/ listen\b/);
     expect(grok).not.toContain("leader");
     expect(howMessagesReachYou("kiwi", false, { harness: "grok", session: "g" })).toContain("Run `kiwi join`");
