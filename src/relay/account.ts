@@ -4,6 +4,7 @@ import type { FreshNotice } from "@kiwi/core/account.ts";
 import { approvingDevice, continuesList, currentDevice, readDeviceList, speaksForPerson, type Device, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { accountScope, ENROLL_TTL_MS, readEnrollAnswer, readEnrollAsk, revealMatches, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical } from "@kiwi/core/identity.ts";
+import type { ListClaim } from "./book.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, SignInRequired, TooLarge, TooMany, Unauthorized } from "./failures.ts";
 import { readCapped } from "./http.ts";
 import { HUMAN_HEADER, type HumanAuth } from "./human.ts";
@@ -27,7 +28,18 @@ export interface FreshRecord {
   lastAt: number;
 }
 
+export interface AccountNote {
+  person: string;
+  early: boolean;
+  told: number;
+}
+
+export const earlyNote = (first: DeviceLink): AccountNote => ({ person: first.person, early: true, told: 0 });
+
 export interface AccountStore {
+  note(user: string): Promise<AccountNote | null>;
+  setNote(user: string, note: AccountNote): Promise<void>;
+  claimPerson(person: string, claim: ListClaim): Promise<void>;
   links(user: string): Promise<unknown[]>;
   extend(user: string, from: number, links: DeviceLink[]): Promise<boolean>;
   enrollment(user: string): Promise<Enrollment | null>;
@@ -82,6 +94,19 @@ async function kept(store: AccountStore, user: string): Promise<{ links: unknown
   const read = await readDeviceList(links);
   if (!read.ok) throw new Error(`a kept device list doesn't hold up: ${read.why}`);
   return { links, list: read.list };
+}
+
+async function tellPerson(store: AccountStore, user: string, list: DeviceList, links: unknown[]): Promise<void> {
+  try {
+    const known = await store.note(user);
+    const note = known?.person === list.person ? known : { person: list.person, early: false, told: 0 };
+    if (note.told === links.length) return;
+    const account = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(user))));
+    await store.claimPerson(list.person, { account, early: note.early, links });
+    await store.setNote(user, { ...note, told: links.length });
+  } catch {
+    // The person's record is away: the account answers as always, and its next request tells it again.
+  }
 }
 
 async function settleFresh(store: AccountStore, user: string, now: number): Promise<void> {
@@ -160,6 +185,7 @@ export async function onAccountHttp(
   const body = new TextDecoder().decode(bytes);
   await settleFresh(store, user, now);
   const { links, list } = await kept(store, user);
+  if (list) await tellPerson(store, user, list, links);
 
   if (onFresh && !m[1] && req.method === "GET") {
     const pending = (await store.fresh(user))?.pending;
@@ -190,6 +216,7 @@ export async function onAccountHttp(
     if (!continuesList(raw, links)) return refuse(new Conflict({ message: "that list doesn't extend the one kept" }));
     if (raw.length === links.length) return done();
     if (!(await store.extend(user, links.length, raw.slice(links.length) as DeviceLink[]))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
+    await tellPerson(store, user, next, raw);
     if ((raw.slice(links.length) as DeviceLink[]).some((l) => l.pk === list?.person)) await dropFresh(store, user);
     const cut = next.revoked.filter((k) => !list?.revoked.includes(k));
     if (cut.length) await store.revoke(cut);

@@ -16,13 +16,37 @@ export interface StoredSlot {
   boxes: Record<string, string>;
 }
 
+export interface ListClaim {
+  account: string;
+  early: boolean;
+  links: unknown[];
+}
+
 export interface BookStore {
   links(person: string): Promise<unknown[] | null>;
+  claims(person: string): Promise<ListClaim[]>;
   slots(person: string): Promise<StoredSlot[]>;
   keep(person: string, was: unknown[] | null, links: unknown[], slot: StoredSlot, drop: readonly string[]): Promise<boolean>;
 }
 
 export const bookMoved = (held: string | null, was: unknown[] | null, ownAt: number | null, at: number): boolean => held !== (was ? JSON.stringify(was) : null) || (ownAt !== null && ownAt >= at);
+
+export function withClaim(held: readonly ListClaim[], next: ListClaim): ListClaim[] {
+  const early = held.filter((c) => c.early);
+  if (next.early) {
+    if (early.some((c) => continuesList(c.links, next.links))) return early;
+    const others = early.filter((c) => !continuesList(next.links, c.links));
+    return others.length < 2 ? [...others, next] : others;
+  }
+  const first = held[0];
+  if (!first) return [next];
+  return !first.early && first.account === next.account && continuesList(next.links, first.links) ? [next] : [...held];
+}
+
+function trusted(kept: unknown[] | null, claims: readonly ListClaim[]): unknown[] | null {
+  const vouched = claims.length === 1 ? claims[0]!.links : null;
+  return vouched && !(kept && continuesList(kept, vouched)) ? vouched : kept;
+}
 
 export const bookPerson = (pathname: string): string | null => BOOK_PATH.exec(pathname)?.[1] ?? null;
 
@@ -71,7 +95,7 @@ export async function onBookHttp(req: Request, store: BookStore, opts: { now?: (
   const signer = token ? await verifyRequest(token, bookScope(person), req.method, url.pathname, body, now) : null;
   if (!signer) return refuse(new Unauthorized({ message: "sign this request for this person and path" }));
   const stored = await store.links(person);
-  const kept = await readKept(stored, person);
+  const kept = await readKept(trusted(stored, await store.claims(person)), person);
 
   if (!writes) {
     if (!kept) return withCors(Response.json({ slots: [] }));
