@@ -63,6 +63,7 @@ export interface Person {
   name: string
   kind: Kind
   display?: string
+  called?: string
   role?: string
   duty?: "on" | "off" | "standby"
   standby?: boolean
