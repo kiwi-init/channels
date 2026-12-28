@@ -549,13 +549,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [spawning, ready])
 
   useEffect(() => {
-    if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return
+    if (!isOwner || !ready || connection !== "live") return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
       .catch(() => {
-        // The switch stays off; the owner turns it on in the channel's settings.
+        // The switches stay off; the owner turns them on in the channel's settings.
       })
-  }, [isOwner, ready, connection, state.specsOnly, code])
+  }, [isOwner, ready, connection, code])
 
   const firstVisit = useRef(Object.keys(seenIn(roomId)).length === 0)
   useEffect(() => {

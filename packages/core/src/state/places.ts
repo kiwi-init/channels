@@ -99,8 +99,7 @@ export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body
 }
 
 export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, a: ThreadAsk): ThreadChoice | string {
-  if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1)
-    return "say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)";
+  if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1) return "say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)";
   if (a.dm) {
     const work = workOf(state, me, a.dm, a.body ?? "");
     return work === undefined ? { to: [a.dm], dm: true } : { task: work, to: [a.dm], undm: true };

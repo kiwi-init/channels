@@ -1,8 +1,8 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import { homeOf } from "~/home"
-import type { Channel, ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import type { Channel, ChannelTile, HomeChannel, Person, Room, Spec, Task } from "~/model"
+import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, roomNews, roomsWithNews, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -96,7 +96,6 @@ const spec = (ask: number, more: Partial<Spec> = {}): Spec => ({
   editors: ["atlas"],
   stage: "draft",
   backs: [],
-  comments: [],
   tasks: [],
   ...more,
 })
@@ -225,5 +224,16 @@ describe("answerKey", () => {
     expect(answerKey(key("KeyA", { ctrlKey: true }), 2)).toBeNull()
     expect(answerKey(key("KeyA", { shiftKey: true }), 2)).toBeNull()
     expect(answerKey(key("KeyA", { isComposing: true }), 2)).toBeNull()
+  })
+})
+
+describe("an old room shows only while it has news", () => {
+  test("rooms with something unread are listed, a muted one only for a mention, and never the main chat", () => {
+    const room = (id: string, more: Partial<Room> = {}): Room => ({ id, name: id, unread: 0, mentions: 0, ...more })
+    const rooms = [room("general", { unread: 4 }), room("quiet"), room("design", { unread: 2 }), room("ops", { unread: 9, muted: true }), room("qa", { unread: 3, mentions: 1, muted: true })]
+    expect(roomsWithNews({ rooms }).map((r) => [r.id, roomNews(r)])).toEqual([
+      ["design", 2],
+      ["qa", 1],
+    ])
   })
 })

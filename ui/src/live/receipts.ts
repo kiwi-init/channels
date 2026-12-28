@@ -1,9 +1,9 @@
 import { ignored, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { MAIN, placeKey, taskId, type ChannelState } from "@kiwi/core/state.ts"
 import { onItOf, receiptOf, waitsOf, type Behind, type Busy, type Marks, type OnIt, type Reached, type Receipt, type Waits } from "@kiwi/core/receipts.ts"
-import { roomOfMessage } from "@kiwi/app/rooms.ts"
 import type { AgentState } from "~/agent-state"
 import { liveOf } from "~/doing"
+import { shownRoomOf } from "~/live/spec-room"
 import { span, t } from "~/i18n/i18n"
 import type { Message, Person } from "~/model"
 
@@ -22,7 +22,7 @@ export function receiptsOf(
   for (const m of messages) {
     if (m.from !== me || m.kind === "event" || m.kind === "done" || ignored(state.trust.get(m.seq))) continue
     const place = state.placeOf.get(m.seq) ?? MAIN
-    last.set(place.kind === "main" ? `room:${roomOfMessage(state, m)}` : placeKey(place), m)
+    last.set(place.kind === "main" ? `room:${shownRoomOf(state, m)}` : placeKey(place), m)
     const root = state.threadOf.get(m.seq)
     if (root !== undefined && root !== m.seq) last.set(`thread:${root}`, m)
   }

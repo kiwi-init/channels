@@ -138,8 +138,10 @@ export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread
   return parts.join(", ")
 }
 
-export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
-  channel.rooms.filter((r) => r.id !== "general").sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.name.localeCompare(b.name))
+export const roomNews = (r: Pick<Room, "mentions" | "muted" | "unread">): number => (r.muted ? r.mentions : r.unread)
+
+export const roomsWithNews = (channel: Pick<Channel, "rooms">): Room[] =>
+  channel.rooms.filter((r) => r.id !== "general" && roomNews(r) > 0).sort((a, b) => roomNews(b) - roomNews(a) || a.name.localeCompare(b.name))
 
 export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
 

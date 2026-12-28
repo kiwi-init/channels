@@ -11,7 +11,7 @@ export const IMAGE_TYPES = new Set<string>(RASTER_MIMES)
 
 type Clip = Pick<DataTransfer, "files" | "items">
 
-export function pastedFiles(clip: Clip, anyFile: boolean): File[] {
+function pastedFiles(clip: Clip, anyFile: boolean): File[] {
   const fromItems = [...clip.items]
     .filter((item) => item.kind === "file")
     .map((item) => item.getAsFile())

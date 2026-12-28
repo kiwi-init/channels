@@ -1,6 +1,19 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
-import { changedSinceApproval, doneWhen, freeAgents, hearsAboutSpec, specPlanner, specQueue, specStage, specTasks, specTitle, unansweredComments, type Reaches, type SpecStage } from "./state/specs.ts";
+import {
+  changedSinceApproval,
+  doneWhen,
+  freeAgents,
+  hearsAboutSpec,
+  specPlanner,
+  specQueue,
+  specStage,
+  specTasks,
+  specTitle,
+  unansweredComments,
+  type Reaches,
+  type SpecStage,
+} from "./state/specs.ts";
 import { taskId } from "./state/tasks.ts";
 import type { ChannelState, Spec } from "./state/types.ts";
 

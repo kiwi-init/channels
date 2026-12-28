@@ -18,7 +18,7 @@ import { versionsHere } from "~/palette/versions-here"
 import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { lineOf } from "~/v2/lead-state"
-import { projectCards, roomsOf, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
+import { projectCards, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
@@ -46,7 +46,7 @@ interface PaletteAct {
 
 interface PaletteItem {
   key: string
-  group: "needs" | "threads" | "rooms" | "people" | "projects" | "actions"
+  group: "needs" | "threads" | "people" | "projects" | "actions"
   title: ReactNode
   text: string
   note?: string
@@ -129,18 +129,6 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
     }
   }
   if (channel) {
-    for (const room of roomsOf(channel))
-      items.push({
-        key: `r${room.id}`,
-        group: "rooms",
-        title: `#${room.name}`,
-        text: room.name,
-        ...(room.mentions + room.unread > 0 ? { note: `${room.mentions || room.unread}` } : {}),
-        run: () => {
-          close()
-          open(channel.code, { kind: "room", room: room.id })
-        },
-      })
     const agents = shownAgents(channel)
     const listed = new Set(agents.map((p) => seatRoot(channel, p.name)))
     for (const person of [...humansOf(channel), ...agents]) {
@@ -298,7 +286,6 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
 const GROUP_WORDS: Record<PaletteItem["group"], () => string> = {
   needs: () => t("v2.state.needs"),
   threads: () => t("v2.threads"),
-  rooms: () => t("v2.rooms"),
   people: () => t("v2.palette.people"),
   projects: () => t("v2.channels"),
   actions: () => t("v2.palette.actions"),

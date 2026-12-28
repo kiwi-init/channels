@@ -20,8 +20,7 @@ const USAGE = [
   '       kiwi spec delete N ["why"]             take a spec written by mistake off the list, and cancel its open tasks',
 ].join("\n");
 
-const NO_COMMENTS =
-  'specs have no comments any more: say it in your task\'s thread (kiwi send --to T7 "…") and the orchestrator settles it, or as the orchestrator, in the main chat (kiwi send "…")';
+const NO_COMMENTS = 'specs have no comments any more: say it in your task\'s thread (kiwi send --to T7 "…") and the orchestrator settles it, or as the orchestrator, in the main chat (kiwi send "…")';
 
 const askArg = (i: number) =>
   Effect.gen(function* () {
