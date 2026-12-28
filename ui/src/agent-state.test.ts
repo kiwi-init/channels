@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { agentStateOf, isDown, stateIn, type AgentState } from "~/agent-state"
-import type { Person } from "~/model"
+import "~/i18n/en/v2"
+import type { Channel, Person } from "~/model"
+import { lineOf } from "~/v2/lead-state"
 
 const NOW = 10_000_000
 const HOOK = "the listen slot is held"
@@ -35,6 +37,7 @@ const CASES: [string, Partial<Person>, string | null, AgentState][] = [
   ["asleep, woken by this computer", { presence: "offline", wakes: true }, null, { kind: "asleep" }],
   ["off", { presence: "offline" }, null, { kind: "off" }],
   ["off, with waking turned off", { presence: "offline", wakes: false }, null, { kind: "off" }],
+  ["stopped beats deaf", { presence: "offline", deaf: true }, "stopped", { kind: "stopped" }],
   ["ended beats deaf", { presence: "offline", deaf: true }, "done", { kind: "ended", why: "done" }],
   ["deaf beats wakes", { presence: "offline", deaf: true, wakes: true }, null, { kind: "deaf" }],
   ["deaf beats stale work", { presence: "offline", deaf: true, activity: { state: "working" } }, null, { kind: "deaf" }],
@@ -53,15 +56,24 @@ describe("one function says what an agent's state is", () => {
     expect(agentStateOf(agent({ unarmed: { since: NOW, why: HOOK } }), null, NOW)).toEqual({ kind: "listening" })
   })
 
-  test("in a channel, the coordinator's end counts until the agent takes a turn", () => {
+  test("in a channel, the coordinator's end counts until the agent joins again, whatever turns come in", () => {
     const facts = [{ key: "ended.win", value: "done", by: "lead", at: 100 }]
     const turns = [90, 120].map((at) => ({ seq: at, at, seat: "win", session: `s${at}`, commit: null }))
     expect(stateIn({ facts }, agent(), NOW)).toEqual({ kind: "ended", why: "done" })
-    expect(stateIn({ facts, turns }, agent(), NOW)).toEqual({ kind: "listening" })
+    const late: Pick<Channel, "facts" | "turns"> = { facts, turns }
+    expect(stateIn(late, agent(), NOW)).toEqual({ kind: "ended", why: "done" })
+    expect(stateIn({ facts }, { ...agent(), joined: 110 }, NOW)).toEqual({ kind: "listening" })
+  })
+
+  test("an agent a person stopped is stopped, not ended and not deaf", () => {
+    const facts = [{ key: "ended.win", value: "stopped", by: "win", at: 100 }]
+    expect(stateIn({ facts }, agent({ presence: "offline", deaf: true }), NOW)).toEqual({ kind: "stopped" })
+    expect(lineOf({ kind: "stopped" }).word).toBe("Stopped")
+    expect(isDown({ kind: "stopped" })).toBe(true)
   })
 
   test("nothing hears an ended, deaf or off agent", () => {
     const down = CASES.filter(([, more, ended]) => isDown(agentStateOf(agent(more), ended, NOW))).map(([, , , s]) => s.kind)
-    expect(new Set(down)).toEqual(new Set(["ended", "deaf", "off"]))
+    expect(new Set(down)).toEqual(new Set(["ended", "stopped", "deaf", "off"]))
   })
 })

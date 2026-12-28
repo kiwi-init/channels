@@ -1,8 +1,13 @@
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { writeSync } from "node:fs";
 import { delimiter } from "node:path";
+import { reason } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { endedKey, STOPPED } from "@kiwi/core/finished.ts";
 import { isSpawnHarness, spawnHarnessFlag, spawnHarnessWords } from "@kiwi/core/spawn-harnesses.ts";
+import { openSession } from "../../agent.ts";
 import { HEADLESS, newSeatToken, SEAT_TOKEN } from "../../hold.ts";
 import { clearStop, forgetRunner, keepRunner, readRunners, revive, stopAsked, stopRunner } from "../../headless/registry.ts";
 import { runHeadless, type Stop } from "../../headless/runner.ts";
@@ -61,6 +66,10 @@ const stopOne = Effect.gen(function* () {
   const { alias, name } = opt.code && opt.as ? { alias: yield* joinedAlias(opt.code), name: opt.as } : yield* seatNamed;
   const cfg = yield* config;
   const how = yield* Effect.promise(() => stopRunner(cfg, alias, name));
+  if (how !== "not-running") {
+    const noted = yield* Effect.exit(openSession(alias, cfg.channels[alias]!, name).pipe(Effect.flatMap((s) => s.setFact(endedKey(name), STOPPED))));
+    if (Exit.isFailure(noted)) step(`couldn't record that ${name} was stopped: ${reason(Cause.squash(noted.cause))}`);
+  }
   if (opt.json) return out(JSON.stringify({ handle: name, alias, stopped: how }));
   if (how === "not-running") return out(`${name} in ${alias} isn't running`);
   out(how === "stopped" ? `stopped ${name} in ${alias}` : `asked ${name} in ${alias} to stop; it's still finishing`);

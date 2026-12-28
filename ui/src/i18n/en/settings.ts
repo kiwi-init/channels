@@ -264,6 +264,33 @@ const words = {
   "settings.computers.stuck.phone": "Can't see the phone: {error}.",
   "settings.computers.waiting.computer": "Waiting for the computer…",
   "settings.computers.waiting.phone": "Waiting for the phone…",
+  "settings.start.blocked": "This GitHub account still belongs to an earlier Channels key. This computer has a new key, so no phone can sign in with the account yet. Your channels here keep working.",
+  "settings.start.blocked.known":
+    "This GitHub account belongs to another Channels key, so no phone can sign in with it. Your channels here keep working. Sign in with the GitHub account you used here before, or with one Channels doesn't know yet.",
+  "settings.start.cancelled": "Your start-over was cancelled from a computer signed in with the earlier key.",
+  "settings.start.waiting": "You asked to start over with this GitHub account. It's yours here on {when}. Until then no phone can sign in with it, and your channels here keep working.",
+  "settings.start.waiting.other": "{device} already asked to start over with this GitHub account, and gets it on {when}. Only {device} or a computer signed in with the earlier key can cancel that.",
+  "settings.start.asked":
+    "{device} asked on {day} to start over with your GitHub account. On {when} your devices lose this account. If that wasn't you, cancel it now and change your GitHub password.",
+  "settings.start.asked.lapsed":
+    "This computer can't cancel it, because its place among your devices ran out. Cancel it on the computer where you first used Channels, or on another one that's still signed in.",
+  "settings.start.elsewhere":
+    "You already asked to start over with @{login} on GitHub, and this computer can do that with one account at a time. Sign out and sign in with @{login} to see where it stands.",
+  "settings.start.no.linking": "This computer can't let anything in yet. The note at the top of this page says why.",
+  "settings.start.account": "Use another GitHub account",
+  "settings.start.account.title": "Use another GitHub account?",
+  "settings.start.account.sub":
+    "This signs you out, then you sign in with the other account. Your keys, channels and their history stay on this computer. A paid plan and its limits belong to the GitHub account, so they don't move along. After you sign in with the other account, this computer can't start over with this one any more.",
+  "settings.start.account.go": "Sign out",
+  "settings.start.over": "Start over with this account",
+  "settings.start.over.title": "Start over with this GitHub account?",
+  "settings.start.over.sub":
+    "It takes 7 days. The wait protects you if someone else gets hold of your sign-in: until it ends, every computer signed in with the earlier key can cancel. Your channels here stay. After the 7 days, the earlier key's devices lose this GitHub account.",
+  "settings.start.over.go": "Start over",
+  "settings.start.cancel": "Cancel the start-over",
+  "settings.start.cancel.title": "Cancel the start-over?",
+  "settings.start.cancel.sub": "The GitHub account stays with the earlier key. A new start-over takes 7 days again, and can begin a day after the last one did.",
+  "settings.start.cancel.keep": "Keep waiting",
 
   "settings.agents.hooks.on": "Hooks on",
   "settings.agents.hooks.old": "Hooks out of date",

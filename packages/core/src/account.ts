@@ -3,7 +3,7 @@ import type { DeviceLink } from "./devices.ts";
 import { accountScope, type EnrollAnswer, type EnrollAsk, type Enrollment } from "./enroll.ts";
 import type { Identity } from "./identity.ts";
 
-class AccountError extends Error {
+export class AccountError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -22,6 +22,7 @@ export interface FreshNotice {
 }
 
 export interface AccountClient {
+  user(): Promise<string>;
   links(): Promise<unknown[]>;
   publish(links: DeviceLink[]): Promise<void>;
   enrollment(): Promise<Enrollment | null>;
@@ -59,6 +60,7 @@ export function accountClient(relay: string, token: () => Promise<string>, devic
   };
   const me = async () => user ?? (await read()).user;
   return {
+    user: me,
     links: async () => (await read()).links,
     publish: async (links) => void (await call("PUT", "/v1/account", { links })),
     enrollment: async () => {

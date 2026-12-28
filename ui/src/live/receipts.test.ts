@@ -108,6 +108,22 @@ describe("an agent that is gone on purpose is not in the line under a message", 
     expect(under([m], led([m]), read("dev", "atlas"), {}, off)).toEqual([[m.seq, { receipt: "Read by everyone 1" }]])
   })
 
+  test("a stopped lead is still named, says how to get an answer, and holds back Read by everyone", () => {
+    const m = wire({ from: "jow", body: "anyone?" })
+    const state = led([m])
+    if (!state.lead) throw new Error("no lead")
+    const here = new Map(["win", "dev", "atlas"].filter((n) => n !== state.lead).map((n) => [n, {}]))
+    const stopped = (name: string) => (name === state.lead ? { kind: "stopped" as const } : undefined)
+    const read = addMarks(
+      new Map(),
+      ["win", "dev", "atlas"].map((n) => ({ pk: `pk-${n}`, seq: n === state.lead ? 1 : m.seq, at: 1 }))
+    )
+    const said = under([m], state, read, {}, reachedOf(here, stopped, true, state.lead))
+    expect(said).toHaveLength(1)
+    expect(said[0]![1]).toMatchObject({ sign: { gone: "The lead was stopped; start it to get an answer" } })
+    expect(JSON.stringify(said)).not.toContain("everyone")
+  })
+
   test("one that was removed or left is not named", () => {
     const m = wire({ from: "jow", to: ["win", "dev"], body: "any news?" })
     const without = fold(

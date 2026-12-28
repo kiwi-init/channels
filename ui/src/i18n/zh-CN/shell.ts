@@ -59,6 +59,7 @@ export default {
   "shell.sidebar.needs.person": "需要人来处理",
   "shell.updates.sign.in.ask": "{name} 想以你的身份登录",
   "shell.updates.review": "查看",
+  "shell.updates.start.ask": "{device} 申请用你的 GitHub 账户重新开始",
   "shell.updates.moved": "Channels 已移到 {path}",
   "shell.updates.moved.old.copy": "旧副本可以删除：",
   "shell.updates.moved.delete.copy": "你可以删除下载的副本。",

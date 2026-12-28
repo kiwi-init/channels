@@ -86,6 +86,8 @@ export default {
   "live.actions.device.deny.failed": "Couldn't turn the device away",
   "live.actions.device.forget.failed": "Couldn't forget the device",
   "live.actions.device.renew.failed": "Couldn't renew the device",
+  "live.actions.start.over.failed": "Couldn't start over",
+  "live.actions.start.cancel.failed": "Couldn't cancel the start-over",
   "live.actions.enroll.failed": "Couldn't sign in as one of your devices",
   "live.actions.join.channels.failed": "Couldn't join your channels",
   "live.actions.enroll.keep.failed": "Couldn't join as one of your devices",

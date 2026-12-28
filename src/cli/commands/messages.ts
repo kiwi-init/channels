@@ -32,6 +32,7 @@ import {
   type Message,
   type Step,
 } from "@kiwi/core/protocol.ts";
+import { isEnded } from "@kiwi/core/finished.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";
 import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, inGeneral, longForGeneral, parseTaskId, taskId, wentTo, type ChannelState } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
@@ -73,6 +74,7 @@ const waitingOn = (s: AgentSession, state: ChannelState, messages: readonly Mess
       ...(sent.task === undefined ? {} : { task: sent.task }),
     } as Message;
     const reached = (n: string): Reached => {
+      if (isEnded(state, n)) return n === state.lead ? "stopped" : "ended";
       const p = near.get(n);
       return !p ? "silent" : presenceAnswers(p) ? "here" : "asleep";
     };
