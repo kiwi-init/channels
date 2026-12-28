@@ -317,6 +317,11 @@ make new channels or ask to join the ones you were in.
     the new one-link list. `list.person` is the new key, so nothing
     chains to the old person. Old channels stay unreadable, since nothing is re-sealed. Old devices keep
     what they already hold, and their seats in those channels stay until an owner removes them.
+  - The desktop app offers it (#3496) where the sign-in still belongs to an earlier key, under Settings,
+    Account and Computers and phones: another GitHub account, or the start-over with its end time and a
+    cancel. Desktops of the earlier key show who asked, in the sidebar and in Settings, with a cancel. A
+    phone keeps no sign-in, so it shows nothing. A desktop that already has a device list can't start
+    over: the new list would be a second history of the same person.
 
 ## Decisions (Jow, #602 and #615)
 

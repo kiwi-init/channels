@@ -1,4 +1,4 @@
-import { accountClient, type AccountClient } from "@kiwi/core/account.ts";
+import { accountClient, type AccountClient, type FreshNotice } from "@kiwi/core/account.ts";
 import { BookRefused, bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
 import {
   approvingDevice,
@@ -19,11 +19,40 @@ import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import type { Mailbox } from "@kiwi/core/mailbox.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
-import type { ComputerView, DeviceNewsView, DeviceView, EnrollAskView, EnrollConfirmView, EnrollKeptView, EnrollPersonView, EnrollStatusView, PublicPerson, UnsentList } from "./bridge.ts";
+import type {
+  ComputerView,
+  DeviceNewsView,
+  DeviceView,
+  EnrollAskView,
+  EnrollConfirmView,
+  EnrollKeptView,
+  EnrollPersonView,
+  EnrollStatusView,
+  PublicPerson,
+  StartOverView,
+  UnsentList,
+} from "./bridge.ts";
 
 const TRIES = 3;
 const RENEW_EVERY_MS = 6 * 3_600_000;
-const ANOTHER_PERSON = "this sign-in already belongs to another Channels person key";
+const START_OVER_EVERY_MS = 5 * 60_000;
+
+interface Session {
+  client: AccountClient;
+  device: Identity;
+}
+
+class AnotherPerson extends Error {
+  constructor(readonly at: Session) {
+    super("this sign-in already belongs to another Channels person key");
+    this.name = "AnotherPerson";
+  }
+}
+
+export interface StartedOver {
+  link: DeviceLink;
+  id: string | null;
+}
 
 export interface DeviceHostDeps {
   relayUrl: () => string;
@@ -36,6 +65,8 @@ export interface DeviceHostDeps {
   saveLinks: (links: DeviceLink[]) => void;
   channels: () => { label: string; code: string }[];
   forgotten?: () => readonly string[];
+  started?: () => StartedOver | null;
+  saveStarted?: (s: StartedOver | null) => void;
   reachable?: () => Promise<boolean>;
   computer?: (c: ComputerView) => void;
   label: () => string;
@@ -55,6 +86,8 @@ export interface DeviceHost {
   forget(device: string): Promise<void>;
   renew(device: string): Promise<void>;
   news(): Promise<DeviceNewsView | null>;
+  startOver(): Promise<void>;
+  cancelStartOver(id: string): Promise<void>;
   addComputer(m: { pk: string; xpk: string; label: string; os: string }): Promise<DeviceLink[] | null>;
 }
 
@@ -81,6 +114,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
   let unsent: UnsentList | null = null;
   let sending: Promise<void> = Promise.resolve();
+  let blocked = false;
+  let asked: { by: string; at: number; notice: FreshNotice | null } | null = null;
 
   const cutOff = (by: string) => {
     synced = null;
@@ -102,9 +137,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
   const reachable = async (): Promise<boolean> => (await deps.reachable?.()) ?? true;
 
-  let syncing: Promise<{ client: AccountClient; device: Identity } | null> | null = null;
+  let syncing: Promise<Session | null> | null = null;
 
-  const sync = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
+  const sync = async (): Promise<Session | null> => {
     if (removed) return null;
     const token = await deps.token();
     if (removed) return null;
@@ -120,7 +155,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return syncing;
   };
 
-  const firstSync = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
+  const firstSync = async (): Promise<Session | null> => {
     const relay = deps.relayUrl();
     const who = deps.who();
     const token = await deps.token();
@@ -134,7 +169,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const client = accountClient(relay, current, device, deps.fetchImpl);
     const kept = await client.links();
     if (await revokedHere(kept, device)) return null;
+    const started = deps.started?.();
     let ours = deps.links();
+    if (!ours.length && started && (await readList([started.link])).person === who.pk) ours = [started.link];
     if (!ours.length) {
       const person = deps.person();
       if (!person) throw new Error("this app lost its device list: forget it from another of your devices and sign in again");
@@ -144,7 +181,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       await client.publish(ours);
     } else {
       const theirs = await readList(kept);
-      if (theirs.person !== who.pk) throw new Error(ANOTHER_PERSON);
+      if (theirs.person !== who.pk) throw new AnotherPerson({ client, device });
       if (kept.length >= ours.length) ours = kept as DeviceLink[];
       else await client.publish(ours);
     }
@@ -154,15 +191,15 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return synced;
   };
 
-  const refresh = async (s: { client: AccountClient; device: Identity }): Promise<boolean> => {
+  const refresh = async (s: Session): Promise<boolean> => {
     const kept = (await s.client.links()) as DeviceLink[];
     if (await revokedHere(kept, s.device)) return false;
-    if (kept.length && (await readList(kept)).person !== deps.who()?.pk) throw new Error(ANOTHER_PERSON);
+    if (kept.length && (await readList(kept)).person !== deps.who()?.pk) throw new AnotherPerson(s);
     if (kept.length > deps.links().length) deps.saveLinks(kept);
     return true;
   };
 
-  const renewDue = async (s: { client: AccountClient; device: Identity }) => {
+  const renewDue = async (s: Session) => {
     if (now() - renewedAt < RENEW_EVERY_MS) return;
     renewedAt = now();
     const list = await readList(deps.links());
@@ -213,14 +250,82 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return sending;
   };
 
-  const session = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
+  const lookAtStartOver = async (s: Session): Promise<FreshNotice | null> => {
+    const by = `${blocked} ${deps.relayUrl()} ${await deps.token()}`;
+    const ended = !!asked?.notice && asked.notice.ends <= now();
+    if (asked?.by === by && !ended && now() - asked.at < START_OVER_EVERY_MS) return asked.notice;
+    const notice = await s.client.fresh();
+    const started = deps.started?.();
+    if (blocked && notice && started && !started.id) {
+      const same = await s.client.startFresh(started.link).catch(() => null);
+      if (same) deps.saveStarted?.({ link: started.link, id: same.id });
+    }
+    asked = { by, at: now(), notice };
+    return notice;
+  };
+
+  const noteStartOver = async (s: Session, another: boolean): Promise<void> => {
+    blocked = another;
+    try {
+      await lookAtStartOver(s);
+    } catch {
+      // The relay is away: what this app knew about a start-over stays, and the next poll asks again.
+    }
+  };
+
+  const startOverView = (): StartOverView | null => {
+    const notice = asked?.notice ?? null;
+    const started = deps.started?.() ?? null;
+    if (notice) {
+      const { id, label, os, at, ends } = notice;
+      const about = { id, label: inlineText(label, 60), os: inlineText(os, 60), at, ends };
+      return blocked ? { kind: "waiting", ...about, mine: started?.id === id } : { kind: "asked", ...about };
+    }
+    return blocked ? { kind: "blocked", can: !!deps.person() && !deps.links().length, cancelled: !!started?.id } : null;
+  };
+
+  let starting: Promise<void> | null = null;
+
+  const beginStartOver = async (): Promise<void> => {
+    const at = await sync().then(
+      () => null,
+      (err: unknown) => {
+        if (err instanceof AnotherPerson) return err.at;
+        throw err;
+      },
+    );
+    const person = deps.person();
+    if (!at || !person || deps.links().length) throw new Error("this computer has nothing to start over");
+    blocked = true;
+    asked = null;
+    const waiting = await lookAtStartOver(at);
+    if (waiting) {
+      if (deps.started?.()?.id === waiting.id) return;
+      throw new Error("a start-over from another computer is already waiting for this sign-in");
+    }
+    const { device } = at;
+    const link = await rootLink(person, { pk: device.pk, xpk: device.xpk!, label: deps.label(), os: deps.os(), as: "desktop" }, now());
+    deps.saveStarted?.({ link, id: null });
+    const notice = await at.client.startFresh(link);
+    deps.saveStarted?.({ link, id: notice.id });
+    asked = null;
+    await noteStartOver(at, true);
+  };
+
+  const session = async (): Promise<Session | null> => {
     try {
       const s = await sync();
-      if (s && (await refresh(s))) return s;
+      if (s && (await refresh(s))) {
+        await noteStartOver(s, false);
+        return s;
+      }
+      blocked = false;
+      asked = null;
       unsent = removed || !deps.who() ? null : (await reachable()) ? "signed-out" : "relay";
       return null;
     } catch (err) {
       unsent = "relay";
+      if (err instanceof AnotherPerson) await noteStartOver(err.at, true);
       throw err;
     }
   };
@@ -384,14 +489,38 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return links;
     },
 
+    startOver() {
+      starting ??= beginStartOver().finally(() => {
+        starting = null;
+      });
+      return starting;
+    },
+
+    async cancelStartOver(id) {
+      let another = false;
+      const s = await sync().catch((err: unknown) => {
+        if (!(err instanceof AnotherPerson)) throw err;
+        another = true;
+        return err.at;
+      });
+      if (!s) throw new Error("sign in to cancel the start-over");
+      const person = another ? null : deps.person();
+      const client = person ? accountClient(deps.relayUrl(), async () => (await deps.token()) ?? "", person, deps.fetchImpl) : s.client;
+      await client.cancelFresh(id);
+      if (deps.started?.()?.id === id) deps.saveStarted?.(null);
+      asked = null;
+      await noteStartOver(s, another);
+    },
+
     async news() {
+      const start = startOverView();
       if (removed) return { links: [], revokes: [], removed };
       const links = deps.links();
-      if (!links.length) return null;
+      if (!links.length) return start && { links: [], revokes: [], removed: null, start };
       const list = await readList(links);
       const revokes = list.revokes.map((r) => ({ device: r.device, label: r.label, as: r.as, by: signerLabel(list, r.by), at: r.at, older: r.older }));
       const phones = list.devices.some((d) => d.as === "phone" && d.until > now());
-      return { links, revokes, removed: null, ...(unsent && phones ? { unsent } : {}) };
+      return { links, revokes, removed: null, ...(unsent && phones ? { unsent } : {}), ...(start ? { start } : {}) };
     },
   };
 }

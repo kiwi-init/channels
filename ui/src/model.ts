@@ -17,7 +17,7 @@ import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
-import type { DocEvent } from "../../desktop/src/bridge.ts"
+import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
 
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
@@ -768,6 +768,7 @@ export interface Account {
   forgotHere?: { by: string }
   listUnsent?: "relay" | "signed-out" | "expired"
   listNotes?: ListNote[]
+  startOver?: StartOverView
   githubCode?: { code: string; url: string }
 }
 
@@ -976,6 +977,8 @@ export interface Actions {
   enrollDeny(id: string): void
   forgetDevice(ids: string[], keep?: KeptAgent[]): void
   renewDevice(...ids: string[]): void
+  startOver(): void
+  cancelStartOver(id: string): void
   enrollBegin(): void
   enrollKeep(): void
   enrollCancel(): void

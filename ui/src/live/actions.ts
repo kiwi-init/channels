@@ -365,6 +365,8 @@ export function makeActions(): Actions {
     enrollDeny: (id) => attempt(t("live.actions.device.deny.failed"), async () => (await account()).enrollDeny(id)),
     forgetDevice: (ids, keep) => attempt(t("live.actions.device.forget.failed"), async () => (await account()).forgetDevice(ids, keep)),
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
+    startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
+    cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
     enrollBegin: () =>
       attempt(t("live.actions.enroll.failed"), async () =>
         (await account()).enrollBegin(

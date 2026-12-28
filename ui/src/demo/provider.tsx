@@ -41,6 +41,8 @@ import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
 
+const demoStart = () => ({ id: "demo-start", label: "studio-laptop", os: "Linux", at: Date.now() - 86_400_000, ends: Date.now() + 6 * 86_400_000 })
+
 function demoInvite(as: { nick?: string; persona?: string }): string {
   const persona = as.persona ? { persona: { id: as.persona, name: as.persona, hash: "0".repeat(32) } } : {}
   const token = {
@@ -600,6 +602,9 @@ export type Scenario =
   | "list-unsent-out"
   | "list-notes"
   | "link-stuck"
+  | "start-blocked"
+  | "start-waiting"
+  | "start-asked"
   | "github-sign-in"
   | "github-code"
   | "github-signed-in"
@@ -866,6 +871,9 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     }
   if (scenario === "list-notes") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listNotes: ["split", "refused"] }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "list-unsent") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listUnsent: "relay" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-blocked") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "blocked", can: true, cancelled: false } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-waiting") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "waiting", mine: true, ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-asked") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, startOver: { kind: "asked", ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "list-unsent-out") return { account: { ...DEMO_ACCOUNT, listUnsent: "signed-out" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "forgot-here") return { account: { ...DEMO_ACCOUNT, forgotHere: { by: "Jow's MacBook Air" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "enroll-desktop") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "asking" } }
@@ -1608,6 +1616,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       forgetDevice: (ids) => setState((s) => (s.account ? { ...s, account: { ...s.account, devices: s.account.devices?.filter((d) => !ids.includes(d.id)) } } : s)),
       renewDevice: (...ids) =>
         setState((s) => (s.account ? { ...s, account: { ...s.account, devices: s.account.devices?.map((d) => (ids.includes(d.id) ? { ...d, until: Date.now() + 90 * 86_400_000 } : d)) } } : s)),
+      startOver: () => setState((s) => (s.account ? { ...s, account: { ...s.account, startOver: { kind: "waiting", mine: true, ...demoStart() } } } : s)),
+      cancelStartOver: () =>
+        setState((s) => (s.account ? { ...s, account: { ...s.account, startOver: s.account.startOver?.kind === "waiting" ? { kind: "blocked", can: true, cancelled: false } : undefined } } : s)),
       signInWithGithub: () => {
         setState((s) => ({ ...s, signIn: { stage: "sign-in", code: { code: "8F3A-29KD", url: "https://github.com/login/device" }, problem: null } }))
         setTimeout(() => setState((s) => (s.signIn?.stage === "sign-in" && s.signIn.code ? { ...s, signIn: s.account ? null : { stage: "signed-in", login: "ojowwalker77" } } : s)), 1500)

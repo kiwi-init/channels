@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -421,5 +421,168 @@ describe("a signed-in phone follows the desktop's channels", () => {
       expect(calls).toEqual(["GET /v1/account"]);
       expect((await desk.host.news())?.unsent).toBe("signed-out");
     }, answered);
+  });
+});
+
+const DAY = 86_400_000;
+const TAKEN = "this sign-in already belongs to another Channels person key";
+
+const start = async (host: DeviceHost) => (await host.news())?.start ?? null;
+const waitingStart = async (host: DeviceHost) => {
+  const s = await start(host);
+  if (!s || s.kind === "blocked") throw new Error(`no start-over: ${JSON.stringify(s)}`);
+  return s;
+};
+const restarted = (desk: Desk): Desk => {
+  const file = structuredClone(store);
+  openStore({ where: () => "/nowhere", load: () => ({ ok: true, file, resave: false }), save: () => {} });
+  return { ...desk, host: storeDeviceHost() };
+};
+
+async function reinstalled(user: string): Promise<{ first: Desk; second: Desk; before: typeof store; laptop: Desk }> {
+  const first = await personDesk(user);
+  await make(first, user, "old");
+  await first.host.poll();
+  const second = await laterDesk(first, user);
+  await second.host.poll();
+  const before = structuredClone(store);
+  return { first, second, before, laptop: await personDesk(user) };
+}
+
+describe("a computer whose sign-in belongs to an earlier key", () => {
+  afterEach(() => void setSystemTime());
+
+  test("starts over: a restart in the wait, then the phone signs in and follows every channel", async () => {
+    const user = "over";
+    const { laptop } = await reinstalled(user);
+    const one = await make(laptop, user, "made before");
+    await expect(laptop.host.poll()).rejects.toThrow(TAKEN);
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+
+    const at = Date.now();
+    await Promise.all([laptop.host.startOver(), laptop.host.startOver()]);
+    const asked = await waitingStart(laptop.host);
+    expect(asked).toMatchObject({ kind: "waiting", mine: true });
+    expect(asked.ends - asked.at).toBe(7 * DAY);
+    const during = await make(laptop, user, "made in the wait");
+
+    setSystemTime(at + 3 * DAY);
+    const back = restarted(laptop);
+    expect(await back.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    expect(await start(back.host)).toEqual(asked);
+    await back.host.startOver();
+    expect(await start(back.host)).toEqual(asked);
+
+    setSystemTime(asked.ends - 60_000);
+    expect(await back.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    setSystemTime(asked.ends + 60_000);
+    await back.host.poll();
+    expect(await start(back.host)).toBeNull();
+    expect(back.channels().map((c) => c.code)).toEqual([one, during]);
+
+    await signInPhone(back, user);
+    expect(await settle([back], () => has(one)() && has(during)())).toBe(true);
+    const after = await make(back, user, "made after");
+    await link(back, one).close();
+    await back.ring.forget(one);
+    expect(await settle([back], () => has(after)() && lacks(one)())).toBe(true);
+  });
+
+  test("a device of the earlier key shows who asked, and can cancel", async () => {
+    const { second, laptop } = await reinstalled("guarded");
+    await make(laptop, "guarded", "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    setSystemTime(Date.now() + 10 * 60_000);
+    await second.host.poll();
+    const seen = await waitingStart(second.host);
+    expect(seen.kind).toBe("asked");
+    await second.host.cancelStartOver(seen.id);
+    expect(await start(second.host)).toBeNull();
+    setSystemTime(Date.now() + 10 * 60_000);
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: true });
+    await expect(laptop.host.startOver()).rejects.toThrow("try again tomorrow");
+    setSystemTime(Date.now() + 8 * DAY);
+    expect(await laptop.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    await second.host.poll();
+  });
+
+  test("the computer that holds the earlier person key shows it and can cancel too, even after its own place ran out", async () => {
+    const { before, laptop } = await reinstalled("keeper");
+    await make(laptop, "keeper", "fresh");
+    await laptop.host.poll().catch(() => null);
+    const T = Date.now();
+    setSystemTime(T + 400 * DAY);
+    await laptop.host.startOver();
+    openStore({ where: () => "/nowhere", load: () => ({ ok: true, file: before, resave: false }), save: () => {} });
+    const old = storeDeviceHost();
+    await old.poll();
+    const seen = await waitingStart(old);
+    expect(seen.kind).toBe("asked");
+    await old.cancelStartOver(seen.id);
+    expect(await start(old)).toBeNull();
+  });
+
+  test("the computer that asked can cancel, and asks again a day later", async () => {
+    const { laptop } = await reinstalled("mind");
+    await make(laptop, "mind", "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    await laptop.host.cancelStartOver((await waitingStart(laptop.host)).id);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    setSystemTime(Date.now() + DAY + 60_000);
+    await laptop.host.startOver();
+    expect(await start(laptop.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("an answer lost on the way still counts as this computer's start-over", async () => {
+    const { laptop } = await reinstalled("lost");
+    await make(laptop, "lost", "fresh");
+    await laptop.host.poll().catch(() => null);
+    const real = globalThis.fetch;
+    const lossy = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const res = await real(input, init);
+      if (init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) throw new Error("connection lost");
+      return res;
+    };
+    globalThis.fetch = Object.assign(lossy, { preconnect: real.preconnect });
+    const failed = await laptop.host.startOver().catch((e: Error) => e.message);
+    globalThis.fetch = real;
+    expect(failed).toContain("connection lost");
+    const back = restarted(laptop);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("another GitHub account works during the wait, and the first one joins the same list afterwards", async () => {
+    const user = "both";
+    const { laptop } = await reinstalled(user);
+    const one = await make(laptop, user, "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    const { ends } = await waitingStart(laptop.host);
+    mutate((s) => (s.signin = { access: "dev:both2" }));
+    await signInPhone(laptop, "both2");
+    expect(await settle([laptop], has(one))).toBe(true);
+    expect(await start(laptop.host)).toBeNull();
+    const list = structuredClone(laptop.links());
+    setSystemTime(ends + 60_000);
+    mutate((s) => (s.signin = { access: `dev:${user}` }));
+    await laptop.host.poll();
+    expect(laptop.links().slice(0, list.length)).toEqual(list);
+  });
+
+  test("a computer that already has a device list is offered another account, not a start-over", async () => {
+    const user = "listed";
+    const { laptop } = await reinstalled(user);
+    await make(laptop, user, "fresh");
+    mutate((s) => (s.signin = { access: "dev:listed2" }));
+    await laptop.host.poll();
+    mutate((s) => (s.signin = { access: `dev:${user}` }));
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: false, cancelled: false });
+    await expect(laptop.host.startOver()).rejects.toThrow("nothing to start over");
   });
 });
