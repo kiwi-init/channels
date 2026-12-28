@@ -1950,6 +1950,10 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     )
 }
 
+#[cfg(all(test, unix))]
+#[path = "spawn_rejoin_tests.rs"]
+mod rejoin_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
