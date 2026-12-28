@@ -18,8 +18,8 @@ import { useAct } from "~/nav"
 import { splitQuote } from "~/specs/quote"
 import { wordsRaw } from "~/words"
 
-function whereOf(channel: Channel, ask: number): Where {
-  return channel.messages.find((m) => m.seq === ask)?.where ?? { kind: "room", room: "general" }
+function whereOf(channel: Channel, ask: number): Where | undefined {
+  return channel.messages.find((m) => m.seq === ask)?.where
 }
 
 function quoted(quote: string, text: string): string {
@@ -74,6 +74,7 @@ export function CommentBox({
   const { actions, toast } = useAct()
   const [text, setText] = useState("")
   const [files, setFiles] = useState<Upload[]>([])
+  const [finding, setFinding] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const field = useRef<HTMLDivElement>(null)
   const zone = useRef<HTMLDivElement>(null)
@@ -96,11 +97,20 @@ export function CommentBox({
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
     hold.style.minHeight = ""
   }, [text])
-  const ready = !reading && !!commentOf(spec.ask, text, files)
+  const ready = !reading && !finding && !!commentOf(spec.ask, text, files)
   const send = () => {
-    const comment = reading ? null : commentOf(spec.ask, s.sent(text.trim()), files, quote, reply)
+    const comment = reading || finding ? null : commentOf(spec.ask, s.sent(text.trim()), files, quote, reply)
     if (!comment) return
-    actions.send(channel.code, whereOf(channel, spec.ask), comment.text, comment.extras)
+    const where = whereOf(channel, spec.ask)
+    if (where) return deliver(where, comment)
+    setFinding(true)
+    void actions
+      .placeOf(channel.code, spec.ask)
+      .then((found) => found && deliver(found, comment))
+      .finally(() => setFinding(false))
+  }
+  const deliver = (where: Where, comment: NonNullable<ReturnType<typeof commentOf>>) => {
+    actions.send(channel.code, where, comment.text, comment.extras)
     s.forget()
     typed("", 0)
     setFiles([])
@@ -134,6 +144,7 @@ export function CommentBox({
           className="textarea spec-box-text"
           rows={quote ? 3 : 1}
           value={text}
+          readOnly={finding}
           placeholder={
             quote ? t("specs.comment.placeholder.quote") : reply ? (reply.excerpt ? t("specs.comment.placeholder.excerpt") : t("specs.comment.reply.to", { who })) : t("specs.comment.placeholder")
           }

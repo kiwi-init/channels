@@ -1,5 +1,4 @@
 import type { Frozen, Lease, Place, Task } from "@kiwi/core/state.ts";
-import { rootOf } from "@kiwi/core/room-rules.ts";
 import { leadsNow } from "@kiwi/core/duty.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { personaAnswers } from "@kiwi/core/personality.ts";
@@ -60,6 +59,7 @@ import {
   leadHoldsFor,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
+import { threadRoute } from "@kiwi/core/state/where-is.ts";
 import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, oneLook, type Agent } from "./shared.ts";
@@ -127,18 +127,8 @@ export class SessionMessaging extends SessionListen {
   });
 
   private inPlace(place: Frozen<Place>, to: readonly string[] | undefined, state: ChannelState) {
-    return Effect.gen({ self: this }, function* () {
-      if (place.kind === "main") return {};
-      if (place.kind === "task") return { task: place.task };
-      const root = (name: string) => rootOf(name, state.members);
-      const me = root(this.me);
-      const other = place.with.find((n) => n !== me);
-      if (!other || !place.with.includes(me)) return yield* new Rejected("that message is in a direct thread between two others: nothing was sent");
-      const seats = to?.length ? to : [other];
-      const one = seats.find((name) => state.members.get(name)?.active) ?? seats[0]!;
-      if (seats.some((name) => root(name) !== other)) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
-      return { to: [one], dm: true };
-    });
+    const route = threadRoute(state, this.me, place, to);
+    return "refused" in route ? Effect.fail(new Rejected(route.refused)) : Effect.succeed(route);
   }
 
   readonly send = Effect.fn("AgentSession.send")(

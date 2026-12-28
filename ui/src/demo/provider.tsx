@@ -1042,6 +1042,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return { ...m, text: wrote(""), images: undefined, canChange: undefined, edited: undefined, deleted: true as const }
           }),
         })),
+      placeOf: async () => ({ kind: "room", room: "general" }),
       answerPermission: (code, id, allow) =>
         edit(code, (c) => ({
           ...c,

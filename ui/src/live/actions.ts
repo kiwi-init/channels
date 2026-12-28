@@ -19,6 +19,7 @@ import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
+import { sendAnswer } from "~/live/answer"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -69,6 +70,7 @@ export function makeActions(): Actions {
       }
       return true
     },
+    placeOf: (code, seq) => tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).placeOf(need(code), seq)),
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -134,7 +136,7 @@ export function makeActions(): Actions {
         const run = need(code)
         const m = run.messages.find((x) => x.seq === Number(id))
         if (!m) throw new Error(t("live.actions.question.gone"))
-        await run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
+        await sendAnswer(run, m, text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
       }),
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
@@ -142,7 +144,7 @@ export function makeActions(): Actions {
         const m = run.messages.find((x) => x.seq === Number(id))
         if (!m) throw new Error(t("live.actions.question.gone"))
         const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
-        await run.send(text, { to: handed ? [m.from, handed.from] : [m.from], re: [m.seq], kind: "msg" })
+        await sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
       }),
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerStep(code, id, reply)),
     answerJoin: (code, id, yes, choice) => attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), async () => (await manage()).answerJoin(code, id, yes, choice)),
