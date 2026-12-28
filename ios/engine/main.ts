@@ -5,7 +5,7 @@ import { claimDevice, continuesList, readDeviceList, type DeviceLink, type Devic
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";
 import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
 import { handleFor } from "@kiwi/core/membership.ts";
-import type { Identity } from "@kiwi/core/identity.ts";
+import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { pollToken, startDevice, type SignInFetch } from "@kiwi/core/github-device.ts";
 
 import type { ChannelIdentityView, EnrollPersonView, EnrollStatusView, FromMachine } from "../../desktop/src/bridge.ts";
@@ -19,7 +19,7 @@ import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
 import { Room, SentError } from "./room.ts";
-import type { Ask, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
+import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
 interface Handler {
   postMessage(json: string): void;
@@ -101,6 +101,8 @@ function stopAll(): void {
   joinsTimer = null;
   if (bookTimer) clearInterval(bookTimer);
   bookTimer = null;
+  bookRun = null;
+  bookAgain = false;
   bookSeen.clear();
   bookAsked.clear();
   sayTwoLists(false);
@@ -121,13 +123,13 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
     relay: () => saved?.relay ?? next.relay,
     seats,
     save: async (entry, approvedRequest) => {
-      if (saved) keep({ ...saved, seats: acceptSeat(saved.seats, entry, approvedRequest) });
+      if (saved && keyring === ring) keep({ ...saved, seats: acceptSeat(saved.seats, entry, approvedRequest) });
     },
     access: async (code, pk, access) => {
-      if (saved) keep({ ...saved, seats: withAccess(saved.seats, code, pk, access) });
+      if (saved && keyring === ring) keep({ ...saved, seats: withAccess(saved.seats, code, pk, access) });
     },
     forget: async (code) => {
-      if (saved) keep({ ...saved, seats: saved.seats.filter((c) => c.code !== code) });
+      if (saved && keyring === ring) keep({ ...saved, seats: saved.seats.filter((c) => c.code !== code) });
     },
     prove: async (code, memberPk) => {
       const device = saved?.device;
@@ -142,9 +144,7 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
   for (const seat of next.seats) openRoom(ring, seat, seat.code ? kept[seat.code] : null);
   void warm(ring, kept);
   watchJoins();
-  if (next.device) {
-    checkBook();
-  }
+  if (next.device) followBookSoon();
   if (next.person) {
     const load = () => void listComputers().catch(() => {});
     load();
@@ -167,7 +167,7 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
     lost: (gone) => drop(gone),
     person: personPk,
     log: (line) => post({ type: "log", line }),
-    devices: heardList,
+    devices: (links) => heardList(ring, links),
     needs: needsOf,
   });
   rooms.set(code, room);
@@ -227,16 +227,16 @@ async function warm(ring: Keyring, kept: Record<string, unknown>): Promise<void>
 
 let taking: Promise<unknown> = Promise.resolve();
 
-function heardList(links: unknown): void {
-  void taken(links, "channel").then((newer) => {
+function heardList(ring: Keyring, links: unknown): void {
+  void taken(ring, links, "channel").then((newer) => {
     if (!newer) return;
     if (bookRun) bookAgain = true;
     else followBookSoon();
   });
 }
 
-function taken(links: unknown, from: "relay" | "channel"): Promise<boolean> {
-  const took = taking.then(() => takeList(links, from)).catch(() => false);
+function taken(ring: Keyring, links: unknown, from: "relay" | "channel"): Promise<boolean> {
+  const took = taking.then(() => (keyring === ring ? takeList(links, from) : false)).catch(() => false);
   taking = took;
   return took;
 }
@@ -287,41 +287,52 @@ const roomOfSeat = (s: ChannelIdentityView): string | null => {
 };
 
 function followBookSoon(): void {
-  bookRun ??= followBook()
+  if (bookRun) return;
+  const run = followBook()
     .catch((err: unknown) => post({ type: "log", line: `channel book: ${said(err)}` }))
     .finally(() => {
+      if (bookRun !== run) return;
       bookRun = null;
       if (bookAgain) followBookSoon();
     });
+  bookRun = run;
 }
 
-function checkBook(): void {
-  followBookSoon();
-  if (!bookTimer && saved?.device) bookTimer = setInterval(followBookSoon, BOOK_EVERY_MS);
-}
-
-function restBook(): void {
+function checkBooks(on: boolean): void {
   if (bookTimer) clearInterval(bookTimer);
-  bookTimer = null;
+  bookTimer = on && saved?.device ? setInterval(followBookSoon, BOOK_EVERY_MS) : null;
 }
 
-async function readBooks(relay: string, key: Identity, person: string): Promise<BookAnswer | null> {
+async function readBooks(ring: Keyring, relay: string, key: Identity, person: string): Promise<BookAnswer | null> {
   try {
     return await bookClient(relay, key, person).read();
   } catch (err) {
-    if (err instanceof BookRefused && err.links) await taken(err.links, "relay");
+    if (err instanceof BookRefused && err.links) await taken(ring, err.links, "relay");
     throw err;
   }
 }
 
 const refusedForGood = (err: unknown): boolean => err instanceof ChannelGone || (err instanceof RelayError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
 
+function noteJoin(room: string, join: BookJoin | null): void {
+  if (saved) keep({ ...saved, joins: [...(saved.joins ?? []).filter((j) => j.room !== room), ...(join ? [join] : [])] });
+}
+
 async function askToJoin(ring: Keyring, c: { label: string; code: string }, room: string | null, name: string): Promise<void> {
-  if (room) bookAsked.add(room);
+  if (!room) return;
+  bookAsked.add(room);
+  const sent = saved?.joins?.find((j) => j.kind === "sent" && j.room === room);
+  const key = sent?.kind === "sent" ? sent.key : await generateIdentity(name);
+  if (keyring !== ring) return;
+  noteJoin(room, { kind: "sent", room, key });
   try {
-    await ring.requestJoin(c.code, name);
+    await ring.requestJoin(c.code, key.name, key);
+    if (keyring === ring) noteJoin(room, null);
   } catch (err) {
-    if (room && !refusedForGood(err)) bookAsked.delete(room);
+    if (keyring !== ring) return;
+    if (err instanceof RelayError && err.tag === "Denied") noteJoin(room, { kind: "refused", room });
+    else if (refusedForGood(err)) noteJoin(room, null);
+    else bookAsked.delete(room);
     post({ type: "log", line: `couldn't ask to join ${c.label}: ${said(err)}` });
   }
 }
@@ -331,9 +342,9 @@ async function followBook(): Promise<void> {
   const ring = keyring;
   const mine = saved?.device;
   if (!ring || !mine?.key.xsk || !saved) return;
-  const got = await readBooks(saved.relay, mine.key, mine.person.pk);
+  const got = await readBooks(ring, saved.relay, mine.key, mine.person.pk);
   if (!got) return;
-  if (got.links) await taken(got.links, "relay");
+  if (got.links) await taken(ring, got.links, "relay");
   const device = saved?.device;
   if (!device || keyring !== ring) return;
   const read = await readDeviceList(device.links);
@@ -342,6 +353,7 @@ async function followBook(): Promise<void> {
   for (const slot of got.slots) {
     if ((bookSeen.get(slot.device) ?? -Infinity) > slot.at) continue;
     const book = await openBook(device.key, slot, read.list);
+    if (keyring !== ring) return;
     if (!book) continue;
     bookSeen.set(slot.device, book.at);
     books.push(book);
@@ -359,7 +371,7 @@ async function followBook(): Promise<void> {
       showSeat(ring, tucked);
       continue;
     }
-    if (seat || tucked || bookAsked.has(entry.room)) continue;
+    if (seat || tucked || bookAsked.has(entry.room) || saved.joins?.some((j) => j.kind === "refused" && j.room === entry.room)) continue;
     await askToJoin(ring, entry, entry.room, name);
   }
   for (const tucked of saved.hidden ?? []) {
@@ -423,7 +435,10 @@ async function checkJoins(): Promise<void> {
     const got = await ring.joinStatus(code).catch(() => null);
     if (keyring !== ring || !got || got.status === "pending") continue;
     if (got.status === "denied") {
+      const refused = seats().find((c) => c.code === code);
+      const room = refused ? roomOfSeat(refused) : null;
       if (saved) keep({ ...saved, seats: saved.seats.filter((c) => c.code !== code) });
+      if (room) noteJoin(room, { kind: "refused", room });
       continue;
     }
     const seat = seats().find((c) => c.code === code && !!c.access);
@@ -732,10 +747,10 @@ async function handle(ask: Ask): Promise<unknown> {
     case "nudge":
       keyring?.nudge();
       for (const r of rooms.values()) r.nudge();
-      checkBook();
+      followBookSoon();
       return null;
-    case "rest":
-      restBook();
+    case "front":
+      checkBooks(ask.on);
       return null;
     case "push":
       return saved ? registerPush(saved.relay, seats(), ask.token, ask.sandbox) : [];

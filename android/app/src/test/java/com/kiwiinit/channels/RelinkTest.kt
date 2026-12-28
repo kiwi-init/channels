@@ -43,4 +43,32 @@ class RelinkTest {
         assertEquals(Linking.Idle, model.linking)
         assertFalse(model.relinking)
     }
+
+    @Test
+    fun everyStartTellsTheEngineWhetherTheAppIsInFront() {
+        val saved = buildJsonObject {
+            put("relay", "https://channels.kiwiinit.com")
+            put("person", buildJsonObject { put("name", "Jow") })
+            putJsonArray("seats") {}
+        }
+        val told = mutableListOf<String>()
+        val model = AppModel(RuntimeEnvironment.getApplication()) { request ->
+            val op = request.getValue("op").jsonPrimitive.content
+            if (op == "start" || op == "front") told += listOfNotNull(op, request["on"]?.jsonPrimitive?.content).joinToString(" ")
+            if (op == "enrollFinish") saved else JsonNull
+        }
+        val settle = { shadowOf(Looper.getMainLooper()).idle() }
+        model.wentToBack()
+        settle()
+        assertEquals(emptyList<String>(), told)
+        model.keepLink()
+        settle()
+        model.cameToFront()
+        settle()
+        model.keepLink()
+        settle()
+        model.wentToBack()
+        settle()
+        assertEquals(listOf("start", "front false", "front true", "start", "front true", "front false"), told)
+    }
 }

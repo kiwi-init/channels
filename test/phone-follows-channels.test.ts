@@ -338,17 +338,25 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     await signInPhone(desk, user);
     expect(await settle([desk], has(first))).toBe(true);
     const held = saved().device!.links;
-    await refusing(
-      "/book",
-      () => Response.json({ slots: [] }),
-      () => phone({ op: "nudge" }),
-      "GET",
+    const complained = () => pushes.filter((p) => p.type === "log" && p.line.includes("returned 403 for the channel book")).length;
+    const answered = async (answer: () => Response, until: () => boolean) =>
+      refusing(
+        "/book",
+        answer,
+        async () => {
+          expect(await phoneOnly(until)).toBe(true);
+        },
+        "GET",
+      );
+    let plain = 0;
+    const { refused } = await answered(
+      () => (plain++, Response.json({ slots: [] })),
+      () => plain > 0,
     );
-    await refusing(
-      "/book",
+    expect(refused).toBeGreaterThan(0);
+    await answered(
       () => Response.json({ error: "x" }, { status: 403 }),
-      () => phone({ op: "nudge" }),
-      "GET",
+      () => complained() > 0,
     );
     expect(twoLists()).toBe(false);
     const second = await make(desk, user, "second");
@@ -377,6 +385,87 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(await phoneOnly(has(second), desk)).toBe(true);
   });
 
+  test("a join whose answer got lost is asked again as the same request, also after a restart", async () => {
+    const user = "same";
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const losing = async (code: string, run: () => Promise<unknown>) => {
+      const real = globalThis.fetch;
+      let sent = 0;
+      const lossy = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+        const res = await real(input, init);
+        if (sent || init?.method !== "POST" || !new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith("/requests")) return res;
+        expect(res.ok).toBe(true);
+        sent++;
+        throw new TypeError("connection lost");
+      };
+      globalThis.fetch = Object.assign(lossy, { preconnect: real.preconnect });
+      try {
+        expect(await phoneOnly(() => sent > 0)).toBe(true);
+      } finally {
+        globalThis.fetch = real;
+      }
+      expect(sent).toBe(1);
+      expect(lacks(code)()).toBe(true);
+      await run();
+    };
+    const asking = async (code: string) => (await link(desk, code).requests()).length;
+
+    const second = await make(desk, user, "second");
+    await desk.host.share();
+    await losing(second, async () => {
+      expect(await asking(second)).toBe(1);
+      await phone({ op: "start", saved: saved() });
+      expect(await phoneOnly(() => !lacks(second)())).toBe(true);
+      expect(await asking(second)).toBe(1);
+      expect(await phoneOnly(has(second), desk)).toBe(true);
+    });
+
+    const third = await make(desk, user, "third");
+    await desk.host.share();
+    await losing(third, async () => {
+      await letIn(desk);
+      expect(await phoneOnly(() => !lacks(third)())).toBe(true);
+      expect(await asking(third)).toBe(1);
+      expect(await phoneOnly(has(third), desk)).toBe(true);
+      expect(await asking(third)).toBe(0);
+    });
+    expect(saved().joins ?? []).toEqual([]);
+  });
+
+  test("an answer for the session before counts for nothing in the one after, which reads for itself", async () => {
+    const { first, held, other } = await forked("sessions");
+    const real = globalThis.fetch;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let books = 0;
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if ((init?.method ?? "GET") !== "GET" || !String(input).endsWith("/book")) return real(input, init);
+      if (++books > 1) return real(input, init);
+      reached.resolve();
+      await gate.promise;
+      return Response.json({ slots: [], links: other });
+    };
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    try {
+      await Bun.sleep(500);
+      await phone({ op: "nudge" });
+      await reached.promise;
+      await phone({ op: "start", saved: saved() });
+      await Bun.sleep(500);
+      expect(books).toBe(2);
+      gate.resolve();
+      await Bun.sleep(500);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(twoLists()).toBe(false);
+    expect(saved().device!.links).toEqual(held);
+    expect(has(first)()).toBe(true);
+  });
+
   test("a join that the owner or the relay refused isn't asked again", async () => {
     const user = "refused";
     const desk = await personDesk(user);
@@ -394,8 +483,12 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     await desk.host.poll();
     const request = () => saved().seats.find((c) => c.code === second)?.requestId;
     expect(await phoneOnly(() => !!request())).toBe(true);
+    await phone({ op: "start", saved: saved() });
     await link(desk, second).deny(request()!);
     expect(await phoneOnly(lacks(second))).toBe(true);
+    await checkAgain();
+    expect(lacks(second)()).toBe(true);
+    await phone({ op: "start", saved: saved() });
     await checkAgain();
     expect(lacks(second)()).toBe(true);
 
@@ -414,7 +507,7 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(failed()).toBe(1);
   });
 
-  test("an open phone checks every 25 seconds, and one that went to the background rests until it's back", async () => {
+  test("a phone checks every 25 seconds while its app is in front, and rests in the background and after every start until it's told", async () => {
     const user = "clock";
     const desk = await personDesk(user);
     await make(desk, user, "first");
@@ -432,8 +525,11 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     }) as typeof clearInterval;
     try {
       await signInPhone(desk, user);
-      expect(running.size).toBe(1);
+      expect(running.size).toBe(0);
       await phone({ op: "nudge" });
+      expect(running.size).toBe(0);
+      await phone({ op: "front", on: true });
+      await phone({ op: "front", on: true });
       expect(running.size).toBe(1);
       await Bun.sleep(500);
       await watching(async (calls) => {
@@ -441,10 +537,12 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
         await Bun.sleep(500);
         expect(calls.filter((c) => c.startsWith("GET ") && c.endsWith("/book"))).toHaveLength(1);
       });
-      await phone({ op: "rest" });
+      await phone({ op: "front", on: false });
       expect(running.size).toBe(0);
-      await phone({ op: "nudge" });
+      await phone({ op: "front", on: true });
       expect(running.size).toBe(1);
+      await phone({ op: "start", saved: saved() });
+      expect(running.size).toBe(0);
     } finally {
       globalThis.setInterval = real.set;
       globalThis.clearInterval = real.clear;

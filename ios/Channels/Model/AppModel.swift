@@ -212,6 +212,7 @@ final class AppModel {
             let codes = (object["seats"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
             try await engine.ask(["op": "start", "saved": object, "kept": Kept.load(codes)])
             phase = .ready
+            Task { await tellFront() }
             PushDelegate.onToken = { [weak self] token in Task { await self?.registerPush(token) } }
             PushDelegate.onTap = { [weak self] tag in self?.openPush(tag) }
             Task { await PushTags.ask() }
@@ -509,8 +510,18 @@ final class AppModel {
         }
     }
 
+    private func tellFront() async {
+        guard phase == .ready, !demo else { return }
+        do {
+            try await engine.ask(["op": "front", "on": front])
+        } catch {
+            Trouble.note("front", error)
+        }
+    }
+
     func cameToFront() {
         front = true
+        Task { await tellFront() }
         pulledMarks = []
         for (code, room) in rooms where room.connection == .live { pullOnce(code) }
     }
@@ -522,7 +533,7 @@ final class AppModel {
             MainActor.assumeIsolated { self?.endLeaving() }
         }
         Task {
-            _ = try? await engine.ask(["op": "rest"])
+            await tellFront()
             await syncMarks(write: true)
             endLeaving()
         }
