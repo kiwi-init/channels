@@ -160,7 +160,9 @@ async function tellChannels(desk: Desk): Promise<void> {
   await placeList(codes, desk.links(), (code) => link(desk, code));
 }
 
-async function signInPhone(desk: Desk, user: string): Promise<void> {
+const finish = () => phone({ op: "enrollFinish" });
+
+async function signInPhone(desk: Desk, user: string, finishing: () => Promise<unknown> = finish): Promise<void> {
   await desk.host.poll();
   await phone({ op: "enrollBegin", relay, label: "Pixel", os: "Android 16", user });
   const waiting = phone<{ digits: string }>({ op: "enrollWait" });
@@ -172,7 +174,7 @@ async function signInPhone(desk: Desk, user: string): Promise<void> {
   }
   await desk.host.confirm(id, (await waiting).digits);
   await phone({ op: "enrollCheck" });
-  await phone({ op: "enrollFinish" });
+  await finishing();
 }
 
 const saved = (): Saved => {
@@ -372,6 +374,138 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     }
     expect(asked).toBe(1);
     expect(theirs.filter((code) => !lacks(code)())).toHaveLength(1);
+  });
+
+  async function askHeld(user: string, meanwhile: (at: { desk: Desk; laptop: Desk; hear: (links: DeviceLink[]) => Promise<void> }) => Promise<void>) {
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const laptop = await laterDesk(desk, user);
+    const late = await make(laptop, user, "late");
+    const room = decodeJoinCode(late).roomId;
+    const real = globalThis.fetch;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const calls: { what: "info" | "ask"; pk?: string }[] = [];
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      if (path === `/v1/rooms/${room}/requests` && init?.method === "POST") calls.push({ what: "ask", pk: JSON.parse(String(init.body)).pk });
+      if (path !== `/v1/rooms/${room}/info`) return real(input, init);
+      calls.push({ what: "info" });
+      const res = await real(input, init);
+      reached.resolve();
+      await gate.promise;
+      return res;
+    };
+    const hear = async (links: DeviceLink[]) => {
+      await link(desk, first).send("", { kind: "event", ev: { op: "devices", links } });
+      const until = Date.now() + 15_000;
+      while (saved().device!.links.length !== links.length && Date.now() < until) await Bun.sleep(50);
+      expect(saved().device!.links).toEqual(links);
+    };
+    await laptop.host.poll();
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    try {
+      await phone({ op: "nudge" });
+      await reached.promise;
+      expect(calls).toEqual([{ what: "info" }]);
+      globalThis.fetch = real;
+      await meanwhile({ desk, laptop, hear });
+      globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+      gate.resolve();
+      await Bun.sleep(1_500);
+    } finally {
+      gate.resolve();
+      globalThis.fetch = real;
+    }
+    return { late, calls };
+  }
+
+  test("a sign-out while a join is being prepared stops it before it is sent", async () => {
+    const { calls } = await askHeld("unsent", async () => {
+      await phone({ op: "signOut", relay });
+      pushes.length = 0;
+    });
+    expect(calls).toEqual([{ what: "info" }]);
+    expect(pushes.filter((p) => p.type === "saved")).toEqual([]);
+  });
+
+  test("a computer removed while a join to its channel is being prepared stops it before it is sent", async () => {
+    const { calls, late } = await askHeld("withdrawn", async ({ desk, laptop, hear }) => {
+      await desk.host.forget(laptop.links().findLast((l) => l.op === "add")!.device);
+      await hear(desk.links());
+    });
+    expect(calls.filter((c) => c.what === "ask")).toEqual([]);
+    expect(lacks(late)()).toBe(true);
+  });
+
+  async function finishHeld(desk: Desk, user: string, code: string, meanwhile: () => Promise<void>): Promise<string[]> {
+    const room = decodeJoinCode(code).roomId;
+    const real = globalThis.fetch;
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      if (path === `/v1/rooms/${room}/requests` && init?.method === "POST") calls.push("ask");
+      if (path !== `/v1/rooms/${room}/info`) return real(input, init);
+      calls.push("info");
+      const res = await real(input, init);
+      reached.resolve();
+      await gate.promise;
+      return res;
+    };
+    try {
+      await signInPhone(desk, user, async () => {
+        globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+        const finished = finish();
+        await reached.promise;
+        await meanwhile();
+        gate.resolve();
+        await finished;
+        await Bun.sleep(1_500);
+      });
+    } finally {
+      gate.resolve();
+      globalThis.fetch = real;
+    }
+    return calls;
+  }
+
+  test("a sign-out while the sign-in still asks for its channels sends no join", async () => {
+    const desk = await personDesk("changed-mind");
+    const calls = await finishHeld(desk, "changed-mind", await make(desk, "changed-mind", "first"), async () => {
+      await phone({ op: "signOut", relay });
+    });
+    expect(calls).toEqual(["info"]);
+  });
+
+  test("a list that changes while the sign-in still asks for its channels leaves them to the book", async () => {
+    const desk = await personDesk("grown");
+    const first = await make(desk, "grown", "first");
+    const calls = await finishHeld(desk, "grown", first, async () => {
+      const held = saved().device!.links.length;
+      await laterDesk(desk, "grown");
+      expect(await phoneOnly(() => saved().device!.links.length > held)).toBe(true);
+    });
+    expect(calls.slice(0, 3)).toEqual(["info", "info", "ask"]);
+    expect(calls.filter((c) => c === "ask")).toHaveLength(1);
+    expect(await settle([desk], has(first))).toBe(true);
+  });
+
+  test("a join stopped by a newer list that still has the channel is sent in the next round, with the same key", async () => {
+    let key: string | undefined;
+    const { calls, late } = await askHeld("resumed", async ({ desk, hear }) => {
+      const sent = saved().joins!.find((j) => j.kind === "sent")!;
+      key = sent.kind === "sent" ? sent.key.pk : undefined;
+      await laterDesk(desk, "resumed");
+      await hear(desk.links());
+    });
+    const ask = calls.findIndex((c) => c.what === "ask");
+    expect(calls.slice(0, ask + 1)).toEqual([{ what: "info" }, { what: "info" }, { what: "ask", pk: key! }]);
+    expect(calls.filter((c) => c.what === "ask")).toHaveLength(1);
+    expect(saved().seats.find((s) => s.code === late)?.pk).toBe(key!);
   });
 
   test.each([

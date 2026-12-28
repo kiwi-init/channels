@@ -230,10 +230,13 @@ let taking: Promise<unknown> = Promise.resolve();
 
 function heardList(ring: Keyring, links: unknown): void {
   void taken(ring, links, "channel").then((newer) => {
-    if (!newer) return;
-    if (bookRun) bookAgain = true;
-    else followBookSoon();
+    if (newer) followBookAgain();
   });
+}
+
+function followBookAgain(): void {
+  if (bookRun) bookAgain = true;
+  else followBookSoon();
 }
 
 function taken(ring: Keyring, links: unknown, from: "relay" | "channel"): Promise<boolean> {
@@ -289,15 +292,16 @@ const roomOfSeat = (s: ChannelIdentityView): string | null => {
 
 class RoundOver extends Error {}
 
+function check(current: () => boolean): void {
+  if (!current()) throw new RoundOver();
+}
+
 async function during<T>(current: () => boolean, work: Promise<T>): Promise<T> {
-  const check = () => {
-    if (!current()) throw new RoundOver();
-  };
   const got = await work.catch((err: unknown) => {
-    check();
+    check(current);
     throw err;
   });
-  check();
+  check(current);
   return got;
 }
 
@@ -336,7 +340,7 @@ function noteJoin(room: string, join: BookJoin | null): void {
   if (saved) keep({ ...saved, joins: [...(saved.joins ?? []).filter((j) => j.room !== room), ...(join ? [join] : [])] });
 }
 
-async function askToJoin(ring: Keyring, c: { label: string; code: string }, room: string | null, name: string): Promise<void> {
+async function askToJoin(ring: Keyring, sameList: () => boolean, c: { label: string; code: string }, room: string | null, name: string): Promise<void> {
   if (!room) return;
   const here = () => keyring === ring;
   bookAsked.add(room);
@@ -344,11 +348,17 @@ async function askToJoin(ring: Keyring, c: { label: string; code: string }, room
   const key = sent?.kind === "sent" ? sent.key : await during(here, generateIdentity(name));
   noteJoin(room, { kind: "sent", room, key });
   try {
-    await during(here, ring.requestJoin(c.code, key.name, key));
+    await during(
+      here,
+      ring.requestJoin(c.code, key.name, key, () => check(sameList)),
+    );
     noteJoin(room, null);
     watchJoins();
   } catch (err) {
-    if (err instanceof RoundOver) throw err;
+    if (err instanceof RoundOver) {
+      if (here()) bookAsked.delete(room);
+      throw err;
+    }
     if (err instanceof RelayError && err.tag === "Denied") noteJoin(room, { kind: "refused", room });
     else if (refusedForGood(err)) noteJoin(room, null);
     else bookAsked.delete(room);
@@ -391,7 +401,7 @@ async function followBook(): Promise<void> {
       continue;
     }
     if (seat || tucked || bookAsked.has(entry.room) || saved.joins?.some((j) => j.kind === "refused" && j.room === entry.room)) continue;
-    await during(sameList, askToJoin(ring, entry, entry.room, name));
+    await during(sameList, askToJoin(ring, sameList, entry, entry.room, name));
   }
   for (const tucked of saved.hidden ?? []) {
     if (await during(sameList, leftForReal(sameList, tucked.seat, device.person.pk, saved.relay))) forgetHidden(tucked.seat);
@@ -701,8 +711,18 @@ async function enrollFinish(): Promise<Saved> {
     if (room) bookAsked.add(room);
   }
   const name = handleFor(grant.person.name);
-  for (const c of grant.channels.filter((c) => !held.some((s) => s.code === c.code))) {
-    await askToJoin(ring, c, roomFor(c), name);
+  const granted = saved!.device;
+  const sameList = () => keyring === ring && saved?.device === granted;
+  try {
+    for (const c of grant.channels.filter((c) => !held.some((s) => s.code === c.code))) {
+      await during(sameList, askToJoin(ring, sameList, c, roomFor(c), name));
+    }
+  } catch (err) {
+    if (!(err instanceof RoundOver)) throw err;
+    if (keyring === ring) {
+      for (const c of grant.channels) bookAsked.delete(roomFor(c) ?? "");
+      followBookAgain();
+    }
   }
   watchJoins();
   return saved!;
