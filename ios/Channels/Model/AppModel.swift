@@ -52,6 +52,7 @@ final class AppModel {
     var enrolled = false
     var joining = 0
     var unsaved: String?
+    var twoLists = false
     private let push = PushTags()
     private let live = LiveAgents()
     private let github = GitHubSheet()
@@ -278,6 +279,8 @@ final class AppModel {
             Kept.save(code, sealed)
         case .log:
             return
+        case .twoLists(let on):
+            twoLists = on
         case .removed(let by):
             unlink()
             linking = .failed(spoken("This iPhone was removed from your devices by \(by), so it deleted its keys and channels. Sign in to add it again."))
@@ -519,6 +522,7 @@ final class AppModel {
             MainActor.assumeIsolated { self?.endLeaving() }
         }
         Task {
+            _ = try? await engine.ask(["op": "rest"])
             await syncMarks(write: true)
             endLeaving()
         }

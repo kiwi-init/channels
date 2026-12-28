@@ -49,6 +49,7 @@ export type Ask =
   | { op: "open"; code: string; place: string }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
+  | { op: "rest" }
   | { op: "push"; token: string; sandbox: boolean }
   | { op: "signOut"; relay: string }
   | { op: "liveToken"; start?: string; update?: string; room?: string; sandbox: boolean }
@@ -71,6 +72,7 @@ export type Push =
   | { type: "gone"; code: string }
   | { type: "log"; line: string }
   | { type: "removed"; by: string }
+  | { type: "twoLists"; on: boolean }
   | { type: "kept"; code: string; sealed: unknown }
   | { type: "fetch"; id: number; url: string; body: string };
 

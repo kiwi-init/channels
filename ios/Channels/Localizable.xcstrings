@@ -5307,6 +5307,34 @@
         }
       }
     },
+    "This iPhone found two different lists of your devices and can't tell which one is right. Sign out under You, then sign in again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この iPhone はあなたのデバイスの異なるリストを 2 つ見つけ、どちらが正しいか判断できません。「あなた」でサインアウトしてから、もう一度サインインしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPhone이 내 기기 목록을 서로 다르게 두 개 발견했지만 어느 쪽이 맞는지 알 수 없습니다. ‘나’에서 로그아웃한 다음 다시 로그인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este iPhone encontrou duas listas diferentes dos seus dispositivos e não consegue saber qual está certa. Saia da conta em Você e entre de novo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这部 iPhone 发现了两份不同的设备列表，无法判断哪一份正确。请在“你”中退出登录，然后重新登录。"
+          }
+        }
+      }
+    },
     "This iPhone holds its own device key and its channels' keys in its keychain. Signing out deletes them from this phone; forget it in Settings → Devices on your computer too." : {
       "localizations" : {
         "ja" : {

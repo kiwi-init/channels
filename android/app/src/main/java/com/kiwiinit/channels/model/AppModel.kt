@@ -127,6 +127,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     var relinkAsked by mutableStateOf(false)
     var unsaved by mutableStateOf<String?>(null)
         private set
+    var twoLists by mutableStateOf(false)
     private var keeping: ByteArray? = null
     private val wroteMarks = mutableMapOf<String, Map<String, Int>>()
     private val pulledMarks = mutableSetOf<String>()
@@ -254,6 +255,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
             }
             is Push.Gone -> rooms.remove(push.code)
             is Push.Log, is Push.Fetch -> Unit
+            is Push.TwoLists -> twoLists = push.on
             is Push.Removed -> {
                 unlink()
                 linking = Linking.Failed(words(R.string.removed_by, push.by))
@@ -554,6 +556,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     fun wentToBack() {
         front = false
         scope.launch { syncMarks(write = true) }
+        tell("rest")
     }
 
     private fun pullOnce(code: String) {
@@ -599,12 +602,16 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
 
     fun nudge() {
         keeping?.let(::store)
+        tell("nudge")
+    }
+
+    private fun tell(op: String) {
         if (phase != Phase.Ready) return
         scope.launch {
             try {
-                ask(buildJsonObject { put("op", "nudge") })
+                ask(buildJsonObject { put("op", op) })
             } catch (e: EngineException) {
-                // The keyring reconnects on its own; a nudge only hurries it.
+                // The engine keeps up on its own; this only tells it when the app opens or closes.
             }
         }
     }
