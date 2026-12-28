@@ -124,7 +124,7 @@ impl Plan {
             Plan::Listen { bounded: true } if heard > 0 => None,
             Plan::Listen { bounded } => Some((
                 Plan::Listen { bounded: *bounded },
-                having_shown(body.clone(), heard),
+                having_shown(resuming(body.clone()), heard),
             )),
             Plan::Join(Joining::Listening { bounded: true, .. }) if heard > 0 => None,
             Plan::Join(Joining::Listening {
@@ -176,6 +176,15 @@ fn seat_of(text: &str) -> Option<(String, String)> {
     let (alias, rest) = rest.split_once("\" as ")?;
     let (name, _) = rest.split_once(" (key ")?;
     Some((alias.to_string(), name.to_string()))
+}
+
+fn resuming(mut body: Map<String, Value>) -> Map<String, Value> {
+    if words(&body) == ["channel", "join"]
+        && let Some(Value::Object(args)) = body.get_mut("args")
+    {
+        args.insert("resuming".into(), Value::Bool(true));
+    }
+    body
 }
 
 fn having_shown(mut body: Map<String, Value>, heard: usize) -> Map<String, Value> {
@@ -346,6 +355,20 @@ mod tests {
         assert_eq!(again["args"], json!({"shown": 3}));
         let (_, third) = Plan::of(&again).after_loss(&again, 4).unwrap();
         assert_eq!(third["args"], json!({"shown": 7}));
+    }
+
+    #[test]
+    fn a_plain_join_says_that_it_resumes_even_with_nothing_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {"harness": "grok"}}));
+        let (plan, again) = Plan::of(&b).after_loss(&b, 0).unwrap();
+        assert_eq!(plan, Plan::Listen { bounded: false });
+        assert_eq!(again["path"], json!(["channel", "join"]));
+        assert_eq!(again["args"], json!({"harness": "grok", "resuming": true}));
+        let (_, third) = plan.after_loss(&again, 2).unwrap();
+        assert_eq!(
+            third["args"],
+            json!({"harness": "grok", "resuming": true, "shown": 2})
+        );
     }
 
     #[test]
