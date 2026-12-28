@@ -2,8 +2,9 @@ import { dataDir } from "./host-eb.ts";
 import { launcherKeys } from "./launcher-channel-eb.ts";
 import { logFile, logMainLine } from "./main-log.ts";
 import { messageBox } from "./message-box-eb.ts";
-import { openSealedStore, plainNote, unmarkedNote, v2Vault } from "./store-sealed.ts";
+import { openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
+import { wayTaker } from "./store-ways.ts";
 import { openStore, unreadableStore } from "./store.ts";
 import { openTestStore } from "./test-build-eb.ts";
 import type { Unreadable } from "./unreadable-store.ts";
@@ -32,8 +33,11 @@ export const keyringLocked = (): boolean => opened?.kind === "unreadable" && ope
 
 export function unreadable(): Unreadable | null {
   const broken = keyringLocked() ? null : unreadableStore();
-  return broken ? { ...broken, log: logFile() } : null;
+  const ways = waysBack(opened);
+  return broken ? { ...broken, log: logFile(), ...(ways ? { ways } : {}) } : null;
 }
+
+export const takeWay = wayTaker(() => waysBack(opened), messageBox);
 
 export function warnAboutStore(): void {
   const plain = opened ? plainNote(opened) : null;
