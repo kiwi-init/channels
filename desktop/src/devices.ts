@@ -34,6 +34,7 @@ import type {
   StartOverView,
   UnsentList,
 } from "./bridge.ts";
+import { timedFetch } from "./within.ts";
 
 const TRIES = 3;
 const RENEW_EVERY_MS = 6 * 3_600_000;
@@ -42,6 +43,7 @@ const START_OVER_EVERY_MS = 5 * 60_000;
 interface Session {
   client: AccountClient;
   device: Identity;
+  current: () => Promise<string>;
 }
 
 class AnotherPerson extends Error {
@@ -114,7 +116,7 @@ async function myDevice(deps: Pick<DeviceHostDeps, "device" | "saveDevice">, nam
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
-  let synced: { relay: string; token: string; client: AccountClient; device: Identity } | null = null;
+  let synced: (Session & { relay: string; token: string }) | null = null;
   let removed: DeviceNewsView["removed"] = null;
   let renewedAt = -Infinity;
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
@@ -171,9 +173,10 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const current = async () => {
       const held = await deps.token();
       if (!held) throw new Error("this app is signed out");
+      if (held !== token || deps.relayUrl() !== relay || deps.who()?.pk !== who.pk) throw new Error("this app's sign-in changed meanwhile: try again");
       return held;
     };
-    const client = accountClient(relay, current, device, deps.fetchImpl);
+    const client = accountClient(relay, current, device, deps.fetchImpl ?? timedFetch);
     const kept = await client.links();
     if (await revokedHere(kept, device)) return null;
     const started = deps.started?.();
@@ -188,13 +191,13 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       await client.publish(ours);
     } else {
       const theirs = await readList(kept);
-      if (theirs.person !== who.pk) throw new AnotherPerson({ client, device });
+      if (theirs.person !== who.pk) throw new AnotherPerson({ client, device, current });
       if (kept.length >= ours.length) ours = kept as DeviceLink[];
       else await client.publish(ours);
     }
     if (!(await readList(ours)).devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
     deps.saveLinks(ours);
-    synced = { relay, token, client, device };
+    synced = { relay, token, client, device, current };
     return synced;
   };
 
@@ -257,9 +260,21 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return sending;
   };
 
+  let turn: Promise<unknown> = Promise.resolve();
+
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = turn.then(work);
+    turn = next.catch(() => {});
+    return next;
+  };
+
   const isOurs = async (s: Session): Promise<boolean> => (await readList(await s.client.links())).person === deps.who()?.pk;
 
-  const accountOf = async (s: Session): Promise<string> => `${deps.relayUrl()} ${await s.client.user()}`;
+  const accountOf = async (s: Session): Promise<string> => {
+    const user = await s.client.user();
+    await s.current();
+    return `${deps.relayUrl()} ${user}`;
+  };
 
   const settleStarted = async (s: Session, notice: FreshNotice | null): Promise<void> => {
     const started = deps.started?.();
@@ -269,15 +284,17 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return;
     }
     const over = () => deps.saveStarted?.({ ...started, over: true });
-    const mayStillArrive = !started.id && now() - started.link.at <= 2 * AUTH_SKEW_MS;
-    if (!notice) return mayStillArrive || (await isOurs(s)) ? undefined : over();
-    if (started.id) return notice.id === started.id ? undefined : over();
-    try {
-      const { id } = await s.client.startFresh(started.link);
-      deps.saveStarted?.({ ...started, id });
-    } catch (err) {
-      if (err instanceof AccountError && err.status === 409) over();
+    if (!notice) {
+      const mayStillArrive = !started.id && now() - started.link.at <= 2 * AUTH_SKEW_MS;
+      if (mayStillArrive || (await isOurs(s))) return;
+      await s.current();
+      return over();
     }
+    if (started.id) return notice.id === started.id ? undefined : over();
+    const sent = await s.client.startFresh(started.link).catch((err: unknown) => (err instanceof AccountError ? err : Promise.reject(err)));
+    await s.current();
+    if (!(sent instanceof AccountError)) deps.saveStarted?.({ ...started, id: sent.id });
+    else if (sent.status === 409) over();
   };
 
   const lookAtStartOver = async (s: Session): Promise<FreshNotice | null> => {
@@ -286,20 +303,25 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     if (asked?.by === by && !ended && now() - asked.at < START_OVER_EVERY_MS) return asked.notice;
     if (asked?.by !== by) asked = null;
     const notice = await s.client.fresh();
+    await s.current();
     await settleStarted(s, notice);
+    await s.current();
     asked = { by, at: now(), notice };
     return notice;
   };
 
-  const noteStartOver = async (s: Session, another: boolean): Promise<void> => {
-    blocked = another;
+  const readStartOver = async (s: Session, another: boolean): Promise<void> => {
     try {
-      account = await accountOf(s);
+      const mine = await accountOf(s);
+      blocked = another;
+      account = mine;
       await lookAtStartOver(s);
     } catch {
-      // The relay is away: what this app knew about a start-over stays, and the next poll asks again.
+      // The relay is away or the sign-in changed: what this app knew about a start-over stays, and the next poll asks again.
     }
   };
+
+  const noteStartOver = (s: Session, another: boolean): Promise<void> => inTurn(() => readStartOver(s, another));
 
   const startOverView = (list: DeviceList | null): StartOverView | null => {
     const notice = asked?.notice ?? null;
@@ -316,8 +338,6 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return { kind: "blocked", can: person && !list, cancelled: started?.account === account && !!started?.id && started.over };
   };
 
-  let starting: Promise<void> | null = null;
-
   const beginStartOver = async (): Promise<void> => {
     const at = await sync().then(
       () => null,
@@ -328,30 +348,48 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     );
     const person = deps.person();
     if (!at || !person || deps.links().length) throw new Error("this computer has nothing to start over");
+    const mine = await accountOf(at);
     blocked = true;
     asked = null;
-    account = await accountOf(at);
+    account = mine;
     const waiting = await lookAtStartOver(at);
     if (waiting) {
       if (deps.started?.()?.id === waiting.id) return;
       throw new Error("a start-over from another computer is already waiting for this sign-in");
     }
     const before = deps.started?.();
-    const again = before && !before.over && before.account === account ? before : null;
-    if (before && !before.over && !again) throw new Error(`you already asked to start over with ${before.login}: sign in with that GitHub account to cancel it`);
+    const again = before && !before.over && before.account === mine ? before : null;
+    if (before && !before.over && !again) throw new Error(`you already asked to start over with ${before.login}: sign in with that GitHub account to see where it stands`);
     const { device } = at;
     const link = again?.link ?? (await rootLink(person, { pk: device.pk, xpk: device.xpk!, label: deps.label(), os: deps.os(), as: "desktop" }, now()));
-    const started = { account, login: deps.login?.() ?? "", link, id: null, over: false };
+    await at.current();
+    const started = { account: mine, login: deps.login?.() ?? "", link, id: null, over: false };
     deps.saveStarted?.(started);
     try {
       const notice = await at.client.startFresh(link);
+      await at.current();
       deps.saveStarted?.({ ...started, id: notice.id });
       asked = { by: `${blocked} ${account}`, at: now(), notice };
     } catch (err) {
       asked = null;
-      await noteStartOver(at, true);
+      await readStartOver(at, true);
       if (!deps.started?.()?.id) throw err;
     }
+  };
+
+  const endStartOver = async (id: string): Promise<void> => {
+    let another = false;
+    const s = await sync().catch((err: unknown) => {
+      if (!(err instanceof AnotherPerson)) throw err;
+      another = true;
+      return err.at;
+    });
+    if (!s) throw new Error("sign in to cancel the start-over");
+    const person = another ? null : deps.person();
+    const client = person ? accountClient(deps.relayUrl(), s.current, person, deps.fetchImpl ?? timedFetch) : s.client;
+    asked = null;
+    await client.cancelFresh(id).finally(() => readStartOver(s, another));
+    if (deps.started?.()?.id === id) deps.saveStarted?.(null);
   };
 
   const session = async (): Promise<Session | null> => {
@@ -531,27 +569,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return links;
     },
 
-    startOver() {
-      starting ??= beginStartOver().finally(() => {
-        starting = null;
-      });
-      return starting;
-    },
+    startOver: () => inTurn(beginStartOver),
 
-    async cancelStartOver(id) {
-      let another = false;
-      const s = await sync().catch((err: unknown) => {
-        if (!(err instanceof AnotherPerson)) throw err;
-        another = true;
-        return err.at;
-      });
-      if (!s) throw new Error("sign in to cancel the start-over");
-      const person = another ? null : deps.person();
-      const client = person ? accountClient(deps.relayUrl(), async () => (await deps.token()) ?? "", person, deps.fetchImpl) : s.client;
-      asked = null;
-      await client.cancelFresh(id).finally(() => noteStartOver(s, another));
-      if (deps.started?.()?.id === id) deps.saveStarted?.(null);
-    },
+    cancelStartOver: (id) => inTurn(() => endStartOver(id)),
 
     async news() {
       if (removed) return { links: [], revokes: [], removed };

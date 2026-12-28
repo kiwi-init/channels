@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bookClient } from "@kiwi/core/book.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { accountClient } from "@kiwi/core/account.ts";
+import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
 import { rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { tendOwned } from "../packages/app/src/approval-tend.ts";
@@ -31,7 +32,7 @@ interface Engine {
   listen(next: (p: Push) => void): void;
 }
 
-const dataDir = mkdtempSync(join(tmpdir(), "kiwi-phone-follows-"));
+let dataDir: string;
 let server: ReturnType<typeof startRelay>;
 let relay: string;
 let engine: Engine;
@@ -40,8 +41,6 @@ const pushes: Push[] = [];
 useHost(fakeHost().host);
 
 beforeAll(async () => {
-  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), devNoRateLimits: true });
-  relay = server.url.origin;
   const entry = "../ios/engine/main.ts";
   await import(entry);
   engine = (globalThis as unknown as { kiwi: Engine }).kiwi;
@@ -49,11 +48,14 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "kiwi-phone-follows-"));
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), devNoRateLimits: true });
+  relay = server.url.origin;
   await phone({ op: "start", saved: { relay, person: null, seats: [] } });
   pushes.length = 0;
 });
 
-afterAll(async () => {
+afterEach(async () => {
   await phone({ op: "start", saved: { relay, person: null, seats: [] } });
   server.stop(true);
   rmSync(dataDir, { recursive: true, force: true });
@@ -459,6 +461,26 @@ async function personDeskKeeping(user: string, laptop: Desk): Promise<Desk> {
   return { ...laptop, host: storeDeviceHost() };
 }
 
+async function holdingLook(run: () => Promise<unknown>): Promise<{ release: () => void; done: Promise<unknown> }> {
+  const real = globalThis.fetch;
+  const reached = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let held = false;
+  const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const res = await real(input, init);
+    if (held || (init?.method ?? "GET") !== "GET" || !String(input).endsWith("/v1/account/fresh")) return res;
+    held = true;
+    reached.resolve();
+    await gate.promise;
+    return res;
+  };
+  globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+  const done = run();
+  await reached.promise;
+  globalThis.fetch = real;
+  return { release: gate.resolve, done };
+}
+
 async function losingStart(run: () => Promise<void>): Promise<string | null> {
   const real = globalThis.fetch;
   const lossy = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -772,6 +794,96 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
     mutate((s) => (s.signin = { access: "dev:late" }));
     await desk.host.poll().catch(() => null);
     expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("a look whose answer comes late doesn't undo a start made meanwhile, and the second account stays refused", async () => {
+    const { laptop } = await reinstalled("slow");
+    const desk = await personDeskKeeping("slower", laptop);
+    await make(desk, "slow", "fresh");
+    await desk.host.poll().catch(() => null);
+    setSystemTime(Date.now() + 6 * 60_000);
+    const look = await holdingLook(() => desk.host.poll().catch(() => null));
+    const started = desk.host.startOver();
+    await Promise.race([started, Bun.sleep(500)]);
+    look.release();
+    await Promise.all([look.done, started]);
+    expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
+    expect(store.startedOver).toMatchObject({ over: false, id: expect.any(String) });
+    mutate((s) => (s.signin = { access: "dev:slower" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "slow" });
+    await expect(desk.host.startOver()).rejects.toThrow("already asked");
+  });
+
+  test("an answer that comes after the sign-in changed to another account is thrown away", async () => {
+    const { second: guard, laptop } = await reinstalled("left");
+    const desk = await personDeskKeeping("right", laptop);
+    await make(desk, "left", "fresh");
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const { id } = await waitingStart(desk.host);
+    await guard.host.cancelStartOver(id);
+    setSystemTime(Date.now() + 6 * 60_000);
+    const look = await holdingLook(() => desk.host.poll().catch(() => null));
+    mutate((s) => (s.signin = { access: "dev:right" }));
+    look.release();
+    await look.done;
+    expect(store.startedOver).toMatchObject({ id, over: false });
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "left" });
+    mutate((s) => (s.signin = { access: "dev:left" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "blocked", can: true, cancelled: true });
+  });
+
+  test("a start that never got there blocks the second account for ten minutes, not longer", async () => {
+    const { laptop } = await reinstalled("ten");
+    const desk = await personDeskKeeping("eleven", laptop);
+    await make(desk, "ten", "fresh");
+    await desk.host.poll().catch(() => null);
+    const lost = () => {
+      throw new Error("away");
+    };
+    await refusing("/v1/account/fresh", lost, () => desk.host.startOver().catch(() => null), "POST");
+    const { at } = store.startedOver!.link;
+    const secondAt = async (when: number) => {
+      setSystemTime(when);
+      mutate((s) => (s.signin = { access: "dev:ten" }));
+      const back = restarted(desk);
+      await back.host.poll().catch(() => null);
+      mutate((s) => (s.signin = { access: "dev:eleven" }));
+      await back.host.poll().catch(() => null);
+      return back.host;
+    };
+    const inside = await secondAt(at + 2 * AUTH_SKEW_MS - 5_000);
+    expect(await start(inside)).toEqual({ kind: "elsewhere", login: "ten" });
+    await expect(inside.startOver()).rejects.toThrow("already asked");
+    const outside = await secondAt(at + 2 * AUTH_SKEW_MS + 1);
+    expect(await start(outside)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    await outside.startOver();
+    expect(await start(outside)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("after the wait, opened on the second account first: it stays refused, and both end up with one list", async () => {
+    const { laptop } = await reinstalled("ahead");
+    const desk = await personDeskKeeping("behind", laptop);
+    await make(desk, "ahead", "fresh");
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const { ends } = await waitingStart(desk.host);
+    const { link } = store.startedOver!;
+    setSystemTime(ends + DAY);
+    mutate((s) => (s.signin = { access: "dev:behind" }));
+    const back = restarted(desk);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "elsewhere", login: "ahead" });
+    await expect(back.host.startOver()).rejects.toThrow("already asked");
+    mutate((s) => (s.signin = { access: "dev:ahead" }));
+    await back.host.poll();
+    expect(back.links()[0]).toEqual(link);
+    mutate((s) => (s.signin = { access: "dev:behind" }));
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "blocked", can: false, cancelled: false });
   });
 
   test("a computer that already has a device list is offered another account, not a start-over", async () => {

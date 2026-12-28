@@ -268,7 +268,7 @@ export default {
   "settings.start.waiting.other": "{device} 已申请用这个 GitHub 账户重新开始，并将于 {when} 接管它。只有 {device} 或用之前密钥登录的电脑可以取消。",
   "settings.start.asked": "{device} 于 {day} 申请用你的 GitHub 账户重新开始。{when} 起，你的设备将失去这个账户。如果不是你本人操作，请立即取消并修改 GitHub 密码。",
   "settings.start.asked.lapsed": "这台电脑作为你设备的有效期已过，无法取消。请在你最初使用 Channels 的电脑上，或另一台仍在登录状态的电脑上取消。",
-  "settings.start.elsewhere": "你已申请用 GitHub 上的 @{login} 重新开始，这台电脑一次只能为一个账户这样做。要查看或取消，请退出登录，再用 @{login} 登录。",
+  "settings.start.elsewhere": "你已申请用 GitHub 上的 @{login} 重新开始，这台电脑一次只能为一个账户这样做。要查看目前的进展，请退出登录，再用 @{login} 登录。",
   "settings.start.no.linking": "这台电脑暂时无法批准任何设备。原因见本页顶部。",
   "settings.start.account": "使用其他 GitHub 账户",
   "settings.start.account.title": "使用其他 GitHub 账户？",
