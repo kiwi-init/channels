@@ -6,7 +6,7 @@ import { pageWithCsp } from "../desktop/src/eb-page.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { ASK_AGAIN_URL } from "../desktop/src/keyring-wait.ts";
 import { openStore, unreadableStore } from "../desktop/src/store.ts";
-import { unreadablePage, type Unreadable } from "../desktop/src/unreadable-store.ts";
+import { confirmFor, unreadablePage, wayOf, type Unreadable } from "../desktop/src/unreadable-store.ts";
 import { fakeHost } from "./fake-host.ts";
 
 useHost(fakeHost({ paths: { logs: mkdtempSync(join(tmpdir(), "kiwi-unreadable-")) } }).host);
@@ -56,4 +56,24 @@ test("an unreadable store names its reason, its own advice and its file; a reada
   expect(unreadableStore()).toEqual({ why: "an error with no message", advice: "Unlock your keychain, then quit and reopen Channels.", file: "/data/kiwi-store.bin" });
   openStore(vault(() => ({ ok: true, file: null, resave: false })));
   expect(unreadableStore()).toBeNull();
+});
+
+test("a deleted store's page offers each way there is, and says the keys are missing", () => {
+  const hrefs = (u: Unreadable): string[] => [...unreadablePage(INDEX, u).matchAll(/<a class="choice" href="([^"]+)"/g)].map((m) => wayOf(m[1] ?? "") ?? m[1] ?? "");
+  const all = { ...CANT, ways: { previous: Date.UTC(2026, 11, 27, 14), legacy: "/old/kiwi-store.bin" } };
+  expect(hrefs(all)).toEqual(["previous", "legacy", ASK_AGAIN_URL, "fresh"]);
+  expect(hrefs({ ...CANT, ways: { previous: null, legacy: null } })).toEqual([ASK_AGAIN_URL, "fresh"]);
+  expect(hrefs({ ...CANT, ways: { previous: null, legacy: "/old/kiwi-store.bin" } })).toEqual([ASK_AGAIN_URL, "legacy", "fresh"]);
+  const page = unreadablePage(INDEX, all);
+  expect(page).toContain("Your saved keys are missing");
+  expect(page).not.toContain("still on this computer");
+  expect(page).toContain("Dec 27, 2026");
+  expect(page).not.toContain("<script");
+});
+
+test("starting over and importing ask first; restoring your own copy doesn't", () => {
+  expect(confirmFor("previous", null)).toBeNull();
+  expect(confirmFor("fresh", null)?.go).toBe("Start over");
+  expect(confirmFor("legacy", "/old/kiwi-store.bin")?.detail).toContain("/old/kiwi-store.bin");
+  expect(wayOf("views://internal/index.html")).toBeNull();
 });
