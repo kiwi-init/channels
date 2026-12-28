@@ -108,7 +108,7 @@ export const joinFx = {
     return { code: encodeJoinCode({ roomId, ownerFp: yield* Effect.promise(() => ownerFingerprint(owner.pk)) }), access };
   }),
 
-  requestJoin: Effect.fn("Channel.requestJoin")(function* (relay: string, code: string, id: Identity, info: MemberInfo, claims?: JoinClaims) {
+  requestJoin: Effect.fn("Channel.requestJoin")(function* (relay: string, code: string, id: Identity, info: MemberInfo, claims?: JoinClaims, beforeSend?: () => void) {
     const { roomId, ownerFp, info: room } = yield* pinnedInfo(relay, code);
     if (!id.xpk) return yield* new MissingKey("identity has no exchange key");
     const xpk = id.xpk;
@@ -125,6 +125,7 @@ export const joinFx = {
           return { dpk: computer.pk, dbox, dsig: await signText(id, delegateStatement(roomId, id.pk, computer.pk, dbox)) };
         })
       : {};
+    beforeSend?.();
     const { id: requestId } = yield* callRelay<{ id: string }>(relay, roomId, "/requests", { method: "POST", body: JSON.stringify({ ...body, ...toComputer, ...invite }) }, { fp: ownerFp });
     return { roomId, requestId, ownerPk: room.ownerPk, computer: computer?.pk ?? null };
   }),
