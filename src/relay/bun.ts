@@ -15,7 +15,7 @@ import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./htt
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
 import { MAILBOX_TTL_MS } from "@kiwi/core/mailbox.ts";
 import { corsPreflight, onMailboxHttp, withCors, type MailboxStore } from "./mailbox.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountStore, type FreshRecord } from "./account.ts";
+import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, earlyNote, onAccountHttp, sameEnrollment, sameFresh, type AccountNote, type AccountStore, type FreshRecord } from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import {
   MACHINE_ASKS_PER_MINUTE,
@@ -35,7 +35,8 @@ import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
 import { clientAddress, parseTrustProxy, trustProxyFromArgs, trustProxyHint, trustsAProxy, untrustedProxy, writeAllowed, type TrustProxy } from "./address.ts";
 import { onAdminHttp, type PeopleAdmin } from "./admin.ts";
 import { onStripeHttp, type StripeBook } from "./stripe.ts";
-import { bookMoved, onBookHttp, type BookStore, type StoredSlot } from "./book.ts";
+import type { DeviceLink } from "@kiwi/core/devices.ts";
+import { bookMoved, onBookHttp, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
 import { PeopleBook, type LeaseAsk } from "./people.ts";
 import { Policy, policyFrom, type RelayPolicy, type RoomPolicy } from "./policy.ts";
 import {
@@ -159,6 +160,14 @@ export function startRelay(
   people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
   people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
   people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
+  people.run("CREATE TABLE IF NOT EXISTS book_claims (person TEXT PRIMARY KEY, claims TEXT NOT NULL)");
+  people.transaction(() => {
+    if (people.query("SELECT 1 FROM sqlite_master WHERE name = 'account_notes'").get()) return;
+    people.run("CREATE TABLE account_notes (user TEXT PRIMARY KEY, note TEXT NOT NULL)");
+    for (const r of people.query("SELECT user, link FROM account_links WHERE seq = 1").all() as { user: string; link: string }[]) {
+      people.query("INSERT INTO account_notes (user, note) VALUES (?, ?)").run(r.user, JSON.stringify(earlyNote(JSON.parse(r.link) as DeviceLink)));
+    }
+  })();
   people.run("DROP TABLE IF EXISTS account_moves");
   people.run("DROP TABLE IF EXISTS account_adoptions");
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
@@ -199,7 +208,12 @@ export function startRelay(
       machineSockets.delete(mpk);
     },
   };
+  const claimsOf = (person: string): ListClaim[] => {
+    const row = people.query("SELECT claims FROM book_claims WHERE person = ?").get(person) as { claims: string } | null;
+    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  };
   const books: BookStore = {
+    claims: async (person) => claimsOf(person),
     links: async (person) => {
       const row = people.query("SELECT links FROM book_links WHERE person = ?").get(person) as { links: string } | null;
       return row ? (JSON.parse(row.links) as unknown[]) : null;
@@ -238,6 +252,12 @@ export function startRelay(
     return row ? (JSON.parse(row.rec) as FreshRecord) : null;
   };
   const accounts: AccountStore = {
+    note: async (user) => {
+      const row = people.query("SELECT note FROM account_notes WHERE user = ?").get(user) as { note: string } | null;
+      return row ? (JSON.parse(row.note) as AccountNote) : null;
+    },
+    setNote: async (user, note) => void people.query("INSERT OR REPLACE INTO account_notes (user, note) VALUES (?, ?)").run(user, JSON.stringify(note)),
+    claimPerson: async (person, claim) => void people.query("INSERT OR REPLACE INTO book_claims (person, claims) VALUES (?, ?)").run(person, JSON.stringify(withClaim(claimsOf(person), claim))),
     links: async (user) => (people.query("SELECT link FROM account_links WHERE user = ? ORDER BY seq").all(user) as { link: string }[]).map((r) => JSON.parse(r.link) as unknown),
     extend: async (user, from, links) =>
       people.transaction(() => {
