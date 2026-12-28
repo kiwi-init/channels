@@ -654,6 +654,10 @@
   box-shadow: 0 0 0 2px var(--accent);
 }
 
+.spec-box-new[aria-busy="true"] .spec-box-text {
+  color: var(--ink-3);
+}
+
 .spec-box-new .compose-files {
   padding: 0;
 }

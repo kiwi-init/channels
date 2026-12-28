@@ -73,6 +73,24 @@ export function publishHome(code: string, next: { channel: HomeChannel; run: Run
   for (const l of homeListeners) l()
 }
 
+export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      listeners.delete(check)
+      homeListeners.delete(check)
+      resolve()
+    }
+    const check = () => {
+      const run = openedRun(code)
+      if (!run) queueMicrotask(() => openedRun(code) || done())
+      else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
+    }
+    listeners.add(check)
+    homeListeners.add(check)
+    check()
+  })
+}
+
 export function useHome(): HomeChannel[] {
   return useSyncExternalStore(
     (l) => {

@@ -24,6 +24,8 @@ const actions = makeActions()
 let sent: { body: string; opts: SendOptions }[]
 let said: string[]
 let stop: () => void
+let relay: Promise<void>
+let took: (() => Promise<number>) | null
 
 function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = []) {
   const state = fold([...base, ...kept], roster, 0)
@@ -37,11 +39,15 @@ function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonl
     roster,
     send: async (body: string, opts: SendOptions) => {
       sent.push({ body, opts })
+      if (took) return took()
       throw new Error("sent")
     },
     ch: {
       pk: "pk-jow",
-      olderRows: async (before: number, limit: number) => ({ rows: stored.filter((m) => m.seq < before).slice(-limit), done: true }),
+      olderRows: async (before: number, limit: number) => {
+        await relay
+        return { rows: stored.filter((m) => m.seq < before).slice(-limit), done: true }
+      },
       openRows: async (rows: readonly Wire[]) => rows,
     },
   } as unknown as Run
@@ -67,6 +73,8 @@ beforeAll(async () => {
 beforeEach(() => {
   sent = []
   said = []
+  relay = Promise.resolve()
+  took = null
   stop = onAnnounce((text) => void said.push(text))
 })
 
@@ -123,6 +131,44 @@ describe("an answer from a card goes where its message is", () => {
     await over()
     expect(sent).toEqual([])
     expect(said[0]).toContain(t("live.rare.place.unknown"))
+  })
+})
+
+describe("a second click while the first is on its way sends nothing more", () => {
+  const above = [wire(9, "jow", { room: "design" })]
+  const permission = { tool: "Bash", summary: "ls", nonce: "n", expiresAt: 1, canAllow: true } as unknown as Wire["permission"]
+
+  test.each([
+    ["an overrule", question, () => actions.overrule("c", "10", "no")],
+    ["an answer", question, () => actions.answerQuestion("c", "10", "A: yes")],
+  ] as const)("%s, while the message above is still being read, and it can be tried again after an error", async (_, ask, click) => {
+    let read = () => {}
+    relay = new Promise((ok) => void (read = ok))
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...ask, re: [9] })], above)
+    click()
+    click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    read()
+    await over()
+    expect(sent).toHaveLength(1)
+    click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toHaveLength(2)
+  })
+
+  test("an overrule of a question you answered goes out, and a permission is answered once", async () => {
+    took = () => new Promise<number>(() => {})
+    open([wire(20, "lead", { ...question, sig: "s", permission }), wire(21, "jow", { body: "A: yes", re: [20], to: ["lead"] })])
+    actions.overrule("c", "20", "B: no")
+    actions.overrule("c", "20", "B: no")
+    expect(sent.map((s) => s.body)).toEqual(["B: no"])
+    open([wire(30, "lead", { ...question, sig: "s", permission })])
+    actions.answerPermission("c", "30", true)
+    actions.answerPermission("c", "30", true)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.opts).toMatchObject({ perm: { ask: "m30", allow: true } })
   })
 })
 
