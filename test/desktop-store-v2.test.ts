@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { legacyPassword } from "../desktop/src/legacy-keys.ts";
 import { readLegacyStore, type LegacyRead } from "../desktop/src/legacy-store.ts";
-import { isSealed, keychainKey, openStore, readyMark, seal, STORE_FILE, unseal, type OpenStore, type StoreKey } from "../desktop/src/store-v2.ts";
+import { isSealed, keychainKey, openStore, readyMark, seal, STORE_FILE, unseal, type OpenStore, type StoreKey, type Ways } from "../desktop/src/store-v2.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -320,6 +320,93 @@ describe("store v2", () => {
     expect(asked).toBe(0);
     expect(readdirSync(dir)).toEqual([]);
     expect(k.sets()).toBe(1);
+  });
+
+  describe("a deleted store has a way out that the person picks", () => {
+    const PREV = `${STORE_FILE}.prev`;
+    const OLD = async (): Promise<LegacyRead> => ({ kind: "ok", json: STORE, file: "/old/kiwi-store.bin", encrypted: true });
+
+    async function deleted(legacy = NO_LEGACY, legacyAt: string | null = null): Promise<{ dir: string; k: Keychain; start: () => Promise<OpenStore>; ways: () => Promise<Ways> }> {
+      const dir = folder();
+      const k = keychain();
+      const start = (): Promise<OpenStore> => openStore({ dir, key: k.key, legacy, legacyAt: () => legacyAt, platform: "darwin" });
+      const s = opened(await openStore({ dir, key: k.key, legacy: NO_LEGACY, platform: "darwin" }));
+      s.save('{"n":1}');
+      s.save('{"n":2}');
+      rmSync(join(dir, STORE_FILE));
+      rmSync(join(dir, `${STORE_FILE}.bak`));
+      const ways = async (): Promise<Ways> => {
+        const refused = await start();
+        if (refused.kind !== "unreadable" || !refused.ways) throw new Error("expected a deleted store with ways back");
+        return refused.ways;
+      };
+      return { dir, k, start, ways };
+    }
+
+    test("offering the ways changes nothing on disk", async () => {
+      const { dir, ways } = await deleted(OLD, "/old/kiwi-store.bin");
+      const before = read(dir, PREV);
+      const w = await ways();
+      expect(w.previous).toBe(statSync(join(dir, PREV)).mtimeMs);
+      expect(w.legacy).toBe("/old/kiwi-store.bin");
+      expect(readdirSync(dir)).toEqual([PREV]);
+      expect(read(dir, PREV).equals(before)).toBe(true);
+    });
+
+    test("the previous copy comes back, sealed under the same key", async () => {
+      const { dir, k, start, ways } = await deleted();
+      expect(await (await ways()).take("previous")).toBeNull();
+      expect(opened(await start()).json).toEqual({ n: 1 });
+      expect(isSealed(read(dir))).toBe(true);
+      expect(k.sets()).toBe(1);
+    });
+
+    test("a previous copy that another key sealed, or that isn't sealed, isn't offered", async () => {
+      const { dir, ways } = await deleted();
+      put(dir, PREV, seal('{"n":9}', randomBytes(32)));
+      expect((await ways()).previous).toBeNull();
+      put(dir, PREV, '{"n":9}');
+      expect((await ways()).previous).toBeNull();
+      expect(await (await ways()).take("previous")).toContain("can't be read");
+      expect(existsSync(join(dir, STORE_FILE))).toBe(false);
+    });
+
+    test("importing and starting over keep the previous copy beside the new store", async () => {
+      for (const [way, json] of [
+        ["legacy", STORE],
+        ["fresh", {}],
+      ] as const) {
+        const { dir, start, ways } = await deleted(OLD, "/old/kiwi-store.bin");
+        const before = read(dir, PREV);
+        expect(await (await ways()).take(way)).toBeNull();
+        const s = opened(await start());
+        expect(s.json).toEqual(json);
+        s.save('{"later":1}');
+        s.save('{"later":2}');
+        const kept = readdirSync(dir).filter((f) => f.startsWith(`${PREV}-`));
+        expect(kept.length).toBe(1);
+        expect(read(dir, kept[0]).equals(before)).toBe(true);
+      }
+    });
+
+    test("old keys in plain text or unreadable aren't imported, and the choices stay", async () => {
+      const refusals: LegacyRead[] = [{ kind: "ok", json: STORE, file: "/old/kiwi-store.bin", encrypted: false }, { kind: "unreadable", file: "/old/kiwi-store.bin", why: "locked" }, { kind: "none" }];
+      for (const old of refusals) {
+        const { dir, ways } = await deleted(async () => old, "/old/kiwi-store.bin");
+        expect(await (await ways()).take("legacy")).not.toBeNull();
+        expect(readdirSync(dir)).toEqual([PREV]);
+        expect((await ways()).previous).not.toBeNull();
+      }
+    });
+
+    test("a store put back meanwhile is left alone", async () => {
+      const { dir, ways } = await deleted();
+      const w = await ways();
+      put(dir, STORE_FILE, "put back");
+      expect(await w.take("fresh")).toContain("the store is back");
+      expect(read(dir).toString()).toBe("put back");
+      expect(readdirSync(dir).sort()).toEqual([STORE_FILE, PREV]);
+    });
   });
 
   test("a first run marks its key finished only once the first save reads back", async () => {

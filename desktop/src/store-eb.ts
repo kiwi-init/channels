@@ -2,8 +2,8 @@ import os from "node:os";
 import path from "node:path";
 
 import type { KeySources } from "./launcher-key.ts";
-import { readLegacyStore } from "./legacy-store.ts";
-import { openStore, STORE_FILE, type OpenStore, type Refusal } from "./store-v2.ts";
+import { legacyFile, readLegacyStore } from "./legacy-store.ts";
+import { openStore, STORE_FILE, type OpenStore, type Refusal, type Ways } from "./store-v2.ts";
 import type { StoreFile, StoreVault } from "./store.ts";
 
 export function ebDataDir(identifier: string, channel: string, platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string {
@@ -28,23 +28,32 @@ export interface EbStoreOptions {
 
 export async function openEbStore({ dir, keys, home = os.homedir(), platform = process.platform }: EbStoreOptions): Promise<OpenStore> {
   if (keys instanceof Error) return { kind: "unreadable", why: keys.message, file: path.join(dir, STORE_FILE), cause: "launcher" };
+  let waiting = false;
   try {
-    return await openStore({ dir, key: keys.key, legacy: () => readLegacyStore(keys.legacy, platform, home), platform });
+    const opened = await openStore({ dir, key: keys.key, legacy: () => readLegacyStore(keys.legacy, platform, home), legacyAt: () => legacyFile(platform, home), platform });
+    waiting = opened.kind === "unreadable" && opened.ways !== undefined;
+    return opened;
   } finally {
-    try {
-      await keys.done();
-    } catch {
-      // The launcher has gone already: the store is open or refused either way, and nothing asks it for a key again.
-    }
+    if (!waiting) await endKeys(keys);
   }
 }
+
+async function endKeys(keys: KeySources): Promise<void> {
+  try {
+    await keys.done();
+  } catch {
+    // The launcher has gone already: the store is open or refused either way, and nothing asks it for a key again.
+  }
+}
+
+export const waysBack = (opened: OpenStore | null): Ways | null => (opened?.kind === "unreadable" ? (opened.ways ?? null) : null);
 
 export const REFUSAL_ADVICE: Record<Refusal, string> = {
   keychain: "Unlock your keychain, then quit and reopen Channels.",
   locked: "Unlock your keyring, then ask again.",
   keyless: "Its key is no longer in your keychain. Restore your keychain from a backup, then reopen Channels.",
   deleted:
-    "Your keychain still holds its key, but both copies of the store are gone. Put the store back from a backup, then reopen Channels: it won't start over by itself, so a deleted store can't be replaced without you noticing.",
+    "Your keychain still holds its key, but both copies of the store are gone. Put the store back from a backup, or pick another way on in Channels' window: it won't start over by itself, so a deleted store can't be replaced without you noticing.",
   legacy: "Nothing was changed: that file stays as it is. Unlock your keychain (KDE's wallet, or GNOME Keyring), then quit and reopen Channels.",
   "legacy-keyless":
     "Nothing was changed: that file stays as it is. If your keychain (KDE's wallet, or GNOME Keyring) is locked or wasn't running, unlock or start it, then quit and reopen Channels. Only if its key is gone for good, from a reinstalled system or a deleted wallet, move that file out of its folder to start without those keys.",

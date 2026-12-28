@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import type { KeySources } from "../desktop/src/launcher-key.ts";
 import type { LegacyName } from "../desktop/src/legacy-store.ts";
-import { ebDataDir, openEbStore, plainNote, REFUSAL_ADVICE, unmarkedNote, v2Vault } from "../desktop/src/store-eb.ts";
+import { ebDataDir, openEbStore, plainNote, REFUSAL_ADVICE, unmarkedNote, v2Vault, waysBack } from "../desktop/src/store-eb.ts";
 import { isSealed, STORE_FILE, type StoreKey } from "../desktop/src/store-v2.ts";
 import { brokenStore, openStore as openStoreFile } from "../desktop/src/store.ts";
 
@@ -125,7 +125,25 @@ test("a deleted store whose key is marked is refused, and Electron's store plant
   const refused = await openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
   expect(refused.kind === "unreadable" && refused.why).toContain("the store was deleted");
   expect(s.asked).toEqual([]);
-  expect(s.done()).toBe(2);
+  expect(s.done()).toBe(1);
+});
+
+test("a deleted store keeps the launcher's key session open so the person's choice can use it, and the choice opens on the next start", async () => {
+  const { dir, home } = place();
+  const s = sources("electron-pw");
+  const start = () => openEbStore({ dir, keys: s.keys, home, platform: "darwin" });
+  await start();
+  rmSync(dir, { recursive: true, force: true });
+  expect(waysBack(await start())).toMatchObject({ previous: null, legacy: null });
+  const file = electronStore(home, { relayUrl: "https://old.example", channels: [] }, "electron-pw");
+  const ways = waysBack(await start());
+  expect(ways).toMatchObject({ previous: null, legacy: file });
+  expect(s.asked).toEqual([]);
+  expect(await ways?.take("legacy")).toBeNull();
+  const back = await start();
+  expect(back).toMatchObject({ kind: "open", json: { relayUrl: "https://old.example", channels: [] } });
+  expect(waysBack(back)).toBeNull();
+  expect(existsSync(file)).toBe(true);
 });
 
 test("a keychain that won't keep the ready mark: the store opens, and the note for the person says what that costs", async () => {
