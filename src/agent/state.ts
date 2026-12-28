@@ -411,7 +411,7 @@ export class SessionState {
         const fresh = page.messages.filter((e) => Number.isSafeInteger(e.seq) && e.seq > from && e.seq <= to).sort((a, b) => a.seq - b.seq);
         const last = fresh.at(-1)?.seq;
         if (last === undefined) return yield* new Rejected(`the relay sent nothing after #${from} while unread messages up to #${to} were still owed; nothing was marked read`);
-        for (const m of yield* Effect.forEach(fresh, (e) => this.ch.fx.decrypt(e))) if (m && !held.has(m.seq)) paged.push(m);
+        for (const m of yield* Effect.forEach(fresh, (e) => this.ch.fx.decryptToShow(e))) if (m && !held.has(m.seq)) paged.push(m);
         from = last;
       }
       return [...paged, ...messages];
