@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bookClient } from "@kiwi/core/book.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
@@ -92,7 +93,7 @@ async function personDesk(user: string): Promise<Desk & { key: Identity }> {
   return { host: storeDeviceHost(), ring, channels: () => store.channels, links: () => store.deviceLinks ?? [], person: () => person.pk, key: person };
 }
 
-async function laterDesk(first: Desk, user: string): Promise<Desk> {
+async function laterDesk(first: Desk, user: string): Promise<Desk & { restarted(): DeviceHost }> {
   const held: { device: Identity | null; links: DeviceLink[]; who: PublicPerson | null; seats: ChannelIdentityView[] } = { device: null, links: [], who: null, seats: [] };
   const base = { relayUrl: () => relay, token: async () => `dev:${user}`, who: () => held.who, label: () => "laptop", os: () => "Linux" };
   const enrollee = createEnrollee({ ...base, enrolled: (grant, device) => void Object.assign(held, { device, links: grant.links, who: grant.person }) });
@@ -105,16 +106,16 @@ async function laterDesk(first: Desk, user: string): Promise<Desk> {
   await first.host.confirm(e.id, status.digits);
   await enrollee.status();
   await enrollee.keep();
-  const host = createDeviceHost({
+  const deps = {
     ...base,
     person: () => null,
     device: () => held.device,
-    saveDevice: (d) => void (held.device = d),
+    saveDevice: (d: Identity) => void (held.device = d),
     links: () => held.links,
-    saveLinks: (l) => void (held.links = l),
+    saveLinks: (l: DeviceLink[]) => void (held.links = l),
     channels: () => held.seats.flatMap((c) => (c.code ? [{ label: c.label, code: c.code }] : [])),
     wipe: () => {},
-  });
+  };
   const ring = new Keyring({
     relay: () => relay,
     seats: () => held.seats,
@@ -125,7 +126,7 @@ async function laterDesk(first: Desk, user: string): Promise<Desk> {
     person: () => held.who?.pk ?? null,
     ...common,
   });
-  return { host, ring, channels: () => held.seats, links: () => held.links, person: () => held.who!.pk };
+  return { host: createDeviceHost(deps), restarted: () => createDeviceHost(deps), ring, channels: () => held.seats, links: () => held.links, person: () => held.who!.pk };
 }
 
 const make = async (desk: Desk, user: string, name: string): Promise<string> => (await desk.ring.create(name, `dev:${user}`, { name: "Jow" })).code!;
@@ -198,11 +199,11 @@ const link = (desk: Desk, code: string): Channel => {
   return new Channel(channelAccess(seat)!, relay, { name: seat.idName ?? seat.label, pk: seat.pk, sk: seat.sk });
 };
 
-async function refusing(path: string, answer: () => Response, run: () => Promise<unknown>): Promise<{ refused: number }> {
+async function refusing(path: string, answer: () => Response, run: () => Promise<unknown>, only?: string): Promise<{ refused: number }> {
   const real = globalThis.fetch;
   let refused = 0;
   const fake = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    if (!new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(path)) return real(input, init);
+    if (!new URL(input instanceof Request ? input.url : String(input)).pathname.endsWith(path) || (only && only !== (init?.method ?? "GET"))) return real(input, init);
     refused++;
     return answer();
   };
@@ -272,6 +273,51 @@ describe("a signed-in phone follows the desktop's channels", () => {
     expect(await settle([desk, laptop], has(second))).toBe(true);
   });
 
+  test("a new computer sends its channels even when the one that approved it closed right after", async () => {
+    const user = "handover";
+    const desk = await personDesk(user);
+    await make(desk, user, "first");
+    await desk.host.poll();
+    const laptop = await laterDesk(desk, user);
+    await signInPhone(laptop, user);
+    const second = await make(laptop, user, "second");
+    await laptop.host.poll();
+    expect((await laptop.host.news())?.unsent).toBeUndefined();
+    expect(await settle([laptop], has(second))).toBe(true);
+  });
+
+  test("a renewed computer the relay still holds as expired sends nothing over its earlier list, so a channel left elsewhere stays left", async () => {
+    const user = "renewed";
+    const desk = await personDesk(user);
+    const stays = await make(desk, user, "stays");
+    const shared = await make(desk, user, "shared");
+    await signInPhone(desk, user);
+    const laptop = await laterDesk(desk, user);
+    laptop.channels().push(desk.channels().find((c) => c.code === shared)!);
+    await desk.host.poll();
+    await laptop.host.poll();
+    expect(await settle([desk], () => has(stays)() && has(shared)())).toBe(true);
+    await desk.ring.forget(shared);
+    expect(await settle([desk], lacks(shared))).toBe(true);
+    const slots = async () => (await bookClient(relay, store.device!, desk.person()).slots())!.map((s) => [s.device, s.at]);
+    const before = await slots();
+    await desk.host.renew((await laptop.host.list())!.find((d) => d.thisOne)!.id);
+    const back = laptop.restarted();
+    const expired = () => Response.json({ error: "only the person's own devices read their channel book" }, { status: 403 });
+    const { refused } = await refusing("/book", expired, () => back.share(), "GET");
+    expect(refused).toBe(1);
+    expect((await back.news())?.unsent).toBe("relay");
+    expect(await slots()).toEqual(before);
+    for (let i = 0; i < 5; i++) await phone({ op: "nudge" });
+    expect(lacks(shared)()).toBe(true);
+    await desk.host.poll();
+    await back.share();
+    expect((await back.news())?.unsent).toBeUndefined();
+    await phone({ op: "nudge" });
+    await Bun.sleep(300);
+    expect(lacks(shared)()).toBe(true);
+  });
+
   test("a channel made or deleted is sent at once, with no round of the window's own", async () => {
     const desk = await personDesk("once");
     const first = await make(desk, "once", "first");
@@ -312,6 +358,14 @@ describe("a signed-in phone follows the desktop's channels", () => {
     expect((await desk.host.news())?.unsent).toBe("relay");
     await desk.host.share();
     expect((await desk.host.news())?.unsent).toBeUndefined();
+    const again = storeDeviceHost();
+    const unread = await refusing(
+      "/book",
+      () => Response.json({ error: "away" }, { status: 503 }),
+      () => again.share(),
+    );
+    expect(unread.refused).toBe(1);
+    expect((await again.news())?.unsent).toBe("relay");
   });
 
   test("the desktop says so when it isn't signed in", async () => {
