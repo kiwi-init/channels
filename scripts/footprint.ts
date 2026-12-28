@@ -974,7 +974,10 @@ async function main(): Promise<void> {
         detached: process.platform !== "win32",
       });
       const placed = (): boolean => fs.existsSync(kiwiBin) && !(upgrade && OLD_VERSIONS.includes(path.basename(path.dirname(fs.realpathSync(kiwiBin)))));
-      await until(async () => placed() && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
+      await until(async () => placed() && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000).catch((e: unknown) => {
+        const said = appLogErrors(home, [...skip, path.join(home, ".kiwi")]).slice(0, 5);
+        throw new Error(`${e instanceof Error ? e.message : String(e)}; the app's main.log ${said.length ? `has:\n${said.join("\n")}` : "has no errors"}`);
+      });
     } else {
       fs.mkdirSync(path.dirname(kiwiBin), { recursive: true });
       fs.copyFileSync(values.cli!, kiwiBin);

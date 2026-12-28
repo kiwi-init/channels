@@ -384,10 +384,10 @@ else {
     lockSession();
     attachKeys((m) => keys.tell(m));
     const broken = brokenStore();
-    if (broken) logMainLine(`the window says the store can't be read instead of starting over it: ${broken.message}`);
+    if (broken) logMainError(broken);
     else keys.start();
     listen();
-    if (!broken) void keepDaemon(() => quitting).catch(logMainError);
+    void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged && process.platform === "linux") keepMenuEntry();
     if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
