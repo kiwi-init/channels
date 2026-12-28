@@ -42,6 +42,7 @@ export const channelCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
       if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
+      if (!URL.canParse(s.cfg.relay)) return yield* die(`the relay's address kept for "${s.alias}" can't be read (${s.cfg.relay}), so nothing was forgotten`);
       const at = new URL(s.cfg.relay).origin;
       const proxied = throughProxy(at);
       const first = proxied ? null : yield* Effect.promise(() => reach(at));
@@ -66,7 +67,12 @@ export const channelCommands: Record<string, Command> = {
         return out(`the relay at ${at} couldn't be reached, so it may still list ${s.me}, with its tasks in its name. To come back, ${s.me} needs a new join code from the owner`);
       }
       const unreached = yield* s.ch.fx.unreached();
-      if (unreached) return yield* die(proxied ? `couldn't reach the relay at ${at} through the proxy set here (${reason(unreached)}), so nothing was forgotten` : isThere(at, reason(unreached)));
+      if (unreached)
+        return yield* die(
+          proxied
+            ? `couldn't reach the relay at ${at} through the proxy set here (${reason(unreached)}), so nothing was forgotten. To try without it, unset HTTP_PROXY and HTTPS_PROXY (also in small letters) for this one command and run it again`
+            : isThere(at, reason(unreached)),
+        );
       const back = yield* s.handBack().pipe(
         Effect.catch((e) =>
           Effect.sync((): number[] => {

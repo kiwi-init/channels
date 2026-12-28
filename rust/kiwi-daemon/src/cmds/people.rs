@@ -4,11 +4,10 @@
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
-use crate::session::http::connects;
+use crate::session::http::{Url, connects};
 use crate::session::people::{
     Keys, Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, PRIVATE_LEFT, forget_member, keys_in,
 };
-use crate::session::relay_api::origin_of;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
@@ -152,7 +151,8 @@ fn answers_badly(at: &str, why: &str) -> Failure {
     ))
 }
 
-async fn stays_away(at: &str, mut why: String, f: &Frames) -> Result<(), Failure> {
+async fn stays_away(relay: &Url, mut why: String, f: &Frames) -> Result<(), Failure> {
+    let at = relay.origin();
     f.err(&format!(
         "kiwi: no connection to the relay at {at} ({why}). Trying for {} s whether it comes back; until then nothing is forgotten",
         TRIES_FOR.as_secs()
@@ -160,8 +160,8 @@ async fn stays_away(at: &str, mut why: String, f: &Frames) -> Result<(), Failure
     let end = Instant::now() + TRIES_FOR;
     loop {
         let last = Instant::now() >= end;
-        match connects(at, ONE_TRY).await {
-            Ok(()) => return Err(answers_badly(at, &why)),
+        match connects(relay, ONE_TRY).await {
+            Ok(()) => return Err(answers_badly(&at, &why)),
             Err(_) if last => return Ok(()),
             Err(e) => why = e,
         }
@@ -269,15 +269,21 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             p.display()
         )));
     }
-    let at = origin_of(&s.access.relay);
-    if let Err(why) = connects(&at, ONE_TRY).await {
+    let relay = Url::parse(&s.access.relay).ok_or_else(|| {
+        fail(format!(
+            "the relay's address kept for \"{alias}\" can't be read ({}), so nothing was forgotten",
+            s.access.relay
+        ))
+    })?;
+    let at = relay.origin();
+    if let Err(why) = connects(&relay, ONE_TRY).await {
         let Some(f) = frames else {
             return Err(fail(format!(
                 "couldn't reach the relay at {at} ({why}), so nothing was forgotten: it may only be down for a moment. If it is gone for good, `kiwi leave --here {flags}` forgets the channel on this computer only; the relay may still list {me}"
             )));
         };
         tokio::select! {
-            away = stays_away(&at, why, f) => away?,
+            away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
         let gone = forget_here(shared, &alias, &me, &room)?;

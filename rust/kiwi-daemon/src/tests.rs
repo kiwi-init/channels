@@ -1153,6 +1153,21 @@ fn one_connection_is_enough_to_keep_the_channel_even_when_every_later_one_fails(
 }
 
 #[test]
+fn an_address_that_cannot_be_read_is_not_a_relay_that_is_gone() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let _d = in_channels(h, &[("away", "https://::1", &["ann"])]).await;
+        for here in [false, true] {
+            let left = leaves(h, "away", "ann", here).await;
+            let why = left["error"].as_str().unwrap();
+            assert!(why.contains("can't be read (https://::1)"), "{why}");
+            assert!(has_key(h, "away", "ann"));
+        }
+    });
+}
+
+#[test]
 fn a_relay_that_comes_back_in_time_and_a_caller_that_stops_both_keep_the_channel() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();

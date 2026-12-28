@@ -165,7 +165,7 @@ pub enum Answer {
     Unchanged,
 }
 
-pub(crate) fn origin_of(relay: &str) -> String {
+fn origin_of(relay: &str) -> String {
     http::Url::parse(relay)
         .map(|u| u.origin())
         .unwrap_or_else(|| relay.trim_end_matches('/').to_string())
