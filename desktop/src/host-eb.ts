@@ -66,8 +66,7 @@ export const ebHost: Host = {
     ready: () => true,
     relaunch: (execPath) => {
       const after = relaunchAfter(process.pid, execPath, process.env);
-      const testHome = KIWI_EB_TEST ? { CFFIXED_USER_HOME: process.env.CFFIXED_USER_HOME } : {};
-      spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: { ...childEnv(after.env), ...testHome } }).unref();
+      spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: childEnv(after.env, KIWI_EB_TEST ? ["CFFIXED_USER_HOME"] : []) }).unref();
     },
     onQuit: (fn) => Electrobun.events.on("before-quit", fn),
   },
