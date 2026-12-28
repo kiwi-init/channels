@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 
-import { onAnnounce, type Tone } from "~/kit/toasts"
+import { onAnnounce } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import { enrollingNow } from "~/live/account"
 import { enrollBegin, enrollCancel, enrollKeep, type EnrollDone } from "~/live/account-rare"
 

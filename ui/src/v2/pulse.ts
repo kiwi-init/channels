@@ -12,6 +12,8 @@ export function pulseWords(state: AgentState, name: string, line?: NowLine): { s
         ? t("v2.pulse.asleep", { name })
         : state.kind === "off"
           ? t("v2.lead.side.off", { name })
-          : `${name} · ${line?.text ?? lineOf(state).word}`
+          : state.kind === "stopped"
+            ? t("v2.lead.side.stopped", { name })
+            : `${name} · ${line?.text ?? lineOf(state).word}`
   return { shown: words, spoken: words }
 }

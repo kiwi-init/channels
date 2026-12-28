@@ -69,6 +69,8 @@ const words = {
   "live.account.approve.needs.update": "approving a device needs the next Channels update",
   "live.account.device.added": "{label} is one of your devices now",
   "live.account.digits.mismatch": "Turned it away: the digits didn't match",
+  "live.account.start.needs.update": "update the desktop app to start over",
+  "live.account.start.cancelled": "Start-over cancelled",
   "live.account.github.desktop": "Linking GitHub needs the Channels desktop app",
   "live.account.github.signed.in": "Signed in with GitHub as {login}",
   "live.account.relay.desktop": "only the desktop app can change its relay",

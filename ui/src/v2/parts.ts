@@ -57,11 +57,11 @@ export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: P
   return (m) => !!m.system || !agents.has(m.from)
 }
 
-export type LeadState = "working" | "deaf" | "off" | null
+export type LeadState = "working" | "deaf" | "stopped" | "off" | null
 
 export const leadStateOf = (lead: string | null, agents: readonly Pick<HomeAgent, "name" | "state">[]): LeadState => {
   const state = lead ? agents.find((a) => a.name === lead)?.state : undefined
-  return state === "working" || state === "deaf" ? state : state === "away" ? "off" : null
+  return state === "working" || state === "deaf" || state === "stopped" ? state : state === "away" ? "off" : null
 }
 
 export interface ProjectCard {
@@ -125,6 +125,7 @@ export function gripKey(key: string, width: number, column: { min: number; max: 
 export function leadGone(card: Pick<ProjectCard, "lead" | "coordinator">): string | undefined {
   if (!card.coordinator) return undefined
   if (card.lead === "deaf") return t("live.receipts.silent", { names: card.coordinator, count: 1 })
+  if (card.lead === "stopped") return t("v2.lead.side.stopped", { name: card.coordinator })
   return card.lead === "off" ? t("v2.lead.side.off", { name: card.coordinator }) : undefined
 }
 

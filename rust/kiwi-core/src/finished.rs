@@ -1,6 +1,10 @@
 //! Port of packages/core/src/finished.ts: whether an agent was ended.
 
+use crate::membership::inline_text;
 use crate::state::ChannelState;
+
+/// The note of an agent a person stopped; any other text is why it was ended.
+pub const STOPPED: &str = "stopped";
 
 pub fn ended_key(name: &str) -> String {
     format!("ended.{name}")
@@ -15,4 +19,15 @@ pub fn ended_at(state: &ChannelState, name: &str) -> Option<i64> {
 
 pub fn is_ended(state: &ChannelState, name: &str) -> bool {
     ended_at(state, name).is_some()
+}
+
+/// `endWords`: what status says of an agent that was stopped or ended.
+pub fn end_words(state: &ChannelState, name: &str) -> Option<String> {
+    ended_at(state, name)?;
+    let why = &state.facts.get(&ended_key(name))?.value;
+    Some(if why == STOPPED {
+        STOPPED.to_owned()
+    } else {
+        format!("ended: {}", inline_text(why, 200))
+    })
 }

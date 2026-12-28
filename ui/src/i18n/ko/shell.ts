@@ -59,6 +59,7 @@ export default {
   "shell.sidebar.needs.person": "사람이 필요함",
   "shell.updates.sign.in.ask": "{name}에서 내 계정으로 로그인하려고 합니다",
   "shell.updates.review": "확인",
+  "shell.updates.start.ask": "{device}에서 내 GitHub 계정으로 새로 시작하기를 요청했습니다",
   "shell.updates.moved": "Channels가 {path}(으)로 이동했습니다",
   "shell.updates.moved.old.copy": "이전 사본은 삭제해도 됩니다:",
   "shell.updates.moved.delete.copy": "다운로드한 사본은 삭제해도 됩니다.",

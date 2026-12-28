@@ -59,6 +59,7 @@ export default {
   "shell.sidebar.needs.person": "人の対応が必要",
   "shell.updates.sign.in.ask": "{name} があなたとしてサインインしようとしています",
   "shell.updates.review": "確認",
+  "shell.updates.start.ask": "{device} があなたのGitHubアカウントでのやり直しを申請しました",
   "shell.updates.moved": "Channels は {path} に移動しました",
   "shell.updates.moved.old.copy": "古いコピーは削除できます:",
   "shell.updates.moved.delete.copy": "ダウンロードしたコピーは削除できます。",

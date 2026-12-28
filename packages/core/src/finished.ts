@@ -1,10 +1,22 @@
+import { inlineText } from "./membership.ts";
 import type { ChannelState } from "./state/types.ts";
 
 export const endedKey = (name: string): string => `ended.${name}`;
 
-export function isEnded(state: Pick<ChannelState, "facts" | "members">, name: string): boolean {
+export const STOPPED = "stopped";
+
+export const endHolds = (note: { at: number } | undefined, joined = 0): boolean => !!note && joined <= note.at;
+
+function endOf(state: Pick<ChannelState, "facts" | "members">, name: string): string | null {
   const fact = state.facts.get(endedKey(name));
-  return !!fact && (state.members.get(name)?.joined ?? 0) <= fact.ts;
+  return fact && endHolds({ at: fact.ts }, state.members.get(name)?.joined) ? fact.value : null;
+}
+
+export const isEnded = (state: Pick<ChannelState, "facts" | "members">, name: string): boolean => endOf(state, name) !== null;
+
+export function endWords(state: Pick<ChannelState, "facts" | "members">, name: string): string | null {
+  const why = endOf(state, name);
+  return why === null || why === STOPPED ? why : `ended: ${inlineText(why, 200)}`;
 }
 
 export interface Finished {
@@ -22,12 +34,4 @@ export function finishedAgents(state: Pick<ChannelState, "members" | "tasks">, s
     out.push({ name, tasks: owned.map((t) => t.id).sort((a, b) => a - b) });
   }
   return out;
-}
-
-export function endedNow(fact: { at: number } | undefined, turns: readonly { at: number; session: string }[], joined?: number): boolean {
-  if (!fact || (joined !== undefined && joined > fact.at)) return false;
-  const after = turns.filter((turn) => turn.at > fact.at);
-  if (after.length > 1) return false;
-  const before = turns.findLast((turn) => turn.at <= fact.at);
-  return !after[0] || !before || after[0].session === before.session;
 }
