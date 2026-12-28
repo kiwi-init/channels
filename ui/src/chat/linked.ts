@@ -40,7 +40,7 @@ const NAME_GOES_ON = /[\p{L}\p{N}\p{M}_\\-]|[./][\p{L}\p{N}]/uy
 const NAME_BEFORE = /[\p{L}\p{N}\p{M}_.@\\/-]$/u
 const MARKUP = /[\\`*[\]<>|~]|^_|_$/
 
-type Named = { name: string; display?: string | undefined }
+type Named = { name: string; display?: string | undefined; called?: string | undefined }
 
 export type Picks = Map<string, string>
 
@@ -49,14 +49,15 @@ export function mentionNames(
   former: readonly Named[] = []
 ): { typed: (handle: string, picks?: Picks) => string; sent: (text: string, picks?: ReadonlyMap<string, string>) => string } {
   const fold = (s: string) => s.toLowerCase()
+  const saidOf = (p: Named) => [p.display, p.called].filter((said): said is string => !!said && fold(said) !== fold(p.name))
   const taken = new Map<string, number>()
   const count = (key: string) => taken.set(key, (taken.get(key) ?? 0) + 1)
   for (const p of [...people, ...former]) {
     count(fold(p.name))
-    if (p.display && fold(p.display) !== fold(p.name)) count(fold(p.display))
+    for (const said of saidOf(p)) count(fold(said))
   }
-  const nicks = people.flatMap((p) => (p.display && fold(p.display) !== fold(p.name) && taken.get(fold(p.display)) === 1 ? [{ display: p.display, handle: p.name }] : []))
-  const displayOf = new Map(people.map((p) => [p.name, p.display]))
+  const nicks = people.flatMap((p) => saidOf(p).flatMap((display) => (taken.get(fold(display)) === 1 ? [{ display, handle: p.name }] : [])))
+  const displayOf = new Map(people.map((p) => [p.name, p.called ?? p.display]))
   const sent = (text: string, picks: ReadonlyMap<string, string> = new Map()) => {
     const known = [...[...picks].map(([display, handle]) => ({ display, handle })), ...nicks.filter((n) => !picks.has(fold(n.display)))].sort((a, b) => b.display.length - a.display.length)
     let result = ""

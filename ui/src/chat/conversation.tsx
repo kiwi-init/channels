@@ -1,10 +1,10 @@
-import { Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
 import { Composer, type Draft } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
-import { FlatFeed } from "~/chat/flat"
+import { FlatFeed, replyNextAt } from "~/chat/flat"
 import { showActivity } from "~/chat/activity"
 import { splitUpdates } from "~/chat/split-updates"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
@@ -55,6 +55,8 @@ const QUIET_MS = 120
 const HAND_MS = 1000
 const STILL_MS = 150
 const WHOLE_MS = 1000
+
+type Gap = ComponentType<{ after: string; from: number; to: number | null }>
 
 interface Span {
   top: number | null
@@ -171,6 +173,7 @@ export function Conversation({
   quiet,
   flat = false,
   deck,
+  gap,
 }: {
   channel: Channel
   jump: Jump | null
@@ -179,6 +182,7 @@ export function Conversation({
   quiet?: boolean
   flat?: boolean
   deck?: (draft: Draft) => ReactNode
+  gap?: Gap
 }) {
   const nav = useNav()
   const actions = useActions()
@@ -234,7 +238,7 @@ export function Conversation({
               <div className="feed" />
             </div>
           ) : (
-            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
+            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} gap={gap} />
           )}
           {where.kind === "theirs" ? (
             <ReadOnly channel={channel} between={where.between} />
@@ -255,6 +259,7 @@ function Feed({
   doc,
   keep,
   quiet,
+  gap: Gap,
 }: {
   channel: Channel
   where: Where
@@ -263,6 +268,7 @@ function Feed({
   doc: string | null
   keep?: ((m: Message) => boolean) | undefined
   quiet?: boolean | undefined
+  gap?: Gap | undefined
 }) {
   const actions = useActions()
   const since = channel.since
@@ -756,6 +762,11 @@ function Feed({
                   const afterFold = !!prev && !talkOpen(chatter.get(prev.seq))
                   return (
                     <Fragment key={keys[i]}>
+                      {Gap && prev && (
+                        <Suspense fallback={null}>
+                          <Gap after={prev.from} from={prev.at} to={m.at} />
+                        </Suspense>
+                      )}
                       {(i === 0 || !sameDay(list[i - 1]?.at ?? 0, m.at)) && (
                         <p className="day">
                           <span>{day(m.at)}</span>
@@ -793,12 +804,18 @@ function Feed({
                             tasks={tasks}
                             quote={quoteOf(list, i, bySeq)}
                             onQuote={onQuote}
+                            replyNext={replyNextAt(list, i)}
                           />
                         )
                       )}
                     </Fragment>
                   )
                 })}
+            {Gap && last && following && (
+              <Suspense fallback={null}>
+                <Gap after={last.from} from={last.at} to={null} />
+              </Suspense>
+            )}
             {compact && foldAt === undefined && (
               <Suspense fallback={null}>
                 <HistoryFold channel={channel} compact={compact} earlier={earlier} onToggle={toggleEarlier} names={names} tasks={tasks} onQuote={onQuote} />

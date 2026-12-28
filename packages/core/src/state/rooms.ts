@@ -20,6 +20,8 @@ const SLUG_RE = /[^a-z0-9]+/g;
 
 export const specRoomId = (ask: number): string => `spec:${ask}`;
 
+export const withoutDeletedName = (room: Room, deleted: ReadonlyMap<number, number>): Room => (room.spec !== undefined && deleted.has(room.spec) ? { ...room, name: `spec-${room.spec}` } : room);
+
 export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, head: Pick<AskHead, "goal" | "words"> | undefined, by: string, at: number): Room {
   const id = specRoomId(spec.ask);
   const slug =

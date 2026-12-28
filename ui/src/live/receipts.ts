@@ -31,9 +31,12 @@ export function receiptsOf(
     const root = state.threadOf.get(m.seq) ?? m.seq
     return messages.some((x) => x.seq > m.seq && x.kind !== "event" && from.includes(x.from) && (x.re?.includes(m.seq) || state.threadOf.get(x.seq) === root))
   }
+  const others = [...new Set(messages.map((x) => x.from))].filter((name) => name !== me)
   for (const m of new Set(last.values())) {
     const on = onItOf(m, state, marks, pkOf, busy, replied(m), now)
-    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), receiptOf(m, state, marks, pkOf, reached), time)
+    const seen = receiptOf(m, state, marks, pkOf, reached)
+    const answered = (seen?.kind === "read" || seen?.kind === "everyone") && replied(m)(others)
+    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), answered ? null : seen, time)
     if (said) out.set(m.seq, said)
   }
   return out

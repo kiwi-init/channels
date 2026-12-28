@@ -280,6 +280,8 @@ impl Turns {
         } else {
             (text, standing)
         };
+        let harness = self.runners.provider(id);
+        crate::agent_session::tape_prompt(&self.home, id, &harness, &text);
         match standing {
             Some(standing) => {
                 self.runners.briefed(id);
@@ -589,6 +591,10 @@ impl Harness for Supervised {
         self.active.lock().unwrap().contains(&id)
     }
 
+    fn hosted_session(&self, channel: &str, agent: &str) -> Option<String> {
+        self.runners.session(&agent_id(channel, agent))
+    }
+
     fn ended_notify(&self) -> Option<Arc<Notify>> {
         Some(self.ended.clone())
     }
@@ -640,6 +646,7 @@ async fn keep_sessions(
     runners: crate::runner_live::Runners,
     turns: Turns,
 ) {
+    let mut tapes = crate::agent_session::Tapes::new(&home);
     while let Some(e) = events.recv().await {
         match &e {
             SupEvent::Spawned { agent, .. } => runners.began(agent),
@@ -662,6 +669,7 @@ async fn keep_sessions(
         }
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
+            tapes.event(agent, &runners.provider(agent), event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
                 turns.after(agent);
             }
@@ -718,7 +726,9 @@ async fn keep_sessions(
         }
         match &e {
             SupEvent::Agent { agent, event } => {
-                if let Some((_, name)) = split(agent) {
+                if let Some((_, name)) = split(agent)
+                    && !event.is_detail()
+                {
                     append_agent_log(&home, name, &event.log_line());
                 }
             }

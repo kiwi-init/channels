@@ -124,7 +124,6 @@ export default {
   "specs.read.planning": "{who} 계획 중",
   "specs.read.starts.when.free": "에이전트가 비면 시작",
   "specs.read.free": "빈 에이전트 {count}",
-  "specs.read.none.free": "아직 빈 에이전트 없음",
   "specs.read.tasks.done": "작업 {total}개 중 {done}개 완료",
   "specs.read.waits.your.verdict": "내 판정 대기",
   "specs.read.waits.verdict": "{who} 판정 대기",

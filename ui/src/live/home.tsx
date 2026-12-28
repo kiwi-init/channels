@@ -11,7 +11,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { sendOptions } from "~/live/channel"
 import { dmRoomOf } from "~/live/dm"
-import { asksOf, factsOf, peopleOf } from "~/live/map"
+import { asksOf, factsOf, namesIn, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useStarting } from "~/live/starting"
 import { useBoard } from "~/live/board"
@@ -25,7 +25,6 @@ import { backWords, composerKey, giveBack } from "~/chat/drafts"
 import { stashText } from "~/chat/stash"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
-import { nicknamesOf } from "~/names"
 
 export function HomeMembers({ except = null }: { except?: string | null }) {
   const { channels } = useSecrets()
@@ -69,7 +68,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const tasks = useTasksNow(state, asks.held, me, messages)
   const board = useBoard(state)
   const specs = useMemo(() => specsOf(board, me), [board, me])
-  const nicknames = useMemo(() => nicknamesOf(state.members.values()), [state.members])
+  const nicknames = useMemo(() => namesIn(state), [state])
   const lead = state.lead
   const summary = useMemo(
     () =>

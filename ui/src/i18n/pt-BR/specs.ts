@@ -124,7 +124,6 @@ export default {
   "specs.read.planning": "{who} está planejando",
   "specs.read.starts.when.free": "começa quando um agente estiver livre",
   "specs.read.free": { one: "{count} livre", other: "{count} livres" },
-  "specs.read.none.free": "nenhum livre ainda",
   "specs.read.tasks.done": "{done} de {total} tarefas feitas",
   "specs.read.waits.your.verdict": "espera seu veredito",
   "specs.read.waits.verdict": "espera o veredito de {who}",

@@ -21,7 +21,25 @@ import { kept, useKept } from "~/live/keep"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
-import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
+import {
+  asksOf,
+  directsOf,
+  groupsOf,
+  issuesOf,
+  leftOutOf,
+  messagesOf,
+  factsOf,
+  formerOf,
+  namesIn,
+  rowCache,
+  nextOf,
+  peopleOf,
+  prsOf,
+  roomsOf,
+  taskMentionsOf,
+  theirsOf,
+  type Pending,
+} from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
 import { TASK_TICK_MS } from "~/tasks/tick"
@@ -56,7 +74,6 @@ import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, SendExtras, Where } from "~/model"
-import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
 import { v2Wanted } from "~/v2/flag"
 
@@ -182,8 +199,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
   )
-  const nicknameKey = [...state.members.values()].map((m) => `${m.name}\u0000${m.display ?? ""}`).join("\n")
-  const nicknames = useMemo(() => nicknamesOf(nicknameKey ? nicknameKey.split("\n").map((line) => ({ name: line.split("\u0000")[0] ?? "", display: line.split("\u0000")[1] })) : []), [nicknameKey])
+  const nicknames = useStable(useMemo(() => namesIn(state), [state]))
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const mine = useMemo(() => new Set(pending.some((p) => owedAgain(p) && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])

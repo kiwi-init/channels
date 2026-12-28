@@ -1,5 +1,4 @@
 import "~/i18n/en/live-later"
-import { memberName } from "@kiwi/app/format.ts"
 import { ANYONE, approveTask as approving, cancelTask as cancelling, changeReviewer, closeLanding, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
@@ -16,6 +15,7 @@ import { t } from "~/i18n/i18n"
 import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
 import { ownPrefs, setPrefs } from "~/live/prefs"
+import { nameIn } from "~/live/map"
 import { muteKey } from "~/live/mute"
 import { event, memberOf, need, owner } from "~/live/run"
 import type { Run } from "~/live/store"
@@ -38,7 +38,7 @@ export async function askCompact(code: string): Promise<void> {
   const run = need(code)
   const lead = run.state.lead && run.state.lead !== run.me ? run.state.lead : null
   await run.send(SENT.compactAsk, lead ? { to: [lead], kind: "ask" } : { kind: "ask" })
-  announce(lead ? t("live.rare.asked.summary", { name: memberName(run.state.members.get(lead), lead) }) : t("live.rare.asked.agents.summary"))
+  announce(lead ? t("live.rare.asked.summary", { name: nameIn(run.state, lead) }) : t("live.rare.asked.agents.summary"))
 }
 
 export async function cancelTask(code: string, id: number, why: string): Promise<void> {

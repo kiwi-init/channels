@@ -207,6 +207,7 @@ interface RowProps {
   quote?: Message | number
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
+  replyNext?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
@@ -217,7 +218,17 @@ const chip = (c: Channel, id: number | undefined): string => {
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
-  if (a.m !== b.m || a.compact !== b.compact || a.names !== b.names || a.tasks !== b.tasks || a.inThread !== b.inThread || a.quote !== b.quote || a.onQuote !== b.onQuote) return false
+  if (
+    a.m !== b.m ||
+    a.compact !== b.compact ||
+    a.names !== b.names ||
+    a.tasks !== b.tasks ||
+    a.inThread !== b.inThread ||
+    a.quote !== b.quote ||
+    a.onQuote !== b.onQuote ||
+    a.replyNext !== b.replyNext
+  )
+    return false
   const x = a.channel
   const y = b.channel
   if (x === y) return true
@@ -231,7 +242,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -376,7 +387,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         )}
         <Reacts channel={channel} m={m} />
-        {m.thread && threaded && (
+        {m.thread && threaded && !replyNext && (
           <button type="button" className="msg-thread" onClick={openThread}>
             <span className="msg-thread-n">{t("chat.message.thread.replies", { count: m.thread.replies })}</span>
             <span className="dim">
