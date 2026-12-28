@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
 import { seatBudget } from "../src/hooks/answer.ts";
+import { LISTENS_ON, LISTENS_ONCE } from "../src/hooks/reach.ts";
 import { startRelay } from "../src/relay/bun.ts";
 
 setDefaultTimeout(90_000);
@@ -205,6 +206,7 @@ describe("Kimi Code keeps its own listener running", () => {
     expect(deaf.err).toContain("If you are a subagent, ignore this and end your turn.");
 
     const listener = kimi.background(["join"]);
+    await until(() => listener.err().includes(LISTENS_ONCE), "the listener saying that it listens");
     await until(async () => (await listenersOf(h, me)).some((l) => l.pid === kimi.pid && l.harness === "kimi"), "the listener held for this Kimi session");
     const armed = await kimi.hook(["hook", "kimi-stop"], stopInput);
     expect(armed).toEqual({ code: 0, out: "", err: "" });
@@ -552,12 +554,25 @@ describe("Grok on its background service, which has no monitor tool", () => {
     const again = spawn(h, ["join"], G);
     shells.push(again);
     const second = bothStreams(again);
+    await until(() => second().includes(LISTENS_ON), "the new listener saying that it listens");
     await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the new listener held");
     expect(await stop({ description: told[2] })).toBeNull();
     expect(matched(second())).toEqual([]);
     await ok(owner, ["send", "--to", me, "after the restart"]);
     await until(() => second().includes("after the restart"), "the message in the new output file");
     expect(matched(second())).toHaveLength(1);
+
+    process.kill(-again.pid, "SIGKILL");
+    await again.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "the second listener gone");
+    await ok(owner, ["send", "--to", me, "while nothing listened"]);
+    const late = spawn(h, ["join"], G);
+    shells.push(late);
+    const third = bothStreams(late);
+    await until(() => third().includes("while nothing listened"), "the waiting message");
+    await ok(owner, ["send", "--to", me, "one more"]);
+    await until(() => third().includes("one more"), "the next message");
+    expect(third()).not.toContain("Nothing unread");
   });
 });
 
@@ -884,6 +899,7 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
 
     await ok(owner, ["send", "--to", me, "wakes the agy listener"]);
     expect(await new Response(listener.stdout).text()).toContain("wakes the agy listener");
+    expect(await new Response(listener.stderr).text()).toContain(LISTENS_ONCE);
     expect(await listener.exited).toBe(0);
     await until(async () => (await listenersOf(h, me)).length === 0, "the listener gone");
     expect((await stop())?.decision).toBe("continue");

@@ -973,6 +973,8 @@ async fn read_waiting(
         Some("kimi" | "cursor" | "zcode" | "agy" | "mcode" | "grok")
     );
     if listens {
+        read.args
+            .insert(super::talk_stream::SAYS_LISTENING.into(), json!(true));
         if let Some(r) = super::talk_stream::cmd(shared, f, &read).await {
             return Ok(r?);
         }

@@ -41,6 +41,8 @@ export class SessionListen extends SessionState {
       const seen = yield* cursor.seen(this.alias, this.me);
       const aside = <E, R2>(e: Effect.Effect<unknown, E, R2>) => Effect.forkScoped(Effect.ignoreCause(e));
 
+      if (opts.onNothingUnread && !messages.some((m) => m.seq > since && !seen.has(m.seq) && this.wants(m, state, opts))) yield* opts.onNothingUnread;
+
       let readTo = 0;
       let saidTo = 0;
       let held = false;

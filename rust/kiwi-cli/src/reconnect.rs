@@ -108,7 +108,8 @@ impl Plan {
 
     fn saw(&mut self, f: &Map<String, Value>) -> bool {
         match self {
-            Plan::OneShot | Plan::Listen { .. } => true,
+            Plan::OneShot => true,
+            Plan::Listen { .. } => f.get("message").and_then(|m| m.get("err")).is_none(),
             Plan::Join(j) => j.saw(f),
         }
     }
@@ -345,6 +346,15 @@ mod tests {
         assert_eq!(again["args"], json!({"shown": 3}));
         let (_, third) = Plan::of(&again).after_loss(&again, 4).unwrap();
         assert_eq!(third["args"], json!({"shown": 7}));
+    }
+
+    #[test]
+    fn a_status_line_is_not_a_message_the_listener_has_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {}}));
+        let mut plan = Plan::of(&b);
+        let f = |v: Value| body(json!({"id": 1, "message": v}));
+        assert!(!plan.saw(&f(json!({"err": "Nothing unread. Listening"}))));
+        assert!(plan.saw(&f(json!({"line": "#3 bob: hi"}))));
     }
 
     #[test]

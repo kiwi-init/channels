@@ -24,6 +24,9 @@ export const GROK_SHOWS = 90;
 export const GROK_LISTENER_ENDS =
   "This listener ends here: it has shown you 90 messages, and Grok wakes you at most 100 times for one command. Start it again the same way now. What comes in between stays unread and prints then.";
 
+export const LISTENS_ON = "Nothing unread. Listening: each message for you prints here as it arrives.";
+export const LISTENS_ONCE = "Nothing unread. Listening: this command ends when a message for you arrives.";
+
 export type ListenMode = "read" | "once" | "stream";
 
 const kimiServed = (who: Here) => who.harness === "kimi" && kimiServer(who.pid) && extraInstalled("kimi");
