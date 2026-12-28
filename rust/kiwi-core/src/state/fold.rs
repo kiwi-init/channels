@@ -45,7 +45,7 @@ use crate::state::people::{
 };
 use crate::state::places::{dm_place, summarize};
 use crate::state::repos::repos_of;
-use crate::state::rooms::{room_name, spec_room, spec_room_id};
+use crate::state::rooms::{room_name, spec_room, spec_room_id, without_deleted_name};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
 };
@@ -1307,7 +1307,8 @@ impl Cursor {
         }
         for (id, r) in known.iter() {
             if !c.rooms.contains_key(id) {
-                c.rooms.insert(id.clone(), r.clone());
+                c.rooms
+                    .insert(id.clone(), without_deleted_name(r.clone(), &c.deleted));
             }
         }
         if let Some(f) = &from {
@@ -1698,13 +1699,16 @@ impl Cursor {
         }
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
-            None => spec_room(
-                &self.rooms,
-                ask,
-                &spec.text,
-                self.ask_heads.get(&ask),
-                by,
-                at,
+            None => without_deleted_name(
+                spec_room(
+                    &self.rooms,
+                    ask,
+                    &spec.text,
+                    self.ask_heads.get(&ask),
+                    by,
+                    at,
+                ),
+                &self.deleted,
             ),
         };
         let mut next = spec.clone();
@@ -2502,6 +2506,10 @@ impl Cursor {
                             self.ask_heads.insert(t, head);
                         }
                         without_deleted(&mut self.duty_notes, &self.deleted);
+                        if let Some(room) = self.rooms.get(&spec_room_id(t)).cloned() {
+                            self.rooms
+                                .insert(room.id.clone(), without_deleted_name(room, &self.deleted));
+                        }
                     }
                 }
             }

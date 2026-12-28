@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { offDutyLines } from "@kiwi/core/duty.ts";
 import { askLine } from "@kiwi/core/format.ts";
-import { EVENT_OPS_VERSION, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { EVENT_OPS_VERSION, wellFormedEvent, type Event, type Message } from "@kiwi/core/protocol.ts";
 import { fold, handedOver, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { folded } from "@kiwi/core/state/fold-on.ts";
 
@@ -32,7 +32,7 @@ function baseOf(messages: Message[], from: FoldBase | null = null): FoldBase {
   return base;
 }
 
-const kept = (s: ChannelState) => ({ heads: [...s.askHeads.values()], offDuty: s.offDuty, tasks: [...s.tasks.values()] });
+const kept = (s: ChannelState) => ({ heads: [...s.askHeads.values()], offDuty: s.offDuty, tasks: [...s.tasks.values()], rooms: [...s.rooms.values()], roomOf: [...s.roomOf] });
 
 function everyWay(log: Message[]): ChannelState {
   const whole = fold(log, roster, NOW);
@@ -41,10 +41,10 @@ function everyWay(log: Message[]): ChannelState {
     expect(kept(fold(log.slice(cut), roster, NOW, null, null, baseOf(log.slice(0, cut))))).toEqual(kept(whole));
     const stepped = folded(log.slice(0, cut), roster, NOW);
     const was = stepped.state;
-    const before = JSON.stringify([...was.askHeads, was.offDuty]);
+    const before = JSON.stringify([...was.askHeads, was.offDuty, ...was.rooms]);
     const after = stepped.next(log.slice(cut), NOW);
     if (after) expect(kept(after)).toEqual(kept(whole));
-    expect(JSON.stringify([...was.askHeads, was.offDuty])).toBe(before);
+    expect(JSON.stringify([...was.askHeads, was.offDuty, ...was.rooms])).toBe(before);
   }
   return whole;
 }
@@ -66,6 +66,18 @@ function answeredOffDuty() {
   const lines = (s: ChannelState) => offDutyLines(s, out, c.log.length).join("\n");
   return { ...c, question, answer, lines };
 }
+
+function specced(title = "") {
+  const c = channel();
+  const spec = (words: string) => {
+    const ask = c.say("jon", words);
+    const v = c.ev("lead", { op: "spec.set", ask, text: `${title}## Done when\n- [ ] paint it` });
+    return { ask, approve: () => c.ev("jon", { op: "spec.approve", ask, v }), remove: () => c.ev("jon", { op: "msg.delete", seq: ask }) };
+  };
+  return { ...c, spec };
+}
+
+const named = (base: FoldBase, names: Record<string, string>): FoldBase => ({ ...base, rooms: base.rooms.map((r) => ({ ...r, name: names[r.id] ?? r.name })) });
 
 describe("the words of a deleted message leave the state", () => {
   test("a task's heading says [deleted]; the task keeps its own words and the goal keeps its name", () => {
@@ -111,6 +123,78 @@ describe("the words of a deleted message leave the state", () => {
       expect(kept(fold([], roster, NOW, null, null, base))).toEqual(whole);
       expect(kept(folded([], roster, NOW, null, null, base).state)).toEqual(whole);
       expect(JSON.stringify(baseOf([], base))).not.toContain("4711");
+    }
+  });
+});
+
+describe("a spec's room is called spec-N once the message it was asked in is deleted", () => {
+  test("deleted before the approval, after it, or with a title: the same name, and its talk stays in it", () => {
+    for (const title of ["", "# Paint the shed\n"])
+      for (const early of [true, false]) {
+        const c = specced(title);
+        const { ask, approve, remove } = c.spec("paint code 4711");
+        if (early) remove();
+        approve();
+        if (!early) {
+          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe(title ? "paint-the-shed" : "paint-code-4711");
+          remove();
+        }
+        const talk = c.say("ann", "which green?", { re: [ask] });
+        const s = everyWay(c.log);
+        expect(s.rooms.get("spec:1")).toMatchObject({ id: "spec:1", name: "spec-1", spec: ask });
+        expect(s.specs.get(ask)?.room).toBe("spec:1");
+        expect(s.roomOf.get(talk)).toBe("spec:1");
+      }
+  });
+
+  test("a delete that isn't the author's leaves the name, and no rename can reach a spec's room", () => {
+    const c = specced();
+    const { ask, approve } = c.spec("paint the shed");
+    approve();
+    c.ev("ann", { op: "msg.delete", seq: ask });
+    expect(fold(c.log, roster, NOW).rooms.get("spec:1")?.name).toBe("paint-the-shed");
+    expect(wellFormedEvent({ op: "room.rename", id: "shed", name: "The shed" })).toBe(true);
+    expect(wellFormedEvent({ op: "room.rename", id: "spec:1", name: "The shed" })).toBe(false);
+  });
+
+  test("a snapshot from an older version loses the name when it is read, also when it no longer has the words", () => {
+    for (const early of [true, false]) {
+      const c = specced();
+      const { ask, approve, remove } = c.spec("paint code 4711");
+      if (early) remove();
+      approve();
+      if (!early) remove();
+      const older = named(baseOf(c.log), { "spec:1": "paint-code-4711" });
+      const cut = c.log.length;
+      c.say("ann", "which green?", { re: [ask] });
+      c.say("jon", "dark");
+      for (const base of [older, { ...older, askHeads: [] }])
+        for (const until of [cut, c.log.length]) {
+          const whole = fold(c.log.slice(0, until), roster, NOW);
+          const read = fold(c.log.slice(cut, until), roster, NOW, null, null, base);
+          expect([...read.rooms]).toEqual([...whole.rooms]);
+          expect([...read.roomOf]).toEqual([...whole.roomOf]);
+          expect([...folded(c.log.slice(cut, until), roster, NOW, null, null, base).state.rooms]).toEqual([...whole.rooms]);
+          expect(JSON.stringify(baseOf(c.log.slice(cut, until), base).rooms)).not.toContain("4711");
+        }
+    }
+  });
+
+  test("two specs asked in the same words: the deleted one shows none of them, and both keep their ids and their talk", () => {
+    const c = specced();
+    const a = c.spec("paint shed");
+    a.approve();
+    a.remove();
+    const b = c.spec("paint shed");
+    b.approve();
+    const older = named(baseOf(c.log), { "spec:1": "paint-shed", [`spec:${b.ask}`]: `paint-shed-${b.ask}` });
+    const cut = c.log.length;
+    const talk = [a, b].map(({ ask }) => c.say("ann", "which green?", { re: [ask] }));
+    const read = fold(c.log.slice(cut), roster, NOW, null, null, older);
+    for (const s of [everyWay(c.log), read]) {
+      expect(s.rooms.get("spec:1")?.name).toBe("spec-1");
+      expect([...s.rooms.keys()]).toEqual(["general", "spec:1", `spec:${b.ask}`]);
+      expect(talk.map((seq) => s.roomOf.get(seq))).toEqual(["spec:1", `spec:${b.ask}`]);
     }
   });
 });

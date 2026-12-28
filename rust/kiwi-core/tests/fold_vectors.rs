@@ -313,7 +313,7 @@ fn folded_steps_on_like_fold() {
 fn a_base_that_still_holds_deleted_words_loses_them() {
     use kiwi_core::state::fold::fold_with_base;
     use kiwi_core::state::types::{DutyNote, FoldBase, Roster};
-    let (mut heads, mut answers) = (0, 0);
+    let (mut heads, mut answers, mut rooms) = (0, 0, 0);
     for c in cases()
         .iter()
         .filter(|c| c["test"] == "deleted-words.test.ts")
@@ -341,6 +341,12 @@ fn a_base_that_still_holds_deleted_words_loses_them() {
                 answers += 1;
             }
         }
+        for r in &mut base.rooms {
+            if r.spec.is_some_and(|ask| gone.contains(&ask)) {
+                r.name = "paint-code-4711".into();
+                rooms += 1;
+            }
+        }
         let state = fold_with_base(
             &messages[messages.len() / 2..],
             &roster,
@@ -352,9 +358,13 @@ fn a_base_that_still_holds_deleted_words_loses_them() {
         );
         let got = serde_json::to_value(state).unwrap();
         assert_eq!(got["askHeads"], c["state"]["askHeads"]);
+        assert_eq!(got["rooms"], c["state"]["rooms"]);
         assert_eq!(got["offDuty"], c["state"]["offDuty"]);
     }
-    assert!(heads > 0 && answers > 0, "{heads} heads, {answers} answers");
+    assert!(
+        heads > 0 && answers > 0 && rooms > 0,
+        "{heads} heads, {answers} answers, {rooms} rooms"
+    );
 }
 
 /// The base a fold hands to `keep` is the one TypeScript hands over, and a fold that
