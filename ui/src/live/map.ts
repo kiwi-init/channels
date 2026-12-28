@@ -59,6 +59,8 @@ import { reviewsFor, taskActions } from "@kiwi/channel/task-actions.ts"
 import { taskGroups } from "@kiwi/app/views.ts"
 import { roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
 import { canonicalHarness, harnessName } from "@kiwi/app/harness.ts"
+import { endedKey, isEnded } from "@kiwi/core/finished.ts"
+import { toldApart } from "~/names"
 import type { Online } from "@kiwi/channel/online.ts"
 import { howHere } from "@kiwi/channel/presence.ts"
 import type {
@@ -171,6 +173,30 @@ function displayOf(state: ChannelState, m: StateMember): { display?: string } {
   return was ? { display: was.display || was.name } : {}
 }
 
+const apart = new WeakMap<ChannelState["members"], ReadonlyMap<string, string>>()
+
+function apartIn(state: ChannelState): ReadonlyMap<string, string> {
+  const known = apart.get(state.members)
+  if (known) return known
+  const agents = [...state.members.values()].filter((m) => !isPerson(m) && m.kind !== "computer")
+  const called = toldApart(
+    agents.map((m) => {
+      const harness = m.runs?.harness ?? m.card?.harness ?? m.turn?.harness
+      const ended = isEnded(state, m.name) ? state.facts.get(endedKey(m.name))?.ts : undefined
+      return {
+        name: m.name,
+        display: m.display,
+        model: modelOf(m.runs?.model, m.turn?.model, m.card?.model),
+        harness: harness && harnessName(canonicalHarness(harness) ?? harness),
+        from: m.joined,
+        until: ended ?? (m.active ? Infinity : m.lastSeen),
+      }
+    })
+  )
+  apart.set(state.members, called)
+  return called
+}
+
 function seatOfIn(state: ChannelState, m: StateMember): { seatOf?: string } {
   const root = rootOf(m.name, state.members)
   return root !== m.name && state.members.get(root)?.active ? { seatOf: root } : {}
@@ -196,10 +222,12 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
   const specs = m.card ? specsOf(m.card) : ""
   const load = loadOf(state, m)
   const shares = human ? [] : sharedWith(state.members, m.name)
+  const called = apartIn(state).get(m.name)
   return {
     name: m.name,
     kind: human ? "human" : "agent",
     ...displayOf(state, m),
+    ...(called ? { called } : {}),
     ...(m.name === state.lead ? { role: "lead" } : m.owner ? { role: "owner" } : m.persona ? { role: m.persona.name } : {}),
     ...dutyOf(state, m.name),
     ...(color ? { color } : {}),
@@ -393,10 +421,7 @@ const sayEvent: EventSay = (key, vars) => t(`events.${key}`, vars)
 
 const eventWhat = (m: Wire, state: ChannelState): string => describeEvent(m, state, (handle) => nameIn(state, handle), sayEvent)
 
-function nameIn(state: ChannelState, name: string): string {
-  const m = state.members.get(name)
-  return m?.display || name
-}
+export const nameIn = (state: ChannelState, name: string): string => apartIn(state).get(name) ?? (state.members.get(name)?.display || name)
 
 function eventText(m: Wire, state: ChannelState): string {
   const ev = m.ev
@@ -633,7 +658,7 @@ export function messagesOf(
 ): Message[] {
   const bySeq = new Map<number, Wire>()
   for (const m of messages) bySeq.set(m.seq, m)
-  if (!current(cache, state, [me, state.rooms, pictures, wordsVersion()])) cache.rows.clear()
+  if (!current(cache, state, [me, state.rooms, pictures, wordsVersion(), [...apartIn(state)].join("\n")])) cache.rows.clear()
   const watch = watcher(state, IN_CONTEXT)
   for (const seq of cache.rows.keys()) if (!bySeq.has(seq)) cache.rows.delete(seq)
   const threads = new Map<number, Thread>()
@@ -1260,5 +1285,7 @@ function quietAsks(state: ChannelState, now: number): QuietAsk[] {
   }
   return out
 }
+
+export const namesIn = (state: ChannelState): ReadonlyMap<string, string> => new Map([...state.members.keys()].map((name) => [name, nameIn(state, name)]))
 
 export const modelOf = (...said: (string | undefined)[]): string | undefined => said.find((m) => !!m && m !== "default")

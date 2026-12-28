@@ -18,6 +18,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { readDoing, readSessionAnswer, type AgentDoing, type SessionAnswer, type SessionAsk } from "@kiwi/core/agent-session.ts";
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { readListNotes, type ListNote } from "@kiwi/core/list-notes.ts";
@@ -143,6 +144,16 @@ export async function probeDaemon(home: string = kiwiHome(), timeoutMs = 5_000):
 export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000): Promise<HelloResult | null> {
   const probe = await probeDaemon(home, timeoutMs);
   return probe.kind === "hello" ? probe.hello : null;
+}
+
+const SESSION_MS = 15_000;
+
+export async function daemonSession(ask: SessionAsk, home: string = kiwiHome()): Promise<SessionAnswer> {
+  return readSessionAnswer(await call(home, "session", ask, SESSION_MS));
+}
+
+export async function daemonDoing(room: string, home: string = kiwiHome()): Promise<AgentDoing[]> {
+  return readDoing((await call(home, "doing", { room }, SESSION_MS))["agents"]);
 }
 
 const LOCK_STALE_MS = 30_000;

@@ -1,6 +1,7 @@
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -62,6 +63,7 @@ export interface Person {
   name: string
   kind: Kind
   display?: string
+  called?: string
   role?: string
   duty?: "on" | "off" | "standby"
   standby?: boolean
@@ -946,6 +948,8 @@ export interface Actions {
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
   switchAgent(code: string, handle: string, harness: SpawnHarness): void
+  agentsDoing(code: string): Promise<AgentDoing[] | null>
+  agentSession(code: string, ask: Omit<SessionAsk, "room">): Promise<SessionAnswer | null>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>
