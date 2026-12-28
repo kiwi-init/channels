@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import type { Draft } from "~/chat/composer"
+import { useReplying } from "~/chat/reply"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
@@ -108,6 +109,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     latest.current = { options, pick }
   })
   const waiting = held !== null || busy
+  const replying = useReplying()
   const count = options.length
   useEffect(() => {
     if (waiting) return
@@ -121,7 +123,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [waiting, count])
-  const typed = draft.text.trim()
+  const typed = replying?.quoting ? "" : draft.text.trim()
   if (held)
     return (
       <div className="v2-decide is-held" role="status">

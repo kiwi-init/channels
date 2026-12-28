@@ -96,7 +96,18 @@ export function compactAt(list: Message[], i: number): boolean {
   const m = list[i]
   const prev = list[i - 1]
   if (!m || !prev) return false
-  return prev.from === m.from && !prev.system && !m.system && !prev.ask && !prev.leftOut && !m.leftOut && (!m.said || m.said.tone === "quiet") && m.at - prev.at < GROUP_MS && sameDay(prev.at, m.at)
+  return (
+    prev.from === m.from &&
+    !prev.system &&
+    !m.system &&
+    !prev.ask &&
+    !prev.leftOut &&
+    !m.leftOut &&
+    (!m.said || m.said.tone === "quiet") &&
+    !(prev.inThread !== undefined && m.inThread === undefined) &&
+    m.at - prev.at < GROUP_MS &&
+    sameDay(prev.at, m.at)
+  )
 }
 
 export function quoteOf(list: Message[], i: number, bySeq: ReadonlyMap<number, Message>, root?: number): Message | number | undefined {

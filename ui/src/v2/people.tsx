@@ -155,7 +155,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
                   <span className="v2-rail-text">
                     <EndsShown className="v2-rail-name" value={`#${r.name}`} />
                   </span>
-                  <span className="v2-rail-count num is-needs">{roomNews(r)}</span>
+                  <span className={cx("v2-rail-count num", r.mentions > 0 && "is-needs")}>{roomNews(r)}</span>
                 </button>
               ))}
               {earlier.map((d) => (

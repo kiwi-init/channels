@@ -144,7 +144,6 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
 
 const STARTED_GONE: &str = "--started is gone: Kiwi no longer orders a run's start against its approval, so task proof T7 --run ID is enough";
 const LANDED_USAGE: &str = "usage: kiwi task landed T7 [--step ID] [--link https://…] [\"note\"]";
-const SPEC_USAGE: &str = "usage: kiwi specs [--all]                     the open specs and where each stands\n       kiwi spec show N                       #N's spec in full: its stage, Done when and tasks\n       kiwi spec write N --file spec.md       write or rewrite the spec of the person's message #N (or the text, or - for stdin)\n       kiwi spec tick N \"words\" [--undo]      tick the box under Done when whose line says those words\n       kiwi spec ready N [--undo]             mark #N's spec ready once its reviews pass: only then does its approve card reach the person\n       kiwi spec start N                      take an approved spec that waits for an agent, and plan it\n       kiwi spec cancel N \"why\"               cancel #N's spec and its open tasks (the lead or a person who approves it)\n       kiwi spec close N                      close #N's spec once every Done when box is ticked\n       kiwi spec delete N [\"why\"]             take a spec written by mistake off the list, and cancel its open tasks";
 
 pub fn streams(c: &CmdParams) -> bool {
     let p: Vec<&str> = c.path.iter().map(String::as_str).collect();
