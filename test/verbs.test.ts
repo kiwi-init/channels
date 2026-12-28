@@ -31,8 +31,8 @@ const scratch = (tag: string) => {
   return d;
 };
 
-function spawn(home: string, args: string[], stdin: "ignore" | Blob = "ignore") {
-  return spawnOwned(kiwiCmd(args), {
+function spawn(home: string, args: string[], stdin: "ignore" | Blob = "ignore", cmd = kiwiCmd(args)) {
+  return spawnOwned(cmd, {
     cwd: home,
     env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" },
     stdin,
@@ -409,10 +409,15 @@ describe("review rounds through the CLI", () => {
     expect(stopped.out).toContain(`already open on T${t}: #${first} dev`);
     expect(stopped.err).toContain("one open decision per task");
     expect(await head()).toBe(before);
-    await ok(owner, "--as", "human", "reply", first, "A: round");
+    const answer = seqOf(await ok(owner, "--as", "human", "reply", first, "A: round"));
     const next = await ok(dev, "ask-human", "--holds", `T${t}`, "--option", "A: 4px", "--option", "B: 8px", "Which corner radius?");
     expect(next).toMatch(/^escalated #\d+ to /);
     expect(next).toContain(`decided before on this work: #${first} dev: Round or square? → human: A: round`);
+    const typescript = [process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts")];
+    expect(await spawn(owner, [], "ignore", [...typescript, "--as", "human", "delete", answer]).exited).toBe(0);
+    const later = await ok(dev, "ask-human", "--also", "--holds", `T${t}`, "--option", "A: 1px", "--option", "B: 2px", "Which border?");
+    expect(later).toContain(`decided before on this work: #${first} dev: Round or square? → human: [deleted]`);
+    expect(later).not.toContain("A: round");
   });
 
   test("ask-human holds every task given, whether --holds repeats or lists them with commas (#2545)", async () => {

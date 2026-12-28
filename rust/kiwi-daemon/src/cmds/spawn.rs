@@ -1,6 +1,6 @@
 use super::join::{
     canonical_harness, channel_title, channels_of, env_of, join_slack_ms, joined_alias_for,
-    room_of, seen_before, var,
+    room_of, var,
 };
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
@@ -763,14 +763,15 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     });
 
     let still = || shared.turns.is_last(&alias, &task.handle, turn);
-    let mut uncleared = None;
+    let mut uncleared = joined.resumed.then_some(super::run::Uncleared::UNREAD);
     let (head, lead, brief) = match shared.session(&alias, &task.handle) {
         Some(seat) => {
             let mut s = seat.lock().await;
             s.look_again();
             let now = now_ms();
-            let view = crate::timed(&say, "reading the channel", s.state(&shared.store, now)).await;
-            let head = crate::session::info::head(&s.access).await.unwrap_or(0);
+            let since = started_at - join_slack_ms(&task.caller_env);
+            let start = s.start_reading(&shared.store, joined.resumed, since, now);
+            let view = crate::timed(&say, "reading the channel", start).await;
             match view {
                 Ok(v) => {
                     let scopes = v
@@ -780,40 +781,20 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .map(|m| m.scopes.clone())
                         .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
                     let may_post = still() && kiwi_core::scopes::can_post(&scopes);
-                    if joined.resumed {
-                        if still() {
-                            uncleared = super::run::clear_end(&mut s, &shared, &v.state).await;
-                        }
-                        if let Ok(None) =
-                            shared.store.cursor_read(&shared.home, &alias, &task.handle)
-                        {
-                            let _ =
-                                shared
-                                    .store
-                                    .cursor_write(&shared.home, &alias, &task.handle, head);
-                        }
-                    } else {
-                        let at = seen_before(
-                            &v.messages,
-                            head,
-                            started_at - join_slack_ms(&task.caller_env),
-                            &task.handle,
-                        );
-                        let _ = shared
-                            .store
-                            .cursor_write(&shared.home, &alias, &task.handle, at);
-                        if may_post {
-                            let _ = s
-                                .event(
-                                    &shared.store,
-                                    json!({ "op": "hello" }),
-                                    "joined",
-                                    &[],
-                                    None,
-                                    &crate::session::send::Post::default(),
-                                )
-                                .await;
-                        }
+                    if joined.resumed && still() {
+                        uncleared = super::run::clear_end(&mut s, &shared, &v.state).await;
+                    }
+                    if !joined.resumed && may_post {
+                        let _ = s
+                            .event(
+                                &shared.store,
+                                json!({ "op": "hello" }),
+                                "joined",
+                                &[],
+                                None,
+                                &crate::session::send::Post::default(),
+                            )
+                            .await;
                     }
                     if may_post {
                         detected.refresh(&shared, &mut s, given_card, None).await;
@@ -834,11 +815,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         "kiwi",
                         task.role.as_deref(),
                     );
-                    let latest_head = crate::session::info::head(&s.access).await.unwrap_or(head);
+                    let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
                 Err(_) => (
-                    head.max(0) as u64,
+                    s.head().await.unwrap_or(0).max(0) as u64,
                     false,
                     format!(
                         "You're {} in \"{alias}\". Check `kiwi listen --now`.",

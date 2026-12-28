@@ -1656,7 +1656,10 @@ async fn join_code(
     let opened = config::load(home)
         .map(|cfg| seats::seat_holds(&cfg, &alias, &name))
         .unwrap_or(0);
-    let view = s.state(store, now_ms()).await.map_err(|r| die(r.text()))?;
+    let view = s
+        .start_reading(store, resumed, started_at - join_slack_ms(&w.env), now_ms())
+        .await
+        .map_err(|r| die(r.text()))?;
     let scopes = view
         .state
         .members
@@ -1664,31 +1667,17 @@ async fn join_code(
         .map(|m| m.scopes.clone())
         .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
     let may_post = kiwi_core::scopes::can_post(&scopes);
-    let head = crate::session::info::head(&s.access).await.unwrap_or(0);
-    if resumed {
-        if let Ok(None) = store.cursor_read(home, &alias, &name) {
-            let _ = store.cursor_write(home, &alias, &name, head);
-        }
-    } else {
-        let at = seen_before(
-            &view.messages,
-            head,
-            started_at - join_slack_ms(&w.env),
-            &name,
-        );
-        let _ = store.cursor_write(home, &alias, &name, at);
-        if may_post {
-            let _ = s
-                .event(
-                    store,
-                    json!({ "op": "hello" }),
-                    "joined",
-                    &[],
-                    None,
-                    &crate::session::send::Post::default(),
-                )
-                .await;
-        }
+    if !resumed && may_post {
+        let _ = s
+            .event(
+                store,
+                json!({ "op": "hello" }),
+                "joined",
+                &[],
+                None,
+                &crate::session::send::Post::default(),
+            )
+            .await;
     }
     let kimi_session = if w.who.harness.as_deref() == Some("kimi") {
         crate::hooks::reach::kimi_session_here(&w.env, w.who.pid, cwd).await
@@ -1779,7 +1768,7 @@ async fn join_code(
         f.line(if mode == Mode::Once {
             "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
         } else {
-            "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
+            "Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another; if not, stop it and start it as above."
         });
     }
     if mode != Mode::Read {
@@ -1799,6 +1788,7 @@ async fn join_code(
         // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
         // listener, and ends once a message has come (and a burst behind it has landed).
         let mut got = false;
+        let mut shown = 0;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
                 let n =
@@ -1813,6 +1803,10 @@ async fn join_code(
                     got = true;
                     tokio::time::sleep(Duration::from_millis(400)).await;
                     continue;
+                }
+                shown += n;
+                if mode == Mode::Stream && super::talk_stream::ends_full(f, c, who, shown) {
+                    break;
                 }
             }
             tokio::select! {
@@ -1901,35 +1895,6 @@ pub(crate) async fn channel_title(a: &mut crate::session::history::Access) -> Op
     let o = crate::session::info::owner_signed(a, &t, "channel-title").await?;
     let name: String = o.get("name")?.as_str()?.chars().take(80).collect();
     (!name.is_empty()).then_some(name)
-}
-
-/// join.ts seenBefore: where the joiner's cursor starts, just before the first message
-/// it hasn't seen (its own join events and anything older than `since` count as seen).
-pub(crate) fn seen_before(
-    messages: &[kiwi_core::wire::Message],
-    head: i64,
-    since: i64,
-    me: &str,
-) -> i64 {
-    let mut ordered: Vec<&kiwi_core::wire::Message> = messages.iter().collect();
-    ordered.sort_by_key(|m| m.seq);
-    let first = ordered.first().map(|m| m.seq).unwrap_or(head + 1);
-    let mut at = (first - 1).max(0);
-    for m in &ordered {
-        if m.rts.unwrap_or(m.ts) < since {
-            at = m.seq;
-        }
-    }
-    for m in &ordered {
-        if m.seq <= at {
-            continue;
-        }
-        if m.kind != "event" && m.from != me {
-            break;
-        }
-        at = m.seq;
-    }
-    head.min(at)
 }
 
 /// join.ts ignoredOnResume: what a resumed key's join asked for that only the owner sets.

@@ -262,9 +262,11 @@ pub enum ListenCheck {
     /// A listener of this session (by session id or pid) must be live, looked for again after
     /// a moment before reminding; without `asks` it is only looked for.
     Live { asks: bool },
-    /// Grok: one of its background monitors must run the listener.
+    /// Grok: one of its background monitors must run the listener, or (`shell`) a shell task
+    /// is described as the listener, while a listener of this session is live.
     Grok {
         tasks: Option<Vec<BackgroundTask>>,
+        shell: bool,
         commands: Vec<String>,
     },
 }
@@ -302,11 +304,12 @@ pub fn listen_check(
     {
         return ListenCheck::Skip;
     }
+    let raw = input.get("backgroundTasks").unwrap_or(&Value::Null);
+    let commands = grok_listen_commands(mc, mc_bin, alias, agent);
     ListenCheck::Grok {
-        tasks: kiwi_core::hook_text::answer::background_tasks(
-            input.get("backgroundTasks").unwrap_or(&Value::Null),
-        ),
-        commands: grok_listen_commands(mc, mc_bin, alias, agent),
+        tasks: kiwi_core::hook_text::answer::background_tasks(raw),
+        shell: kiwi_core::hook_text::answer::grok_shell_listens(raw, &commands),
+        commands,
     }
 }
 
@@ -330,10 +333,11 @@ pub fn listens(
         ListenCheck::Grok { tasks: None, .. } => listeners.iter().any(|l| seat(&l)),
         ListenCheck::Grok {
             tasks: Some(tasks),
+            shell,
             commands,
         } => {
             grok_monitor_listens(tasks, commands)
-                || (grok_monitor_joins(tasks)
+                || ((*shell || grok_monitor_joins(tasks))
                     && who.session.as_deref().is_some_and(|s| {
                         listeners
                             .iter()

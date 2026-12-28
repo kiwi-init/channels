@@ -808,6 +808,7 @@ fn note_grok_check(
         reach::ListenCheck::Grok {
             tasks: Some(tasks),
             commands,
+            ..
         } if !heard => {
             let monitors: Vec<String> = tasks
                 .iter()

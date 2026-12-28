@@ -219,7 +219,7 @@ export interface FollowOptions {
 export type WireError =
   | { kind: "gone"; why: "removed" | "closed" }
   | { kind: "relay"; status: number; message: string; tag?: string }
-  | { kind: "unreachable"; message: string }
+  | { kind: "unreachable"; message: string; lost?: "restart" | "late" }
   | { kind: "other"; message: string; tag?: string };
 
 export type KeysAsk =
@@ -329,7 +329,10 @@ export interface DeviceNewsView {
   links: DeviceLink[];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
+  unsent?: UnsentList;
 }
+
+export type UnsentList = "relay" | "signed-out" | "expired";
 
 export interface KeepView {
   links: DeviceLink[];

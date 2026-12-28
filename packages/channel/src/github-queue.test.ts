@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import { RelayError } from "@kiwi/core/client/errors.ts";
 
+import { errorOf } from "./channel-remote.ts";
 import { drain } from "./github-queue.ts";
 
 const items = [{ seq: 1 }, { seq: 2 }, { seq: 3 }];
@@ -52,4 +53,20 @@ test("a message's items are marked done only once all of them went out, so a fai
     ),
   ).toBe(true);
   expect(again).toEqual([4, 5]);
+});
+
+test("an item that may have gone out before the keys process restarted, or answers too late, isn't sent a second time (T3026)", async () => {
+  for (const lost of ["restart", "late"] as const) {
+    const posted: number[] = [];
+    const done: number[] = [];
+    const all = await drain(
+      items,
+      async (i) => {
+        posted.push(i.seq);
+        if (i.seq === 2) throw errorOf({ kind: "unreachable", message: "no answer", lost });
+      },
+      (seq) => void done.push(seq),
+    );
+    expect({ all, posted, done }).toEqual({ all: true, posted: [1, 2, 3], done: [1, 2, 3] });
+  }
 });

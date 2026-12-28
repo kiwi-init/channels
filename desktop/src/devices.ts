@@ -1,5 +1,5 @@
 import { accountClient, type AccountClient } from "@kiwi/core/account.ts";
-import { bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
+import { BookRefused, bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
 import {
   approvingDevice,
   certUntil,
@@ -19,7 +19,7 @@ import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import type { Mailbox } from "@kiwi/core/mailbox.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
-import type { ComputerView, DeviceNewsView, DeviceView, EnrollAskView, EnrollConfirmView, EnrollKeptView, EnrollPersonView, EnrollStatusView, PublicPerson } from "./bridge.ts";
+import type { ComputerView, DeviceNewsView, DeviceView, EnrollAskView, EnrollConfirmView, EnrollKeptView, EnrollPersonView, EnrollStatusView, PublicPerson, UnsentList } from "./bridge.ts";
 
 const TRIES = 3;
 const RENEW_EVERY_MS = 6 * 3_600_000;
@@ -35,6 +35,8 @@ export interface DeviceHostDeps {
   links: () => DeviceLink[];
   saveLinks: (links: DeviceLink[]) => void;
   channels: () => { label: string; code: string }[];
+  forgotten?: () => readonly string[];
+  reachable?: () => Promise<boolean>;
   computer?: (c: ComputerView) => void;
   label: () => string;
   os: () => string;
@@ -45,6 +47,7 @@ export interface DeviceHostDeps {
 
 export interface DeviceHost {
   poll(): Promise<EnrollAskView | null>;
+  share(): Promise<void>;
   answer(id: string): Promise<void>;
   confirm(id: string, digits: string): Promise<EnrollConfirmView>;
   deny(id: string): Promise<void>;
@@ -72,10 +75,12 @@ async function myDevice(deps: Pick<DeviceHostDeps, "device" | "saveDevice">, nam
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
-  let synced: { relay: string; client: AccountClient; device: Identity } | null = null;
+  let synced: { relay: string; token: string; client: AccountClient; device: Identity } | null = null;
   let removed: DeviceNewsView["removed"] = null;
   let renewedAt = -Infinity;
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
+  let unsent: UnsentList | null = null;
+  let sending: Promise<void> = Promise.resolve();
 
   const cutOff = (by: string) => {
     synced = null;
@@ -95,11 +100,20 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return true;
   };
 
+  const reachable = async (): Promise<boolean> => (await deps.reachable?.()) ?? true;
+
   let syncing: Promise<{ client: AccountClient; device: Identity } | null> | null = null;
 
   const sync = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
     if (removed) return null;
-    if (synced?.relay === deps.relayUrl()) return synced;
+    const token = await deps.token();
+    if (removed) return null;
+    if (!token) {
+      if (synced && !(await reachable())) throw new Error("the relay is away");
+      synced = null;
+      return null;
+    }
+    if (synced?.relay === deps.relayUrl() && synced.token === token) return synced;
     syncing ??= firstSync().finally(() => {
       syncing = null;
     });
@@ -112,7 +126,12 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const token = await deps.token();
     if (!who || !token) return null;
     const device = await myDevice(deps, who.name);
-    const client = accountClient(relay, async () => (await deps.token()) ?? token, device, deps.fetchImpl);
+    const current = async () => {
+      const held = await deps.token();
+      if (!held) throw new Error("this app is signed out");
+      return held;
+    };
+    const client = accountClient(relay, current, device, deps.fetchImpl);
     const kept = await client.links();
     if (await revokedHere(kept, device)) return null;
     let ours = deps.links();
@@ -131,7 +150,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     }
     if (!(await readList(ours)).devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
     deps.saveLinks(ours);
-    synced = { relay, client, device };
+    synced = { relay, token, client, device };
     return synced;
   };
 
@@ -151,29 +170,59 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     for (const d of dueForRenewal(list, now())) await extend(s.client, s.device, { op: "renew", device: d.device, until: certUntil(now()) });
   };
 
-  const shareBook = async (s: { device: Identity }) => {
+  const shareBook = async (s: { device: Identity }): Promise<UnsentList | null> => {
     const list = await readList(deps.links());
-    if (!approvingDevice(list, s.device.pk, now())) return;
+    if (!approvingDevice(list, s.device.pk, now())) return "expired";
     const client = bookClient(deps.relayUrl(), s.device, list.person, deps.fetchImpl);
     if (!shared) {
-      const slots = await client.slots();
-      if (!slots) return;
+      const slots = await client.slots().catch((err: unknown) => {
+        // A new computer the relay's device list doesn't name yet has no book to read back: the one sent now brings the newer list. A renewed one may have, so it waits.
+        if (err instanceof BookRefused && err.status === 403 && !deps.links().some((l) => l.op === "renew" && l.device === s.device.pk)) return [];
+        throw err;
+      });
+      if (!slots) return "relay";
       const mine = slots.find((x) => x.device === s.device.pk);
       const opened = mine ? await openBook(s.device, mine, list, now()) : null;
       shared = { entries: opened?.channels ?? [], key: "", at: mine?.at ?? 0 };
     }
-    const entries = nextEntries(shared.entries, deps.channels(), now());
+    const entries = nextEntries(shared.entries, deps.channels(), now(), new Set(deps.forgotten?.() ?? []));
     const readers = bookReaders(list, now());
     const key = canonical({ entries, readers, version: list.version });
-    if (key === shared.key) return;
+    if (key === shared.key) return null;
     const at = Math.max(now(), shared.at + 1);
+    if (!(await deps.token())) return (await reachable()) ? "signed-out" : "relay";
     try {
-      if (!(await client.put(deps.links(), at, await sealBook(s.device, list.person, readers, entries, at)))) return;
+      if (!(await client.put(deps.links(), at, await sealBook(s.device, list.person, readers, entries, at)))) return "relay";
     } catch (err) {
       shared = null;
       throw err;
     }
     shared = { entries, key, at };
+    return null;
+  };
+
+  const sendBook = (s: { device: Identity }): Promise<void> => {
+    sending = sending.then(async () => {
+      try {
+        unsent = await shareBook(s);
+      } catch {
+        // The relay is away or kept a newer book from this app: the next round reads it back and writes again.
+        unsent = "relay";
+      }
+    });
+    return sending;
+  };
+
+  const session = async (): Promise<{ client: AccountClient; device: Identity } | null> => {
+    try {
+      const s = await sync();
+      if (s && (await refresh(s))) return s;
+      unsent = removed || !deps.who() ? null : (await reachable()) ? "signed-out" : "relay";
+      return null;
+    } catch (err) {
+      unsent = "relay";
+      throw err;
+    }
   };
 
   const live = async (id: string): Promise<{ client: AccountClient; device: Identity; e: Enrollment }> => {
@@ -203,24 +252,14 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
   return {
     async poll() {
-      let s: Awaited<ReturnType<typeof sync>>;
-      try {
-        s = await sync();
-      } catch (err) {
-        synced = null;
-        throw err;
-      }
-      if (!s || !(await refresh(s))) return null;
+      const s = await session();
+      if (!s) return null;
       try {
         await renewDue(s);
       } catch {
         // Another app renewed first, or the relay is away: the list stays as it was, and the next round tries again.
       }
-      try {
-        await shareBook(s);
-      } catch {
-        // The relay is away or kept a newer book from this app: the next round reads it back and writes again.
-      }
+      await sendBook(s);
       const e = await s.client.enrollment();
       if (!e) {
         answered.clear();
@@ -231,6 +270,15 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       const who = deps.who();
       const fingerprint = who ? await personFingerprint(who.pk) : null;
       return { id: e.id, label: e.ask.label, os: e.ask.os, as: e.ask.as, at: e.at, stage, fingerprint };
+    },
+
+    async share() {
+      try {
+        const s = await session();
+        if (s) await sendBook(s);
+      } catch {
+        // The relay is away: session kept the reason for the app to show, and the next poll sends the list again.
+      }
     },
 
     async answer(id) {
@@ -342,7 +390,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       if (!links.length) return null;
       const list = await readList(links);
       const revokes = list.revokes.map((r) => ({ device: r.device, label: r.label, as: r.as, by: signerLabel(list, r.by), at: r.at, older: r.older }));
-      return { links, revokes, removed: null };
+      const phones = list.devices.some((d) => d.as === "phone" && d.until > now());
+      return { links, revokes, removed: null, ...(unsent && phones ? { unsent } : {}) };
     },
   };
 }

@@ -172,4 +172,5 @@ export type KeysToHost =
   | { type: "prove"; id: number; code: string; memberPk: string }
   | { type: "githubToken"; id: number }
   | { type: "flushed"; id: 0 }
+  | { type: "trouble"; id: 0; text: string }
   | { type: "pong"; id: 0 };

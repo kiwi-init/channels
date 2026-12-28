@@ -841,14 +841,13 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
     };
 
     let still = || shared.turns.is_last(&req.alias, &req.name, req.turn);
-    let mut uncleared = Some(Uncleared { seq: None });
+    let mut uncleared = Some(Uncleared::UNREAD);
     let (head, lead, brief) = match shared.session(&req.alias, &req.name) {
         Some(seat) => {
             let mut s = seat.lock().await;
             s.look_again();
             let now = now_ms();
             let view = s.state(&shared.store, now).await;
-            let head = crate::session::info::head(&s.access).await.unwrap_or(0);
             match view {
                 Ok(v) => {
                     let scopes = v
@@ -880,11 +879,11 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
                             .as_deref(),
                     );
-                    let latest_head = crate::session::info::head(&s.access).await.unwrap_or(head);
+                    let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
                 Err(_) => (
-                    head.max(0) as u64,
+                    s.head().await.unwrap_or(0).max(0) as u64,
                     false,
                     format!(
                         "You're {} in \"{}\". Check `kiwi listen --now`.",
@@ -965,6 +964,10 @@ pub(crate) struct Uncleared {
     seq: Option<i64>,
 }
 
+impl Uncleared {
+    pub(crate) const UNREAD: Uncleared = Uncleared { seq: None };
+}
+
 pub(super) fn keep_uncleared(home: &Path, alias: &str, name: &str, left: Option<Uncleared>) {
     let path = uncleared_path(home);
     match left {
@@ -997,7 +1000,7 @@ pub(crate) async fn clear_end(
 
 /// An agent that is started again is no longer ended or stopped.
 pub(crate) async fn started_again(shared: &Arc<Shared>, alias: &str, name: &str, turn: Turn) {
-    let mut left = Some(Uncleared { seq: None });
+    let mut left = Some(Uncleared::UNREAD);
     if let Some(seat) = shared.session(alias, name) {
         let mut s = seat.lock().await;
         let view = s.state(&shared.store, now_ms()).await;

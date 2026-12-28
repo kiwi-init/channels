@@ -3,6 +3,7 @@
 //! over each other. Seats are kept as plain JSON objects, so fields this port doesn't know
 //! survive a rewrite.
 
+use crate::lock::Alive;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -57,19 +58,19 @@ fn owner(lock: &Path) -> Option<(String, u32)> {
     Some((token, pid))
 }
 
-fn abandoned(lock: &Path) -> bool {
+fn abandoned(lock: &Path, now: SystemTime, alive: impl Fn(u32) -> Alive) -> bool {
     let Ok(meta) = std::fs::metadata(lock) else {
         return false;
     };
     let age = meta
         .modified()
         .ok()
-        .and_then(|m| SystemTime::now().duration_since(m).ok())
+        .and_then(|m| now.duration_since(m).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
     match owner(lock) {
         None => age > LOCK_UNWRITTEN_MS,
-        Some((_, pid)) => !crate::lock::running(pid) || age > LOCK_STALE_MS,
+        Some((_, pid)) => alive(pid) == Alive::Gone || age > LOCK_STALE_MS,
     }
 }
 
@@ -89,7 +90,7 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
             let _ = std::fs::write(lock.join("owner"), &token);
             break;
         }
-        if abandoned(lock) {
+        if abandoned(lock, SystemTime::now(), crate::lock::alive) {
             let _ = std::fs::remove_dir_all(lock);
             continue;
         }
@@ -246,5 +247,20 @@ mod tests {
         std::fs::create_dir(&lock).unwrap();
         std::fs::write(lock.join("owner"), "999999999:x").unwrap();
         assert_eq!(with_lock(&lock, || 7).unwrap(), 7);
+    }
+
+    #[test]
+    fn a_lock_whose_owner_nobody_can_ask_about_waits_until_it_is_stale() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        std::fs::write(lock.join("owner"), "4242:x").unwrap();
+        let young = SystemTime::now();
+        let stale = young + Duration::from_secs(31);
+        assert!(!abandoned(&lock, young, |_| Alive::Runs));
+        assert!(!abandoned(&lock, young, |_| Alive::Unknown));
+        assert!(abandoned(&lock, young, |_| Alive::Gone));
+        assert!(abandoned(&lock, stale, |_| Alive::Runs));
+        assert!(abandoned(&lock, stale, |_| Alive::Unknown));
     }
 }
