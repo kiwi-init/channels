@@ -176,8 +176,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const client = bookClient(deps.relayUrl(), s.device, list.person, deps.fetchImpl);
     if (!shared) {
       const slots = await client.slots().catch((err: unknown) => {
-        // The relay's device list doesn't name this computer yet: there is no book to read back, and the one sent now brings the newer list.
-        if (err instanceof BookRefused && err.status === 403) return [];
+        // A new computer the relay's device list doesn't name yet has no book to read back: the one sent now brings the newer list. A renewed one may have, so it waits.
+        if (err instanceof BookRefused && err.status === 403 && !deps.links().some((l) => l.op === "renew" && l.device === s.device.pk)) return [];
         throw err;
       });
       if (!slots) return "relay";
