@@ -60,7 +60,7 @@ import {
   leadHoldsFor,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
+import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, oneLook, type Agent } from "./shared.ts";
 
@@ -99,9 +99,13 @@ const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is se
 
 const answeringKey = (seq: number): string => `answering #${seq}`;
 
-interface Placed {
+interface Sent {
   seq: number;
   under?: { answer: number; by: string };
+}
+
+interface Placed extends Sent {
+  general: boolean;
 }
 
 export class SessionMessaging extends SessionListen {
@@ -283,7 +287,7 @@ export class SessionMessaging extends SessionListen {
 
   readonly replyPlaced = Effect.fn("AgentSession.replyPlaced")(
     { self: this },
-    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
+    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, intoDoc = false) {
       const { messages, state } = yield* this.state();
       const orig = yield* this.message(seq, messages);
       if (!orig) return yield* new Rejected(`no message #${seq}`);
@@ -294,7 +298,8 @@ export class SessionMessaging extends SessionListen {
       yield* this.mayI({ kind, to });
       const parent = yield* this.whereIs(seq, messages, state);
       const thread = parent.kept ? {} : yield* this.inPlace(parent.place, to, state);
-      const block = at && kind === "msg" ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
+      const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
+      const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
       const replying = { to, kind, re: [seq], side: true, imgs, room: parent.room, ...thread, ...extra, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
@@ -302,7 +307,7 @@ export class SessionMessaging extends SessionListen {
       const post = (re: number, claim: boolean) =>
         this.ch.fx.send(body, { ...replying, re: [re], ...(claim ? { slot: { name: `re:${seq}`, ttl: ANSWERING_TTL } } : {}), wake: wakeList(state, this.me, replying) });
       const placed = post(seq, shared && !asked).pipe(
-        Effect.map((sent): Placed => ({ seq: sent })),
+        Effect.map((sent): Sent => ({ seq: sent })),
         Effect.catchIf(
           (err): err is RelayError => err instanceof RelayError && err.tag === "Taken",
           (err) =>
@@ -318,15 +323,17 @@ export class SessionMessaging extends SessionListen {
             }),
         ),
       );
-      return yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
+      const sent = yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
+      const done: Placed = { ...sent, general: goesToGeneral({ parent }) };
+      return done;
     },
     oneLook,
   );
 
   readonly reply = Effect.fn("AgentSession.reply")(
     { self: this },
-    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
-      return (yield* this.replyPlaced(seq, body, kind, imgs, extra, at)).seq;
+    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, intoDoc = false) {
+      return (yield* this.replyPlaced(seq, body, kind, imgs, extra, intoDoc)).seq;
     },
   );
 
