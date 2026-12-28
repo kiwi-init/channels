@@ -25,6 +25,7 @@ export const SHOTS: Record<string, Shot> = {
   channel: kiwi(),
   "lead-off": { scenario: "lead-off", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
+  "lead-session": { scenario: "lead-session", channel: "kiwi" },
   "agent-session": { scenario: "agent-session", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
   "lead-busy": { scenario: "lead-busy", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
   "side-unread": { scenario: "side-unread", channel: "kiwi" },

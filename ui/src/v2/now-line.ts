@@ -35,6 +35,8 @@ const MESSAGES: readonly [RegExp, Record<Tense, Key>][] = [
   [/^(\S*\/)?(kiwi|channels) (send|reply|dm|say)\b/, { now: "v2.step.now.send", did: "v2.step.did.send" }],
 ]
 
+export const aboutMessages = (step: Said): boolean => step.does === "run" && MESSAGES.some(([command]) => command.test(step.about ?? ""))
+
 type Said = Pick<ToolStep, "does" | "tool" | "title" | "about">
 
 export function stepWords(step: Said, tense: Tense): string {

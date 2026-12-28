@@ -341,6 +341,7 @@ export default {
   "v2.step.earlier": "以前の内容を表示",
   "v2.step.message": "{name} にメッセージ",
   "v2.step.more": { other: "以前の手順 {count} 件" },
+  "v2.step.count": { other: "手順 {count} 件" },
   "v2.step.hide": "以前の手順を隠す",
   "v2.pulse.working": "作業中",
   "v2.pulse.listening": "{name} は待機中",
