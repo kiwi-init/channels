@@ -2128,6 +2128,10 @@ button.v2-step-line:hover,
   color: var(--decide);
 }
 
+.v2-pulse.is-resting > :not(.sr) {
+  visibility: hidden;
+}
+
 .v2-pulse-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2769,17 +2773,6 @@ button.v2-step-line:hover,
   .v2-sheet-row {
     width: auto;
   }
-}
-
-.v2-spec-group {
-  margin: 4px 0 0;
-  padding: 0 8px;
-  color: var(--ink-3);
-  font: 500 var(--t-stamp) var(--ui);
-}
-
-.v2-spec-group.is-needs {
-  color: var(--decide);
 }
 
 .v2-spec-marks {
@@ -3681,16 +3674,14 @@ button.v2-step-line:hover,
   font: 600 var(--t-meta) / 1.5 var(--ui);
 }
 
-.v2-rail-group,
-.v2 .v2-spec-group {
+.v2-rail-group {
   margin: 12px 0 2px;
   padding: 0 8px;
   color: var(--ink-3);
   font: 400 var(--t-stamp) / 1.5 var(--ui);
 }
 
-.v2-rail-head + .v2-rail-group,
-.v2 .v2-rail-head + .v2-spec-group {
+.v2-rail-head + .v2-rail-group {
   margin-top: 0;
 }
 
@@ -4707,6 +4698,10 @@ button.v2-step-line:hover,
   flex: none;
 }
 
+.v2-rail-row.is-plain {
+  align-items: center;
+}
+
 .v2-agent-row {
   flex-wrap: wrap;
   padding: 0;
@@ -4879,6 +4874,11 @@ button.v2-step-line:hover,
 .v2 .pg-card {
   background: light-dark(var(--ground), var(--g-tile));
   box-shadow: light-dark(var(--shadow-card), none);
+}
+
+.v2-rail-top > .v2-rail-row {
+  align-items: center;
+  font-weight: 400;
 }
 
 .v2-rail-top:empty {
@@ -5437,26 +5437,19 @@ button.v2-step-line:hover,
 .v2-side-headrow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+  margin-bottom: 4px;
 }
 
-.v2-side-allread {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 4px 4px 0;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: var(--r-row);
-  background: none;
-  color: var(--ink-3);
-  font: 500 var(--t-meta) var(--ui);
-  cursor: pointer;
+.v2-side-headrow > .v2-side-head {
+  align-self: center;
+  margin: 0 auto 0 0;
 }
 
-.v2-side-allread:hover {
-  background: var(--wash);
-  color: var(--ink);
+.v2-side-headrow > .v2-rail-act {
+  flex: none;
+  margin-left: 0;
 }
 
 .v2-side-item {
@@ -5697,10 +5690,6 @@ button.v2-step-line:hover,
 
 .v2-join-change:active {
   scale: var(--press);
-}
-
-.v2-dot.is-asked {
-  box-shadow: inset 0 0 0 1px var(--ink-3);
 }
 
 .v2-side-row.is-asked .v2-side-name {
@@ -6321,6 +6310,24 @@ button.v2-step-line:hover,
     background var(--quick),
     color var(--quick),
     box-shadow var(--quick);
+}
+
+@media (hover: hover) {
+  .v2-spec-rail-act,
+  .v2-spec-marks {
+    position: absolute;
+    right: 8px;
+    bottom: 4px;
+    margin: 0;
+  }
+
+  .v2-spec-rail-act {
+    height: 1.25rem;
+  }
+
+  .v2-spec-rail-item:not(:hover, :focus-within) :is(.v2-spec-rail-act, .v2-spec-marks) {
+    opacity: 0;
+  }
 }
 
 .v2-spec-rail-act:hover {

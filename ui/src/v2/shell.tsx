@@ -129,6 +129,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             crumb={crumb}
             task={thread}
             railOpen={rail}
+            agentsShown={rail && !panel}
             toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
             needsOpen={needsOpen}
             toggleNeeds={toggleNeeds}
@@ -471,6 +472,7 @@ function TopBar({
   crumb,
   task,
   railOpen,
+  agentsShown,
   toggleRail,
   needsOpen,
   toggleNeeds,
@@ -484,6 +486,7 @@ function TopBar({
   crumb: ReactNode
   task: Task | undefined
   railOpen: boolean
+  agentsShown: boolean
   toggleRail: () => void
   needsOpen: boolean
   toggleNeeds: () => void
@@ -515,7 +518,7 @@ function TopBar({
             {nav.tab === "specs" ? <span className="v2-crumb-title">{crumb}</span> : <h1 className="v2-crumb-title">{crumb}</h1>}
           </div>
         )}
-        {channel && crumb && <LeadChip channel={channel} agent={dmAgent(channel, nav)} />}
+        {channel && crumb && <LeadChip channel={channel} agent={dmAgent(channel, nav)} listed={agentsShown} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -569,13 +572,11 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
             aria-expanded={needsOpen}
             onClick={() => leave(toggleNeeds)}
           >
-            <span className="v2-dot is-needs" />
             <span className="v2-rail-name">{t("v2.state.needs")}</span>
             <span className="v2-rail-count num is-needs">{asks}</span>
           </button>
         )}
         <button type="button" className={cx("v2-rail-row", nav.tab === "specs" && nav.spec === undefined && "is-current")} onClick={() => leave(() => go({ to: "spec", ask: null }))}>
-          <span className="v2-dot is-todo" aria-hidden="true" />
           <span className="v2-rail-name">{t("v2.board")}</span>
         </button>
         <GithubRow channel={channel} onPick={leave} />
@@ -606,10 +607,14 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.agents")}</h2>
-          {agents.length > 0 && <span className="v2-rail-count num">{agents.length}</span>}
-          <button type="button" className="v2-rail-act" onClick={() => leave(() => go({ to: "modal", modal: { kind: "channel", tab: "routing" } }))}>
+          <button
+            type="button"
+            className="v2-rail-act is-icon"
+            aria-label={t("v2.route.title")}
+            title={t("v2.route.title")}
+            onClick={() => leave(() => go({ to: "modal", modal: { kind: "channel", tab: "routing" } }))}
+          >
             <Icon name="route" size={12} />
-            {t("v2.route.title")}
           </button>
           {(channel.youOwn || channel.youTrusted) && (
             <button

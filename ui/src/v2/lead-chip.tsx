@@ -21,9 +21,9 @@ import { useDoingNow } from "~/live/doing-now"
 import { coordinatorOf } from "~/v2/parts"
 import { useDismiss } from "~/v2/dismiss"
 
-export function LeadChip({ channel, agent }: { channel: Channel; agent?: Person | undefined }) {
+export function LeadChip({ channel, agent, listed }: { channel: Channel; agent?: Person | undefined; listed?: boolean }) {
   const lead = agent ?? coordinatorOf(channel)
-  if (!lead || lead.you) return null
+  if (!lead || lead.you || (listed && !isDown(stateIn(channel, lead)))) return null
   return <Chip key={lead.name} channel={channel} lead={lead} here={!!agent} />
 }
 
@@ -53,6 +53,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
   }, [down, name, stop, channel.code, lead.name])
   const close = useCallback(() => setOpen(false), [])
   useDismiss(open, close, root)
+  if (!here && state.kind === "listening" && line.tone === "listening") return null
   return (
     <div className="v2-anchor v2-lead" ref={root}>
       <button
