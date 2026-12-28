@@ -270,6 +270,16 @@ pub const ON_HOLD: &str =
 pub const MAIN_LEAD_ONLY: &str =
     "only the coordinator and people post in the main chat: write in a thread, a DM or a room";
 
+pub fn main_chat_reply_refusal(asker: Option<&str>) -> String {
+    let (who, name) = match asker {
+        Some(a) => (format!("@{a}"), a),
+        None => ("the one it's for".to_owned(), "name"),
+    };
+    format!(
+        "only the coordinator and people post in the main chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 \"…\") or write to {who} directly (kiwi send --dm --to @{name} \"…\")"
+    )
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     //! Written from state/people.ts: its callers' tests all go through the fold.

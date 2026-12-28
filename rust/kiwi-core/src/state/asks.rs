@@ -48,6 +48,12 @@ impl<'a> AskLookup<'a> {
     }
 }
 
+pub fn too_old_to_file_under(seq: i64) -> String {
+    format!(
+        "#{seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again"
+    )
+}
+
 pub fn ask_of_message(look: &AskLookup, seq: i64) -> Option<i64> {
     if let Some(spec) = commented_spec(look.specs, seq) {
         return Some(spec);

@@ -23,6 +23,9 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number)
   };
 }
 
+export const tooOldToFileUnder = (seq: number): string =>
+  `#${seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+
 export function askOfMessage(look: Lookup, seq: number): number | undefined {
   const spec = commentedSpec(look.specs, seq);
   if (spec !== undefined) return spec;

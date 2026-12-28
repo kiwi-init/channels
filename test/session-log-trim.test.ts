@@ -24,7 +24,7 @@ let server: ReturnType<typeof startRelay> | undefined;
 let ownerCh: Channel;
 let senders: Channel[] = [];
 let cfg: ChannelConfig;
-let early = { task: 0, root: 0, reply: 0, room: "" };
+let early = { task: 0, root: 0, reply: 0, charter: 0, room: "" };
 
 const logOf = (s: AgentSession): Message[] => (Reflect.get(s, "log") as Message[] | null) ?? [];
 const baseOf = (s: AgentSession): number => (Reflect.get(s, "base") as FoldBase | null)?.n ?? 0;
@@ -82,18 +82,19 @@ beforeAll(async () => {
   const reader = await generateIdentity("claude");
   const ids: Identity[] = [];
   for (let i = 0; i < SENDERS; i++) ids.push(await generateIdentity(`s${i}`));
-  const made = await Channel.create(relay, owner, { name: "human" }, [{ ...reader, info: { name: "claude" } }, ...ids.map((s) => ({ ...s, info: { name: s.name } }))]);
+  const made = await Channel.create(relay, owner, { name: "human", kind: "human" }, [{ ...reader, info: { name: "claude" } }, ...ids.map((s) => ({ ...s, info: { name: s.name } }))]);
   ownerCh = new Channel(made.access, relay, owner);
   early = {
     task: await ownerCh.send("early task", { kind: "event", ev: { op: "task.add", title: "a task from early on" } }),
     root: await ownerCh.send("an early question"),
     reply: 0,
+    charter: 0,
     room: "",
   };
   early.reply = await ownerCh.send("an early answer", { re: [early.root] });
   early.room = await ownerCh.makeRoom("early room", [{ name: "claude", pk: reader.pk, xpk: reader.xpk ?? "" }]);
   await ownerCh.send("said in the early room", { room: early.room });
-  await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
+  early.charter = await ownerCh.send("charter", { kind: "event", ev: { op: "charter.set", text: "the charter from early on" } });
   senders = await Promise.all(ids.map(async (s) => new Channel(await Channel.resume(relay, made.code, s), relay, s)));
   cfg = { ...(await Channel.resume(relay, made.code, reader)), relay, code: made.code, as: "claude" };
   saveConfig({ channels: { test: cfg } });
@@ -238,4 +239,17 @@ test("unread paged back across relay pages cut short by their byte limit are all
   const after = await wakeSeqs(session);
   expect(after).not.toContain(mention);
   expect(after).not.toContain(direct);
+});
+
+test("a task goes under an old ask that has one, and an old ask the channel let go of is refused with the reason", async () => {
+  const session = await AgentSession.open("test", cfg, "claude");
+  const { state } = await runAgent(session.state());
+  expect(baseOf(session)).toBeGreaterThan(5_000 + early.charter);
+  for (const seq of [early.task, early.root]) expect(state.placeOf.has(seq)).toBe(false);
+  const refused = (re: number) => runAgent(Effect.flip(session.taskAdd("nothing", { re })));
+  for (const seq of [early.charter, 999_999]) expect(await refused(seq)).toMatchObject({ message: expect.stringContaining(`#${seq} can't be shown here`) });
+  expect(await refused(early.root)).toMatchObject({ message: expect.stringContaining(`#${early.root} is too old to file a task under`) });
+  const task = await runAgent(session.taskAdd("more of the early task", { re: early.task }));
+  const later = await AgentSession.open("test", cfg, "claude");
+  expect((await runAgent(later.state())).state.tasks.get(task)?.ask).toBe(early.task);
 });

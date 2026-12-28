@@ -50,6 +50,7 @@ import {
   leadForAsk,
   nextIn,
   MAIN_LEAD_ONLY,
+  mainChatReplyRefusal,
   ON_HOLD,
   ownerOf,
   placeIn,
@@ -101,6 +102,16 @@ const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is se
 
 const answeringKey = (seq: number): string => `answering #${seq}`;
 
+function inMainChat(state: ChannelState, seq: number): boolean {
+  const kind = state.placeOf.get(seq)?.kind;
+  return kind !== "task" && kind !== "dm";
+}
+
+function mainChatClosedTo(state: ChannelState, name: string): boolean {
+  const member = state.members.get(name);
+  return state.mainLeadOnly && !!member && !isPerson(member) && name !== state.lead;
+}
+
 interface Placed {
   seq: number;
   under?: { answer: number; by: string };
@@ -135,14 +146,11 @@ export class SessionMessaging extends SessionListen {
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
-      const me = state.members.get(this.me);
       const wire = wireRoom(state, room);
       const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? wire.spec : undefined;
       const thread = inThread ? opts.re![0]! : aboutSpec;
-      const parentPlace = thread !== undefined ? state.placeOf.get(thread) : undefined;
-      const toMain =
-        !opts.ev && (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM && (thread !== undefined ? parentPlace?.kind !== "task" && parentPlace?.kind !== "dm" : opts.task === undefined && !opts.dm);
-      if (state.mainLeadOnly && toMain && me && !isPerson(me) && this.me !== state.lead && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
+      const toMain = !opts.ev && (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM && (thread !== undefined ? inMainChat(state, thread) : opts.task === undefined && !opts.dm);
+      if (toMain && mainChatClosedTo(state, this.me) && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
       const sending = { ...opts, to, room: wire.room, ...(aboutSpec !== undefined ? { re: [aboutSpec] } : {}), ...(inThread ? { task: undefined, dm: undefined } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;
@@ -285,8 +293,11 @@ export class SessionMessaging extends SessionListen {
         return yield* new Rejected(`#${seq} is handed to ${lead}, the Lead: only the Lead or a person answers it, so tell @${lead} what you know in a message instead`);
       const to = orig.from === this.me ? orig.to : [orig.from];
       yield* this.mayI({ kind, to });
+      const { room } = wireRoom(state, state.roomOf.get(seq) ?? orig.room);
+      if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && inMainChat(state, seq) && mainChatClosedTo(state, this.me))
+        return yield* new Rejected(mainChatReplyRefusal(orig.from === this.me ? null : orig.from));
       const block = at && kind === "msg" ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
-      const replying = { to, kind, re: [seq], side: true, imgs, room: wireRoom(state, state.roomOf.get(seq) ?? orig.room).room, ...extra, ...(block ? { block } : {}) };
+      const replying = { to, kind, re: [seq], side: true, imgs, room, ...extra, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
       const asked = state.lead === this.me || !!orig.to?.includes(this.me) || mentionsOf(orig.body).has(this.me.toLowerCase());

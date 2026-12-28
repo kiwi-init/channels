@@ -28,6 +28,8 @@ export {
   answerAddress,
   type AskGroup,
   type HandedAsk,
+  askOfMessage,
+  tooOldToFileUnder,
 } from "./state/asks.ts";
 export {
   allowedOnHold,
@@ -40,6 +42,7 @@ export {
   isLeadRole,
   isPerson,
   MAIN_LEAD_ONLY,
+  mainChatReplyRefusal,
   ON_HOLD,
   ownerOf,
   sameAuthor,

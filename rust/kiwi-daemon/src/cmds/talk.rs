@@ -1546,7 +1546,9 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?
         .state;
-    let at = (kind == "msg")
+    let room = state.room_of.get(&seq).map(String::as_str);
+    let refused = crate::session::post::main_chat_refuses_reply(&state, s.me(), seq, room);
+    let at = (kind == "msg" && !refused)
         .then(|| doc_place_of(&state, None, false, None, Some(seq)))
         .flatten();
     let mut block = None;

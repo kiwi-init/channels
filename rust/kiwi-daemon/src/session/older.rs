@@ -163,6 +163,7 @@ mod tests {
     use super::super::post::EscalateAsk;
     use super::super::state::View;
     use super::super::state::tests::{envelope, record, relay_with, reply};
+    use super::super::tasks::TaskAddOpts;
     use super::*;
     use crate::store::Store;
     use kiwi_core::send::SendOptions;
@@ -270,6 +271,107 @@ mod tests {
             assert_eq!(sent.re.as_deref(), Some(&[5][..]));
         }
         t.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_task_goes_under_an_old_ask_only_while_the_channel_still_knows_it() {
+        let mut t = trimmed().await;
+        let base = t.session.base.as_mut().unwrap();
+        base.place_of.retain(|(seq, _)| *seq > base.n);
+        base.thread_of.retain(|(seq, _)| *seq > base.n);
+        base.ask_heads
+            .as_mut()
+            .unwrap()
+            .retain(|h| ![7, 9].contains(&h.id));
+        t.session.look_again();
+        let now = t.session.state(&t.store, 6_000).await.unwrap().state;
+        assert!(!now.place_of.contains_key(&3) && now.ask_heads.contains_key(&3));
+        let under = |re| TaskAddOpts {
+            re: Some(re),
+            ..TaskAddOpts::default()
+        };
+        for (seq, why) in [
+            (9, "#9 is too old to file a task under"),
+            (7, "#7 can't be shown here"),
+            (SENT + 500, "can't be shown here"),
+        ] {
+            let refused = t
+                .session
+                .task_add(&t.store, "nothing", under(seq))
+                .await
+                .unwrap_err()
+                .text();
+            assert!(refused.contains(why), "{refused}");
+        }
+        let task = t
+            .session
+            .task_add(&t.store, "an early task", under(3))
+            .await
+            .unwrap();
+        t.session.look_again();
+        let now = t.session.state(&t.store, 7_000).await.unwrap().state;
+        assert_eq!(now.tasks[&task].ask, Some(3));
+        t.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_reply_the_main_chat_refuses_is_not_posted() {
+        let ash = Identity::generate("ash");
+        let wren = Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+        let said = |seq: i64, more: Value| {
+            let mut p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "msg", "body": "x", "ts": 1});
+            p.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let p = ash.sign(p.as_object().unwrap()).unwrap();
+            let s = kiwi_proto::crypto::seal(&key, "ROOM", &Value::Object(p), false).unwrap();
+            json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+        };
+        let envs = vec![
+            said(
+                1,
+                json!({"kind": "event", "ev": {"op": "main.lead.set", "on": true}}),
+            ),
+            said(2, json!({"body": "how is it going?"})),
+            said(
+                3,
+                json!({"kind": "event", "ev": {"op": "task.add", "title": "a task"}}),
+            ),
+            said(4, json!({"body": "and here?", "task": 3})),
+        ];
+        let (relay, server) = relay_with(envs, members).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay,
+            room: "ROOM".into(),
+            owner_pk: ash.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id: wren,
+        };
+        let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+        let sent = session
+            .reply_placed(&store, 2, "well", "msg", SendOptions::default())
+            .await;
+        let Err(refused) = sent else {
+            panic!("the reply went out")
+        };
+        let refused = refused.text();
+        assert!(refused.contains("nothing was sent"), "{refused}");
+        assert!(refused.contains("--dm --to @ash"), "{refused}");
+        session.look_again();
+        assert_eq!(session.state(&store, 6_000).await.unwrap().state.head, 4);
+        let placed = session
+            .reply_placed(&store, 4, "here too", "msg", SendOptions::default())
+            .await
+            .unwrap();
+        session.look_again();
+        let now = session.state(&store, 7_000).await.unwrap().state;
+        assert!(!now.rejected.contains_key(&placed.seq));
+        server.abort();
     }
 
     #[tokio::test]

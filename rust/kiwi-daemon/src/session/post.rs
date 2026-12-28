@@ -21,6 +21,31 @@ pub const MAX_WAKE: usize = 32;
 /// messaging.ts ANSWERING_TTL: how long a reply holds `re:N`, in milliseconds.
 pub const ANSWERING_TTL: i64 = 600_000;
 
+fn in_main_chat(state: &ChannelState, seq: i64) -> bool {
+    !matches!(
+        state.place_of.get(&seq),
+        Some(Place::Task { .. }) | Some(Place::Dm { .. })
+    )
+}
+
+fn main_chat_closed_to(state: &ChannelState, me: &str) -> bool {
+    state.main_lead_only
+        && state.members.get(me).is_some_and(|m| !is_person(m))
+        && state.lead.as_deref() != Some(me)
+}
+
+pub fn main_chat_refuses_reply(
+    state: &ChannelState,
+    me: &str,
+    seq: i64,
+    room: Option<&str>,
+) -> bool {
+    let wire = kiwi_core::state::rooms::wire_room(state, room);
+    main_chat_closed_to(state, me)
+        && wire.room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
+        && in_main_chat(state, seq)
+}
+
 fn rejected(t: impl Into<String>) -> SendError {
     SendError::Rejected(t.into())
 }
@@ -299,24 +324,13 @@ impl Session {
         let wire = kiwi_core::state::rooms::wire_room(&state, room.as_deref());
         let about_spec = wire.spec.filter(|_| !in_thread && opts.task.is_none());
         let thread = if in_thread { first_re } else { about_spec };
-        let parent_place = thread.and_then(|t| state.place_of.get(&t));
         let to_main = opts.ev.is_none()
             && wire.room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
             && match thread {
-                Some(_) => !matches!(
-                    parent_place,
-                    Some(Place::Task { .. }) | Some(Place::Dm { .. })
-                ),
+                Some(t) => in_main_chat(&state, t),
                 None => opts.task.is_none() && !opts.dm,
             };
-        let seat = state.members.get(&me);
-        if state.main_lead_only
-            && to_main
-            && seat.is_some_and(|m| !is_person(m))
-            && state.lead.as_deref() != Some(me.as_str())
-            && !opts.esc
-            && opts.permission.is_none()
-        {
+        if to_main && main_chat_closed_to(&state, &me) && !opts.esc && opts.permission.is_none() {
             return Err(rejected(kiwi_core::state::people::MAIN_LEAD_ONLY));
         }
         let mut sending = opts;
@@ -375,6 +389,12 @@ impl Session {
             .get(&seq)
             .cloned()
             .or_else(|| orig.room.clone());
+        if main_chat_refuses_reply(&state, &me, seq, room_of.as_deref()) {
+            let asker = (orig.from != me).then_some(orig.from.as_str());
+            return Err(rejected(kiwi_core::state::people::main_chat_reply_refusal(
+                asker,
+            )));
+        }
         let mut replying = extra;
         replying.to = to;
         replying.kind = Some(kind.into());
