@@ -20,6 +20,7 @@ import { withMarkdownNodes } from "~/demo/markdown-nodes.ts"
 import { withSigns } from "~/demo/signs"
 import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
+import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
@@ -545,8 +546,11 @@ function withCompact(c: Channel, approved: boolean): Channel {
 export type Scenario =
   | "full"
   | "agent-limit"
+  | "twins"
   | "lead-off"
   | "lead-busy"
+  | "agent-session"
+  | "lead-session"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -596,6 +600,8 @@ export type Scenario =
   | "enroll-desktop-check"
   | "devices-forgotten"
   | "forgot-here"
+  | "list-unsent"
+  | "list-unsent-out"
   | "list-notes"
   | "link-stuck"
   | "github-sign-in"
@@ -822,6 +828,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
@@ -863,6 +870,8 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       seq: 1000,
     }
   if (scenario === "list-notes") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listNotes: ["split", "refused"] }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "list-unsent") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listUnsent: "relay" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "list-unsent-out") return { account: { ...DEMO_ACCOUNT, listUnsent: "signed-out" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "forgot-here") return { account: { ...DEMO_ACCOUNT, forgotHere: { by: "Jow's MacBook Air" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "enroll-desktop") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "asking" } }
   if (scenario === "enroll-desktop-digits") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "digits", digits: "482915" } }
@@ -1442,6 +1451,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
+      agentsDoing: async () => (scenario === "agent-session" ? (await import("~/demo/session")).demoDoing() : scenario === "lead-session" ? (await import("~/demo/session")).leadDoing() : null),
+      agentSession: async (_code, ask) =>
+        scenario === "agent-session" ? (await import("~/demo/session")).demoSession(ask) : scenario === "lead-session" ? (await import("~/demo/session")).leadSession(ask) : null,
       stopAgent: (code, handle) => {
         if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
         edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))

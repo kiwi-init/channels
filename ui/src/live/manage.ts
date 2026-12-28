@@ -12,7 +12,6 @@ import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
-import { memberName } from "@kiwi/app/format.ts"
 import { removeComputer } from "@kiwi/app/computers.ts"
 import { loadMember } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
@@ -27,6 +26,7 @@ import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
+import { nameIn } from "~/live/map"
 import { forgottenComputer } from "@kiwi/core/client/requests.ts"
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts"
 import { handEvent, standbyEvent } from "@kiwi/core/duty.ts"
@@ -121,12 +121,13 @@ export async function removeMember(code: string, name: string): Promise<void> {
   if (!run.isOwner && !sponsorsAgent(run.state.members, run.me, name)) throw new Plain(t("live.manage.remove.owner.only"))
   const m = plainly(() => memberOf(run, name))
   const held = heldBy(run.state, name)
+  const called = nameIn(run.state, name)
   const lead = run.state.lead && run.state.lead !== name ? [run.state.lead] : undefined
   if (held.length) await run.send(handBackText(run.state, name, "removed", held), lead ? { to: lead } : {})
   const renewed = run.isOwner ? await run.ch.remove(m.pk).then(() => true, removeRefused) : await event(run, `removed ${name}`, { op: "member.gone", member: m.name, pk: m.pk }).then(() => true)
   await run.refreshRoster()
-  if (renewed) announce(t("live.manage.removed", { name: m.display || name }))
-  else announce(t("live.manage.removed.key.later", { name: m.display || name }), "error")
+  if (renewed) announce(t("live.manage.removed", { name: called }))
+  else announce(t("live.manage.removed.key.later", { name: called }), "error")
 }
 
 export const removeMemberSaying = (code: string, name: string): Promise<void> => removeMember(code, name).catch((err: unknown) => failedToast(t("live.actions.remove.member.failed", { name }), err))
@@ -383,7 +384,7 @@ export const exportHistory: Actions["exportHistory"] = async (code, kind) => {
   const state = await checkedState(history, run.foldFrom, () => run.ch.snapshot().catch(() => null), run.state)
   const at = new Date()
   const title = openedChannel(code)?.title
-  const text = kind === "log" ? log.text : transcript({ title, log, state, nameOf: (from) => memberName(state.members.get(from), from), at })
+  const text = kind === "log" ? log.text : transcript({ title, log, state, nameOf: (from) => nameIn(state, from), at })
   const name = logFileName(title, at, kind)
   if (b) {
     const saved = await b.saveFile(name, text)

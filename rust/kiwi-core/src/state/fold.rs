@@ -29,7 +29,9 @@ use crate::state::clocks::{
     ClockView, Mark, Nudge, NudgeWho, QUIET_MS, TickMark, Wake, nudge, rolled, ticked, timed_step,
     wait_ended_by, wake_got,
 };
-use crate::state::duty_notes::{DUTY_SAID_MAX, kept_off_duty, newly_ticked};
+use crate::state::duty_notes::{
+    DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
+};
 use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
 use crate::state::landing_steps::{
     StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
@@ -43,7 +45,7 @@ use crate::state::people::{
 };
 use crate::state::places::{dm_place, summarize};
 use crate::state::repos::repos_of;
-use crate::state::rooms::{room_name, spec_room, spec_room_id};
+use crate::state::rooms::{room_name, spec_room, spec_room_id, without_deleted_name};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
 };
@@ -1129,6 +1131,7 @@ impl Cursor {
             };
             c.edits = f.edits.iter().cloned().collect();
             c.deleted = f.deleted.iter().cloned().collect();
+            without_deleted(&mut c.duty_notes, &c.deleted);
             c.skipped = f.skipped == Some(true);
             c.trust = f.trust.iter().cloned().collect();
             c.rejected = f.rejected.iter().cloned().collect();
@@ -1202,7 +1205,13 @@ impl Cursor {
                 .ask_heads
                 .iter()
                 .flatten()
-                .map(|h| (h.id, h.clone()))
+                .map(|h| {
+                    let mut h = h.clone();
+                    if c.deleted.contains_key(&h.id) {
+                        h.words = DELETED.to_owned();
+                    }
+                    (h.id, h)
+                })
                 .collect();
             c.specs = f
                 .specs
@@ -1298,7 +1307,8 @@ impl Cursor {
         }
         for (id, r) in known.iter() {
             if !c.rooms.contains_key(id) {
-                c.rooms.insert(id.clone(), r.clone());
+                c.rooms
+                    .insert(id.clone(), without_deleted_name(r.clone(), &c.deleted));
             }
         }
         if let Some(f) = &from {
@@ -1689,13 +1699,16 @@ impl Cursor {
         }
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
-            None => spec_room(
-                &self.rooms,
-                ask,
-                &spec.text,
-                self.ask_heads.get(&ask),
-                by,
-                at,
+            None => without_deleted_name(
+                spec_room(
+                    &self.rooms,
+                    ask,
+                    &spec.text,
+                    self.ask_heads.get(&ask),
+                    by,
+                    at,
+                ),
+                &self.deleted,
             ),
         };
         let mut next = spec.clone();
@@ -2487,6 +2500,15 @@ impl Cursor {
                     } else {
                         self.deleted.insert(t, at);
                         self.edits.delete(&t);
+                        if let Some(mut head) = self.ask_heads.get(&t).cloned() {
+                            head.words = DELETED.to_owned();
+                            self.ask_heads.insert(t, head);
+                        }
+                        without_deleted(&mut self.duty_notes, &self.deleted);
+                        if let Some(room) = self.rooms.get(&spec_room_id(t)).cloned() {
+                            self.rooms
+                                .insert(room.id.clone(), without_deleted_name(room, &self.deleted));
+                        }
                     }
                 }
             }

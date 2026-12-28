@@ -369,6 +369,8 @@ async fn handle(
             ));
         }
         "hosting" => hosting(shared, p),
+        "session" => agent_session(shared, p).await,
+        "doing" => doing(shared, p).await,
         "adopt" => crate::pairing::adopt_here(shared.home.clone(), p.clone())
             .await
             .map(|()| Map::new()),
@@ -515,6 +517,105 @@ fn hold(shared: &Shared, conn: u64, p: &Value) -> Result<Map<String, Value>, Str
     drop(held);
     crate::session::resolve::tell_listening(shared, seat.as_slice());
     Ok(obj(json!({ "held": true })))
+}
+
+fn hosted_seat(
+    shared: &Shared,
+    h: &crate::agent::AgentHandle,
+) -> Option<crate::agent_session::Seat> {
+    let spec = &h.spec;
+    (spec.harness != "none").then(|| crate::agent_session::Seat {
+        id: crate::supervised::agent_id(&spec.channel, &spec.agent),
+        harness: spec.harness.clone(),
+        session: shared
+            .plugins
+            .harness
+            .hosted_session(&spec.channel, &spec.agent)
+            .or_else(|| spec.session.clone()),
+        dir: spec.dir.to_string_lossy().into_owned(),
+    })
+}
+
+fn in_room(shared: &Shared, room: &str) -> Vec<crate::agent::AgentHandle> {
+    shared
+        .agents
+        .lock()
+        .map(|a| {
+            a.values()
+                .filter(|h| h.spec.seat.as_ref().is_some_and(|s| s.room == room))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A hosted agent's own session: its newest rows, or with `row` what one tool call was given and
+/// gave back. `hosted` is false for an agent this computer didn't start.
+async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+    let (Some(room), Some(agent)) = (text(p, "room"), text(p, "agent")) else {
+        return Err(r#"session needs {"room", "agent", "limit"?, "seen"?, "row"?}"#.into());
+    };
+    let seat = in_room(shared, room)
+        .iter()
+        .find(|h| h.spec.agent == agent)
+        .and_then(|h| hosted_seat(shared, h));
+    let Some(seat) = seat else {
+        return Ok(obj(json!({ "hosted": false })));
+    };
+    let home = shared.home.clone();
+    let row = text(p, "row").map(str::to_owned);
+    let seen = text(p, "seen").map(str::to_owned);
+    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(200);
+    let limit = limit.clamp(1, 5_000) as usize;
+    let busy = shared
+        .plugins
+        .harness
+        .mid_turn(&seat.id[..seat.id.len() - agent.len() - 1], agent);
+    let harness = seat.harness.clone();
+    let mut said = crate::codex_queue::off_thread(move || {
+        let env = std::env::vars().collect();
+        obj(match row {
+            Some(row) => json!({ "body": crate::agent_session::body(&home, &env, &seat, &row) }),
+            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref()),
+        })
+    })
+    .await
+    .ok_or("the session took too long to read")?;
+    said.insert("hosted".into(), json!(true));
+    said.insert("harness".into(), json!(harness));
+    said.insert("working".into(), json!(busy));
+    Ok(said)
+}
+
+/// What each agent hosted here for a room is doing: whether it is in a turn, and its newest step.
+async fn doing(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+    let Some(room) = text(p, "room") else {
+        return Err(r#"doing needs {"room"}"#.into());
+    };
+    let seats: Vec<(String, bool, crate::agent_session::Seat)> = in_room(shared, room)
+        .iter()
+        .filter_map(|h| {
+            let busy = shared
+                .plugins
+                .harness
+                .mid_turn(&h.spec.channel, &h.spec.agent);
+            Some((h.spec.agent.clone(), busy, hosted_seat(shared, h)?))
+        })
+        .collect();
+    let home = shared.home.clone();
+    let agents = crate::codex_queue::off_thread(move || {
+        let env = std::env::vars().collect();
+        seats
+            .into_iter()
+            .map(|(agent, working, seat)| {
+                let step = crate::agent_session::step(&home, &env, &seat);
+                json!({ "agent": agent, "working": working, "step": step })
+            })
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .ok_or("the sessions took too long to read")?;
+    Ok(obj(json!({ "agents": agents })))
 }
 
 fn hosting(shared: &Shared, p: &Value) -> Result<Map<String, Value>, String> {

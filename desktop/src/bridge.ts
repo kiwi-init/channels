@@ -2,6 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
@@ -329,7 +330,10 @@ export interface DeviceNewsView {
   links: DeviceLink[];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
+  unsent?: UnsentList;
 }
+
+export type UnsentList = "relay" | "signed-out" | "expired";
 
 export interface KeepView {
   links: DeviceLink[];
@@ -458,6 +462,10 @@ export interface KiwiBridge {
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
   /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
   switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
+  /** The session of an agent this computer started: what it said, the tools it ran and what they gave back. It never leaves this computer. */
+  agentSession(ask: SessionAsk): Promise<SessionAnswer>;
+  /** What each agent this computer started for a channel is doing now. */
+  agentsDoing(room: string): Promise<AgentDoing[]>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

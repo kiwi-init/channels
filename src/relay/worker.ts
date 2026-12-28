@@ -66,8 +66,8 @@ import {
   type MachineStore,
   type PersonMachine,
 } from "./machine.ts";
-import { bookPerson, onBookHttp, signedBookRequest, type BookStore, type StoredSlot } from "./book.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountStore, type FreshRecord } from "./account.ts";
+import { bookMoved, bookPerson, onBookHttp, signedBookRequest, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
+import { ACCOUNT_ASKS_PER_MINUTE, accountUser, earlyNote, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountNote, type AccountStore, type FreshRecord } from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
@@ -652,11 +652,22 @@ export class PersonMachines extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_slots (device TEXT PRIMARY KEY, at INTEGER NOT NULL, boxes TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_claims (k INTEGER PRIMARY KEY CHECK (k = 1), claims TEXT NOT NULL)");
+  }
+
+  private claims(): ListClaim[] {
+    const row = this.ctx.storage.sql.exec("SELECT claims FROM book_claims").toArray()[0] as { claims: string } | undefined;
+    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  }
+
+  async claim(claim: ListClaim): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO book_claims (k, claims) VALUES (1, ?)", JSON.stringify(withClaim(this.claims(), claim)));
   }
 
   private books(): BookStore {
     const sql = this.ctx.storage.sql;
     return {
+      claims: async () => this.claims(),
       links: async () => {
         const row = sql.exec("SELECT links FROM book_links").toArray()[0] as { links: string } | undefined;
         return row ? (JSON.parse(row.links) as unknown[]) : null;
@@ -667,11 +678,15 @@ export class PersonMachines extends DurableObject<Env> {
           at: r.at,
           boxes: JSON.parse(r.boxes) as Record<string, string>,
         })),
-      keep: async (_person, links, slot, drop) =>
+      keep: async (_person, was, links, slot, drop) =>
         this.ctx.storage.transactionSync(() => {
+          const held = sql.exec("SELECT links FROM book_links").toArray()[0] as { links: string } | undefined;
+          const own = sql.exec("SELECT at FROM book_slots WHERE device = ?", slot.device).toArray()[0] as { at: number } | undefined;
+          if (bookMoved(held?.links ?? null, was, own?.at ?? null, slot.at)) return false;
           sql.exec("INSERT OR REPLACE INTO book_links (k, links) VALUES (1, ?)", JSON.stringify(links));
           sql.exec("INSERT OR REPLACE INTO book_slots (device, at, boxes) VALUES (?, ?, ?)", slot.device, slot.at, JSON.stringify(slot.boxes));
           for (const device of drop) sql.exec("DELETE FROM book_slots WHERE device = ?", device);
+          return true;
         }),
     };
   }
@@ -714,6 +729,11 @@ export class Account extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS fresh (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS move");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS adoptions");
+    if (!ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'note'").toArray().length) {
+      ctx.storage.sql.exec("CREATE TABLE note (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
+      const first = ctx.storage.sql.exec("SELECT link FROM links WHERE seq = 1").toArray()[0] as { link: string } | undefined;
+      if (first) ctx.storage.sql.exec("INSERT INTO note (k, rec) VALUES (1, ?)", JSON.stringify(earlyNote(JSON.parse(first.link) as DeviceLink)));
+    }
   }
 
   private freshRecord(): FreshRecord | null {
@@ -729,6 +749,12 @@ export class Account extends DurableObject<Env> {
   private store(): AccountStore {
     const sql = this.ctx.storage.sql;
     return {
+      note: async () => {
+        const row = sql.exec("SELECT rec FROM note").toArray()[0] as { rec: string } | undefined;
+        return row ? (JSON.parse(row.rec) as AccountNote) : null;
+      },
+      setNote: async (_user, note) => void sql.exec("INSERT OR REPLACE INTO note (k, rec) VALUES (1, ?)", JSON.stringify(note)),
+      claimPerson: (person, claim) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).claim(claim),
       links: async () => (sql.exec("SELECT link FROM links ORDER BY seq").toArray() as { link: string }[]).map((r) => JSON.parse(r.link) as unknown),
       extend: async (_user, from, links) => {
         if ((sql.exec("SELECT COUNT(*) AS n FROM links").toArray()[0] as { n: number }).n !== from) return false;

@@ -9,7 +9,9 @@ import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { isDown, stateIn, tickOf } from "~/agent-state"
 import { useNow } from "~/kit/time"
-import { lineOf, type StateLine } from "~/v2/lead-state"
+import { lineOf, tally, type StateLine } from "~/v2/lead-state"
+import { nowLine } from "~/v2/now-line"
+import { useDoingNow } from "~/live/doing-now"
 import { pulseWords } from "~/v2/pulse"
 import { useAnswering } from "~/live/answering"
 import type { Channel, Person, QuestionAsk } from "~/model"
@@ -25,22 +27,25 @@ const DOT: Record<StateLine["tone"], string> = { working: "is-working", listenin
 
 function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
-  useNow(tickOf(lead))
+  const doing = useDoingNow(channel.code)?.get(lead.name)
   const state = stateIn(channel, lead)
-  const { tone } = lineOf(state)
+  const now = useNow((doing ? doing.working : state.kind === "working") ? 1000 : tickOf(lead))
+  const line = nowLine(state, lead, doing, now)
+  const tone = line.busy ? "working" : state.kind === "working" ? "listening" : lineOf(state).tone
   const name = shown(lead)
   const [asked, setAsked] = useState<number | null>(null)
-  const words = pulseWords(state, name)
+  const words = pulseWords(state, name, line)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = isDown(state) && channel.youOwn && harness !== null
   const restarting = asked === lead.lastSeen
   return (
-    <p className={cx("v2-pulse", tone === "trouble" ? "is-off" : `is-${tone}`)}>
+    <p className={cx("v2-pulse", !line.busy && state.kind === "listening" && "is-resting", tone === "trouble" ? "is-off" : `is-${tone}`)}>
       <span className="sr" role="status">
         {words.spoken}
       </span>
       <span className={cx("v2-indicator", DOT[tone])} aria-hidden="true" />
       <span className="v2-pulse-text">{words.shown}</span>
+      {(line.busy || state.kind === "command") && line.at && <span className="v2-pulse-age num">{tally(now - line.at)}</span>}
       {canRestart && harness && (
         <button
           type="button"

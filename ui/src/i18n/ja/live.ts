@@ -91,6 +91,7 @@ export default {
   "live.actions.enroll.keep.failed": "自分のデバイスとして参加できませんでした",
   "live.actions.enroll.cancel.failed": "リクエストを取り消せませんでした",
   "live.actions.change.failed": "変更できませんでした",
+  "live.devices.unsent": "新しいチャンネルがスマートフォンに反映されないことがあります。このコンピューターは一覧を送れません。理由は設定の「コンピューターとスマートフォン」にあります",
   "live.account.github.code": "GitHub で {code} を入力してください (コピー済み)",
   "live.account.cant.approve": "この Channels アプリはデバイスを承認できません。アップデートしてください",
   "live.channel.theirs": "この2人のダイレクトメッセージに書き込めるのは、2人だけです",

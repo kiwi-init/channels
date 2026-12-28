@@ -141,10 +141,10 @@ export const devices = (() => {
   }
 })()
 
-function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere"> {
+function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere" | "listUnsent"> {
   if (!news) return {}
   const older = news.revokes.filter((r) => r.older).map((r) => ({ label: r.label, by: r.by, at: r.at }))
-  return { ...(older.length ? { forgotten: older } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
+  return { ...(older.length ? { forgotten: older } : {}), ...(news.unsent ? { listUnsent: news.unsent } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
 }
 
 export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Account, "githubSignIn"> {

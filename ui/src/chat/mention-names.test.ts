@@ -45,4 +45,19 @@ describe("composer mentions", () => {
     const picks: Picks = new Map([["builder", "trusty-panda"]])
     expect(m.sent("@builders and `@builder`", picks)).toBe("@builders and `@builder`")
   })
+
+  test("agents that share a nickname are typed with what tells them apart, and each reaches its own handle", () => {
+    const twins = [
+      { name: "shy-otter", display: "Auditor", called: "Auditor (Opus 5.6)" },
+      { name: "calm-lynx", display: "Auditor", called: "Auditor (GPT-6.3 Astra)" },
+    ]
+    const m = mentionNames(twins)
+    const picks: Picks = new Map()
+    expect(m.typed("shy-otter", picks)).toBe("Auditor (Opus 5.6)")
+    expect(m.typed("calm-lynx", picks)).toBe("Auditor (GPT-6.3 Astra)")
+    const text = "@Auditor (Opus 5.6) and @Auditor (GPT-6.3 Astra), go"
+    expect(m.sent(text, picks)).toBe("@shy-otter and @calm-lynx, go")
+    expect(m.sent(text)).toBe("@shy-otter and @calm-lynx, go")
+    expect(m.sent("@Auditor go")).toBe("@Auditor go")
+  })
 })
