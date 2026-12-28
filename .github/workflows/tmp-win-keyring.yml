@@ -1,0 +1,43 @@
+name: tmp-win-keyring
+on:
+  push:
+    branches: [jonataswalker/project-thread-9fwtzk]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: cmdkey /list | grep -iE "target|type" | head -40
+      - run: |
+          cat > desktop/tmp-look.cjs <<'X'
+          const { AsyncEntry } = require("@napi-rs/keyring");
+          const say = (n, v) => console.log(n, v === null ? "null" : v === undefined ? "undefined" : `${v.constructor.name} length ${v.length}`);
+          (async () => {
+            for (const [s, n] of [["Channels", "store-key"], ["Channels", "store-key-ready"], ["KiwiLook", "nope"]]) {
+              const e = AsyncEntry.withTarget(`${s}/${n}`, s, n);
+              await e.getSecret().then((v) => say(`first read of ${s}/${n}:`, v), (x) => console.log("throws", x.message));
+            }
+            const e = AsyncEntry.withTarget("KiwiLook/a", "KiwiLook", "a");
+            const text = Buffer.alloc(32, 7).toString("base64");
+            await e.setSecret(new TextEncoder().encode(text));
+            const back = await e.getSecret();
+            say("written then read:", back);
+            console.log("same:", Buffer.from(back).toString("utf8") === text);
+            await e.deleteCredential();
+            await e.getSecret().then((v) => say("after delete:", v), (x) => console.log("throws", x.message));
+          })();
+          X
+          cd desktop && node tmp-look.cjs
+      - run: |
+          cat > tmp-bun.ts <<'X'
+          const v = await Bun.secrets.get({ service: "KiwiLook", name: "nope" });
+          console.log("bun missing:", v === null ? "null" : typeof v);
+          X
+          bun tmp-bun.ts
