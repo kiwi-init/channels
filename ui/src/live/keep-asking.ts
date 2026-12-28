@@ -6,9 +6,9 @@ export interface Asking {
   stop: () => void
 }
 
-export function keepAsking(ask: () => Promise<boolean>, first: number = FIRST_MS, most: number = MOST_MS): Asking {
+export function keepAsking(ask: () => Promise<boolean>): Asking {
   let timer: ReturnType<typeof setTimeout> | undefined
-  let wait = first
+  let wait = FIRST_MS
   let asking = false
   let wanted = false
   let over = false
@@ -24,12 +24,12 @@ export function keepAsking(ask: () => Promise<boolean>, first: number = FIRST_MS
       return run()
     }
     timer = setTimeout(() => void run(), wait)
-    wait = Math.min(wait * 2, most)
+    wait = Math.min(wait * 2, MOST_MS)
   }
   return {
     now: () => {
       if (over) return
-      wait = first
+      wait = FIRST_MS
       if (asking) wanted = true
       else void run()
     },
