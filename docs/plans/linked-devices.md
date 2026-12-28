@@ -258,7 +258,9 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
 - On phones (T1007, `ios/engine`, shared by iOS and Android): the same, from the channels the phone
   reads. A list that revokes the phone stops the engine, and the app wipes its vault (the device key,
   the links, the person and the channels it joined) and says on the sign-in screen which device
-  removed it.
+  removed it. The phone also gets the list with its channel book from the relay, when it opens and
+  every 25 seconds while it's open. From either source it takes only a list that continues the one it
+  holds. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
 
 **Expiry.**
 
@@ -317,6 +319,11 @@ make new channels or ask to join the ones you were in.
     the new one-link list. `list.person` is the new key, so nothing
     chains to the old person. Old channels stay unreadable, since nothing is re-sealed. Old devices keep
     what they already hold, and their seats in those channels stay until an owner removes them.
+  - The desktop app offers it (#3496) where the sign-in still belongs to an earlier key, under Settings,
+    Account and Computers and phones: another GitHub account, or the start-over with its end time and a
+    cancel. Desktops of the earlier key show who asked, in the sidebar and in Settings, with a cancel. A
+    phone keeps no sign-in, so it shows nothing. A desktop that already has a device list can't start
+    over: the new list would be a second history of the same person.
 
 ## Decisions (Jow, #602 and #615)
 

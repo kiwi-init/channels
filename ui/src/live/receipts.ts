@@ -31,9 +31,12 @@ export function receiptsOf(
     const root = state.threadOf.get(m.seq) ?? m.seq
     return messages.some((x) => x.seq > m.seq && x.kind !== "event" && from.includes(x.from) && (x.re?.includes(m.seq) || state.threadOf.get(x.seq) === root))
   }
+  const others = [...new Set(messages.map((x) => x.from))].filter((name) => name !== me)
   for (const m of new Set(last.values())) {
     const on = onItOf(m, state, marks, pkOf, busy, replied(m), now)
-    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), receiptOf(m, state, marks, pkOf, reached), time)
+    const seen = receiptOf(m, state, marks, pkOf, reached)
+    const answered = (seen?.kind === "read" || seen?.kind === "everyone") && replied(m)(others)
+    const said = on ? { receipt: onItWords(on) } : underOf(waitsOf(m, messages, state, marks, pkOf, reached, busy, replied(m)), answered ? null : seen, time)
     if (said) out.set(m.seq, said)
   }
   return out
@@ -48,6 +51,7 @@ function underOf(waits: Waits | null, r: Receipt | null, time: (at: number) => s
   }
   const quiet = [waits.behind ? behindWords(waits.behind) : null, waits.read.length ? t("live.receipts.read.by", { names: namesWords(waits.read) }) : null].filter(Boolean).join(" · ")
   const gone = [
+    waits.stopped.length ? t("live.receipts.lead.stopped") : null,
     waits.asleep.length ? t("live.receipts.asleep", { names: namesWords(waits.asleep), count: waits.asleep.length }) : null,
     waits.silent.length ? t("live.receipts.silent", { names: namesWords(waits.silent), count: waits.silent.length }) : null,
   ]
@@ -97,12 +101,12 @@ export function withReceipts(messages: Message[], receipts: ReadonlyMap<number, 
   })
 }
 
-export function reachedOf(online: ReadonlyMap<string, unknown>, agent: (name: string) => AgentState | undefined, answered: boolean): (name: string) => Reached | null {
+export function reachedOf(online: ReadonlyMap<string, unknown>, agent: (name: string) => AgentState | undefined, answered: boolean, lead: string | null = null): (name: string) => Reached | null {
   return (name) => {
     const kind = agent(name)?.kind
     if (kind === "starting") return null
+    if (kind === "ended" || kind === "stopped") return name === lead ? "stopped" : "ended"
     if (online.has(name) || kind === "asleep") return "here"
-    if (kind === "ended") return "ended"
     return kind === "deaf" ? "asleep" : answered ? "silent" : null
   }
 }

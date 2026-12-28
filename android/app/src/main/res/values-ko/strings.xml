@@ -222,4 +222,5 @@
     <string name="only_owner_lets_in">채널 소유자만 입장을 허용할 수 있습니다.</string>
     <string name="join_code">코드</string>
     <string name="lock_turned_off">끔</string>
+    <string name="two_lists">이 휴대폰이 내 기기 목록을 서로 다르게 두 개 발견했지만 어느 쪽이 맞는지 알 수 없습니다. ‘나’에서 로그아웃한 다음 다시 로그인하세요.</string>
 </resources>

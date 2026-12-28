@@ -259,6 +259,10 @@ sealed interface Push {
     data class Removed(val by: String) : Push
 
     @Serializable
+    @SerialName("twoLists")
+    data class TwoLists(val on: Boolean) : Push
+
+    @Serializable
     @SerialName("fetch")
     data class Fetch(val id: Int, val url: String, val body: String) : Push
 }

@@ -21,7 +21,7 @@
 // one is an Effect (runHook) the CLI runs like any command; installing them is
 // plain file work.
 
-export { backgroundTasks, cursorStopFollowup, fitting, grokMonitorListens, hookOutput, kimiReason, stopStyle } from "./hooks/answer.ts";
+export { backgroundTasks, cursorStopFollowup, fitting, grokMonitorListens, grokShellListens, hookOutput, kimiReason, stopStyle } from "./hooks/answer.ts";
 export { autoInstallHooks, claudeHooksStatus, hooksInstalled, hooksListen, installedListenSeconds, installHooks, migrateClaudeHooks, rewakeCapable, uninstallHooks } from "./hooks/install/claude.ts";
 export {
   autoInstallExtraHooks,
