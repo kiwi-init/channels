@@ -24,7 +24,7 @@ const check = (ok: boolean, what: string) => {
   if (!ok) failures.push(what);
 };
 
-function elsewhere(folder: string): ChildProcess {
+function startIn(folder: string): ChildProcess {
   fs.mkdirSync(folder, { recursive: true });
   const exe = path.join(folder, "channels.exe");
   fs.copyFileSync(process.execPath, exe);
@@ -51,14 +51,19 @@ async function gone(file: string): Promise<boolean> {
 }
 
 const others: [string, ChildProcess][] = [];
+let inside: ChildProcess | undefined;
 if (values["without-powershell"]) spawnSync("reg", ["add", BLOCK, "/v", "Debugger", "/d", "C:\\blocked-by-policy.exe", "/f"], { stdio: "inherit" });
 try {
   const tried = spawnSync("powershell.exe", ["-NoProfile", "-C", "exit 0"]);
   check((tried.status === 0) !== values["without-powershell"], `PowerShell ${tried.status === 0 ? "runs" : "is blocked"}`);
-  await timed("the first install", setup, ["/S", `/D=${installed}`]);
-  others.push(["another folder", elsewhere(path.join(home, "bin"))], ["a folder whose name starts the same", elsewhere(`${installed}-other`)]);
+  others.push(["another folder", startIn(path.join(home, "bin"))], ["a folder whose name starts the same", startIn(`${installed}-other`)]);
+  inside = startIn(installed);
   await Bun.sleep(1_000);
+  check(running(inside), "channels.exe from the install folder runs");
   for (const [where, p] of others) check(running(p), `channels.exe from ${where} runs`);
+  await timed("the first install", setup, ["/S", `/D=${installed}`]);
+  check(!running(inside), "the first install ended channels.exe from the install folder");
+  for (const [where, p] of others) check(running(p), `channels.exe from ${where} still runs after the first install`);
 
   for (const folder of [installed, `${installed}\\`]) {
     const app = await startApp();
@@ -74,6 +79,7 @@ try {
   for (const [where, p] of others) check(running(p), `channels.exe from ${where} still runs after the uninstall`);
 } finally {
   if (values["without-powershell"]) spawnSync("reg", ["delete", BLOCK, "/v", "Debugger", "/f"], { stdio: "inherit" });
+  inside?.kill();
   for (const [, p] of others) p.kill();
 }
 console.log(failures.length ? `${failures.length} failed` : "all as expected");
