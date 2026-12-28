@@ -17,9 +17,8 @@ function answeredByYou(code: string, id: string): boolean {
   return !!run && !run.state.openAsks.some((a) => a.seq === ask) && run.messages.some((m) => m.from === run.me && m.re?.includes(ask))
 }
 
-export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<void> {
-  const key = heldKey(code, id)
-  if (answering.has(key) || answeredByYou(code, id)) return
+async function once(code: string, key: string, send: () => Promise<number | void>): Promise<void> {
+  if (answering.has(key)) return
   show(new Set([...answering, key]))
   try {
     const seq = await send()
@@ -28,6 +27,12 @@ export async function answerOnce(code: string, id: string, send: () => Promise<n
     show(new Set([...answering].filter((k) => k !== key)))
   }
 }
+
+export async function answerOnce(code: string, id: string, send: () => Promise<number | void>): Promise<void> {
+  if (!answeredByYou(code, id)) await once(code, heldKey(code, id), send)
+}
+
+export const overruleOnce = (code: string, id: string, send: () => Promise<number>): Promise<void> => once(code, heldKey(code, `overrule:${id}`), send)
 
 const subscribe = (l: () => void): (() => void) => {
   listeners.add(l)

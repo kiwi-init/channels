@@ -85,6 +85,7 @@ export function useAttach({
   zone,
   toast,
   anyFile = false,
+  locked = false,
   refused,
 }: {
   files: readonly Upload[]
@@ -92,6 +93,7 @@ export function useAttach({
   zone: RefObject<HTMLElement | null>
   toast: Toast
   anyFile?: boolean
+  locked?: boolean
   refused?: () => string | null
 }) {
   const [reading, setReading] = useState(0)
@@ -102,6 +104,7 @@ export function useAttach({
     void job.finally(() => setReading((n) => n - 1))
   }
   const attach = (list: readonly File[]) => {
+    if (locked) return
     const no = refused?.()
     if (no) return void toast(no, "error")
     const room = MAX_FILES - files.length

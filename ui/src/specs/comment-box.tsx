@@ -15,6 +15,7 @@ import { Icon } from "~/kit/icons"
 import type { Channel, Message, SendExtras, Spec, Upload, Where } from "~/model"
 import { nickname } from "~/names"
 import { useAct } from "~/nav"
+import { useLookup } from "~/specs/lookup"
 import { splitQuote } from "~/specs/quote"
 import { wordsRaw } from "~/words"
 
@@ -80,17 +81,18 @@ export function CommentBox({
   const { actions, toast } = useAct()
   const [text, setText] = useState("")
   const [files, setFiles] = useState<Upload[]>([])
-  const [finding, setFinding] = useState(false)
+  const { busy, look, cancel } = useLookup<Where>(`${channel.code}:${spec.ask}:${quote ?? ""}:${reply?.to.seq ?? ""}`)
   const box = useRef<HTMLTextAreaElement>(null)
   const field = useRef<HTMLDivElement>(null)
   const zone = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const typed = (value: string, at: number) => {
+    if (busy) return
     setText(value)
     s.moved(at)
   }
   const s = useSuggest({ channel, id: `spec:${channel.code}:${spec.ask}${quote ? ":quote" : ""}`, text, area: box, onText: typed })
-  const { attach, paste, reading, dropping, dropZone } = useAttach({ files, setFiles, zone, toast })
+  const { attach, paste, reading, dropping, dropZone } = useAttach({ files, setFiles, zone, toast, locked: busy })
   useEffect(() => {
     if (quote || reply || autoFocus) box.current?.focus()
   }, [quote, reply, autoFocus])
@@ -103,33 +105,33 @@ export function CommentBox({
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
     hold.style.minHeight = ""
   }, [text])
-  const ready = !reading && !finding && !!commentOf(spec.ask, text, files)
+  const ready = !reading && !busy && !!commentOf(spec.ask, text, files)
   const send = () => {
-    const comment = reading || finding ? null : commentOf(spec.ask, s.sent(text.trim()), files, quote, reply)
+    const comment = reading || busy ? null : commentOf(spec.ask, s.sent(text.trim()), files, quote, reply)
     if (!comment) return
     const where = whereOf(channel, spec.ask)
     if (where) return deliver(where, comment)
-    setFinding(true)
-    void actions
-      .placeOf(channel.code, spec.ask)
-      .then((found) => found && deliver(found, comment))
-      .finally(() => setFinding(false))
+    look(
+      () => actions.placeOf(channel.code, spec.ask),
+      (found) => deliver(found, comment)
+    )
   }
   const deliver = (where: Where, comment: NonNullable<ReturnType<typeof commentOf>>) => {
     actions.send(channel.code, where, comment.text, comment.extras)
     s.forget()
-    typed("", 0)
-    setFiles([])
+    setText("")
+    s.moved(0)
+    setFiles((now) => now.filter((f) => !comment.extras.images?.includes(f)))
     if (reply) onUnreply?.()
     onDone?.()
     onSent?.()
   }
-  const sendKeys = commentKeys(send, reply ? onUnreply : onDone)
+  const sendKeys = commentKeys(send, busy ? cancel : reply ? onUnreply : onDone)
   const title = sendTitle()
   const who = reply ? nickname(channel, reply.to.from) : ""
   const line = reply ? (reply.excerpt ?? preview(splitQuote(wordsRaw(reply.to.text)).text)).replace(/\s+/g, " ") : ""
   return (
-    <div ref={zone} className={cx("spec-box-new", quote && "is-anchored", dropping && "is-dropping")} {...dropZone}>
+    <div ref={zone} aria-busy={busy} className={cx("spec-box-new", quote && "is-anchored", dropping && "is-dropping")} {...dropZone}>
       {dropping && <DropHint />}
       {quote && <p className="spec-comment-quote">{quote}</p>}
       {reply && !quote && (
@@ -151,7 +153,7 @@ export function CommentBox({
           className="textarea spec-box-text"
           rows={quote ? 3 : 1}
           value={text}
-          readOnly={finding}
+          readOnly={busy}
           placeholder={
             placeholder ??
             (quote ? t("specs.comment.placeholder.quote") : reply ? (reply.excerpt ? t("specs.comment.placeholder.excerpt") : t("specs.comment.reply.to", { who })) : t("specs.comment.placeholder"))
@@ -169,7 +171,7 @@ export function CommentBox({
           }}
           onPaste={paste}
         />
-        <button type="button" className="spec-box-attach" aria-label={t("specs.comment.add.image")} title={t("specs.comment.add.image")} onClick={() => picker.current?.click()}>
+        <button type="button" className="spec-box-attach" disabled={busy} aria-label={t("specs.comment.add.image")} title={t("specs.comment.add.image")} onClick={() => picker.current?.click()}>
           <Icon name="image" size={16} />
         </button>
         <input
@@ -178,14 +180,15 @@ export function CommentBox({
           accept={[...IMAGE_TYPES].join(",")}
           multiple
           hidden
+          disabled={busy}
           onChange={(e) => {
             attach([...(e.target.files ?? [])])
             e.target.value = ""
           }}
         />
       </div>
-      <AttachedFiles files={files} onRemove={(i) => setFiles((now) => now.filter((_, j) => j !== i))} />
-      {(quote || ready) && (
+      <AttachedFiles files={files} locked={busy} onRemove={(i) => setFiles((now) => now.filter((_, j) => j !== i))} />
+      {(quote || ready || busy) && (
         <div className="spec-box-foot">
           {onDone && quote && (
             <button type="button" className="btn is-quiet is-small" onClick={onDone}>

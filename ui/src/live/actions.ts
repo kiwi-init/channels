@@ -25,7 +25,7 @@ import { followKey, followMark } from "~/live/threads"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
 import { sendAnswer } from "~/live/answer"
-import { answerOnce } from "~/live/answering"
+import { answerOnce, overruleOnce } from "~/live/answering"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -153,13 +153,15 @@ export function makeActions(): Actions {
         })
       ),
     overrule: (code, id, text) =>
-      attempt(t("live.actions.not.sent"), async () => {
-        const run = need(code)
-        const m = run.messages.find((x) => x.seq === Number(id))
-        if (!m) throw new Error(t("live.actions.question.gone"))
-        const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
-        await sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
-      }),
+      attempt(t("live.actions.not.sent"), () =>
+        overruleOnce(code, id, async () => {
+          const run = need(code)
+          const m = run.messages.find((x) => x.seq === Number(id))
+          if (!m) throw new Error(t("live.actions.question.gone"))
+          const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
+          return sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
+        })
+      ),
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
