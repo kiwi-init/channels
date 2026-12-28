@@ -1,10 +1,12 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bookClient } from "@kiwi/core/book.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import type { DeviceLink } from "@kiwi/core/devices.ts";
+import { accountClient } from "@kiwi/core/account.ts";
+import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
+import { rootLink, type DeviceLink } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { tendOwned } from "../packages/app/src/approval-tend.ts";
 import { placeList, postList } from "../packages/app/src/device-lists.ts";
@@ -30,7 +32,7 @@ interface Engine {
   listen(next: (p: Push) => void): void;
 }
 
-const dataDir = mkdtempSync(join(tmpdir(), "kiwi-phone-follows-"));
+let dataDir: string;
 let server: ReturnType<typeof startRelay>;
 let relay: string;
 let engine: Engine;
@@ -39,8 +41,6 @@ const pushes: Push[] = [];
 useHost(fakeHost().host);
 
 beforeAll(async () => {
-  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), devNoRateLimits: true });
-  relay = server.url.origin;
   const entry = "../ios/engine/main.ts";
   await import(entry);
   engine = (globalThis as unknown as { kiwi: Engine }).kiwi;
@@ -48,11 +48,14 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "kiwi-phone-follows-"));
+  server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), devNoRateLimits: true });
+  relay = server.url.origin;
   await phone({ op: "start", saved: { relay, person: null, seats: [] } });
   pushes.length = 0;
 });
 
-afterAll(async () => {
+afterEach(async () => {
   await phone({ op: "start", saved: { relay, person: null, seats: [] } });
   server.stop(true);
   rmSync(dataDir, { recursive: true, force: true });
@@ -421,5 +424,591 @@ describe("a signed-in phone follows the desktop's channels", () => {
       expect(calls).toEqual(["GET /v1/account"]);
       expect((await desk.host.news())?.unsent).toBe("signed-out");
     }, answered);
+  });
+});
+
+const DAY = 86_400_000;
+const TAKEN = "this sign-in already belongs to another Channels person key";
+
+const start = async (host: DeviceHost) => (await host.news())?.start ?? null;
+const waitingStart = async (host: DeviceHost) => {
+  const s = await start(host);
+  if (!s || !("id" in s)) throw new Error(`no start-over: ${JSON.stringify(s)}`);
+  return s;
+};
+const restarted = (desk: Desk): Desk => {
+  const file = structuredClone(store);
+  openStore({ where: () => "/nowhere", load: () => ({ ok: true, file, resave: false }), save: () => {} });
+  return { ...desk, host: storeDeviceHost() };
+};
+
+async function reinstalled(user: string): Promise<{ first: Desk; second: Desk; before: typeof store; laptop: Desk }> {
+  const first = await personDesk(user);
+  await make(first, user, "old");
+  await first.host.poll();
+  const second = await laterDesk(first, user);
+  await second.host.poll();
+  const before = structuredClone(store);
+  return { first, second, before, laptop: await personDesk(user) };
+}
+
+async function personDeskKeeping(user: string, laptop: Desk): Promise<Desk> {
+  const file = structuredClone(store);
+  const earlier = await personDesk(user);
+  await make(earlier, user, "old");
+  await earlier.host.poll();
+  openStore({ where: () => "/nowhere", load: () => ({ ok: true, file, resave: false }), save: () => {} });
+  return { ...laptop, host: storeDeviceHost() };
+}
+
+function takingRenewed(real: typeof fetch, started: (status: number) => void = () => {}): typeof fetch {
+  const renewed = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const headers = new Headers(init?.headers);
+    const token = headers.get("x-human-token");
+    if (token) headers.set("x-human-token", token.replace(/-again$/, ""));
+    const res = await real(input, { ...init, headers });
+    if (init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) started(res.status);
+    return res;
+  };
+  return Object.assign(renewed, { preconnect: real.preconnect });
+}
+
+async function holdingLook(run: () => Promise<unknown>): Promise<{ release: () => void; done: Promise<unknown> }> {
+  const real = globalThis.fetch;
+  const reached = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  let held = false;
+  const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const res = await real(input, init);
+    if (held || (init?.method ?? "GET") !== "GET" || !String(input).endsWith("/v1/account/fresh")) return res;
+    held = true;
+    reached.resolve();
+    await gate.promise;
+    return res;
+  };
+  globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+  const done = run();
+  await reached.promise;
+  globalThis.fetch = real;
+  return { release: gate.resolve, done };
+}
+
+async function losingStart(run: () => Promise<void>): Promise<string | null> {
+  const real = globalThis.fetch;
+  const lossy = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const res = await real(input, init);
+    if (init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) throw new Error("connection lost");
+    return res;
+  };
+  globalThis.fetch = Object.assign(lossy, { preconnect: real.preconnect });
+  try {
+    await run();
+    return null;
+  } catch (err) {
+    return String(err);
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+describe("a computer whose sign-in belongs to an earlier key", () => {
+  afterEach(() => void setSystemTime());
+
+  test("starts over: a restart in the wait, then the phone signs in and follows every channel", async () => {
+    const user = "over";
+    const { laptop } = await reinstalled(user);
+    const one = await make(laptop, user, "made before");
+    await expect(laptop.host.poll()).rejects.toThrow(TAKEN);
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+
+    const at = Date.now();
+    await Promise.all([laptop.host.startOver(), laptop.host.startOver()]);
+    const asked = await waitingStart(laptop.host);
+    expect(asked).toMatchObject({ kind: "waiting", mine: true });
+    expect(asked.ends - asked.at).toBe(7 * DAY);
+    const during = await make(laptop, user, "made in the wait");
+
+    setSystemTime(at + 3 * DAY);
+    const back = restarted(laptop);
+    expect(await back.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    expect(await start(back.host)).toEqual(asked);
+    await back.host.startOver();
+    expect(await start(back.host)).toEqual(asked);
+
+    setSystemTime(asked.ends - 60_000);
+    expect(await back.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    setSystemTime(asked.ends + 60_000);
+    await back.host.poll();
+    expect(await start(back.host)).toBeNull();
+    expect(back.channels().map((c) => c.code)).toEqual([one, during]);
+
+    await signInPhone(back, user);
+    expect(await settle([back], () => has(one)() && has(during)())).toBe(true);
+    const after = await make(back, user, "made after");
+    await link(back, one).close();
+    await back.ring.forget(one);
+    expect(await settle([back], () => has(after)() && lacks(one)())).toBe(true);
+  });
+
+  test("a device of the earlier key shows who asked, and can cancel", async () => {
+    const { second, laptop } = await reinstalled("guarded");
+    await make(laptop, "guarded", "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    setSystemTime(Date.now() + 10 * 60_000);
+    await second.host.poll();
+    const seen = await waitingStart(second.host);
+    expect(seen).toMatchObject({ kind: "asked", can: true });
+    await second.host.cancelStartOver(seen.id);
+    expect(await start(second.host)).toBeNull();
+    setSystemTime(Date.now() + 10 * 60_000);
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: true });
+    await expect(laptop.host.startOver()).rejects.toThrow("try again tomorrow");
+    setSystemTime(Date.now() + 8 * DAY);
+    expect(await laptop.host.poll().catch((e: Error) => e.message)).toBe(TAKEN);
+    await second.host.poll();
+  });
+
+  test("the computer that holds the earlier person key shows it and can cancel too, even after its own place ran out", async () => {
+    const { before, laptop } = await reinstalled("keeper");
+    await make(laptop, "keeper", "fresh");
+    await laptop.host.poll().catch(() => null);
+    const T = Date.now();
+    setSystemTime(T + 400 * DAY);
+    await laptop.host.startOver();
+    openStore({ where: () => "/nowhere", load: () => ({ ok: true, file: before, resave: false }), save: () => {} });
+    const old = storeDeviceHost();
+    await old.poll();
+    const seen = await waitingStart(old);
+    expect(seen.kind).toBe("asked");
+    await old.cancelStartOver(seen.id);
+    expect(await start(old)).toBeNull();
+  });
+
+  test("the computer that asked can cancel, and asks again a day later", async () => {
+    const { laptop } = await reinstalled("mind");
+    await make(laptop, "mind", "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    await laptop.host.cancelStartOver((await waitingStart(laptop.host)).id);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    setSystemTime(Date.now() + DAY + 60_000);
+    await laptop.host.startOver();
+    expect(await start(laptop.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("an answer lost on the way still counts as this computer's start-over", async () => {
+    const { laptop } = await reinstalled("lost");
+    await make(laptop, "lost", "fresh");
+    await laptop.host.poll().catch(() => null);
+    expect(await losingStart(() => laptop.host.startOver())).toContain("connection lost");
+    const back = restarted(laptop);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("another GitHub account works during the wait, and the first one joins the same list afterwards", async () => {
+    const user = "both";
+    const { laptop } = await reinstalled(user);
+    const one = await make(laptop, user, "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    const { ends } = await waitingStart(laptop.host);
+    mutate((s) => (s.signin = { access: "dev:both2" }));
+    await signInPhone(laptop, "both2");
+    expect(await settle([laptop], has(one))).toBe(true);
+    expect(await start(laptop.host)).toBeNull();
+    const list = structuredClone(laptop.links());
+    setSystemTime(ends + 60_000);
+    mutate((s) => (s.signin = { access: `dev:${user}` }));
+    await laptop.host.poll();
+    expect(laptop.links().slice(0, list.length)).toEqual(list);
+  });
+
+  test("a start-over waiting on one account keeps a second one from starting on another, and both end up with one list", async () => {
+    const { laptop } = await reinstalled("first");
+    const second = await personDeskKeeping("second", laptop);
+    await make(second, "first", "fresh");
+    await second.host.poll().catch(() => null);
+    await second.host.startOver();
+    const asked = await waitingStart(second.host);
+
+    mutate((s) => (s.signin = { access: "dev:second" }));
+    await second.host.poll().catch(() => null);
+    expect(await start(second.host)).toEqual({ kind: "elsewhere", login: "first" });
+    await expect(second.host.startOver()).rejects.toThrow("already asked to start over with first");
+    const back = restarted(second);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "elsewhere", login: "first" });
+
+    mutate((s) => (s.signin = { access: "dev:first" }));
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual(asked);
+    await back.host.cancelStartOver(asked.id);
+
+    mutate((s) => (s.signin = { access: "dev:second" }));
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    await back.host.startOver();
+    const { ends } = await waitingStart(back.host);
+    setSystemTime(ends + 60_000);
+    await back.host.poll();
+    expect(await start(back.host)).toBeNull();
+  });
+
+  test("a start whose answer was lost, or that another computer cancelled, counts for its own account only", async () => {
+    const { second: guard, laptop } = await reinstalled("third");
+    const desk = await personDeskKeeping("fourth", laptop);
+    await make(desk, "third", "fresh");
+    await desk.host.poll().catch(() => null);
+    expect(await losingStart(() => desk.host.startOver())).toContain("connection lost");
+    mutate((s) => (s.signin = { access: "dev:fourth" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "third" });
+
+    setSystemTime(Date.now() + 10 * 60_000);
+    await guard.host.poll();
+    await guard.host.cancelStartOver((await waitingStart(guard.host)).id);
+    mutate((s) => (s.signin = { access: "dev:third" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toMatchObject({ kind: "blocked", can: true });
+    mutate((s) => (s.signin = { access: "dev:fourth" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+  });
+
+  test("a start-over that another computer's took the place of is over, so another account can start", async () => {
+    const { second: guard, laptop } = await reinstalled("fifth");
+    const desk = await personDeskKeeping("sixth", laptop);
+    await make(desk, "fifth", "fresh");
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const mine = await waitingStart(desk.host);
+    const file = structuredClone(store);
+    setSystemTime(Date.now() + DAY + 60_000);
+    await guard.host.poll();
+    await guard.host.cancelStartOver(mine.id);
+    const other = await personDesk("fifth");
+    await make(other, "fifth", "elsewhere");
+    await other.host.poll().catch(() => null);
+    await other.host.startOver();
+    openStore({ where: () => "/nowhere", load: () => ({ ok: true, file, resave: false }), save: () => {} });
+    const back = { ...desk, host: storeDeviceHost() };
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toMatchObject({ kind: "waiting", mine: false });
+    mutate((s) => (s.signin = { access: "dev:sixth" }));
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+  });
+
+  test("cancelled from an earlier computer while this one was off past the end: it gets a way out", async () => {
+    const { second: guard, laptop } = await reinstalled("away");
+    await make(laptop, "away", "fresh");
+    await laptop.host.poll().catch(() => null);
+    await laptop.host.startOver();
+    const { id, ends } = await waitingStart(laptop.host);
+    setSystemTime(Date.now() + 2 * DAY);
+    await guard.host.cancelStartOver(id);
+    setSystemTime(ends + DAY);
+    const back = restarted(laptop);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "blocked", can: true, cancelled: true });
+    await back.host.startOver();
+    expect(await start(back.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("the relay going away right after the start doesn't look like a cancel, and a start that never got there can be made again", async () => {
+    const { laptop } = await reinstalled("gap");
+    await make(laptop, "gap", "fresh");
+    await laptop.host.poll().catch(() => null);
+    const away = () => {
+      throw new Error("away");
+    };
+    await refusing("/v1/account/fresh", away, () => laptop.host.startOver().catch(() => null));
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    const real = globalThis.fetch;
+    let posted = false;
+    const gone = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (posted) throw new Error("away");
+      const res = await real(input, init);
+      posted = init?.method === "POST";
+      return res;
+    };
+    globalThis.fetch = Object.assign(gone, { preconnect: real.preconnect });
+    await laptop.host.startOver();
+    globalThis.fetch = real;
+    expect(posted).toBe(true);
+    expect(await start(laptop.host)).toMatchObject({ kind: "waiting", mine: true });
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("two computers that start at once: one wins, and the other sees that at once and is free to go", async () => {
+    const { laptop } = await reinstalled("race");
+    await make(laptop, "race", "fresh");
+    await laptop.host.poll().catch(() => null);
+    const rival = await withExchangeKey(await generateIdentity("rival"));
+    const key = await withExchangeKey(await generateIdentity("rival key"));
+    const real = globalThis.fetch;
+    let done = false;
+    const raced = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (!done && init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) {
+        done = true;
+        const link = await rootLink(key, { pk: rival.pk, xpk: rival.xpk!, label: "rival", os: "Linux", as: "desktop" });
+        await accountClient(relay, async () => "dev:race", rival).startFresh(link);
+      }
+      return real(input, init);
+    };
+    globalThis.fetch = Object.assign(raced, { preconnect: real.preconnect });
+    await expect(laptop.host.startOver()).rejects.toThrow("already waiting");
+    globalThis.fetch = real;
+    expect(await start(laptop.host)).toMatchObject({ kind: "waiting", mine: false, label: "rival" });
+    expect(store.startedOver?.over).toBe(true);
+  });
+
+  test("a computer whose place among the devices ran out shows the notice without a cancel that would fail", async () => {
+    const { second, laptop } = await reinstalled("lapsed");
+    await make(laptop, "lapsed", "fresh");
+    await laptop.host.poll().catch(() => null);
+    setSystemTime(Date.now() + 400 * DAY);
+    await laptop.host.startOver();
+    await second.host.poll().catch(() => null);
+    const seen = await waitingStart(second.host);
+    expect(seen).toMatchObject({ kind: "asked", can: false });
+    await expect(second.host.cancelStartOver(seen.id)).rejects.toThrow();
+  });
+
+  test("a start that reaches the relay after the app read that there is none stays this computer's only one", async () => {
+    const { laptop } = await reinstalled("late");
+    const desk = await personDeskKeeping("later", laptop);
+    await make(desk, "late", "fresh");
+    await desk.host.poll().catch(() => null);
+    const real = globalThis.fetch;
+    const held: (() => Promise<Response>)[] = [];
+    const slow = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (!held.length && init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) {
+        held.push(() => real(input, init));
+        throw new Error("connection lost");
+      }
+      return real(input, init);
+    };
+    globalThis.fetch = Object.assign(slow, { preconnect: real.preconnect });
+    await expect(desk.host.startOver()).rejects.toThrow("connection lost");
+    globalThis.fetch = real;
+    mutate((s) => (s.signin = { access: "dev:later" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "late" });
+    await expect(desk.host.startOver()).rejects.toThrow("already asked");
+    expect((await held[0]!()).status).toBe(202);
+    mutate((s) => (s.signin = { access: "dev:late" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("a look whose answer comes late doesn't undo a start made meanwhile, and the second account stays refused", async () => {
+    const { laptop } = await reinstalled("slow");
+    const desk = await personDeskKeeping("slower", laptop);
+    await make(desk, "slow", "fresh");
+    await desk.host.poll().catch(() => null);
+    setSystemTime(Date.now() + 6 * 60_000);
+    const look = await holdingLook(() => desk.host.poll().catch(() => null));
+    const started = desk.host.startOver();
+    await Promise.race([started, Bun.sleep(500)]);
+    look.release();
+    await Promise.all([look.done, started]);
+    const asked = await waitingStart(desk.host);
+    expect(asked).toMatchObject({ kind: "waiting", mine: true });
+    expect(store.startedOver).toMatchObject({ over: false, id: asked.id });
+    mutate((s) => (s.signin = { access: "dev:slower" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "slow" });
+    await expect(desk.host.startOver()).rejects.toThrow("already asked");
+  });
+
+  test("a start or cancel that waits its turn while the account changes does nothing, on either account", async () => {
+    const { laptop } = await reinstalled("pressed");
+    const desk = await personDeskKeeping("switched", laptop);
+    await make(desk, "pressed", "fresh");
+    const waitingItsTurn = async (press: () => Promise<void>) => {
+      mutate((s) => (s.signin = { access: "dev:pressed" }));
+      await desk.host.poll().catch(() => null);
+      setSystemTime(Date.now() + 6 * 60_000);
+      const look = await holdingLook(() => desk.host.poll().catch(() => null));
+      const said = press().then(
+        () => "went through",
+        (e: Error) => e.message,
+      );
+      mutate((s) => (s.signin = { access: "dev:switched" }));
+      look.release();
+      await look.done;
+      return said;
+    };
+    const changed = "Your sign-in changed meanwhile: look again and try once more.";
+    expect(await waitingItsTurn(() => desk.host.startOver())).toBe(changed);
+    expect(store.startedOver).toBeUndefined();
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+
+    mutate((s) => (s.signin = { access: "dev:pressed" }));
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const asked = await waitingStart(desk.host);
+    expect(await waitingItsTurn(() => desk.host.cancelStartOver(asked.id))).toBe(changed);
+    expect(store.startedOver).toMatchObject({ id: asked.id, over: false });
+    mutate((s) => (s.signin = { access: "dev:pressed" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual(asked);
+  });
+
+  test("a sign-in that renews itself while a start or cancel waits its turn doesn't stop it", async () => {
+    const { laptop } = await reinstalled("renews");
+    await make(laptop, "renews", "fresh");
+    const real = globalThis.fetch;
+    globalThis.fetch = takingRenewed(real);
+    const renewing = async (press: () => Promise<void>) => {
+      mutate((s) => (s.signin = { access: "dev:renews" }));
+      await laptop.host.poll().catch(() => null);
+      setSystemTime(Date.now() + 6 * 60_000);
+      const look = await holdingLook(() => laptop.host.poll().catch(() => null));
+      const done = press();
+      mutate((s) => (s.signin = { access: "dev:renews-again" }));
+      look.release();
+      await Promise.all([look.done, done]);
+    };
+    try {
+      await renewing(() => laptop.host.startOver());
+      const asked = await waitingStart(laptop.host);
+      expect(asked).toMatchObject({ kind: "waiting", mine: true });
+      await renewing(() => laptop.host.cancelStartOver(asked.id));
+      expect(store.startedOver).toBeUndefined();
+      expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
+  test("a sign-in that renews itself right after the relay took a start doesn't make it look failed; another account does", async () => {
+    const { laptop } = await reinstalled("prompt");
+    const desk = await personDeskKeeping("other", laptop);
+    await make(desk, "prompt", "fresh");
+    await desk.host.poll().catch(() => null);
+    const real = globalThis.fetch;
+    const answers: number[] = [];
+    const startingThen = async (access: string) => {
+      globalThis.fetch = takingRenewed(real, (status) => {
+        answers.push(status);
+        mutate((s) => (s.signin = { access }));
+      });
+      try {
+        await desk.host.startOver();
+      } finally {
+        globalThis.fetch = takingRenewed(real);
+      }
+    };
+    try {
+      await startingThen("dev:prompt-again");
+      const asked = await waitingStart(desk.host);
+      expect(asked).toMatchObject({ kind: "waiting", mine: true });
+      expect(store.startedOver).toMatchObject({ id: asked.id, over: false });
+
+      await desk.host.cancelStartOver(asked.id);
+      mutate((s) => (s.signin = { access: "dev:prompt" }));
+      setSystemTime(Date.now() + DAY + 60_000);
+      await expect(startingThen("dev:other")).rejects.toThrow("Your sign-in changed meanwhile");
+      expect(answers).toEqual([202, 202]);
+      await desk.host.poll().catch(() => null);
+      expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "prompt" });
+      mutate((s) => (s.signin = { access: "dev:prompt" }));
+      await desk.host.poll().catch(() => null);
+      expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
+  test("an answer that comes after the sign-in changed to another account is thrown away", async () => {
+    const { second: guard, laptop } = await reinstalled("left");
+    const desk = await personDeskKeeping("right", laptop);
+    await make(desk, "left", "fresh");
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const { id } = await waitingStart(desk.host);
+    await guard.host.cancelStartOver(id);
+    setSystemTime(Date.now() + 6 * 60_000);
+    const look = await holdingLook(() => desk.host.poll().catch(() => null));
+    mutate((s) => (s.signin = { access: "dev:right" }));
+    look.release();
+    await look.done;
+    expect(store.startedOver).toMatchObject({ id, over: false });
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "left" });
+    mutate((s) => (s.signin = { access: "dev:left" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "blocked", can: true, cancelled: true });
+  });
+
+  test("a start that never got there blocks the second account for ten minutes, not longer", async () => {
+    const { laptop } = await reinstalled("ten");
+    const desk = await personDeskKeeping("eleven", laptop);
+    await make(desk, "ten", "fresh");
+    await desk.host.poll().catch(() => null);
+    const lost = () => {
+      throw new Error("away");
+    };
+    await refusing("/v1/account/fresh", lost, () => desk.host.startOver().catch(() => null), "POST");
+    const { at } = store.startedOver!.link;
+    const secondAt = async (when: number) => {
+      setSystemTime(when);
+      mutate((s) => (s.signin = { access: "dev:ten" }));
+      const back = restarted(desk);
+      await back.host.poll().catch(() => null);
+      mutate((s) => (s.signin = { access: "dev:eleven" }));
+      await back.host.poll().catch(() => null);
+      return back.host;
+    };
+    const inside = await secondAt(at + 2 * AUTH_SKEW_MS - 5_000);
+    expect(await start(inside)).toEqual({ kind: "elsewhere", login: "ten" });
+    await expect(inside.startOver()).rejects.toThrow("already asked");
+    const outside = await secondAt(at + 2 * AUTH_SKEW_MS + 1);
+    expect(await start(outside)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    await outside.startOver();
+    expect(await start(outside)).toMatchObject({ kind: "waiting", mine: true });
+  });
+
+  test("after the wait, opened on the second account first: it stays refused, and both end up with one list", async () => {
+    const { laptop } = await reinstalled("ahead");
+    const desk = await personDeskKeeping("behind", laptop);
+    await make(desk, "ahead", "fresh");
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const { ends } = await waitingStart(desk.host);
+    const { link } = store.startedOver!;
+    setSystemTime(ends + DAY);
+    mutate((s) => (s.signin = { access: "dev:behind" }));
+    const back = restarted(desk);
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "elsewhere", login: "ahead" });
+    await expect(back.host.startOver()).rejects.toThrow("already asked");
+    mutate((s) => (s.signin = { access: "dev:ahead" }));
+    await back.host.poll();
+    expect(back.links()[0]).toEqual(link);
+    mutate((s) => (s.signin = { access: "dev:behind" }));
+    await back.host.poll().catch(() => null);
+    expect(await start(back.host)).toEqual({ kind: "blocked", can: false, cancelled: false });
+  });
+
+  test("a computer that already has a device list is offered another account, not a start-over", async () => {
+    const user = "listed";
+    const { laptop } = await reinstalled(user);
+    await make(laptop, user, "fresh");
+    mutate((s) => (s.signin = { access: "dev:listed2" }));
+    await laptop.host.poll();
+    mutate((s) => (s.signin = { access: `dev:${user}` }));
+    await laptop.host.poll().catch(() => null);
+    expect(await start(laptop.host)).toEqual({ kind: "blocked", can: false, cancelled: false });
+    await expect(laptop.host.startOver()).rejects.toThrow("nothing to start over");
   });
 });

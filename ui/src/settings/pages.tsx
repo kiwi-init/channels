@@ -17,6 +17,7 @@ import type { Account, Prefs, Theme, UpdateCheck } from "~/model"
 import { useApp } from "~/nav"
 import { Confirm, InlineEdit } from "~/settings/controls"
 import { acts, choices, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
+import { useStartOver } from "~/settings/start-over"
 import { Themes } from "~/settings/themes"
 import { useLook } from "~/kit/look"
 import { uiVersion } from "~/settings/ui-version"
@@ -78,6 +79,7 @@ function accountPage(
   usage: SeenUsage | null,
   loginKey: string | null,
   unlinking: boolean,
+  startOver: string,
   a: Acts,
   hooks: { unlink: () => void; signOut: () => void; linkGithub: () => void }
 ): string {
@@ -115,6 +117,7 @@ function accountPage(
   ]
   return join([
     `# ${esc(t("settings.settings.account"))}`,
+    startOver,
     rows.filter(Boolean).join("\n"),
     account.keysUnsealed ? note(esc(KEYS_UNSEALED)) : "",
     a.act(t("settings.sections.sign.out"), hooks.signOut),
@@ -126,6 +129,7 @@ export function AccountPage() {
   const [leaving, setLeaving] = useState(false)
   const usage = useUsage(app.actions.myUsage)
   const loginKey = useFingerprint(app.account?.personPk)
+  const over = useStartOver()
   const held = useSettingsHeld()
   const unlinkKey = settingsHoldId("unlink-github")
   const unlinkHeld = held.find((h) => h.id === unlinkKey) ?? null
@@ -138,7 +142,7 @@ export function AccountPage() {
     haptic("generic")
     holdUnlink(actions, t("settings.account.unlinking", { login: account.github.login }))
   }
-  const md = accountPage(account, usage, loginKey, !!unlinkHeld, a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
+  const md = accountPage(account, usage, loginKey, !!unlinkHeld, over.md(a), a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
   const near = usage ? levelOf(usage) !== "calm" : false
   return (
     <>
@@ -167,6 +171,7 @@ export function AccountPage() {
           actions.signOut()
         }}
       />
+      {over.dialogs}
     </>
   )
 }

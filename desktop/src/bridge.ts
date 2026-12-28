@@ -331,7 +331,22 @@ export interface DeviceNewsView {
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
   unsent?: UnsentList;
+  start?: StartOverView;
 }
+
+interface StartOverNotice {
+  id: string;
+  label: string;
+  os: string;
+  at: number;
+  ends: number;
+}
+
+export type StartOverView =
+  | { kind: "blocked"; can: boolean; cancelled: boolean }
+  | { kind: "elsewhere"; login: string }
+  | ({ kind: "waiting"; mine: boolean } & StartOverNotice)
+  | ({ kind: "asked"; can: boolean } & StartOverNotice);
 
 export type UnsentList = "relay" | "signed-out" | "expired";
 
@@ -443,6 +458,8 @@ export interface KiwiBridge {
   forgetDevice(id: string): Promise<void>;
   renewDevice(id: string): Promise<void>;
   deviceNews(): Promise<DeviceNewsView | null>;
+  startOver(): Promise<void>;
+  cancelStartOver(id: string): Promise<void>;
   keepAgents(code: string, agents: { pk: string; from: string }[]): Promise<KeepView | null>;
   daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;

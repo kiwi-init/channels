@@ -78,6 +78,8 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     forgetDevice: (id) => t.call("forgetDevice", id),
     renewDevice: (id) => t.call("renewDevice", id),
     deviceNews: () => t.call("deviceNews"),
+    startOver: () => t.call("startOver"),
+    cancelStartOver: (id) => t.call("cancelStartOver", id),
     keepAgents: (code, agents) => t.call("keepAgents", code, agents),
     daemonStatus: () => t.call("daemonStatus"),
     doctor: () => t.call("doctor"),

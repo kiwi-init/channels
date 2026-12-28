@@ -28,6 +28,9 @@ export function storeDeviceHost(): DeviceHost {
     saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
     channels: () => listedChannels(store),
     forgotten: () => store.forgotten ?? [],
+    login: () => store.github?.login ?? store.signin?.access.replace(/^dev:/, "") ?? "",
+    started: () => store.startedOver ?? null,
+    saveStarted: (started) => mutate((s) => (s.startedOver = started ?? undefined)),
     reachable: () =>
       relayConfig(store.relayUrl).then(
         () => true,
@@ -62,6 +65,8 @@ export function devicesCalls(
   | "forgetDevice"
   | "renewDevice"
   | "deviceNews"
+  | "startOver"
+  | "cancelStartOver"
   | "keepAgents"
 > {
   const enrollee = createEnrollee({
@@ -85,6 +90,8 @@ export function devicesCalls(
     forgetDevice: (id: string) => host.forget(id),
     renewDevice: (id: string) => host.renew(id),
     deviceNews: () => host.news(),
+    startOver: () => host.startOver(),
+    cancelStartOver: (id: string) => host.cancelStartOver(id),
     keepAgents: (code: string, agents: { pk: string; from: string }[]) => daemonKeep(decodeJoinCode(code).roomId, agents),
   };
 }
