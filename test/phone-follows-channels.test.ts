@@ -819,8 +819,9 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
     await Promise.race([started, Bun.sleep(500)]);
     look.release();
     await Promise.all([look.done, started]);
-    expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
-    expect(store.startedOver).toMatchObject({ over: false, id: expect.any(String) });
+    const asked = await waitingStart(desk.host);
+    expect(asked).toMatchObject({ kind: "waiting", mine: true });
+    expect(store.startedOver).toMatchObject({ over: false, id: asked.id });
     mutate((s) => (s.signin = { access: "dev:slower" }));
     await desk.host.poll().catch(() => null);
     expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "slow" });
