@@ -619,6 +619,40 @@ async fn of_two_open_attempts_the_one_the_channel_shows_later_counts_and_nobody_
     }
 }
 
+#[tokio::test]
+async fn a_second_send_of_the_same_attempt_that_is_refused_does_not_undo_the_first() {
+    for restart in [false, true] {
+        let w = Box::pin(World::new()).await;
+        let t = w.add("ann").await;
+        Box::pin(w.seat("ann1").starts(t)).await;
+        let on = w.task(t).await.assigned.unwrap().seq;
+        let hold = Box::pin(fails_to_take(&w, "ann2", t, Some(Loses::Request))).await;
+        let mut second = w.seat("ann2");
+        let before = second.session.hold_record(&w.store, t).unwrap();
+        let ev = json!({ "op": "task.hold", "task": t, "on": on, "hold": hold });
+        Box::pin(posts(&w, "ann2", ev)).await;
+        let first = w.head().await;
+        second.session.look_again();
+        let again = second
+            .session
+            .take_hold(&w.store, t, before, &hold, on, None);
+        let number = Box::pin(again).await.map_err(|e| e.text()).unwrap();
+        assert_eq!(number, first, "the first send holds");
+        assert_eq!(w.head().await, first + 1, "the second one was sent too");
+        let w = if restart { w.restarted() } else { w };
+        let said = Box::pin(w.seat("ann2").says(t, "going")).await;
+        assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+        Box::pin(w.seat("ann2").starts(t)).await;
+        Box::pin(w.seat("ann2").sends(review(t, HEAD)))
+            .await
+            .unwrap();
+        assert_eq!(w.task(t).await.assigned.unwrap().seq, first);
+        let mut old = w.seat("ann1");
+        old.reads(t).await;
+        old.sends(doing(t)).await.unwrap_err();
+    }
+}
+
 async fn claims_ready(w: &World, name: &str, t: i64) -> Value {
     let mut seat = w.seat(name);
     seat.reads(t).await;

@@ -676,28 +676,22 @@ impl Session {
         let body = format!("a session took {}", task_id(task));
         let payload = event_payload(self.me(), ev, &body, &[], None, crate::store::now_ms());
         let seq = self.send(store, payload, &Post::default()).await?;
-        let state = match self.confirm(store, seq).await {
-            Ok(state) => state,
-            Err(SendError::Rejected(why)) => {
-                record.asked.retain(|a| a.hold != hold);
-                self.keep_hold(store, task, &record)?;
-                return Err(SendError::Rejected(why));
-            }
-            Err(e) => return Err(e),
-        };
+        let view = self.state(store, crate::store::now_ms()).await?;
         let me = self.me().to_string();
-        let Some(t) = state.tasks.get(&task) else {
+        let Some(t) = view.state.tasks.get(&task) else {
             return Err(rejected(format!("no task {}", task_id(task))));
         };
-        let current = assignment_of(state.numbered, t).filter(|_| owned_by(t, &me));
-        record.settle(t, current, |h| (h == hold).then_some(seq));
+        let current = assignment_of(view.state.numbered, t).filter(|_| owned_by(t, &me));
+        record.settle(t, current, |h| accepted_hold(&view, &me, h));
         self.keep_hold(store, task, &record)?;
         match record.holder {
             Some(h) if h.hold == hold => Ok(h.number),
-            _ => Err(rejected(format!(
-                "{}: it moved on before this command, so nothing else was sent",
-                with_whom(t, on)
-            ))),
+            _ => Err(rejected(self.refusal(&view, seq).unwrap_or_else(|| {
+                format!(
+                    "{}: it moved on before this command, so nothing else was sent",
+                    with_whom(t, on)
+                )
+            }))),
         }
     }
 
