@@ -3,6 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
+use super::doc_write::{doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
@@ -32,18 +33,6 @@ fn main_chat_closed_to(state: &ChannelState, me: &str) -> bool {
     state.main_lead_only
         && state.members.get(me).is_some_and(|m| !is_person(m))
         && state.lead.as_deref() != Some(me)
-}
-
-pub fn main_chat_refuses_reply(
-    state: &ChannelState,
-    me: &str,
-    seq: i64,
-    room: Option<&str>,
-) -> bool {
-    let wire = kiwi_core::state::rooms::wire_room(state, room);
-    main_chat_closed_to(state, me)
-        && wire.room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
-        && in_main_chat(state, seq)
 }
 
 fn rejected(t: impl Into<String>) -> SendError {
@@ -152,6 +141,7 @@ pub fn wake_list(state: &ChannelState, me: &str, s: &SendOptions) -> Vec<String>
 pub struct Placed {
     pub seq: i64,
     pub under: Option<(i64, String)>,
+    pub general: bool,
 }
 
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
@@ -296,7 +286,12 @@ impl Session {
             None
         } else {
             let named = room_id(&state, named_room).map_err(SendError::Rejected)?;
-            Some(parent.as_ref().map_or(named, |p| p.room.clone()))
+            Some(
+                parent
+                    .as_ref()
+                    .and_then(|p| p.room.clone())
+                    .unwrap_or(named),
+            )
         };
         if let Some(t) = opts.task
             && !state.tasks.contains_key(&t)
@@ -359,6 +354,18 @@ impl Session {
         kind: &str,
         extra: SendOptions,
     ) -> Result<Placed, SendError> {
+        self.reply_to(store, seq, body, kind, extra, false).await
+    }
+
+    pub async fn reply_to(
+        &mut self,
+        store: &Store,
+        seq: i64,
+        body: &str,
+        kind: &str,
+        extra: SendOptions,
+        into_doc: bool,
+    ) -> Result<Placed, SendError> {
         let now = crate::store::now_ms();
         let view = self.state(store, now).await?;
         let (messages, state) = (view.messages, view.state);
@@ -385,7 +392,7 @@ impl Session {
             return Err(rejected(why));
         }
         let parent = self.where_is(seq, &messages, &state).await?;
-        let room = kiwi_core::state::rooms::wire_room(&state, Some(&parent.room)).room;
+        let room = kiwi_core::state::rooms::wire_room(&state, parent.room.as_deref()).room;
         if parent.place == Place::Main
             && room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
             && main_chat_closed_to(&state, &me)
@@ -402,6 +409,26 @@ impl Session {
         replying.side = true;
         replying.room = room;
         parent.stay(&state, &me, &mut replying)?;
+        let general = goes_to_general(None, false, None, Some(&parent));
+        let at = (into_doc && kind == "msg")
+            .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
+            .flatten();
+        let block = match at {
+            Some(at) => {
+                let agent = !state.members.get(&me).is_some_and(is_person);
+                let id = self
+                    .write_block(state.head, &at, body, agent)
+                    .await
+                    .map_err(|e| {
+                        rejected(format!(
+                            "couldn't write to the shared doc: {e}; nothing was sent"
+                        ))
+                    })?;
+                replying.block = Some(serde_json::json!({ "th": at.th, "id": id }));
+                Some((at, id))
+            }
+            None => None,
+        };
         replying.wake = Some(wake_list(&state, &me, &replying));
         let seat = state.members.get(&me);
         let to_only_me = orig
@@ -421,6 +448,7 @@ impl Session {
             });
             o
         };
+        let placed: Result<Placed, SendError> = async {
         match self
             .post_payload(store, body, &with(seq, shared && !asked))
             .await
@@ -428,6 +456,7 @@ impl Session {
             Ok(s) => Ok(Placed {
                 seq: s,
                 under: None,
+general,
             }),
             Err(SendError::Refused(Refusal::Relay(e))) if e.tag == "Taken" => {
                 let holds: i64 = e
@@ -465,6 +494,7 @@ impl Session {
                     return Ok(Placed {
                         seq: s,
                         under: None,
+general,
                     });
                 };
                 if let Some(mine) = messages.iter().find(|m| {
@@ -481,10 +511,19 @@ impl Session {
                 Ok(Placed {
                     seq: s,
                     under: Some((first.seq, first.from.clone())),
+general,
                 })
             }
             Err(e) => Err(e),
         }
+        }
+        .await;
+        if placed.is_err()
+            && let Some((at, id)) = &block
+        {
+            self.drop_block(state.head, at, id).await;
+        }
+        placed
     }
 
     /// messaging.ts escalate: ask the channel's people (or, while a Lead leads, the Lead)
@@ -496,7 +535,9 @@ impl Session {
         re: Option<i64>,
         ask: EscalateAsk,
     ) -> Result<Escalated, SendError> {
-        use kiwi_core::state::asks::{HandedOver, direct_thread_start, handed_over, lead_for_ask};
+        use kiwi_core::state::asks::{
+            HandedOver, direct_thread_start_at, handed_over, lead_for_ask,
+        };
         if body.trim().is_empty() {
             let what = if ask.step.is_some() {
                 "doing"
@@ -532,6 +573,10 @@ impl Session {
         {
             return Err(rejected(not_shown(r)));
         }
+        let parent = match re {
+            Some(r) => Some(self.where_is(r, &messages, &state).await?),
+            None => None,
+        };
         let to = kiwi_core::state::people::escalation_targets(&state.members, &me);
         if to.is_empty() {
             return Err(rejected("there's no person in this channel to escalate to"));
@@ -552,7 +597,7 @@ impl Session {
             )));
         }
         if let (Some(task), Some(r)) = (ask.task, re) {
-            let place = state.place_of.get(&r);
+            let place = parent.as_ref().map(|p| &p.place);
             if !matches!(place, Some(Place::Task { task: t }) if *t == task) {
                 let tid = kiwi_core::state::tasks::task_id;
                 let where_ = match place {
@@ -574,9 +619,10 @@ impl Session {
         } else {
             lead_for_ask(&state, &me)
         };
-        let start = re
+        let start = parent
+            .as_ref()
             .filter(|_| lead.is_some())
-            .and_then(|r| direct_thread_start(&state, r));
+            .and_then(|p| direct_thread_start_at(&state, p.start, &p.place));
         let opener = match start {
             Some(start) => self.message(start, &messages, &state).await?,
             None => None,

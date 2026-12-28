@@ -6,6 +6,7 @@
 
 use super::send::SendError;
 use super::state::Session;
+use super::where_is::Whereabouts;
 use crate::relay::WS_PROTOCOL;
 use crate::store::Store;
 use futures_util::{SinkExt, StreamExt};
@@ -44,6 +45,33 @@ fn place_key(p: &Place) -> String {
     }
 }
 
+fn landing(
+    task: Option<i64>,
+    dm: bool,
+    room: Option<&str>,
+    parent: Option<&Whereabouts>,
+) -> (Place, bool) {
+    let place = match (parent, task) {
+        (Some(p), _) => p.place.clone(),
+        (None, Some(task)) => Place::Task { task },
+        (None, None) => Place::Main,
+    };
+    let room = parent.and_then(|p| p.room.as_deref()).or(room);
+    let general = !dm
+        && place == Place::Main
+        && room.is_none_or(|r| r.is_empty() || r.eq_ignore_ascii_case(GENERAL_ROOM));
+    (place, general)
+}
+
+pub fn goes_to_general(
+    task: Option<i64>,
+    dm: bool,
+    room: Option<&str>,
+    parent: Option<&Whereabouts>,
+) -> bool {
+    landing(task, dm, room, parent).1
+}
+
 /// docs.ts docPlaceOf: the doc a message to this destination also goes into, if its
 /// thread has one. Direct messages and rooms other than `#general` have none.
 pub fn doc_place_of(
@@ -51,33 +79,10 @@ pub fn doc_place_of(
     task: Option<i64>,
     dm: bool,
     room: Option<&str>,
-    re: Option<i64>,
+    parent: Option<&Whereabouts>,
 ) -> Option<DocPlace> {
-    if dm {
-        return None;
-    }
-    let place = match re {
-        None => match task {
-            None => Place::Main,
-            Some(t) => Place::Task { task: t },
-        },
-        Some(seq) => {
-            let p = state.place_of.get(&seq).cloned()?;
-            if matches!(p, Place::Dm { .. }) {
-                return None;
-            }
-            let room_of = state
-                .room_of
-                .get(&seq)
-                .map(String::as_str)
-                .unwrap_or(GENERAL_ROOM);
-            if matches!(p, Place::Main) && room_of != GENERAL_ROOM {
-                return None;
-            }
-            p
-        }
-    };
-    if matches!(place, Place::Main) && room.is_some_and(|r| !r.eq_ignore_ascii_case("general")) {
+    let (place, general) = landing(task, dm, room, parent);
+    if dm || !(general || matches!(place, Place::Task { .. })) {
         return None;
     }
     let key = place_key(&place);
@@ -500,30 +505,28 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_has_a_doc_only_where_its_message_is_known_to_be() {
+    fn a_reply_has_a_doc_only_where_its_message_is() {
         let mut s = ChannelState::default();
         s.docs.insert("main".into(), "th1".into());
         s.docs.insert("task:3".into(), "th3".into());
+        let doc = |place: Place, room: Option<&str>, named: Option<&str>| {
+            let parent = Whereabouts {
+                room: room.map(str::to_owned),
+                place,
+                start: 12,
+                kept: true,
+            };
+            doc_place_of(&s, None, false, named, Some(&parent)).map(|d| d.key)
+        };
+        let main = || Place::Main;
+        let task = || Place::Task { task: 3 };
         let with = ["jow".to_owned(), "lead".to_owned()];
-        for (seq, place, room) in [
-            (12, Place::Main, "general"),
-            (13, Place::Main, "r1"),
-            (20, Place::Task { task: 3 }, "general"),
-            (22, Place::Dm { with }, "general"),
-        ] {
-            s.place_of.insert(seq, place);
-            s.room_of.insert(seq, room.into());
-        }
-        let doc = |re| doc_place_of(&s, None, false, None, Some(re)).map(|d| d.key);
-        assert_eq!(doc(12).as_deref(), Some("main"));
-        assert_eq!(doc(20).as_deref(), Some("task:3"));
-        for (seq, what) in [
-            (13, "another room"),
-            (22, "a direct message"),
-            (14, "a place no longer kept"),
-        ] {
-            assert_eq!(doc(seq), None, "{what}");
-        }
+        assert_eq!(doc(main(), Some("general"), None).as_deref(), Some("main"));
+        assert_eq!(doc(main(), None, None).as_deref(), Some("main"));
+        assert_eq!(doc(task(), Some("r1"), None).as_deref(), Some("task:3"));
+        assert_eq!(doc(main(), Some("r1"), None), None);
+        assert_eq!(doc(main(), None, Some("r1")), None);
+        assert_eq!(doc(Place::Dm { with }, Some("general"), None), None);
     }
 
     #[test]

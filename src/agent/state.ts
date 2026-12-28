@@ -12,21 +12,34 @@ import { daemonMark, daemonPeek } from "../daemon/rpc.ts";
 import { GENERAL_ROOM, ignored, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
 import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
-import { publicView, rootOf } from "@kiwi/core/room-rules.ts";
+import { publicView } from "@kiwi/core/room-rules.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { dmPlace, findRoom, fold, MAIN, nextExpiry, rosterOf, type ChannelState, type FoldBase, type Frozen, type GuardFloor, type Place, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import {
+  findRoom,
+  fold,
+  MAIN,
+  nextExpiry,
+  ownPlace,
+  placeParent,
+  rosterOf,
+  type ChannelState,
+  type FoldBase,
+  type Frozen,
+  type GuardFloor,
+  type Place,
+  type Roster,
+  type RoomsFloor,
+} from "@kiwi/core/state.ts";
 import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
 const THREAD_STEPS = 100;
 
-function ownPlace(m: Message, state: ChannelState): Frozen<Place> {
-  const task = m.ev?.op === "task.add" ? m.seq : m.ev && "task" in m.ev && typeof m.ev.task === "number" ? m.ev.task : m.task;
-  if (task !== undefined && state.tasks.has(task)) return { kind: "task", task };
-  const to = m.to?.length === 1 ? m.to[0]! : undefined;
-  if (!m.dm || !to || !state.members.has(to)) return MAIN;
-  const [a, b] = [rootOf(m.from, state.members), rootOf(to, state.members)];
-  return a === b ? MAIN : dmPlace(a, b);
+interface Whereabouts {
+  room: string | undefined;
+  place: Frozen<Place>;
+  start: number;
+  kept: boolean;
 }
 
 type WholeLog = Effect.Success<ReturnType<Channel["fx"]["history"]>>;
@@ -440,16 +453,22 @@ export class SessionState {
   });
 
   readonly whereIs = Effect.fn("AgentSession.whereIs")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
-    let at = seq;
+    const at = state.placeOf.get(seq);
+    const from = (start: number, room: string | undefined, found: Frozen<Place>): Whereabouts => {
+      const place = at ?? (found.kind === "task" && !state.tasks.has(found.task) ? MAIN : found);
+      return { room, place, start, kept: at !== undefined };
+    };
+    let up = seq;
     for (let step = 0; step < THREAD_STEPS; step++) {
-      const kept = state.placeOf.get(at);
-      if (kept) return { room: state.roomOf.get(at) ?? GENERAL_ROOM, place: kept, kept: at === seq };
-      const m = yield* this.message(at, messages);
-      if (!m || !m.sigOk || ignored(state.trust.get(at)) || m.ev?.op === "room.msg") break;
-      if (m.room && m.room !== GENERAL_ROOM) return { room: m.room, place: MAIN, kept: false };
-      const up = m.kind === "event" ? undefined : m.re?.[0];
-      if (up === undefined || up >= at) return { room: GENERAL_ROOM, place: ownPlace(m, state), kept: false };
-      at = up;
+      const place = state.placeOf.get(up);
+      const room = state.roomOf.get(up);
+      if (place && room !== undefined) return from(up, room, place);
+      const m = yield* this.message(up, messages);
+      if (!m || !m.sigOk || ignored(state.trust.get(up)) || m.ev?.op === "room.msg") break;
+      if (m.room && m.room !== GENERAL_ROOM) return from(up, m.room, MAIN);
+      const parent = placeParent(m);
+      if (parent === undefined) return from(up, m.kind === "event" ? undefined : GENERAL_ROOM, place ?? ownPlace(state, m));
+      up = parent;
     }
     return yield* new Rejected(`#${seq} can't be opened here, so this can't tell which room it is in: nothing was sent`);
   });

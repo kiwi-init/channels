@@ -65,7 +65,7 @@ import {
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { addressed, blockMedia, docPlaceOfMessage, dropBlock, editBlock, readDoc, writeBlock, type DocPlace } from "./docs.ts";
+import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, notShown, oneLook, type Agent } from "./shared.ts";
 
@@ -119,9 +119,13 @@ function mainChatClosedTo(state: ChannelState, name: string): boolean {
   return state.mainLeadOnly && !!member && !isPerson(member) && name !== state.lead;
 }
 
-interface Placed {
+interface Sent {
   seq: number;
   under?: { answer: number; by: string };
+}
+
+interface Placed extends Sent {
+  general: boolean;
 }
 
 export class SessionMessaging extends SessionListen {
@@ -150,8 +154,9 @@ export class SessionMessaging extends SessionListen {
       const me = root(this.me);
       const other = place.with.find((n) => n !== me);
       if (!other || !place.with.includes(me)) return yield* new Rejected("that message is in a direct thread between two others: nothing was sent");
-      const [one, ...more] = to?.length ? to : [other];
-      if (!one || more.length || root(one) !== other) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
+      const seats = to?.length ? to : [other];
+      const one = seats.find((name) => state.members.get(name)?.active) ?? seats[0]!;
+      if (seats.some((name) => root(name) !== other)) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
       return { to: [one], dm: true };
     });
   }
@@ -309,7 +314,7 @@ export class SessionMessaging extends SessionListen {
 
   readonly replyPlaced = Effect.fn("AgentSession.replyPlaced")(
     { self: this },
-    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
+    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, intoDoc = false) {
       const { messages, state } = yield* this.state();
       const orig = yield* this.message(seq, messages);
       if (!orig) return yield* new Rejected(notShown(seq));
@@ -323,7 +328,8 @@ export class SessionMessaging extends SessionListen {
       if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && parent.place.kind === "main" && mainChatClosedTo(state, this.me))
         return yield* new Rejected(mainChatReplyRefusal(orig.from === this.me ? null : orig.from));
       const thread = parent.kept ? {} : yield* this.inPlace(parent.place, to, state);
-      const block = at && kind === "msg" ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
+      const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
+      const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
       const replying = { to, kind, re: [seq], side: true, imgs, room, ...thread, ...extra, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
@@ -331,7 +337,7 @@ export class SessionMessaging extends SessionListen {
       const post = (re: number, claim: boolean) =>
         this.ch.fx.send(body, { ...replying, re: [re], ...(claim ? { slot: { name: `re:${seq}`, ttl: ANSWERING_TTL } } : {}), wake: wakeList(state, this.me, replying) });
       const placed = post(seq, shared && !asked).pipe(
-        Effect.map((sent): Placed => ({ seq: sent })),
+        Effect.map((sent): Sent => ({ seq: sent })),
         Effect.catchIf(
           (err): err is RelayError => err instanceof RelayError && err.tag === "Taken",
           (err) =>
@@ -347,15 +353,17 @@ export class SessionMessaging extends SessionListen {
             }),
         ),
       );
-      return yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
+      const sent = yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
+      const done: Placed = { ...sent, general: goesToGeneral({ parent }) };
+      return done;
     },
     oneLook,
   );
 
   readonly reply = Effect.fn("AgentSession.reply")(
     { self: this },
-    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
-      return (yield* this.replyPlaced(seq, body, kind, imgs, extra, at)).seq;
+    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, intoDoc = false) {
+      return (yield* this.replyPlaced(seq, body, kind, imgs, extra, intoDoc)).seq;
     },
   );
 
@@ -455,20 +463,21 @@ export class SessionMessaging extends SessionListen {
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
       if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(notShown(re));
+      const parent = re === undefined ? undefined : yield* this.whereIs(re, messages, state);
       const to = escalationTargets(state, this.me);
       if (!to.length) return yield* new Rejected("there's no person in this channel to escalate to");
       if (ask.choices && handoff) return yield* new Rejected("a browser handoff has its own Done and Couldn't answers; leave out the options");
       const unknown = ask.holds?.find((id) => !state.tasks.has(id) && !state.askHeads.has(id));
       if (unknown !== undefined) return yield* new Rejected(`${unknown} is neither a task nor a person's message here: --holds names tasks like T7 and asks like #18`);
       if (ask.task !== undefined && re !== undefined) {
-        const place = state.placeOf.get(re);
+        const place = parent?.place;
         if (place?.kind !== "task" || place.task !== ask.task) {
           const where = place?.kind === "task" ? `in ${taskId(place.task)}'s thread` : place?.kind === "dm" ? "in a direct thread" : "in the main conversation";
           return yield* new Rejected(`#${re} is ${where}, and an answer to it goes there, not in ${taskId(ask.task)}'s thread: leave out the task or the message it answers`);
         }
       }
       const lead = handoff || ask.permission || ask.decision === "irreversible" ? null : leadForAsk(state, this.me);
-      const start = lead === null || re === undefined ? null : directThreadStart(state, re);
+      const start = lead === null || !parent ? null : directThreadStart(state, parent.start, parent.place);
       const opener = start === null ? undefined : state.members.get((yield* this.message(start, messages))?.from ?? "");
       if (lead !== null && !(opener && isPerson(opener))) {
         const holds = ask.holds?.map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));

@@ -5,10 +5,11 @@ use indexmap::{IndexMap, IndexSet};
 use crate::changes::mentions_of;
 use crate::js;
 use crate::js::digits_number as js_number;
+use crate::room_rules::root_of;
 use crate::serde_util::OMap;
 use crate::state::tasks::task_id;
-use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
-use crate::wire::{GENERAL_ROOM, TaskState, Trust, ignored};
+use crate::state::types::{ChannelState, Member, MemberKind, Place, PlaceSummary, Task};
+use crate::wire::{GENERAL_ROOM, Message, TaskState, Trust, ignored};
 
 pub const MAIN: Place = Place::Main;
 
@@ -46,6 +47,68 @@ pub fn dm_place(a: &str, b: &str) -> Place {
     Place::Dm {
         with: with.map(str::to_owned),
     }
+}
+
+const TASK_THREAD_OPS: [&str; 6] = [
+    "task.update",
+    "task.claim",
+    "task.first",
+    "task.landed",
+    "task.nudge",
+    "task.wake",
+];
+
+fn event_number(m: &Message, key: &str) -> Option<i64> {
+    let v = m.ev.as_ref()?.get(key)?;
+    v.as_i64().or_else(|| {
+        v.as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15)
+            .map(|f| f as i64)
+    })
+}
+
+pub fn place_parent(m: &Message) -> Option<i64> {
+    let parent = if m.kind != "event" {
+        *m.re.as_ref()?.first()?
+    } else if m.op() == Some("ask.close") {
+        event_number(m, "ask")?
+    } else {
+        return None;
+    };
+    (parent < m.seq).then_some(parent)
+}
+
+pub fn own_place(tasks: &OMap<i64, Task>, members: &OMap<String, Member>, m: &Message) -> Place {
+    if m.kind == "event" {
+        let op = m.op().unwrap_or_default();
+        if op == "task.add" {
+            return Place::Task { task: m.seq };
+        }
+        return event_number(m, "task")
+            .filter(|t| TASK_THREAD_OPS.contains(&op) && tasks.contains_key(t))
+            .map_or(MAIN, |task| Place::Task { task });
+    }
+    if let Some(task) = m.task.filter(|t| tasks.contains_key(t)) {
+        return Place::Task { task };
+    }
+    match m.to.as_deref() {
+        Some([to]) if m.dm == Some(true) && !to.is_empty() && members.contains_key(to) => {
+            let (a, b) = (root_of(&m.from, members), root_of(to, members));
+            if a == b { MAIN } else { dm_place(&a, &b) }
+        }
+        _ => MAIN,
+    }
+}
+
+pub fn place_of_message(
+    place_of: &OMap<i64, Place>,
+    tasks: &OMap<i64, Task>,
+    members: &OMap<String, Member>,
+    m: &Message,
+) -> Place {
+    place_parent(m)
+        .and_then(|p| place_of.get(&p).cloned())
+        .unwrap_or_else(|| own_place(tasks, members, m))
 }
 
 /// `threadMembers`: reads the state's members, tasks and lead.

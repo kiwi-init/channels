@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { mentionsOf } from "../changes.ts";
-import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
+import { GENERAL_ROOM, ignored, type Message, type Trust } from "../protocol.ts";
+import { rootOf } from "../room-rules.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
 
@@ -20,6 +21,30 @@ export function placeFromKey(key: string): Place | null {
 
 export function dmPlace(a: string, b: string): Place {
   return { kind: "dm", with: a < b ? [a, b] : [b, a] };
+}
+
+const TASK_THREAD_OPS: ReadonlySet<string> = new Set(["task.update", "task.claim", "task.first", "task.landed", "task.nudge", "task.wake"]);
+
+export function placeParent(m: Pick<Message, "seq" | "kind" | "re" | "ev">): number | undefined {
+  const parent = m.kind !== "event" ? m.re?.[0] : m.ev?.op === "ask.close" ? m.ev.ask : undefined;
+  return parent !== undefined && parent < m.seq ? parent : undefined;
+}
+
+export function ownPlace(state: Pick<ChannelState, "tasks" | "members">, m: Pick<Message, "seq" | "kind" | "from" | "to" | "task" | "dm" | "ev">): Place {
+  if (m.kind === "event") {
+    if (m.ev?.op === "task.add") return { kind: "task", task: m.seq };
+    return m.ev && TASK_THREAD_OPS.has(m.ev.op) && "task" in m.ev && typeof m.ev.task === "number" && state.tasks.has(m.ev.task) ? { kind: "task", task: m.ev.task } : MAIN;
+  }
+  if (m.task !== undefined && state.tasks.has(m.task)) return { kind: "task", task: m.task };
+  const to = m.to?.length === 1 ? m.to[0]! : undefined;
+  if (!m.dm || !to || !state.members.has(to)) return MAIN;
+  const [a, b] = [rootOf(m.from, state.members), rootOf(to, state.members)];
+  return a === b ? MAIN : dmPlace(a, b);
+}
+
+export function placeOfMessage(state: Pick<ChannelState, "tasks" | "members"> & { placeOf: ReadonlyMap<number, Place> }, m: Message): Place {
+  const parent = placeParent(m);
+  return (parent !== undefined ? state.placeOf.get(parent) : undefined) ?? ownPlace(state, m);
 }
 
 export function threadMembers(state: Pick<ChannelState, "members" | "tasks" | "lead">, place: Frozen<Place>): string[] {

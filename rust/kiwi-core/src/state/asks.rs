@@ -348,7 +348,10 @@ pub fn handed_to_lead(state: &ChannelState, seq: i64) -> Option<&Message> {
 }
 
 pub fn direct_thread_start(state: &ChannelState, seq: i64) -> Option<i64> {
-    let place = state.place_of.get(&seq)?;
+    direct_thread_start_at(state, seq, state.place_of.get(&seq)?)
+}
+
+pub fn direct_thread_start_at(state: &ChannelState, seq: i64, place: &Place) -> Option<i64> {
     if !matches!(place, Place::Dm { .. }) {
         return None;
     }

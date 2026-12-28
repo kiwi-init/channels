@@ -33,11 +33,11 @@ import {
   type Step,
 } from "@kiwi/core/protocol.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";
-import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, inGeneral, longForGeneral, parseTaskId, taskId, wentTo, type ChannelState } from "@kiwi/core/state.ts";
+import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, longForGeneral, parseTaskId, taskId, wentTo, type ChannelState } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
 import { parseWhere } from "../where.ts";
-import { docPlaceOf } from "../../agent/docs.ts";
+import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
@@ -131,7 +131,8 @@ export const messageCommands: Record<string, Command> = {
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
         const re = reArgs.map((x) => Number(x.replace(/^#/, ""))).filter((n) => n > 0);
         const asked = chosen.room ? findRoom(state, chosen.room) : null;
-        const parentRoom = re.length ? (yield* s.whereIs(re[0]!, messages, state)).room : undefined;
+        const parent = re.length ? yield* s.whereIs(re[0]!, messages, state) : undefined;
+        const parentRoom = parent?.room;
         if (asked && parentRoom !== undefined && parentRoom !== asked.id)
           return yield* die(
             `#${re[0]} is in #${findRoom(state, parentRoom)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
@@ -139,9 +140,14 @@ export const messageCommands: Record<string, Command> = {
         const imgs = yield* images;
         const files = yield* attachments(s);
         const asking = opt.ask || !!opt.wait;
-        const doc =
-          !asking && kind === "msg" ? docPlaceOf(state, { ...(chosen.task !== undefined ? { task: chosen.task } : {}), ...(chosen.dm ? { dm: true } : {}), ...(room ? { room } : {}), re }) : null;
-        const general = chosen.task === undefined && !chosen.dm && (!room || room.toLowerCase() === "general") && (re.length === 0 || inGeneral(state, re[0]!));
+        const landing = {
+          ...(chosen.task !== undefined ? { task: chosen.task } : {}),
+          ...(chosen.dm ? { dm: true } : {}),
+          ...(room ? { room } : {}),
+          ...(parent ? { parent } : {}),
+        };
+        const doc = !asking && kind === "msg" ? docPlaceOf(state, landing) : null;
+        const general = goesToGeneral(landing);
         const replyTo = re.length ? yield* s.authorOf(re[0]!, messages, state) : undefined;
         const offDuty = offDutyHint(state, [...(to ?? []), ...(dm ? [dm] : []), ...(replyTo && replyTo !== s.me ? [replyTo] : []), ...mentionsOf(body)]);
         const notes = [general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
@@ -196,13 +202,13 @@ export const messageCommands: Record<string, Command> = {
         const imgs = yield* images;
         const files = yield* attachments(s);
         const { messages, state } = yield* s.state();
-        const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, kind === "msg" ? docPlaceOf(state, { re: [seq] }) : null);
+        const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, true);
         out(`sent #${placed.seq}`);
         if (placed.under) out(`${placed.under.by} answered #${seq} first (#${placed.under.answer}): yours went under that answer`);
         const orig = messages.find((m) => m.seq === seq);
         const author = yield* s.authorOf(seq, messages, state);
         const offDuty = offDutyHint(state, [...(author && author !== s.me ? [author] : []), ...mentionsOf(body)]);
-        const notes = [inGeneral(state, seq) ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
+        const notes = [placed.general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
         const waits = orig ? yield* waitingOn(s, state, messages, { seq: placed.seq, body, to: orig.from === s.me ? orig.to : [orig.from], task: orig.task, re: seq }) : [];
         for (const n of [...notes, ...waits]) out(n);
       }),

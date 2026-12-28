@@ -41,7 +41,7 @@ use crate::state::people::{
     AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
     answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
 };
-use crate::state::places::{dm_place, summarize};
+use crate::state::places::{place_of_message, summarize};
 use crate::state::repos::repos_of;
 use crate::state::rooms::{room_name, spec_room, spec_room_id};
 use crate::state::specs::{
@@ -2182,29 +2182,7 @@ impl Cursor {
                     }
                 }
             }
-            let parent_place = parent.and_then(|p| self.place_of.get(&p).cloned());
-            let to = m.to.as_ref().filter(|t| t.len() == 1).map(|t| t[0].clone());
-            let pair = match to.as_deref() {
-                Some(to)
-                    if m.dm.unwrap_or(false) && !to.is_empty() && self.members.contains_key(to) =>
-                {
-                    Some((root_of(&m.from, &self.members), root_of(to, &self.members)))
-                }
-                _ => None,
-            };
-            let place = match parent_place {
-                Some(p) => p,
-                None => {
-                    if let Some(t) = m.task.filter(|t| self.tasks.contains_key(t)) {
-                        Place::Task { task: t }
-                    } else {
-                        match pair {
-                            Some((a, b)) if a != b => dm_place(&a, &b),
-                            _ => Place::Main,
-                        }
-                    }
-                }
-            };
+            let place = place_of_message(&self.place_of, &self.tasks, &self.members, m);
             self.place_of.insert(m.seq, place.clone());
             if editable(m) {
                 self.chat_by.insert(m.seq, m.from.clone());
@@ -2493,12 +2471,10 @@ impl Cursor {
             }
             return Ok(());
         }
+        let place = place_of_message(&self.place_of, &self.tasks, &self.members, m);
+        self.place_of.insert(seq, place);
         if op == "ask.close" {
             let ask = ev.i64("ask");
-            let place = ask
-                .and_then(|a| self.place_of.get(&a).cloned())
-                .unwrap_or(Place::Main);
-            self.place_of.insert(seq, place);
             let asker = ask.and_then(|a| self.askers.get(&a).cloned());
             let shown = jsv(ev.get("ask"));
             match (asker, ask) {
@@ -2561,7 +2537,6 @@ impl Cursor {
             return Ok(());
         }
         if op == "ask.name" {
-            self.place_of.insert(seq, Place::Main);
             let ask = ev.i64("ask");
             let head = ask.and_then(|a| self.ask_heads.get(&a).cloned());
             let goal = if ev.is_null("name") {
@@ -2606,7 +2581,6 @@ impl Cursor {
             return Ok(());
         }
         if op == "lead.standby" {
-            self.place_of.insert(seq, Place::Main);
             let name = jsv(ev.get("name"));
             let member = &self.members[&m.from];
             if !member.owner && !self.trusted(m.pk.as_deref().unwrap_or(""), member) {
@@ -2637,7 +2611,6 @@ impl Cursor {
             return Ok(());
         }
         if op == "lead.duty" {
-            self.place_of.insert(seq, Place::Main);
             let current = self.live_duty().map_or(0, |d| d.since);
             let on_duty = self.lead_now();
             let home = self.home_lead();
@@ -2709,7 +2682,6 @@ impl Cursor {
             return Ok(());
         }
         if op == "specs.only.set" {
-            self.place_of.insert(seq, Place::Main);
             if !self.members[&m.from].owner {
                 self.reject(
                     seq,
@@ -2748,7 +2720,6 @@ impl Cursor {
                 | "spec.result"
                 | "spec.delete"
         ) {
-            self.place_of.insert(seq, Place::Main);
             let ask = ev.i64("ask");
             let before = if op == "spec.set" {
                 ask.and_then(|a| self.specs.get(&a)).map(|s| s.text.clone())
@@ -2814,26 +2785,6 @@ impl Cursor {
             return Ok(());
         }
         let ev_task = ev.i64("task");
-        let place = if op == "task.add" {
-            Place::Task { task: seq }
-        } else if matches!(
-            op,
-            "task.update"
-                | "task.claim"
-                | "task.first"
-                | "task.landed"
-                | "task.nudge"
-                | "task.wake"
-        ) && ev_task.is_some_and(|t| self.tasks.contains_key(&t))
-        {
-            Place::Task {
-                task: ev_task.unwrap(),
-            }
-        } else {
-            Place::Main
-        };
-        self.place_of.insert(seq, place);
-
         let task_ask = if op == "task.update" || op == "task.delete" {
             ev_task.and_then(|t| self.tasks.get(&t)).and_then(|t| t.ask)
         } else {

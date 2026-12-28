@@ -27,7 +27,7 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { dmPlace, MAIN, summarize } from "./places.ts";
+import { MAIN, placeOfMessage, summarize } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
@@ -833,10 +833,7 @@ export function cursor(
           for (const old of [...passedAsks.keys()].slice(0, Math.max(0, passedAsks.size - PASSED_ASKS_KEPT))) passedAsks.delete(old);
           for (const t of questionAnswered(tasks, r, first, { seq: m.seq, by: m.from, at, closed: closedNote })) if (t.state !== "landing") tickTask(t, m.seq, at);
         }
-        const parentPlace = parent !== undefined ? placeOf.get(parent) : undefined;
-        const to = m.to?.length === 1 ? m.to[0]! : undefined;
-        const pair = m.dm && to && members.has(to) ? ([rootOf(m.from, members), rootOf(to, members)] as const) : null;
-        const place = parentPlace ?? (m.task !== undefined && tasks.has(m.task) ? { kind: "task" as const, task: m.task } : pair && pair[0] !== pair[1] ? dmPlace(pair[0], pair[1]) : MAIN);
+        const place = placeOfMessage({ tasks, members, placeOf }, m);
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
@@ -949,8 +946,8 @@ export function cursor(
         }
         return;
       }
+      placeOf.set(m.seq, placeOfMessage({ tasks, members, placeOf }, m));
       if (ev.op === "ask.close") {
-        placeOf.set(m.seq, placeOf.get(ev.ask) ?? MAIN);
         const asker = askers.get(ev.ask);
         if (asker === undefined || !(ev.ask < m.seq)) reject(`#${ev.ask} isn't a question or a step waiting on someone`);
         else if (asker !== m.from && !isPerson(member)) reject("only who asked, or a person, closes an ask");
@@ -971,7 +968,6 @@ export function cursor(
         return;
       }
       if (ev.op === "ask.name") {
-        placeOf.set(m.seq, MAIN);
         const head = askHeads.get(ev.ask);
         const goal = ev.name === null ? null : inlineText(ev.name, MAX_GOAL_NAME);
         if (!head) reject(`#${ev.ask} isn't a person's message that tasks are filed under`);
@@ -982,7 +978,6 @@ export function cursor(
         return;
       }
       if (ev.op === "lead.standby") {
-        placeOf.set(m.seq, MAIN);
         const target = members.get(ev.name);
         if (!member.owner && !trusted(m.pk ?? "", member)) reject("only the owner or a person the owner trusts approves a standby lead");
         else if (!ev.on) {
@@ -993,7 +988,6 @@ export function cursor(
         return;
       }
       if (ev.op === "lead.duty") {
-        placeOf.set(m.seq, MAIN);
         const current = liveDuty()?.since ?? 0;
         const onDuty = leadNow();
         const home = homeLead();
@@ -1015,7 +1009,6 @@ export function cursor(
         return;
       }
       if (ev.op === "specs.only.set") {
-        placeOf.set(m.seq, MAIN);
         if (!member.owner) reject("only the owner says whether tasks come only from approved specs");
         else specsOnly = ev.on ? (specsOnly ?? m.seq) : null;
         return;
@@ -1031,7 +1024,6 @@ export function cursor(
         }
       }
       if (ev.op === "spec.set" || ev.op === "spec.ready" || ev.op === "spec.unready" || ev.op === "spec.approve" || ev.op === "spec.result" || ev.op === "spec.delete") {
-        placeOf.set(m.seq, MAIN);
         const before = ev.op === "spec.set" ? specs.get(ev.ask)?.text : undefined;
         const why = foldSpec(specs, askHeads, members, m, ev, at, leads(member));
         const boxes = !why && ev.op === "spec.set" && before !== undefined ? newlyTicked(before, ev.text) : 0;
@@ -1043,15 +1035,6 @@ export function cursor(
         else closeOnItsOwn(ev.ask, m, at);
         return;
       }
-      placeOf.set(
-        m.seq,
-        ev.op === "task.add"
-          ? { kind: "task", task: m.seq }
-          : (ev.op === "task.update" || ev.op === "task.claim" || ev.op === "task.first" || ev.op === "task.landed" || ev.op === "task.nudge" || ev.op === "task.wake") && tasks.has(ev.task)
-            ? { kind: "task", task: ev.task }
-            : MAIN,
-      );
-
       const taskAsk = ev.op === "task.update" || ev.op === "task.delete" ? tasks.get(ev.task)?.ask : undefined;
       const before = "task" in ev && ev.op !== "lease.take" ? tasks.get(ev.task) : undefined;
       const ownedBy = before?.owner;

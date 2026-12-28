@@ -3,46 +3,17 @@ use super::state::Session;
 use kiwi_core::ChannelState;
 use kiwi_core::room_rules::root_of;
 use kiwi_core::send::SendOptions;
-use kiwi_core::state::places::dm_place;
+use kiwi_core::state::places::{MAIN, own_place, place_parent};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
-use serde_json::Value;
 
 const THREAD_STEPS: usize = 100;
 
 pub struct Whereabouts {
-    pub room: String,
+    pub room: Option<String>,
     pub place: Place,
+    pub start: i64,
     pub kept: bool,
-}
-
-fn own_place(m: &Message, state: &ChannelState) -> Place {
-    let task = match m.op() {
-        Some("task.add") => Some(m.seq),
-        _ => {
-            m.ev.as_ref()
-                .and_then(|e| e.get("task"))
-                .and_then(Value::as_i64)
-                .or(m.task)
-        }
-    };
-    if let Some(task) = task.filter(|t| state.tasks.contains_key(t)) {
-        return Place::Task { task };
-    }
-    match m.to.as_deref() {
-        Some([to]) if m.dm == Some(true) && state.members.contains_key(to) => {
-            let (a, b) = (
-                root_of(&m.from, &state.members),
-                root_of(to, &state.members),
-            );
-            if a == b {
-                Place::Main
-            } else {
-                dm_place(&a, &b)
-            }
-        }
-        _ => Place::Main,
-    }
 }
 
 impl Whereabouts {
@@ -70,15 +41,17 @@ impl Whereabouts {
                         ));
                     }
                 };
-                let one = match sending.to.as_deref() {
-                    None | Some([]) => other.clone(),
-                    Some([one]) if root_of(one, &state.members) == *other => one.clone(),
-                    _ => {
-                        return Err(SendError::Rejected(format!(
-                            "that message is in a direct thread with @{other}, and an answer there goes to @{other} only: nothing was sent"
-                        )));
-                    }
+                let seats = match sending.to.as_deref() {
+                    None | Some([]) => std::slice::from_ref(other),
+                    Some(to) => to,
                 };
+                if seats.iter().any(|n| root_of(n, &state.members) != *other) {
+                    return Err(SendError::Rejected(format!(
+                        "that message is in a direct thread with @{other}, and an answer there goes to @{other} only: nothing was sent"
+                    )));
+                }
+                let active = |n: &&String| state.members.get(*n).is_some_and(|m| m.active);
+                let one = seats.iter().find(active).unwrap_or(&seats[0]).clone();
                 sending.to = Some(vec![one]);
                 sending.dm = true;
             }
@@ -94,43 +67,37 @@ impl Session {
         messages: &[Message],
         state: &ChannelState,
     ) -> Result<Whereabouts, SendError> {
-        let mut at = seq;
-        for _ in 0..THREAD_STEPS {
-            if let Some(place) = state.place_of.get(&at) {
-                return Ok(Whereabouts {
-                    room: state
-                        .room_of
-                        .get(&at)
-                        .cloned()
-                        .unwrap_or_else(|| GENERAL_ROOM.into()),
-                    place: place.clone(),
-                    kept: at == seq,
-                });
+        let at = state.place_of.get(&seq);
+        let from = |start: i64, room: Option<String>, found: Place| {
+            let gone = matches!(found, Place::Task { task } if !state.tasks.contains_key(&task));
+            Whereabouts {
+                room,
+                place: at.cloned().unwrap_or(if gone { MAIN } else { found }),
+                start,
+                kept: at.is_some(),
             }
-            let Some(m) = self.message(at, messages, state).await? else {
+        };
+        let mut up = seq;
+        for _ in 0..THREAD_STEPS {
+            let place = state.place_of.get(&up);
+            if let (Some(place), Some(room)) = (place, state.room_of.get(&up)) {
+                return Ok(from(up, Some(room.clone()), place.clone()));
+            }
+            let Some(m) = self.message(up, messages, state).await? else {
                 break;
             };
-            if !m.sig_ok || ignored(state.trust.get(&at).copied()) || m.op() == Some("room.msg") {
+            if !m.sig_ok || ignored(state.trust.get(&up).copied()) || m.op() == Some("room.msg") {
                 break;
             }
             if let Some(room) = m.room.as_ref().filter(|r| *r != GENERAL_ROOM) {
-                return Ok(Whereabouts {
-                    room: room.clone(),
-                    place: Place::Main,
-                    kept: false,
-                });
+                return Ok(from(up, Some(room.clone()), MAIN));
             }
-            let up = m.re.as_deref().and_then(|r| r.first().copied());
-            match up.filter(|up| m.kind != "event" && *up < at) {
-                Some(up) => at = up,
-                None => {
-                    return Ok(Whereabouts {
-                        room: GENERAL_ROOM.into(),
-                        place: own_place(&m, state),
-                        kept: false,
-                    });
-                }
-            }
+            let Some(parent) = place_parent(&m) else {
+                let room = (m.kind != "event").then(|| GENERAL_ROOM.to_owned());
+                let own = || own_place(&state.tasks, &state.members, &m);
+                return Ok(from(up, room, place.cloned().unwrap_or_else(own)));
+            };
+            up = parent;
         }
         Err(SendError::Rejected(format!(
             "#{seq} can't be opened here, so this can't tell which room it is in: nothing was sent"
