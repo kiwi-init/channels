@@ -338,7 +338,19 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return { kind: "blocked", can: person && !list, cancelled: started?.account === account && !!started?.id && started.over };
   };
 
-  const beginStartOver = async (): Promise<void> => {
+  const asPressed = <T>(work: (pressed: (s: Session) => Promise<string>) => Promise<T>): Promise<T> => {
+    const seen = account;
+    const person = deps.who()?.pk;
+    return inTurn(() =>
+      work(async (s) => {
+        const mine = await accountOf(s);
+        if (mine !== seen || deps.who()?.pk !== person) throw new Error("Your sign-in changed meanwhile: look again and try once more.");
+        return mine;
+      }),
+    );
+  };
+
+  const beginStartOver = async (pressed: (s: Session) => Promise<string>): Promise<void> => {
     const at = await sync().then(
       () => null,
       (err: unknown) => {
@@ -346,9 +358,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
         throw err;
       },
     );
+    const mine = at && (await pressed(at));
     const person = deps.person();
-    if (!at || !person || deps.links().length) throw new Error("this computer has nothing to start over");
-    const mine = await accountOf(at);
+    if (!at || !mine || !person || deps.links().length) throw new Error("this computer has nothing to start over");
     blocked = true;
     asked = null;
     account = mine;
@@ -377,7 +389,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     }
   };
 
-  const endStartOver = async (id: string): Promise<void> => {
+  const endStartOver = async (id: string, pressed: (s: Session) => Promise<string>): Promise<void> => {
     let another = false;
     const s = await sync().catch((err: unknown) => {
       if (!(err instanceof AnotherPerson)) throw err;
@@ -385,6 +397,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return err.at;
     });
     if (!s) throw new Error("sign in to cancel the start-over");
+    await pressed(s);
     const person = another ? null : deps.person();
     const client = person ? accountClient(deps.relayUrl(), s.current, person, deps.fetchImpl ?? timedFetch) : s.client;
     asked = null;
@@ -569,9 +582,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return links;
     },
 
-    startOver: () => inTurn(beginStartOver),
+    startOver: () => asPressed(beginStartOver),
 
-    cancelStartOver: (id) => inTurn(() => endStartOver(id)),
+    cancelStartOver: (id) => asPressed((pressed) => endStartOver(id, pressed)),
 
     async news() {
       if (removed) return { links: [], revokes: [], removed };

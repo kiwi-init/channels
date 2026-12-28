@@ -815,6 +815,74 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
     await expect(desk.host.startOver()).rejects.toThrow("already asked");
   });
 
+  test("a start or cancel that waits its turn while the account changes does nothing, on either account", async () => {
+    const { laptop } = await reinstalled("pressed");
+    const desk = await personDeskKeeping("switched", laptop);
+    await make(desk, "pressed", "fresh");
+    const waitingItsTurn = async (press: () => Promise<void>) => {
+      mutate((s) => (s.signin = { access: "dev:pressed" }));
+      await desk.host.poll().catch(() => null);
+      setSystemTime(Date.now() + 6 * 60_000);
+      const look = await holdingLook(() => desk.host.poll().catch(() => null));
+      const said = press().then(
+        () => "went through",
+        (e: Error) => e.message,
+      );
+      mutate((s) => (s.signin = { access: "dev:switched" }));
+      look.release();
+      await look.done;
+      return said;
+    };
+    const changed = "Your sign-in changed meanwhile: look again and try once more.";
+    expect(await waitingItsTurn(() => desk.host.startOver())).toBe(changed);
+    expect(store.startedOver).toBeUndefined();
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+
+    mutate((s) => (s.signin = { access: "dev:pressed" }));
+    await desk.host.poll().catch(() => null);
+    await desk.host.startOver();
+    const asked = await waitingStart(desk.host);
+    expect(await waitingItsTurn(() => desk.host.cancelStartOver(asked.id))).toBe(changed);
+    expect(store.startedOver).toMatchObject({ id: asked.id, over: false });
+    mutate((s) => (s.signin = { access: "dev:pressed" }));
+    await desk.host.poll().catch(() => null);
+    expect(await start(desk.host)).toEqual(asked);
+  });
+
+  test("a sign-in that renews itself while a start or cancel waits its turn doesn't stop it", async () => {
+    const { laptop } = await reinstalled("renews");
+    await make(laptop, "renews", "fresh");
+    const real = globalThis.fetch;
+    const renewed = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const headers = new Headers(init?.headers);
+      const token = headers.get("x-human-token");
+      if (token) headers.set("x-human-token", token.replace(/-again$/, ""));
+      return real(input, { ...init, headers });
+    };
+    globalThis.fetch = Object.assign(renewed, { preconnect: real.preconnect });
+    const renewing = async (press: () => Promise<void>) => {
+      mutate((s) => (s.signin = { access: "dev:renews" }));
+      await laptop.host.poll().catch(() => null);
+      setSystemTime(Date.now() + 6 * 60_000);
+      const look = await holdingLook(() => laptop.host.poll().catch(() => null));
+      const done = press();
+      mutate((s) => (s.signin = { access: "dev:renews-again" }));
+      look.release();
+      await Promise.all([look.done, done]);
+    };
+    try {
+      await renewing(() => laptop.host.startOver());
+      const asked = await waitingStart(laptop.host);
+      expect(asked).toMatchObject({ kind: "waiting", mine: true });
+      await renewing(() => laptop.host.cancelStartOver(asked.id));
+      expect(store.startedOver).toBeUndefined();
+      expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
   test("an answer that comes after the sign-in changed to another account is thrown away", async () => {
     const { second: guard, laptop } = await reinstalled("left");
     const desk = await personDeskKeeping("right", laptop);
