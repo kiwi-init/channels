@@ -24,6 +24,7 @@ const kiwi = (nav: Partial<Nav> = {}): Shot => ({ scenario: "full", channel: "ki
 export const SHOTS: Record<string, Shot> = {
   channel: kiwi(),
   "lead-off": { scenario: "lead-off", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
+  "lead-stopped": { scenario: "lead-stopped", channel: "kiwi" },
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
   "lead-session": { scenario: "lead-session", channel: "kiwi" },
   "agent-session": { scenario: "agent-session", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
