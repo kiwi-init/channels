@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
 import { TEST_STORE_FILE } from "../src/eb-test-store.ts";
-import { appExecutable, attach, launch, outputOf, showOutputs, stop, testEnv, until, type Driver } from "./eb-drive.ts";
+import { appExecutable, attach, killAll, launch, outputOf, processesOf, showOutputs, stop, testEnv, until, type Driver } from "./eb-drive.ts";
 import { firstChannel } from "./eb-first-run.ts";
 
 if (!process.argv[2] || process.platform !== "darwin") {
@@ -31,7 +31,7 @@ function find(dir: string, name: string): string | null {
   return null;
 }
 
-async function run(what: (d: Driver) => Promise<void>): Promise<void> {
+async function run(what: (d: Driver, pid: number) => Promise<void>): Promise<void> {
   const output = join(root, `app-${outputs.length + 1}.log`);
   const started = launch(exe, env, output);
   outputs.push(outputOf(started) ?? output);
@@ -39,7 +39,7 @@ async function run(what: (d: Driver) => Promise<void>): Promise<void> {
     const d = await attach(join(root, "driver.sock"));
     try {
       await until("the window on screen", 60_000, async () => (((await d.main("window")) as { visible?: unknown }).visible === true ? true : null));
-      await what(d);
+      await what(d, started.pid!);
     } finally {
       d.close();
     }
@@ -57,7 +57,7 @@ try {
   const file = find(join(root, "home"), TEST_STORE_FILE);
   if (!file) throw new Error(`no ${TEST_STORE_FILE} after the first run`);
   writeFileSync(file, JUNK);
-  await run(async (d) => {
+  await run(async (d, pid) => {
     const title = await until("the page that says the keys can't be read", 30_000, async () => ((await heading(d)) === "Channels can't read your keys" ? true : null)).then(
       () => "Channels can't read your keys",
       async () => `"${await heading(d)}"`,
@@ -66,6 +66,18 @@ try {
     const said = await pageSays(d);
     for (const want of [`${TEST_STORE_FILE} isn't JSON`, file, "main.log", "Try again"]) if (!said.includes(want)) problems.push(`the page doesn't say "${want}"`);
     console.log(`a store that isn't JSON: the window says "${title}", why, where the file is and where the details are`);
+    await d.evaluate(() => void setTimeout(() => document.querySelector<HTMLAnchorElement>("a.again")?.click(), 100), null, 5_000);
+    const startedAgain = await until("Try again to start the app through its own executable", 30_000, async () => {
+      const line = processesOf(exe).find((l) => Number.parseInt(l, 10) !== pid && l.replace(/^\d+\s+/, "").startsWith(exe));
+      return line ? Number.parseInt(line, 10) : null;
+    }).catch((e: unknown) => {
+      problems.push(e instanceof Error ? e.message : String(e));
+      return null;
+    });
+    if (startedAgain !== null) {
+      console.log("Try again: the app started through the launcher that holds its store key");
+      killAll([startedAgain]);
+    }
   });
   if (readFileSync(file, "utf8") !== JUNK) problems.push("the unreadable store was written over");
   else console.log("the unreadable store was left as it was");
