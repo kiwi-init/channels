@@ -288,18 +288,15 @@ impl Session {
         }
         let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
         let named_room = opts.room.as_deref().filter(|r| !r.is_empty());
-        let parent = if named_room.is_none() {
-            first_re.and_then(|s| state.room_of.get(&s).cloned())
-        } else {
-            None
+        let parent = match first_re.filter(|_| opts.ev.is_none()) {
+            Some(re) => Some(self.where_is(re, &view.messages, &state).await?),
+            None => None,
         };
         let room: Option<String> = if opts.ev.is_some() {
             None
         } else {
-            match parent {
-                Some(p) => Some(p),
-                None => Some(room_id(&state, named_room).map_err(SendError::Rejected)?),
-            }
+            let named = room_id(&state, named_room).map_err(SendError::Rejected)?;
+            Some(parent.as_ref().map_or(named, |p| p.room.clone()))
         };
         if let Some(t) = opts.task
             && !state.tasks.contains_key(&t)
@@ -323,12 +320,12 @@ impl Session {
         let in_thread = first_re.is_some();
         let wire = kiwi_core::state::rooms::wire_room(&state, room.as_deref());
         let about_spec = wire.spec.filter(|_| !in_thread && opts.task.is_none());
-        let thread = if in_thread { first_re } else { about_spec };
         let to_main = opts.ev.is_none()
             && wire.room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
-            && match thread {
-                Some(t) => in_main_chat(&state, t),
-                None => opts.task.is_none() && !opts.dm,
+            && match (&parent, about_spec) {
+                (Some(p), _) => p.place == Place::Main,
+                (None, Some(spec)) => in_main_chat(&state, spec),
+                (None, None) => opts.task.is_none() && !opts.dm,
             };
         if to_main && main_chat_closed_to(&state, &me) && !opts.esc && opts.permission.is_none() {
             return Err(rejected(kiwi_core::state::people::MAIN_LEAD_ONLY));
@@ -342,6 +339,9 @@ impl Session {
         if in_thread {
             sending.task = None;
             sending.dm = false;
+        }
+        if let Some(parent) = &parent {
+            parent.stay(&state, &me, &mut sending)?;
         }
         sending.wake = Some(wake_list(&state, &me, &sending));
         self.post_payload(store, body, &sending).await
@@ -384,12 +384,12 @@ impl Session {
         {
             return Err(rejected(why));
         }
-        let room_of = state
-            .room_of
-            .get(&seq)
-            .cloned()
-            .or_else(|| orig.room.clone());
-        if main_chat_refuses_reply(&state, &me, seq, room_of.as_deref()) {
+        let parent = self.where_is(seq, &messages, &state).await?;
+        let room = kiwi_core::state::rooms::wire_room(&state, Some(&parent.room)).room;
+        if parent.place == Place::Main
+            && room.as_deref().unwrap_or(GENERAL_ROOM) == GENERAL_ROOM
+            && main_chat_closed_to(&state, &me)
+        {
             let asker = (orig.from != me).then_some(orig.from.as_str());
             return Err(rejected(kiwi_core::state::people::main_chat_reply_refusal(
                 asker,
@@ -400,7 +400,8 @@ impl Session {
         replying.kind = Some(kind.into());
         replying.re = Some(vec![seq]);
         replying.side = true;
-        replying.room = kiwi_core::state::rooms::wire_room(&state, room_of.as_deref()).room;
+        replying.room = room;
+        parent.stay(&state, &me, &mut replying)?;
         replying.wake = Some(wake_list(&state, &me, &replying));
         let seat = state.members.get(&me);
         let to_only_me = orig

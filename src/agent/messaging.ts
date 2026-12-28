@@ -1,4 +1,5 @@
-import type { Frozen, Lease, Task } from "@kiwi/core/state.ts";
+import type { Frozen, Lease, Place, Task } from "@kiwi/core/state.ts";
+import { rootOf } from "@kiwi/core/room-rules.ts";
 import { leadsNow } from "@kiwi/core/duty.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { personaAnswers } from "@kiwi/core/personality.ts";
@@ -141,23 +142,41 @@ export class SessionMessaging extends SessionListen {
     return [...out];
   });
 
+  private inPlace(place: Frozen<Place>, to: readonly string[] | undefined, state: ChannelState) {
+    return Effect.gen({ self: this }, function* () {
+      if (place.kind === "main") return {};
+      if (place.kind === "task") return { task: place.task };
+      const root = (name: string) => rootOf(name, state.members);
+      const me = root(this.me);
+      const other = place.with.find((n) => n !== me);
+      if (!other || !place.with.includes(me)) return yield* new Rejected("that message is in a direct thread between two others: nothing was sent");
+      const [one, ...more] = to?.length ? to : [other];
+      if (!one || more.length || root(one) !== other) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
+      return { to: [one], dm: true };
+    });
+  }
+
   readonly send = Effect.fn("AgentSession.send")(
     { self: this },
     function* (this: SessionMessaging, body: string, opts: SendOptions = {}) {
       const to = yield* this.resolveTo(opts.to);
       yield* this.mayI({ kind: opts.kind ?? "msg", ev: opts.ev, to });
-      const { state } = yield* this.state();
-      const parent = !opts.room && opts.re?.length ? state.roomOf.get(opts.re[0]!) : undefined;
-      const room = opts.ev ? undefined : (parent ?? (yield* this.roomId(opts.room)));
+      const { messages, state } = yield* this.state();
+      const named = opts.ev ? undefined : yield* this.roomId(opts.room, state);
+      const parent = !opts.ev && opts.re?.length ? yield* this.whereIs(opts.re[0]!, messages, state) : undefined;
+      const room = parent?.room ?? named;
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
       const wire = wireRoom(state, room);
       const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? wire.spec : undefined;
-      const thread = inThread ? opts.re![0]! : aboutSpec;
-      const toMain = !opts.ev && (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM && (thread !== undefined ? inMainChat(state, thread) : opts.task === undefined && !opts.dm);
+      const toMain =
+        !opts.ev &&
+        (wire.room ?? GENERAL_ROOM) === GENERAL_ROOM &&
+        (parent ? parent.place.kind === "main" : aboutSpec !== undefined ? inMainChat(state, aboutSpec) : opts.task === undefined && !opts.dm);
       if (toMain && mainChatClosedTo(state, this.me) && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
-      const sending = { ...opts, to, room: wire.room, ...(aboutSpec !== undefined ? { re: [aboutSpec] } : {}), ...(inThread ? { task: undefined, dm: undefined } : {}) };
+      const thread = parent && !parent.kept ? yield* this.inPlace(parent.place, to, state) : {};
+      const sending = { ...opts, to, room: wire.room, ...(aboutSpec !== undefined ? { re: [aboutSpec] } : {}), ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;
     },
@@ -299,11 +318,13 @@ export class SessionMessaging extends SessionListen {
         return yield* new Rejected(`#${seq} is handed to ${lead}, the Lead: only the Lead or a person answers it, so tell @${lead} what you know in a message instead`);
       const to = orig.from === this.me ? orig.to : [orig.from];
       yield* this.mayI({ kind, to });
-      const { room } = wireRoom(state, state.roomOf.get(seq) ?? orig.room);
-      if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && inMainChat(state, seq) && mainChatClosedTo(state, this.me))
+      const parent = yield* this.whereIs(seq, messages, state);
+      const { room } = wireRoom(state, parent.room);
+      if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && parent.place.kind === "main" && mainChatClosedTo(state, this.me))
         return yield* new Rejected(mainChatReplyRefusal(orig.from === this.me ? null : orig.from));
+      const thread = parent.kept ? {} : yield* this.inPlace(parent.place, to, state);
       const block = at && kind === "msg" ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
-      const replying = { to, kind, re: [seq], side: true, imgs, room, ...extra, ...(block ? { block } : {}) };
+      const replying = { to, kind, re: [seq], side: true, imgs, room, ...thread, ...extra, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
       const asked = state.lead === this.me || !!orig.to?.includes(this.me) || mentionsOf(orig.body).has(this.me.toLowerCase());
@@ -379,12 +400,12 @@ export class SessionMessaging extends SessionListen {
       const ev: Event = body === null ? { op: "msg.delete", seq } : { op: "msg.edit", seq, body };
       yield* this.mayI({ kind: "event", ev });
       const to = changeTo(original);
-      const room = state.roomOf.get(seq);
+      const { room } = yield* this.whereIs(seq, messages, state);
       const sent = yield* this.ch.fx.send(body === null ? `deleted #${seq}` : `edited #${seq}`, {
         kind: "event",
         ev,
         ...(to.length ? { to } : {}),
-        ...(room && room !== GENERAL_ROOM ? { room } : {}),
+        ...(room !== GENERAL_ROOM ? { room } : {}),
       });
       const done = yield* this.confirm(sent);
       const at = docPlaceOfMessage(state, original);

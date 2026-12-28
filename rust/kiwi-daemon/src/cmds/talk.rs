@@ -807,13 +807,17 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 .room
                 .as_deref()
                 .and_then(|r| kiwi_core::state::rooms::find_room(&view.state, r))
-            && let Some(parent) = view.state.room_of.get(&re)
-            && *parent != asked.id
+            && let parent = s
+                .where_is(re, &view.messages, &view.state)
+                .await
+                .map_err(|e| fail(e.text()))?
+                .room
+            && parent != asked.id
         {
             let parent_name = view
                 .state
                 .rooms
-                .get(parent)
+                .get(&parent)
                 .map_or(parent.as_str(), |r| r.name.as_str());
             return Err(fail(format!(
                 "#{re} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{}' to answer there; nothing was sent",
