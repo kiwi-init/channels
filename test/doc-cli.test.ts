@@ -20,6 +20,8 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
       ["main", "m".repeat(22)],
     ]),
     placeOf: new Map<number, Place>([
+      [12, { kind: "main" }],
+      [13, { kind: "main" }],
       [20, { kind: "task", task: 7 }],
       [21, { kind: "task", task: 8 }],
       [22, { kind: "dm", with: ["jow", "lead"] }],
@@ -45,6 +47,11 @@ describe("where a send goes: the doc of its place, when one is open (T570)", () 
     expect(docPlaceOf(state, { re: [13] })).toBeNull();
     expect(docPlaceOf(state, { re: [12], room: "design" })).toBeNull();
     expect(docPlaceOf(state, { re: [20], room: "design" })).toEqual({ key: "task:7", th });
+  });
+
+  test("a reply to a message whose place is no longer kept goes into no doc", () => {
+    expect(docPlaceOf(state, { re: [14] })).toBeNull();
+    expect(docPlaceOf(state, { task: 7, re: [14] })).toBeNull();
   });
 });
 

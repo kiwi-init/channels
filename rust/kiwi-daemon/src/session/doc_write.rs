@@ -62,7 +62,7 @@ pub fn doc_place_of(
             Some(t) => Place::Task { task: t },
         },
         Some(seq) => {
-            let p = state.place_of.get(&seq).cloned().unwrap_or(Place::Main);
+            let p = state.place_of.get(&seq).cloned()?;
             if matches!(p, Place::Dm { .. }) {
                 return None;
             }
@@ -497,6 +497,33 @@ mod tests {
         assert_eq!(doc_place_of(&s, None, true, None, None), None);
         assert_eq!(doc_place_of(&s, None, false, Some("ops"), None), None);
         assert_eq!(doc_place_of(&s, Some(9), false, None, None), None);
+    }
+
+    #[test]
+    fn a_reply_has_a_doc_only_where_its_message_is_known_to_be() {
+        let mut s = ChannelState::default();
+        s.docs.insert("main".into(), "th1".into());
+        s.docs.insert("task:3".into(), "th3".into());
+        let with = ["jow".to_owned(), "lead".to_owned()];
+        for (seq, place, room) in [
+            (12, Place::Main, "general"),
+            (13, Place::Main, "r1"),
+            (20, Place::Task { task: 3 }, "general"),
+            (22, Place::Dm { with }, "general"),
+        ] {
+            s.place_of.insert(seq, place);
+            s.room_of.insert(seq, room.into());
+        }
+        let doc = |re| doc_place_of(&s, None, false, None, Some(re)).map(|d| d.key);
+        assert_eq!(doc(12).as_deref(), Some("main"));
+        assert_eq!(doc(20).as_deref(), Some("task:3"));
+        for (seq, what) in [
+            (13, "another room"),
+            (22, "a direct message"),
+            (14, "a place no longer kept"),
+        ] {
+            assert_eq!(doc(seq), None, "{what}");
+        }
     }
 
     #[test]

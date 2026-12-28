@@ -54,6 +54,7 @@ import {
   ON_HOLD,
   ownerOf,
   placeIn,
+  placeKey,
   taskId,
   unnamedAsks,
   unnamedTasks,
@@ -105,6 +106,11 @@ const answeringKey = (seq: number): string => `answering #${seq}`;
 function inMainChat(state: ChannelState, seq: number): boolean {
   const kind = state.placeOf.get(seq)?.kind;
   return kind !== "task" && kind !== "dm";
+}
+
+function samePlace(state: ChannelState, answer: number, asked: number): boolean {
+  const [at, wanted] = [state.placeOf.get(answer), state.placeOf.get(asked)];
+  return !at || (!!wanted && placeKey(at) === placeKey(wanted));
 }
 
 function mainChatClosedTo(state: ChannelState, name: string): boolean {
@@ -311,7 +317,7 @@ export class SessionMessaging extends SessionListen {
             Effect.gen({ self: this }, function* () {
               const holds = Number(/#(\d+)/.exec(err.message)?.[1] ?? 0);
               const held = holds ? (yield* this.ch.fx.page(holds - 1, 1).pipe(Effect.orElseSucceed((): Message[] => []))).find((m) => m.seq === holds) : undefined;
-              const answers = (m: Message) => m.kind !== "event" && !!m.re?.includes(seq);
+              const answers = (m: Message) => m.kind !== "event" && m.re?.[0] === seq && samePlace(state, m.seq, seq);
               const first = held && held.from !== this.me ? (messages.find((m) => m.from === held.from && answers(m)) ?? (answers(held) ? held : undefined)) : undefined;
               if (!first) return { seq: yield* post(seq, false) };
               const mine = messages.find((m) => m.from === this.me && m.re?.includes(first.seq));

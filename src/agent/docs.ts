@@ -34,8 +34,8 @@ export function addressed(text: string, to: readonly string[] | undefined): stri
 }
 
 function placeOfReply(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number): Frozen<Place> | null {
-  const place = state.placeOf.get(seq) ?? MAIN;
-  if (place.kind === "dm") return null;
+  const place = state.placeOf.get(seq);
+  if (!place || place.kind === "dm") return null;
   return place.kind === "main" && (state.roomOf.get(seq) ?? GENERAL_ROOM) !== GENERAL_ROOM ? null : place;
 }
 

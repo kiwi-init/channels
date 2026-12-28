@@ -361,7 +361,7 @@ mod tests {
         };
         let refused = refused.text();
         assert!(refused.contains("nothing was sent"), "{refused}");
-        assert!(refused.contains("--dm --to @ash"), "{refused}");
+        assert!(refused.contains("kiwi send --to @ash"), "{refused}");
         session.look_again();
         assert_eq!(session.state(&store, 6_000).await.unwrap().state.head, 4);
         let placed = session

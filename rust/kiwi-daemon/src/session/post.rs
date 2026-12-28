@@ -442,7 +442,11 @@ impl Session {
                     })
                     .unwrap_or(0);
                 let answers = |m: &Message| {
-                    m.kind != "event" && m.re.as_deref().is_some_and(|r| r.contains(&seq))
+                    let first_re = m.re.as_deref().and_then(|r| r.first());
+                    let place = state.place_of.get(&m.seq);
+                    m.kind != "event"
+                        && first_re == Some(&seq)
+                        && (place.is_none() || place == state.place_of.get(&seq))
                 };
                 let held = self
                     .message(holds, &messages, &state)

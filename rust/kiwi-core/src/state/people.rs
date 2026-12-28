@@ -276,7 +276,7 @@ pub fn main_chat_reply_refusal(asker: Option<&str>) -> String {
         None => ("the one it's for".to_owned(), "name"),
     };
     format!(
-        "only the coordinator and people post in the main chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 \"…\") or write to {who} directly (kiwi send --dm --to @{name} \"…\")"
+        "only the coordinator and people post in the main chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 \"…\") or write to {who} directly (kiwi send --to @{name} \"…\")"
     )
 }
 

@@ -22,6 +22,7 @@ let relay = "";
 let owner: Channel;
 let inMain = 0;
 let inTask = 0;
+let task = 0;
 
 beforeAll(async () => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir });
@@ -32,7 +33,7 @@ beforeAll(async () => {
   owner = new Channel(made.access, relay, human);
   await owner.send("main chat", { kind: "event", ev: { op: "main.lead.set", on: true } });
   inMain = await owner.send("@worker how is it going?", { to: ["worker"] });
-  const task = await owner.send("a task", { kind: "event", ev: { op: "task.add", title: "a task" } });
+  task = await owner.send("a task", { kind: "event", ev: { op: "task.add", title: "a task" } });
   inTask = await owner.send("and here?", { task, to: ["worker"] });
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, worker)), relay, code: made.code, as: "worker" } } });
   saveIdentity(worker, made.access.roomId);
@@ -65,8 +66,20 @@ test("a reply the main chat doesn't take is refused before it is posted, and say
   expect(code).not.toBe(0);
   expect(said).toContain("nothing was sent");
   expect(said).toContain("the task's thread");
-  expect(said).toContain("--dm --to @human");
   expect((await owner.page(inTask, 100)).length).toBe(before);
+});
+
+test("both commands the refusal names reach the asker", async () => {
+  const { said } = await kiwi("reply", String(inMain), "going well");
+  const named = [...said.matchAll(/kiwi send --to (\S+) "…"/g)].map((m) => m[1]!);
+  expect(named).toEqual(["T7", "@human"]);
+  for (const to of [`T${task}`, named[1]!]) {
+    const sent = await kiwi("send", "--to", to, `going well, ${to}`);
+    expect(sent.said).toContain("sent #");
+    expect(sent.code).toBe(0);
+    const seq = /sent #(\d+)/.exec(sent.said)?.[1] ?? "";
+    expect((await kiwi("show", seq)).said).toContain(`going well, ${to}`);
+  }
 });
 
 test("a reply in a task's thread still goes out", async () => {
@@ -78,4 +91,28 @@ test("a reply in a task's thread still goes out", async () => {
 test("a reply from the owner still goes out in the main chat", async () => {
   const seq = await owner.send("thanks", { re: [inMain] });
   expect((await kiwi("show", String(seq))).said).toContain("thanks");
+});
+
+test("a reply stays in the task's thread when the one answering it already wrote in the main chat too", async () => {
+  const asked = await owner.send("who knows the login?", { task });
+  const slot = { name: `re:${asked}`, ttl: 600_000 };
+  await owner.send("answering", { kind: "event", ev: { op: "fact.set", key: `answering #${asked}`, value: "human", ttl: 600 }, slot });
+  const both = await owner.send("both of these", { re: [inMain, asked] });
+  const { code, said } = await kiwi("reply", String(asked), "I know it");
+  expect(code).toBe(0);
+  const seq = Number(/sent #(\d+)/.exec(said)?.[1]);
+  const [mine] = (await owner.page(seq - 1, 1)) as { re?: number[] }[];
+  expect(seq).toBeGreaterThan(both);
+  expect(mine?.re).toEqual([asked]);
+  expect((await kiwi("show", String(seq))).said).toContain("I know it");
+});
+
+test("a reply goes under an answer in the same thread", async () => {
+  const asked = await owner.send("who tests it?", { task });
+  const slot = { name: `re:${asked}`, ttl: 600_000 };
+  const answer = await owner.send("I do", { re: [asked], slot });
+  const { said } = await kiwi("reply", String(asked), "me too");
+  expect(said).toContain(`first (#${answer}): yours went under that answer`);
+  const seq = Number(/sent #(\d+)/.exec(said)?.[1]);
+  expect((await kiwi("show", String(seq))).said).toContain("me too");
 });
