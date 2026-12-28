@@ -294,35 +294,42 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(await phoneOnly(removed)).toBe(true);
   });
 
-  for (const from of ["the relay", "a channel"]) {
-    test(`a list from ${from} that isn't a continuation is said, never taken, and never removes the phone`, async () => {
-      const user = from === "the relay" ? "two-relay" : "two-channel";
-      const desk = await personDesk(user);
-      const first = await make(desk, user, "first");
-      await signInPhone(desk, user);
-      expect(await settle([desk], has(first))).toBe(true);
-      const held = saved().device!.links;
-      const base = held.slice(0, 1);
-      const other = await withPhone(await withPhone(await withPhone(base, store.device!, "a"), store.device!, "b"), store.device!, "c");
-      if (from === "the relay") {
-        await refusing(
-          "/book",
-          () => Response.json({ slots: [], links: other }),
-          () => phoneOnly(twoLists),
-          "GET",
-        );
-      } else {
-        await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: other } });
-        await phoneOnly(twoLists);
-      }
-      expect(twoLists()).toBe(true);
-      expect(saved().device!.links).toEqual(held);
-      expect(has(first)()).toBe(true);
-      expect(pushes.some((p) => p.type === "removed")).toBe(false);
-      await phone({ op: "signOut", relay });
-      expect(twoLists()).toBe(false);
-    });
-  }
+  const forked = async (user: string) => {
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const held = saved().device!.links;
+    const signer = store.device!;
+    const other = await withPhone(await withPhone(await withPhone(held.slice(0, 1), signer, "a"), signer, "b"), signer, "c");
+    return { desk, first, held, other };
+  };
+
+  test("a list from the relay that isn't a continuation is said, never taken, and the note goes once the relay's list continues the phone's again", async () => {
+    const { first, held, other } = await forked("two-relay");
+    await refusing(
+      "/book",
+      () => Response.json({ slots: [], links: other }),
+      () => phoneOnly(twoLists),
+      "GET",
+    );
+    expect(twoLists()).toBe(true);
+    expect(saved().device!.links).toEqual(held);
+    expect(has(first)()).toBe(true);
+    expect(pushes.some((p) => p.type === "removed")).toBe(false);
+    expect(await phoneOnly(() => !twoLists())).toBe(true);
+    expect(saved().device!.links).toEqual(held);
+  });
+
+  test("a list from a channel that isn't a continuation is ignored without a word", async () => {
+    const { desk, first, held, other } = await forked("two-channel");
+    await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: other } });
+    const second = await withPhone(held, store.device!, "real");
+    await link(desk, first).send("", { kind: "event", ev: { op: "devices", links: second } });
+    expect(await phoneOnly(() => saved().device!.links.length === second.length)).toBe(true);
+    expect(saved().device!.links).toEqual(second);
+    expect(pushes.some((p) => p.type === "twoLists" || p.type === "removed")).toBe(false);
+  });
 
   test("an older relay that sends no list changes nothing", async () => {
     const user = "older";
@@ -368,6 +375,43 @@ describe("a signed-in phone reads the device list at the relay itself", () => {
     expect(refused).toBeGreaterThan(0);
     expect(failed()).toBe(true);
     expect(await phoneOnly(has(second), desk)).toBe(true);
+  });
+
+  test("a join that the owner or the relay refused isn't asked again", async () => {
+    const user = "refused";
+    const desk = await personDesk(user);
+    const first = await make(desk, user, "first");
+    await signInPhone(desk, user);
+    expect(await settle([desk], has(first))).toBe(true);
+    const checkAgain = async () => {
+      for (let k = 0; k < 3; k++) {
+        await phone({ op: "nudge" });
+        await Bun.sleep(300);
+      }
+    };
+
+    const second = await make(desk, user, "second");
+    await desk.host.poll();
+    const request = () => saved().seats.find((c) => c.code === second)?.requestId;
+    expect(await phoneOnly(() => !!request())).toBe(true);
+    await link(desk, second).deny(request()!);
+    expect(await phoneOnly(lacks(second))).toBe(true);
+    await checkAgain();
+    expect(lacks(second)()).toBe(true);
+
+    await make(desk, user, "third");
+    await desk.host.poll();
+    const failed = () => pushes.filter((p) => p.type === "log" && p.line.startsWith("couldn't ask to join third")).length;
+    await refusing(
+      "/requests",
+      () => Response.json({ error: "no" }, { status: 403 }),
+      async () => {
+        await phoneOnly(() => failed() > 0);
+        await checkAgain();
+      },
+      "POST",
+    );
+    expect(failed()).toBe(1);
   });
 
   test("an open phone checks every 25 seconds, and one that went to the background rests until it's back", async () => {

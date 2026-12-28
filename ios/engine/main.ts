@@ -1,5 +1,5 @@
 import { bookClient, BookRefused, followBooks, openBook, type BookAnswer, type ChannelBook } from "@kiwi/core/book.ts";
-import { Channel, ChannelGone } from "@kiwi/core/client.ts";
+import { Channel, ChannelGone, RelayError } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import { claimDevice, continuesList, readDeviceList, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";
@@ -228,15 +228,15 @@ async function warm(ring: Keyring, kept: Record<string, unknown>): Promise<void>
 let taking: Promise<unknown> = Promise.resolve();
 
 function heardList(links: unknown): void {
-  void taken(links).then((newer) => {
+  void taken(links, "channel").then((newer) => {
     if (!newer) return;
     if (bookRun) bookAgain = true;
     else followBookSoon();
   });
 }
 
-function taken(links: unknown): Promise<boolean> {
-  const took = taking.then(() => takeList(links)).catch(() => false);
+function taken(links: unknown, from: "relay" | "channel"): Promise<boolean> {
+  const took = taking.then(() => takeList(links, from)).catch(() => false);
   taking = took;
   return took;
 }
@@ -250,13 +250,17 @@ function sayTwoLists(on: boolean): void {
 const signerLabel = (list: DeviceList, pk: string): string =>
   pk === list.person ? "your person key" : (list.devices.find((d) => d.device === pk)?.label ?? list.revokes.find((r) => r.device === pk)?.label ?? "another device");
 
-async function takeList(links: unknown): Promise<boolean> {
+async function takeList(links: unknown, from: "relay" | "channel"): Promise<boolean> {
   const device = saved?.device;
-  if (!device || !Array.isArray(links) || continuesList(device.links, links)) return false;
+  if (!device || !Array.isArray(links)) return false;
+  if (continuesList(device.links, links)) {
+    if (from === "relay" && links.length === device.links.length) sayTwoLists(false);
+    return false;
+  }
   const read = await readDeviceList(links);
   if (!read.ok || read.list.person !== device.person.pk || saved?.device !== device) return false;
   if (!continuesList(links, device.links)) {
-    sayTwoLists(true);
+    if (from === "relay") sayTwoLists(true);
     return false;
   }
   if (read.list.revoked.includes(device.key.pk)) {
@@ -267,6 +271,7 @@ async function takeList(links: unknown): Promise<boolean> {
     post({ type: "removed", by: signerLabel(read.list, by) });
     return false;
   }
+  if (from === "relay") sayTwoLists(false);
   keep({ ...saved, device: { ...device, links: links as DeviceLink[] } });
   return true;
 }
@@ -304,8 +309,20 @@ async function readBooks(relay: string, key: Identity, person: string): Promise<
   try {
     return await bookClient(relay, key, person).read();
   } catch (err) {
-    if (err instanceof BookRefused && err.links) await taken(err.links);
+    if (err instanceof BookRefused && err.links) await taken(err.links, "relay");
     throw err;
+  }
+}
+
+const refusedForGood = (err: unknown): boolean => err instanceof ChannelGone || (err instanceof RelayError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429);
+
+async function askToJoin(ring: Keyring, c: { label: string; code: string }, room: string | null, name: string): Promise<void> {
+  if (room) bookAsked.add(room);
+  try {
+    await ring.requestJoin(c.code, name);
+  } catch (err) {
+    if (room && !refusedForGood(err)) bookAsked.delete(room);
+    post({ type: "log", line: `couldn't ask to join ${c.label}: ${said(err)}` });
   }
 }
 
@@ -316,7 +333,7 @@ async function followBook(): Promise<void> {
   if (!ring || !mine?.key.xsk || !saved) return;
   const got = await readBooks(saved.relay, mine.key, mine.person.pk);
   if (!got) return;
-  if (got.links) await taken(got.links);
+  if (got.links) await taken(got.links, "relay");
   const device = saved?.device;
   if (!device || keyring !== ring) return;
   const read = await readDeviceList(device.links);
@@ -343,11 +360,7 @@ async function followBook(): Promise<void> {
       continue;
     }
     if (seat || tucked || bookAsked.has(entry.room)) continue;
-    bookAsked.add(entry.room);
-    await ring.requestJoin(entry.code, name).catch((err: unknown) => {
-      bookAsked.delete(entry.room);
-      post({ type: "log", line: `couldn't ask to join ${entry.label}: ${said(err)}` });
-    });
+    await askToJoin(ring, entry, entry.room, name);
   }
   for (const tucked of saved.hidden ?? []) {
     if (keyring !== ring || !saved) return;
@@ -655,11 +668,7 @@ async function enrollFinish(): Promise<Saved> {
   }
   const name = handleFor(grant.person.name);
   for (const c of grant.channels.filter((c) => !held.some((s) => s.code === c.code))) {
-    await ring.requestJoin(c.code, name).catch((err: unknown) => {
-      const room = roomFor(c);
-      if (room) bookAsked.delete(room);
-      post({ type: "log", line: `couldn't ask to join ${c.label}: ${said(err)}` });
-    });
+    await askToJoin(ring, c, roomFor(c), name);
   }
   watchJoins();
   return saved!;

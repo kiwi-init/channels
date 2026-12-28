@@ -260,7 +260,7 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
   the links, the person and the channels it joined) and says on the sign-in screen which device
   removed it. The phone also gets the list with its channel book from the relay, when it opens and
   every 25 seconds while it's open. From either source it takes only a list that continues the one it
-  holds. When two lists part ways it keeps its own, says so and asks to sign in again.
+  holds. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
 
 **Expiry.**
 
