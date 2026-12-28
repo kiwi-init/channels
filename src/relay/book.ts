@@ -99,12 +99,16 @@ export async function onBookHttp(req: Request, store: BookStore, opts: { now?: (
 
   if (!writes) {
     if (!kept) return withCors(Response.json({ slots: [] }));
-    if (signer !== person && !currentDevice(kept.list, signer, now)) return refuse(new Forbidden({ message: "only the person's own devices read their channel book" }));
+    if (signer !== person && !currentDevice(kept.list, signer, now)) {
+      const refused = errorResponse(new Forbidden({ message: "only the person's own devices read their channel book" }));
+      const removal = kept.list.revokes.find((r) => r.device === signer);
+      return withCors(removal ? Response.json({ ...((await refused.json()) as object), links: kept.links.slice(0, removal.seq) }, { status: refused.status }) : refused);
+    }
     const slots: BookSlot[] = (await store.slots(person)).flatMap((s) => {
       const box = s.boxes[signer];
       return box && speaksForPerson(kept.list, s.device, now) ? [{ device: s.device, at: s.at, box }] : [];
     });
-    return withCors(Response.json({ slots }));
+    return withCors(Response.json({ slots, links: kept.links }));
   }
 
   let parsed: unknown;

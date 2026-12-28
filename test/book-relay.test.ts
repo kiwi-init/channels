@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bookClient, bookReaders, followBooks, nextEntries, openBook, sealBook, type BookEntry, type ChannelBook } from "@kiwi/core/book.ts";
+import { signRequest } from "@kiwi/core/auth.ts";
+import { bookClient, bookReaders, bookScope, followBooks, nextEntries, openBook, sealBook, type BookEntry, type ChannelBook } from "@kiwi/core/book.ts";
 import { encodeJoinCode, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
 import { certUntil, nextLink, readDeviceList, rootLink, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
@@ -82,6 +83,30 @@ describe("the channel book at the relay (T30)", () => {
     await publish(h.desk, h.person.pk, h.links, [], at);
     await expect(publish(h.phone, h.person.pk, h.links, [], at + 1)).rejects.toThrow("403");
     await expect(publish(h.desk, h.person.pk, h.links, [], at - 1)).rejects.toThrow("409");
+  });
+
+  const answerFor = async (reader: Identity, person: string): Promise<{ status: number; body: unknown }> => {
+    const path = `/v1/person/${person}/book`;
+    const res = await fetch(relay + path, { headers: { authorization: `Bearer ${await signRequest(reader, bookScope(person), "GET", path, "")}` } });
+    return { status: res.status, body: await res.json() };
+  };
+
+  test("the person's devices get the kept device list with the book; a stranger gets none", async () => {
+    const h = await household();
+    await publish(h.desk, h.person.pk, h.links, [], Date.now());
+    expect((await answerFor(h.phone, h.person.pk)).body).toMatchObject({ links: h.links, slots: [{ device: h.desk.pk }] });
+    const longer = await extend(h.links, h.desk, adding(await key("tablet"), "phone"));
+    await publish(h.desk, h.person.pk, longer, [], Date.now() + 1);
+    expect((await answerFor(h.phone, h.person.pk)).body).toMatchObject({ links: longer });
+    expect(await answerFor(await key("stranger"), h.person.pk)).toEqual({ status: 403, body: { tag: "Forbidden", error: "only the person's own devices read their channel book" } });
+  });
+
+  test("a removed phone gets the list up to its own removal and nothing after it", async () => {
+    const h = await household();
+    const removed = await extend(h.links, h.desk, { op: "revoke", device: h.phone.pk });
+    const later = await extend(removed, h.desk, adding(await key("new phone"), "phone"));
+    await publish(h.desk, h.person.pk, later, [], Date.now());
+    expect(await answerFor(h.phone, h.person.pk)).toEqual({ status: 403, body: { tag: "Forbidden", error: "only the person's own devices read their channel book", links: removed } });
   });
 
   test("a list that doesn't continue the kept one is turned away, however long, and changes nothing", async () => {
