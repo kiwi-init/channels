@@ -66,7 +66,7 @@ import {
   type MachineStore,
   type PersonMachine,
 } from "./machine.ts";
-import { bookPerson, onBookHttp, signedBookRequest, type BookStore, type StoredSlot } from "./book.ts";
+import { bookMoved, bookPerson, onBookHttp, signedBookRequest, type BookStore, type StoredSlot } from "./book.ts";
 import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountStore, type FreshRecord } from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
@@ -667,11 +667,15 @@ export class PersonMachines extends DurableObject<Env> {
           at: r.at,
           boxes: JSON.parse(r.boxes) as Record<string, string>,
         })),
-      keep: async (_person, links, slot, drop) =>
+      keep: async (_person, was, links, slot, drop) =>
         this.ctx.storage.transactionSync(() => {
+          const held = sql.exec("SELECT links FROM book_links").toArray()[0] as { links: string } | undefined;
+          const own = sql.exec("SELECT at FROM book_slots WHERE device = ?", slot.device).toArray()[0] as { at: number } | undefined;
+          if (bookMoved(held?.links ?? null, was, own?.at ?? null, slot.at)) return false;
           sql.exec("INSERT OR REPLACE INTO book_links (k, links) VALUES (1, ?)", JSON.stringify(links));
           sql.exec("INSERT OR REPLACE INTO book_slots (device, at, boxes) VALUES (?, ?, ?)", slot.device, slot.at, JSON.stringify(slot.boxes));
           for (const device of drop) sql.exec("DELETE FROM book_slots WHERE device = ?", device);
+          return true;
         }),
     };
   }
