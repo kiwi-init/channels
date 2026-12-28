@@ -130,8 +130,9 @@ export class SessionMessaging extends SessionListen {
       const me = root(this.me);
       const other = place.with.find((n) => n !== me);
       if (!other || !place.with.includes(me)) return yield* new Rejected("that message is in a direct thread between two others: nothing was sent");
-      const [one, ...more] = to?.length ? to : [other];
-      if (!one || more.length || root(one) !== other) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
+      const seats = to?.length ? to : [other];
+      const one = seats.find((name) => state.members.get(name)?.active) ?? seats[0]!;
+      if (seats.some((name) => root(name) !== other)) return yield* new Rejected(`that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent`);
       return { to: [one], dm: true };
     });
   }
@@ -425,20 +426,21 @@ export class SessionMessaging extends SessionListen {
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
       if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(`no message #${re}`);
+      const parent = re === undefined ? undefined : yield* this.whereIs(re, messages, state);
       const to = escalationTargets(state, this.me);
       if (!to.length) return yield* new Rejected("there's no person in this channel to escalate to");
       if (ask.choices && handoff) return yield* new Rejected("a browser handoff has its own Done and Couldn't answers; leave out the options");
       const unknown = ask.holds?.find((id) => !state.tasks.has(id) && !state.askHeads.has(id));
       if (unknown !== undefined) return yield* new Rejected(`${unknown} is neither a task nor a person's message here: --holds names tasks like T7 and asks like #18`);
       if (ask.task !== undefined && re !== undefined) {
-        const place = state.placeOf.get(re);
+        const place = parent?.place;
         if (place?.kind !== "task" || place.task !== ask.task) {
           const where = place?.kind === "task" ? `in ${taskId(place.task)}'s thread` : place?.kind === "dm" ? "in a direct thread" : "in the main conversation";
           return yield* new Rejected(`#${re} is ${where}, and an answer to it goes there, not in ${taskId(ask.task)}'s thread: leave out the task or the message it answers`);
         }
       }
       const lead = handoff || ask.permission || ask.decision === "irreversible" ? null : leadForAsk(state, this.me);
-      const start = lead === null || re === undefined ? null : directThreadStart(state, re);
+      const start = lead === null || !parent ? null : directThreadStart(state, parent.start, parent.place);
       const opener = start === null ? undefined : state.members.get((yield* this.message(start, messages))?.from ?? "");
       if (lead !== null && !(opener && isPerson(opener))) {
         const holds = ask.holds?.map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));

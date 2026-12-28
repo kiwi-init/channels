@@ -4,7 +4,7 @@ import { ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Messag
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
-import type { AskHead, ChannelState, ChannelStateDraft, Task } from "./types.ts";
+import type { AskHead, ChannelState, ChannelStateDraft, Place, Task } from "./types.ts";
 
 const ASK_WORDS_MAX = 200;
 
@@ -151,8 +151,7 @@ export function handedToLead(state: Pick<ChannelState, "openAsks" | "leadAsks">,
   return state.openAsks.find((a) => a.seq === seq && state.leadAsks.has(seq) && readHandedOver(String(a.body ?? ""))?.from === a.from);
 }
 
-export function directThreadStart(state: Pick<ChannelState, "placeOf">, seq: number): number | null {
-  const place = state.placeOf.get(seq);
+export function directThreadStart(state: Pick<ChannelState, "placeOf">, seq: number, place: Frozen<Place> | undefined = state.placeOf.get(seq)): number | null {
   if (place?.kind !== "dm") return null;
   const key = placeKey(place);
   let first = seq;
