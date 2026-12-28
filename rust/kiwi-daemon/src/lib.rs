@@ -6,6 +6,7 @@
 //! Owner: the daemon thread. Contract: see rust/README.md.
 
 pub mod agent;
+mod agent_session;
 #[cfg(all(test, unix))]
 mod blocked_config;
 mod builtin;

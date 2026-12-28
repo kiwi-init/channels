@@ -549,6 +549,7 @@ export type Scenario =
   | "twins"
   | "lead-off"
   | "lead-busy"
+  | "agent-session"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -1449,6 +1450,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
+      agentsDoing: async () => (scenario === "agent-session" ? (await import("~/demo/session")).demoDoing() : null),
+      agentSession: async (_code, ask) => (scenario === "agent-session" ? (await import("~/demo/session")).demoSession(ask) : null),
       stopAgent: (code, handle) => {
         if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
         edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))

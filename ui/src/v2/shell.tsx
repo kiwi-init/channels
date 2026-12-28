@@ -16,9 +16,9 @@ import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
-import type { Channel, Task } from "~/model"
+import type { Channel, Person, Task } from "~/model"
 import { openAsks } from "~/needs/open"
-import { useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { type Nav, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { EndsShown, Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -30,6 +30,7 @@ import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
+import { useDoingNow } from "~/live/doing-now"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
@@ -60,6 +61,7 @@ const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBo
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
+const AgentSession = later(() => import("~/v2/session").then((m) => m.AgentSession))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
@@ -511,7 +513,7 @@ function TopBar({
             {nav.tab === "specs" ? <span className="v2-crumb-title">{crumb}</span> : <h1 className="v2-crumb-title">{crumb}</h1>}
           </div>
         )}
-        {channel && crumb && <LeadChip channel={channel} />}
+        {channel && crumb && <LeadChip channel={channel} agent={dmAgent(channel, nav)} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -796,8 +798,17 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
   )
 }
 
+function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | undefined {
+  const where = nav.where
+  return nav.tab === "chat" && where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+}
+
 function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
+  const agent = dmAgent(channel, nav)
+  const doing = useDoingNow(channel.code)
+  if (agent && !jump && (doing === undefined || doing?.has(agent.name)))
+    return <Canvas>{doing && <AgentSession key={`${channel.code}:${agent.name}:${nav.visit}`} channel={channel} where={nav.where} person={agent} doing={doing.get(agent.name)} />}</Canvas>
   return (
     <Canvas>
       <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet />

@@ -114,6 +114,22 @@ pub enum AgentEvent {
         name: String,
         summary: String,
     },
+    Thought {
+        text: String,
+    },
+    /// What a tool call was given and gave back, as far as the harness said it.
+    ToolDetail {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        /// Whether it worked, once it ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ok: Option<bool>,
+    },
     TurnEnd {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,6 +188,14 @@ impl AgentEvent {
         }
     }
 
+    /// Says more about a session than its log keeps.
+    pub fn is_detail(&self) -> bool {
+        matches!(
+            self,
+            AgentEvent::Thought { .. } | AgentEvent::ToolDetail { .. }
+        )
+    }
+
     /// One line for the agent's log, as `kiwi run` writes it.
     pub fn log_line(&self) -> String {
         match self {
@@ -184,6 +208,11 @@ impl AgentEvent {
                 format!("said: {}", flat.chars().take(400).collect::<String>())
             }
             AgentEvent::Tool { summary, .. } => format!("tool: {summary}"),
+            AgentEvent::Thought { .. } => "thinking".into(),
+            AgentEvent::ToolDetail { ok, .. } => match ok {
+                Some(false) => "a tool failed".into(),
+                _ => "a tool reported".into(),
+            },
             AgentEvent::TurnEnd { ok: true, .. } => "turn ended".into(),
             AgentEvent::TurnEnd { error, .. } => {
                 format!("turn failed: {}", error.as_deref().unwrap_or("unknown"))
