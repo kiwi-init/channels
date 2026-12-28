@@ -461,6 +461,18 @@ async function personDeskKeeping(user: string, laptop: Desk): Promise<Desk> {
   return { ...laptop, host: storeDeviceHost() };
 }
 
+function takingRenewed(real: typeof fetch, started: (status: number) => void = () => {}): typeof fetch {
+  const renewed = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const headers = new Headers(init?.headers);
+    const token = headers.get("x-human-token");
+    if (token) headers.set("x-human-token", token.replace(/-again$/, ""));
+    const res = await real(input, { ...init, headers });
+    if (init?.method === "POST" && String(input).endsWith("/v1/account/fresh")) started(res.status);
+    return res;
+  };
+  return Object.assign(renewed, { preconnect: real.preconnect });
+}
+
 async function holdingLook(run: () => Promise<unknown>): Promise<{ release: () => void; done: Promise<unknown> }> {
   const real = globalThis.fetch;
   const reached = Promise.withResolvers<void>();
@@ -854,13 +866,7 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
     const { laptop } = await reinstalled("renews");
     await make(laptop, "renews", "fresh");
     const real = globalThis.fetch;
-    const renewed = (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-      const headers = new Headers(init?.headers);
-      const token = headers.get("x-human-token");
-      if (token) headers.set("x-human-token", token.replace(/-again$/, ""));
-      return real(input, { ...init, headers });
-    };
-    globalThis.fetch = Object.assign(renewed, { preconnect: real.preconnect });
+    globalThis.fetch = takingRenewed(real);
     const renewing = async (press: () => Promise<void>) => {
       mutate((s) => (s.signin = { access: "dev:renews" }));
       await laptop.host.poll().catch(() => null);
@@ -878,6 +884,45 @@ describe("a computer whose sign-in belongs to an earlier key", () => {
       await renewing(() => laptop.host.cancelStartOver(asked.id));
       expect(store.startedOver).toBeUndefined();
       expect(await start(laptop.host)).toEqual({ kind: "blocked", can: true, cancelled: false });
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+
+  test("a sign-in that renews itself right after the relay took a start doesn't make it look failed; another account does", async () => {
+    const { laptop } = await reinstalled("prompt");
+    const desk = await personDeskKeeping("other", laptop);
+    await make(desk, "prompt", "fresh");
+    await desk.host.poll().catch(() => null);
+    const real = globalThis.fetch;
+    const answers: number[] = [];
+    const startingThen = async (access: string) => {
+      globalThis.fetch = takingRenewed(real, (status) => {
+        answers.push(status);
+        mutate((s) => (s.signin = { access }));
+      });
+      try {
+        await desk.host.startOver();
+      } finally {
+        globalThis.fetch = takingRenewed(real);
+      }
+    };
+    try {
+      await startingThen("dev:prompt-again");
+      const asked = await waitingStart(desk.host);
+      expect(asked).toMatchObject({ kind: "waiting", mine: true });
+      expect(store.startedOver).toMatchObject({ id: asked.id, over: false });
+
+      await desk.host.cancelStartOver(asked.id);
+      mutate((s) => (s.signin = { access: "dev:prompt" }));
+      setSystemTime(Date.now() + DAY + 60_000);
+      await expect(startingThen("dev:other")).rejects.toThrow("Your sign-in changed meanwhile");
+      expect(answers).toEqual([202, 202]);
+      await desk.host.poll().catch(() => null);
+      expect(await start(desk.host)).toEqual({ kind: "elsewhere", login: "prompt" });
+      mutate((s) => (s.signin = { access: "dev:prompt" }));
+      await desk.host.poll().catch(() => null);
+      expect(await start(desk.host)).toMatchObject({ kind: "waiting", mine: true });
     } finally {
       globalThis.fetch = real;
     }

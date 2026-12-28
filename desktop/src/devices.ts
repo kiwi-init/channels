@@ -350,14 +350,17 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     );
   };
 
-  const beginStartOver = async (pressed: (s: Session) => Promise<string>): Promise<void> => {
-    const at = await sync().then(
+  const blockedAt = (): Promise<Session | null> =>
+    sync().then(
       () => null,
       (err: unknown) => {
         if (err instanceof AnotherPerson) return err.at;
         throw err;
       },
     );
+
+  const beginStartOver = async (pressed: (s: Session) => Promise<string>): Promise<void> => {
+    const at = await blockedAt();
     const mine = at && (await pressed(at));
     const person = deps.person();
     if (!at || !mine || !person || deps.links().length) throw new Error("this computer has nothing to start over");
@@ -379,7 +382,11 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     deps.saveStarted?.(started);
     try {
       const notice = await at.client.startFresh(link);
-      await at.current();
+      await at.current().catch(async (err: unknown) => {
+        const renewed = await blockedAt();
+        if (!renewed) throw err;
+        await pressed(renewed);
+      });
       deps.saveStarted?.({ ...started, id: notice.id });
       asked = { by: `${blocked} ${account}`, at: now(), notice };
     } catch (err) {
