@@ -42,6 +42,8 @@ export const SHOTS: Record<string, Shot> = {
   "opening-needs": { scenario: "opening", channel: "kiwi", nav: { tab: "needs" } },
   dm: kiwi({ where: { kind: "dm", with: "atlas" } }),
   "dm-private": kiwi({ where: { kind: "dm", with: "maya" } }),
+  "agents-twins": { scenario: "twins", channel: "kiwi" },
+  "agent-twin": { scenario: "twins", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
   "dm-departed-human": { scenario: "departed-dms", channel: "kiwi", nav: { where: { kind: "dm", with: "departed-human" } } },
   "dm-departed-agent": { scenario: "departed-dms", channel: "kiwi", nav: { where: { kind: "dm", with: "scout" } } },
   "dm-unknown": { scenario: "departed-dms", channel: "kiwi", nav: { where: { kind: "dm", with: "unknown-person" } } },
