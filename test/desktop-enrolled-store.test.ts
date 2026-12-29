@@ -56,6 +56,17 @@ test("the app holding the person key proves joins with its device claim too, nev
   expect((await asked({ type: "prove", id: 3, code, memberPk: member.pk })).claim).toBeNull();
 });
 
+test("the app remembers a channel it left by its room only, and drops it once it is back in", async () => {
+  const seat = { label: "Bo", pk: "pk", sk: "made-up", code: "mc2-left", roomId: "room", access: { roomId: "room", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: { "0": "made-up" } } };
+  openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: {}, resave: false }), save: () => {} });
+  mutate((s) => (s.channels = [seat]));
+  await asked({ type: "forget", id: 5, code: seat.code });
+  expect(store.forgotten).toEqual(["room"]);
+  expect(JSON.stringify(store)).not.toContain(seat.code);
+  await asked({ type: "save", id: 6, entry: seat, approvedRequest: undefined });
+  expect(store.forgotten).toEqual([]);
+});
+
 test("the app writes an approval only over the request it answers, whatever the keys process still believes", async () => {
   const waiting = { label: "Bo", pk: "pk", sk: "made-up", code: "mc2-late", requestId: "first" };
   const joined = { label: "Bo", pk: "pk", sk: "made-up", code: "mc2-late", roomId: "room", access: { roomId: "room", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: { "0": "made-up" } } };

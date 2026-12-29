@@ -841,33 +841,6 @@ pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Resu
     Ok(at.place)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn probe_lines_between_marks() {
-        let out = format!(
-            "motd\r\n\x1b[32m{PROBE_MARK}\x1b[0m\r\nPATH\r\nHOME\r\n{PROBE_END}\r\nlogout\r\n"
-        );
-        assert_eq!(
-            probe_lines(&out).unwrap(),
-            vec!["PATH".to_string(), "HOME".to_string()]
-        );
-        assert_eq!(probe_lines("nothing"), None);
-    }
-
-    #[test]
-    fn pane_facts_read() {
-        let f = pane_facts("%3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1700000000\n").unwrap();
-        assert_eq!(
-            (f.id.as_str(), f.pid, f.place.as_str()),
-            ("%3", 1234, "kiwi:1")
-        );
-        assert!(pane_facts("3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1").is_none());
-    }
-}
-
 // ---- what a launcher names ------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -984,4 +957,31 @@ pub fn command_kind(shell: &str, command: &str, _env: &Env) -> Option<CommandKin
     }
     let lines = probe_lines(&reader.join().ok()?)?;
     Some(command_kind_from(shell, &lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_lines_between_marks() {
+        let out = format!(
+            "motd\r\n\x1b[32m{PROBE_MARK}\x1b[0m\r\nPATH\r\nHOME\r\n{PROBE_END}\r\nlogout\r\n"
+        );
+        assert_eq!(
+            probe_lines(&out).unwrap(),
+            vec!["PATH".to_string(), "HOME".to_string()]
+        );
+        assert_eq!(probe_lines("nothing"), None);
+    }
+
+    #[test]
+    fn pane_facts_read() {
+        let f = pane_facts("%3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1700000000\n").unwrap();
+        assert_eq!(
+            (f.id.as_str(), f.pid, f.place.as_str()),
+            ("%3", 1234, "kiwi:1")
+        );
+        assert!(pane_facts("3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1").is_none());
+    }
 }

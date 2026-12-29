@@ -168,7 +168,7 @@ export function onIt(...args: Parameters<typeof onItOf>): string | null {
   return o.busy ? `${o.name} is on it · ${o.busy.text}${lasted(o.minutes)}` : `${o.name} is on it`;
 }
 
-export type Reached = "here" | "asleep" | "silent" | "ended";
+export type Reached = "here" | "asleep" | "silent" | "ended" | "stopped";
 
 export interface Behind {
   name: string;
@@ -180,6 +180,7 @@ export interface Behind {
 export interface Waits {
   asleep: string[];
   silent: string[];
+  stopped: string[];
   read: string[];
   behind: Behind | null;
   ask: { to: string; name: string } | null;
@@ -216,7 +217,8 @@ export function waitsOf(
   const unread = to.filter((n) => readAt(marks, pkOf(n), m.seq) === null);
   const asleep = unread.filter((n) => reached(n) === "asleep");
   const silent = unread.filter((n) => reached(n) === "silent");
-  const there = unread.filter((n) => !asleep.includes(n) && !silent.includes(n));
+  const stopped = unread.filter((n) => reached(n) === "stopped");
+  const there = unread.filter((n) => !asleep.includes(n) && !silent.includes(n) && !stopped.includes(n));
   const named = !!m.to?.length && !m.to.includes("*");
   const waits = named || (unread.length === to.length && there.every((n) => busy(n) !== null));
   const queued = waits
@@ -227,12 +229,13 @@ export function waitsOf(
       })
     : [];
   const first = queued.find((q) => q.n === state.lead) ?? queued.toSorted((a, b) => a.ahead - b.ahead)[0];
-  if (!asleep.length && !silent.length && !first) return null;
+  if (!asleep.length && !silent.length && !stopped.length && !first) return null;
   const task = first ? doingOf(state, first.n) : undefined;
   const lead = first && state.lead && state.lead !== first.n && state.lead !== m.from && (reached(state.lead) ?? "here") === "here" ? state.lead : null;
   return {
     asleep: asleep.map(shown),
     silent: silent.map(shown),
+    stopped: stopped.map(shown),
     read: to.filter((n) => !unread.includes(n)).map(shown),
     behind: first ? { name: shown(first.n), busy: first.b, ...(task === undefined ? {} : { task }), ahead: first.ahead } : null,
     ask: lead ? { to: lead, name: shown(lead) } : null,
@@ -254,6 +257,7 @@ export function waitsLines(w: Waits): string[] {
   }
   const one = (names: readonly string[]) => names.length === 1;
   if (w.asleep.length) lines.push(`${listed(w.asleep)} can't be woken: nothing reaches ${one(w.asleep) ? "it" : "them"} until a person opens ${one(w.asleep) ? "its session" : "their sessions"}`);
+  if (w.stopped.length) lines.push(`${listed(w.stopped)}, the lead, was stopped: a person has to start it before it answers`);
   if (w.silent.length) lines.push(`${listed(w.silent)} ${one(w.silent) ? "isn't" : "aren't"} listening: no computer answers for ${one(w.silent) ? "it" : "them"}`);
   return lines;
 }

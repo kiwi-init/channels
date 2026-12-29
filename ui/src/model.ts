@@ -1,6 +1,7 @@
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -17,7 +18,7 @@ import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
-import type { DocEvent } from "../../desktop/src/bridge.ts"
+import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
 
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
@@ -62,6 +63,7 @@ export interface Person {
   name: string
   kind: Kind
   display?: string
+  called?: string
   role?: string
   duty?: "on" | "off" | "standby"
   standby?: boolean
@@ -608,7 +610,7 @@ export interface HomeAgent {
   name: string
   nick: string
   person: Person
-  state: "working" | "waiting" | "idle" | "deaf" | "away"
+  state: "working" | "waiting" | "idle" | "deaf" | "stopped" | "away"
   doing: string
   since?: number
   task: { id: number; title: string } | null
@@ -766,7 +768,9 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listUnsent?: "relay" | "signed-out" | "expired"
   listNotes?: ListNote[]
+  startOver?: StartOverView
   githubCode?: { code: string; url: string }
 }
 
@@ -944,6 +948,8 @@ export interface Actions {
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
   switchAgent(code: string, handle: string, harness: SpawnHarness): void
+  agentsDoing(code: string): Promise<AgentDoing[] | null>
+  agentSession(code: string, ask: Omit<SessionAsk, "room">): Promise<SessionAnswer | null>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>
@@ -975,6 +981,8 @@ export interface Actions {
   enrollDeny(id: string): void
   forgetDevice(ids: string[], keep?: KeptAgent[]): void
   renewDevice(...ids: string[]): void
+  startOver(): void
+  cancelStartOver(id: string): void
   enrollBegin(): void
   enrollKeep(): void
   enrollCancel(): void

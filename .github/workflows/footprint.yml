@@ -11,6 +11,7 @@ on:
       - "bun.lock"
       - "scripts/footprint.ts"
       - "scripts/footprint-budgets.json"
+      - "scripts/installer-check.ts"
       - "scripts/build-cli.ts"
       - "rust/**"
       - ".github/actions/rust-cli/**"
@@ -121,6 +122,8 @@ jobs:
           AGENTS: ${{ inputs.agents || '4' }}
           MINUTES: ${{ inputs.minutes || '3' }}
         run: bun scripts/footprint.ts --app desktop/release-el/out/Channels-Setup.exe --agents "$AGENTS" --minutes "$MINUTES" --out "$RUNNER_TEMP/footprint"
+      - name: Install over the running app and uninstall it, with PowerShell blocked, and end nobody else's program
+        run: bun scripts/installer-check.ts --setup desktop/release-el/out/Channels-Setup.exe --without-powershell
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -229,4 +229,5 @@
     <string name="only_owner_lets_in">Only the channel\'s owner can let them in.</string>
     <string name="join_code">Code</string>
     <string name="lock_turned_off">Off</string>
+    <string name="two_lists">This phone found two different lists of your devices and can\'t tell which one is right. Sign out under You, then sign in again.</string>
 </resources>

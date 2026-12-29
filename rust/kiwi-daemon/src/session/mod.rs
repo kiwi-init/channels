@@ -3,6 +3,7 @@
 
 pub mod admit;
 pub mod answers;
+pub mod behind;
 pub mod blobs;
 pub mod cache;
 pub mod card;
@@ -26,6 +27,7 @@ pub mod relay_api;
 pub mod replies;
 pub mod resolve;
 pub mod send;
+pub mod start;
 pub mod state;
 pub mod tasks;
 

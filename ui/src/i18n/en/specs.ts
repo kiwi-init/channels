@@ -125,7 +125,6 @@ const words = {
   "specs.read.planning": "{who} is planning it",
   "specs.read.starts.when.free": "starts when an agent is free",
   "specs.read.free": "{count} free",
-  "specs.read.none.free": "none free yet",
   "specs.read.tasks.done": "{done} of {total} tasks done",
   "specs.read.waits.your.verdict": "waits for your verdict",
   "specs.read.waits.verdict": "waits for {who}'s verdict",

@@ -12,6 +12,7 @@ import { copyText } from "~/kit/toasts"
 import type { Account, Computer, Device, LaunchedAgent } from "~/model"
 import { useApp } from "~/nav"
 import { acts, card, code, esc, field, join, note, row, say, Sheet, words, type Acts } from "~/settings/sheet"
+import { useStartOver } from "~/settings/start-over"
 import type { Held } from "~/v2/held"
 import { LiveMark, SettingsHeld } from "~/v2/settings-controls"
 import { DAY_MS, deviceDue, dueDevices, forgettingDevices, holdForgetComputer, holdForgetDevice, runnerOf, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
@@ -173,11 +174,18 @@ const day = (at: number): string => new Date(at).toLocaleDateString(undefined, {
 
 function notices(account: Account): string {
   return join([
+    account.listUnsent ? note(say(UNSENT[account.listUnsent])) : "",
     ...(account.listNotes ?? []).map((n) => note(say(n === "split" ? "settings.computers.list.split" : "settings.computers.list.refused"))),
     account.forgotHere ? note(say("settings.computers.forgot.here", { who: account.forgotHere.by })) : "",
     ...(account.forgotten ?? []).map((f) => note(say("settings.computers.forgot", { who: f.by, device: f.label, day: day(f.at) }))),
   ])
 }
+
+const UNSENT = {
+  relay: "settings.computers.unsent.relay",
+  "signed-out": "settings.computers.unsent.signed.out",
+  expired: "settings.computers.unsent.expired",
+} as const
 
 type Forgetting = { row: Device; runner: Device | null; agents: LaunchedAgent[] }
 
@@ -242,7 +250,7 @@ function computerRow(c: Computer, shown: string | null, held: boolean, asking: b
   })
 }
 
-function pairing(linking: Kind | null, a: Acts, hooks: Hooks, fresh: boolean): string {
+function pairing(linking: Kind | null, a: Acts, hooks: Hooks, fresh: boolean, blocked: boolean): string {
   if (!linking)
     return [
       a.act(t("settings.computers.add.computer"), () => hooks.link("computer"), { mark: "computer" }),
@@ -252,9 +260,9 @@ function pairing(linking: Kind | null, a: Acts, hooks: Hooks, fresh: boolean): s
   const phone = linking === "phone"
   return card([
     `### ${esc(phone ? t("settings.computers.link.phone") : t("settings.computers.add.computer"))}`,
-    say(phone ? "settings.computers.how.phone" : "settings.computers.how.computer"),
-    phone ? "" : a.chip(LOGIN, () => void copyText(LOGIN), t("settings.computers.copy.command")),
-    field("pair-status"),
+    say(blocked ? "settings.start.no.linking" : phone ? "settings.computers.how.phone" : "settings.computers.how.computer"),
+    phone || blocked ? "" : a.chip(LOGIN, () => void copyText(LOGIN), t("settings.computers.copy.command")),
+    blocked ? "" : field("pair-status"),
     a.act(t("settings.controls.cancel"), () => hooks.link(null)),
   ])
 }
@@ -285,6 +293,7 @@ export function ComputersPage() {
   const [askingPhone, setAskingPhone] = useState<string | null>(() => (SHOT === "settings-forget-phone" ? (app.account?.computers.find(isPhone)?.id ?? null) : null))
   const [renewed, setRenewed] = useState<ReadonlySet<string>>(() => new Set())
   const presetRan = useRef(false)
+  const over = useStartOver()
   const asked = app.account?.enrollAsk?.id
   const [seen, setSeen] = useState(asked)
   if (asked !== seen) {
@@ -388,12 +397,13 @@ export function ComputersPage() {
 
   const md = join([
     `# ${esc(t("settings.settings.computers"))}`,
-    !devices.length && (account.forgotHere || account.listNotes?.length) ? notices(account) : "",
+    over.md(a),
+    !devices.length && (account.forgotHere || account.listUnsent || account.listNotes?.length) ? notices(account) : "",
     devices.length
       ? join([field("signed-in-head"), notices(account), deviceRows(devices, now, heldById, renewed, forgetting?.row.id ?? null, a, hooks), `## ${esc(t("settings.computers.paired"))}`])
       : "",
     computers.map((c) => computerRow(c, shown, heldById.has(settingsHoldId("forget-computer", c.id)), askingPhone === c.id, a, hooks)).join("\n"),
-    pairing(linking, a, hooks, !app.channels.length && !devices.length),
+    pairing(linking, a, hooks, !app.channels.length && !devices.length, !!account.startOver && account.startOver.kind !== "asked"),
   ])
 
   const fields = (name: string): ReactNode | undefined => {
@@ -464,5 +474,10 @@ export function ComputersPage() {
     return computer ? <TheirSettings computer={computer} /> : undefined
   }
 
-  return <Sheet md={md} seal={a.seal} field={fields} />
+  return (
+    <>
+      <Sheet md={md} seal={a.seal} field={fields} />
+      {over.dialogs}
+    </>
+  )
 }

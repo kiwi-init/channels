@@ -40,6 +40,63 @@ pub fn permission_answer(params: &Map<String, Value>, allow: bool) -> Value {
     json!({ "outcome": { "outcome": "cancelled" } })
 }
 
+fn content_text(content: Option<&Value>) -> Option<String> {
+    let parts: Vec<String> = content?
+        .as_array()?
+        .iter()
+        .filter_map(|c| {
+            let c = obj(Some(c));
+            match s(c.get("type"))? {
+                "content" => s(obj(c.get("content")).get("text")).map(str::to_owned),
+                "diff" => {
+                    let line = |sign: char, k: &str| -> Vec<String> {
+                        s(c.get(k))
+                            .map(|t| t.lines().map(|l| format!("{sign}{l}")).collect())
+                            .unwrap_or_default()
+                    };
+                    let mut said = vec![s(c.get("path")).unwrap_or("").to_owned()];
+                    said.extend(line('-', "oldText"));
+                    said.extend(line('+', "newText"));
+                    Some(said.join("\n"))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
+fn tool_detail(update: &Map<String, Value>, titled: bool) -> Option<AgentEvent> {
+    let ok = match s(update.get("status")) {
+        Some("completed") => Some(true),
+        Some("failed") => Some(false),
+        _ => None,
+    };
+    let input = update
+        .get("rawInput")
+        .filter(|v| v.as_object().is_none_or(|o| !o.is_empty()) && !v.is_null())
+        .cloned();
+    let output = content_text(update.get("content")).or_else(|| {
+        let raw = update.get("rawOutput").filter(|v| !v.is_null())?;
+        let said = ["output", "stdout", "content", "text"]
+            .iter()
+            .find_map(|k| s(raw.get(*k)))
+            .or(raw.as_str());
+        Some(said.map_or_else(|| raw.to_string(), str::to_owned))
+    });
+    let title = s(update.get("title")).filter(|_| titled).map(str::to_owned);
+    if ok.is_none() && input.is_none() && output.is_none() && title.is_none() {
+        return None;
+    }
+    Some(AgentEvent::ToolDetail {
+        id: s(update.get("toolCallId")).unwrap_or("").to_owned(),
+        title,
+        input,
+        output,
+        ok,
+    })
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Setting {
     pub method: &'static str,
@@ -113,6 +170,7 @@ pub struct Acp {
     session: Option<String>,
     replaying: bool,
     said: String,
+    thought: String,
     note: Option<String>,
     skipped: Vec<String>,
     settings_left: usize,
@@ -130,6 +188,7 @@ impl Acp {
             session: None,
             replaying: spec.resume.is_some(),
             said: String::new(),
+            thought: String::new(),
             note: None,
             skipped: Vec::new(),
             settings_left: 0,
@@ -141,10 +200,18 @@ impl Acp {
     }
 
     fn flush(&mut self, out: &mut Out) {
+        self.flush_thought(out);
         if !self.said.trim().is_empty() {
             out.event(AgentEvent::text(std::mem::take(&mut self.said)));
         }
         self.said.clear();
+    }
+
+    fn flush_thought(&mut self, out: &mut Out) {
+        let text = std::mem::take(&mut self.thought);
+        if !text.trim().is_empty() {
+            out.event(AgentEvent::Thought { text });
+        }
     }
 
     fn fail(&mut self, error: String, out: &mut Out) {
@@ -344,9 +411,18 @@ impl Harness for Acp {
                 }
                 let update = obj(params.get("update"));
                 match s(update.get("sessionUpdate")) {
-                    Some("agent_message_chunk") => self
-                        .said
-                        .push_str(s(obj(update.get("content")).get("text")).unwrap_or("")),
+                    Some("agent_message_chunk") => {
+                        self.flush_thought(out);
+                        self.said
+                            .push_str(s(obj(update.get("content")).get("text")).unwrap_or(""));
+                    }
+                    Some("agent_thought_chunk") => {
+                        if !self.said.trim().is_empty() {
+                            self.flush(out);
+                        }
+                        self.thought
+                            .push_str(s(obj(update.get("content")).get("text")).unwrap_or(""));
+                    }
                     Some("tool_call") => {
                         self.flush(out);
                         let title = s(update.get("title")).unwrap_or("tool");
@@ -355,6 +431,14 @@ impl Harness for Acp {
                             s(update.get("kind")).unwrap_or("tool"),
                             tool_summary(title, update.get("rawInput").unwrap_or(&Value::Null)),
                         ));
+                        if let Some(e) = tool_detail(update, false) {
+                            out.event(e);
+                        }
+                    }
+                    Some("tool_call_update") => {
+                        if let Some(e) = tool_detail(update, true) {
+                            out.event(e);
+                        }
                     }
                     _ => {}
                 }
@@ -471,6 +555,55 @@ mod tests {
             assert_eq!(a.kind(), kind);
             assert_eq!(peer.run(&mut a, |a, out| a.start(out)), whole_turn());
         }
+    }
+
+    #[test]
+    fn a_tools_input_and_output_and_the_agents_thinking_are_reported() {
+        let mut peer = acp_server(|row, say| {
+            if row["method"] != "session/prompt" {
+                return false;
+            }
+            for u in [
+                json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "Let me " } }),
+                json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "look." } }),
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run ls", "kind": "execute", "rawInput": { "command": "ls" }, "status": "in_progress" }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "a.ts" } }] }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t2", "status": "failed", "rawOutput": { "output": "no" } }),
+                json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Done." } }),
+            ] {
+                say(
+                    json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "a-1", "update": u } }),
+                );
+            }
+            say(
+                json!({ "jsonrpc": "2.0", "id": row["id"], "result": { "stopReason": "end_turn" } }),
+            );
+            true
+        });
+        let mut a = Acp::new(&spec(HarnessKind::Agy));
+        let got = peer.run(&mut a, |a, out| a.start(out));
+        let detail =
+            |id: &str, input: Option<Value>, output: Option<&str>, ok| AgentEvent::ToolDetail {
+                id: id.into(),
+                title: None,
+                input,
+                output: output.map(str::to_owned),
+                ok,
+            };
+        assert_eq!(
+            got[1..],
+            [
+                AgentEvent::Thought {
+                    text: "Let me look.".into()
+                },
+                AgentEvent::tool("t1", "execute", "Run ls ls"),
+                detail("t1", Some(json!({ "command": "ls" })), None, None),
+                detail("t1", None, Some("a.ts"), Some(true)),
+                detail("t2", None, Some("no"), Some(false)),
+                AgentEvent::text("Done."),
+                AgentEvent::turn_ok(),
+            ]
+        );
     }
 
     #[test]

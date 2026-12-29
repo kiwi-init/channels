@@ -124,7 +124,6 @@ export default {
   "specs.read.planning": "{who} 正在规划",
   "specs.read.starts.when.free": "有智能体空闲时开始",
   "specs.read.free": "{count} 个空闲",
-  "specs.read.none.free": "暂无空闲",
   "specs.read.tasks.done": "已完成 {done}/{total} 个任务",
   "specs.read.waits.your.verdict": "等你裁定",
   "specs.read.waits.verdict": "等 {who} 裁定",

@@ -1,12 +1,13 @@
 import type { DaemonStatus } from "../bridge.ts";
 import { adoptDaemon, installCli } from "../bundled-daemon.ts";
 import type { Serves } from "../calls.ts";
-import { daemonState, type HelloResult } from "../daemon-client.ts";
+import { daemonDoing, daemonSession, daemonState, type HelloResult } from "../daemon-client.ts";
 import type { DeviceHost } from "../devices.ts";
 import { readDoctorFindings } from "../doctor-view.ts";
 import { oldPrivateArgs, readOldPrivate, readOldPrivateGone } from "../old-private.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
+import { sessionAsk } from "@kiwi/core/agent-session.ts";
 import { readStarted, readStopped, readSwitched, spawnArgs, stopArgs, switchArgs } from "@kiwi/core/agent-start.ts";
 import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes, readUpPicks, readUpReports, reportIds } from "@kiwi/core/up-outcome.ts";
 
@@ -43,6 +44,8 @@ export function daemonCalls(
   | "startAgent"
   | "stopAgent"
   | "switchAgent"
+  | "agentSession"
+  | "agentsDoing"
 > {
   return {
     daemonStatus: async (): Promise<DaemonStatus> => {
@@ -112,6 +115,15 @@ export function daemonCalls(
       const switched = readSwitched(ran.stdout);
       if (!switched) throw new Error(ran.stderr.trim().replace(/^kiwi: /, "") || "the agent didn't switch");
       return switched;
+    },
+    agentSession: async (given) => {
+      const ask = sessionAsk(given);
+      if (!ask) throw new Error("a session needs its project and agent");
+      return daemonSession(ask);
+    },
+    agentsDoing: async (room) => {
+      if (typeof room !== "string" || !room) throw new Error("name the project");
+      return daemonDoing(room);
     },
   };
 }

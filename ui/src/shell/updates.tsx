@@ -27,6 +27,9 @@ function useCards(): Card[] {
   }
   const ask = account?.enrollAsk
   if (ask && ask.stage !== "elsewhere") cards.push({ key: "ask", text: t("shell.updates.sign.in.ask", { name: ask.label }), act: t("shell.updates.review"), onAct: showAsk })
+  const start = account?.startOver
+  if (start?.kind === "asked")
+    cards.push({ key: `start ${start.id}`, text: t("shell.updates.start.ask", { device: start.label }), act: t("shell.updates.review"), onAct: () => go({ to: "settings", section: "computers" }) })
   const moved = account?.moved
   if (moved)
     cards.push({
