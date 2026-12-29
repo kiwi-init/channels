@@ -83,6 +83,7 @@ export class SessionState {
   private readonly settled = new Set<number>();
   private keysAskedAt = -Infinity;
   readonly opened: number;
+  readonly retryMs: number = KEYS_AGAIN_MS;
 
   constructor(
     readonly alias: string,
@@ -203,7 +204,7 @@ export class SessionState {
     const waiting = [...this.ch.unopened].filter(([seq]) => seq <= this.held);
     const now = Date.now();
     const lacks = ([, e]: readonly [number, number]) => !this.ch.access.keys[String(e)];
-    if (waiting.some(lacks) && Math.abs(now - this.keysAskedAt) >= KEYS_AGAIN_MS) {
+    if (waiting.some(lacks) && Math.abs(now - this.keysAskedAt) >= this.retryMs) {
       this.keysAskedAt = now;
       const asked = yield* Effect.exit(this.ch.fx.refreshKeys());
       if (Exit.isSuccess(asked)) for (const w of waiting) if (lacks(w) && w[1] <= this.ch.access.epoch) this.ch.unopened.delete(w[0]);
@@ -268,7 +269,7 @@ export class SessionState {
   readonly sync = Effect.fn("AgentSession.sync")({ self: this }, function* (this: SessionState, peeked?: DaemonPeek | null) {
     const cache = yield* Cache;
     if (!this.log) {
-      const { log: cached, base, aside } = yield* cache.load(this.cfg.roomId);
+      const { log: cached, base, aside, unopened } = yield* cache.load(this.cfg.roomId);
       const outgrown = outgrownCache(cached, base);
       if (outgrown && (yield* cache.change(this.cfg.roomId, { kind: "clear" }))) this.log ??= [];
       else {
@@ -285,7 +286,7 @@ export class SessionState {
       }
       this.aside ||= aside;
       const here = new Set(this.log.map((m) => m.seq));
-      for (const [seq, e] of yield* cache.unopened(this.cfg.roomId)) {
+      for (const [seq, e] of unopened) {
         this.noted.add(seq);
         if (here.has(seq) || this.letters.has(seq)) this.settled.add(seq);
         else this.ch.unopened.set(seq, e);

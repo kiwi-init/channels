@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import type * as Scoped from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import { Channel, eachLive, QUIET_DROP_MS, reason, type ChannelGone, type Live, type Refused } from "@kiwi/core/client.ts";
 import { Cursor, Keystore } from "../config.ts";
 import { daemonPresence, daemonSeat } from "../daemon/rpc.ts";
@@ -52,7 +53,7 @@ export class SessionListen extends SessionState {
       const stillOurs = <A, E, R2>(e: Effect.Effect<A, E, R2>) => Effect.flatMap(lost, (gone) => (gone ? Effect.void : Effect.asVoid(e)));
       const hear = (m: Message) =>
         Effect.gen({ self: this }, function* () {
-          if (waiting.size) yield* reopen;
+          yield* reopen;
           if (m.seq > (messages.at(-1)?.seq ?? 0)) {
             messages = [...messages, m];
             yield* this.keepHeard(m);
@@ -78,17 +79,22 @@ export class SessionListen extends SessionState {
         });
 
       const reopen: Effect.Effect<void, unknown, Agent | R> = Effect.gen({ self: this }, function* () {
+        if (!waiting.size) return;
+        this.owe(Math.max(...waiting));
         const now = yield* orNone(this.state());
         if (!now) return;
         ({ messages, state } = now);
         for (const seq of [...waiting].sort((a, b) => a - b)) {
           if (this.ch.unopened.has(seq)) continue;
           const m = messages.find((x) => x.seq === seq);
+          waiting.delete(seq);
           if (m) yield* deliver(m);
           if (yield* lost) return;
-          waiting.delete(seq);
         }
       });
+
+      const oneAtATime = yield* Semaphore.make(1);
+      yield* aside(Effect.forever(Effect.andThen(Effect.sleep(this.retryMs), Effect.ignoreCause(stillOurs(oneAtATime.withPermit(reopen))))));
 
       const sayRead = Effect.sync(() => {
         if (readTo > saidTo && mark?.(readTo)) saidTo = readTo;
@@ -110,11 +116,11 @@ export class SessionListen extends SessionState {
           case "Open":
             return opened(ev);
           case "Message":
-            return stillOurs(hear(ev.message));
+            return stillOurs(oneAtATime.withPermit(hear(ev.message)));
           case "Unread":
             if (!this.ch.unopened.has(ev.envelope.seq)) return Effect.void;
             waiting.add(ev.envelope.seq);
-            return this.noteWaiting();
+            return oneAtATime.withPermit(this.noteWaiting());
           case "Roster":
             this.postingChecked = false;
             return aside(Effect.andThen(this.members(true), this.chores()));

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -121,6 +121,30 @@ test("a listener that gets the channel's new key late hears what it missed, once
   for (const seat of [wren, finch]) expect(await reader(seat).read()).toEqual(["one", "two", "three"]);
 });
 
+test("a listener on a quiet channel hears a message once its key is here, also when the first try fails", async () => {
+  await s.ownerCh.send("one");
+  writeCursor("ch", wren.id.name, 0);
+  const late = reader(wren);
+  Object.assign(late.session, { retryMs: 50 });
+  const ears = listenTo(late.session);
+  await waitFor(() => bodies(ears.heard).includes("one"));
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  await waitFor(() => readUnopened(s.roomId).some(([seq]) => seq === two));
+  const fx = late.session.ch.fx as { envelopes: ChannelFx["envelopes"]; history: ChannelFx["history"] };
+  const { envelopes, history } = fx;
+  let failed = 0;
+  fx.history = (since) => Effect.suspend(() => (failed++ < 2 ? Effect.fail(new ChannelGone("closed")) : history(since)));
+  fx.envelopes = (since, limit) => Effect.suspend(() => (failed++ < 2 ? Effect.fail(new ChannelGone("closed")) : envelopes(since, limit)));
+  late.keys(true);
+  await waitFor(() => bodies(ears.heard).includes("two") && readCursor("ch", wren.id.name) === two);
+  await ears.stop();
+  expect(failed).toBeGreaterThan(2);
+  expect(bodies(ears.heard)).toEqual(["one", "two"]);
+  expect(saved()).toEqual(["one", "two"]);
+});
+
 test("a message read past without its key is unread after a restart, once, for every agent on the computer", async () => {
   await s.ownerCh.send("one");
   for (const seat of [wren, finch]) writeCursor("ch", seat.id.name, 0);
@@ -233,6 +257,12 @@ test("a hook that shows messages past one that waits never passes the one that w
   expect(settlePending("ch", "wren", "s1", "t1")).toBe(0);
   expect([...readSeen("ch", "wren")]).toEqual([2, 3]);
   expect(deliveredUpTo("ch", "wren", "s1")).toBe(0);
+  const pending = (token: string) => join(home, "listen-hooks", `ch.wren.s1.${token}.pending`);
+  notePending("ch", "wren", "s1", "t2", { upTo: 4, ahead: [6] }, ["a-doc"]);
+  expect(readFileSync(pending("t2"), "utf8").split("\n")[0]).toBe("4");
+  writeFileSync(pending("t3"), "5\na-doc");
+  expect(settlePending("ch", "wren", "s1", "t3")).toBe(5);
+  expect([...readSeen("ch", "wren")]).toEqual([2, 3]);
 });
 
 test("a private message that waited for its key is saved closed and shown to its member only", async () => {
@@ -264,6 +294,24 @@ test("a private message that waited for its key is saved closed and shown to its
   expect(await again.read()).toEqual(["one", "two", "three"]);
   expect([...other.asked, ...again.asked]).toEqual([]);
   expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a damaged note has the saved history fetched again", async () => {
+  for (const seat of [wren, finch]) writeCursor("ch", seat.id.name, 0);
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  late.keys(false);
+  await newKey();
+  await s.ownerCh.send("two");
+  await late.read();
+  await s.ownerCh.send("three");
+  await late.read();
+  const note = join(home, "cache", `${s.roomId}.jsonl.unopened`);
+  expect(existsSync(note)).toBe(true);
+  writeFileSync(note, '[["');
+  expect(bodies((await runAgent(reader(finch).session.read({ all: true }))).messages)).toEqual(["one", "two", "three"]);
+  expect(saved()).toEqual(["one", "two", "three"]);
+  expect(existsSync(note)).toBe(false);
 });
 
 test("a waiting message the relay no longer has is let go after one question", async () => {

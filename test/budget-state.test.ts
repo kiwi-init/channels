@@ -99,7 +99,7 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
     load: (roomId: string) =>
       Effect.sync(() => {
         reads++;
-        return { log: readCache(roomId), base: null, aside: false };
+        return { log: readCache(roomId), base: null, aside: false, unopened: [] };
       }),
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
     unopened: () => Effect.succeed([]),
@@ -162,7 +162,7 @@ describe("one fetch of the log per agent command", () => {
     const written: number[] = [];
     const flaky = {
       aside: () => Effect.succeed(false),
-      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false })),
+      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false, unopened: [] })),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {
           if (failNext) {

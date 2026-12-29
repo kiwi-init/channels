@@ -94,7 +94,19 @@ export function reachOf(shown: readonly number[], left: readonly number[], reach
 
 export function notePending(alias: string, as: string, session: string, token: string, { upTo, ahead }: Reach, docs: readonly string[] = []): void {
   mkdirSync(join(home(), "listen-hooks"), { recursive: true, mode: 0o700 });
-  writeFileSync(pendingFile(alias, as, session, token), [[upTo, ...ahead].join(" "), ...docs].join("\n"));
+  writeFileSync(pendingFile(alias, as, session, token), [String(upTo), JSON.stringify({ ahead }), ...docs].join("\n"));
+}
+
+function aheadIn(line: string | undefined): number[] | null {
+  if (!line?.startsWith("{")) return null;
+  try {
+    const said: unknown = JSON.parse(line);
+    if (typeof said !== "object" || said === null || !("ahead" in said) || !Array.isArray(said.ahead)) return [];
+    return said.ahead.filter((seq): seq is number => Number.isSafeInteger(seq));
+  } catch {
+    // A torn line: what it said was shown is shown once more, never lost.
+    return [];
+  }
 }
 
 export function settlePending(alias: string, as: string, session: string, landed: string): number | null {
@@ -106,11 +118,12 @@ export function settlePending(alias: string, as: string, session: string, landed
     // No handoff under that token for this seat: nothing landed here to count as delivered.
     return null;
   }
-  const [seq = 0, ...ahead] = (lines[0] ?? "").split(" ").map(Number);
+  const seq = Number(lines[0]);
+  const ahead = aheadIn(lines[1]);
   const settled = Number.isInteger(seq) && seq > 0 ? seq : 0;
   if (settled) noteDelivered(alias, as, session, settled);
-  markSeen(alias, as, ahead.filter(Number.isSafeInteger));
-  tellDocWakes(alias, as, lines.slice(1).filter(Boolean));
+  markSeen(alias, as, ahead ?? []);
+  tellDocWakes(alias, as, lines.slice(ahead ? 2 : 1).filter(Boolean));
   rmSync(file, { force: true });
   return settled;
 }
