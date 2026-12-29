@@ -21,11 +21,15 @@ use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 /// state.ts CACHE_TRIM_AT, CACHE_KEEP, UNREAD_KEPT.
 const CACHE_TRIM_AT: usize = 800;
 const CACHE_KEEP: usize = 300;
 const UNREAD_KEPT: usize = 800;
+
+const ENDED_RESTS: Duration = Duration::from_secs(60);
+const QUIET_RESTS: Duration = Duration::from_secs(15 * 60);
 
 const PRIVATE_KEPT: &str =
     "Some older private messages could not be loaded. They are still on this computer, set aside.";
@@ -110,7 +114,7 @@ pub struct Session {
     pub(super) log: Option<Vec<Message>>,
     saved: i64,
     pub(super) held: i64,
-    owed: i64,
+    pub(super) owed: i64,
     pub(crate) base: Option<Arc<FoldBase>>,
     partial: bool,
     aside: bool,
@@ -145,8 +149,11 @@ pub struct Session {
     pub(super) unopened: Unopened,
     pub(super) history: u64,
     keys: Option<PathBuf>,
-    start_missing: bool,
+    pub(super) start_missing: bool,
+    floors_old: bool,
     kept: Option<Kept>,
+    ended: (i64, Vec<String>),
+    used: tokio::time::Instant,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -227,7 +234,10 @@ impl Session {
             unopened: Unopened::default(),
             history: 0,
             start_missing: false,
+            floors_old: false,
             kept: None,
+            ended: (0, Vec::new()),
+            used: tokio::time::Instant::now(),
         }
     }
 
@@ -238,6 +248,33 @@ impl Session {
         session
     }
 
+    pub(crate) fn ended(&self) -> (&str, &(i64, Vec<String>)) {
+        (&self.access.room, &self.ended)
+    }
+
+    pub(crate) fn rest(&mut self, store: &Store, ended: bool) -> bool {
+        let wait = if ended { ENDED_RESTS } else { QUIET_RESTS };
+        if self.log.is_none() || self.used.elapsed() < wait || self.would_lose(store) {
+            return false;
+        }
+        self.log = None;
+        self.base = None;
+        self.kept = None;
+        self.reader.letters.clear();
+        self.unopened.rested();
+        self.behind.rebuilt();
+        self.saved = 0;
+        self.held = 0;
+        self.partial = false;
+        self.outgrown = false;
+        self.refused = false;
+        self.replayed = false;
+        self.healed = false;
+        self.fetched = false;
+        self.floors_old = true;
+        true
+    }
+
     pub fn me(&self) -> &str {
         &self.access.id.name
     }
@@ -245,6 +282,11 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn has_read(&self) -> bool {
         self.log.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unused_for(&mut self, secs: u64) {
+        self.used = tokio::time::Instant::now() - Duration::from_secs(secs);
     }
 
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
@@ -329,6 +371,7 @@ impl Session {
     }
 
     pub(super) fn cached(&mut self, store: &Store) -> Result<(), Refusal> {
+        self.used = tokio::time::Instant::now();
         if self.log.is_some() {
             return Ok(());
         }
@@ -710,7 +753,8 @@ impl Session {
     /// settings.ts rooms() and guard(), from one `/info`. A floor the relay can't give
     /// stays unknown (None) and is asked for again next time.
     async fn floors(&mut self, again: bool) {
-        if !again && self.rooms_floor.is_some() && self.guard_floor.is_some() {
+        let known = self.rooms_floor.is_some() && self.guard_floor.is_some();
+        if !again && !self.floors_old && known {
             return;
         }
         let Ok(info) = super::info::info(&self.access).await else {
@@ -723,10 +767,11 @@ impl Session {
             .and_then(|o| o.get("compress"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if again || self.rooms_floor.is_none() {
+        let renew = std::mem::take(&mut self.floors_old) && o.is_some();
+        if again || renew || self.rooms_floor.is_none() {
             self.rooms_floor = Some(o.as_ref().and_then(kiwi_core::settings::rooms));
         }
-        if self.guard_floor.is_none() {
+        if renew || self.guard_floor.is_none() {
             self.guard_floor = Some(o.as_ref().and_then(kiwi_core::settings::guard));
         }
     }
@@ -813,6 +858,7 @@ impl Session {
             messages = trimmed;
         }
         self.numbering = Some(state.numbered);
+        self.ended = (state.head, kiwi_core::finished::all_ended(&state));
         Ok(View { messages, state })
     }
 
@@ -1245,6 +1291,72 @@ pub(crate) mod tests {
         let state = again.fold(&log, &Roster::default(), 5_000);
         assert_eq!(state.head, 3);
         server.abort();
+    }
+
+    async fn resting() -> (Session, Store, tempfile::TempDir, Arc<Mutex<Vec<String>>>) {
+        let id = kiwi_proto::Identity::generate("wren");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let envs = (1..=3).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let members = json!([record(&id, &key, &id)]);
+        let (relay, _) = relay_counting(envs.collect(), members, asked.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+        let access = Access {
+            relay,
+            room: "ROOM".into(),
+            owner_pk: id.pk.clone(),
+            epoch: 0,
+            keys: json!({"0": key}).as_object().cloned().unwrap(),
+            id,
+        };
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
+        s.state(&store, 5_000).await.unwrap();
+        (s, store, dir, asked)
+    }
+
+    #[tokio::test]
+    async fn a_session_that_rested_comes_back_as_after_a_restart() {
+        let (mut s, store, _dir, asked) = resting().await;
+        let before = s.state(&store, 5_000).await.unwrap();
+        s.marked_to = 2;
+        s.unused_for(61);
+        assert!(s.rest(&store, true) && !s.has_read() && s.kept.is_none() && s.base.is_none());
+        assert!(!s.rest(&store, true));
+        assert_eq!(s.marked_to, 2);
+        let asks = |asked: &Mutex<Vec<String>>| {
+            let mut all = std::mem::take(&mut *asked.lock().unwrap());
+            all.iter_mut()
+                .for_each(|a| a.truncate(a.find("&").unwrap_or(a.len())));
+            all
+        };
+        asks(&asked);
+        let back = s.state(&store, 5_000).await.unwrap();
+        let once = asks(&asked);
+        assert!(back.messages == before.messages && back.state == before.state);
+        let mut restarted = Session::without_key_file("ch", s.home.clone(), s.access.clone());
+        restarted.state(&store, 5_000).await.unwrap();
+        let restart = asks(&asked);
+        assert!(once.iter().all(|ask| restart.contains(ask)) && once.len() <= restart.len());
+    }
+
+    #[tokio::test]
+    async fn a_session_with_something_left_to_do_or_save_does_not_rest() {
+        let (mut s, store, dir, _asked) = resting().await;
+        s.unused_for(59);
+        assert!(!s.rest(&store, true), "it was used a moment ago");
+        s.unused_for(61);
+        assert!(!s.rest(&store, false), "a quiet one stays longer");
+        s.unused_for(15 * 60 + 1);
+        s.owe(4);
+        assert!(
+            !s.rest(&store, false),
+            "it still has to fetch its own message"
+        );
+        s.owed = 0;
+        let empty = Store::open(&dir.path().join("other.db")).unwrap();
+        assert!(!s.rest(&empty, false), "the save did not reach the disk");
+        assert!(s.rest(&store, false));
     }
 
     #[test]

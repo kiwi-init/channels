@@ -141,6 +141,12 @@ impl Behind {
         self.scans.iter().any(|(_, scan)| !scan.waits.is_empty())
     }
 
+    pub(super) fn owes(&self) -> bool {
+        self.scans.iter().any(|(_, scan)| {
+            scan.runs() || !scan.found.is_empty() || !scan.waits.is_empty() || scan.gone.is_some()
+        })
+    }
+
     pub(super) fn rebuilt(&mut self) {
         self.whole_from = None;
         self.scans.clear();
@@ -753,6 +759,80 @@ pub(crate) mod tests {
         assert!(first.messages.is_empty() && first.open);
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
         assert_eq!(seqs(&u), [11]);
+    }
+
+    impl Channel {
+        async fn rests(&self, seat: &Mutex<Session>) -> bool {
+            let mut s = seat.lock().await;
+            s.unused_for(16 * 60);
+            s.rest(&self.store, true)
+        }
+
+        async fn rests_in_the_end(&self, seat: &Mutex<Session>) -> bool {
+            for _ in 0..200 {
+                if self.rests(seat).await {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn unread_messages_another_agent_trimmed_keep_a_session_awake() {
+        let ch = Channel::chatter(700, &[11]).await;
+        let wren = ch.seat(&ch.wren);
+        assert_eq!(seqs(&ch.look(&wren, &for_me()).await), [11]);
+        assert!(wren.lock().await.base.is_none());
+        let more = (701..=850).map(|seq| envelope(&ch.ash, &ch.key, seq, "said more"));
+        ch.kept.lock().unwrap().envs.extend(more);
+        let n = ch.trimmed().await;
+        assert!(n > 11);
+        ch.kept.lock().unwrap().oldest = n;
+        assert!(!ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [11]);
+        ch.take(&wren, &u, None).await;
+        assert!(
+            !ch.rests(&wren).await,
+            "it has not read what was for others"
+        );
+        let u = ch.look(&wren, &Delivery::default()).await;
+        ch.take(&wren, &u, None).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+    }
+
+    #[tokio::test]
+    async fn what_a_scan_found_or_waits_for_keeps_a_session_awake() {
+        let ch = Channel::chatter(850, &[11, 12]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let wren = ch.seat(&ch.wren);
+        ch.look(&wren, &for_me()).await;
+        let done = async || {
+            let s = wren.lock().await;
+            s.behind.scans.iter().any(|(_, s)| !s.found.is_empty()) && !s.behind.scans[0].1.runs()
+        };
+        for _ in 0..200 {
+            if done().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(done().await);
+        ch.kept.lock().unwrap().oldest = 840;
+        assert!(!ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [11]);
+        ch.take(&wren, &u, None).await;
+        let s = wren.lock().await;
+        assert!(s.behind.scans.iter().any(|(_, s)| !s.waits.is_empty()));
+        drop(s);
+        assert!(!ch.rests(&wren).await);
     }
 
     #[tokio::test]

@@ -377,6 +377,59 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHan
     (url, line, h)
 }
 
+#[tokio::test]
+async fn an_ended_agents_session_rests_though_it_never_looks_again() {
+    let [ash, wren, bee] = ["ash", "wren", "bee"].map(Identity::generate);
+    let key = kiwi_proto::crypto::new_channel_key();
+    let members = json!([
+        record(&ash, &key, &ash),
+        record(&ash, &key, &wren),
+        record(&ash, &key, &bee)
+    ]);
+    let (url, server) = relay_with(vec![], members).await;
+    let mut ch = Channel {
+        key,
+        url: url.clone(),
+        owner: ash.clone(),
+        sent: 0,
+    };
+    ch.tell_wren(&ash, "please look").await;
+    let home = tempfile::tempdir().unwrap();
+    let daemon = crate::Daemon::start(home.path(), crate::Plugins::default())
+        .await
+        .unwrap();
+    let store = &daemon.shared.store;
+    let seats = [&wren, &bee].map(|id| {
+        let seat = Arc::new(tokio::sync::Mutex::new(ch.session(&url, home.path(), id)));
+        let at = ("ch".to_string(), id.name.clone());
+        let mut all = daemon.shared.sessions.lock().unwrap();
+        all.insert(at, seat.clone());
+        seat
+    });
+    let [ended, stays] = &seats;
+    for seat in &seats {
+        seat.lock().await.state(store, 5_000).await.unwrap();
+    }
+    let rest = async || {
+        for seat in &seats {
+            seat.lock().await.unused_for(61);
+        }
+        daemon.shared.rest_sessions();
+        [ended.lock().await.has_read(), stays.lock().await.has_read()]
+    };
+    assert_eq!(rest().await, [true, true]);
+    let end = json!({ "op": "fact.set", "key": "ended.wren", "value": "done" });
+    ch.event(&ash, end).await;
+    let mut s = stays.lock().await;
+    s.look_again();
+    s.state(store, 5_000).await.unwrap();
+    drop(s);
+    assert_eq!(rest().await, [false, true]);
+    let back = ended.lock().await.state(store, 5_000).await.unwrap();
+    assert_eq!(back.messages.len(), 2);
+    server.abort();
+}
+
 struct Scene {
     ch: Channel,
     ash: Identity,

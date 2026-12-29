@@ -215,6 +215,27 @@ impl Shared {
         )
     }
 
+    pub(crate) fn rest_sessions(&self) {
+        let seats: Vec<SeatSession> = self.sessions.lock().unwrap().values().cloned().collect();
+        let mut ended: BTreeMap<String, (i64, Vec<String>)> = BTreeMap::new();
+        for seat in &seats {
+            if let Ok(s) = seat.try_lock() {
+                let (room, newest) = s.ended();
+                let known = ended.entry(room.to_owned()).or_default();
+                if newest.0 > known.0 {
+                    *known = newest.clone();
+                }
+            }
+        }
+        for seat in seats {
+            if let Ok(mut s) = seat.try_lock() {
+                let over = ended.get(s.ended().0);
+                let over = over.is_some_and(|(_, all)| all.iter().any(|name| name == s.me()));
+                s.rest(&self.store, over);
+            }
+        }
+    }
+
     pub fn stop(&self) {
         self.inflight.stop();
         let _ = self.stop_tx.send(true);

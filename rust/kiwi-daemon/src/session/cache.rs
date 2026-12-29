@@ -595,6 +595,15 @@ impl Store {
         })
     }
 
+    pub(super) fn kept_seqs(&self, room: &str) -> Result<(i64, BTreeSet<i64>)> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            let mut kept = saved_seqs(&tx, room)?;
+            kept.extend(read_unopened(&tx, room)?.into_keys());
+            Ok((saved_base(&tx, room)?, kept))
+        })
+    }
+
     pub fn log_last(&self, room: &str) -> Result<i64> {
         self.with(|db| last_saved(db, room))
     }
