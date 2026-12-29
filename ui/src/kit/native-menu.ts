@@ -9,18 +9,22 @@ export function nativeMenuAllowed(target: unknown, selected: string): boolean {
   return hasClosest(target) && !!target.closest(EDITABLE)
 }
 
+export function selectedOnPage(selection: Pick<Selection, "isCollapsed" | "toString"> | null): string {
+  return selection && !selection.isCollapsed ? selection.toString() : ""
+}
+
 let pressed: string | null = null
 
 if (typeof document !== "undefined")
   document.addEventListener(
     "mousedown",
     (e) => {
-      if (e.button === 2) pressed = document.getSelection()?.toString() ?? ""
+      if (e.button === 2) pressed = selectedOnPage(document.getSelection())
     },
     true
   )
 
-export const selectedBeforePress = (doc: Document = document): string => pressed ?? doc.getSelection()?.toString() ?? ""
+export const selectedBeforePress = (doc: Document = document): string => pressed ?? selectedOnPage(doc.getSelection())
 
 export function quietNativeMenu(doc: Document = document): void {
   doc.addEventListener("contextmenu", (e) => {
