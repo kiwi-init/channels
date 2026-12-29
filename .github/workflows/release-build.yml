@@ -356,7 +356,7 @@ jobs:
 
       - name: The AppImage starts
         run: |
-          # Depot's Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
+          # Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
           # does, so bwrap can't build WebKitGTK's sandbox and the app must say so; on the others the sandbox must run.
           want=sandboxed
           [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null)" != 1 ] || want=unsandboxed
@@ -449,7 +449,7 @@ jobs:
 
       - name: The AppImage starts
         run: |
-          # Depot's Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
+          # Linux machines differ: some restrict unprivileged user namespaces (AppArmor), as GitHub's 24.04 image
           # does, so bwrap can't build WebKitGTK's sandbox and the app must say so; on the others the sandbox must run.
           want=sandboxed
           [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2> /dev/null)" != 1 ] || want=unsandboxed
