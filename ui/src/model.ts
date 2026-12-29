@@ -1044,7 +1044,7 @@ export interface GoneChannel {
 
 export type Ended = "done" | "away" | "failed"
 
-export type AsideAnswer = "aside" | "there" | "failed"
+type AsideAnswer = "aside" | "there" | "failed"
 
 export interface AsideChannel {
   code: string
