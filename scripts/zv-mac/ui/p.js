@@ -1,0 +1,2 @@
+window.early = Object.fromEntries(Object.entries(localStorage))
+window.imgs = new Promise((ok, no) => { const r = indexedDB.open("kiwi-drafts", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onerror = () => no(r.error); r.onsuccess = () => { const s = r.result.transaction("files").objectStore("files"); const k = s.getAllKeys(), v = s.getAll(); v.onsuccess = () => ok(k.result.map((x, i) => [x, v.result[i]])) } })
