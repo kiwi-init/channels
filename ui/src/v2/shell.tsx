@@ -3,7 +3,8 @@ import "~/styles/v2.css"
 
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
-import { Conversation } from "~/chat/conversation"
+import { Conversation, shows, type Also } from "~/chat/conversation"
+import type { Draft } from "~/chat/composer"
 import { Detour } from "~/chat/local-note"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
@@ -33,10 +34,9 @@ import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
-import { LeadSession } from "~/v2/lead-rows"
-import { leadDirect, placeIn } from "~/v2/lead-place"
+import { AgentSession } from "~/v2/agent-rows"
+import { chatOf, leadDirect, placesIn } from "~/v2/lead-place"
 import type { Said } from "~/v2/session-rows"
-import { useDoingNow } from "~/live/doing-now"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
@@ -49,7 +49,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, hasChat, isMainChat, letInStep, mainChatKeeps, projectCards, wantsLead, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, coordinatorOf, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -69,8 +69,7 @@ const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBo
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
-const AgentSession = later(() => import("~/v2/session").then((m) => m.AgentSession))
-const LeadGap = later(() => import("~/v2/lead-gap").then((m) => m.LeadGap))
+const AgentGap = later(() => import("~/v2/agent-gap").then((m) => m.AgentGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
@@ -91,12 +90,14 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump, (where) => placeIn(channel, where))
+  useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
-  const place = channel && !view && !thread && !isMainChat(nav.where)
+  const place = channel && !view && !thread && !isLeadChat(nav.where)
   const crumb = !channel ? null : thread ? (
     <Title value={thread.title} />
+  ) : !view && dmAgent(channel, nav) ? (
+    shown(dmAgent(channel, nav)!)
   ) : nav.tab === "chat" && nav.where.kind === "dm" ? (
     nickname(channel, nav.where.with)
   ) : view?.kind === "specs" ? (
@@ -206,7 +207,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     ) : place ? (
                       <PlaceView channel={channel} jump={find.jump} />
                     ) : (
-                      <ProjectView channel={channel} jump={find.jump} />
+                      <LeadView channel={channel} jump={find.jump} />
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
@@ -552,7 +553,7 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} places={placesIn(channel)} onOlder={find.setOlder} onClose={find.close} />
             </Suspense>
           </div>
         )}
@@ -756,20 +757,19 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
-function useTimes(channel: Channel, direct: Where | null, by: (name: string) => boolean): readonly number[] {
-  const key = useMemo(
-    () => channel.messages.flatMap((m) => (by(m.from) && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
-    [channel.messages, direct, by]
-  )
+type Mine = (m: Message) => boolean
+
+function useTimes(channel: Channel, mine: Mine, by: (name: string) => boolean): readonly number[] {
+  const key = useMemo(() => channel.messages.flatMap((m) => (!m.system && !m.leftOut && by(m.from) && mine(m) ? [m.at] : [])).join(","), [channel.messages, mine, by])
   return useMemo(() => (key ? key.split(",").map(Number) : []), [key])
 }
 
-function useSaid(channel: Channel, lead: string | null, direct: Where | null): Said {
+function useSaid(channel: Channel, agent: string, mine: Mine): Said {
   const people = channel.people
-  const byLead = useCallback((name: string) => name === lead, [lead])
+  const byAgent = useCallback((name: string) => name === agent, [agent])
   const byPerson = useCallback((name: string) => people.some((p) => p.name === name && p.kind === "human"), [people])
-  const posts = useTimes(channel, direct, byLead)
-  const asks = useTimes(channel, direct, byPerson)
+  const posts = useTimes(channel, mine, byAgent)
+  const asks = useTimes(channel, mine, byPerson)
   return useMemo(() => ({ posts, asks }), [posts, asks])
 }
 
@@ -784,7 +784,30 @@ function useReadDirect(channel: Channel, direct: Where | null) {
   }, [due, unread, direct, markRead, code])
 }
 
-export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
+interface AgentChatProps {
+  channel: Channel
+  jump: Jump | null
+  person: Person
+  where: Where
+  also: Also | null
+  keep?: Mine
+  deck?: (draft: Draft) => ReactNode
+  placeholder: string
+}
+
+function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder }: AgentChatProps) {
+  const mine = useCallback((m: Message) => shows(where, also, m) && (!keep || keep(m)), [where, also, keep])
+  const said = useSaid(channel, person.name, mine)
+  return (
+    <Canvas>
+      <AgentSession key={`${channel.code}:${person.name}`} channel={channel} person={person} name={shown(person)} said={said}>
+        <Conversation channel={channel} jump={jump} keep={keep} also={also} quiet flat gap={AgentGap} deck={deck} placeholder={placeholder} />
+      </AgentSession>
+    </Canvas>
+  )
+}
+
+export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const { app } = useApp()
   const remove = app.actions.deleteMessage
   useEffect(() => {
@@ -793,14 +816,9 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
-  const jumped = jump?.m.seq
-  const keep = useMemo(() => {
-    const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
-    return (m: Message) => m.seq === jumped || keeps(m)
-  }, [channel.lead, channel.people, jumped])
-  const lead = seat.kind === "filled" ? seat.who.name : null
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
-  const said = useSaid(channel, lead, direct)
+  const seen = direct ? channel.directs.find((d) => d.with === direct.with)?.seen : undefined
+  const also = useMemo((): Also | null => (direct ? { has: (m) => sameWhere(m.where, direct), seen } : null), [direct, seen])
   useReadDirect(channel, direct)
   if (seat.kind === "empty" && hasChat(channel))
     return (
@@ -827,26 +845,21 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
     )
   const name = shown(seat.who)
   return (
-    <Canvas>
-      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} said={said}>
-        <Conversation
-          channel={channel}
-          jump={jump}
-          keep={keep}
-          also={direct}
-          quiet
-          flat
-          gap={LeadGap}
-          deck={(draft) => (
-            <>
-              <Detour channel={channel} />
-              <Deck channel={channel} draft={draft} />
-            </>
-          )}
-          placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
-        />
-      </LeadSession>
-    </Canvas>
+    <AgentChat
+      channel={channel}
+      jump={jump}
+      person={seat.who}
+      where={GENERAL}
+      also={also}
+      keep={leadChatKeeps}
+      deck={(draft) => (
+        <>
+          <Detour channel={channel} />
+          <Deck channel={channel} draft={draft} />
+        </>
+      )}
+      placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
+    />
   )
 }
 
@@ -873,15 +886,25 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
 
 function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | undefined {
   const where = nav.where
-  return nav.tab === "chat" && where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+  if (nav.tab !== "chat") return undefined
+  if (isLeadChat(where)) return leadDirect(channel) ? coordinatorOf(channel) : undefined
+  return where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+}
+
+function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
+  const people = channel.people
+  const seen = channel.directs.find((d) => d.with === person.name)?.seen
+  const also = useMemo((): Also => {
+    const humans = new Set(people.filter((p) => p.kind === "human").map((p) => p.name))
+    return { has: (m) => isLeadChat(m.where) && !m.system && (m.aside === person.name || (humans.has(m.from) && !!m.to?.includes(person.name))), seen }
+  }, [people, person.name, seen])
+  return <AgentChat channel={channel} jump={jump} person={person} where={where} also={also} placeholder={t("v2.step.message", { name: shown(person) })} />
 }
 
 function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
   const agent = dmAgent(channel, nav)
-  const doing = useDoingNow(channel.code)
-  if (agent && !jump && (doing === undefined || doing?.has(agent.name)))
-    return <Canvas>{doing && <AgentSession key={`${channel.code}:${agent.name}:${nav.visit}`} channel={channel} where={nav.where} person={agent} doing={doing.get(agent.name)} />}</Canvas>
+  if (agent) return <OtherAgent key={nav.visit} channel={channel} person={agent} where={nav.where} jump={jump} />
   return (
     <Canvas>
       <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet />

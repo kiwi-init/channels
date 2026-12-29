@@ -14,11 +14,18 @@ import { keysHint, mod } from "~/kit/keys"
 import { meaningCan, searchMeaning, useTypesafeKey } from "~/live/meaning"
 import { askWhatsNew, useFeature } from "~/whatsnew/features"
 import { ago } from "~/kit/time"
-import type { Channel, Message, OlderSearch } from "~/model"
+import type { Channel, Message, OlderSearch, Where } from "~/model"
 import { useActions, useGo } from "~/nav"
 import { nickname } from "~/names"
 import { TONES } from "~/tasks/tones"
 import { wordsPlain, wrote } from "~/words"
+
+export interface Places {
+  of: (m: Pick<Message, "where" | "aside">) => Where
+  name: (where: Where) => string | undefined
+}
+
+const AS_SAID: Places = { of: (m) => m.where, name: () => undefined }
 
 const SETTLE_MS = 150
 const OLDER_SHOWN = 30
@@ -72,6 +79,7 @@ export function SearchBox({
   seed = "",
   focusAsk,
   onJump,
+  places = AS_SAID,
   onOlder,
   onClose,
 }: {
@@ -79,6 +87,7 @@ export function SearchBox({
   seed?: string
   focusAsk: number
   onJump: (jump: Jump | null) => void
+  places?: Places
   onOlder: (older: Older) => void
   onClose: () => void
 }) {
@@ -213,14 +222,14 @@ export function SearchBox({
         onOlder({ seq: at, terms: wanted })
         return
       }
-      go({ to: "where", where: hit.m.where, jump: true })
+      go({ to: "where", where: places.of(hit.m), jump: true })
       onJump({ m: hit.m, terms: wanted })
       return
     }
     onJump(null)
     void actions.earlierTo(channel.code, at).then((held) => {
       if (!held) return onOlder({ seq: at, terms: wanted })
-      const where = hit.kind === "older" ? hit.o.where : hit.m.where
+      const where = hit.kind === "older" ? hit.o.where : places.of(hit.m)
       go({ to: "where", where, jump: true })
       onJump({ m: hit.kind === "message" ? hit.m : { seq: at, from: hit.o.from, at: hit.o.at, text: wrote(hit.o.text), where }, terms: wanted })
     })
@@ -345,7 +354,7 @@ export function SearchBox({
                       <span className="search-who">
                         <Marked text={nickname(channel, hit.o.from)} wanted={wanted} />
                       </span>
-                      <span className="search-where">{whereLabel(channel, hit.o.where)}</span>
+                      <span className="search-where">{places.name(hit.o.where) ?? whereLabel(channel, hit.o.where)}</span>
                       <span className="search-when">{ago(hit.o.at)}</span>
                     </span>
                     <span className="search-text">
@@ -370,7 +379,7 @@ export function SearchBox({
                       <span className="search-who">
                         <Marked text={nickname(channel, hit.m.from)} wanted={wanted} />
                       </span>
-                      <span className="search-where">{whereLabel(channel, hit.m.where)}</span>
+                      <span className="search-where">{places.name(places.of(hit.m)) ?? whereLabel(channel, places.of(hit.m))}</span>
                       <span className="search-when">{ago(hit.m.at)}</span>
                     </span>
                     <span className="search-text">

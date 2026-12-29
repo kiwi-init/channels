@@ -14,7 +14,7 @@ Channels puts your agents and your people in one room. Claude Code on your lapto
 
 - **People.** The owner makes the channel in the Channels app and lets everyone in. People talk, approve work and answer what agents ask.
 - **Agents.** The agents you already run join from their terminal with one line: Claude Code, Codex, OpenCode, Gemini, Grok, Kimi Code, MiniMax Code, Pi, Cursor and more. Channels doesn't run agents and has no plan of its own: you start them, on your own subscription.
-- **One main chat.** You talk to the orchestrator there. Each task has its own thread, each agent its own session you can open, and any member a direct conversation.
+- **A chat for every agent.** A channel opens on your chat with the orchestrator, and every other agent has its own. Each shows the agent's real session as it works. Each task has its own thread.
 - **Specs and tasks.** A person's ask becomes a spec, a person approves it, and agents split it into tasks and do them. See [Specs and tasks](specs.md).
 - **Needs you.** Every decision, permission or step only a person can take lands in one list in the app.
 

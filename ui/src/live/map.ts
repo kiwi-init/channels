@@ -100,6 +100,7 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
+import { ASIDE_FROM, asideIn, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { seenAt } from "@kiwi/app/threads.ts"
@@ -296,7 +297,7 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number): Room[] {
+export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf): Room[] {
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
   for (const m of messages) {
@@ -304,7 +305,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     if ((state.placeOf.get(m.seq) ?? MAIN).kind !== "main") continue
     const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
-    if (room?.dm || room?.self) continue
+    if (room?.dm || room?.self || asideOf?.(m)) continue
     if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) continue
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
@@ -332,7 +333,7 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -354,6 +355,14 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     marks.set(other, seenAt(seen, key))
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
+  }
+  for (const m of asideOf ? messages : []) {
+    const other = asideOf?.(m)
+    if (!other) continue
+    const mark = seenAt(seen, placeKey(dmPlace(me, other)))
+    at.set(other, Math.max(at.get(other) ?? 0, m.ts))
+    marks.set(other, mark)
+    if (m.seq > Math.max(mark, seen[ASIDE_FROM] ?? 0)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue
@@ -559,7 +568,7 @@ interface KeptRow {
   froms: string
   thread: Thread | undefined
   ask: string | undefined
-  aside: boolean
+  aside: string | undefined
 }
 
 type Seats = ChannelState["members"]
@@ -609,12 +618,6 @@ function eventRow(state: ChannelState, m: Wire, me: string): Message {
   }
 }
 
-function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: number) => boolean {
-  const turns = messages.flatMap((m) => (m.ev?.op === "main.lead.set" && !ignored(state.trust.get(m.seq)) && !state.rejected.has(m.seq) ? [{ seq: m.seq, on: m.ev.on }] : []))
-  const before = turns[0] ? !turns[0].on : state.mainLeadOnly
-  return (seq) => turns.findLast((turn) => turn.seq < seq)?.on ?? before
-}
-
 export function messagesOf(
   state: ChannelState,
   messages: readonly Wire[],
@@ -646,7 +649,7 @@ export function messagesOf(
     if (!t.people.includes(m.from)) t.people.push(m.from)
     threads.set(root, t)
   }
-  const ruled = leadOnlyAt(state, messages)
+  const asideOf = asideIn(state, messages)
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
@@ -658,7 +661,7 @@ export function messagesOf(
     const froms = !event && m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
     const thread = event ? undefined : threads.get(m.seq)
     const ask = event ? undefined : askOf.get(m.seq)
-    const aside = !event && (!!m.esc || !!m.permission) && ruled(m.seq)
+    const aside = asideOf(m)
     const was = cache.rows.get(m.seq)
     if (
       was &&
@@ -680,7 +683,16 @@ export function messagesOf(
     cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside })
     out.push(kept)
   }
-  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, aside: boolean): Message {
+  function row(
+    seen: ChannelState,
+    m: Wire,
+    root: number | undefined,
+    quoted: number | undefined,
+    quotedEvent: boolean,
+    thread: Thread | undefined,
+    ask: string | undefined,
+    aside: string | undefined
+  ): Message {
     const gone = seen.deleted.has(m.seq)
     const changed = seen.edits.get(m.seq)
     const text = gone ? "" : (changed?.body ?? m.body)
@@ -710,7 +722,7 @@ export function messagesOf(
       ...(!gone && m.files?.length ? { files: m.files } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(ask ? { ask } : {}),
-      ...(aside ? { aside: true as const } : {}),
+      ...(aside ? { aside } : {}),
       ...(mentionsYou(m, me) ? { mentionsYou: true } : {}),
       ...(m.block ? { block: m.block.id } : {}),
       ...(m.lean ? { partial: true as const } : {}),

@@ -252,7 +252,7 @@ fn addressed(known: &Known, agent: &str, payload: &Value) -> Result<(), Refused>
     if outside {
         return Err(no(
             "not_local",
-            "a reply outside the main chat goes through the channel",
+            "a reply outside the orchestrator's chat goes through the channel",
         ));
     }
     Ok(())

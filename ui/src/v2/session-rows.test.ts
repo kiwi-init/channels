@@ -1,21 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import type { SessionRow } from "@kiwi/core/agent-session.ts"
 
-import type { Message } from "~/model"
 import { blocksOf, keepRows, lastRows, placeRows, stretchesOf } from "~/v2/session-rows"
 
 const text = (at: number): SessionRow => ({ id: `x${at}`, at, kind: "text", text: `${at}` })
 const tool = (at: number): SessionRow => ({ id: `t${at}`, at, kind: "tool", does: "run", tool: "Bash", state: "done" })
-const said = (seq: number, at: number) => ({ seq, at }) as Message
 
-test("steps in a row make one block, and messages land where they were sent", () => {
-  const blocks = blocksOf([text(1), tool(2), tool(3), tool(5), text(6)], [said(9, 4), said(10, 7)], false)
-  expect(blocks.map((b) => b.kind)).toEqual(["row", "steps", "message", "steps", "row", "message"])
-})
-
-test("messages older than the loaded steps wait for them", () => {
-  expect(blocksOf([text(5)], [said(1, 2), said(2, 6)], true).map((b) => b.key)).toEqual(["x5", "m:2"])
-  expect(blocksOf([text(5)], [said(1, 2), said(2, 6)], false).map((b) => b.key)).toEqual(["m:1", "x5", "m:2"])
+test("steps in a row make one block", () => {
+  expect(blocksOf([text(1), tool(2), tool(3), text(6), tool(7)]).map((b) => b.kind)).toEqual(["row", "steps", "row", "steps"])
 })
 
 test("a row that didn't change stays the same object", () => {
@@ -38,7 +30,7 @@ const kiwi = (at: number, about: string): SessionRow => ({ ...tool(at), about })
 const drawn = (rows: SessionRow[], posts: number[], from: number, to: number | null, working = false, asks: number[] = []) =>
   stretchesOf(placeRows(rows, { posts, asks }, working), from, to).map((s) => [s.kind, ...s.rows.map((r) => r.id)])
 
-describe("the orchestrator's work between two messages of the main chat", () => {
+describe("an agent's work between two messages of its chat", () => {
   const answered = [prompt(2), kiwi(3, "kiwi listen --now"), kiwi(4, "kiwi reply 1"), text(6)]
 
   test("a turn that posted folds its closing note in with its steps, before the message", () => {

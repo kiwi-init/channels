@@ -235,9 +235,9 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
     ),
     (
         "main.lead.on",
-        "kept the main chat to the coordinator and people: other agents talk in their tasks' threads and DMs",
+        "kept the orchestrator's chat to it and people: other agents talk in their tasks' threads and DMs",
     ),
-    ("main.lead.off", "opened the main chat to every agent again"),
+    ("main.lead.off", "opened the orchestrator's chat to every agent again"),
     (
         "checkpoint.daily.set",
         "set the daily checkpoint request to {at} ({tz}): every running agent with open work is asked then to write its checkpoints",

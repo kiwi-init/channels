@@ -230,7 +230,7 @@ export async function setTapToAnswer(code: string, on: boolean): Promise<void> {
 }
 
 export async function setMainLeadOnly(code: string, on: boolean): Promise<void> {
-  await event(owner(code), on ? "the main chat is for the coordinator and people" : "every agent posts in the main chat again", { op: "main.lead.set", on })
+  await event(owner(code), on ? "the orchestrator's chat is for it and people" : "every agent posts in the orchestrator's chat again", { op: "main.lead.set", on })
 }
 
 export async function askCheckpoints(code: string, running: readonly string[]): Promise<void> {

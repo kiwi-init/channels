@@ -20,7 +20,7 @@ const pictures = { get: () => ({ spot: "", alt: "", state: "waiting" as const })
 const main = { kind: "room", room: "general" } as const
 const SPEC = "# Onboarding\n\n## Done when\n- [ ] it shows on the first run"
 
-describe("a spec has no room of its own: what was said in it, old or new, is in the main chat", () => {
+describe("a spec has no room of its own: what was said in it, old or new, is in the orchestrator's chat", () => {
   const log = [
     msg(1, "jow", "an onboarding over the AFK scene"),
     ev(2, "dev", { op: "spec.set", ask: 1, text: SPEC }),
@@ -36,13 +36,13 @@ describe("a spec has no room of its own: what was said in it, old or new, is in 
     expect(state.roomOf.get(6)).toBe("spec:1")
   })
 
-  test("replies and old line comments show in the main chat, and no room is listed for the spec", () => {
+  test("replies and old line comments show in the orchestrator's chat, and no room is listed for the spec", () => {
     const shown = messagesOf(state, log, "jow", new Map(), pictures, []).filter((m) => !m.system)
     expect(shown.map((m) => [m.seq, m.where])).toEqual([1, 4, 5, 6].map((seq) => [seq, main]))
     expect(roomsOf(state, log, "jow", {}, 0).map((r) => r.id)).toEqual(["general"])
   })
 
-  test("they count as unread in the main chat until it's read, and then not at all", () => {
+  test("they count as unread in the orchestrator's chat until it's read, and then not at all", () => {
     const unread = (seen: Record<string, number>) => roomsOf(state, log, "jow", seen, 0)[0]?.unread
     expect(unread({ main: 1 })).toBe(2)
     expect(lastIn(log, state, "jow", main)).toBe(6)
@@ -50,7 +50,7 @@ describe("a spec has no room of its own: what was said in it, old or new, is in 
     expect(firstMarks(state, log, "jow")).toMatchObject({ main: 6 })
   })
 
-  test("a link, a search hit or a remembered place in the spec's room opens the main chat", () => {
+  test("a link, a search hit or a remembered place in the spec's room opens the orchestrator's chat", () => {
     expect(whereOfRoom(state, "jow", "spec:1")).toEqual(main)
     expect(whereOf({ kind: "room", room: "spec:1" })).toEqual(main)
   })
