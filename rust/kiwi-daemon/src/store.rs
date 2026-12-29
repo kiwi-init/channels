@@ -5,6 +5,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -114,6 +115,7 @@ pub struct ImportReport {
 pub struct Store {
     db: Arc<Mutex<Connection>>,
     pub path: PathBuf,
+    forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
@@ -147,6 +149,15 @@ fn add_form(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn write_doc(db: &Connection, ns: &str, key: &str, value: &Value) -> Result<()> {
+    db.execute(
+        "INSERT INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(ns, key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
+        params![ns, key, value.to_string(), now_ms()],
+    )
+    .map(|_| ())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         if let Some(dir) = path.parent() {
@@ -165,6 +176,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: path.to_owned(),
+            forgotten: Arc::default(),
         })
     }
 
@@ -175,12 +187,24 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: PathBuf::from(":memory:"),
+            forgotten: Arc::default(),
         })
     }
 
     pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
         f(&mut db)
+    }
+
+    pub(crate) fn forgets(&self, home: &Path, room: &str) {
+        let keys = crate::session::people::identity_dir(home, room);
+        let mut forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
+        forgotten.insert(room.to_owned(), keys);
+    }
+
+    pub(crate) fn has_left(&self, room: &str) -> bool {
+        let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
+        forgotten.get(room).is_some_and(|keys| !keys.exists())
     }
 
     pub fn meta(&self, k: &str) -> Result<Option<String>> {
@@ -207,14 +231,13 @@ impl Store {
     }
 
     pub fn put_doc(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
-        let text = value.to_string();
-        self.with(|db| {
-            db.execute(
-                "INSERT INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(ns, key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
-                params![ns, key, text, now_ms()],
-            )
-            .map(|_| ())
+        self.with(|db| write_doc(db, ns, key, value))
+    }
+
+    pub(crate) fn put_doc_of(&self, room: &str, ns: &str, key: &str, value: &Value) -> Result<()> {
+        self.with(|db| match self.has_left(room) {
+            true => Ok(()),
+            false => write_doc(db, ns, key, value),
         })
     }
 
