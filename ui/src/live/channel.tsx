@@ -99,7 +99,7 @@ type Who = Pick<Sending, "me" | "people" | "roster" | "settled" | "state">
 
 const seatOf = ({ people, roster }: Pick<Who, "people" | "roster">, other: string) => (dmInRoom({ people }, other) ? roster.find((r) => r.active && r.name === other) : undefined)
 
-const privately = ({ me, state }: Pick<Who, "me" | "state">, other: string): DmWay | undefined => {
+const knownWay = ({ me, state }: Pick<Who, "me" | "state">, other: string): DmWay | undefined => {
   const room = dmRoomOf(state, me, other)
   if (room !== undefined) return { kind: "room", room }
   return state.members.get(other)?.kind === "agent" ? { kind: "open" } : undefined
@@ -107,14 +107,14 @@ const privately = ({ me, state }: Pick<Who, "me" | "state">, other: string): DmW
 
 export function dmNow(from: Who, where: Where): DmWay | undefined {
   if (where.kind !== "dm") return undefined
-  const known = privately(from, where.with)
+  const known = knownWay(from, where.with)
   const seat = from.settled ? seatOf(from, where.with) : undefined
   return known ?? (seat && !seat.xpk ? { kind: "open" } : undefined)
 }
 
 async function dmWayFor(from: Sending, other: string, marked: DmWay | undefined): Promise<DmWay> {
   if (marked?.kind === "room") return marked
-  const known = privately(from, other)
+  const known = knownWay(from, other)
   if (known) return known
   const { ch, dmOnce, settled } = from
   const waits = () => new Error(t("live.channel.dm.waits", { name: other }))
