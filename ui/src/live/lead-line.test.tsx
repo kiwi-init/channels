@@ -76,13 +76,19 @@ const spies: { mockRestore: () => void }[] = []
 const kept = new Map<string, string>()
 const storage = { length: 0, key: () => null, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }
 let root: Root | null = null
+const shown = new Set<() => void>()
 
 const set = (name: (typeof GLOBALS)[number], value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
 
 beforeAll(() => {
   set("localStorage", storage)
   set("window", globalThis)
-  set("document", { hidden: false, documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {} })
+  set("document", {
+    hidden: false,
+    documentElement: { dataset: {} },
+    addEventListener: (on: string, f: () => void) => on === "visibilitychange" && shown.add(f),
+    removeEventListener: (_: string, f: () => void) => shown.delete(f),
+  })
   set("location", { search: "?v2=1" })
   set("IS_REACT_ACT_ENVIRONMENT", true)
 })
@@ -272,4 +278,20 @@ test("a message taken back before it's read returns to the box, with its image",
   const box = composerKey("kiwi", general)
   expect(ch.rows()).toEqual([])
   expect([drafts.get(box), attached.get(box)]).toEqual(["ship it", [image]])
+})
+
+test("a hidden window doesn't ask the daemon again until it's shown", async () => {
+  const d = daemon()
+  const ch = await opened()
+  await ch.say("ship it")
+  const page = document as unknown as { hidden: boolean }
+  page.hidden = true
+  await ch.pass(2_000)
+  d.answer(d.sends[0]!.id, "Shipped.")
+  await ch.pass(5_000)
+  expect(ch.rows()).toEqual(["jow: ship it"])
+  page.hidden = false
+  for (const back of shown) back()
+  await ch.pass(2_000)
+  expect(ch.rows()).toEqual(["jow: ship it", "atlas: Shipped."])
 })

@@ -221,6 +221,7 @@ export function useLeadLine(room: string, agent: string | undefined, agentPk: st
     const run = async () => {
       clearTimeout(timer)
       const mine = ++round
+      if (document.hidden) return
       try {
         if (Date.now() - reachedAt >= REACH_MS) {
           const got = await b.leadReach(ask)
@@ -248,11 +249,16 @@ export function useLeadLine(room: string, agent: string | undefined, agentPk: st
       seen = undefined
       void run()
     }
+    const back = () => {
+      if (!document.hidden) void run()
+    }
     void run()
+    document.addEventListener("visibilitychange", back)
     return () => {
       live = false
       look.current = () => {}
       clearTimeout(timer)
+      document.removeEventListener("visibilitychange", back)
     }
   }, [ask, change])
 

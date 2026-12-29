@@ -1,12 +1,37 @@
 import "~/i18n/en/v2"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
+import type { ReactNode } from "react"
 import { renderToReadableStream } from "react-dom/server"
 
 import { t } from "~/i18n/i18n"
-import type { Channel, Person } from "~/model"
+import type { Channel, Message, Person } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
+import { mark, setStartCard } from "~/v2/first-ask"
 import { coordinatorSeat } from "~/v2/parts"
-import { ProjectView } from "~/v2/shell"
+import { wordsRaw, wrote } from "~/words"
+
+void mock.module("~/chat/conversation", () => ({
+  Conversation: ({
+    channel,
+    keep = () => true,
+    deck,
+    placeholder,
+  }: {
+    channel: Channel
+    keep?: (m: Message) => boolean
+    deck?: (draft: { text: string; clear: () => void }) => ReactNode
+    placeholder?: string
+  }) => (
+    <section>
+      {channel.messages.filter(keep).map((m) => (
+        <p key={m.seq}>{wordsRaw(m.text)}</p>
+      ))}
+      {deck?.({ text: "", clear: () => {} })}
+      <textarea placeholder={placeholder} />
+    </section>
+  ),
+}))
+const { ProjectView } = await import("~/v2/shell")
 
 const jow: Person = { name: "jow", kind: "human", owner: true, you: true, presence: "online", lastSeen: 1, joined: 1, messages: 0 }
 const heron: Person = { ...jow, name: "calm-heron", kind: "agent", owner: false, you: false }
@@ -32,7 +57,7 @@ const channel = (more: Partial<Channel>): Channel => ({
 
 async function drawn(c: Channel): Promise<string> {
   const stream = await renderToReadableStream(
-    <AppContext.Provider value={{ app: { harnesses: [], actions: {} }, nav: {}, go: () => {} } as unknown as Ctx}>
+    <AppContext.Provider value={{ app: { harnesses: [], actions: {} }, nav: { tab: "chat", where: { kind: "room", room: "general" }, visit: 0 }, go: () => {} } as unknown as Ctx}>
       <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
         <ProjectView channel={c} jump={null} />
       </ActContext.Provider>
@@ -67,5 +92,53 @@ describe("the start screen waits until the channel is known to have no coordinat
     const known = { lead: heron.name, people: [jow, heron] }
     expect(coordinatorSeat(channel({ ...known, connection: "connecting", loading: true }))).toEqual({ kind: "filled", who: heron })
     expect(coordinatorSeat(channel(known))).toEqual({ kind: "filled", who: heron })
+  })
+})
+
+describe("a channel with messages opens on its chat, with or without a coordinator", () => {
+  const general = { kind: "room", room: "general" } as const
+  const messages = [{ seq: 1, from: heron.name, at: 1, text: wrote("the old plan"), where: general }]
+  const old = { people: [jow, heron], messages }
+
+  test("its owner reads the chat, can write, and gets the card to start a coordinator", async () => {
+    const html = await drawn(channel(old))
+    expect(html).toContain("the old plan")
+    expect(html).toContain("<textarea")
+    expect(html).toContain("v2-start-card")
+    expect(html).not.toContain(PROMPT)
+  })
+
+  test("the form shows over the chat, an away card shows nothing, and a failed start brings the form back", async () => {
+    const c = channel({ ...old, code: "cards" })
+    setStartCard(c.code, "form")
+    expect(await drawn(c)).toContain(PROMPT)
+    setStartCard(c.code, "away")
+    const away = await drawn(c)
+    expect(away).toContain("the old plan")
+    expect(away).not.toContain("v2-start")
+    mark(c.code, { kind: "failed", why: "no folder" })
+    expect(await drawn(c)).toContain("no folder")
+    mark(c.code, null)
+    setStartCard(c.code, "card")
+    expect(await drawn(c)).toContain("v2-start-card")
+  })
+
+  test("another member reads the chat and can write, with no card", async () => {
+    const html = await drawn(channel({ ...old, youOwn: false }))
+    expect(html).toContain("the old plan")
+    expect(html).toContain("<textarea")
+    expect(html).not.toContain("v2-start-card")
+  })
+
+  test("while the coordinator starts, the chat stays and says so", async () => {
+    const html = await drawn(channel({ ...old, starting: Date.now() }))
+    expect(html).toContain("the old plan")
+    expect(html).toContain("v2-first-pulse")
+    expect(html).not.toContain("v2-start-card")
+  })
+
+  test("what other agents said before the rule stays once there is a coordinator", async () => {
+    const lead: Person = { ...heron, name: "owl" }
+    expect(await drawn(channel({ ...old, lead: lead.name, people: [jow, heron, lead] }))).toContain("the old plan")
   })
 })

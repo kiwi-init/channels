@@ -10,9 +10,10 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Drives the grip between a v2 channel and its side panel on the demo (no relay), the way a person does: arrow keys,
-Home and End step the panel's width, a drag sets it, a double-click puts it back, a drag past the edge or Enter folds the panel
-away, and the width a person chose is still there after a reload. Checks the panel's real width each time, not only the grip's
-value, and that nothing throws.
+Home and End step the panel's width, a drag sets it, a double-click puts it back. Narrower than its text needs it becomes icons,
+by drag or by key, and a drag out, a double-click or a key brings the full panel back at the width it had. The size is still
+there after a reload. Checks the panel's real width each time, that no agent's name is cut at the narrowest, that every icon
+says its name on hover and on focus and goes where its full row goes, that nothing keeps moving, and that nothing throws.
 
   bun scripts/ui-v2-grip.ts --dist ui/dist         SMOKE_CHROMIUM=<path> to use another Chromium`);
   process.exit(0);
@@ -38,9 +39,10 @@ const expect = (ok: boolean, what: string) => {
 };
 
 const START = 232;
-const MIN = 120;
+const MIN = 220;
 const MAX = 440;
 const STEP = 8;
+const ICONS = 53;
 
 const grip = (page: Page) => page.getByRole("separator", { name: "Resize the panel" });
 const rail = (page: Page) => page.locator("#v2-rail");
@@ -80,6 +82,7 @@ async function drag(page: Page, dx: number): Promise<void> {
 
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(5000);
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
   await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
@@ -96,32 +99,99 @@ try {
   await both(page, MAX, "End opens it to its widest");
   await page.keyboard.press("ArrowLeft");
   await both(page, MAX, "ArrowLeft at the widest stays there");
-  await page.keyboard.press("Home");
-  await both(page, MIN, "Home takes it to its narrowest");
+  for (let w = MAX; w > MIN; w -= STEP) await page.keyboard.press("ArrowRight");
+  await both(page, MIN, "ArrowRight stops at the narrowest its text allows");
   expect((await stored(page)) === String(MIN), "the width a key set is kept");
 
   await page.reload();
   await grip(page).waitFor({ timeout: 15000 });
   await both(page, MIN, "a reload opens the panel at the width the person left it");
 
+  const cut = await rail(page).evaluate((el) =>
+    [...el.querySelectorAll<HTMLElement>(".v2-agent-row .v2-rail-name")].filter((n) => n.scrollWidth > n.clientWidth && n.clientWidth < 60).map((n) => n.textContent),
+  );
+  expect(cut.length === 0, `at its narrowest no agent's name is cut short${cut.length ? `: ${cut.join(", ")}` : ""}`);
+
   await drag(page, -100);
   await both(page, MIN + 100, "dragging the grip 100px left widens the panel by 100px");
   expect((await stored(page)) === String(MIN + 100), "the width a drag set is kept");
   await grip(page).dblclick();
   await both(page, START, "a double-click puts the usual width back");
+  await drag(page, -40);
 
-  await drag(page, START);
-  expect(await rail(page).isHidden(), "dragging the grip past the panel's edge folds the panel away");
-  expect((await stored(page)) === String(START), "folding by drag keeps the width it had");
-  const toggle = page.locator('.v2-bar [aria-controls="v2-rail"]');
-  await toggle.click();
-  await rail(page).waitFor({ timeout: 3000 });
-  await both(page, START, "the panel button brings it back at the width it had");
+  const icons = page.locator(".v2-icons");
+  await drag(page, 150);
+  await both(page, ICONS, "dragging narrower than the text needs leaves icons");
+  expect((await icons.count()) === 1 && (await stored(page)) === String(START + 40), "the icons keep the width the panel had");
+  await page.reload();
+  await grip(page).waitFor({ timeout: 15000 });
+  await both(page, ICONS, "a reload opens the icons again");
+  await drag(page, -150);
+  await both(page, START + 40, "dragging the icons out brings back the last width");
+  await drag(page, 150);
+  await grip(page).dblclick();
+  await both(page, START + 40, "a double-click on the icons does too");
 
   await grip(page).focus();
   await page.keyboard.press("Enter");
-  expect(await rail(page).isHidden(), "Enter on the grip folds the panel away");
-  expect(await toggle.evaluate((el) => el === document.activeElement), "focus moves to the panel button, so the keyboard isn't lost");
+  await both(page, ICONS, "Enter on the grip leaves icons");
+  expect(await grip(page).evaluate((el) => el === document.activeElement), "focus stays on the grip");
+  await page.keyboard.press("ArrowLeft");
+  await both(page, START + 40, "ArrowLeft brings the full panel back");
+  await page.keyboard.press("Home");
+  await both(page, ICONS, "Home leaves icons");
+
+  const toggle = page.locator('.v2-bar [aria-controls="v2-rail"]');
+  await toggle.click();
+  expect(await rail(page).isHidden(), "the panel button hides the icons");
+  await toggle.click();
+  await both(page, ICONS, "the panel button brings the icons back");
+
+  const buttons = icons.locator("button");
+  const tip = page.locator(".v2-icon-tip");
+  const count = await buttons.count();
+  await grip(page).focus();
+  for (let i = 0; i < count; i++) {
+    await page.keyboard.press("Tab");
+    const label = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+    const shown = (await tip.locator(".v2-icon-tip-name").allTextContents()).join();
+    expect(
+      !!label && !!shown && label.startsWith(shown) && (await buttons.nth(i).evaluate((el) => el === document.activeElement)),
+      `Tab reaches icon ${i + 1} of ${count} and shows its name: ${label}`,
+    );
+  }
+  await page.keyboard.press("Escape");
+  expect((await tip.count()) === 0, "Escape closes the name");
+  await buttons.last().hover();
+  await tip.waitFor({ timeout: 3000 });
+  expect((await tip.count()) === 1, "pointing at an icon shows its name");
+  await page.mouse.move(300, 400);
+  await page.waitForTimeout(400);
+  const moving = await icons.evaluate((el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length);
+  expect(moving === 0, "no mark in the icons keeps moving");
+
+  const agentIcons = page.locator('.v2-icons [role="group"]').first().locator("button");
+  const here = async () => `${await page.locator(".v2-bar-title").textContent()} / ${(await page.locator(".v2-crumb-title").allTextContents()).join()}`;
+  const board = async () => {
+    await rail(page).getByRole("button", { name: "Board" }).click();
+    await page.locator(".v2-specs-page").waitFor();
+  };
+  const left = page.locator(".v2-specs-page");
+  const opened: string[] = [];
+  for (let i = 0; i < (await agentIcons.count()); i++) {
+    await board();
+    await agentIcons.nth(i).click();
+    await left.waitFor({ state: "detached" });
+    opened.push(await here());
+  }
+  await grip(page).dblclick();
+  for (const [i, want] of opened.entries()) {
+    await board();
+    await page.locator(".v2-agent-open").nth(i).click();
+    await left.waitFor({ state: "detached" });
+    const got = await here();
+    expect(got === want, `agent ${i + 1}'s icon opens what its row opens: ${want}${got === want ? "" : `, not ${got}`}`);
+  }
 } finally {
   await browser.close();
   await server.stop(true);
@@ -131,4 +201,4 @@ if (fails.length) {
   console.error(`\n${fails.length} failed:\n${fails.map((f) => `  - ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log("\nthe panel's grip resizes, keeps and folds the panel by keys, drag and double-click");
+console.log("\nthe panel's grip resizes the panel, turns it into icons and back, and keeps its size, by keys, drag and double-click");

@@ -303,7 +303,7 @@ pub struct Untyped {
 
 pub type Typed = Result<(), Untyped>;
 
-fn untyped(why: impl Into<String>, retry: bool) -> Typed {
+pub(crate) fn untyped(why: impl Into<String>, retry: bool) -> Typed {
     Err(Untyped {
         why: why.into(),
         retry,

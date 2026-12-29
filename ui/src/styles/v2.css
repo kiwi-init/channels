@@ -2099,6 +2099,41 @@ button.v2-step-line:hover,
   padding: 0 4px 8px;
 }
 
+.v2-start-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--r-win);
+  background: var(--bg-2);
+}
+
+.v2-start-card p {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font: 400 var(--t-ui) / 1.5 var(--ui);
+}
+
+.v2-start-card strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.v2-start-card .v2-new-go {
+  flex: none;
+}
+
+.v2-new.v2-start-form {
+  width: 100%;
+  max-height: min(28rem, 60vh);
+  overflow-y: auto;
+}
+
 .v2-pulse {
   display: flex;
   align-items: center;

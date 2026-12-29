@@ -1,4 +1,4 @@
-import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
 import { Composer, type Draft } from "~/chat/composer"
@@ -354,7 +354,8 @@ function Feed({
   const through = compact?.through
   const [earlier, setEarlier] = useState(false)
   const unfolded = useMemo(() => (through === undefined || earlier ? all : all.filter((m) => m.seq < 0 || m.seq > through)), [all, through, earlier])
-  const chatter = useMemo(() => (where.kind === "room" ? chatterRuns(channel, unfolded) : new Map<number, ChatterRun>()), [channel, unfolded, where.kind])
+  const flat = use(FlatFeed)
+  const chatter = useMemo(() => (where.kind === "room" && !flat ? chatterRuns(channel, unfolded) : new Map<number, ChatterRun>()), [channel, unfolded, where.kind, flat])
   const [shownChatter, setShownChatter] = useState<ReadonlySet<number>>(() => new Set())
   const toggleChatter = useCallback(
     (run: ChatterRun) =>
