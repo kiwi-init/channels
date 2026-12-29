@@ -9,7 +9,8 @@ use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use super::rows::{self, Row};
-use super::unopened::Unopened;
+use super::unopened::{Rest, Unopened};
+use super::unsaved::Unsaved;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
@@ -149,6 +150,7 @@ pub struct Session {
     pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
+    pub(super) unsaved: Unsaved,
     pub(super) history: u64,
     keys: Option<PathBuf>,
     pub(super) start_missing: bool,
@@ -234,6 +236,7 @@ impl Session {
             changes_at: None,
             behind: Behind::default(),
             unopened: Unopened::default(),
+            unsaved: Unsaved::default(),
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -256,8 +259,12 @@ impl Session {
 
     pub(crate) fn rest(&mut self, store: &Store, ended: bool) -> bool {
         let wait = if ended { ENDED_RESTS } else { QUIET_RESTS };
-        if self.log.is_none() || self.used.elapsed() < wait || self.would_lose(store) {
+        if self.log.is_none() || self.used.elapsed() < wait {
             return false;
+        }
+        match self.rests_with(store) {
+            Rest::Stays => return false,
+            Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
         }
         self.log = None;
         self.base = None;

@@ -1,10 +1,16 @@
 use super::cache::Change;
 use super::history::{self, PAGE_LIMIT};
-use super::rows;
+use super::rows::{self, Row};
 use super::state::Session;
+use super::unsaved::Part;
 use crate::store::Store;
 use kiwi_core::wire::Message;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) enum Rest {
+    Stays,
+    Goes(Option<Part>),
+}
 
 const KEYS_AGAIN_MS: i64 = 60_000;
 pub(super) const WAITS_BEHIND: i64 = 4_000;
@@ -101,28 +107,50 @@ impl Session {
             || self.behind.owes()
     }
 
-    pub(super) fn would_lose(&self, store: &Store) -> bool {
+    pub(super) fn rests_with(&self, store: &Store) -> Rest {
         if self.owes_disk() {
-            return true;
+            return Rest::Stays;
         }
         let Ok(disk) = store.on_disk(&self.access.room) else {
-            return true;
+            return Rest::Stays;
         };
         let waits = self.unopened.waiting.keys().copied();
         let mut lost = self.held_seqs();
         lost.extend(waits.filter(|seq| !disk.noted.contains_key(seq)));
         lost.retain(|seq| !disk.rows.contains(seq));
         if lost.is_empty() {
-            return false;
+            return Rest::Goes(None);
         }
         let cursor = store.cursor_read(&self.home, &self.alias, self.me());
         let seen = store.seen_read(&self.home, &self.alias, self.me());
         let (Ok(cursor), Ok(seen)) = (cursor, seen) else {
-            return true;
+            return Rest::Stays;
         };
         let read_to = cursor.unwrap_or(disk.covered);
-        lost.iter()
-            .any(|seq| *seq > disk.covered || (*seq > read_to && !seen.contains(seq)))
+        let unread = |seq: &i64| *seq > read_to && !seen.contains(seq);
+        lost.retain(|seq| *seq > disk.covered || unread(seq));
+        if lost.is_empty() {
+            return Rest::Goes(None);
+        }
+        let after = self.open_through();
+        let to = disk.covered.min(self.held);
+        let rows: Vec<Row> = self
+            .log
+            .iter()
+            .flatten()
+            .filter(|m| m.seq > after && m.seq <= to && unread(&m.seq))
+            .cloned()
+            .collect();
+        let had: BTreeSet<i64> = rows.iter().map(|m| m.seq).collect();
+        let public = rows.iter().all(|m| m.sealed.is_none());
+        let waits = self
+            .unopened
+            .first_after(after)
+            .is_some_and(|seq| seq <= to);
+        match lost.is_subset(&had) && public && !waits {
+            true => Rest::Goes(Some(Part { after, to, rows })),
+            false => Rest::Stays,
+        }
     }
 
     fn held_seqs(&self) -> BTreeSet<i64> {
