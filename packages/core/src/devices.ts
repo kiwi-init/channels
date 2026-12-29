@@ -280,7 +280,7 @@ function chargedTo(kept: readonly DeviceLink[], branches: readonly DeviceLink[][
 }
 
 export function addBranch(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], links: DeviceLink[], me: string | null = null): DeviceLink[][] | null {
-  if (branches.some((b) => continuesList(b, links))) return null;
+  if (!removersIn(kept, branches, links, me).length) return null;
   const next = [...branches.filter((b) => !continuesList(links, b)), links];
   const ages = chargedTo(kept, next, me).map((c) => c ?? Infinity);
   if (ages.at(-1) === Infinity) return null;

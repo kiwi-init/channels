@@ -272,6 +272,8 @@ await take(lostFull, (await cuts(person, extras.slice(4, 5)))[0]!);
 const allFull = { device: { person: named(person), links: crowdedKept, branches: (await Promise.all(extras.slice(0, 16).map((x, i) => cuts(x, [extras[i + 1]!])))).flat() } };
 await take(allFull, await grow(crowded, desk, { op: "revoke", device: lost.pk }));
 await take(allFull, await grow(crowded, extras[16]!, { op: "revoke", device: extras[0]!.pk }));
+const grown = await grow(lostFull.device.branches[0]!, lost, { op: "renew", device: machine.pk, until: certUntil(at) + 1 });
+await take(await take(lostFull, grown), await grow(grown, lost, { op: "revoke", device: extras[5]!.pk }));
 
 await adopt({ cert, person: named(person), removedBy: person.pk }, { links, person: named(person) });
 await adopt(heardLost, { links: deskRemovesLost, person: named(person) });

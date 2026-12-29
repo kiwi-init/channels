@@ -505,7 +505,7 @@ pub fn add_branch<'a>(
     links: &'a [Value],
     me: &str,
 ) -> Option<Vec<&'a [Value]>> {
-    if branches.iter().any(|b| continues_list(b, links)) {
+    if removers_in(kept, branches, links, me).is_empty() {
         return None;
     }
     let mut next: Vec<&[Value]> = branches

@@ -126,7 +126,7 @@ fn without_split_time(v: &Value) -> Value {
 fn a_heard_device_list_changes_what_typescript_changes() {
     let v = vectors();
     let takes = v["takes"].as_array().unwrap();
-    assert_eq!(takes.len(), 55);
+    assert_eq!(takes.len(), 57);
     takes.iter().enumerate().for_each(|(i, t)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &t["start"]);
