@@ -109,6 +109,12 @@ impl Url {
     }
 }
 
+pub(crate) fn callable(url: &str) -> bool {
+    !url.contains(|c: char| c.is_whitespace() || c.is_control())
+        && Url::parse(url)
+            .is_some_and(|u| rustls::pki_types::ServerName::try_from(u.host.as_str()).is_ok())
+}
+
 fn tls_config() -> Arc<rustls::ClientConfig> {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     CONFIG
@@ -362,6 +368,30 @@ mod tests {
         assert_eq!(u.origin(), "http://127.0.0.1:8787");
         assert!(Url::parse("ftp://x").is_none());
         assert!(Url::parse("http://user@x/").is_none());
+    }
+
+    #[test]
+    fn only_a_whole_address_can_be_called() {
+        for url in [
+            "https://example.test/routine?x=1",
+            "https://example.test:8443",
+            "https://[::1]:9/x",
+            "http://127.0.0.1:9/wake",
+        ] {
+            assert!(callable(url), "{url}");
+        }
+        for url in [
+            "https://",
+            "https:///routine",
+            "https://me@example.test/",
+            "https://example.test:port/",
+            "https://example.test?x=1",
+            "https://exam ple.test/",
+            "https://example.test/a b",
+            "ftp://example.test/",
+        ] {
+            assert!(!callable(url), "{url}");
+        }
     }
 
     async fn serve_once(answer: &'static [u8]) -> String {

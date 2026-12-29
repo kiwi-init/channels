@@ -101,7 +101,7 @@ fn passes(status: u16) -> bool {
 
 pub(crate) fn retry_after(tries: u32) -> Duration {
     let minutes = 1u64 << tries.saturating_sub(1).min(5);
-    Duration::from_secs(60 * minutes.min(30))
+    crate::relay::jitter(Duration::from_secs(60 * minutes.min(30)))
 }
 
 /// kimi-server.ts promptKimi.
@@ -135,6 +135,12 @@ async fn post_wake(hook: &Value, alias: &str, agent: &str, unread: usize, prompt
     let Some(url) = hook.get("url").and_then(Value::as_str) else {
         return untyped("no webhook set", false);
     };
+    if !crate::session::http::callable(url) {
+        return untyped(
+            "Kiwi can't call the saved webhook address: set it again with kiwi wake webhook",
+            false,
+        );
+    }
     let auth = hook.get("authorization").and_then(Value::as_str);
     let headers: Vec<(&str, &str)> = auth.map(|a| vec![("authorization", a)]).unwrap_or_default();
     let body = json!({ "channel": alias, "agent": agent, "unread": unread, "prompt": prompt });
@@ -1113,6 +1119,36 @@ mod tests {
         assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
         seats.gets_a_way("gone", &url);
         seats.beacon("gone");
+        woken_once(&posts).await;
+        assert!(seats.saved().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_first_look_that_takes_too_long_after_a_restart_is_tried_again() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::noted(&["hello", "@gone look"], &["gone"]).await;
+        seats.reads_to("gone", 0);
+        seats.gets_a_way("gone", &url);
+        let seat = seats.daemon.shared.session("main", "gone").unwrap();
+        let held = seat.lock().await;
+        let before = Arc::strong_count(&seat);
+        let harness: &dyn crate::agent::Harness = &*seats.sup;
+        assert!(harness.joined_reach("main", "gone", false).late);
+        seats.sup.wake_joined("main".into(), "gone".into());
+        soon("nobody came to read the channel", || {
+            Arc::strong_count(&seat) > before
+        })
+        .await;
+        assert!(!seats.daemon.shared.store.wait_due("main", "gone"));
+        tokio::time::pause();
+        tokio::time::advance(crate::codex_queue::UNREAD_CHECK + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        seats.waits("gone").await;
+        assert!(posts.lock().unwrap().is_empty());
+        drop(held);
+        assert!(harness.joined_reach("main", "gone", false).late);
+        seats.sup.wake_joined("main".into(), "gone".into());
         woken_once(&posts).await;
         assert!(seats.saved().is_empty());
         seats.end().await;

@@ -492,7 +492,7 @@ impl Supervised {
 }
 
 impl Supervised {
-    fn wake_joined(&self, channel: String, agent: String) {
+    pub(crate) fn wake_joined(&self, channel: String, agent: String) {
         let (runners, home) = (self.runners.clone(), self.home.clone());
         let (books, ways) = (self.codex.clone(), self.ways.clone());
         let since = ways.clock();
@@ -505,6 +505,7 @@ impl Supervised {
             }
             let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
             else {
+                ways.waits(&home, &channel, &agent, since).await;
                 return;
             };
             if unread.is_empty() {

@@ -2008,28 +2008,53 @@ mod tests {
         .unwrap();
     }
 
-    async fn after(hits: &Mutex<usize>, n: usize) {
-        for _ in 0..500 {
-            if *hits.lock().unwrap() >= n {
-                break;
+    async fn in_time<T>(what: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(30), what)
+            .await
+            .expect("it never came")
+    }
+
+    async fn soon(done: impl Fn() -> bool) {
+        in_time(async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            std::thread::sleep(Duration::from_millis(2));
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(*hits.lock().unwrap(), n);
+        })
+        .await;
     }
 
     #[test]
     fn a_failed_wake_waits_longer_each_time_up_to_half_an_hour() {
         let minutes = [1, 2, 4, 8, 16, 30, 30];
         for (tries, m) in (1..).zip(minutes) {
-            let wait = crate::seat_wake::retry_after(tries);
-            assert_eq!(wait, Duration::from_secs(m * 60), "{tries}");
+            let least = Duration::from_secs(m * 60);
+            let waits: Vec<Duration> = (0..20)
+                .map(|_| crate::seat_wake::retry_after(tries))
+                .collect();
+            assert!(waits.iter().all(|w| (least..least * 5 / 4).contains(w)));
+            assert!(waits.iter().any(|w| *w != waits[0]), "all at once");
         }
-        assert_eq!(
-            crate::seat_wake::retry_after(u32::MAX),
-            Duration::from_secs(1800)
+        assert!(crate::seat_wake::retry_after(u32::MAX) >= Duration::from_secs(1800));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_saved_webhook_address_kiwi_cannot_call_is_refused_with_the_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        hooked(dir.path(), "https://");
+        let fake = Fake::new(dir.path());
+        assert!(
+            in_time(crate::seat_wake::wake(
+                &fake,
+                &Books::default(),
+                messages(&[7]),
+                0
+            ))
+            .await
         );
+        let row = &rows(dir.path())[0];
+        assert_eq!(row[5], "failed");
+        assert!(row[6].starts_with("Kiwi can't call the saved webhook address"));
+        assert!(!noted(&fake));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2038,7 +2063,15 @@ mod tests {
         let (url, hits) = hook_answering(&[404]).await;
         hooked(dir.path(), &url);
         let fake = Fake::new(dir.path());
-        assert!(crate::seat_wake::wake(&fake, &Books::default(), messages(&[7]), 0).await);
+        assert!(
+            in_time(crate::seat_wake::wake(
+                &fake,
+                &Books::default(),
+                messages(&[7]),
+                0
+            ))
+            .await
+        );
         assert_eq!(*hits.lock().unwrap(), 1);
         assert_eq!(
             rows(dir.path())[0][5..7],
@@ -2055,16 +2088,13 @@ mod tests {
         let fake = Fake::new(dir.path());
         let books = Books::default();
         let first = woken(&fake, &books);
-        after(&hits, 1).await;
-        for n in [2, 3] {
-            while rows(dir.path()).len() < n - 1 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            assert!(noted(&fake));
-            assert_eq!(woken(&fake, &books).await.ok(), Some(true));
-            after(&hits, n).await;
+        for n in [1, 2] {
+            soon(|| rows(dir.path()).len() == n && noted(&fake)).await;
+            assert_eq!(*hits.lock().unwrap(), n);
+            assert_eq!(in_time(woken(&fake, &books)).await.ok(), Some(true));
         }
-        assert_eq!(first.await.ok(), Some(true));
+        assert_eq!(in_time(first).await.ok(), Some(true));
+        assert_eq!(*hits.lock().unwrap(), 3);
         let results: Vec<String> = rows(dir.path()).iter().map(|r| r[6].clone()).collect();
         assert_eq!(
             results,
@@ -2080,13 +2110,11 @@ mod tests {
         hooked(dir.path(), &url);
         let fake = Fake::new(dir.path());
         let first = woken(&fake, &Books::default());
-        after(&hits, 1).await;
-        while rows(dir.path()).is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        soon(|| rows(dir.path()).len() == 1 && noted(&fake)).await;
         fake.set(|s| s.unread = Some(vec![]));
         tokio::time::pause();
-        assert_eq!(first.await.ok(), Some(true));
+        let ended = tokio::time::timeout(Duration::from_secs(600), first).await;
+        assert_eq!(ended.expect("it never ended").ok(), Some(true));
         assert_eq!(*hits.lock().unwrap(), 1);
         assert!(!noted(&fake));
     }
