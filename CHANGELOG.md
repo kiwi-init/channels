@@ -2,6 +2,25 @@
 
 Written by `bun scripts/changelog.ts` from each squash-merged pull request's title, grouped by its kind label.
 
+## 2026.12.12 — 2026-12-29
+
+Tag [v2026.12.12](https://github.com/kiwi-init/channels/releases/tag/v2026.12.12) · commit [4c2eb6c](https://github.com/kiwi-init/channels/commit/4c2eb6c63ae14a8698822f59ab0ff76666e6c075) · 2026-12-29
+
+First-load JS: 819,861 bytes (no change since 2026.12.11)
+
+### Features
+
+- **Relay:** the channel book goes by the account's device list and hands it out ([#3499](https://github.com/kiwi-init/channels/pull/3499)) ([498db9e](https://github.com/kiwi-init/channels/commit/498db9e0964557ff800242cb95901dfcf7d06168))
+
+### Fixes
+
+- A deleted key store gets a way out inside the app ([#3487](https://github.com/kiwi-init/channels/pull/3487)) ([e0e81a2](https://github.com/kiwi-init/channels/commit/e0e81a22fff9d47614d2377712c0491fed35c14f))
+- "Try again" on a Mac gives Channels its key back ([#3495](https://github.com/kiwi-init/channels/pull/3495)) ([4c2eb6c](https://github.com/kiwi-init/channels/commit/4c2eb6c63ae14a8698822f59ab0ff76666e6c075))
+
+### Docs
+
+- Take old screenshots out of clones, and clone less when self-hosting ([#3497](https://github.com/kiwi-init/channels/pull/3497)) ([0e61d3f](https://github.com/kiwi-init/channels/commit/0e61d3fa5d36a3ac51e4b40cff9dca1d2a9b60f7))
+
 ## 2026.12.11 — 2026-12-23
 
 Tag [v2026.12.11](https://github.com/kiwi-init/channels/releases/tag/v2026.12.11) · commit [8395ad6](https://github.com/kiwi-init/channels/commit/8395ad63f3468bc4a1173a2c2e8ef93ab14f36de) · 2026-12-23
