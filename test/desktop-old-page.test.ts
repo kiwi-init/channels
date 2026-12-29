@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -106,6 +106,22 @@ describe("the older app's page storage", () => {
     expect({ done: read.done, problems: read.problems }).toEqual({ done: ["settings", "images"], problems: [] });
     expect([store.settings, store.images].map((f) => readFileSync(f))).toEqual(before);
     expect(readdirSync(scratch)).toEqual([]);
+  });
+
+  test("in WebKitGTK's older layout gives the same, and another page's stays out", () => {
+    const from = webkitStore({ "ui.language": "ja" }, [[ONE_KEY, ONE]]);
+    const other = webkitStore({ other: "1" }, [[THREE_KEY, THREE]]);
+    const dir = temp();
+    const put = (file: string, at: string[]): void => {
+      mkdirSync(join(dir, ...at.slice(0, -1)), { recursive: true });
+      copyFileSync(file, join(dir, ...at));
+    };
+    put(from.settings, ["localstorage", "views_internal_0.localstorage"]);
+    put(other.settings, ["localstorage", "https_example.com_0.localstorage"]);
+    put(from.images, ["databases", "indexeddb", "v1", "views_internal_0", "d", "IndexedDB.sqlite3"]);
+    put(other.images, ["databases", "indexeddb", "v1", "https_example.com_0", "d", "IndexedDB.sqlite3"]);
+    const read = readWebkit(open, dir, temp(), both);
+    expect({ settings: read.settings, images: read.images }).toEqual({ settings: [["ui.language", "ja"]], images: [["two", one]] });
   });
 
   test("still being written is read with what its log holds", () => {

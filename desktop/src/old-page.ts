@@ -21,11 +21,13 @@ export interface OldRead extends Carried {
 
 export const PARTS: readonly Part[] = ["settings", "images"];
 export const OLD_ORIGIN = { scheme: "views", host: "internal" } as const;
+const ORIGIN_NAME = `${OLD_ORIGIN.scheme}_${OLD_ORIGIN.host}_0`;
 
 const PARTITION = "default";
 const MARK = "old-page.json";
 const SCRATCH = "old-page";
 const DEEPEST = 8;
+const OLDER_SETTINGS = `${ORIGIN_NAME}.localstorage`;
 const BUSY = new Set(["EBUSY", "EPERM", "EACCES", "ETXTBSY"]);
 
 const codeOf = (e: unknown): string => (e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : "");
@@ -79,16 +81,23 @@ export function freshScratch(dataDir: string): string {
 
 export const dropScratch = (dataDir: string): void => fs.rmSync(path.join(dataDir, SCRATCH), { recursive: true, force: true });
 
-function filesNamed(dir: string, name: string, depth = DEEPEST): string[] {
+function filesNamed(dir: string, names: readonly string[], depth = DEEPEST): string[] {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   return entries.flatMap((e) => {
     const at = path.join(dir, e.name);
-    if (e.isDirectory()) return depth > 0 ? filesNamed(at, name, depth - 1) : [];
-    return e.isFile() && e.name === name ? [at] : [];
+    if (e.isDirectory()) return depth > 0 ? filesNamed(at, names, depth - 1) : [];
+    return e.isFile() && names.includes(e.name) ? [at] : [];
   });
 }
 
 function fromOurPage(file: string, root: string): boolean {
+  if (
+    path
+      .relative(root, file)
+      .split(path.sep)
+      .some((part) => part === ORIGIN_NAME || part === OLDER_SETTINGS)
+  )
+    return true;
   for (let dir = path.dirname(file); dir.startsWith(root); dir = path.dirname(dir)) {
     const origin = path.join(dir, "origin");
     if (!fs.existsSync(origin)) continue;
@@ -154,11 +163,11 @@ function imagesIn(db: Db): { rows: [string, unknown][]; unread: number } {
 
 export function readWebkit(open: OpenFile, dir: string, scratch: string, parts: readonly Part[]): OldRead {
   const read: OldRead = { settings: [], images: [], done: [], problems: [] };
-  const part = (name: Part, file: string, take: (db: Db) => void): void => {
+  const part = (name: Part, files: readonly string[], take: (db: Db) => void): void => {
     if (!parts.includes(name)) return;
     let busy = false;
     try {
-      for (const f of filesNamed(dir, file)) if (fromOurPage(f, dir)) onCopy(open, f, scratch, take);
+      for (const f of filesNamed(dir, files)) if (fromOurPage(f, dir)) onCopy(open, f, scratch, take);
     } catch (e) {
       // A store that doesn't read never stops the app: a locked one is tried again at the next start, a damaged one is left alone.
       busy = isBusy(e);
@@ -166,8 +175,8 @@ export function readWebkit(open: OpenFile, dir: string, scratch: string, parts: 
     }
     if (!busy) read.done.push(name);
   };
-  part("settings", "localstorage.sqlite3", (db) => void read.settings.push(...settingsIn(db)));
-  part("images", "IndexedDB.sqlite3", (db) => {
+  part("settings", ["localstorage.sqlite3", OLDER_SETTINGS], (db) => void read.settings.push(...settingsIn(db)));
+  part("images", ["IndexedDB.sqlite3"], (db) => {
     const { rows, unread } = imagesIn(db);
     read.images.push(...rows);
     if (unread) read.problems.push(`the images of ${unread} old drafts can't be read`);
@@ -175,7 +184,7 @@ export function readWebkit(open: OpenFile, dir: string, scratch: string, parts: 
   return read;
 }
 
-const CHROMIUM_IMAGES = [`${OLD_ORIGIN.scheme}_${OLD_ORIGIN.host}_0.indexeddb.leveldb`, `${OLD_ORIGIN.scheme}_${OLD_ORIGIN.host}_0.indexeddb.blob`].map((f) => path.join("IndexedDB", f));
+const CHROMIUM_IMAGES = ["leveldb", "blob"].map((kind) => path.join("IndexedDB", `${ORIGIN_NAME}.indexeddb.${kind}`));
 const CHROMIUM_PARTS: Record<Part, readonly string[]> = { settings: ["Local Storage"], images: CHROMIUM_IMAGES };
 
 export function copyChromium(dir: string, to: string, parts: readonly Part[]): Pick<OldRead, "done" | "problems"> {
