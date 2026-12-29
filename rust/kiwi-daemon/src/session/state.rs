@@ -174,6 +174,11 @@ impl Session {
         &self.access.id.name
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_read(&self) -> bool {
+        self.log.is_some()
+    }
+
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
     pub fn owe(&mut self, seq: i64) {
         self.owed = self.owed.max(seq);
@@ -520,8 +525,9 @@ impl Session {
             return Ok(c);
         }
         let head = super::info::head(&self.access).await?;
-        let _ = store.cursor_write(&self.home, &self.alias, &me, head);
-        Ok(head)
+        Ok(store
+            .cursor_start(&self.home, &self.alias, &me, head)
+            .unwrap_or(head))
     }
 
     /// commitDelivered (hooks/delivered.ts): the seat's cursor moves up to what its listeners
@@ -1723,6 +1729,120 @@ pub(crate) mod tests {
                 assert_eq!(was, is);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_scan_in_flight_dies_when_the_channel_is_read_anew() {
+        use super::super::behind::{ANSWER_WAIT, Way};
+        use std::sync::{Arc, Weak};
+        use tokio::sync::Mutex;
+
+        let mut r = private_room(712, 300).await;
+        let seed = r.store("seed.db");
+        let mut running = r.session(&r.inside);
+        running.state(&seed, 50_000).await.unwrap();
+        let base = seed
+            .base_read(r.dir.path(), "ROOM")
+            .unwrap()
+            .expect("no trim happened");
+        let roster = running.members(&seed, false).await.unwrap();
+        drop(running);
+        let rows = seed.log_read(r.dir.path(), "ROOM").unwrap();
+        let cache = r.dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let text: String = rows
+            .iter()
+            .filter(|m| m["seq"].as_i64().unwrap() <= 720)
+            .map(|m| format!("{m}\n"))
+            .collect();
+        std::fs::write(cache.join("ROOM.jsonl"), text).unwrap();
+        let store = r.store("kiwi.db");
+        store.log_append("ROOM", &rows).unwrap();
+        assert!(
+            store
+                .log_change("ROOM", Change::KeepBase { base: &base })
+                .unwrap()
+        );
+        store.cursor_write(r.dir.path(), "ch", "wren", 10).unwrap();
+        r.server.abort();
+
+        let mut session = r.session(&r.inside);
+        session.live = Some(Box::new(Head(1_018)));
+        session.roster = Some(roster);
+        let seat = Arc::new_cyclic(|seat: &Weak<Mutex<Session>>| {
+            session.reached_by(Way {
+                seat: seat.clone(),
+                shared: Weak::new(),
+                patience: ANSWER_WAIT,
+            });
+            Mutex::new(session)
+        });
+        let all = kiwi_core::agent_state::Delivery::default();
+        let seqs = |u: &Unread| u.messages.iter().map(|m| m.seq).collect::<Vec<_>>();
+        let dir = r.dir.path().to_path_buf();
+        let cursor = || store.cursor_read(&dir, "ch", "wren").unwrap().unwrap();
+
+        let first = {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.unread(&store, 50_000, &all).await.unwrap()
+        };
+        assert!(first.open, "a scan over the trimmed part should be open");
+        let here = seqs(&first);
+        assert!(
+            here.iter().all(|s| *s > 712) && here.contains(&714),
+            "the local part: {here:?}"
+        );
+        assert_eq!(
+            first.messages.iter().filter(|m| m.body == LETTER).count(),
+            1,
+            "the letter above the trim shows"
+        );
+        seat.lock().await.commit(&store, &first, None).await;
+        assert_eq!(cursor(), 10, "the gap was passed");
+
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        r.serve(1, Value::Null).await;
+        {
+            let mut s = seat.lock().await;
+            assert_eq!(s.behind.scans(), 1);
+            s.access.relay = r.url.clone();
+            s.replay_private(&store, 50_000).await;
+            assert_eq!(s.behind.scans(), 0, "the scan outlived the old log");
+        }
+
+        let mut got: Vec<i64> = vec![];
+        for _ in 0..100 {
+            let u = {
+                let mut s = seat.lock().await;
+                s.access.relay = r.url.clone();
+                s.look_again();
+                s.unread(&store, 50_000, &all).await.unwrap()
+            };
+            let done = !u.open;
+            assert!(
+                u.messages.iter().all(|m| m.body != LETTER),
+                "the letter came twice"
+            );
+            got.extend(seqs(&u));
+            seat.lock().await.commit(&store, &u, None).await;
+            if done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        got.sort_unstable();
+        assert_eq!(got, (11..=712).collect::<Vec<_>>());
+        assert_eq!(cursor(), 1_018);
+        assert!(!store.log_aside("ROOM").unwrap());
+
+        let last = {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.unread(&store, 50_000, &all).await.unwrap()
+        };
+        assert!(last.messages.is_empty() && !last.open);
+        r.server.abort();
     }
 
     #[tokio::test]
