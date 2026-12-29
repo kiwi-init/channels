@@ -10,6 +10,7 @@ import {
   appendCache,
   cacheAside,
   changeCache,
+  clearOutgrown,
   fileAnswerMemory,
   fileBlobMemory,
   fileRecordMemory,
@@ -56,8 +57,9 @@ export class Cache extends Context.Service<
   {
     readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly append: (roomId: string, messages: Message[], by: Writer) => Effect.Effect<void>;
+    readonly append: (roomId: string, messages: Message[], by: Writer) => Effect.Effect<boolean>;
     readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
+    readonly clearOutgrown: (roomId: string, by: Writer) => Effect.Effect<string | null>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
     readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
   }
@@ -100,6 +102,7 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
     append: (roomId, messages, by) => Effect.sync(() => appendCache(roomId, messages, by)),
     change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
+    clearOutgrown: (roomId, by) => Effect.sync(() => clearOutgrown(roomId, by)),
     unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
     noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
   }),

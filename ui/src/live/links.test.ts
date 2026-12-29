@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { encodeJoinCode, newRoomId } from "@kiwi/core/crypto.ts"
 import { messageHash, messageLink } from "@kiwi/core/message-link.ts"
+import { openAt, openLink, openTag } from "@kiwi/core/open-link.ts"
 import { drawerNews, hashTarget, messageOfLink } from "~/live/links"
-import { dropMessage, findWanted, openFromNote, wantedNow } from "~/live/open-message"
+import { openTarget } from "~/live/open-link"
+import { dropMessage, findWanted, findWantedTask, openFromNote, openMessage, wantedNow } from "~/live/open-message"
 import type { Message } from "~/model"
 
 describe("links to a message, and the drawer's news dot", () => {
@@ -57,5 +59,47 @@ describe("links to a message, and the drawer's news dot", () => {
     expect(hashTarget(messageHash("mc2-abc", 42))).toEqual({ hash: "#mc2-abc", seq: 42 })
     expect(hashTarget("#mc2-abc")).toEqual({ hash: "#mc2-abc", seq: null })
     expect(hashTarget("#mc2-abc?m=x")).toEqual({ hash: "#mc2-abc", seq: null })
+  })
+
+  test("an open link finds its channel by tag among the ones this app is in, and never an invite to another", async () => {
+    const here = newRoomId()
+    const tag = await openTag(here)
+    const code = encodeJoinCode({ roomId: here, ownerFp: "A".repeat(16) })
+    const other = encodeJoinCode({ roomId: newRoomId(), ownerFp: "B".repeat(16) })
+    const at = (link: string) => {
+      const read = openAt(link)
+      if (!read) throw new Error(`${link} is no open link`)
+      return openTarget(read, [other, "not-a-code", code])
+    }
+    expect(await at(openLink(tag))).toEqual({ kind: "channel", code })
+    expect(await at(openLink(tag, { ask: 899 }))).toEqual({ kind: "ask", code, seq: 899 })
+    expect(await at(openLink(tag, { task: 7 }))).toEqual({ kind: "task", code, task: 7 })
+    expect(await at(openLink(await openTag(newRoomId()), { ask: 899 }))).toEqual({ kind: "unknown" })
+    expect(await at(openLink(here, { ask: 899 }))).toEqual({ kind: "unknown" })
+    expect(await openTarget({ channel: tag, item: null }, [])).toEqual({ kind: "unknown" })
+    expect(joinCodeFromLink(openLink(tag, { ask: 899 }))).toBeNull()
+  })
+
+  test("a message wanted by an open link says so when it isn't there; one wanted from inside the app stays quiet", () => {
+    openMessage("mc2-abc", 7, true)
+    expect(wantedNow()).toEqual({ code: "mc2-abc", seq: 7, told: true })
+    openMessage("mc2-abc", 8)
+    const quiet = wantedNow()
+    expect(quiet).toEqual({ code: "mc2-abc", seq: 8 })
+    if (quiet) dropMessage(quiet)
+    expect(wantedNow()).toBeNull()
+  })
+
+  test("a task wanted by an open link opens once its channel has it, and is called missing only when the channel has caught up", () => {
+    const want = { code: "mc2-abc", task: 7 }
+    const channel = { code: "mc2-abc", connection: "live" as const, tasks: [{ id: 1 }] }
+    const having = { ...channel, tasks: [{ id: 7 }] }
+    expect(findWantedTask(null, having)).toBe("none")
+    expect(findWantedTask(want, { ...having, code: "mc2-other" })).toBe("none")
+    expect(findWantedTask(want, { ...channel, loading: true })).toBe("waiting")
+    expect(findWantedTask(want, { ...channel, behind: true })).toBe("waiting")
+    expect(findWantedTask(want, { ...channel, connection: "connecting" })).toBe("waiting")
+    expect(findWantedTask(want, { ...having, loading: true })).toBe("found")
+    expect(findWantedTask(want, channel)).toBe("missing")
   })
 })

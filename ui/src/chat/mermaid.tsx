@@ -222,6 +222,7 @@ export function MermaidBlock({ source, code, onLink }: { source: string; code: R
   const near = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined")
   const [more, setMore] = useState(false)
+  const [wide, setWide] = useState(false)
   useEffect(() => {
     const el = near.current
     if (visible || !el) return
@@ -238,7 +239,9 @@ export function MermaidBlock({ source, code, onLink }: { source: string; code: R
   }, [visible])
   const measure = () => {
     const el = box.current
-    if (el) setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 2)
+    if (!el) return
+    setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 2)
+    setWide(el.scrollWidth - el.clientWidth > 2)
   }
   useLayoutEffect(() => {
     const el = box.current
@@ -298,7 +301,7 @@ export function MermaidBlock({ source, code, onLink }: { source: string; code: R
   }
   return (
     <div className="md-mermaid">
-      <figure ref={box} onScroll={measure} onClick={clicked} className={more ? "md-mermaid-drawn code-more" : "md-mermaid-drawn"}>
+      <figure ref={box} tabIndex={wide ? 0 : undefined} onScroll={measure} onClick={clicked} className={more ? "md-mermaid-drawn code-more" : "md-mermaid-drawn"}>
         <div role="img" aria-label={t("chat.mermaid.label")} dangerouslySetInnerHTML={{ __html: drawn.svg }} />
       </figure>
       <div className="md-mermaid-tools">

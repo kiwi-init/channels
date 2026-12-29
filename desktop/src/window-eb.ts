@@ -20,7 +20,7 @@ import { bunBridge } from "./rpc-eb.ts";
 import { takeWay } from "./store-open-eb.ts";
 import { snapshot, store } from "./store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
-import { ownAppImage } from "./update-asset.ts";
+import { ownAppImage, startsAgain } from "./update-asset.ts";
 import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
 import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
@@ -55,9 +55,7 @@ let showCantRead: (u: Unreadable) => void = () => {};
 export const showUnreadable = (u: Unreadable): void => showCantRead(u);
 
 function askAgain(): void {
-  ebHost.app.relaunch(
-    ownAppImage(process.env["APPIMAGE"], process.env["APPDIR"], process.execPath) ?? path.join(path.dirname(process.execPath), process.platform === "win32" ? "launcher.exe" : "launcher"),
-  );
+  ebHost.app.relaunch(ownAppImage(process.env["APPIMAGE"], process.env["APPDIR"], process.execPath) ?? startsAgain(process.platform, process.execPath));
   Utils.quit();
 }
 

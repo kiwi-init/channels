@@ -221,6 +221,145 @@ export const isNewerList = (next: DeviceList, kept: DeviceList): boolean => next
 
 export const continuesList = (next: readonly unknown[], kept: readonly unknown[]): boolean => kept.length <= next.length && kept.every((l, i) => canonical(l) === canonical(next[i]));
 
+export type Standing = "removed" | "paused" | null;
+
+type Links = readonly DeviceLink[];
+
+interface Indexed {
+  links: Links;
+  revokes: ReadonlyMap<string, number>;
+}
+
+function sharedLength(a: Links, b: Links): number {
+  const i = a.findIndex((l, at) => l.sig !== b[at]?.sig);
+  return i < 0 ? a.length : i;
+}
+
+function addersPast(links: Links, shared: number): Map<string, string> {
+  const by = new Map<string, string>();
+  for (const l of links.slice(shared)) if (l.op === "add") by.set(l.device, by.get(l.pk) ?? l.pk);
+  return by;
+}
+
+const indexed = (links: Links): Indexed => ({ links, revokes: new Map(links.flatMap((l, at) => (l.op === "revoke" ? [[l.device, at] as const] : []))) });
+
+function disputedIn(list: Indexed, other: Indexed): string[] {
+  const shared = sharedLength(list.links, other.links);
+  const adders = addersPast(list.links, shared);
+  return [...list.revokes].flatMap(([device, at]) => {
+    if (at < shared) return [];
+    const signer = list.links[at]!.pk;
+    return (other.revokes.get(adders.get(signer) ?? signer) ?? -1) >= shared ? [device] : [];
+  });
+}
+
+export function standingsIn(lists: readonly Links[]): Map<string, "removed" | "paused"> {
+  const all = lists.map(indexed);
+  const out = new Map<string, "removed" | "paused">();
+  for (const list of all) {
+    const disputed = new Set(all.flatMap((other) => (other === list ? [] : disputedIn(list, other))));
+    for (const device of list.revokes.keys()) if (!disputed.has(device) || !out.has(device)) out.set(device, disputed.has(device) ? "paused" : "removed");
+  }
+  return out;
+}
+
+export const standingIn = (lists: readonly Links[], pk: string): Standing => standingsIn(lists).get(pk) ?? null;
+
+export interface Held {
+  devices: ReadonlyMap<string, string>;
+  approvals: ReadonlyMap<string, string>;
+}
+
+function answersFrom(kept: Links, branches: readonly Links[]): Map<string, number> {
+  const from = new Map<string, number>();
+  for (const b of branches) {
+    const shared = sharedLength(kept, b);
+    for (const l of b.slice(shared)) if (l.op === "revoke") from.set(l.device, Math.min(shared, from.get(l.device) ?? shared));
+  }
+  return from;
+}
+
+export function heldIn(kept: Links, branches: readonly Links[]): Held {
+  const from = answersFrom(kept, branches);
+  const devices = new Map<string, string>();
+  const approvals = new Map<string, string>();
+  const roots = new Map<string, string>();
+  const approvers = new Set<string>();
+  for (const [at, l] of kept.entries()) {
+    const root = roots.get(l.pk) ?? ((from.get(l.pk) ?? Infinity) <= at ? l.pk : null);
+    if (l.op === "add") {
+      if (root) devices.set(l.device, root);
+      if (root) roots.set(l.device, root);
+      if (l.approve) approvers.add(l.device);
+    } else if (l.op === "approve") {
+      if (root && !approvers.has(l.device)) {
+        approvals.set(l.device, root);
+        if (!roots.has(l.device)) roots.set(l.device, root);
+      } else if (!root && approvals.delete(l.device) && !devices.has(l.device)) roots.delete(l.device);
+      approvers.add(l.device);
+    } else if (l.op === "revoke") {
+      devices.delete(l.device);
+      approvals.delete(l.device);
+      if (root || (from.get(l.device) ?? Infinity) > at) continue;
+      from.delete(l.device);
+      for (const m of [devices, approvals, roots]) for (const [device, by] of m) if (by === l.device) m.delete(device);
+    }
+  }
+  return { devices, approvals };
+}
+
+const BRANCHES_MAX = 16;
+const BRANCHES_PER_DEVICE = 4;
+const BY_PERSON = -1;
+
+interface Effect {
+  standings: ReadonlyMap<string, "removed" | "paused">;
+  held: Held;
+}
+
+const effectOf = (kept: Links, branches: readonly Links[]): Effect => ({ standings: standingsIn([kept, ...branches]), held: heldIn(kept, branches) });
+
+const rises = (was: Effect, now: Effect, pk: string): boolean => now.standings.get(pk) !== was.standings.get(pk) && was.standings.get(pk) !== "removed";
+
+function newlyHeld(was: Held, now: Held): Set<string> {
+  const past = (before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>) => [...after].flatMap(([device, root]) => (before.has(device) ? [] : [root]));
+  return new Set([...past(was.devices, now.devices), ...past(was.approvals, now.approvals)]);
+}
+
+function removersIn(kept: Links, was: Effect, now: Effect, branch: Links, me: string | null): number[] {
+  const shared = sharedLength(kept, branch);
+  const added = new Map(kept.flatMap((l, at) => (l.op === "add" ? [[l.device, at] as const] : [])));
+  const adders = addersPast(branch, shared);
+  const holds = newlyHeld(was.held, now.held);
+  const signers = branch
+    .slice(shared)
+    .filter((l) => l.op === "revoke" && (l.device === me || added.has(l.device)) && (rises(was, now, l.device) || holds.has(l.device)))
+    .map((l) => (l.pk === l.person ? BY_PERSON : (added.get(adders.get(l.pk) ?? l.pk) ?? kept.length)));
+  return [...new Set(signers)].sort((a, b) => a - b);
+}
+
+function chargedTo(kept: Links, branches: readonly Links[], me: string | null): number[] {
+  const charged: number[] = [];
+  let was = effectOf(kept, []);
+  for (const [i, b] of branches.entries()) {
+    const now = effectOf(kept, branches.slice(0, i + 1));
+    const free = removersIn(kept, was, now, b, me).find((s) => s === BY_PERSON || charged.filter((c) => c === s).length < BRANCHES_PER_DEVICE);
+    charged.push(free ?? Infinity);
+    was = now;
+  }
+  return charged;
+}
+
+export function addBranch(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], links: DeviceLink[], me: string | null = null): DeviceLink[][] | null {
+  if (!removersIn(kept, effectOf(kept, branches), effectOf(kept, [...branches, links]), links, me).length) return null;
+  const next = [...branches.filter((b) => !continuesList(links, b)), links];
+  const ages = chargedTo(kept, next, me);
+  if (ages.at(-1) === Infinity) return null;
+  if (next.length <= BRANCHES_MAX) return next;
+  const out = ages.lastIndexOf(Math.max(...ages));
+  return out === next.length - 1 ? null : next.filter((_, i) => i !== out);
+}
+
 export function listedComputer(list: DeviceList, pk: string, now = Date.now()): Device | null {
   const d = currentDevice(list, pk, now);
   return d && d.as === "computer" ? d : null;
