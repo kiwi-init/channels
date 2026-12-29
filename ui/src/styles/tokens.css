@@ -70,6 +70,7 @@
 }
 
 :root {
+  --pane-gap: 6px;
   font-size: calc(var(--text-scale, 1) * 100%);
   color-scheme: dark;
   --bg: #111113;
@@ -303,6 +304,7 @@
 }
 
 :root[data-ui="v2"] {
+  --display: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, var(--cjk), serif;
   --ground: light-dark(rgb(255 255 255), rgb(19 19 19));
   --ink: light-dark(rgb(20 20 19), rgb(250 249 245));
   --muted: light-dark(rgb(115 114 108), rgb(194 192 182));

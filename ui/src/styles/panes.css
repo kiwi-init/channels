@@ -158,10 +158,6 @@
   }
 }
 
-:root {
-  --pane-gap: 6px;
-}
-
 .content:has(> .panes) {
   background: none;
 }

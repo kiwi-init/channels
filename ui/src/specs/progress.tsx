@@ -1,4 +1,5 @@
 import "~/i18n/en/specs"
+import "~/styles/tasks.css"
 import { useState, type CSSProperties } from "react"
 
 import { tickDoneWhen } from "@kiwi/core/state.ts"
