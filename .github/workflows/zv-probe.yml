@@ -10,6 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest]
+        gtk: [new]
+        include:
+          - { os: ubuntu-24.04, gtk: old }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -21,6 +24,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -qy xvfb xdotool x11-utils libwebkit2gtk-4.1-0 libayatana-appindicator3-1 gir1.2-webkit2-4.1 python3-gi > /dev/null
+          if [ "${{ matrix.gtk }}" = old ]; then
+            v=2.44.0-2
+            sudo apt-get install -qy --allow-downgrades libwebkit2gtk-4.1-0=$v libjavascriptcoregtk-4.1-0=$v gir1.2-webkit2-4.1=$v gir1.2-javascriptcoregtk-4.1=$v
+          fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           gh release download v2026.12.12 -R kiwi-init/channels -p '*linux-x86_64.AppImage' -D old && chmod +x old/*.AppImage
           (timeout 25 xvfb-run -a old/*.AppImage --appimage-extract-and-run > app.log 2>&1 || true); tail -5 app.log
