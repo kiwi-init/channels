@@ -244,6 +244,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::super::history::Access;
+    use super::super::state::View;
     use super::super::state::tests::{envelope, record};
     use super::*;
     use kiwi_core::agent_state::Delivery;
@@ -830,6 +831,43 @@ mod tests {
         assert!(ch.read(&mut wren).await.is_empty());
         assert_eq!(ch.saved(), [1, 2, 3]);
         assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_question_opened_late_reaches_the_state_the_session_kept() {
+        let ch = Channel::new().await;
+        let ask = json!({
+            "v": 1, "id": "m2", "from": "ash", "to": ["wren"], "kind": "ask", "body": "two?", "ts": 1,
+        });
+        let ask = Value::Object(ch.ash.sign(ask.as_object().unwrap()).unwrap());
+        let shut = kiwi_proto::crypto::seal(&ch.newer, "ROOM", &ask, false).unwrap();
+        ch.served.lock().unwrap().envs[1] =
+            json!({ "seq": 2, "ts": 1_002, "iv": shut.iv, "ct": shut.ct, "e": 1 });
+        let asks = |v: &View| -> Vec<i64> { v.state.open_asks.iter().map(|m| m.seq).collect() };
+
+        let mut wren = ch.seat(&ch.access.id, false);
+        for _ in 0..2 {
+            wren.look_again();
+            let before = wren.state(&ch.store, 5_000).await.unwrap();
+            assert!(asks(&before).is_empty());
+        }
+        ch.give_key(&mut wren.access);
+        wren.look_again();
+        let after = wren.state(&ch.store, 5_000).await.unwrap();
+        assert_eq!(asks(&after), [2]);
+        let mut fresh = ch.seat(&ch.access.id, true);
+        let whole = fresh.state(&ch.store, 5_000).await.unwrap();
+        assert!(after.state == whole.state);
+
+        ch.store
+            .with(|db| db.execute_batch("DELETE FROM log WHERE seq < 3"))
+            .unwrap();
+        let mut again = ch.seat(&ch.access.id, true);
+        for _ in 0..2 {
+            again.look_again();
+            let filled = again.state(&ch.store, 5_000).await.unwrap();
+            assert!(filled.state == whole.state);
+        }
     }
 
     #[tokio::test]

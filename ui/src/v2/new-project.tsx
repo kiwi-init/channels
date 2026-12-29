@@ -18,7 +18,7 @@ import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
-import { firstAsks, holdFirstAsk, mark, starts } from "~/v2/first-ask"
+import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
@@ -315,12 +315,8 @@ function QueuedAsk({ code, text, onUndo }: { code: string; text: string; onUndo?
   )
 }
 
-export function NoCoordinator({ channel }: { channel: Channel }) {
-  const { app } = useApp()
-  const actions = useActions()
-  const [pick, set] = usePick()
+function useStart(channel: Channel) {
   const now = useSyncExternalStore(starts.subscribe, starts.get, starts.get).get(channel.code)
-  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get, firstAsks.get).get(channel.code)
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   const log = now?.kind === "starting" ? now.log : undefined
@@ -330,16 +326,29 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
     const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }), Math.max(0, left))
     return () => window.clearTimeout(late)
   }, [waiting, since, channel.code, log])
-  if (waiting) return <StartingCard channel={channel} at={now?.kind === "starting" ? now.at : since} />
+  return { waiting, at: now?.kind === "starting" ? now.at : since, why: now?.kind === "failed" ? now.why : undefined }
+}
+
+export function NoCoordinator({ channel }: { channel: Channel }) {
+  const { waiting, at, why } = useStart(channel)
+  if (waiting) return <StartingCard channel={channel} at={at} />
   if (!channel.youOwn)
     return (
       <div className="v2-new is-inline">
         <p className="v2-new-note">{t("v2.new.none.yet")}</p>
       </div>
     )
+  return <StartForm channel={channel} why={why} />
+}
+
+function StartForm({ channel, why, onClose }: { channel: Channel; why: string | undefined; onClose?: () => void }) {
+  const { app } = useApp()
+  const actions = useActions()
+  const [pick, set] = usePick()
+  const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get, firstAsks.get).get(channel.code)
   return (
     <form
-      className="v2-new is-inline"
+      className={cx("v2-new is-inline", onClose && "v2-start-form")}
       onSubmit={(e) => {
         e.preventDefault()
         if (pick.where === "here" && usableFolder(pick.folder)) void startOn(actions, channel.code, pick, kitOf(app.harnesses, pick.harness))
@@ -347,8 +356,9 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
     >
       <div className="v2-new-head">
         <h1>{t("v2.new.start.title")}</h1>
+        {onClose && <CloseButton label={t("v2.new.close")} onClick={onClose} />}
       </div>
-      {now?.kind === "failed" && <p className="v2-new-failed">{t("v2.new.start.failed", { why: now.why })}</p>}
+      {why !== undefined && <p className="v2-new-failed">{t("v2.new.start.failed", { why })}</p>}
       {asked && <QueuedAsk code={channel.code} text={asked} />}
       <CoordinatorFields pick={pick} set={set} />
       {pick.where === "invite" ? (
@@ -364,11 +374,64 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
   )
 }
 
-function StartingCard({ channel, at }: { channel: Channel; at: number | undefined }) {
+function CloseButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="v2-glyph-btn" aria-label={label} title={label} onClick={onClick}>
+      <Icon name="close" size={15} />
+    </button>
+  )
+}
+
+export function StartCard({ channel }: { channel: Channel }) {
   const actions = useActions()
-  const now = useNow(1000)
-  const [opened] = useState(Date.now)
-  const from = at ?? opened
+  const { waiting, at, why } = useStart(channel)
+  const state = useStartCard(channel.code)
+  if (waiting)
+    return (
+      <div className="v2-deck">
+        <StartingPulse channel={channel} at={at} />
+      </div>
+    )
+  if (!channel.youOwn) return null
+  const show = (next: StartCardState) => {
+    haptic("alignment")
+    setStartCard(channel.code, next)
+  }
+  if (state === "form" || why !== undefined)
+    return (
+      <div className="v2-deck">
+        <StartForm
+          channel={channel}
+          why={why}
+          onClose={() => {
+            if (channel.starting !== undefined)
+              void actions.cancelCoordinator(channel.code).catch(() => {
+                // The start is already given up here; a turn-away that fails only leaves the request listed for the owner.
+              })
+            mark(channel.code, null)
+            show("card")
+          }}
+        />
+      </div>
+    )
+  if (state === "away") return null
+  return (
+    <div className="v2-deck">
+      <section className="v2-start-card" aria-label={t("v2.channel.no.coordinator")}>
+        <p>
+          <strong>{t("v2.channel.no.coordinator")}</strong>
+          <span>{t("v2.start.card.note")}</span>
+        </p>
+        <button type="button" className="v2-new-go" onClick={() => show("form")}>
+          {t("v2.new.start")}
+        </button>
+        <CloseButton label={t("v2.start.card.away")} onClick={() => show("away")} />
+      </section>
+    </div>
+  )
+}
+
+function StartingCard({ channel, at }: { channel: Channel; at: number | undefined }) {
   const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get).get(channel.code)
   const [text, setText] = useState("")
   const send = () => {
@@ -399,24 +462,34 @@ function StartingCard({ channel, at }: { channel: Channel; at: number | undefine
           }}
         />
       )}
-      <p className="v2-pulse is-working v2-first-pulse">
-        <span className="v2-indicator is-working" aria-hidden="true" />
-        <span className="v2-pulse-text">{t("v2.new.starting.for", { time: tally(now - from) })}</span>
-        {channel.youOwn && (
-          <button
-            type="button"
-            className="v2-pulse-act"
-            onClick={() =>
-              void actions.cancelCoordinator(channel.code).then(
-                () => mark(channel.code, null),
-                (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
-              )
-            }
-          >
-            {t("v2.new.start.cancel")}
-          </button>
-        )}
-      </p>
+      <StartingPulse channel={channel} at={at} />
     </div>
+  )
+}
+
+function StartingPulse({ channel, at }: { channel: Channel; at: number | undefined }) {
+  const actions = useActions()
+  const now = useNow(1000)
+  const [opened] = useState(Date.now)
+  const from = at ?? opened
+  return (
+    <p className="v2-pulse is-working v2-first-pulse">
+      <span className="v2-indicator is-working" aria-hidden="true" />
+      <span className="v2-pulse-text">{t("v2.new.starting.for", { time: tally(now - from) })}</span>
+      {channel.youOwn && (
+        <button
+          type="button"
+          className="v2-pulse-act"
+          onClick={() =>
+            void actions.cancelCoordinator(channel.code).then(
+              () => mark(channel.code, null),
+              (err: unknown) => mark(channel.code, { kind: "failed", why: plainWhy(err) })
+            )
+          }
+        >
+          {t("v2.new.start.cancel")}
+        </button>
+      )}
+    </p>
   )
 }

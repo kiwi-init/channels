@@ -287,6 +287,11 @@ fn webhook(shared: &Arc<Shared>, c: &CmdParams, alias: &str, me: &str) -> Out {
             "usage: printf %s \"$AUTHORIZATION\" | kiwi wake webhook https://… (or: kiwi wake webhook off)",
         ));
     }
+    if !crate::session::http::callable(url) {
+        return Err(fail(
+            "Kiwi can't call that address, so nothing was saved. It has to look like https://host/path or https://host:port/path, without a user name or spaces.",
+        ));
+    }
     let piped = arg_str(c, "stdin").trim().to_string();
     let host = url["https://".len()..]
         .split(['/', '?', '#'])
@@ -321,4 +326,33 @@ fn webhook(shared: &Arc<Shared>, c: &CmdParams, alias: &str, me: &str) -> Out {
 
 fn arg_str<'a>(c: &'a CmdParams, k: &str) -> &'a str {
     c.args.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_webhook_address_kiwi_cannot_call_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = crate::Daemon::start(dir.path(), crate::Plugins::default())
+            .await
+            .unwrap();
+        let set = |url: &str| {
+            let c = CmdParams {
+                args: Map::from_iter([("_".into(), json!(["wake", "webhook", url]))]),
+                ..CmdParams::default()
+            };
+            webhook(&daemon.shared, &c, "main", "wren")
+        };
+        let saved = || config::load(dir.path()).unwrap().get("wakeHooks").cloned();
+        for url in ["https://", "https://me@example.test/", "https://a b/"] {
+            assert!(set(url).is_err(), "{url}");
+            assert_eq!(saved(), None);
+        }
+        assert!(set("https://example.test/routine").is_ok());
+        assert!(saved().is_some());
+        daemon.shared.stop();
+        daemon.wait().await;
+    }
 }
