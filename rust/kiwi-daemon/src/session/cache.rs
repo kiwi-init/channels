@@ -368,7 +368,14 @@ impl Store {
                 };
                 saved.set_aside(&tx, room, json!({"log": log, "base": base, "files": files}))?;
             }
-            let trusted = unopened.filter(|_| !distrusted);
+            let mut trusted = unopened.filter(|_| !distrusted);
+            if let Some(waiting) = &mut trusted {
+                let n = saved.base.as_ref().map_or(0, base_n);
+                if waiting.range(..=n).next().is_some() {
+                    *waiting = waiting.split_off(&(n + 1));
+                    write_unopened(&tx, room, waiting)?;
+                }
+            }
             if trusted.is_none() {
                 delete_saved(&tx, room)?;
                 (saved.log, saved.base) = (vec![], None);
@@ -510,14 +517,17 @@ impl Store {
         room: &str,
         new: &BTreeMap<i64, i64>,
         gone: &BTreeSet<i64>,
-    ) -> Result<()> {
+    ) -> Result<BTreeSet<i64>> {
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut waiting = read_unopened(&tx, room)?;
+            let n = Saved::read(&tx, room)?.base.as_ref().map_or(0, base_n);
+            let covered: BTreeSet<i64> = new.range(..=n).map(|(seq, _)| *seq).collect();
             waiting.extend(new);
-            waiting.retain(|seq, _| !gone.contains(seq));
+            waiting.retain(|seq, _| !gone.contains(seq) && !covered.contains(seq));
             write_unopened(&tx, room, &waiting)?;
-            tx.commit()
+            tx.commit()?;
+            Ok(covered)
         })
     }
 

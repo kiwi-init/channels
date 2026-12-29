@@ -1033,6 +1033,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_older_message_that_waited_wakes_a_quiet_listener_once_its_key_is_here() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(850, |seq| ("wren", format!("note {seq}"))).await;
+        let (home, d) = ch.daemon().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = crate::session::state::tests::envelope(&ch.ash, &newer, 11, "@wren look");
+        waits["e"] = serde_json::json!(1);
+        ch.kept.lock().unwrap().envs[10] = waits;
+        let shared = d.shared.clone();
+        let mut plan = plan_for_test(home.path(), None);
+        plan.who.harness = Some("pi".into());
+        plan.acked = Some(Acked {
+            landed: None,
+            refused: None,
+        });
+        let keyed = async {
+            let seat = shared.session("main", "wren").unwrap();
+            while !seat.lock().await.waits_for_a_key() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut s = seat.lock().await;
+            s.access.keys.insert("1".into(), serde_json::json!(newer));
+            s.access.epoch = 1;
+        };
+        let both = async { tokio::join!(run(&shared, &plan, None), keyed).0 };
+        let woken = tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .expect("nothing woke the listener");
+        assert!(woken.stderr.unwrap().contains("@wren look"));
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
     async fn an_older_message_wakes_the_listener_of_a_quiet_channel() {
         a_quiet_channel(false).await;
     }

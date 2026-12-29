@@ -410,7 +410,7 @@ impl Session {
             return Next::Fetch { to, end };
         }
         drop(scan.running.take());
-        match scan.found.is_empty() && scan.gone.is_none() {
+        match scan.found.is_empty() && scan.gone.is_none() && scan.waits.is_empty() {
             true => Next::Over,
             false => Next::Ready,
         }
@@ -809,6 +809,44 @@ pub(crate) mod tests {
         }
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
         assert_eq!(seqs(&u), [12]);
+    }
+
+    #[tokio::test]
+    async fn a_message_that_waits_is_kept_while_a_hidden_letter_holds_the_trim_back() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        let hidden = json!({
+            "op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA",
+        });
+        let head = 13 + super::super::unopened::WAITS_BEHIND;
+        {
+            let mut kept = ch.kept.lock().unwrap();
+            kept.envs[11] = waits;
+            kept.envs[13] = ch.event(14, hidden);
+            kept.envs
+                .push(envelope(&ch.ash, &ch.key, head, "said last"));
+        }
+        let wren = ch.seat(&ch.wren);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [11, 13]);
+        ch.take(&wren, &u, None).await;
+        assert!(wren.lock().await.base.is_none());
+        assert_eq!(ch.store.unopened("ROOM").unwrap(), [(12, 1)].into());
+        assert_eq!(ch.cursor(), 11);
+
+        let after = ch.seat(&ch.wren);
+        {
+            let mut s = after.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.look(&after, &for_me()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&after, &u, None).await;
+        assert_eq!(ch.cursor(), 14);
+        assert!(ch.store.unopened("ROOM").unwrap().is_empty());
     }
 
     #[tokio::test]

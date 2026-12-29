@@ -14,6 +14,7 @@ pub(super) struct Unopened {
     noted: BTreeSet<i64>,
     settled: BTreeSet<i64>,
     closed: BTreeSet<i64>,
+    covered: BTreeSet<i64>,
     keys_asked_at: Option<i64>,
 }
 
@@ -102,15 +103,16 @@ impl Session {
             return vec![];
         };
         self.unopened.noted.retain(|seq| noted.contains_key(seq));
-        let gone = |seq: &i64| !self.unopened.noted.contains(seq);
+        let gone =
+            |seq: &i64| !self.unopened.noted.contains(seq) && !self.unopened.covered.contains(seq);
         if !self.unopened.waiting.keys().any(gone) {
             return vec![];
         }
-        let rows = store
-            .log_load(&self.home, &room)
-            .map(|l| l.log)
-            .unwrap_or_default();
-        let found: Vec<Message> = rows
+        let Ok(saved) = store.log_load(&self.home, &room) else {
+            return vec![];
+        };
+        let found: Vec<Message> = saved
+            .log
             .into_iter()
             .filter_map(|m| serde_json::from_value::<Message>(m).ok())
             .filter(|m| self.unopened.waiting.contains_key(&m.seq))
@@ -196,17 +198,22 @@ impl Session {
             .unopened
             .waiting
             .iter()
-            .filter(|(seq, _)| !self.unopened.noted.contains(seq))
+            .filter(|(seq, _)| {
+                !self.unopened.noted.contains(seq) && !self.unopened.covered.contains(seq)
+            })
             .map(|(seq, e)| (*seq, *e))
             .collect();
-        let noted = new.is_empty()
-            || store
-                .note_unopened(&self.access.room, &new, &BTreeSet::new())
-                .is_ok();
-        if noted {
-            self.unopened.noted.extend(new.keys());
+        if new.is_empty() {
+            return true;
         }
-        noted
+        let done = store.note_unopened(&self.access.room, &new, &BTreeSet::new());
+        let Ok(covered) = done else {
+            return false;
+        };
+        let noted = new.into_keys().filter(|seq| !covered.contains(seq));
+        self.unopened.noted.extend(noted);
+        self.unopened.covered.extend(covered);
+        true
     }
 
     pub(super) fn keep_reopened(&mut self, store: &Store, log: &[Message]) {
@@ -612,6 +619,44 @@ mod tests {
         assert_eq!(trims_at(2 + WAITS_BEHIND), (vec![(2, 1)], false));
         assert_eq!(trims_at(3 + WAITS_BEHIND), (vec![(2, 1)], true));
         assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_still_running_does_not_put_back_a_note_another_one_trimmed_past() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut wren).await, [1, 3]);
+        let row = json!({ "seq": 3 + WAITS_BEHIND });
+        ch.store.log_append("ROOM", &[row]).unwrap();
+        let base = json!({ "n": 2 });
+        let trim = Change::Trim { base: &base };
+        assert!(ch.store.log_change("ROOM", trim).unwrap());
+        for _ in 0..2 {
+            assert!(ch.read(&mut wren).await.is_empty());
+            assert!(ch.noted().is_empty());
+        }
+        assert_eq!(ch.cursor("wren"), Some(1));
+        ch.give_key(&mut wren.access);
+        assert_eq!(ch.read(&mut wren).await, [2]);
+        assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_the_saved_base_covers_is_not_noted_and_an_old_note_of_it_goes() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut wren).await, [1, 3]);
+        assert_eq!(ch.noted(), [(2, 1)]);
+        let base = json!({ "n": 2 });
+        let keep = Change::KeepBase { base: &base };
+        assert!(ch.store.log_change("ROOM", keep).unwrap());
+        let home = tempfile::tempdir().unwrap();
+        let loaded = ch.store.log_load(home.path(), "ROOM").unwrap();
+        assert!(loaded.unopened.is_empty() && ch.noted().is_empty());
+        let new = BTreeMap::from([(2, 1), (4, 1)]);
+        let covered = ch.store.note_unopened("ROOM", &new, &BTreeSet::new());
+        assert_eq!(covered.unwrap(), [2].into());
+        assert_eq!(ch.noted(), [(4, 1)]);
     }
 
     #[tokio::test]
