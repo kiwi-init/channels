@@ -650,10 +650,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [apart, messages, roomId])
   const takenOver = useRef(false)
   useEffect(() => {
-    if (takenOver.current || !caughtUp || !writer) return
+    if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
     takenOver.current = true
-    markSeenIn(roomId, asidesRead(messages, state, me, seenIn(roomId), writer))
-  }, [caughtUp, writer, messages, state, me, roomId])
+    markSeenIn(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt))
+  }, [caughtUp, writer, asidesAt, messages, state, me, roomId])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))

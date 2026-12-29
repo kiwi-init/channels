@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { roomSeenKey } from "@kiwi/app/rooms.ts"
-import { seenAt, seenIn } from "@kiwi/app/threads.ts"
+import { asideKey, markSeenIn, seenAt, seenIn } from "@kiwi/app/threads.ts"
 import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
 
 const keyOf = (room: string): string => `kiwi:asides-from:${room}`
@@ -39,6 +39,7 @@ export function splitAsides(room: string): void {
 export function readTogether(room: string, upTo: number): void {
   const was = asidesFrom(room)
   if (was !== undefined && upTo > was) keep(room, upTo)
+  markSeenIn(room, Object.fromEntries(Object.keys(seenIn(room)).flatMap((key) => (key.startsWith(asideKey("")) ? [[key, upTo]] : []))))
 }
 
 export function useAsidesFrom(room: string): number | undefined {

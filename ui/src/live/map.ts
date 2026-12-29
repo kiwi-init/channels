@@ -300,8 +300,8 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 
 export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
   return (m) => {
-    const agent = m.seq > asidesFrom ? writer(m) : undefined
-    return agent === undefined ? undefined : Math.max(asidesFrom, seenAt(seen, asideKey(agent)))
+    const agent = writer(m)
+    return agent === undefined ? undefined : seenAt(seen, asideKey(agent), asidesFrom)
   }
 }
 
@@ -371,7 +371,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     if (!other) continue
-    const read = Math.max(asidesFrom, seenAt(seen, asideKey(other)))
+    const read = seenAt(seen, asideKey(other), asidesFrom)
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
     asides.set(other, read)

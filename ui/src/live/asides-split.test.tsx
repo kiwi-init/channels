@@ -265,12 +265,19 @@ test("in a channel that never had an orchestrator, a post read on another device
   expect(ch.one()).toEqual({ unread: 0, fresh: [] })
 })
 
-test("a new device tells the others nothing about agents' posts it never showed", async () => {
+test("a new device tells the others nothing about agents' posts it never showed, and takes over which ones are unread", async () => {
   const log = [said(10), said(20), said(30, "owl")]
   const ch = await opened("split-new-device", { messages: log, lead: "owl" })
   await ch.show(general)
   await act(async () => markSeenIn("split-new-device", { main: 30, "aside:win": 10 }))
   expect(seenIn("split-new-device")).toMatchObject({ main: 30, "aside:win": 10 })
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+  await ch.now({ messages: log, lead: null }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await ch.show(general)
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
+  await ch.now({ messages: log, lead: "owl" }, null)
+  expect(ch.win()?.unread).toBe(0)
 })
 
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {

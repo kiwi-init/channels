@@ -24,10 +24,10 @@ export function marksOf(state: ChannelState, where: Where, me: string, upTo: num
   return other && !isPerson(other) ? { ...here, [asideKey(where.with)]: upTo } : here
 }
 
-export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf): Record<string, number> {
+export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
   const marks: Record<string, number> = {}
   for (const m of messages) {
-    const agent = writer(m)
+    const agent = m.seq > from ? writer(m) : undefined
     if (agent !== undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
   }
   return marks
