@@ -8,7 +8,7 @@ import type { ChannelState, Task } from "../../../packages/core/src/state/types.
 import { similarOpenTasks, titlesLookAlike, parseTaskId, openRound, verdictRefusal, landingRefusal, landingReopens, reviewClaimRefusal, reviewMoveRefusal, revisedOut } from "../../../packages/core/src/state/tasks.ts";
 import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo } from "../../../packages/core/src/state/places.ts";
 import { roomName, specRoom, findRoom } from "../../../packages/core/src/state/rooms.ts";
-import { specTitleOf, specTitle, doneWhen, tickDoneWhen, changedSinceApproval, specStage, specQueue, freeAgents, onSpec, unansweredComments, closesOnItsOwn, taskSpecRefusal } from "../../../packages/core/src/state/specs.ts";
+import { specTitleOf, doneWhen, tickDoneWhen, changedSinceApproval, specStage, specQueue, freeAgents, onSpec, unansweredComments, closesOnItsOwn, taskSpecRefusal } from "../../../packages/core/src/state/specs.ts";
 import { askOfMessage, askGroups, heldBy, handedTo, leadForAsk, leadHoldsFor, readHandedOver, handedOver, directThreadStart, askRefusal, openAsksOnWork, decidedOnWork } from "../../../packages/core/src/state/asks.ts";
 import { noReviewer, resetLine, resetRefusal } from "../../../packages/core/src/state/reset.ts";
 import { rolled, tick, timedStep, waitActive, nudge, wakeGot, partyOfKey, waitEndedBy } from "../../../packages/core/src/state/clocks.ts";
@@ -98,12 +98,11 @@ const WORDS = ["box", "big box", "toggle", "", "  ", "two", "C", "nothing here",
 const specText = SPECS.map((text, i) => ({
   text,
   title: specTitleOf(text),
-  titled: specTitle({ text, ask: 100 + i }, i % 3 === 0 ? undefined : i % 3 === 1 ? { words: `words ${i}` } : { goal: `goal ${i}`, words: "w" }),
   done: doneWhen(text),
   ticks: WORDS.map((w) => [w, tickDoneWhen(text, w, true), tickDoneWhen(text, w, false)]),
   changed: SPECS.map((other) => changedSinceApproval({ text, approved: { seq: 1, by: "x", at: 0, v: 1, text: other } })),
-  room: specRoom(new Map(), { ask: 100 + i, text }, i % 2 ? { words: "the words", goal: undefined } as never : undefined, "jo", 5),
-  roomTaken: specRoom(new Map([["r", { id: "r", name: specRoom(new Map(), { ask: 100 + i, text }, undefined, "jo", 5).name, createdBy: "x", at: 1 }]]), { ask: 100 + i, text }, undefined, "jo", 5),
+  room: specRoom(new Map(), { ask: 100 + i, text }, "jo", 5),
+  roomTaken: specRoom(new Map([["r", { id: "r", name: specRoom(new Map(), { ask: 100 + i, text }, "jo", 5).name, createdBy: "x", at: 1 }]]), { ask: 100 + i, text }, "jo", 5),
 }));
 
 const HANDED_BODIES = [

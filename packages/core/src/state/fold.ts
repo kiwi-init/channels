@@ -504,7 +504,7 @@ export function cursor(
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
     if (!spec || spec.room || (roomOf.get(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeOf.get(ask) ?? MAIN).kind !== "main") return;
-    const room = rooms.get(specRoomId(ask)) ?? withoutDeletedName(specRoom(rooms, spec, askHeads.get(ask), by, at), deleted);
+    const room = rooms.get(specRoomId(ask)) ?? withoutDeletedName(specRoom(rooms, spec, by, at), deleted);
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
   };

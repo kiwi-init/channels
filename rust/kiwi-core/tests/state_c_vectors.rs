@@ -34,7 +34,7 @@ use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
 use kiwi_core::state::rooms::{find_room, room_name, spec_room};
 use kiwi_core::state::specs::{
     changed_since_approval, closes_on_its_own, done_when, free_agents, on_spec, spec_queue,
-    spec_stage, spec_title, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
+    spec_stage, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
 };
 use kiwi_core::state::tasks::{
     FromWho, LandingChange, VerdictEv, landing_refusal, landing_reopens, open_round, parse_task_id,
@@ -42,7 +42,7 @@ use kiwi_core::state::tasks::{
     verdict_refusal,
 };
 use kiwi_core::state::types::{
-    AskHead, MemberKind, Place, Room, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
+    MemberKind, Place, Room, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
 };
 use kiwi_core::steps::StepEdit;
 use kiwi_core::task_snapshot::{SnapshotFacts, snapshot_lines, well_formed_snapshot};
@@ -187,17 +187,6 @@ fn titles_and_ids() {
     d.done();
 }
 
-fn dummy_head(words: Option<&str>, goal: Option<&str>) -> AskHead {
-    AskHead {
-        id: 1,
-        by: "x".into(),
-        words: words.unwrap_or("").into(),
-        at: 0,
-        goal: goal.map(Into::into),
-        goal_by: None,
-    }
-}
-
 fn approved_spec(text: &str, approved: &str) -> Spec {
     Spec {
         ask: 1,
@@ -249,16 +238,6 @@ fn spec_text_rules() {
             json!(spec_title_of(text)),
             &x["title"],
         );
-        let head = match i % 3 {
-            0 => None,
-            1 => Some(dummy_head(Some(&format!("words {i}")), None)),
-            _ => Some(dummy_head(Some("w"), Some(&format!("goal {i}")))),
-        };
-        d.eq(
-            &format!("specTitle #{i}"),
-            json!(spec_title(ask, text, head.as_ref())),
-            &x["titled"],
-        );
         d.eq(&format!("doneWhen #{i}"), j(done_when(text)), &x["done"]);
         for t in x["ticks"].as_array().unwrap() {
             let w = s(&t[0]);
@@ -282,11 +261,10 @@ fn spec_text_rules() {
             json!(changed),
             &x["changed"],
         );
-        let head = (i % 2 == 1).then(|| dummy_head(Some("the words"), None));
-        let room = spec_room(&OMap::new(), ask, text, head.as_ref(), "jo", 5);
+        let room = spec_room(&OMap::new(), ask, text, "jo", 5);
         d.eq(&format!("specRoom #{i}"), j(&room), &x["room"]);
         let mut rooms = OMap::new();
-        let plain = spec_room(&OMap::new(), ask, text, None, "jo", 5);
+        let plain = spec_room(&OMap::new(), ask, text, "jo", 5);
         rooms.insert(
             "r".to_owned(),
             Room {
@@ -304,7 +282,7 @@ fn spec_text_rules() {
         );
         d.eq(
             &format!("specRoom taken #{i}"),
-            j(spec_room(&rooms, ask, text, None, "jo", 5)),
+            j(spec_room(&rooms, ask, text, "jo", 5)),
             &x["roomTaken"],
         );
     }

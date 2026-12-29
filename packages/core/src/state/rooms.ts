@@ -1,8 +1,8 @@
 import type { Frozen } from "./types.ts";
 import { inlineText } from "../membership.ts";
 import { GENERAL_ROOM, MAX_ROOM_NAME, type Message } from "../protocol.ts";
-import { specTitle } from "./specs.ts";
-import type { AskHead, ChannelState, Room, Spec } from "./types.ts";
+import { specTitleOf } from "./specs.ts";
+import type { ChannelState, Room, Spec } from "./types.ts";
 
 export const roomOfMessage = (state: Pick<ChannelState, "roomOf">, m: Pick<Message, "seq" | "room">): string => state.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM;
 
@@ -22,10 +22,10 @@ export const specRoomId = (ask: number): string => `spec:${ask}`;
 
 export const withoutDeletedName = (room: Room, deleted: ReadonlyMap<number, number>): Room => (room.spec !== undefined && deleted.has(room.spec) ? { ...room, name: `spec-${room.spec}` } : room);
 
-export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, head: Pick<AskHead, "goal" | "words"> | undefined, by: string, at: number): Room {
+export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, by: string, at: number): Room {
   const id = specRoomId(spec.ask);
   const slug =
-    specTitle(spec, head)
+    (specTitleOf(spec.text) ?? "")
       .toLowerCase()
       .replace(SLUG_RE, "-")
       .replace(/^-+|-+$/g, "")

@@ -8,8 +8,8 @@ use serde_json::Value;
 use crate::js;
 use crate::membership::inline_text;
 use crate::serde_util::OMap;
-use crate::state::specs::spec_title;
-use crate::state::types::{AskHead, ChannelState, Room};
+use crate::state::specs::spec_title_of;
+use crate::state::types::{ChannelState, Room};
 use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME};
 
 /// `roomOfMessage`: `m` as its seq and room.
@@ -80,16 +80,9 @@ pub fn without_deleted_name(mut room: Room, deleted: &OMap<i64, i64>) -> Room {
 }
 
 /// `specRoom`: the room a spec's talk goes in. `spec` as its ask and text.
-pub fn spec_room(
-    rooms: &OMap<String, Room>,
-    ask: i64,
-    text: &str,
-    head: Option<&AskHead>,
-    by: &str,
-    at: i64,
-) -> Room {
+pub fn spec_room(rooms: &OMap<String, Room>, ask: i64, text: &str, by: &str, at: i64) -> Room {
     let id = spec_room_id(ask);
-    let slug = slugged(&spec_title(ask, text, head));
+    let slug = slugged(&spec_title_of(text).unwrap_or_default());
     let slug = slug.trim_matches('-');
     let slug = &slug[..slug.len().min(MAX_ROOM_NAME)];
     let slug = slug.trim_end_matches('-');

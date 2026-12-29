@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
-import { fold, handedOver, type Roster } from "@kiwi/core/state.ts"
+import { fold, handedOver, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts"
 import { asksOf, tasksOf } from "~/live/map"
 import { startsLate } from "~/live/reach"
 import { specAsksOf, specsOf } from "~/live/specs"
@@ -12,6 +12,7 @@ import type { Channel } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { boardDecisions, boardNeeds, boardTasks } from "~/v2/board"
 import { SpecsPage } from "~/v2/specs-page"
+import { wordsRaw } from "~/words"
 
 const DAY = 86_400_000
 const START = 1_800_000_000_000
@@ -171,6 +172,19 @@ describe("text from a members-only room stays with its members", () => {
     expect(shows([...dropped, removed], "atlas")).not.toContain(SECRET)
     expect(boardDecisions(channelOf([...approved, removed], "atlas"))).toMatchObject([{ answer: "Approved: #2" }])
     expect(boardDecisions(channelOf([...dropped, removed], "atlas"))).toMatchObject([{ answer: "Dropped: #2" }])
+  })
+
+  test("the Specs list and the spec's page call it by its number too, also once the log is trimmed", () => {
+    const FAR = 9_000
+    const request = wire(2, "jow", { body: SECRET, ...inside })
+    const draft = [opened, request, ev(3, "win", { op: "spec.set", ask: 2, text: "- [ ] it is announced" })]
+    const titles = (state: ChannelState) => specsOf(state, "atlas").map((s) => wordsRaw(s.title))
+    expect(titles(fold([...draft, removed], roster, START + 1000))).toEqual(["#2"])
+
+    const kept: { base?: FoldBase } = {}
+    fold([...draft, wire(FAR, "win", { body: "hello" })], roster, START + FAR, null, null, null, (b) => void (kept.base = b))
+    expect(kept.base?.roomOf.map(([seq]) => seq)).not.toContain(2)
+    expect(titles(fold([seal(FAR + 1, 2, { proven: true })], roster, START + FAR + 10, null, null, kept.base ?? null))).toEqual(["#2"])
   })
 
   test("the copies the app keeps of older messages carry only the room, and stay hidden too", () => {

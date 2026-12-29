@@ -1700,14 +1700,7 @@ impl Cursor {
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
             None => without_deleted_name(
-                spec_room(
-                    &self.rooms,
-                    ask,
-                    &spec.text,
-                    self.ask_heads.get(&ask),
-                    by,
-                    at,
-                ),
+                spec_room(&self.rooms, ask, &spec.text, by, at),
                 &self.deleted,
             ),
         };

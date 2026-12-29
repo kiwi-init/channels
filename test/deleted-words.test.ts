@@ -136,7 +136,7 @@ describe("a spec's room is called spec-N once the message it was asked in is del
         if (early) remove();
         approve();
         if (!early) {
-          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe(title ? "paint-the-shed" : "paint-code-4711");
+          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe(title ? "paint-the-shed" : "spec-1");
           remove();
         }
         const talk = c.say("ann", "which green?", { re: [ask] });
@@ -148,8 +148,8 @@ describe("a spec's room is called spec-N once the message it was asked in is del
   });
 
   test("a delete that isn't the author's leaves the name, and no rename can reach a spec's room", () => {
-    const c = specced();
-    const { ask, approve } = c.spec("paint the shed");
+    const c = specced("# Paint the shed\n");
+    const { ask, approve } = c.spec("which paint?");
     approve();
     c.ev("ann", { op: "msg.delete", seq: ask });
     expect(fold(c.log, roster, NOW).rooms.get("spec:1")?.name).toBe("paint-the-shed");
