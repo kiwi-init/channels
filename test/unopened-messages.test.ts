@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { appendCache, Cache, forgetIdentity, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
-import { changeCache, forgetCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { changeCache, clearOutgrown, forgetCache, loadCache, noteUnopened, readBase, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -589,8 +589,146 @@ test("an agent still running notes nothing for a channel that was left on this c
   noteUnopened(s.roomId, [[1, 9]], []);
   expect(readUnopened(s.roomId)).toEqual([[1, 9]]);
   wipe();
-  expect(noteUnopened(s.roomId, [[1, 9]], [])).toEqual({ kind: "noted", covered: [] });
+  expect(noteUnopened(s.roomId, [[1, 9]], [])).toEqual({ kind: "skipped" });
   expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+const keysAway = (away: boolean) => {
+  const [here, there] = [join(home, "identities"), join(home, "away")];
+  if (away) renameSync(here, there);
+  else renameSync(there, here);
+};
+
+const older = (seq: number): Message => ({ v: 1, id: `older-${seq}`, from: "robin", kind: "msg", body: "", ts: 1, seq, sigOk: true, newer: { op: "msg.edit" } });
+
+test("a late full read never shortens the saved history", async () => {
+  await s.ownerCh.send("one");
+  await reader(wren).read();
+  const rows = readCache(s.roomId);
+  const head = rows.at(-1)!.seq;
+  await s.ownerCh.send("two");
+  await s.ownerCh.send("three");
+  const ahead = reader(finch);
+  await ahead.read();
+  expect(changeCache(s.roomId, { kind: "replay", head, messages: rows })).toBe(false);
+  await s.ownerCh.send("four");
+  await ahead.read();
+  expect(await reader(wren).read()).toEqual(["one", "two", "three", "four"]);
+  expect(saved()).toEqual(["one", "two", "three", "four"]);
+});
+
+test("a late full read takes no base and no noted number beyond its head away", async () => {
+  const head = await s.ownerCh.send("one");
+  await reader(wren).read();
+  const messages = readCache(s.roomId);
+  const replay = () => changeCache(s.roomId, { kind: "replay", head, messages });
+  noteUnopened(s.roomId, [[head + 1, 1]], []);
+  expect(replay()).toBe(false);
+  expect(readUnopened(s.roomId)).toEqual([[head + 1, 1]]);
+  noteUnopened(s.roomId, [], [head + 1]);
+  noteUnopened(s.roomId, [[head, 1]], []);
+  expect(changeCache(s.roomId, { kind: "replay", head, messages: messages.filter((m) => m.seq < head) })).toBe(true);
+  expect(readUnopened(s.roomId)).toEqual([[head, 1]]);
+  expect(replay()).toBe(true);
+  expect(readUnopened(s.roomId)).toEqual([]);
+  changeCache(s.roomId, { kind: "keepBase", base: { n: head + 1 } as FoldBase });
+  expect(replay()).toBe(false);
+  expect(readBase(s.roomId)?.n).toBe(head + 1);
+});
+
+for (const hasKey of [true, false])
+  test(`what a reader with${hasKey ? "" : "out"} the new key could not write while its own key was away is written when it is back`, async () => {
+    await s.ownerCh.send("one");
+    const late = reader(wren);
+    late.keys(false);
+    await late.read();
+    await newKey();
+    if (hasKey) Object.assign(late.session.ch.access.keys, s.ownerCh.access.keys);
+    const two = await s.ownerCh.send("two");
+    keysAway(true);
+    await late.read();
+    expect(saved()).toEqual(["one"]);
+    expect(readUnopened(s.roomId)).toEqual([]);
+    keysAway(false);
+    const three = await s.ownerCh.send("three");
+    await late.read();
+    expect(readUnopened(s.roomId)).toEqual(
+      hasKey
+        ? []
+        : [
+            [two, 1],
+            [three, 1],
+          ],
+    );
+    expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
+    expect(saved()).toEqual(["one", "two", "three"]);
+  });
+
+test("a message opened while the reader's own key was away is put in its place when it is back", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  late.keys(false);
+  await late.read();
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  await late.read();
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+  Object.assign(late.session.ch.access.keys, s.ownerCh.access.keys);
+  keysAway(true);
+  expect(await late.read()).toEqual(["one", "two"]);
+  expect(saved()).toEqual(["one"]);
+  keysAway(false);
+  await late.read();
+  expect(saved()).toEqual(["one", "two"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a missing start read again while the reader's own key was away is filled by the same reader", async () => {
+  await s.ownerCh.send("one");
+  await s.ownerCh.send("two");
+  const head = await s.ownerCh.send("three");
+  await reader(wren).read();
+  changeCache(s.roomId, { kind: "replay", head, messages: readCache(s.roomId).filter((m) => m.seq === head) });
+  const again = reader(finch);
+  keysAway(true);
+  expect(await again.read()).toEqual(["one", "two", "three"]);
+  expect(saved()).toEqual(["three"]);
+  keysAway(false);
+  await again.read();
+  expect(saved()).toEqual(["one", "two", "three"]);
+});
+
+test("a listener saves what it heard while its own key was away with the next message", async () => {
+  await s.ownerCh.send("one");
+  writeCursor("ch", wren.id.name, 0);
+  const { session } = reader(wren);
+  const { heard, stop } = listenTo(session);
+  await waitFor(() => bodies(heard).includes("one"));
+  keysAway(true);
+  await s.ownerCh.send("two");
+  await waitFor(() => bodies(heard).includes("two"));
+  expect(saved()).toEqual(["one"]);
+  keysAway(false);
+  await s.ownerCh.send("three");
+  await waitFor(() => bodies(heard).includes("three"));
+  await waitFor(() => saved().includes("three"));
+  expect(saved()).toEqual(["one", "two", "three"]);
+  await stop();
+});
+
+test("a history from older rules is cleared once, and whoever had loaded it writes nothing more", async () => {
+  appendCache(s.roomId, [older(2)]);
+  const { mark } = loadCache(s.roomId);
+  const old = { name: wren.id.name, pk: wren.id.pk, mark };
+  const next = clearOutgrown(s.roomId, old);
+  expect(next).toBe(loadCache(s.roomId).mark);
+  expect(next).not.toBe(mark);
+  await s.ownerCh.send("one");
+  expect(await reader(finch).read()).toEqual(["one"]);
+  expect(clearOutgrown(s.roomId)).toBeNull();
+  expect(clearOutgrown(s.roomId, old)).toBeNull();
+  expect(appendCache(s.roomId, [{ ...older(99), seq: 99 }], old)).toBe(false);
+  expect(saved()).toEqual(["one"]);
 });
 
 test("a note left over from a trim that was cut short goes when the history is opened", async () => {

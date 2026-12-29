@@ -10,7 +10,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
 import { appendCache, PRIVATE_LEFT, readCache, saveIdentity, updateConfig, wipeChannel, writeCursor } from "../src/config.ts";
-import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
+import { changeCache, clearOutgrown, loadCache, type CacheChange } from "../src/config/cache.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
@@ -522,13 +522,13 @@ test("nothing an older version saved just before a change is lost", async () => 
   const base = baseOf(publicView(messages));
   expect(base.n).toBeGreaterThan(saved.n);
   const rows = publicView(messages.slice(0, 1));
-  const changes: CacheChange[] = [
+  const changes: (CacheChange | null)[] = [
     { kind: "replay", head: 1, messages: rows },
     { kind: "merge", messages: rows },
     { kind: "trim", base },
     { kind: "keepBase", base },
     { kind: "dropBase" },
-    { kind: "clear" },
+    null,
   ];
   for (const change of changes)
     for (const [wrote, withBase] of [
@@ -540,7 +540,8 @@ test("nothing an older version saved just before a change is lost", async () => 
       loadCache(s.roomId);
       appendCache(s.roomId, rows);
       olderVersionWrote(wrote, withBase);
-      changeCache(s.roomId, change);
+      if (change) changeCache(s.roomId, change);
+      else expect(clearOutgrown(s.roomId)).toBeNull();
       appendCache(s.roomId, publicView(messages));
       const left = loadCache(s.roomId);
       expect(text([left.log, left.base])).not.toContain(LETTER);

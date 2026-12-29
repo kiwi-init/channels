@@ -61,7 +61,8 @@ test("a trim folded under a short roster refolds with the whole roster before it
   const cache = {
     load: () => Effect.succeed({ log: [] as Message[], base: null, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
-    append: () => Effect.void,
+    append: () => Effect.succeed(true),
+    clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (_room: string, c: CacheChange) =>
@@ -128,7 +129,8 @@ test("a cached log that starts past the base refetches the gap instead of foldin
   const cache = {
     load: () => Effect.succeed({ log: live, base: base, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
-    append: () => Effect.void,
+    append: () => Effect.succeed(true),
+    clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (_room: string, c: CacheChange) =>
@@ -171,7 +173,8 @@ test("a cached base that called a current member a non-member is dropped and reb
   const cache = {
     load: () => Effect.succeed({ log: messages.filter((m) => m.seq > bad.n), base: bad, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
-    append: () => Effect.void,
+    append: () => Effect.succeed(true),
+    clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
@@ -202,7 +205,8 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
   const cache = {
     load: () => Effect.succeed({ log: [] as Message[], base: base, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
-    append: () => Effect.void,
+    append: () => Effect.succeed(true),
+    clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
