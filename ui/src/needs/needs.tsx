@@ -1,4 +1,5 @@
 import "~/i18n/en/needs"
+import "~/styles/panes.css"
 import "~/styles/needs.css"
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
