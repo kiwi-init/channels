@@ -126,7 +126,7 @@ fn without_split_time(v: &Value) -> Value {
 fn a_heard_device_list_changes_what_typescript_changes() {
     let v = vectors();
     let takes = v["takes"].as_array().unwrap();
-    assert_eq!(takes.len(), 47);
+    assert_eq!(takes.len(), 50);
     takes.iter().enumerate().for_each(|(i, t)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &t["start"]);
@@ -382,6 +382,26 @@ fn a_paused_computer_makes_no_device_claim_and_says_its_lists_disagree() {
 }
 
 const PAUSED: usize = 41;
+
+#[test]
+fn a_removed_or_paused_device_gains_nothing_by_renewing_its_own_entry() {
+    let v = vectors();
+    [REMOVED_RENEWS, PAUSED_RENEWS].iter().for_each(|&i| {
+        let take = &v["takes"][i];
+        let renewal = take["links"].as_array().unwrap().last().unwrap();
+        assert_eq!(renewal["op"], "renew");
+        assert_eq!(renewal["pk"], renewal["device"]);
+        assert_eq!(take["result"], "longer");
+        let device = take["after"]["device"].as_object().unwrap();
+        assert!(paused_or_removed(
+            device,
+            renewal["device"].as_str().unwrap()
+        ));
+    });
+}
+
+const REMOVED_RENEWS: usize = 47;
+const PAUSED_RENEWS: usize = 49;
 
 fn lone_surrogate_main(label: &str, extra: &str) -> String {
     let id = Identity::generate("machine");

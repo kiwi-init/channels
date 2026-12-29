@@ -107,6 +107,35 @@ test("devices a removed one adds wait, until a list settles the removal", async 
   expect(await speaks(tablet)).toBe(true);
 });
 
+describe("a renewal of its own entry", () => {
+  test("doesn't bring back a removed device", async () => {
+    const kept = await grow(base, [laptop, renew(laptop)]);
+    const removal = await grow(base, [desk, revoke(laptop)]);
+    for (const order of [
+      [removal, kept],
+      [base, removal, kept],
+      [kept, removal],
+    ]) {
+      hold(base);
+      for (const links of order) await takeDeviceList(links);
+      expect(await speaks(laptop)).toBe(false);
+    }
+    const again = await grow(kept, [laptop, { ...renew(laptop), until: certUntil(at) + 2 } as DeviceLinkBody]);
+    expect(await takeDeviceList(again)).toBe("longer");
+    expect(await speaks(laptop)).toBe(false);
+  });
+
+  test("doesn't end a pause", async () => {
+    const paused = await grow(base, [desk, revoke(laptop)]);
+    await takeDeviceList(paused);
+    await takeDeviceList(await grow(base, [laptop, revoke(desk)]));
+    expect(await speaks(desk)).toBe(false);
+    expect(await takeDeviceList(await grow(paused, [desk, renew(desk)]))).toBe("longer");
+    expect(await speaks(desk)).toBe(false);
+    expect(await speaks(laptop)).toBe(false);
+  });
+});
+
 describe("a removal signed by a device that was itself removed", () => {
   test("pauses this computer instead of removing it", async () => {
     await takeDeviceList(await grow(base, [desk, revoke(laptop)]));

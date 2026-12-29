@@ -256,6 +256,9 @@ await take(await take(holding(deskRenews), lostRenews), helperCutsMachine);
 await take(await take(holding(deskRemovesLost), lostCutsMachine), spareRemovesLost);
 await take(await take(holding(deskRemovesLost), lostCutsMachine), deskRemovesMachine);
 await take(await take(byOldCert, revoked), links);
+await take(heardLost, await grow(lostRenews, lost, { op: "renew", device: lost.pk, until: certUntil(at) + 2 }));
+const lostCutsDesk = await grow(withSpare, lost, { op: "revoke", device: desk.pk });
+await take(await take(holding(deskRemovesLost), lostCutsDesk), await grow(deskRemovesLost, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 }));
 
 await adopt({ cert, person: named(person), removedBy: person.pk }, { links, person: named(person) });
 await adopt(heardLost, { links: deskRemovesLost, person: named(person) });
