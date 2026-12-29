@@ -31,7 +31,7 @@ export function localSeq(id: string, key?: number): number {
   return -next
 }
 
-export const localId = (seq: number): string | undefined => ids.get(-seq)
+const localId = (seq: number): string | undefined => ids.get(-seq)
 
 export const turnImages = (code: string, id: string): string => `${code}:turn:${id}`
 

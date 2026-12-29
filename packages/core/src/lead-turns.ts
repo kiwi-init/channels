@@ -21,7 +21,7 @@ export interface TurnPayload {
   imgs?: ImageAttachment[];
 }
 
-export interface TurnReply {
+interface TurnReply {
   id: string;
   body: string;
   at: number;
