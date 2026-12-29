@@ -378,8 +378,8 @@ test("past the limit the history is trimmed for real, and the message can still 
     changeCache(s.roomId, { kind: "replay", head, messages: [...readCache(s.roomId).filter((m) => m.seq < one), ...rows] });
     noteUnopened(s.roomId, [[one, 9]], []);
     const { session } = reader(wren);
-    const { messages } = await runAgent(session.state());
-    return { noted: readUnopened(s.roomId), rows: saved().length, one: (await runAgent(session.message(one, messages)))?.body };
+    const { messages, state } = await runAgent(session.state());
+    return { noted: readUnopened(s.roomId), rows: saved().length, one: (await runAgent(session.message(one, messages, state)))?.body };
   };
   expect(await read(one + WAITS_BEHIND)).toEqual({ noted: [[one, 9]], rows: 900, one: undefined });
   expect(await read(one + WAITS_BEHIND + 1)).toEqual({ noted: [], rows: 300, one: "one" });

@@ -203,7 +203,7 @@ describe("a fresh agent's cold start with the owner's snapshot", () => {
     expect(plain(state)).toEqual(plain(full));
     const again = await inHome(agent, () => runAgent(dev.state()));
     expect(plain(again.state)).toEqual(plain(full));
-    const old = await inHome(agent, () => runAgent(dev.message(10, again.messages)));
+    const old = await inHome(agent, () => runAgent(dev.message(10, again.messages, again.state)));
     expect(old?.seq).toBe(10);
   });
 

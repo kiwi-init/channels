@@ -43,6 +43,7 @@ import { landingWaits, reviewStillRequired, rulesText } from "./prs.ts";
 import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type LandingStep, type StepEdit } from "./steps.ts";
 import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
+import { requestLines, taskWords } from "./request.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
 import { agentJson, agentStates, unplacedLine, unplacedTasks, waitingText } from "./agent-state.ts";
@@ -1053,6 +1054,7 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   const evidence = evidenceOf(state, t, messages);
   if (evidence.length) out.push(`  evidence: ${evidence.map((r) => refText(state, r)).join(" · ")}`);
   out.push(`  ask: ${askLine(state, t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null, me)}`);
+  if (me) out.push(...requestLines(taskWords(state, t, me, messages), state, me, now, "kiwi"));
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);

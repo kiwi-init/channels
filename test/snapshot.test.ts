@@ -600,7 +600,7 @@ describe("sessions fold from a snapshot only when the log after it is whole", ()
       const { messages, state } = await runAgent(agent.state());
       expect(messages.length).toBe(2);
       const shown = (m: Message) => m.body.startsWith("keep");
-      const older = await runAgent(agent.earlier(messages, 3, shown));
+      const older = await runAgent(agent.earlier(messages, state, 3, shown));
       expect(
         older
           .filter(shown)

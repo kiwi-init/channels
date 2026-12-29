@@ -1,8 +1,10 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { oneLook, openSession } from "../../agent.ts";
 import { contextLineOn, Keystore, loadConfig } from "../../config.ts";
 import { runPin, wellFormedRunId } from "@kiwi/core/checks.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
+import { requestLines, taskWords } from "@kiwi/core/request.ts";
 import { formatTask, formatTasks, issueLinkText, looksLikeLine, taskStateWord } from "@kiwi/core/format.ts";
 import { reviewCheckOf, type TaskState } from "@kiwi/core/protocol.ts";
 import { linkedPr } from "@kiwi/core/stage.ts";
@@ -165,7 +167,8 @@ export const taskCommands: Record<string, Command> = {
         if (sub === "show") {
           const { state, messages } = yield* s.state();
           const shown = state.tasks.get(id) ?? (yield* die(`no task ${taskId(id)}`));
-          return out(opt.json ? JSON.stringify(shown) : formatTask(state, shown, Date.now(), messages, s.me));
+          const known = yield* s.wordsFor(shown, messages, state);
+          return out(opt.json ? JSON.stringify({ ...shown, words: taskWords(state, shown, s.me, known) }) : formatTask(state, shown, Date.now(), known, s.me));
         }
         if (sub === "edit") {
           const { state: now } = yield* s.state();
@@ -345,6 +348,14 @@ export const taskCommands: Record<string, Command> = {
         const t = state.tasks.get(id)!;
         if (kept) return out(`${taskId(id)}'s review moved to ${t.review === "*" ? "anyone who hasn't worked on it" : t.review}: ${keptAt}`);
         out(`${taskId(id)} ${taskStateWord(t)}${t.owner ? ` @${t.owner}` : ""}: ${inlineText(t.title, 200)}`);
+        if ((sub === "start" || sub === "claim") && asker && !isPerson(asker)) {
+          const seen = yield* Effect.option(s.state());
+          if (Option.isSome(seen)) {
+            const { state: now, messages } = seen.value;
+            const said = requestLines(taskWords(now, t, s.me, yield* s.wordsFor(t, messages, now)), now, s.me, Date.now(), "kiwi");
+            if (said.length) out(said.join("\n"));
+          }
+        }
         if ((sub === "done" || sub === "review") && t.areas?.length) out(`folders it changed (for kiwi task who): ${t.areas.join(", ")}`);
         const unreviewed = sub === "review" && openRound(t) ? noReviewerWarning(state.members, t) : null;
         if (unreviewed) out(unreviewed);

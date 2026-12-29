@@ -8,6 +8,7 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::mover::{mover_of, mover_text};
 use crate::prs::landing_waits;
+use crate::request::{request_lines, task_words};
 use crate::stage::{evidence_of, pr_lines, ref_text, stage_of, stage_text};
 use crate::state::github::issue_of;
 use crate::state::landing_steps::run_sight;
@@ -67,6 +68,10 @@ pub fn format_task(
         "  ask: {}",
         ask_line(state, t.ask.and_then(|a| state.ask_heads.get(&a)), me)
     ));
+    if let Some(me) = me {
+        let words = task_words(state, t, me, messages);
+        out.extend(request_lines(&words, state, me, now, "kiwi"));
+    }
     if let Some(f) = t.from {
         let title = state
             .tasks

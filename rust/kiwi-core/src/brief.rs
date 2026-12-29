@@ -20,7 +20,7 @@ use crate::spec_lines::planning_text;
 use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
-use crate::wire::TaskState;
+use crate::wire::{Message, TaskState};
 
 // ---- src/loop/work.ts (pure parts) ----
 
@@ -493,16 +493,22 @@ impl From<String> for Briefing {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Given<'a> {
+    pub first: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub messages: Option<&'a [Message]>,
+}
+
 pub fn brief_text(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> String {
-    briefing(state, me, alias, first, now, mc, role).text
+    briefing(state, me, alias, now, mc, given).text
 }
 
 pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in the main chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post to people in the main chat during the turn, that post is the answer and your closing words stay here; a post to agents isn't one. Nothing else you write or run here is posted.";
@@ -512,9 +518,9 @@ pub fn hosted_briefing(
     me: &str,
     alias: &str,
     now: i64,
-    role: Option<&str>,
+    given: Given,
 ) -> Briefing {
-    let mut brief = briefing(state, me, alias, None, now, "kiwi", role);
+    let mut brief = briefing(state, me, alias, now, "kiwi", given);
     if state.lead.as_deref() == Some(me) {
         brief.text = format!("{TALK}\n\n{}", brief.text);
     }
@@ -525,13 +531,17 @@ pub fn briefing(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> Briefing {
+    let Given {
+        first,
+        role,
+        messages,
+    } = given;
     let lead = state.lead.as_deref() == Some(me);
-    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc, messages).unwrap_or_default();
     let standing = if lead {
         open_work
     } else {
@@ -634,7 +644,7 @@ mod tests {
             state.members.insert(name, m);
         }
         state.lead = Some("boss".into());
-        let text = |me| hosted_briefing(&state, me, "c", 1, None).text;
+        let text = |me| hosted_briefing(&state, me, "c", 1, Given::default()).text;
         assert!(text("boss").starts_with(TALK));
         assert!(!text("wren").contains(TALK));
     }
@@ -754,7 +764,8 @@ mod tests {
                 .contains("sched:")
         );
         assert!(
-            !brief_text(&state, "atlas", "atlas", None, monday, "kiwi", None).contains("sneaky")
+            !brief_text(&state, "atlas", "atlas", monday, "kiwi", Given::default())
+                .contains("sneaky")
         );
     }
 
