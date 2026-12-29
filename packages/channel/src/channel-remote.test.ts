@@ -87,6 +87,23 @@ describe("a follow in the keys process, from the page (T3026)", () => {
     k.stop();
   });
 
+  for (const when of ["before", "after"] as const)
+    test(`one that fails ${when} its answer is over: a late event doesn't reach the page, and stopping it asks for nothing`, async () => {
+      const k = keysProcess();
+      const heard: string[] = [];
+      const stop = k.ops.follow("room", 0, (e) => void heard.push(e._tag));
+      if (when === "after") k.asked[0]!.ok();
+      await sleep(1);
+      k.say(1, { _tag: "Failed", error: broke });
+      k.say(1, { _tag: "Synced" });
+      if (when === "before") k.asked[0]!.ok();
+      await sleep(1);
+      k.say(1, { _tag: "Roster" });
+      stop();
+      expect(heard).toEqual(["Failed"]);
+      expect(k.of("unfollow")).toEqual([]);
+    });
+
   for (const order of ["before", "after"] as const)
     test(`one still waiting for its answer when the process restarts is followed once, with the lost answer ${order} the restart`, async () => {
       const k = following();

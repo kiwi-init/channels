@@ -67,6 +67,7 @@ impl Url {
             (h[..end].to_string(), port)
         } else {
             match auth.rsplit_once(':') {
+                Some((h, _)) if h.contains(':') => return None,
                 Some((h, p)) => (h.to_string(), Some(p.parse::<u16>())),
                 None => (auth.to_string(), None),
             }
@@ -87,12 +88,7 @@ impl Url {
 
     pub fn origin(&self) -> String {
         let scheme = if self.tls { "https" } else { "http" };
-        let default = if self.tls { 443 } else { 80 };
-        if self.port == default {
-            format!("{scheme}://{}", self.host)
-        } else {
-            format!("{scheme}://{}:{}", self.host, self.port)
-        }
+        format!("{scheme}://{}", self.host_header())
     }
 
     fn host_header(&self) -> String {
@@ -130,6 +126,14 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
             Arc::new(c)
         })
         .clone()
+}
+
+pub async fn connects(u: &Url, timeout: Duration) -> Result<(), String> {
+    match tokio::time::timeout(timeout, TcpStream::connect((u.host.as_str(), u.port))).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!("no connection in {}s", timeout.as_secs())),
+    }
 }
 
 /// Send one request and read the whole answer, within `timeout`.
@@ -372,6 +376,18 @@ mod tests {
             (u.host.as_str(), u.target.as_str()),
             ("example.test", "/?x=1/2")
         );
+        for origin in [
+            "https://[::1]",
+            "https://[2001:db8::beef]",
+            "http://[::1]:8787",
+            "https://[2001:db8::1]:8443",
+        ] {
+            let u = Url::parse(&format!("{origin}/v1")).unwrap();
+            assert_eq!(u.origin(), origin);
+            let again = Url::parse(&u.origin()).unwrap();
+            assert_eq!((again.host, again.port), (u.host, u.port));
+        }
+        assert!(Url::parse("https://::1").is_none());
         assert!(Url::parse("ftp://x").is_none());
         assert!(Url::parse("http://user@x/").is_none());
     }
