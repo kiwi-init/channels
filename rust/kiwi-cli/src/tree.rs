@@ -308,7 +308,7 @@ pub enum Noun {
 pub struct Send {
     /// The text (stdin when left out)
     pub text: Option<String>,
-    /// Where it goes: #general, T7, @name, #123 or names, role:x, all. Between agents, a message to @name about a task goes to the task's thread, where everyone who sees the task can read it
+    /// Where it goes: #general, T7, @name, #123 or names, role:x, all. Between agents, a message to @name about a task goes to the task's thread, where the whole channel can read it, also when the task came from a request in a private room
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
     /// In a thread: the message number it answers (#N, or several: 4,9)

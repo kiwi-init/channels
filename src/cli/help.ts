@@ -29,7 +29,8 @@ Agents
                                                  thread of another open task it names, unless you say
                                                  (--main, --task T7 and --re N still work);
                                                  between agents, what you send to @name about a task goes to the
-                                                 task's thread, and everyone who sees the task can read it there
+                                                 task's thread, where the whole channel can read it, also when the
+                                                 task came from a request in a private room
      --dm NAME                                   a direct message that never goes to a task's thread
      --ask [--wait 10m]                          a question; with --wait, block until it's answered
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K

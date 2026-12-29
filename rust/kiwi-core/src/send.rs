@@ -41,6 +41,10 @@ pub struct SendSlot {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SendOptions {
+    /// The one member this must reach alone (`--dm NAME`). Not on the payload: `post_msg`
+    /// refuses the send when it would land anywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<Vec<String>>,
     /// A `Kind`, as text: TS sends whatever it is given and `malformation_of` judges it.

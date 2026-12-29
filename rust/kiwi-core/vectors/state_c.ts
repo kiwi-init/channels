@@ -6,7 +6,7 @@
 import { fold } from "../../../packages/core/src/state/fold.ts";
 import type { ChannelState, Task } from "../../../packages/core/src/state/types.ts";
 import { similarOpenTasks, titlesLookAlike, parseTaskId, openRound, verdictRefusal, landingRefusal, landingReopens, reviewClaimRefusal, reviewMoveRefusal, revisedOut } from "../../../packages/core/src/state/tasks.ts";
-import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo } from "../../../packages/core/src/state/places.ts";
+import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo, repliedAt, notDirect } from "../../../packages/core/src/state/places.ts";
 import { roomName, specRoom, findRoom } from "../../../packages/core/src/state/rooms.ts";
 import { specTitleOf, specTitle, doneWhen, tickDoneWhen, changedSinceApproval, specStage, specQueue, freeAgents, onSpec, unansweredComments, closesOnItsOwn, taskSpecRefusal } from "../../../packages/core/src/state/specs.ts";
 import { askOfMessage, askGroups, heldBy, handedTo, leadForAsk, leadHoldsFor, readHandedOver, handedOver, directThreadStart, askRefusal, openAsksOnWork, decidedOnWork } from "../../../packages/core/src/state/asks.ts";
@@ -299,10 +299,22 @@ function stateFacts(s: ChannelState, now: number) {
   const bodies = ["", ...names.map((n) => `@${n} keep T${holds[0] ?? 1}`), names.map((n) => `@${n}`).join(" "), `@${names[0] ?? "x"} > quoted\nT${holds[1] ?? 2} next`, "x\n".repeat(7), "y".repeat(601)];
   out.leads = bodies.map((b) => leadsTaskOf(s, b) ?? null);
   out.choose = names.flatMap((me) =>
-    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
+    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }, { body, dm: names[1] ?? "x", reply: true }, { body, dm: names[1] ?? "x", direct: true, reply: true }].map((a) => {
       const c = chooseThread(s, me, a);
       return [c, typeof c === "string" ? null : wentTo(c)];
     })),
+  );
+  const said = [...s.placeOf.keys()].slice(-2);
+  out.replied = names.slice(0, 2).flatMap((me) => [...said, 987654].map((seq) => repliedAt(s, me, seq)));
+  out.direct = names.slice(0, 2).flatMap((me) =>
+    names.slice(0, 2).flatMap((name) => [
+      ...[...said, 987654].map((re) => notDirect(s, me, name, { to: [name], re: [re], dm: true })),
+      notDirect(s, me, name, { to: [name], dm: true }),
+      notDirect(s, me, name, { to: [name] }),
+      notDirect(s, me, name, { to: [name], dm: true, task: 5 }),
+      notDirect(s, me, name, { to: [name], dm: true, room: "r" }),
+      notDirect(s, me, name, { dm: true }),
+    ]),
   );
   out.long = names.flatMap((me) => bodies.map((b) => longForGeneral(s, me, b)));
   out.summarize = json(summarize(s.placeOf, s.tasks, s.trust, [[{ kind: "task", task: 999 }, 3, 1], [{ kind: "main" }, 2, 2]]));
@@ -334,7 +346,7 @@ for (let i = 0; i < cases.length; i++) {
   if (!interesting) continue;
   const facts = stateFacts(s, c.now);
   const text = JSON.stringify(facts);
-  if (budget + text.length > 14_800_000) continue;
+  if (budget + text.length > 16_600_000) continue;
   budget += text.length;
   states.push({ case: i, test: c.test, now: c.now, ...facts });
 }

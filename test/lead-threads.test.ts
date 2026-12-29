@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { chooseThread, leadsTaskOf, wentTo } from "@kiwi/core/state/places.ts";
+import { chooseThread, leadsTaskOf, notDirect, wentTo } from "@kiwi/core/state/places.ts";
 import type { ChannelState } from "../packages/core/src/state/types.ts";
 
 type Board = Pick<ChannelState, "tasks" | "lead" | "members">;
@@ -92,6 +92,23 @@ describe("agents talk about the work in its task's thread, not by DM", () => {
     expect(wentTo(c)).toBe(" to coordinator (direct; to say it in T37's thread: --to T37)");
     expect(direct("coordinator", "coder-2", "rebase first")).toEqual({ to: ["coder-2"], dm: true, about: 62 });
     expect(wentTo(direct("coder", "jow", "a question"))).toBe(" to jow (direct)");
+  });
+
+  test("the last check: a message asked to be direct reaches that one member, or it's refused (#3480)", () => {
+    const seats = [...b.members.values()].map((m) => ({ ...m, pk: m.name.padEnd(43, "x"), active: true }));
+    const device = (name: string) => ({ ...seats[0]!, name, pk: name.padEnd(43, "x"), sponsor: { user: "u1", name: "Ada", handle: "ada" } });
+    const at = { rooms: new Map(), roomOf: new Map(), placeOf: new Map(), members: new Map([...seats, device("ada"), device("ada-phone")].map((m) => [m.name, m])) };
+    const one = notDirect.bind(null, at, "coder", "coder-2");
+    expect(one({ to: ["coder-2"], dm: true })).toBeNull();
+    expect(one({ to: ["coder-2"] })).toContain("wouldn't go to coder-2 alone");
+    expect(one({ to: ["coder-2"], dm: true, task: 37 })).toContain("wouldn't go to coder-2 alone");
+    expect(one({ to: ["coder-2"], dm: true, room: "r1" })).toContain("wouldn't go to coder-2 alone");
+    expect(one({ to: ["coder-2", "jow"], dm: true })).toContain("wouldn't go to coder-2 alone");
+    expect(one({ dm: true })).toContain("wouldn't go to coder-2 alone");
+    expect(one({ to: ["coder-2"], dm: true, re: [99999] })).toContain("isn't known here");
+    expect(notDirect(at, "coder", "nobody", { to: ["nobody"], dm: true })).toContain("exactly one other member");
+    expect(notDirect(at, "coder", "coder", { to: ["coder"], dm: true })).toContain("exactly one other member");
+    expect(notDirect(at, "ada", "ada-phone", { to: ["ada-phone"], dm: true })).toContain("the same person");
   });
 
   test("a DM with a person, or with no task to hold it, stays direct", () => {

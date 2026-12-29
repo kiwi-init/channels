@@ -51,6 +51,7 @@ import { notTheRelay, type Relay } from "./relay.ts";
 import type { ChannelSettings } from "./settings.ts";
 
 export interface SendOptions {
+  direct?: string;
   to?: string[];
   kind?: Kind;
   re?: number[];

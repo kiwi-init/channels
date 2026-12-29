@@ -137,6 +137,55 @@ describe("agents in threads", () => {
     expect(await ok(dev, "send", "both under way")).toContain(`you're doing ${task} and ${second}, so say which with --to T7`);
   });
 
+  test("--dm NAME reaches that one member alone, or nothing is sent (#3480)", async () => {
+    const owner = scratch("owner3");
+    const dev = scratch("dev4");
+    const dev2 = scratch("dev5");
+    const code = /join code: (\S+)/.exec(await ok(owner, "create", "th3", "--as", "lead"))![1]!;
+    await join_(owner, dev, code, "dev");
+    await join_(owner, dev2, code, "dev2");
+    await ok(owner, "--as", "human", "role", "lead", "lead", "--yes");
+    const seqOf = (out: string) => /#(\d+)/.exec(out)![1]!;
+    const open = seqOf(await ok(owner, "--as", "human", "send", "the build is red"));
+    const task = /T(\d+)/.exec(await ok(owner, "--as", "lead", "task", "add", "fix the build", "--owner", "dev", "--ask", open))![0];
+    const other = /T(\d+)/.exec(await ok(owner, "--as", "lead", "task", "add", "and the tests", "--owner", "dev2", "--ask", open))![0];
+    await ok(dev, "task", "start", task);
+    const inTask = seqOf(await ok(dev, "send", "found it"));
+    const aside = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
+    await ok(dev2, "listen", "--now");
+
+    for (const [at, where] of [
+      [inTask, `in ${task}'s thread`],
+      [open, "in the main conversation"],
+    ] as const) {
+      const why = await fails(dev, "send", "--dm", "dev2", "--re", at, "KEEPSAFE");
+      expect(why).toContain(`#${at} is ${where}`);
+      expect(why).toContain("leave out --dm to answer there, or leave out --re to write to dev2 directly; nothing was sent");
+    }
+    expect(await fails(dev, "send", "--dm", "lead", "--re", aside, "KEEPSAFE")).toContain(`#${aside} is in your direct thread with dev2`);
+    expect(await fails(dev, "send", "--dm", "dev2", "--re", "99999", "KEEPSAFE")).toContain("a message whose place isn't known here");
+    expect(await fails(dev, "send", "--dm", "dev2", "--task", task, "KEEPSAFE")).toContain("say one place");
+    for (const blank of ["", "  ", "@", ","]) {
+      expect(await fails(dev, "send", "--dm", blank, "KEEPSAFE")).toContain("nothing was sent");
+      expect(await fails(dev, "send", "--to", blank, "KEEPSAFE")).toContain("nothing was sent");
+    }
+    expect(await fails(dev, "send", "--task", "", "KEEPSAFE")).toContain("nothing was sent");
+    expect(await fails(dev, "ask-human", "--dm", "human", "--task", task, "KEEPSAFE")).toContain("can't go with --dm");
+    expect(await fails(dev, "send", "--dm", "human", "--task", task, "--human", "KEEPSAFE")).not.toBe("");
+    expect(await fails(dev, "reply", inTask, "KEEPSAFE", "--dm", "dev2")).toContain("--dm");
+    expect(await ok(dev, "log", "-n", "80")).not.toContain("KEEPSAFE");
+    expect(await ok(dev2, "listen", "--now")).toBe("");
+
+    const answer = await ok(dev2, "send", "--dm", " @dev ", "--re", aside, "still between us");
+    expect(answer).toContain("in your direct thread with dev");
+    expect(JSON.parse(await ok(dev, "query", `select task from messages where seq = ${seqOf(answer)}`))).toEqual({ task: null });
+    expect(await ok(dev, "listen", "--now")).toContain("[direct]");
+    const told = await ok(dev2, "send", "--to", "@dev", "--re", inTask, `${other} waits for this`);
+    expect(told).toContain(`in ${task}'s thread`);
+    expect(told).not.toContain(other);
+    expect(await ok(dev, "send", "--re", open, "it's green")).toContain("in the main conversation");
+  });
+
   test("a lead handed the role is told, and status says who leads; clearing it changes no mode", async () => {
     const owner = scratch("owner2");
     const code = /join code: (\S+)/.exec(await ok(owner, "create", "th2", "--as", "lead", "--role", "builder"))![1]!;

@@ -17,7 +17,9 @@ use kiwi_core::query::{
 use kiwi_core::send::SendOptions;
 use kiwi_core::shown::{Files, format_shown};
 use kiwi_core::since::{seq_at, since_lines, since_of};
-use kiwi_core::state::places::{ThreadAsk, choose_thread, went_to};
+use kiwi_core::state::places::{
+    Outgoing, ThreadAsk, choose_thread, not_direct, replied_at, went_to,
+};
 use kiwi_core::wire::ignored;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
@@ -621,6 +623,34 @@ struct Where {
     to: Vec<String>,
 }
 
+/// where.ts blankPlace: a place named with nothing in it. `arg` drops an empty value, so
+/// these are read as they came.
+fn blank_place(c: &CmdParams) -> Option<String> {
+    for k in ["to", "dm", "task", "room"] {
+        let Some(raw) = c.args.get(k).and_then(Value::as_str) else {
+            continue;
+        };
+        if raw.split(',').all(|w| w.trim().is_empty()) {
+            return Some(format!(
+                "--{k} is empty, so it doesn't say where this goes: nothing was sent"
+            ));
+        }
+        if raw.split(',').any(|w| matches!(w.trim(), "@" | "#")) {
+            return Some(format!(
+                "--{k} has a mark with no name after it: nothing was sent"
+            ));
+        }
+    }
+    None
+}
+
+fn asked_direct(c: &CmdParams) -> Option<String> {
+    c.args
+        .get("dm")
+        .and_then(Value::as_str)
+        .map(|d| d.trim().trim_start_matches('@').trim().to_owned())
+}
+
 fn parse_where(raw: Option<&str>) -> Result<Where, String> {
     let mut w = Where::default();
     let Some(raw) = raw else {
@@ -698,9 +728,9 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
                 .map_err(|_| fail(format!("\"{t}\" isn't a task id (like T12)")))?,
         ),
     };
-    let dm = arg(c, "dm").map(str::to_owned);
+    let dm = asked_direct(c);
     let to = match &dm {
-        Some(name) => Some(vec![name.trim_start_matches('@').to_owned()]),
+        Some(name) => Some(vec![name.clone()]),
         None => to.filter(|v| !v.is_empty()),
     };
     Ok(SendOptions {
@@ -710,6 +740,7 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
         room: arg(c, "room").map(str::to_owned),
         task,
         dm: dm.is_some(),
+        direct: dm,
         ..SendOptions::default()
     })
 }
@@ -732,6 +763,9 @@ fn text_or_file(c: &CmdParams, at: usize) -> Result<String, Failure> {
 async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if c.args.get("human").and_then(Value::as_bool) == Some(true) {
         return ask_human(shared, c).await;
+    }
+    if let Some(why) = blank_place(c) {
+        return Err(fail(why));
     }
     refuse_these(c, &["escalate", "handoff", "quiet", "json-file"])?;
     if !item_list(c, "option").is_empty() {
@@ -767,9 +801,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     if opts.room.is_none() {
         opts.room = parsed.room.clone();
     }
-    let dm_name = arg(c, "dm")
-        .map(str::to_owned)
-        .or_else(|| parsed.dm.clone());
+    let dm_name = opts.direct.clone().or_else(|| parsed.dm.clone());
     if !parsed.to.is_empty() {
         opts.to = Some(parsed.to.clone());
     }
@@ -798,7 +830,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     (opts.imgs, opts.files) = store_attachments(&mut s, imgs, files).await?;
     // Where a message with no place named goes (places.ts chooseThread): a task's thread while
     // the agent is doing one, the Lead's brief, or the main conversation with --main.
-    let thread = {
+    let (thread, went) = {
         let view = s
             .state(&shared.store, now_ms())
             .await
@@ -822,7 +854,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             )));
         }
         let me = s.me().to_string();
-        choose_thread(
+        let thread = choose_thread(
             &view.state,
             &me,
             &ThreadAsk {
@@ -830,12 +862,30 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
                 room: opts.room.as_deref(),
                 dm: dm_name.as_deref(),
-                direct: arg(c, "dm").is_some(),
+                direct: opts.direct.is_some(),
                 reply: opts.re.is_some(),
                 body: Some(&body),
             },
         )
-        .map_err(fail)?
+        .map_err(fail)?;
+        let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
+        if let Some(name) = &opts.direct {
+            let out = Outgoing {
+                to: thread.to.as_deref(),
+                re: first_re,
+                room: thread.room.as_deref(),
+                task: thread.task,
+                dm: thread.dm,
+            };
+            if let Some(why) = not_direct(&view.state, &me, name, &out) {
+                return Err(fail(why));
+            }
+        }
+        let went = match first_re {
+            Some(re) => replied_at(&view.state, &me, re),
+            None => went_to(&thread),
+        };
+        (thread, went)
     };
     if opts.task.is_none() {
         opts.task = thread.task;
@@ -844,7 +894,6 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         opts.to = Some(to.clone());
     }
     opts.dm = thread.dm;
-    let went = went_to(&thread);
     // The channel's head before the send: the replies to it come after this.
     let head = match wait {
         Some(_) => {
@@ -982,6 +1031,10 @@ fn well_formed_area(a: &str) -> bool {
 /// `ask-human` (messaging.ts `ask-human`): escalate a decision, or a step only a person can
 /// do, to the channel's people or to the Lead.
 async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let direct = asked_direct(c);
+    if direct.is_some() {
+        return Err(fail(crate::session::post::NOT_DIRECT_ASK));
+    }
     if let Some(raw) = arg(c, "close") {
         return close_ask(shared, c, raw).await;
     }
@@ -1220,6 +1273,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ..Default::default()
         }
     };
+    let ask = crate::session::post::EscalateAsk { direct, ..ask };
     let choice_count = ask.choices.as_ref().map(Vec::len);
 
     let seat: SeatSession = {

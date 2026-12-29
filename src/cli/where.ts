@@ -9,6 +9,16 @@ export interface Where {
   to?: string[];
 }
 
+export function blankPlace(o: Readonly<{ to?: string; dm?: string; task?: string; room?: string }>): string | null {
+  for (const k of ["to", "dm", "task", "room"] as const) {
+    const words = o[k]?.split(",").map((w) => w.trim());
+    if (!words) continue;
+    if (words.every((w) => !w)) return `--${k} is empty, so it doesn't say where this goes: nothing was sent`;
+    if (words.some((w) => /^[@#]\s*$/.test(w))) return `--${k} has a mark with no name after it: nothing was sent`;
+  }
+  return null;
+}
+
 export function parseWhere(raw: string | undefined): Where | string {
   if (raw === undefined) return {};
   const words = raw

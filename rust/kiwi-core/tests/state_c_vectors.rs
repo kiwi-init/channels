@@ -27,8 +27,9 @@ use kiwi_core::state::landing_steps::{
     step_observations, unnoted,
 };
 use kiwi_core::state::places::{
-    ThreadAsk, ThreadChoice, choose_thread, dm_place, in_general, leads_task_of, long_for_general,
-    place_from_key, place_key, summarize, tasks_awaiting_people, thread_members, went_to,
+    Outgoing, ThreadAsk, ThreadChoice, choose_thread, dm_place, in_general, leads_task_of,
+    long_for_general, not_direct, place_from_key, place_key, replied_at, summarize,
+    tasks_awaiting_people, thread_members, went_to,
 };
 use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
 use kiwi_core::state::rooms::{find_room, room_name, spec_room};
@@ -1253,6 +1254,19 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                     reply: true,
                     ..Default::default()
                 },
+                ThreadAsk {
+                    body,
+                    dm: Some(dm),
+                    reply: true,
+                    ..Default::default()
+                },
+                ThreadAsk {
+                    body,
+                    dm: Some(dm),
+                    direct: true,
+                    reply: true,
+                    ..Default::default()
+                },
             ];
             for a in &asks {
                 let (c, w) = choice_json(&choose_thread(st, me, a));
@@ -1261,6 +1275,45 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         }
     }
     eq("choose", json!(chosen));
+    let mut said: Vec<i64> = st.place_of.keys().copied().collect();
+    said.drain(..said.len().saturating_sub(2));
+    said.push(987654);
+    let mut replied = Vec::new();
+    let mut direct = Vec::new();
+    for me in names.iter().take(2) {
+        replied.extend(said.iter().map(|seq| replied_at(st, me, *seq)));
+        for name in names.iter().take(2) {
+            let to = [name.to_string()];
+            let dm = Outgoing {
+                to: Some(&to),
+                dm: true,
+                ..Default::default()
+            };
+            let mut asked: Vec<Outgoing> = said
+                .iter()
+                .map(|re| Outgoing {
+                    re: Some(*re),
+                    ..dm
+                })
+                .collect();
+            asked.extend([
+                dm,
+                Outgoing { dm: false, ..dm },
+                Outgoing {
+                    task: Some(5),
+                    ..dm
+                },
+                Outgoing {
+                    room: Some("r"),
+                    ..dm
+                },
+                Outgoing { to: None, ..dm },
+            ]);
+            direct.extend(asked.iter().map(|m| not_direct(st, me, name, m)));
+        }
+    }
+    eq("replied", json!(replied));
+    eq("direct", json!(direct));
     eq(
         "long",
         json!(

@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
+import { rootOf } from "../room-rules.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
 
@@ -113,6 +114,7 @@ export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body
 export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, a: ThreadAsk): ThreadChoice | string {
   if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1) return "say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)";
   if (a.dm) {
+    if (a.reply) return { to: [a.dm], ...(a.direct ? { dm: true } : {}) };
     const work = workOf(state, me, a.dm, a.body ?? "");
     if (a.direct || work === undefined) return { to: [a.dm], dm: true, ...(work === undefined ? {} : { about: work }) };
     return { task: work, to: [a.dm], undm: true };
@@ -140,6 +142,51 @@ export function wentTo(c: ThreadChoice): string {
   if (c.room) return ` in #${c.room}`;
   if (c.several) return ` in the main conversation: you're doing ${c.several.map(taskId).join(" and ")}, so say which with --to T7`;
   return "";
+}
+
+type Placed = Pick<ChannelState, "placeOf" | "roomOf" | "rooms" | "members">;
+
+function placeName(state: Placed, me: string, seq: number): string | null {
+  const place = state.placeOf.get(seq);
+  if (!place) return null;
+  if (place.kind === "task") return `in ${taskId(place.task)}'s thread`;
+  if (place.kind === "main") {
+    const room = state.roomOf.get(seq) ?? GENERAL_ROOM;
+    return room === GENERAL_ROOM ? "in the main conversation" : `in #${state.rooms.get(room)?.name ?? room}`;
+  }
+  const [a, b] = place.with;
+  const mine = rootOf(me, state.members);
+  if (a !== mine && b !== mine) return `in the direct thread of ${a} and ${b}`;
+  return `in your direct thread with ${a === mine ? b : a}`;
+}
+
+export function repliedAt(state: Placed, me: string, seq: number): string {
+  return ` ${placeName(state, me, seq) ?? `under #${seq}`}`;
+}
+
+export interface Outgoing {
+  to?: readonly string[] | undefined;
+  re?: readonly number[] | undefined;
+  room?: string | undefined;
+  task?: number | undefined;
+  dm?: boolean | undefined;
+}
+
+export function notDirect(state: Placed, me: string, name: string, m: Outgoing): string | null {
+  if (name === me || !state.members.get(name)?.active) return "a direct message goes to exactly one other member: --to @name";
+  const mine = rootOf(me, state.members);
+  const theirs = rootOf(name, state.members);
+  if (mine === theirs) return `you and ${name} are the same person here, so there is no direct thread between you: nothing was sent`;
+  const alone = m.to?.length === 1 && m.to[0] === name;
+  const re = m.re?.[0];
+  if (re !== undefined) {
+    const place = state.placeOf.get(re);
+    if (alone && place && placeKey(place) === placeKey(dmPlace(mine, theirs))) return null;
+    const at = placeName(state, me, re);
+    return `#${re} is ${at ?? "a message whose place isn't known here"}, and an answer goes where its message is, not to ${name} alone: leave out --dm to answer there, or leave out --re to write to ${name} directly; nothing was sent`;
+  }
+  if (alone && m.dm && m.task === undefined && (m.room ?? GENERAL_ROOM) === GENERAL_ROOM) return null;
+  return `this wouldn't go to ${name} alone, and you asked for a direct message: nothing was sent`;
 }
 
 const GENERAL_LINES = 6;

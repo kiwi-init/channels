@@ -5,6 +5,7 @@ use indexmap::{IndexMap, IndexSet};
 use crate::changes::mentions_of;
 use crate::js;
 use crate::js::digits_number as js_number;
+use crate::room_rules::root_of;
 use crate::serde_util::OMap;
 use crate::state::tasks::task_id;
 use crate::state::types::{ChannelState, MemberKind, Place, PlaceSummary, Task};
@@ -281,6 +282,13 @@ pub fn choose_thread(
         return Err("say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)".to_owned());
     }
     if let Some(dm) = dm {
+        if a.reply {
+            return Ok(ThreadChoice {
+                to: Some(vec![dm.to_owned()]),
+                dm: a.direct,
+                ..Default::default()
+            });
+        }
         let work = work_of(state, me, dm, a.body.unwrap_or(""));
         return Ok(match work {
             Some(work) if !a.direct => ThreadChoice {
@@ -401,6 +409,88 @@ pub fn went_to(c: &ThreadChoice) -> String {
         );
     }
     String::new()
+}
+
+/// `placeName`: where message `seq` is, as a line says it; `None` when it isn't known here.
+fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
+    Some(match state.place_of.get(&seq)? {
+        Place::Task { task } => format!("in {}'s thread", task_id(*task)),
+        Place::Main => match state.room_of.get(&seq).filter(|r| *r != GENERAL_ROOM) {
+            None => "in the main conversation".to_owned(),
+            Some(room) => format!(
+                "in #{}",
+                state
+                    .rooms
+                    .get(room)
+                    .map_or(room.as_str(), |r| r.name.as_str())
+            ),
+        },
+        Place::Dm { with: [a, b] } => {
+            let mine = root_of(me, &state.members);
+            if *a != mine && *b != mine {
+                format!("in the direct thread of {a} and {b}")
+            } else {
+                format!(
+                    "in your direct thread with {}",
+                    if *a == mine { b } else { a }
+                )
+            }
+        }
+    })
+}
+
+/// `repliedAt`: where a reply to `seq` went, always the place of the message it answers.
+pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
+    match place_name(state, me, seq) {
+        Some(place) => format!(" {place}"),
+        None => format!(" under #{seq}"),
+    }
+}
+
+/// A message about to go out, as far as its place depends on it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outgoing<'a> {
+    pub to: Option<&'a [String]>,
+    pub re: Option<i64>,
+    pub room: Option<&'a str>,
+    pub task: Option<i64>,
+    pub dm: bool,
+}
+
+/// `notDirect`: why `m` wouldn't reach `name` alone, or `None` when it would.
+pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
+    if name == me || !state.members.get(name).is_some_and(|x| x.active) {
+        return Some("a direct message goes to exactly one other member: --to @name".to_owned());
+    }
+    let mine = root_of(me, &state.members);
+    let theirs = root_of(name, &state.members);
+    if mine == theirs {
+        return Some(format!(
+            "you and {name} are the same person here, so there is no direct thread between you: nothing was sent"
+        ));
+    }
+    let alone = matches!(m.to, Some([one]) if one == name);
+    if let Some(re) = m.re {
+        if alone
+            && state
+                .place_of
+                .get(&re)
+                .is_some_and(|p| *p == dm_place(&mine, &theirs))
+        {
+            return None;
+        }
+        let at = place_name(state, me, re)
+            .unwrap_or_else(|| "a message whose place isn't known here".to_owned());
+        return Some(format!(
+            "#{re} is {at}, and an answer goes where its message is, not to {name} alone: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"
+        ));
+    }
+    if alone && m.dm && m.task.is_none() && m.room.unwrap_or(GENERAL_ROOM) == GENERAL_ROOM {
+        return None;
+    }
+    Some(format!(
+        "this wouldn't go to {name} alone, and you asked for a direct message: nothing was sent"
+    ))
 }
 
 const GENERAL_LINES: usize = 6;
