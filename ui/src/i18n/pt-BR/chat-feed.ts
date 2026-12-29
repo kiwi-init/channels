@@ -47,6 +47,7 @@ export default {
   "chat.message.edited": "editada",
   "chat.message.ask.lead": "Perguntar a {name}",
   "chat.message.edited.at": "Editada às {time}",
+  "chat.message.direct": "Mensagem direta",
   "chat.message.deleted": "Mensagem excluída",
   "chat.message.not.sent": "Não foi enviada",
   "chat.message.not.sent.offline": "Não foi enviada: sem conexão",

@@ -24,7 +24,7 @@ import { showMenu } from "~/kit/menu-open"
 import { ago, useNow } from "~/kit/time"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { seatRoot, shown } from "~/names"
-import { personGo } from "~/person-go"
+import { agentGo } from "~/v2/lead-place"
 import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
@@ -132,7 +132,7 @@ function AgentRow({
   const facts = [line.why, person.harness ? harnessName(person.harness) : undefined, person.model, person.machine].filter((f): f is string => !!f)
   const row = useRef<HTMLDivElement>(null)
   const peek = usePeek(row)
-  const target = personGo(channel, person.name)
+  const target = agentGo(channel, person.name)
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
@@ -147,7 +147,7 @@ function AgentRow({
         onClick={() => go(target)}
         onContextMenu={(e) =>
           showMenu(e, shown(person), (x) => [
-            unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],
+            unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, { kind: "dm", with: seatRoot(channel, person.name) }) }] : [],
             x.personItems({ channel, go }, person),
           ])
         }
