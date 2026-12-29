@@ -19,7 +19,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { keepsApart, writtenAside } from "~/live/aside"
-import { splitAsides, takeOver, useAsidesFrom } from "~/live/asides-from"
+import { readTogether, splitAsides, useAsidesFrom } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
@@ -61,7 +61,7 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { asidesRead, firstMarks, lastIn, marksOf, seenByThread } from "~/live/seen-place"
+import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { closeOpened, markGone, publish, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
@@ -646,10 +646,14 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (firstVisit.current) return
-    if (apart) splitAsides(roomId)
-    if (caughtUp && writer) takeOver(roomId, () => asidesRead(messages, state, me, seenIn(roomId), writer))
-  }, [apart, caughtUp, messages, roomId, state, me, writer])
+    if (!firstVisit.current && apart) splitAsides(roomId)
+  }, [apart, messages, roomId])
+  const takenOver = useRef(false)
+  useEffect(() => {
+    if (takenOver.current || !caughtUp || !writer) return
+    takenOver.current = true
+    markSeenIn(roomId, asidesRead(messages, state, me, seenIn(roomId), writer))
+  }, [caughtUp, writer, messages, state, me, roomId])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))
@@ -662,7 +666,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markSeenIn(roomId, marksOf(state, where, me, lastHere, split ? "split" : caughtUp ? "together" : "loading"))
+    markSeenIn(roomId, marksOf(state, where, me, lastHere, split))
+    if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
   }, [where, lastHere, roomId, me, shown, state, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])

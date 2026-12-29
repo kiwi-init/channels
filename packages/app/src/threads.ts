@@ -58,7 +58,7 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   for (const entries of [all.filter(([k]) => !ofAsides(k)), all.filter(([k]) => ofAsides(k))])
     if (entries.length > SEEN_KEEP)
       for (const [k] of entries
-        .filter(([k]) => k !== READ_FLOOR && k !== TOGETHER_KEY)
+        .filter(([k]) => k !== READ_FLOOR)
         .sort((a, b) => a[1] - b[1])
         .slice(0, entries.length - SEEN_KEEP))
         delete next[k];
@@ -68,9 +68,8 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
 }
 
 export const READ_FLOOR = "floor";
-export const TOGETHER_KEY = "asides";
 export const asideKey = (agent: string): string => `aside:${agent}`;
-const ofAsides = (key: string): boolean => key === TOGETHER_KEY || key.startsWith(asideKey(""));
+const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 

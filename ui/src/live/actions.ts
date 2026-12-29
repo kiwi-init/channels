@@ -23,7 +23,7 @@ import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { lastIn, marksOf } from "~/live/seen-place"
+import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
 import { answerOnce } from "~/live/answering"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
@@ -35,6 +35,7 @@ const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
 import { asideIn, keepsApart } from "~/live/aside"
+import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
 import type { Actions } from "~/model"
@@ -104,7 +105,9 @@ export function makeActions(): Actions {
       const run = need(code)
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
       if (!last) return
-      markSeenIn(run.roomId, marksOf(run.state, where, run.me, last, keepsApart() && run.state.lead ? "split" : "together"))
+      const split = keepsApart() && !!run.state.lead
+      markSeenIn(run.roomId, marksOf(run.state, where, run.me, last, split))
+      if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
       const run = openedRun(code)

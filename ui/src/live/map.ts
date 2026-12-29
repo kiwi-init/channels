@@ -104,7 +104,7 @@ import { phraseOf } from "~/live/said"
 import { asideIn, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
-import { asideKey, seenAt, TOGETHER_KEY } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt } from "@kiwi/app/threads.ts"
 
 type Seen = Readonly<Record<string, number>>
 
@@ -299,10 +299,9 @@ export function formerOf(state: ChannelState, me: string): Person[] {
 }
 
 export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
-  const together = Math.max(asidesFrom, seenAt(seen, TOGETHER_KEY))
   return (m) => {
-    const agent = m.seq > together ? writer(m) : undefined
-    return agent === undefined ? undefined : Math.max(together, seenAt(seen, asideKey(agent)))
+    const agent = m.seq > asidesFrom ? writer(m) : undefined
+    return agent === undefined ? undefined : Math.max(asidesFrom, seenAt(seen, asideKey(agent)))
   }
 }
 
@@ -369,11 +368,10 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
-  const together = Math.max(asidesFrom, seenAt(seen, TOGETHER_KEY))
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     if (!other) continue
-    const read = Math.max(together, seenAt(seen, asideKey(other)))
+    const read = Math.max(asidesFrom, seenAt(seen, asideKey(other)))
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
     asides.set(other, read)

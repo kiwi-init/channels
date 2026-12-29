@@ -6,7 +6,7 @@ import type { AsideOf } from "~/live/aside"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
-import { asideKey, seenAt, TOGETHER_KEY } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt } from "@kiwi/app/threads.ts"
 
 export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me: string): string {
   if (where.kind === "room") return roomSeenKey(where.room)
@@ -15,12 +15,11 @@ export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me
   return placeKey({ kind: "task", task: where.task })
 }
 
-export type Look = "split" | "together" | "loading"
+export const isGeneral = (where: Where): boolean => where.kind === "room" && where.room === GENERAL_ROOM
 
-export function marksOf(state: ChannelState, where: Where, me: string, upTo: number, look: Look): Record<string, number> {
+export function marksOf(state: ChannelState, where: Where, me: string, upTo: number, split: boolean): Record<string, number> {
   const here = { [seenKeyOf(state, where, me)]: upTo }
-  if (look === "together" && where.kind === "room" && where.room === GENERAL_ROOM) return { ...here, [TOGETHER_KEY]: upTo }
-  if (look !== "split" || where.kind !== "dm") return here
+  if (!split || where.kind !== "dm") return here
   const other = state.members.get(where.with)
   return other && !isPerson(other) ? { ...here, [asideKey(where.with)]: upTo } : here
 }

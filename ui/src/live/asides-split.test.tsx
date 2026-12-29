@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client"
 
 import type * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
-import { markSeenIn } from "@kiwi/app/threads.ts"
+import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { dmPlace, fold, placeKey, type Roster } from "@kiwi/core/state.ts"
 import { unreadIn } from "~/chat/conversation"
@@ -263,6 +263,14 @@ test("in a channel that never had an orchestrator, a post read on another device
   expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
   await act(async () => markSeenIn("split-never", { main: 20 }))
   expect(ch.one()).toEqual({ unread: 0, fresh: [] })
+})
+
+test("a new device tells the others nothing about agents' posts it never showed", async () => {
+  const log = [said(10), said(20), said(30, "owl")]
+  const ch = await opened("split-new-device", { messages: log, lead: "owl" })
+  await ch.show(general)
+  await act(async () => markSeenIn("split-new-device", { main: 30, "aside:win": 10 }))
+  expect(seenIn("split-new-device")).toMatchObject({ main: 30, "aside:win": 10 })
 })
 
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {

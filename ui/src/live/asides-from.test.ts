@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, splitAsides, takeOver } from "~/live/asides-from"
+import { asidesFrom, readTogether, splitAsides } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
@@ -41,37 +41,21 @@ describe("from where another agent's posts count as unread in its own chat", () 
   test("before the first split none is set: it starts from what was read in the one chat", () => {
     const room = newRoom()
     markSeenIn(room, { main: 10 })
-    takeOver(room, () => ({ "aside:win": 5 }))
+    readTogether(room, 10)
     expect(asidesFrom(room)).toBeUndefined()
     markSeenIn(room, { main: 20 })
     splitAsides(room)
     expect(asidesFrom(room)).toBe(20)
   })
 
-  test("what was read before the posts had marks of their own is taken over once", () => {
+  test("back in one chat it moves up to what is read there, never down, and nothing is forgotten", () => {
     const room = newRoom()
-    disk.set(`kiwi:asides-from:${room}`, "10")
-    takeOver(room, () => ({ "aside:win": 20 }))
-    takeOver(room, () => ({ "aside:win": 90 }))
-    expect(seenIn(room)).toEqual({ "aside:win": 20, asides: 10 })
-    expect(asidesFrom(room)).toBe(10)
-  })
-
-  test("a device that splits later starts where another one of the same person did, not where the orchestrator's chat was read since", () => {
-    const room = newRoom()
-    markSeenIn(room, { main: 30, asides: 10 })
+    markSeenIn(room, { main: 20 })
     splitAsides(room)
-    expect(asidesFrom(room)).toBe(10)
-  })
-
-  test("reading an old chat of an agent sticks with 499 newer marks", () => {
-    const room = newRoom()
-    markSeenIn(room, Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`task:${i}`, 1000 + i])))
-    const read = { "dm:jow~win": 20, "aside:win": 20 }
-    markSeenIn(room, read)
-    const seen = seenIn(room)
-    expect(seen).toMatchObject(read)
-    markSeenIn(room, read)
-    expect(seenIn(room)).toBe(seen)
+    readTogether(room, 40)
+    readTogether(room, 30)
+    splitAsides(room)
+    expect(asidesFrom(room)).toBe(40)
+    expect(disk.get(`kiwi:asides-from:${room}`)).toBe("40")
   })
 })

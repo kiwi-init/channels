@@ -80,7 +80,7 @@ describe("what another agent posted where the orchestrator reads is in that agen
     expect(unread({ main: lead }, old)).toEqual([0, 1])
     const win = { kind: "dm", with: "win" } as const
     expect(lastIn(log, state, "jon", win, asideOf)).toBe(fresh)
-    expect(unread(marksOf(state, win, "jon", fresh, "split"))).toEqual([1, 0])
-    expect(unread(marksOf(state, win, "jon", fresh, "together"))).toEqual([1, 2])
+    expect(unread(marksOf(state, win, "jon", fresh, true))).toEqual([1, 0])
+    expect(unread(marksOf(state, win, "jon", fresh, false))).toEqual([1, 2])
   })
 })
