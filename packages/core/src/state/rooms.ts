@@ -10,32 +10,38 @@ export function roomName(name: unknown): string {
   return inlineText(name, MAX_ROOM_NAME);
 }
 
-export function findRoom(state: ChannelState, nameOrId: string): Frozen<Room | null> {
-  const t = nameOrId.trim().replace(/^#/, "");
-  const named = [...state.rooms.values()].filter((r) => r.name.toLowerCase() === t.toLowerCase());
-  return state.rooms.get(t) ?? named.find((r) => r.spec === undefined) ?? named[0] ?? null;
+const typedRoom = (nameOrId: string): string => nameOrId.trim().replace(/^#/, "");
+
+export function findRoom(state: Pick<ChannelState, "rooms">, nameOrId: string): Frozen<Room | null> {
+  const t = typedRoom(nameOrId);
+  return state.rooms.get(t) ?? [...state.rooms.values()].find((r) => r.spec === undefined && r.name.toLowerCase() === t.toLowerCase()) ?? null;
 }
 
-const SLUG_RE = /[^a-z0-9]+/g;
+const slugged = (title: string): string =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_ROOM_NAME)
+    .replace(/-+$/, "");
+
+function earlierNames({ ask, text }: Pick<Spec, "ask" | "text">): string[] {
+  const slug = slugged(specTitleOf(text) ?? "");
+  const tail = `-${ask}`;
+  return [`spec-${ask}`, ...(slug ? [slug, `${slug.slice(0, MAX_ROOM_NAME - tail.length).replace(/-+$/, "")}${tail}`] : [])];
+}
+
+export function noRoom(state: Pick<ChannelState, "specs">, nameOrId: string): string {
+  const t = typedRoom(nameOrId).toLowerCase();
+  const ids = [...state.specs.values()].flatMap((s) => (s.room && earlierNames(s).includes(t) ? [s.room] : [])).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  return `no room ${nameOrId}: kiwi rooms lists them${ids.length ? `. A spec's room goes by its number: ${ids.map((id) => `#${id}`).join(", ")}` : ""}`;
+}
 
 export const specRoomId = (ask: number): string => `spec:${ask}`;
 
-export const withoutDeletedName = (room: Room, deleted: ReadonlyMap<number, number>): Room => (room.spec !== undefined && deleted.has(room.spec) ? { ...room, name: `spec-${room.spec}` } : room);
+export const specRoom = (ask: number, by: string, at: number): Room => ({ id: specRoomId(ask), name: `spec-${ask}`, createdBy: by, at, spec: ask });
 
-export function specRoom(rooms: ReadonlyMap<string, Room>, spec: Pick<Spec, "ask" | "text">, by: string, at: number): Room {
-  const id = specRoomId(spec.ask);
-  const slug =
-    (specTitleOf(spec.text) ?? "")
-      .toLowerCase()
-      .replace(SLUG_RE, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, MAX_ROOM_NAME)
-      .replace(/-+$/, "") || `spec-${spec.ask}`;
-  const taken = (name: string) => [...rooms.values()].some((r) => !r.members && r.name.toLowerCase() === name);
-  const tail = `-${spec.ask}`;
-  const name = taken(slug) ? `${slug.slice(0, MAX_ROOM_NAME - tail.length).replace(/-+$/, "")}${tail}` : slug;
-  return { id, name, createdBy: by, at, spec: spec.ask };
-}
+export const namedByNumber = (room: Room): Room => (room.spec === undefined ? room : { ...room, name: `spec-${room.spec}` });
 
 export const wireRoom = (state: Pick<ChannelState, "rooms">, room: string | undefined): { room?: string; spec?: number } => {
   const spec = room === undefined ? undefined : state.rooms.get(room)?.spec;

@@ -127,7 +127,7 @@ describe("the words of a deleted message leave the state", () => {
   });
 });
 
-describe("a spec's room is called spec-N once the message it was asked in is deleted", () => {
+describe("a spec's room is called spec-N, also once the message it was asked in is deleted", () => {
   test("deleted before the approval, after it, or with a title: the same name, and its talk stays in it", () => {
     for (const title of ["", "# Paint the shed\n"])
       for (const early of [true, false]) {
@@ -136,7 +136,7 @@ describe("a spec's room is called spec-N once the message it was asked in is del
         if (early) remove();
         approve();
         if (!early) {
-          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe(title ? "paint-the-shed" : "spec-1");
+          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe("spec-1");
           remove();
         }
         const talk = c.say("ann", "which green?", { re: [ask] });
@@ -147,12 +147,7 @@ describe("a spec's room is called spec-N once the message it was asked in is del
       }
   });
 
-  test("a delete that isn't the author's leaves the name, and no rename can reach a spec's room", () => {
-    const c = specced("# Paint the shed\n");
-    const { ask, approve } = c.spec("which paint?");
-    approve();
-    c.ev("ann", { op: "msg.delete", seq: ask });
-    expect(fold(c.log, roster, NOW).rooms.get("spec:1")?.name).toBe("paint-the-shed");
+  test("no rename can reach a spec's room", () => {
     expect(wellFormedEvent({ op: "room.rename", id: "shed", name: "The shed" })).toBe(true);
     expect(wellFormedEvent({ op: "room.rename", id: "spec:1", name: "The shed" })).toBe(false);
   });

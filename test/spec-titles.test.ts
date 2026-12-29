@@ -3,7 +3,9 @@ import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { formatSpecs, planningText } from "@kiwi/core/spec-lines.ts";
 import { formatStatus } from "@kiwi/core/format.ts";
-import { fold, specTitle, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+import { findRoom, fold, noRoom, specTitle, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
+
+import oldBases from "../rust/kiwi-core/vectors/spec_rooms_old_base.json";
 
 const START = 1_800_000_000_000;
 const REQUEST = "Rename the export button";
@@ -100,4 +102,27 @@ describe("a spec goes by its own heading, or by its number", () => {
     const state = fold([wire(1, "jow", { body: REQUEST }), ev(2, "atlas", { op: "spec.set", ask: 1, text: PLAIN }), ev(3, "jow", { op: "spec.approve", ask: 1, v: 2 })], roster, START + 10);
     expect(state.rooms.get("spec:1")?.name).toBe("spec-1");
   });
+});
+
+describe("a spec's room goes by the spec's number, and no name leads to it", () => {
+  const { roster, now, cases } = oldBases as unknown as {
+    roster: Roster;
+    now: number;
+    cases: { name: string; messages: Message[]; base: FoldBase; finds: Record<string, string>; none: Record<string, string> }[];
+  };
+
+  for (const c of cases)
+    for (const [how, state] of [
+      ["the whole log", () => fold(c.messages, roster, now)],
+      ["a base an older version saved", () => fold([], roster, now, null, null, c.base)],
+    ] as const)
+      test(`${c.name}, from ${how}`, () => {
+        const s = state();
+        for (const r of s.rooms.values()) if (r.spec !== undefined) expect(r.name).toBe(`spec-${r.spec}`);
+        for (const [typed, id] of Object.entries(c.finds)) expect(findRoom(s, typed)?.id).toBe(id);
+        for (const [typed, said] of Object.entries(c.none)) {
+          expect(findRoom(s, typed)).toBeNull();
+          expect(noRoom(s, typed)).toBe(said);
+        }
+      });
 });

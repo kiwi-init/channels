@@ -7,7 +7,7 @@ import { fold } from "../../../packages/core/src/state/fold.ts";
 import type { ChannelState, Task } from "../../../packages/core/src/state/types.ts";
 import { similarOpenTasks, titlesLookAlike, parseTaskId, openRound, verdictRefusal, landingRefusal, landingReopens, reviewClaimRefusal, reviewMoveRefusal, revisedOut } from "../../../packages/core/src/state/tasks.ts";
 import { placeKey, placeFromKey, dmPlace, threadMembers, summarize, chooseThread, leadsTaskOf, inGeneral, longForGeneral, tasksAwaitingPeople, wentTo } from "../../../packages/core/src/state/places.ts";
-import { roomName, specRoom, findRoom } from "../../../packages/core/src/state/rooms.ts";
+import { roomName, noRoom, findRoom } from "../../../packages/core/src/state/rooms.ts";
 import { specTitleOf, doneWhen, tickDoneWhen, changedSinceApproval, specStage, specQueue, freeAgents, onSpec, unansweredComments, closesOnItsOwn, taskSpecRefusal } from "../../../packages/core/src/state/specs.ts";
 import { askOfMessage, askGroups, heldBy, handedTo, leadForAsk, leadHoldsFor, readHandedOver, handedOver, directThreadStart, askRefusal, openAsksOnWork, decidedOnWork } from "../../../packages/core/src/state/asks.ts";
 import { noReviewer, resetLine, resetRefusal } from "../../../packages/core/src/state/reset.ts";
@@ -101,8 +101,6 @@ const specText = SPECS.map((text, i) => ({
   done: doneWhen(text),
   ticks: WORDS.map((w) => [w, tickDoneWhen(text, w, true), tickDoneWhen(text, w, false)]),
   changed: SPECS.map((other) => changedSinceApproval({ text, approved: { seq: 1, by: "x", at: 0, v: 1, text: other } })),
-  room: specRoom(new Map(), { ask: 100 + i, text }, "jo", 5),
-  roomTaken: specRoom(new Map([["r", { id: "r", name: specRoom(new Map(), { ask: 100 + i, text }, "jo", 5).name, createdBy: "x", at: 1 }]]), { ask: 100 + i, text }, "jo", 5),
 }));
 
 const HANDED_BODIES = [
@@ -306,6 +304,7 @@ function stateFacts(s: ChannelState, now: number) {
   out.long = names.flatMap((me) => bodies.map((b) => longForGeneral(s, me, b)));
   out.summarize = json(summarize(s.placeOf, s.tasks, s.trust, [[{ kind: "task", task: 999 }, 3, 1], [{ kind: "main" }, 2, 2]]));
   out.rooms = [...s.rooms.values()].map((r) => [r.name, findRoom(s, ` #${r.name.toUpperCase()} `)?.id ?? null, findRoom(s, r.id)?.id ?? null]);
+  out.noRoom = [...s.specs.values()].flatMap((x) => [noRoom(s, specTitleOf(x.text) ?? ""), noRoom(s, ` #SPEC-${x.ask} `)]);
   // Checks moved onto tasks again, and questions answered.
   const migrated = clone(s.tasks) as Map<number, Task>;
   migrateChecks(migrated, s.checks);
