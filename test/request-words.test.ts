@@ -123,3 +123,29 @@ test("a request from a private room is read by the agent that can open it, and b
   expect(restarted.started).toBe(`  request #${letter} can't be opened here (kiwi show ${letter} says why)`);
   expect(restarted.start).toContain(`#${letter} can't be opened here`);
 });
+
+test("checkpoints and open work keep their place in the start text, and the quotes take what is left", async () => {
+  const work: number[] = [];
+  const file = async (n: number) => {
+    const asked = await s.ownerCh.send(`wish ${n}: ${"in many words, ".repeat(200)}`);
+    const task = await s.ownerCh.send("", { re: [asked], ev: { op: "task.add", title: `Task number ${n}`, owner: "wren" } });
+    await wren.ch.send("", { ev: { op: "task.update", task, state: "doing", note: `next ${n}: ${"step ".repeat(280)}`, checkpoint: true } });
+    work.push(task);
+  };
+  await file(1);
+  await file(2);
+  const session = new AgentSession("ch", { ...wren.ch.access, relay: s.relay, code: s.code }, wren.id, () => {});
+  const { state, messages } = await runAgent(session.state());
+  const now = Date.now();
+  const texts = [REENTRY_MAX, 3_200, 2_000, 1_000, 300, 80].map((max) => ({
+    max,
+    bare: reentryText(state, "wren", now, max) ?? "",
+    told: reentryText(state, "wren", now, max, "kiwi", messages) ?? "",
+  }));
+  expect(texts.filter(({ max, bare, told }) => !told.startsWith(bare) || told.length > max)).toEqual([]);
+  const [whole] = texts;
+  expect(whole?.told).toContain("next 1: step");
+  expect(whole?.told).toContain("next 2: step");
+  expect(whole?.told).toContain(`T${work[0]}: request #`);
+  expect(whole?.told).toMatch(/\(cut here: kiwi show \d+ has all of it\)/);
+});

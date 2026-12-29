@@ -178,6 +178,13 @@ function assemble(header: string | null, shown: readonly Block[], left: readonly
 }
 
 export function reentryText(state: ChannelState, me: string, now = Date.now(), max = REENTRY_MAX, mc = "kiwi", messages?: readonly Message[]): string | null {
+  const work = openWork(state, me, now, max, mc);
+  if (work === null || !messages) return work;
+  const words = startWords(state, me, messages, now, Math.min(Math.floor(max / WORDS_SHARE), max - work.length - 1), mc);
+  return words === null ? work : `${work}\n${words}`;
+}
+
+function openWork(state: ChannelState, me: string, now: number, max: number, mc: string): string | null {
   const mine = [...state.tasks.values()]
     .map((t) => ({ t, part: partIn(t, me) }))
     .filter((x): x is { t: Task; part: Part } => x.part !== null)
@@ -188,11 +195,9 @@ export function reentryText(state: ChannelState, me: string, now = Date.now(), m
   const alone = !lead && !mine.length && !comments.length && !state.compact;
   const board = items.length ? boardText(items, alone ? max : Math.floor(max / 2), mc) : null;
   const boardCounts = countsText(countItems(items, "task"), countItems(items, "question"), mc);
-  const words = messages && startWords(state, me, messages, now, Math.floor(max / WORDS_SHARE), mc);
   const blocks: Block[] = [
     ...(items.length ? [{ text: board ?? "", elsewhere: `the board: ${boardCounts}` }] : []),
     ...(lead ? [leadBlock(lead, now, mc)] : []),
-    ...(words ? [{ text: words, elsewhere: `what people wrote for your tasks (${mc} task show T<n>)` }] : []),
     ...mine.map(({ t, part }) => taskBlock(t, part, now, mc)),
     ...comments,
     ...(state.compact

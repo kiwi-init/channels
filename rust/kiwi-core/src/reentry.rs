@@ -414,7 +414,8 @@ pub fn reentry_text(
     mc: &str,
     messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(HEADER, state, me, now, max, mc, messages)
+    let work = standing(HEADER, state, me, now, max, mc)?;
+    Some(with_words(work, state, me, now, max, mc, messages))
 }
 
 pub fn resumed_text(
@@ -425,7 +426,25 @@ pub fn resumed_text(
     mc: &str,
     messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(RESUMED_HEADER, state, me, now, max, mc, messages)
+    let work = standing(RESUMED_HEADER, state, me, now, max, mc)?;
+    Some(with_words(work, state, me, now, max, mc, messages))
+}
+
+fn with_words(
+    work: String,
+    state: &ChannelState,
+    me: &str,
+    now: i64,
+    max: usize,
+    mc: &str,
+    messages: Option<&[Message]>,
+) -> String {
+    let left = max.saturating_sub(js::len(&work) + 1);
+    let room = left.min(max / WORDS_SHARE);
+    match messages.and_then(|m| start_words(state, me, m, now, room, mc)) {
+        Some(words) => format!("{work}\n{words}"),
+        None => work,
+    }
 }
 
 fn standing(
@@ -435,7 +454,6 @@ fn standing(
     now: i64,
     max: usize,
     mc: &str,
-    messages: Option<&[Message]>,
 ) -> Option<String> {
     let mut mine: Vec<(&Task, Part)> = state
         .tasks
@@ -475,14 +493,6 @@ fn standing(
     }
     let specs = comments.len();
     blocks.extend(lead.iter().map(|l| lead_block(l, now, mc)));
-    let words = messages.and_then(|m| start_words(state, me, m, now, max / WORDS_SHARE, mc));
-    blocks.extend(words.map(|text| Block {
-        text,
-        elsewhere: Some(format!(
-            "what people wrote for your tasks ({mc} task show T<n>)"
-        )),
-        ..Block::default()
-    }));
     blocks.extend(mine.iter().map(|(t, part)| task_block(t, *part, now, mc)));
     blocks.extend(comments);
     if let Some(c) = &state.compact {
