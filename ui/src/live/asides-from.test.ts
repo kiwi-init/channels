@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, settleAsides } from "~/live/asides-from"
+import { asidesFrom, splitAsides, takeOver } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
 let rooms = 0
-const none = () => ({})
 const newRoom = (): string => `asides-${++rooms}`
 
 beforeEach(() => {
@@ -22,9 +21,9 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, { main: 30 })
     expect(asidesFrom(room)).toBeUndefined()
-    settleAsides(room, true, none)
+    splitAsides(room)
     markSeenIn(room, { main: 50 })
-    settleAsides(room, true, none)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(30)
     expect(disk.get(`kiwi:asides-from:${room}`)).toBe("30")
   })
@@ -33,8 +32,8 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`task:${i}`, 1000 + i])))
     const seen = seenIn(room)
-    settleAsides(room, true, none)
-    settleAsides(room, true, none)
+    splitAsides(room)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(0)
     expect(seenIn(room)).toBe(seen)
   })
@@ -42,19 +41,37 @@ describe("from where another agent's posts count as unread in its own chat", () 
   test("before the first split none is set: it starts from what was read in the one chat", () => {
     const room = newRoom()
     markSeenIn(room, { main: 10 })
-    settleAsides(room, false, none)
+    takeOver(room, () => ({ "aside:win": 5 }))
     expect(asidesFrom(room)).toBeUndefined()
     markSeenIn(room, { main: 20 })
-    settleAsides(room, true, none)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(20)
   })
 
   test("what was read before the posts had marks of their own is taken over once", () => {
     const room = newRoom()
     disk.set(`kiwi:asides-from:${room}`, "10")
-    settleAsides(room, false, () => ({ "aside:win": 20 }))
-    settleAsides(room, true, () => ({ "aside:win": 90 }))
-    expect(seenIn(room)).toEqual({ "aside:win": 20 })
+    takeOver(room, () => ({ "aside:win": 20 }))
+    takeOver(room, () => ({ "aside:win": 90 }))
+    expect(seenIn(room)).toEqual({ "aside:win": 20, asides: 10 })
     expect(asidesFrom(room)).toBe(10)
+  })
+
+  test("a device that splits later starts where another one of the same person did, not where the orchestrator's chat was read since", () => {
+    const room = newRoom()
+    markSeenIn(room, { main: 30, asides: 10 })
+    splitAsides(room)
+    expect(asidesFrom(room)).toBe(10)
+  })
+
+  test("reading an old chat of an agent sticks with 499 newer marks", () => {
+    const room = newRoom()
+    markSeenIn(room, Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`task:${i}`, 1000 + i])))
+    const read = { "dm:jow~win": 20, "aside:win": 20 }
+    markSeenIn(room, read)
+    const seen = seenIn(room)
+    expect(seen).toMatchObject(read)
+    markSeenIn(room, read)
+    expect(seenIn(room)).toBe(seen)
   })
 })

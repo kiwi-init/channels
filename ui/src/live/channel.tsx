@@ -19,7 +19,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { keepsApart, writtenAside } from "~/live/aside"
-import { settleAsides, useAsidesFrom } from "~/live/asides-from"
+import { splitAsides, takeOver, useAsidesFrom } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
@@ -61,7 +61,7 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { directReadOf, firstMarks, lastIn, marksOf, seenByThread } from "~/live/seen-place"
+import { asidesRead, firstMarks, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { closeOpened, markGone, publish, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
@@ -646,8 +646,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (!firstVisit.current && caughtUp) settleAsides(roomId, split, () => directReadOf(state, me, seenIn(roomId)))
-  }, [split, caughtUp, messages, roomId, state, me])
+    if (firstVisit.current) return
+    if (split) splitAsides(roomId)
+    if (caughtUp && writer) takeOver(roomId, () => asidesRead(messages, state, me, seenIn(roomId), writer))
+  }, [split, caughtUp, messages, roomId, state, me, writer])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))

@@ -102,10 +102,9 @@ import type {
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
 import { asideIn, type AsideOf } from "~/live/aside"
-import { asideKey, TOGETHER_KEY } from "~/live/asides-from"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt, TOGETHER_KEY } from "@kiwi/app/threads.ts"
 
 type Seen = Readonly<Record<string, number>>
 

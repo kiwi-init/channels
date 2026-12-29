@@ -3,11 +3,10 @@ import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
-import { asideKey, TOGETHER_KEY } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt, TOGETHER_KEY } from "@kiwi/app/threads.ts"
 
 export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me: string): string {
   if (where.kind === "room") return roomSeenKey(where.room)
@@ -26,11 +25,11 @@ export function marksOf(state: ChannelState, where: Where, me: string, upTo: num
   return other && !isPerson(other) ? { ...here, [asideKey(where.with)]: upTo } : here
 }
 
-export function directReadOf(state: ChannelState, me: string, seen: Readonly<Record<string, number>>): Record<string, number> {
+export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf): Record<string, number> {
   const marks: Record<string, number> = {}
-  for (const m of state.members.values()) {
-    const read = isPerson(m) ? undefined : seen[placeKey(dmPlace(rootOf(me, state.members), m.name))]
-    if (read !== undefined) marks[asideKey(m.name)] = read
+  for (const m of messages) {
+    const agent = writer(m)
+    if (agent !== undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
   }
   return marks
 }

@@ -1,10 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { roomSeenKey } from "@kiwi/app/rooms.ts"
-import { markSeenIn, seenAt, seenIn } from "@kiwi/app/threads.ts"
+import { markSeenIn, seenAt, seenIn, TOGETHER_KEY } from "@kiwi/app/threads.ts"
 import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
-
-export const TOGETHER_KEY = "asides"
-export const asideKey = (agent: string): string => `aside:${agent}`
 
 const keyOf = (room: string): string => `kiwi:asides-from:${room}`
 const known = new Map<string, number | undefined>()
@@ -50,13 +47,18 @@ function firstOwn(room: string): boolean {
   return true
 }
 
-export function settleAsides(room: string, split: boolean, readBefore: () => Record<string, number>): void {
-  if (asidesFrom(room) !== undefined) {
-    if (firstOwn(room)) markSeenIn(room, readBefore())
-  } else if (split) {
-    firstOwn(room)
-    keep(room, seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM)))
-  }
+export function splitAsides(room: string): void {
+  if (asidesFrom(room) !== undefined) return
+  firstOwn(room)
+  const seen = seenIn(room)
+  const from = seen[TOGETHER_KEY] ?? seenAt(seen, roomSeenKey(GENERAL_ROOM))
+  keep(room, from)
+  markSeenIn(room, { [TOGETHER_KEY]: from })
+}
+
+export function takeOver(room: string, readBefore: () => Record<string, number>): void {
+  const from = asidesFrom(room)
+  if (from !== undefined && firstOwn(room)) markSeenIn(room, { ...readBefore(), [TOGETHER_KEY]: from })
 }
 
 export function useAsidesFrom(room: string): number | undefined {

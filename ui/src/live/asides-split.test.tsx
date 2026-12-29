@@ -218,6 +218,25 @@ test("what was read in an agent's chat before its posts had a mark of their own 
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 20 })
 })
 
+test("a direct message read before the posts had marks of their own doesn't pass for a post that was shown", async () => {
+  kept.set("kiwi:asides-from:split-direct-before", "10")
+  markSeenIn("split-direct-before", { main: 30, [placeKey(dmPlace("jow", "win"))]: 40 })
+  const log = [said(10), said(20), said(30, "owl"), direct(40)]
+  const ch = await opened("split-direct-before", { messages: log, lead: null })
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await ch.now({ messages: log, lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("the orchestrator's chat read while the channel still loads doesn't take an agent's post along", async () => {
+  markSeenIn("split-early", { main: 10 })
+  const log = [said(10), said(20), said(30, "owl")]
+  const ch = await opened("split-early", { messages: log, lead: "owl", caughtUp: false })
+  await ch.show(general)
+  await ch.now({ messages: log, lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {
   const ch = await withUnread("split-menu")
   await ch.now({ messages: ch.log, lead: null }, null)
