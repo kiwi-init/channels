@@ -394,7 +394,14 @@ pub struct SetAside {
 pub struct Copies {
     pub rooms: Vec<SetAside>,
     pub mark: String,
-    pub unfinished: bool,
+    pub cleanup: Cleanup,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cleanup {
+    Finished,
+    Later,
+    CutOff,
 }
 
 #[derive(PartialEq, Debug)]
@@ -440,13 +447,13 @@ fn aside_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
         .collect())
 }
 
-fn taken_names(home: &Path) -> std::io::Result<Vec<String>> {
+fn taken_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
     let names = names_in_cache(home)?;
     Ok(names
         .iter()
-        .filter_map(|name| name.strip_prefix(TAKEN))
-        .filter(|name| as_copy(name).is_some())
-        .map(str::to_string)
+        .filter_map(|name| name.strip_prefix(TAKEN)?.split_once('-'))
+        .filter(|(_, name)| as_copy(name).is_some())
+        .map(|(id, name)| (id.to_string(), name.to_string()))
         .collect())
 }
 
@@ -456,29 +463,12 @@ fn io_failed(e: std::io::Error) -> Error {
 
 const TAKEN: &str = "deleting-";
 
-fn remove_only(cache: &Path, name: &str, is: &str) -> std::io::Result<()> {
-    let taken = cache.join(format!("{TAKEN}{name}"));
-    let settle = || {
-        if sha(&std::fs::read(&taken)?) == is {
-            return std::fs::remove_file(&taken);
-        }
-        put_back(cache, name)
-    };
-    if taken.exists() {
-        settle()?;
-    }
-    match std::fs::rename(cache.join(name), &taken) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-        Ok(()) => {
-            step("taken");
-            settle()
-        }
-    }
+fn taken_path(cache: &Path, id: &str, name: &str) -> PathBuf {
+    cache.join(format!("{TAKEN}{id}-{name}"))
 }
 
-fn put_back(cache: &Path, name: &str) -> std::io::Result<()> {
-    std::fs::rename(cache.join(format!("{TAKEN}{name}")), free_name(cache, name))
+fn put_back(cache: &Path, id: &str, name: &str) -> std::io::Result<()> {
+    std::fs::rename(taken_path(cache, id, name), free_name(cache, name))
 }
 
 fn free_name(cache: &Path, name: &str) -> PathBuf {
@@ -496,16 +486,63 @@ fn free_name(cache: &Path, name: &str) -> PathBuf {
 #[derive(Serialize, Deserialize)]
 struct Job {
     id: String,
+    claimed: bool,
     files: BTreeMap<String, String>,
+}
+
+impl Job {
+    fn new(files: BTreeMap<String, String>) -> Job {
+        let nonce = kiwi_proto::enroll::new_nonce();
+        Job {
+            id: nonce
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(16)
+                .collect(),
+            claimed: false,
+            files,
+        }
+    }
+
+    fn claim(&self, cache: &Path) -> std::io::Result<()> {
+        for name in self.files.keys() {
+            let taken = taken_path(cache, &self.id, name);
+            if taken.try_exists()? {
+                continue;
+            }
+            match std::fs::rename(cache.join(name), &taken) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                moved => moved?,
+            }
+            step("taken");
+        }
+        Ok(())
+    }
+
+    fn remove(&self, cache: &Path) -> std::io::Result<()> {
+        for (name, is) in &self.files {
+            let taken = taken_path(cache, &self.id, name);
+            match std::fs::read(&taken) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+                Ok(bytes) if sha(&bytes) == *is => std::fs::remove_file(&taken)?,
+                Ok(_) => put_back(cache, &self.id, name)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn waits_for(&self, cache: &Path, name: &str, is: &str) -> bool {
+        !self.claimed
+            && self.files.get(name).is_some_and(|listed| listed == is)
+            && !taken_path(cache, &self.id, name).exists()
+    }
 }
 
 enum Going {
     Nothing,
-    Files {
-        note: String,
-        files: BTreeMap<String, String>,
-    },
-    Unreadable,
+    Jobs(Vec<Job>),
+    Unreadable(String),
 }
 
 fn read_going(db: &Connection) -> Result<Going> {
@@ -518,25 +555,20 @@ fn read_going(db: &Connection) -> Result<Going> {
         .optional()?;
     Ok(match kept {
         None => Going::Nothing,
-        Some(note) => match serde_json::from_str::<Job>(&note) {
-            Ok(Job { files, .. }) => Going::Files { note, files },
-            Err(_) => Going::Unreadable,
+        Some(note) => match serde_json::from_str(&note) {
+            Ok(jobs) => Going::Jobs(jobs),
+            Err(_) => Going::Unreadable(note),
         },
     })
 }
 
-fn note_going(db: &Connection, files: BTreeMap<String, String>) -> Result<()> {
-    let id = kiwi_proto::enroll::new_nonce();
+fn note_going(db: &Connection, jobs: &[Job]) -> Result<String> {
+    let note = json!(jobs).to_string();
     db.execute(
         "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            GOING,
-            GOING_FILES,
-            json!(Job { id, files }).to_string(),
-            crate::store::now_ms()
-        ],
+        params![GOING, GOING_FILES, note, crate::store::now_ms()],
     )?;
-    Ok(())
+    Ok(note)
 }
 
 fn clear_going(db: &Connection, note: &str) -> Result<bool> {
@@ -547,8 +579,71 @@ fn clear_going(db: &Connection, note: &str) -> Result<bool> {
     Ok(cleared == 1)
 }
 
-fn cleaning_alone(home: &Path) -> std::io::Result<Option<std::fs::File>> {
-    kiwi_ipc::try_exclusive(&home.join("cleanup.lock"))
+fn cleaned(db: &mut Connection, home: &Path) -> Result<Cleanup> {
+    let cache = home.join("cache");
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let going = read_going(&tx)?;
+    let mut finished = true;
+    for (id, name) in taken_names(home).map_err(io_failed)? {
+        let noted = matches!(&going, Going::Jobs(jobs)
+            if jobs.iter().any(|j| j.id == id && j.files.contains_key(&name)));
+        if !noted {
+            finished &= put_back(&cache, &id, &name).is_ok();
+        }
+    }
+    let (note, jobs) = match going {
+        Going::Nothing if finished => return Ok(Cleanup::Finished),
+        Going::Nothing => return Ok(Cleanup::Later),
+        Going::Unreadable(_) if !finished => return Ok(Cleanup::Later),
+        Going::Unreadable(_) if !copies_in(&tx, home)?.is_empty() => return Ok(Cleanup::CutOff),
+        Going::Unreadable(note) => (note, vec![]),
+        Going::Jobs(mut jobs) => {
+            for job in jobs.iter_mut().filter(|j| !j.claimed) {
+                job.claimed = job.claim(&cache).is_ok();
+            }
+            (note_going(&tx, &jobs)?, jobs)
+        }
+    };
+    tx.commit()?;
+    step("claimed");
+    for job in &jobs {
+        finished &= job.claimed && job.remove(&cache).is_ok();
+    }
+    step("removed");
+    #[cfg(unix)]
+    if cache.exists() {
+        finished &= std::fs::File::open(&cache)
+            .and_then(|dir| dir.sync_all())
+            .is_ok();
+    }
+    db.execute_batch("VACUUM")?;
+    step("compacted");
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    step("emptied");
+    if !finished || busy != 0 || !clear_going(db, &note)? {
+        return Ok(Cleanup::Later);
+    }
+    step("cleared");
+    Ok(Cleanup::Finished)
+}
+
+const RETRY: std::time::Duration = match cfg!(test) {
+    true => std::time::Duration::from_millis(50),
+    false => std::time::Duration::from_secs(60),
+};
+const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
+struct Alone(#[cfg_attr(windows, allow(dead_code))] std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Alone {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+fn cleaning_alone(home: &Path) -> std::io::Result<Option<Alone>> {
+    Ok(kiwi_ipc::try_exclusive(&home.join("cleanup.lock"))?.map(Alone))
 }
 
 #[cfg(not(test))]
@@ -636,12 +731,12 @@ fn is_letter(m: &Value) -> bool {
 
 impl Store {
     pub fn copies(&self, home: &Path) -> std::result::Result<Copies, String> {
-        let unfinished = !self.finish_deleting(home).unwrap_or(false);
+        let cleanup = self.finish_deleting(home).unwrap_or(Cleanup::Later);
         let rooms = self
             .with(|db| copies_in(db, home))
             .map_err(|e| e.to_string())?;
         Ok(Copies {
-            unfinished,
+            cleanup,
             mark: mark_of(&rooms),
             rooms: rooms
                 .into_iter()
@@ -661,16 +756,23 @@ impl Store {
                 if mark_of(&rooms) != shown {
                     return Ok(false);
                 }
-                let mut going = match read_going(&tx)? {
-                    Going::Files { files, .. } => files,
-                    Going::Nothing | Going::Unreadable => BTreeMap::new(),
-                };
-                for (room, (_, files)) in rooms {
-                    for (end, file) in files {
-                        going.insert(format!("{room}.jsonl{end}"), file.sha);
+                let mut jobs = match read_going(&tx)? {
+                    Going::Jobs(jobs) => jobs,
+                    Going::Unreadable(_) if !taken_names(home).map_err(io_failed)?.is_empty() => {
+                        return Ok(false);
                     }
-                }
-                note_going(&tx, going)?;
+                    Going::Nothing | Going::Unreadable(_) => vec![],
+                };
+                let files = rooms
+                    .into_iter()
+                    .flat_map(|(room, (_, files))| {
+                        files
+                            .into_iter()
+                            .map(move |(end, file)| (format!("{room}.jsonl{end}"), file.sha))
+                    })
+                    .collect();
+                jobs.push(Job::new(files));
+                note_going(&tx, &jobs)?;
                 tx.execute("DELETE FROM docs WHERE ns = ?1", params![ASIDE])?;
                 tx.commit()?;
                 Ok(true)
@@ -680,72 +782,59 @@ impl Store {
             return Ok(Gone::Changed);
         }
         step("noted");
-        let finished = self.work_off(home).unwrap_or(false);
+        let finished = self.work_off(home).is_ok_and(|c| c == Cleanup::Finished);
         let left = self
             .with(|db| copies_in(db, home))
             .map_or(true, |rooms| !rooms.is_empty());
         Ok(Gone::Deleted { finished, left })
     }
 
-    pub fn finish_deleting(&self, home: &Path) -> Result<bool> {
+    pub fn finish_deleting(&self, home: &Path) -> Result<Cleanup> {
         let noted = self.with(|db| Ok(!matches!(read_going(db)?, Going::Nothing)))?;
         if !noted && taken_names(home).map_err(io_failed)?.is_empty() {
-            return Ok(true);
+            return Ok(Cleanup::Finished);
         }
         match cleaning_alone(home).map_err(io_failed)? {
             Some(_alone) => self.work_off(home),
-            None => Ok(false),
+            None => Ok(Cleanup::Later),
         }
     }
 
-    pub fn finish_deleting_later(&self, home: &Path) {
+    pub fn keep_cleaning(&self, home: &Path, first: std::time::Duration) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.cleaning.swap(true, SeqCst) {
+            return;
+        }
         let (store, home) = (self.clone(), home.to_owned());
         std::thread::spawn(move || {
-            let mut wait = std::time::Duration::from_secs(60);
-            while !store.finish_deleting(&home).unwrap_or(false) {
-                crate::log("cleaning up after deleted private messages isn't finished yet");
+            let waits = || store.finish_deleting(&home).unwrap_or(Cleanup::Later) == Cleanup::Later;
+            let mut wait = first;
+            loop {
                 std::thread::sleep(wait);
-                wait = (wait * 2).min(std::time::Duration::from_secs(3600));
+                if waits() {
+                    crate::log("cleaning up after deleted private messages isn't finished yet");
+                    wait = (wait * 2).clamp(RETRY, RETRY_MAX);
+                    continue;
+                }
+                store.cleaning.store(false, SeqCst);
+                if !waits() || store.cleaning.swap(true, SeqCst) {
+                    return;
+                }
+                wait = RETRY;
             }
         });
     }
 
-    fn work_off(&self, home: &Path) -> Result<bool> {
-        let cache = home.join("cache");
+    pub fn clean_again(&self, home: &Path) {
+        self.keep_cleaning(home, RETRY);
+    }
+
+    fn work_off(&self, home: &Path) -> Result<Cleanup> {
         self.with(|db| {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let going = read_going(&tx)?;
-            let mut finished = true;
-            for name in taken_names(home).map_err(io_failed)? {
-                let noted =
-                    matches!(&going, Going::Files { files, .. } if files.contains_key(&name));
-                if !noted {
-                    finished &= put_back(&cache, &name).is_ok();
-                }
-            }
-            let (note, files) = match going {
-                Going::Nothing => return Ok(finished),
-                Going::Unreadable => return Ok(false),
-                Going::Files { note, files } => (note, files),
-            };
-            for (name, is) in &files {
-                finished &= remove_only(&cache, name, is).is_ok();
-            }
-            tx.commit()?;
-            step("removed");
-            #[cfg(unix)]
-            if cache.exists() {
-                finished &= std::fs::File::open(&cache)
-                    .and_then(|dir| dir.sync_all())
-                    .is_ok();
-            }
-            db.execute_batch("VACUUM")?;
-            step("compacted");
-            let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-            step("emptied");
-            finished = finished && busy == 0 && clear_going(db, &note)?;
-            step("cleared");
-            Ok(finished)
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let done = cleaned(db, home);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            done
         })
     }
 
@@ -770,10 +859,14 @@ impl Store {
             if !files.is_empty() {
                 match read_going(&tx)? {
                     Going::Nothing => {}
-                    Going::Unreadable => files.retain(|end, _| !is_aside(end)),
-                    Going::Files { files: going, .. } => files.retain(|end, text| {
-                        going.get(&format!("{room}.jsonl{end}")) != Some(&sha(text.as_bytes()))
-                    }),
+                    Going::Unreadable(_) => files.retain(|end, _| !is_aside(end)),
+                    Going::Jobs(jobs) => {
+                        let cache = home.join("cache");
+                        files.retain(|end, text| {
+                            let (name, is) = (format!("{room}.jsonl{end}"), sha(text.as_bytes()));
+                            !jobs.iter().any(|j| j.waits_for(&cache, &name, &is))
+                        });
+                    }
                 }
             }
             let moves = files.keys().any(|end| is_aside(end)) || files_hold_private(&files);
@@ -1326,20 +1419,26 @@ mod tests {
     #[test]
     fn only_the_very_note_that_was_worked_through_is_cleared() {
         let s = Store::memory().unwrap();
-        let read = |db: &mut Connection| match read_going(db)? {
-            Going::Files { note, .. } => Ok(note),
-            Going::Nothing | Going::Unreadable => panic!("no note"),
-        };
         let first = s
-            .with(|db| {
-                note_going(db, BTreeMap::new())?;
-                read(db)
-            })
+            .with(|db| note_going(db, &[Job::new(BTreeMap::new())]))
             .unwrap();
-        s.with(|db| note_going(db, BTreeMap::new())).unwrap();
+        let second = s
+            .with(|db| note_going(db, &[Job::new(BTreeMap::new())]))
+            .unwrap();
         assert!(!s.with(|db| clear_going(db, &first)).unwrap());
-        let second = s.with(read).unwrap();
         assert!(s.with(|db| clear_going(db, &second)).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cleanup_that_is_over_holds_no_lock_even_if_a_child_got_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let alone = cleaning_alone(home.path()).unwrap().unwrap();
+        let inherited = alone.0.try_clone().unwrap();
+        assert!(cleaning_alone(home.path()).unwrap().is_none());
+        drop(alone);
+        assert!(cleaning_alone(home.path()).unwrap().is_some());
+        drop(inherited);
     }
 
     #[test]

@@ -333,6 +333,7 @@ const words = {
   "settings.agents.old.private.left": "A channel you left",
   "settings.agents.old.private.gone": "Old private messages deleted",
   "settings.agents.old.private.clearing": "Cleaning up after deleted private messages isn't finished. Kiwi goes on by itself.",
+  "settings.agents.old.private.cut": "An earlier deletion was interrupted. To finish it, delete them again.",
   "settings.agents.old.private.busy": "Kiwi is already cleaning up, so nothing was deleted. Try again in a moment.",
   "settings.agents.old.private.working": "Kiwi is deleting them. This can take a moment.",
   "settings.agents.old.private.stale": "Kiwi couldn't load the list again. Check again before you delete anything.",

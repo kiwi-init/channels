@@ -6,13 +6,13 @@ const MARK = "q8Jx2c0nQ7mZ4v1sT9yB3aKdE6fGhLpRwUoXiNtVbYM";
 test("Settings reads the old private messages kiwi doctor lists, and anything else as no answer", () => {
   const garden = { channel: "garden", messages: 2, first: 1_760_000_000_000, last: 1_762_000_000_000 };
   const left = { channel: null, messages: 0, first: null, last: null };
-  const said = (copies: unknown[]) => JSON.stringify({ mark: MARK, copies });
-  expect(readOldPrivate(said([garden, left]))).toEqual({ kind: "listed", mark: MARK, copies: [garden, left], unfinished: false });
+  const said = (copies: unknown[]) => JSON.stringify({ mark: MARK, copies, cleanup: "finished" });
+  expect(readOldPrivate(said([garden, left]))).toEqual({ kind: "listed", mark: MARK, copies: [garden, left], cleanup: "finished" });
   const many = Array.from({ length: 201 }, () => garden);
-  expect(readOldPrivate(said(many))).toEqual({ kind: "listed", mark: MARK, copies: many, unfinished: false });
+  expect(readOldPrivate(said(many))).toEqual({ kind: "listed", mark: MARK, copies: many, cleanup: "finished" });
   for (const odd of [{ channel: "x" }, null, { ...garden, messages: -1 }, { ...garden, last: 9_000_000_000_000_000 }, { ...garden, first: "2025" }, { ...garden, channel: 7 }])
     expect(readOldPrivate(said([garden, odd]))).toEqual({ kind: "unlisted" });
-  expect(readOldPrivate(JSON.stringify({ mark: MARK, copies: [], unfinished: true }))).toEqual({ kind: "listed", mark: MARK, copies: [], unfinished: true });
+  expect(readOldPrivate(JSON.stringify({ mark: MARK, copies: [], cleanup: "cut-off" }))).toEqual({ kind: "listed", mark: MARK, copies: [], cleanup: "cut-off" });
   expect(readOldPrivate(JSON.stringify({ findings: [] }))).toBeNull();
   expect(readOldPrivate("ok   version  0.27.3")).toBeNull();
 });

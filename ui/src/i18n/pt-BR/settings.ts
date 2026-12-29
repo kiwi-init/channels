@@ -335,6 +335,7 @@ export default {
   "settings.agents.old.private.left": "Um canal que você deixou",
   "settings.agents.old.private.gone": "Mensagens privadas antigas excluídas",
   "settings.agents.old.private.clearing": "A limpeza das mensagens privadas excluídas ainda não terminou. O Kiwi continua sozinho.",
+  "settings.agents.old.private.cut": "Uma exclusão anterior foi interrompida. Para terminar, exclua de novo.",
   "settings.agents.old.private.busy": "O Kiwi já está fazendo uma limpeza, então nada foi excluído. Tente de novo em instantes.",
   "settings.agents.old.private.working": "O Kiwi está excluindo as mensagens. Isso pode demorar um pouco.",
   "settings.agents.old.private.stale": "O Kiwi não conseguiu recarregar a lista. Verifique de novo antes de excluir.",

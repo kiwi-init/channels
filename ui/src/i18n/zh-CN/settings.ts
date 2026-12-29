@@ -322,6 +322,7 @@ export default {
   "settings.agents.old.private.left": "你已离开的频道",
   "settings.agents.old.private.gone": "已删除旧的私密消息",
   "settings.agents.old.private.clearing": "已删除的私密消息尚未清理完毕。Kiwi 会自动继续。",
+  "settings.agents.old.private.cut": "之前的删除被中断。要完成，请再次删除。",
   "settings.agents.old.private.busy": "Kiwi 正在清理，因此没有删除任何内容。请稍后再试。",
   "settings.agents.old.private.working": "Kiwi 正在删除。可能需要一点时间。",
   "settings.agents.old.private.stale": "Kiwi 无法重新加载列表。删除之前请重新检查。",

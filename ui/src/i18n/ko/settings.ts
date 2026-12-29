@@ -330,6 +330,7 @@ export default {
   "settings.agents.old.private.left": "나간 채널",
   "settings.agents.old.private.gone": "이전 비공개 메시지를 삭제했습니다",
   "settings.agents.old.private.clearing": "삭제한 비공개 메시지의 정리가 아직 끝나지 않았습니다. Kiwi가 자동으로 계속합니다.",
+  "settings.agents.old.private.cut": "이전 삭제가 중단되었습니다. 마치려면 다시 삭제하세요.",
   "settings.agents.old.private.busy": "Kiwi가 이미 정리하고 있어 아무것도 삭제하지 않았습니다. 잠시 후 다시 시도하세요.",
   "settings.agents.old.private.working": "Kiwi가 삭제하고 있습니다. 시간이 조금 걸릴 수 있습니다.",
   "settings.agents.old.private.stale": "Kiwi가 목록을 다시 불러오지 못했습니다. 삭제하기 전에 다시 검사하세요.",

@@ -173,11 +173,19 @@ const COMPUTER: ThisComputer = {
 const OLD_PRIVATE: OldPrivate = {
   kind: "listed",
   mark: "demo",
-  unfinished: false,
+  cleanup: "finished",
   copies: [
     { channel: "kiwi", messages: 12, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
     { channel: null, messages: 1, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 3, 12) },
   ],
+}
+
+const NO_OLD_PRIVATE: OldPrivate = { kind: "listed", mark: "demo", copies: [], cleanup: "finished" }
+
+function oldPrivateAtFirst(scenario: Scenario): OldPrivate {
+  if (scenario === "old-private-unlisted") return { kind: "unlisted" }
+  if (scenario === "old-private-unfinished") return { kind: "listed", mark: "demo", copies: [], cleanup: "later" }
+  return scenario === "old-private-cut-off" ? { kind: "listed", mark: "demo", copies: [{ channel: "kiwi", messages: 12, first: null, last: null }], cleanup: "cut-off" } : OLD_PRIVATE
 }
 
 const FINDINGS: Finding[] = [
@@ -678,6 +686,10 @@ export type Scenario =
   | "link-stuck"
   | "start-blocked"
   | "old-private-unlisted"
+  | "old-private-deleting"
+  | "old-private-lost"
+  | "old-private-unfinished"
+  | "old-private-cut-off"
   | "start-waiting"
   | "start-asked"
   | "start-asked-lapsed"
@@ -1079,7 +1091,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
   const [left, setLeft] = useState(open)
-  const aside = useRef<OldPrivate>(scenario === "old-private-unlisted" ? { kind: "unlisted" } : OLD_PRIVATE)
+  const aside = useRef<OldPrivate | null>(oldPrivateAtFirst(scenario))
   if (left !== open) {
     setLeft(open)
     if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
@@ -1741,10 +1753,16 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             400
           )
         ),
-      oldPrivate: () => Promise.resolve(aside.current),
+      oldPrivate: () => {
+        const now = aside.current
+        aside.current ??= OLD_PRIVATE
+        return Promise.resolve(now)
+      },
       deleteOldPrivate: () => {
-        aside.current = { kind: "listed", mark: "demo", copies: [], unfinished: false }
-        return Promise.resolve("deleted")
+        if (scenario === "old-private-deleting") return new Promise(() => {})
+        const lost = scenario === "old-private-lost"
+        aside.current = lost ? null : NO_OLD_PRIVATE
+        return Promise.resolve(lost ? "unknown" : "deleted")
       },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {

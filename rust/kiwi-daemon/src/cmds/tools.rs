@@ -1285,13 +1285,17 @@ pub(super) async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &
         let path = crate::paths::store_path(&home);
         let by_agent = super::join::by_agent(&c);
         let deletes = !by_agent && super::old_private::confirmed(&c);
+        let runs = match store {
+            Some(_) => super::old_private::Runs::InTheDaemon,
+            None => super::old_private::Runs::Alone,
+        };
         let store = match store {
             Some(store) => store,
             None if path.exists() || deletes => crate::store::Store::open(&path)
                 .map_err(|e| fail(format!("can't open {}: {e}", path.display())))?,
             None => crate::store::Store::memory().map_err(|e| fail(e.to_string()))?,
         };
-        super::old_private::answer(&home, &store, &c, by_agent)
+        super::old_private::answer(&home, &store, &c, by_agent, runs)
     })
     .await
     .map_err(|e| fail(format!("doctor --old-private: {e}")))?

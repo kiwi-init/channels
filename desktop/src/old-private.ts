@@ -1,5 +1,6 @@
 import type { OldPrivate, OldPrivateCopy, OldPrivateGone } from "./bridge.ts";
 
+const CLEANUPS = ["finished", "later", "cut-off"] as const;
 const LAST_DATE = 8.64e15;
 
 const isTime = (v: unknown): v is number | null => v === null || (typeof v === "number" && Math.abs(v) <= LAST_DATE);
@@ -24,9 +25,10 @@ function answer(stdout: string): Record<string, unknown> | null {
 
 export function readOldPrivate(stdout: string): OldPrivate | null {
   const said = answer(stdout);
-  if (!said || !Array.isArray(said.copies) || typeof said.mark !== "string" || !said.mark) return null;
+  const cleanup = CLEANUPS.find((c) => c === said?.cleanup);
+  if (!said || !cleanup || !Array.isArray(said.copies) || typeof said.mark !== "string" || !said.mark) return null;
   const copies = said.copies.map(readCopy).filter((c): c is OldPrivateCopy => c !== null);
-  return copies.length === said.copies.length ? { kind: "listed", mark: said.mark, copies, unfinished: said.unfinished === true } : { kind: "unlisted" };
+  return copies.length === said.copies.length ? { kind: "listed", mark: said.mark, copies, cleanup } : { kind: "unlisted" };
 }
 
 export function readOldPrivateGone(stdout: string): OldPrivateGone {

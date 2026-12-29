@@ -93,7 +93,7 @@ export function oldPrivateRow({ held, ask, look }: OldPrivateHere, a: Acts): str
     case "unlisted":
       return row({ label, hint: say("settings.agents.old.private.unlisted", {}, { command: "kiwi doctor --old-private" }) })
     case "listed": {
-      const rest = held.unfinished ? say("settings.agents.old.private.clearing") : ""
+      const rest = held.cleanup === "finished" ? "" : say(held.cleanup === "later" ? "settings.agents.old.private.clearing" : "settings.agents.old.private.cut")
       if (!held.copies.length) return rest && row({ label, hint: rest })
       const count = oldPrivateCount(held.copies)
       const hint = count ? say("settings.agents.old.private.hint", { count }) : say("settings.agents.old.private.hint.summary")

@@ -332,6 +332,7 @@ export default {
   "settings.agents.old.private.left": "退出したチャンネル",
   "settings.agents.old.private.gone": "以前の非公開メッセージを削除しました",
   "settings.agents.old.private.clearing": "削除した非公開メッセージの後片付けがまだ終わっていません。Kiwi が自動で続けます。",
+  "settings.agents.old.private.cut": "以前の削除が中断されました。完了するには、もう一度削除してください。",
   "settings.agents.old.private.busy": "Kiwi がすでに後片付けをしているため、何も削除していません。少し待ってからもう一度試してください。",
   "settings.agents.old.private.working": "Kiwi が削除しています。少し時間がかかることがあります。",
   "settings.agents.old.private.stale": "Kiwi は一覧を再読み込みできませんでした。削除する前に再チェックしてください。",

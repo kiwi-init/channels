@@ -1011,7 +1011,7 @@ export interface OldPrivateCopy {
   last: number | null
 }
 
-export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; unfinished: boolean } | { kind: "unlisted" }
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" }
 
 export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown"
 
