@@ -324,6 +324,28 @@ async function close(main: (line: string) => boolean, what: string): Promise<voi
   await later(2000);
 }
 
+const REFUSED = "the window's navigation rules didn't take effect; not opening it";
+
+function refusals(): number {
+  const log = path.join(dataDir, "main.log");
+  return fs.existsSync(log) ? fs.readFileSync(log, "utf8").split(REFUSED).length - 1 : 0;
+}
+
+async function openTheOldApp(hands: Hands): Promise<void> {
+  for (let left = 2; ; left--) {
+    const before = refusals();
+    desk.openOld();
+    const opened = await until("the released app neither opened its window nor refused to", 60_000, async () => {
+      if (refusals() > before) return "refused";
+      return (await hands.look()).some((s) => s.kind === "button" && /^continue/i.test(s.name)) ? "open" : null;
+    });
+    if (opened === "open") return;
+    if (!left) throw new Error("the released app refused to open its window three times");
+    say("the released app refused to open its window and asks to be opened again");
+    await close(desk.oldMain, "the released app");
+  }
+}
+
 const FINGERPRINT = /([0-9a-f]{4}(?: [0-9a-f]{4}){4})/;
 
 async function liveInTheOldApp(hands: Hands): Promise<string> {
@@ -441,7 +463,7 @@ try {
   await desk.install();
   await desk.useRelay(`http://127.0.0.1:${port}`);
   hands = new Hands(desk.hands());
-  desk.openOld();
+  await openTheOldApp(hands);
   const key = await liveInTheOldApp(hands);
   say(`the released app has ${NAME} (${key}), #${CHANNEL} with a message, ${CHOSEN.join(", ")}, and a draft with an image`);
   await close(desk.oldMain, "the released app");
