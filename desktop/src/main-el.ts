@@ -63,6 +63,7 @@ const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
+const MAC_VISIBILITY_FEATURES = ["NotifyCompositorOfWindowVisibilityOnMacOs", "VizBufferQueueDiscardOnVisibilityChange"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 
@@ -81,6 +82,7 @@ useHost(host);
 catchMainErrors();
 hearPageErrors();
 app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
+if (mac) app.commandLine.appendSwitch("enable-features", MAC_VISIBILITY_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
 
