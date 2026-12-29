@@ -38,6 +38,7 @@ struct Seat<'a> {
     name: String,
     states: Option<String>,
     question: Option<kiwi_ipc::Question>,
+    in_an_agent: bool,
 }
 
 impl World {
@@ -155,6 +156,7 @@ impl World {
             name: session.into(),
             states: None,
             question: None,
+            in_an_agent: who != "jon",
         }
     }
 
@@ -188,15 +190,25 @@ impl World {
 
 impl Seat<'_> {
     fn caller(&self, reads: Option<String>) -> Caller {
-        let env = json!({
-            "CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": self.name, "CHANNELS_TERMINAL": self.name,
-        });
+        let mut env = json!({ "CHANNELS_TERMINAL": self.name });
+        if self.in_an_agent {
+            env["CLAUDECODE"] = json!("1");
+            env["CLAUDE_CODE_SESSION_ID"] = json!(self.name);
+        }
         Caller::Command {
             env: env.as_object().cloned().unwrap(),
             cwd: self.world.folder(),
             reads,
             stated: self.states.clone(),
             asked: Asked::default(),
+            looked: Looked::default(),
+        }
+    }
+
+    fn printed(&self, caller: &Caller) {
+        let reads = &self.world.store.reads;
+        if let Some(token) = reads.hand_out(caller.looked().unwrap()) {
+            reads.printed(&token);
         }
     }
 
@@ -251,6 +263,11 @@ impl Seat<'_> {
     }
 
     async fn reads(&mut self, task: i64) {
+        let caller = self.loads(task).await;
+        self.printed(&caller);
+    }
+
+    async fn loads(&mut self, task: i64) -> Caller {
         self.session.look_again();
         let state = self
             .session
@@ -261,7 +278,9 @@ impl Seat<'_> {
         let read = self
             .session
             .read_task(&self.world.store, &state, &state.tasks[&task]);
-        called_by(self.caller(self.world.reads()), read).await;
+        let caller = self.caller(self.world.reads());
+        called_by(caller.clone(), read).await;
+        caller
     }
 
     async fn sees_the_board(&mut self, task: i64) {
@@ -270,7 +289,9 @@ impl Seat<'_> {
         let state = self.session.state(store, now_ms()).await.unwrap().state;
         let row = format!("T{task} doing @ann: Work");
         let caller = self.caller(self.world.reads());
-        called_by(caller, self.session.read_board(store, &state, &row)).await;
+        let read = self.session.read_board(store, &state, &row);
+        called_by(caller.clone(), read).await;
+        self.printed(&caller);
     }
 
     async fn starts(&mut self, task: i64) {
@@ -442,10 +463,7 @@ async fn the_board_shows_who_has_a_task_but_not_which_commit_is_in_review() {
     ann.reads(t).await;
     ann.sends(review(t, HEAD)).await.unwrap();
     let mut rev = w.seat("rev1");
-    let state = rev.session.state(&w.store, now_ms()).await.unwrap().state;
-    let row = format!("  T{t}  working  @ann Work");
-    let read = rev.session.read_board(&w.store, &state, &row);
-    called_by(rev.caller(w.reads()), read).await;
+    rev.sees_the_board(t).await;
     rev.sends(done(t)).await.unwrap_err();
     rev.sends(approve(t, 1, HEAD)).await.unwrap();
 }
@@ -1487,6 +1505,149 @@ async fn the_board_shows_who_has_a_task_but_not_its_round() {
     c.sees_the_board(t).await;
     c.sends(done(t)).await.unwrap_err();
     assert!(c.question.is_some());
+}
+
+async fn never_in_review(w: &World) -> i64 {
+    let mut jon = w.seat("jon");
+    for ev in [
+        json!({ "op": "repos.set", "repos": ["o/r"] }),
+        json!({ "op": "branch.prefix.set", "prefix": "T" }),
+    ] {
+        jon.sends(ev).await.unwrap();
+    }
+    let add = json!({ "op": "task.add", "title": "Work", "owner": "ann", "then": "merge" });
+    jon.sends(add).await.unwrap()
+}
+
+async fn pull_request_at(w: &World, task: i64, sha: &str) {
+    let note = json!({
+        "event": "pull_request", "repo": "o/r", "number": 7, "state": "open", "merged": false,
+        "branch": format!("T{task}-ship"), "sha": sha, "at": 1,
+    });
+    let ev = json!({ "op": "github", "items": [note] });
+    w.seat("jon").sends(ev).await.unwrap();
+}
+
+async fn approves(
+    seat: &mut Seat<'_>,
+    task: i64,
+    at: Option<&str>,
+) -> (Result<(), String>, Option<kiwi_ipc::Question>) {
+    let caller = seat.caller(seat.world.reads());
+    seat.session.look_again();
+    let change = crate::session::tasks::TaskChange {
+        at: at.map(str::to_string),
+        ..verdict(None)
+    };
+    let store = &seat.world.store;
+    let sent = seat.session.task_update(store, task, change, None);
+    let sent = Box::pin(called_by(caller.clone(), sent)).await;
+    (sent.map(|_| ()).map_err(|e| e.text()), caller.question())
+}
+
+#[tokio::test]
+async fn a_first_approval_counts_for_the_commit_the_question_named_and_no_newer_one() {
+    let w = World::new().await;
+    let t = Box::pin(never_in_review(&w)).await;
+    let mut a = w.seat("jon1");
+    a.reads(t).await;
+    let before = w.head().await;
+    let why = approves(&mut a, t, None).await.0.unwrap_err();
+    assert!(why.contains("open a review round first"), "{why}");
+    assert_eq!(w.head().await, before, "nothing was sent");
+
+    pull_request_at(&w, t, HEAD).await;
+    let question = approves(&mut a, t, None).await.1.unwrap();
+    assert_eq!(question.seen, format!("{t}:@{HEAD}"));
+    assert_eq!(
+        question.text,
+        format!("Approve T{t} at {}, owner ann (“Work”)?", &HEAD[..9])
+    );
+    pull_request_at(&w, t, NEXT).await;
+    let before = w.head().await;
+    a.states = Some(question.seen);
+    for at in [None, Some(HEAD), Some(NEXT)] {
+        let (refused, asked) = approves(&mut a, t, at).await;
+        let why = refused.unwrap_err();
+        assert!(why.contains(&format!("at {NEXT}")), "{why}");
+        assert_eq!(asked, None);
+    }
+    a.states = None;
+    approves(&mut a, t, Some(HEAD)).await.0.unwrap_err();
+    assert_eq!(w.head().await, before, "nothing was sent");
+
+    a.states = Some(approves(&mut a, t, None).await.1.unwrap().seen);
+    approves(&mut a, t, None).await.0.unwrap();
+    let task = w.task(t).await;
+    assert_eq!(task.state, TaskState::Landing);
+    assert_eq!(task.rounds[0].at.as_deref(), Some(NEXT));
+}
+
+#[tokio::test]
+async fn a_first_approval_can_name_its_commit_itself() {
+    let w = World::new().await;
+    let t = Box::pin(never_in_review(&w)).await;
+    let mut a = w.seat("jon1");
+    a.reads(t).await;
+    approves(&mut a, t, Some(HEAD)).await.0.unwrap();
+    assert_eq!(w.task(t).await.rounds[0].at.as_deref(), Some(HEAD));
+}
+
+#[tokio::test]
+async fn a_yes_that_can_not_be_checked_any_more_sends_nothing() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let delete = json!({ "op": "task.delete", "task": t });
+    let mut a = w.seat("jon1");
+    a.sends(delete.clone()).await.unwrap_err();
+    a.states = Some(a.question.take().unwrap().seen);
+    let off = json!({ "op": "numbered.set", "on": false });
+    w.seat("jon").sends(off).await.unwrap();
+    w.give(t, Some("bob")).await;
+    let before = w.head().await;
+    for _ in 0..2 {
+        let why = a.sends(delete.clone()).await.unwrap_err();
+        assert!(why.contains("doesn't number its assignments now"), "{why}");
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+    a.states = None;
+    a.sends(delete).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_task_counts_as_shown_only_once_it_was_printed() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut a = w.seat("jon1");
+    let caller = a.loads(t).await;
+    a.sends(done(t)).await.unwrap_err();
+    assert!(a.question.is_some());
+    a.printed(&caller);
+    a.sends(done(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_on_a_persons_seat_reads_and_decides_nothing_for_them() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut a = w.seat("jon1");
+    a.in_an_agent = true;
+    a.reads(t).await;
+    let before = w.head().await;
+    for stated in [None, Some(t.to_string())] {
+        a.states = stated;
+        let why = a.sends(done(t)).await.unwrap_err();
+        assert!(why.contains("in their own terminal or in the app"), "{why}");
+        assert_eq!(a.question, None);
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+    a.states = None;
+    a.sends(json!({ "op": "task.update", "task": t, "note": "nice" }))
+        .await
+        .unwrap();
+    a.in_an_agent = false;
+    a.sends(done(t)).await.unwrap_err();
+    assert!(a.question.is_some(), "what the agent read isn't theirs");
 }
 
 async fn landing_in_two_steps(w: &World) -> i64 {

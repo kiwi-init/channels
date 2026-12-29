@@ -783,6 +783,49 @@ describe("a person's decision", () => {
     expect(task(t)).toMatchObject({ state: "done", cancelled: true });
   });
 
+  describe("on a task that lands in steps and was never in review", () => {
+    const head = (id: number, sha: string, open = true): Promise<number> =>
+      send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, state: open ? "open" : "closed", merged: false, branch: `T${id}-ship`, sha, at: seq }] });
+    const landing = async (): Promise<number> => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      await on();
+      return send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+    };
+    const yes = (id: number, at?: string): Event => ({ op: "task.update", task: id, state: "done", verdict: "approved", ...(at ? { at } : {}) });
+
+    test("a first approval counts only for the commit the person saw", async () => {
+      const t = await landing();
+      await head(t, HEAD);
+      await head(t, NEXT);
+      const before = task(t);
+      const now = `T${t} is with ann since #${seenNow(t)}, with its pull request at ${NEXT}: nothing changed, look at it again and decide`;
+      for (const at of [undefined, HEAD]) expect([at, refusal(await decision(yes(t, at), seenNow(t)))]).toEqual([at, now]);
+      expect(task(t)).toEqual(before);
+      expect(refusal(await decision(yes(t, NEXT), seenNow(t)))).toBeUndefined();
+      expect(task(t)).toMatchObject({ state: "landing", approvedBy: undefined });
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: NEXT, result: { kind: "approved", by: "jon" } }]);
+    });
+
+    test("without a known commit it takes a round first, or the commit in the person's own words", async () => {
+      const t = await landing();
+      const first = `T${t} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
+      expect(refusal(await decision(yes(t), seenNow(t)))).toBe(first);
+      await head(t, HEAD, false);
+      expect(refusal(await decision(yes(t), seenNow(t)))).toBe(first);
+      expect(refusal(await decision(yes(t, HEAD), seenNow(t)))).toBeUndefined();
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: HEAD, result: { kind: "approved" } }]);
+    });
+
+    test("while numbering is off the approval still takes the commit of the pull request", async () => {
+      const t = await landing();
+      await send("jon", { op: "numbered.set", on: false });
+      await head(t, NEXT);
+      expect(refusal(await decision(yes(t)))).toBeUndefined();
+      expect(task(t).rounds).toMatchObject([{ n: 1, at: NEXT }]);
+    });
+  });
+
   test("what doesn't end or judge the work needs no fresh look, and neither does anything while numbering is off", async () => {
     const { t } = await inReview();
     for (const ev of [

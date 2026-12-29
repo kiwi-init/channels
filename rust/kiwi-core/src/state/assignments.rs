@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use crate::js;
 use crate::state::fold::Ev;
+use crate::state::landing_steps::has_open_steps;
 use crate::state::tasks::{open_round, revised_out, task_id};
 use crate::state::types::{Assigned, PastAssignment, RoundResult, Task, TaskSnapshot};
 use crate::task_place::TaskPlace;
@@ -118,6 +119,36 @@ fn decision_refusal(numbered: i64, task: &Task, ev: &Ev) -> Option<String> {
         "{}{round}: nothing changed, look at it again and decide",
         with_whom(numbered, task)
     ))
+}
+
+pub fn first_approval(task: &Task, ev: &Ev) -> bool {
+    ev.op() == "task.update"
+        && ev.str("verdict") == Some("approved")
+        && open_round(task).is_none()
+        && has_open_steps(task)
+}
+
+pub fn first_approval_refusal(
+    numbered: Option<i64>,
+    task: &Task,
+    ev: &Ev,
+    person: bool,
+    head: Option<&str>,
+) -> Option<String> {
+    let switch = numbered.filter(|_| person && first_approval(task, ev))?;
+    let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
+    match (at, head) {
+        (Some(_), None) => None,
+        (Some(a), Some(h)) if a == h => None,
+        (_, Some(h)) => Some(format!(
+            "{}, with its pull request at {h}: nothing changed, look at it again and decide",
+            with_whom(switch, task)
+        )),
+        (None, None) => Some(format!(
+            "{} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first",
+            task_id(task.id)
+        )),
+    }
 }
 
 pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender) -> Option<String> {

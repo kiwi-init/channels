@@ -1,3 +1,4 @@
+use super::holds::caller;
 use super::send::random_b64;
 use super::state::Session;
 use crate::paths;
@@ -6,12 +7,13 @@ use kiwi_core::state::assignments::{assignment_of, seen_by};
 use kiwi_core::state::tasks::open_round;
 use kiwi_core::state::types::{ChannelState, Task};
 use kiwi_core::steps::current_step;
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 const LOOKS_KEPT: usize = 8;
 const OWN_KEPT: usize = 64;
+const UNPRINTED_KEPT: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Round {
@@ -55,8 +57,35 @@ struct Counted {
     looks: HashMap<String, Looks>,
 }
 
+#[derive(Clone, Debug)]
+struct Read {
+    home: PathBuf,
+    key: String,
+    who: String,
+    alive: BTreeSet<i64>,
+    looks: Vec<(i64, Look)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Looked(Arc<Mutex<Vec<Read>>>);
+
+impl Looked {
+    fn put(&self, read: Read) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).push(read);
+    }
+
+    fn take(&self) -> Vec<Read> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+}
+
+type Unprinted = VecDeque<(String, Vec<Read>)>;
+
 #[derive(Default)]
-pub(crate) struct Reads(Mutex<Counted>);
+pub(crate) struct Reads {
+    counted: Mutex<Counted>,
+    unprinted: Mutex<Unprinted>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UnknownStart {
@@ -73,7 +102,49 @@ pub(super) enum Started {
 
 impl Reads {
     fn counted(&self) -> std::sync::MutexGuard<'_, Counted> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.counted.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn unprinted(&self) -> std::sync::MutexGuard<'_, Unprinted> {
+        self.unprinted.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(crate) fn hand_out(&self, looked: &Looked) -> Option<String> {
+        let reads = Some(looked.take()).filter(|r| !r.is_empty())?;
+        let token = random_b64(12);
+        let mut waiting = self.unprinted();
+        waiting.push_back((token.clone(), reads));
+        let over = waiting.len().saturating_sub(UNPRINTED_KEPT);
+        waiting.drain(..over);
+        Some(token)
+    }
+
+    pub(crate) fn printed(&self, token: &str) {
+        let reads = {
+            let mut waiting = self.unprinted();
+            let at = waiting.iter().position(|(t, _)| t == token);
+            at.and_then(|i| waiting.remove(i))
+        };
+        for read in reads.map(|(_, r)| r).unwrap_or_default() {
+            self.count(read);
+        }
+    }
+
+    fn count(&self, read: Read) {
+        let Read {
+            home,
+            key,
+            who,
+            alive,
+            looks: seen,
+        } = read;
+        let kept = self.keep(&home, &key, |looks, at| {
+            looks.tasks.retain(|id, _| alive.contains(id));
+            for (task, look) in seen {
+                looks.note(task, Look { at, ..look });
+            }
+        });
+        not_counted(kept, &who);
     }
 
     pub(super) fn started(&self, said: Option<&str>) -> Started {
@@ -121,6 +192,14 @@ impl Reads {
         paths::write_private(&kiwi_ipc::reads_path(home), file.as_bytes())?;
         note(now.looks.entry(key.to_string()).or_default(), at);
         Ok(at)
+    }
+}
+
+fn not_counted(kept: std::io::Result<i64>, who: &str) {
+    if let Err(e) = kept {
+        crate::log(format!(
+            "{who}: couldn't count what its session read, so its next change to that task asks it to read the task again: {e}"
+        ));
     }
 }
 
@@ -228,6 +307,10 @@ fn row_task(line: &str) -> Option<i64> {
 }
 
 impl Session {
+    fn reader(&self) -> String {
+        format!("{} in {}", self.me(), self.alias)
+    }
+
     fn looks_key(&self, session: &str) -> String {
         format!("{}/{}/{session}", self.access.room, self.me())
     }
@@ -238,13 +321,7 @@ impl Session {
 
     fn keep_read(&self, store: &Store, session: &str, note: impl FnOnce(&mut Looks, i64)) {
         let kept = store.reads.keep(&self.home, &self.looks_key(session), note);
-        if let Err(e) = kept {
-            crate::log(format!(
-                "{} in {}: couldn't count what its session read, so its next change to that task asks it to read the task again: {e}",
-                self.me(),
-                self.alias
-            ));
-        }
+        not_counted(kept, &self.reader());
     }
 
     pub(super) async fn moved_it(&self, store: &Store, seq: i64) {
@@ -264,23 +341,27 @@ impl Session {
         let Some(session) = self.calling_session().await else {
             return;
         };
-        self.keep_read(store, &session, |looks, at| {
-            looks.tasks.retain(|id, _| {
-                state
-                    .tasks
-                    .get(id)
-                    .is_some_and(|t| t.archived != Some(true))
-            });
-            for (task, source) in seen {
-                let look = Look {
-                    seen: seen_by(numbered, task),
-                    number: assignment_of(Some(numbered), task),
-                    at,
-                    source,
-                };
-                looks.note(task.id, look);
-            }
+        let looks = seen.into_iter().map(|(task, source)| {
+            let look = Look {
+                seen: seen_by(numbered, task),
+                number: assignment_of(Some(numbered), task),
+                at: 0,
+                source,
+            };
+            (task.id, look)
         });
+        let alive = state.tasks.iter().filter(|(_, t)| t.archived != Some(true));
+        let read = Read {
+            home: self.home.clone(),
+            key: self.looks_key(&session),
+            who: self.reader(),
+            alive: alive.map(|(id, _)| *id).collect(),
+            looks: looks.collect(),
+        };
+        match caller().as_ref().and_then(|c| c.looked()) {
+            Some(looked) => looked.put(read),
+            None => store.reads.count(read),
+        }
     }
 
     pub async fn read_task(&self, store: &Store, state: &ChannelState, task: &Task) {

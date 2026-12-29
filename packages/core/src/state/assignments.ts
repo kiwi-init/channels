@@ -1,6 +1,7 @@
 import type { Event } from "../protocol.ts";
 import type { TaskPlace } from "../task-place.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
+import { hasOpenSteps } from "./landing-steps.ts";
 import { openRound, revisedOut, taskId } from "./tasks.ts";
 import type { Frozen, Task } from "./types.ts";
 
@@ -55,6 +56,14 @@ function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent
   if (ev.seen === seenBy(numbered, task) && sameRound) return null;
   const round = open ? `, with round ${open.n} open ${open.at ? `at ${open.at}` : "at no commit"}` : "";
   return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;
+}
+
+export function firstApprovalRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, person: boolean, head: string | undefined): string | null {
+  if (numbered === null || !person || ev.verdict !== "approved" || openRound(task) || !hasOpenSteps(task)) return null;
+  const at = ev.at?.trim() || undefined;
+  if (at !== undefined && (head === undefined || at === head)) return null;
+  if (head !== undefined) return `${withWhom(numbered, task)}, with its pull request at ${head}: nothing changed, look at it again and decide`;
+  return `${taskId(task.id)} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
 }
 
 export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
