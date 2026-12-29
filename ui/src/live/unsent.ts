@@ -34,12 +34,14 @@ const isWhere = (v: unknown): v is Where => {
   return v.kind === "task" && "task" in v && typeof v.task === "number"
 }
 
+const isWay = (v: unknown): boolean => typeof v === "object" && v !== null && "kind" in v && (v.kind === "open" || (v.kind === "room" && "room" in v && typeof v.room === "string"))
+
 const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
 
 function isFailed(v: unknown): v is Pending {
   if (typeof v !== "object" || v === null || !("key" in v) || !("where" in v) || !("text" in v) || !("at" in v) || !("failed" in v)) return false
   if (typeof v.key !== "number" || typeof v.text !== "string" || typeof v.at !== "number" || typeof v.failed !== "string" || !isWhere(v.where)) return false
-  if (!optional(v, "inThread", "number") || !optional(v, "replyTo", "number") || !optional(v, "id", "string") || !optional(v, "first", "number")) return false
+  if (!optional(v, "inThread", "number") || !optional(v, "replyTo", "number") || !optional(v, "id", "string") || ("dm" in v && !isWay(v.dm)) || !optional(v, "first", "number")) return false
   if ("images" in v && !(Array.isArray(v.images) && v.images.every(isUpload))) return false
   return !("block" in v) || (typeof v.block === "object" && v.block !== null && "th" in v.block && "id" in v.block && typeof v.block.th === "string" && typeof v.block.id === "string")
 }
@@ -160,6 +162,7 @@ export const pendingOf = (key: number, where: Where, text: string, id: string, o
   ...(opts.images?.length ? { images: opts.images } : {}),
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
+  ...(opts.dm ? { dm: opts.dm } : {}),
 })
 
 export const resendOf = (p: Pending): SendExtras => ({
@@ -169,8 +172,10 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.images?.length ? { images: p.images } : {}),
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
+  ...(p.dm ? { dm: p.dm } : {}),
   ...(p.id ? { id: p.id } : {}),
   first: p.first ?? p.at,
+  retry: true,
 })
 
 export async function retryUnsent(list: readonly Pending[], key: number, drop: (key: number) => void, post: (where: Where, text: string, extras: SendExtras) => Promise<number>): Promise<number> {

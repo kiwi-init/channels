@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 
+import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { Unsent } from "~/chat/message"
@@ -62,7 +63,7 @@ async function opened(retry: (key: number) => Promise<number>) {
 
 function sentElsewhere() {
   const upload = Promise.withResolvers<number>()
-  const from = { ch: {}, code: "c", me: "jow", messages: [], roomId: ROOM, roster, people: [], state, title: "Team", send: () => upload.promise }
+  const from = { ch: {}, code: "c", me: "jow", messages: [], roomId: ROOM, roster, people: [], settled: true, state, title: "Team", inTurn: sendsInTurn(), send: () => upload.promise }
   const done = postFromHome(from as unknown as Parameters<typeof postFromHome>[0], general, "the plan", line).catch(() => null)
   return {
     fail: () =>
@@ -79,7 +80,7 @@ describe("a send that fails after its channel was opened again", () => {
     const post = async (_: Where, _text: string, extras: SendExtras) => tried.push(extras)
     const sending = sentElsewhere()
     const view = await opened((key) => retryIn(ROOM, key, post, () => true))
-    expect(view.rows()).toEqual([])
+    expect(view.rows()).toMatchObject([{ pending: true, block: "b1" }])
     await sending.fail()
     expect(view.rows()).toMatchObject([{ failed: "offline", block: "b1" }])
     expect(tried).toEqual([])

@@ -904,8 +904,14 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
           (why) => announce(t("chat.doc.editor.didnt.open", { why }), "error"),
           {
             me,
-            post: (text, block, reply, media) =>
-              actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}) }),
+            post: (text, block, reply, media, dm) =>
+              actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
+                block,
+                ...(reply ? { replyTo: reply.re } : {}),
+                ...(media ? { media } : {}),
+                ...(dm ? { dm } : {}),
+              }),
+            dmNow: () => actions.dmNow?.(code, here.current),
             posted: (block) => known.current.has(block),
           },
           () => actions.findDoc(code, thread)

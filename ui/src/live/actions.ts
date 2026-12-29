@@ -62,6 +62,7 @@ export function makeActions(): Actions {
       return true
     },
     placeOf: (code, seq) => tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).placeOf(need(code), seq)),
+    dmNow: (code, where) => openedRun(code)?.dmNow?.(where),
     answersIn: async (code, where, seq) => (await tried(t("live.actions.not.sent"), async () => (await import("~/live/where-is")).staysIn(need(code), seq, where).then(() => true))) ?? false,
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {

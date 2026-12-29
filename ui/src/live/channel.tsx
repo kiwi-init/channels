@@ -50,7 +50,7 @@ import { stashText } from "~/chat/stash"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
-import type { Channel, SendExtras, Where } from "~/model"
+import type { Channel, DmWay, SendExtras, Where } from "~/model"
 import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
 
@@ -91,46 +91,126 @@ function sendOptions(state: ChannelState, messages: readonly Wire[], me: string,
 
 interface Sending extends Pick<Run, "ch" | "me" | "messages" | "roster" | "send" | "state"> {
   people: Channel["people"]
+  settled: boolean
   dmOnce: ReturnType<typeof dmsOnce>
 }
 
-async function dmRoomFor({ ch, dmOnce, me, people, roster, state }: Sending, other: string): Promise<string | undefined> {
-  const had = dmRoomOf(state, me, other)
-  if (had || !dmInRoom({ people }, other)) return had
-  return dmOnce(other, async () => {
-    const seat = roster.find((r) => r.active && r.name === other)
-    if (!seat?.xpk || !(await appCan("makeDm"))) return undefined
-    try {
-      return await ch.makeDm({ name: seat.name, pk: seat.pk, xpk: seat.xpk })
-    } catch (err) {
-      if (/no such call|not a call|unknown call/i.test(err instanceof Error ? err.message : String(err))) return undefined
-      throw err
-    }
-  })
+type Who = Pick<Sending, "me" | "people" | "roster" | "settled" | "state">
+
+const seatOf = ({ people, roster }: Pick<Who, "people" | "roster">, other: string) => (dmInRoom({ people }, other) ? roster.find((r) => r.active && r.name === other) : undefined)
+
+const privately = ({ me, state }: Pick<Who, "me" | "state">, other: string): DmWay | undefined => {
+  const room = dmRoomOf(state, me, other)
+  if (room !== undefined) return { kind: "room", room }
+  return state.members.get(other)?.kind === "agent" ? { kind: "open" } : undefined
 }
 
-export async function sendWhole(from: Sending, where: Exclude<Where, { kind: "theirs" }>, body: string, id: string, opts: SendExtras): Promise<number> {
-  const { ch, me, messages, send, state } = from
+export function dmNow(from: Who, where: Where): DmWay | undefined {
+  if (where.kind !== "dm") return undefined
+  const known = privately(from, where.with)
+  const seat = from.settled ? seatOf(from, where.with) : undefined
+  return known ?? (seat && !seat.xpk ? { kind: "open" } : undefined)
+}
+
+async function dmWayFor(from: Sending, other: string, marked: DmWay | undefined): Promise<DmWay> {
+  if (marked?.kind === "room") return marked
+  const known = privately(from, other)
+  if (known) return known
+  const { ch, dmOnce, settled } = from
+  const waits = () => new Error(t("live.channel.dm.waits", { name: other }))
+  const seat = seatOf(from, other)
+  if (!seat && settled) throw new Error(t("live.channel.dm.left", { name: other }))
+  if (seat && marked) return marked
+  const { name, pk, xpk } = seat ?? {}
+  if (!name || !pk || !xpk) throw waits()
+  const room = await dmOnce(other, async () => {
+    if (!(await appCan("makeDm"))) return undefined
+    try {
+      return await ch.makeDm({ name, pk, xpk })
+    } catch (err) {
+      if (/no such call|not a call|unknown call/i.test(err instanceof Error ? err.message : String(err))) return undefined
+      throw waits()
+    }
+  })
+  if (room === undefined) throw new Error(t("live.channel.dm.update", { name: other }))
+  return { kind: "room", room }
+}
+
+async function intoDm<T>(state: ChannelState, room: string, send: () => Promise<T>): Promise<T> {
+  try {
+    return await send()
+  } catch (err) {
+    const why = refusal(err)
+    if (why === null || (state.rooms.has(room) && !/doesn't know a room/.test(why))) throw err
+    throw new Error(why, { cause: err })
+  }
+}
+
+function sendWhole({ me, messages, send, state }: Sending, where: Exclude<Where, { kind: "theirs" }>, body: string, id: string, opts: SendExtras): Promise<number> {
   const re = opts.replyTo ?? opts.inThread
   const imgs = opts.images?.length ? { imgs: opts.images } : {}
-  if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
-  const room = where.kind === "dm" ? await dmRoomFor(from, where.with) : undefined
-  return send(
-    body,
-    room
-      ? {
-          kind: "msg",
-          room,
-          id,
-          cid: id,
-          ...(re !== undefined ? { re: [re] } : {}),
-          ...(re !== undefined && opts.side ? { side: true } : {}),
-          ...(opts.block ? { block: opts.block } : {}),
-          ...ownMedia(opts.media),
-          ...imgs,
-        }
-      : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs }
+  if (opts.dm?.kind !== "room") return send(body, { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs })
+  const { room } = opts.dm
+  return intoDm(state, room, () =>
+    send(body, {
+      kind: "msg",
+      room,
+      id,
+      cid: id,
+      ...(re !== undefined ? { re: [re] } : {}),
+      ...(re !== undefined && opts.side ? { side: true } : {}),
+      ...(opts.block ? { block: opts.block } : {}),
+      ...ownMedia(opts.media),
+      ...imgs,
+    })
   )
+}
+
+interface Posting extends Sending, Pick<Run, "code" | "roomId"> {
+  inTurn: ReturnType<typeof sendsInTurn>
+  refused: (words: string, inPlace: boolean) => void
+  failed: (why: string, err: unknown) => void
+}
+
+export async function postLine(from: Posting, where: Where, text: string, extras: SendExtras): Promise<number> {
+  if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
+  const { code, messages, roomId, state } = from
+  const body = text.trim()
+  const typed = !extras.id && !extras.block && !extras.retry
+  const dm = typed ? dmNow(from, where) : extras.dm
+  const opts = dm ? { ...extras, dm } : extras
+  const key = nextUnsentKey()
+  const id = opts.id ?? newSendId()
+  const landed = new Set(messages.map((m) => m.seq))
+  const change = (by: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, by)
+  change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), pendingOf(key, where, body, id, opts)], PENDING_MAX))
+  try {
+    const seq = await from.inTurn(async () => {
+      const re = opts.replyTo ?? opts.inThread
+      const { staysIn } = re !== undefined && re > 0 ? await import("~/live/where-is") : {}
+      const stays = async () => (re === undefined ? undefined : staysIn?.(from, re, where))
+      await (opts.dm?.kind === "room" ? intoDm(state, opts.dm.room, stays) : stays())
+      if (where.kind !== "dm") return sendWhole(from, where, body, id, opts)
+      const way = await dmWayFor(from, where.with, opts.dm)
+      change((list) => list.map((p) => (p.key === key ? { ...p, dm: way } : p)))
+      return sendWhole(from, where, body, id, { ...opts, dm: way })
+    })
+    change((list) => list.map((p) => (p.key === key ? { ...p, seq } : p)))
+    return seq
+  } catch (err) {
+    const why = refusal(err)
+    if (why === null) {
+      const failed = err instanceof Error ? err.message : String(err)
+      change((list) => list.map((p) => (p.key === key ? { ...p, failed } : p)))
+      from.failed(failed, err)
+      throw err
+    }
+    change((list) => list.filter((p) => p.key !== key))
+    const images = opts.images ?? []
+    const inPlace = !!opts.block || !!opts.keptInBox
+    from.refused(inPlace ? why : backWords(why, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length), inPlace)
+    throw err
+  }
 }
 
 function useShown(): boolean {
@@ -154,6 +234,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     messages: shownWire,
     reach,
     roster,
+    rosterIn,
     online,
     asleep,
     answered,
@@ -189,7 +270,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const known = useKnownChannels()
   const icon = iconUrl(useIcons().get(roomId) ?? null)
   const pending = useUnsent(roomId)
-  const setPending = useCallback((change: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, change), [roomId])
   const [inTurn] = useState(sendsInTurn)
   const [dmOnce] = useState(dmsOnce)
   const shown = useShown()
@@ -383,49 +463,65 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     ]
   )
 
+  const loaded = ready && rosterIn && caughtUp
   const post = useCallback(
-    async (where: Where, text: string, opts: SendExtras): Promise<number> => {
-      if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
-      const key = nextUnsentKey()
-      const body = text.trim()
-      const id = opts.id ?? newSendId()
-      const landed = new Set(messages.map((m) => m.seq))
-      const next = pendingOf(key, where, body, id, opts)
-      setPending((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
-      try {
-        const seq = await inTurn(() => sendWhole({ ch, dmOnce, me, messages, people: channel.people, roster, send, state }, where, body, id, opts))
-        setPending((list) => list.map((p) => (p.key === key ? { ...p, seq } : p)))
-        return seq
-      } catch (err) {
-        const why = refusal(err)
-        if (why === null) {
-          if (dailyLimit(err)) {
+    (where: Where, text: string, extras: SendExtras): Promise<number> =>
+      postLine(
+        {
+          ch,
+          code,
+          dmOnce,
+          inTurn,
+          me,
+          messages,
+          people: channel.people,
+          roomId,
+          roster,
+          send,
+          settled: loaded,
+          state,
+          refused: (words, inPlace) => announce(inPlace ? t("live.channel.not.sent", { why: words }) : words, "error"),
+          failed: (_, err) => {
+            if (!dailyLimit(err)) return
             loadUsage(myUsage, true)
             showLimit(code)
-          }
-          setPending((list) => list.map((p) => (p.key === key ? { ...p, failed: err instanceof Error ? err.message : String(err) } : p)))
-          throw err
-        }
-        setPending((list) => list.filter((p) => p.key !== key))
-        if (opts.block || opts.keptInBox) {
-          announce(t("live.channel.not.sent", { why }), "error")
-          throw err
-        }
-        const images = opts.images ?? []
-        announce(backWords(why, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length), "error")
-        throw err
-      }
-    },
-    [state, messages, me, send, inTurn, dmOnce, setPending, channel, roster, ch, code]
+          },
+        },
+        where,
+        text,
+        extras
+      ),
+    [state, messages, me, send, inTurn, dmOnce, channel, roster, ch, code, roomId, loaded]
   )
+  const dmHere = useCallback((where: Where) => dmNow({ me, people: channel.people, roster, settled: loaded, state }, where), [me, channel.people, roster, loaded, state])
 
   const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock), [roomId])
   const retry = useCallback((key: number): Promise<number> => retryIn(roomId, key, post, giveBackBlock), [roomId, post])
   useResend(roomId, connection === "live", retry, mine)
 
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard: toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({
+      code,
+      roomId,
+      me,
+      isOwner,
+      ch,
+      state,
+      messages,
+      roster,
+      requests,
+      send,
+      post,
+      dmNow: dmHere,
+      retry,
+      discard: toDraft,
+      refreshRequests,
+      refreshRoster,
+      foldFrom,
+      older,
+      keepDocLines,
+    }),
+    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, dmHere, retry, toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => {
