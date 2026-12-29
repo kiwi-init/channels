@@ -32,6 +32,7 @@ import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { LeadSession } from "~/v2/lead-rows"
 import { leadDirect, placeIn } from "~/v2/lead-place"
+import type { Said } from "~/v2/session-rows"
 import { useDoingNow } from "~/live/doing-now"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
@@ -729,12 +730,21 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
-function usePosts(channel: Channel, lead: string | null, direct: Where | null): readonly number[] {
+function useTimes(channel: Channel, direct: Where | null, by: (name: string) => boolean): readonly number[] {
   const key = useMemo(
-    () => channel.messages.flatMap((m) => (m.from === lead && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
-    [channel.messages, lead, direct]
+    () => channel.messages.flatMap((m) => (by(m.from) && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
+    [channel.messages, direct, by]
   )
   return useMemo(() => (key ? key.split(",").map(Number) : []), [key])
+}
+
+function useSaid(channel: Channel, lead: string | null, direct: Where | null): Said {
+  const people = channel.people
+  const byLead = useCallback((name: string) => name === lead, [lead])
+  const byPerson = useCallback((name: string) => people.some((p) => p.name === name && p.kind === "human"), [people])
+  const posts = useTimes(channel, direct, byLead)
+  const asks = useTimes(channel, direct, byPerson)
+  return useMemo(() => ({ posts, asks }), [posts, asks])
 }
 
 function useReadDirect(channel: Channel, direct: Where | null) {
@@ -764,7 +774,7 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   }, [channel.lead, channel.people, jumped])
   const lead = seat.kind === "filled" ? seat.who.name : null
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
-  const posts = usePosts(channel, lead, direct)
+  const said = useSaid(channel, lead, direct)
   useReadDirect(channel, direct)
   if (seat.kind !== "filled")
     return (
@@ -775,7 +785,7 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const name = shown(seat.who)
   return (
     <Canvas>
-      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} posts={posts}>
+      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} said={said}>
         <Conversation
           channel={channel}
           jump={jump}

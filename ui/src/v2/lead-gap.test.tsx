@@ -28,7 +28,7 @@ const html = async (node: ReactNode): Promise<string> => {
 
 const gap = (posts: number[], from: number, to: number | null) =>
   html(
-    <LeadRowsContext value={{ code: "c", agent: "atlas", name: "Atlas", rows: placeRows(rows, posts, false), working: false, reach: () => {} }}>
+    <LeadRowsContext value={{ code: "c", agent: "atlas", name: "Atlas", rows: placeRows(rows, { posts, asks: [] }, false), working: false, reach: () => {} }}>
       <LeadGap after="jow" from={from} to={to} />
     </LeadRowsContext>
   )

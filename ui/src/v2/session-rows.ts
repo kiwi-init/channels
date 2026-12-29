@@ -48,8 +48,30 @@ export interface PlacedRow {
   live: boolean
 }
 
-export function placeRows(rows: readonly SessionRow[], posts: readonly number[], working: boolean): PlacedRow[] {
-  const starts = rows.flatMap((r, i) => (i === 0 || r.kind === "prompt" ? [i] : []))
+export interface Said {
+  posts: readonly number[]
+  asks: readonly number[]
+}
+
+function turnStarts(rows: readonly SessionRow[], { posts, asks }: Said): number[] {
+  const starts: number[] = []
+  let midTurn = false
+  rows.forEach((r, i) => {
+    if (r.kind === "prompt" && midTurn) {
+      const from = rows[starts.at(-1)!]!.at
+      const post = posts.findLast((at) => at >= from && at < r.at)
+      if (post !== undefined && asks.some((at) => at > post && at <= r.at)) starts.push(i)
+    } else if (i === 0 || r.kind === "prompt") starts.push(i)
+    if (r.kind === "tool") midTurn = r.state !== "stopped"
+    else if (r.kind === "thought") midTurn = true
+    else if (r.kind === "text" || r.kind === "failed") midTurn = false
+  })
+  return starts
+}
+
+export function placeRows(rows: readonly SessionRow[], said: Said, working: boolean): PlacedRow[] {
+  const { posts } = said
+  const starts = turnStarts(rows, said)
   return starts.flatMap((start, t) => {
     const next = starts[t + 1]
     const turn = rows.slice(start, next)
