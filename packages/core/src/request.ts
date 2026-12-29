@@ -107,7 +107,7 @@ function wordLines(w: PersonWords, what: string, state: ChannelState, me: string
   return w.kind === "said" ? [head, `  │ ${markedText(w.text) || "(no text)"}`] : [head];
 }
 
-const logged = (task: number, mc: string) => `${mc} log --task ${taskId(task)} -n 500 shows them`;
+const logged = (state: ChannelState, task: number, mc: string) => `${mc} log --task ${taskId(task)} -n ${Math.max(state.head - task, 0) + 1} shows them`;
 
 export function requestLines(w: TaskWords, state: ChannelState, me: string, now: number, mc: string): string[] {
   const named = w.under.slice(-UNDER_NAMED);
@@ -116,7 +116,7 @@ export function requestLines(w: TaskWords, state: ChannelState, me: string, now:
     ...(w.request ? wordLines(w.request, "request ", state, me, now, mc) : []),
     ...w.later.flatMap((l) => wordLines(l, "a person wrote ", state, me, now, mc)),
     ...(named.length ? [`  people also wrote under the request: ${more ? `${more} earlier, ` : ""}${named.map((seq) => `#${seq}`).join(", ")} (${mc} show N)`] : []),
-    ...(w.partial !== undefined ? [`  this task is old, so later words may be missing here: ${logged(w.partial, mc)}`] : []),
+    ...(w.partial !== undefined ? [`  this task is old, so later words may be missing here: ${logged(state, w.partial, mc)}`] : []),
   ];
 }
 
@@ -173,7 +173,7 @@ export function startWords(state: ChannelState, me: string, messages: readonly M
   const out = [
     START_HEAD,
     ...(old[0] !== undefined
-      ? [`  later words may be missing for ${old.slice(0, UNDER_NAMED).map(taskId).join(", ")}${old.length > UNDER_NAMED ? ` and ${old.length - UNDER_NAMED} more` : ""}: ${logged(old[0], mc)}`]
+      ? [`  later words may be missing for ${old.slice(0, UNDER_NAMED).map(taskId).join(", ")}${old.length > UNDER_NAMED ? ` and ${old.length - UNDER_NAMED} more` : ""}: ${logged(state, old[0], mc)}`]
       : []),
   ];
   let used = out.join("\n").length;

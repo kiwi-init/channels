@@ -250,8 +250,9 @@ impl Reader<'_> {
     }
 }
 
-fn logged(task: i64, mc: &str) -> String {
-    format!("{mc} log --task {} -n 500 shows them", task_id(task))
+fn logged(state: &ChannelState, task: i64, mc: &str) -> String {
+    let span = (state.head - task).max(0) + 1;
+    format!("{mc} log --task {} -n {span} shows them", task_id(task))
 }
 
 pub fn request_lines(
@@ -287,7 +288,7 @@ pub fn request_lines(
         .chain(w.partial.map(|task| {
             format!(
                 "  this task is old, so later words may be missing here: {}",
-                logged(task, mc)
+                logged(state, task, mc)
             )
         }))
         .collect()
@@ -392,7 +393,7 @@ pub fn start_words(
         format!(
             "  later words may be missing for {}{more}: {}",
             named.join(", "),
-            logged(*task, mc)
+            logged(state, *task, mc)
         )
     }));
     let mut used = js::len(&out.join("\n")) as i64;

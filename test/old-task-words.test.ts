@@ -18,6 +18,7 @@ setDefaultTimeout(240_000);
 
 const POSTERS = 55;
 const EACH = 100;
+const IN_THREAD = 10;
 const home = mkdtempSync(join(tmpdir(), "kiwi-old-task-"));
 const dataDir = mkdtempSync(join(tmpdir(), "kiwi-old-task-relay-"));
 const was = process.env.KIWI_HOME;
@@ -29,14 +30,18 @@ let task = 0;
 let fresh = 0;
 let left = 0;
 
-async function filler(room: string, key: string, posters: readonly Identity[]) {
+async function filler(room: string, key: string, posters: readonly Identity[], thread: number) {
   const [by] = posters;
   if (!by) throw new Error("nobody posts");
-  const said = await sign(by, { v: PROTOCOL_VERSION, id: crypto.randomUUID(), from: by.name, kind: "msg", body: "filler", ts: Date.now() });
-  const body = JSON.stringify({ ...(await seal(key, room, said)), e: 0 });
+  const sealed = async (who: Identity, body: string, task?: number) => {
+    const said = await sign(who, { v: PROTOCOL_VERSION, id: crypto.randomUUID(), from: who.name, kind: "msg", body, ts: Date.now(), ...(task !== undefined ? { task } : {}) });
+    return JSON.stringify({ ...(await seal(key, room, said)), e: 0 });
+  };
+  const idle = await sealed(by, "filler");
   await Promise.all(
     posters.map(async (poster) => {
       for (let i = 0; i < EACH; i++) {
+        const body = i < IN_THREAD ? await sealed(poster, `${poster.name} worked on it, ${i}`, thread) : idle;
         const authorization = `Bearer ${await signRequest(poster, room, "POST", "/messages", body)}`;
         const res = await fetch(new URL(`/v1/rooms/${room}/messages`, relay), { method: "POST", body, headers: { "content-type": "application/json", authorization } });
         if (!res.ok) throw new Error(`the relay said ${res.status}: ${await res.text()}`);
@@ -61,7 +66,7 @@ beforeAll(async () => {
   const [leaver] = posters;
   if (!leaver) throw new Error("nobody leaves");
   left = await new Channel(await Channel.resume(relay, made.code, leaver), relay, leaver).send("the old paint is lead", { task });
-  await filler(made.access.roomId, made.access.keys["0"] ?? "", posters);
+  await filler(made.access.roomId, made.access.keys["0"] ?? "", posters, task);
   await ownerCh.remove(leaver.pk);
   saveConfig({ channels: { test: { ...(await Channel.resume(relay, made.code, reader)), relay, code: made.code, as: "claude" } } });
   saveIdentity(reader, made.access.roomId);
@@ -96,10 +101,11 @@ test("a task older than what is kept of its thread says later words may be missi
   const shown = await kiwi(["task", "show", `T${task}`]);
   expect(shown).toContain("  │ paint the shed green");
   expect(shown).not.toContain("paint it blue");
-  const note = /this task is old, so later words may be missing here: kiwi (log --task T\d+ -n 500) shows them/.exec(shown);
+  const note = /this task is old, so later words may be missing here: kiwi (log --task T\d+ -n \d+) shows them/.exec(shown);
   expect(note).not.toBeNull();
   const log = await kiwi(note?.[1]?.split(" ") ?? []);
-  for (const said of ["no, paint it blue", "and only the door", "the handle too", "the old paint is lead"]) expect(log).toContain(said);
+  for (const said of ["no, paint it blue", "and only the door", "the handle too", "the old paint is lead", "s0 worked on it, 0", `s${POSTERS - 1} worked on it, ${IN_THREAD - 1}`])
+    expect(log).toContain(said);
   for (const other of ["unrelated words", "filler"]) expect(log).not.toContain(other);
   expect(await kiwi(["show", String(left)])).toContain("the old paint is lead");
   expect(await kiwi(["task", "start", `T${task}`])).toContain("later words may be missing here");
