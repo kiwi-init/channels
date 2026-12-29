@@ -417,12 +417,13 @@ process.exit(0);`,
     await held;
     await route.continue();
   });
-  await composer(page).press(SEND);
+  await page.locator(".main .composer .send").click();
   await locked.waitFor();
   await page.keyboard.type("more");
   await shot("reply-waits");
   await page.keyboard.press("Escape");
   await allThere("after Escape");
+  if (!(await composer(page).evaluate((el) => el === document.activeElement))) throw new Error("the box lost the keyboard while a reply sent with a click waited");
   await composer(page).press(SEND);
   await locked.waitFor();
   await toSpecs();

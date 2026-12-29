@@ -217,6 +217,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
       forgetUndo(area.current)
     }
     if (answered === undefined || answered <= 0) return go()
+    area.current?.focus()
     look(async () => (await actions.answersIn(channel.code, where, answered)) || null, go)
   }
   const sendQueued = useEffectEvent(() => {

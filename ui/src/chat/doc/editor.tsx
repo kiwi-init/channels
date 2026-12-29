@@ -925,19 +925,22 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
   useEffect(
     () =>
       live?.isReady
-        ? letSay(`${code}\n${thread}`, (text, reply, back, files) =>
-            live.say(
-              text,
-              reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
-              (t) => back(t, files),
-              files.length
-                ? () =>
-                    putAll(files, media).catch((e: unknown) => {
-                      announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
-                      throw e
-                    })
-                : undefined
-            )
+        ? letSay(
+            `${code}\n${thread}`,
+            (text, reply, back, files) =>
+              live.say(
+                text,
+                reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
+                (t) => back(t, files),
+                files.length
+                  ? () =>
+                      putAll(files, media).catch((e: unknown) => {
+                        announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
+                        throw e
+                      })
+                  : undefined
+              ),
+            () => live.takes
           )
         : undefined,
     [live, live?.isReady, code, thread, media, actions]

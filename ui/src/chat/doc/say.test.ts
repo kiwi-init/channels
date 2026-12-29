@@ -323,19 +323,36 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     a.destroy()
   })
 
-  test("the composer finds a thread's doc only while it's open", () => {
+  test("the composer finds a thread's doc only while it's open and takes lines", () => {
     const key = "kiwi\nT10"
     expect(sayerAt(key)).toBeNull()
-    const off = letSay(key, () => true)
+    let takes = true
+    const off = letSay(
+      key,
+      () => true,
+      () => takes
+    )
     expect(sayerAt(key)?.("hi", null, () => {}, [])).toBe(true)
+    takes = false
+    expect(sayerAt(key)).toBeNull()
+    takes = true
+    expect(sayerAt(key)).not.toBeNull()
     off()
     expect(sayerAt(key)).toBeNull()
   })
 
   test("a doc closing in one view leaves the same thread open in another its composer", () => {
     const key = "kiwi\nT11"
-    const first = letSay(key, () => true)
-    const second = letSay(key, () => false)
+    const first = letSay(
+      key,
+      () => true,
+      () => true
+    )
+    const second = letSay(
+      key,
+      () => false,
+      () => true
+    )
     first()
     expect(sayerAt(key)?.("hi", null, () => {}, [])).toBe(false)
     second()

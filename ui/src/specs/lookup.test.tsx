@@ -62,6 +62,13 @@ async function shown() {
           (where) => void found.push(where)
         )
       ),
+    fail: () =>
+      act(async () =>
+        now.look(
+          () => Promise.reject(new Error("no answer")),
+          (where) => void found.push(where)
+        )
+      ),
     answer: (where: string | null) => act(async () => asked.at(-1)?.(where)),
     unmount: () => act(async () => root.unmount()),
   }
@@ -85,6 +92,15 @@ describe("a comment that waits for the place of its spec", () => {
     expect([p.found, p.now().busy]).toEqual([[], false])
     await p.look()
     expect(p.asked).toHaveLength(2)
+    await p.unmount()
+  })
+
+  test("stays in an open box when the lookup itself fails", async () => {
+    const p = await shown()
+    await p.fail()
+    expect([p.found, p.now().busy]).toEqual([[], false])
+    await p.look()
+    expect(p.asked).toHaveLength(1)
     await p.unmount()
   })
 

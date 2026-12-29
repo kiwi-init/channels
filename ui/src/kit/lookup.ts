@@ -19,11 +19,13 @@ export function useLookup<T>(subject: string) {
     const mine = Symbol()
     going.current = mine
     setBusy(true)
-    void ask().then((it) => {
-      if (going.current !== mine) return
-      cancel()
-      if (it !== null) found(it)
-    })
+    void ask()
+      .catch(() => null)
+      .then((it) => {
+        if (going.current !== mine) return
+        cancel()
+        if (it !== null) found(it)
+      })
   }
   return { busy, look, cancel }
 }
