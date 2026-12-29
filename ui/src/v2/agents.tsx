@@ -13,15 +13,16 @@ import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { lineOf, tally } from "~/v2/lead-state"
 import { AgentPeek, usePeek } from "~/v2/agent-peek"
-import { nowLine } from "~/v2/now-line"
+import { busySince, nowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { makeHolds, type Held } from "~/v2/agent-holds"
+import { Spin } from "~/v2/spin"
 import { forgetJoined, forgetStarting, hasJoined, isLate, spawnIn, startingIn, subscribeStarting, undoStarting, type Starting } from "~/v2/spawning"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { showMenu } from "~/kit/menu-open"
-import { ago, useNow } from "~/kit/time"
+import { ago, useElapsedNow, useNow } from "~/kit/time"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { GENERAL, setStartCard } from "~/v2/first-ask"
@@ -125,7 +126,7 @@ function AgentRow({
   const state = stateIn(channel, person)
   const line = lineOf(state)
   const busy = doing ? doing.working : state.kind === "working"
-  const now = useNow(busy ? 1000 : (tickOf(person) ?? AGE_TICK_MS))
+  const now = useElapsedNow(busySince(person, doing), busy, tickOf(person) ?? AGE_TICK_MS)
   const doingNow = nowLine(state, person, doing, now)
   const limit = limitOf(person, state.kind === "ended")
   const working = doingNow.busy
@@ -163,7 +164,7 @@ function AgentRow({
             {!held && doingNow.at && <span className="v2-agent-age num">{working ? tally(now - doingNow.at) : ago(doingNow.at, now)}</span>}
           </span>
           <span className={cx("v2-rail-meta v2-agent-now", working && "is-live", !held && doingNow.trouble && "is-needs")}>
-            {working && !held && <span key={Math.floor(now / 60_000)} className="v2-lead-spin" aria-hidden="true" />}
+            {working && !held && <Spin />}
             {change ?? doingNow.text}
           </span>
         </span>

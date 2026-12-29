@@ -103,6 +103,7 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
         return { log: readCache(roomId), base: null, aside: false, unopened: [], mark: "" };
       }),
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
+    clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: () => Effect.succeed(true),
@@ -171,8 +172,9 @@ describe("one fetch of the log per agent command", () => {
             throw new Error("disk full");
           }
           written.push(...messages.map((m) => m.seq));
-          appendCache(roomId, messages);
+          return appendCache(roomId, messages);
         }),
+      clearOutgrown: () => Effect.succeed(null),
       unopened: () => Effect.succeed([]),
       noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
       change: () => Effect.succeed(true),

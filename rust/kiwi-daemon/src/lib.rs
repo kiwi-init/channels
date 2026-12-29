@@ -12,6 +12,7 @@ mod blocked_config;
 mod builtin;
 pub use builtin::{Launch, Tree, end_agent, launch};
 mod admitter;
+mod claude_bg;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;

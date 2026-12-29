@@ -10,6 +10,7 @@ use crate::hooks::procs::Env;
 use crate::store::Store;
 use kiwi_core::card::Given;
 use kiwi_core::wire::Card;
+use kiwi_harness::Quiet;
 use kiwi_proto::Identity;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -112,6 +113,7 @@ fn read_git_files(cwd: &Path) -> Option<Where> {
 
 fn git(args: &[&str], cwd: &Path) -> Option<String> {
     let out = std::process::Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())

@@ -28,6 +28,7 @@ pub mod mux;
 pub mod pi;
 pub mod process;
 pub mod protocol;
+pub mod quiet;
 pub mod rpc;
 pub mod spec;
 pub mod supervisor;
@@ -39,6 +40,7 @@ mod testkit;
 
 pub use kind::{HarnessKind, Wire};
 pub use protocol::{Harness, Out};
+pub use quiet::Quiet;
 pub use spec::{AgentEvent, Capabilities, Permission, SessionSpec, TurnUsage};
 pub use supervisor::{Knobs, Reminder, Run, SupEvent, Supervisor};
 

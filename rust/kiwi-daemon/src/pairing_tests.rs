@@ -93,7 +93,7 @@ fn adopt_stores_and_refuses_exactly_what_typescript_does() {
     let v = vectors();
     let relay = v["relay"].as_str().unwrap();
     let adopts = v["adopts"].as_array().unwrap();
-    assert_eq!(adopts.len(), 29);
+    assert_eq!(adopts.len(), 33);
     adopts.iter().enumerate().for_each(|(i, a)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &a["start"]);
@@ -126,7 +126,7 @@ fn without_split_time(v: &Value) -> Value {
 fn a_heard_device_list_changes_what_typescript_changes() {
     let v = vectors();
     let takes = v["takes"].as_array().unwrap();
-    assert_eq!(takes.len(), 27);
+    assert_eq!(takes.len(), 66);
     takes.iter().enumerate().for_each(|(i, t)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &t["start"]);
@@ -137,6 +137,7 @@ fn a_heard_device_list_changes_what_typescript_changes() {
             Some("longer") => Taken::Longer,
             Some("revoked") => Taken::Revoked,
             Some("split") => Taken::Split,
+            Some("heard") => Taken::Heard,
             _ => Taken::Nothing,
         };
         assert_eq!(got, want, "take {i}");
@@ -152,7 +153,7 @@ fn a_heard_device_list_changes_what_typescript_changes() {
 fn unpair_leaves_what_typescript_leaves() {
     let v = vectors();
     let unpairs = v["unpairs"].as_array().unwrap();
-    assert_eq!(unpairs.len(), 4);
+    assert_eq!(unpairs.len(), 5);
     unpairs.iter().enumerate().for_each(|(i, u)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &u["start"]);
@@ -364,6 +365,108 @@ fn an_adopted_computer_vouches_for_its_agents_in_join_requests() {
             assert!(after.is_empty());
         });
 }
+
+#[test]
+fn a_paused_computer_makes_no_device_claim_and_says_its_lists_disagree() {
+    let v = vectors();
+    let takes = v["takes"].as_array().unwrap();
+    let claimed = |m: &Value| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), m);
+        let room = "0123456789abcdef0123456789abcdef";
+        let (claims, _) = crate::session::join::computer_claims(home.path(), room, "agent");
+        (claims.contains_key("device"), list_split(home.path()))
+    };
+    assert_eq!(claimed(&takes[PAUSED]["start"]), (true, false));
+    assert_eq!(claimed(&takes[PAUSED]["after"]), (false, true));
+}
+
+const PAUSED: usize = 41;
+
+#[test]
+fn a_removed_or_paused_device_gains_nothing_by_renewing_its_own_entry() {
+    let v = vectors();
+    [REMOVED_RENEWS, PAUSED_RENEWS].iter().for_each(|&i| {
+        let take = &v["takes"][i];
+        let renewal = take["links"].as_array().unwrap().last().unwrap();
+        assert_eq!(renewal["op"], "renew");
+        assert_eq!(renewal["pk"], renewal["device"]);
+        assert_eq!(take["result"], "longer");
+        let device = take["after"]["device"].as_object().unwrap();
+        assert!(paused_or_removed(
+            device,
+            renewal["device"].as_str().unwrap()
+        ));
+    });
+}
+
+#[test]
+fn a_device_added_by_a_removed_one_is_held_until_another_device_removes_its_adder() {
+    let v = vectors();
+    let claims = |m: &Value| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), m);
+        let room = "0123456789abcdef0123456789abcdef";
+        let (claims, _) = crate::session::join::computer_claims(home.path(), room, "agent");
+        (claims.contains_key("device"), list_split(home.path()))
+    };
+    let of = |i: usize, k: &str| claims(&v["takes"][i][k]);
+    assert_eq!(of(HELD_ADDER_LEAVES, "start"), (false, true));
+    assert_eq!(of(HELD_ADDER_LEAVES, "after"), (false, true));
+    assert!(of(HELD_ADDER_REMOVED, "after").0);
+}
+
+const HELD_ADDER_LEAVES: usize = 64;
+const HELD_ADDER_REMOVED: usize = 65;
+
+#[test]
+fn branching_lists_are_judged_exactly_as_typescript_judges_them() {
+    use crate::devices::{Standing, add_branch, held_in, standings_in};
+    let v = vectors();
+    let judged = v["judged"].as_array().unwrap();
+    assert_eq!(judged.len(), 80);
+    for (n, j) in judged.iter().enumerate() {
+        let kept = j["kept"].as_array().unwrap().as_slice();
+        let given: Vec<&[Value]> = j["given"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g.as_array().unwrap().as_slice())
+            .collect();
+        let lists: Vec<&[Value]> = [kept].into_iter().chain(given.iter().copied()).collect();
+        let standings: std::collections::HashMap<&str, &str> = standings_in(&lists)
+            .into_iter()
+            .map(|(pk, s)| {
+                (
+                    pk,
+                    if s == Standing::Removed {
+                        "removed"
+                    } else {
+                        "paused"
+                    },
+                )
+            })
+            .collect();
+        assert_eq!(json!(standings), j["standings"], "standings {n}");
+        let held = held_in(kept, &given);
+        assert_eq!(json!(held.devices), j["devices"], "devices {n}");
+        assert_eq!(json!(held.approvals), j["approvals"], "approvals {n}");
+        let mut branches: Vec<&[Value]> = Vec::new();
+        for (g, step) in given.iter().zip(j["steps"].as_array().unwrap()) {
+            let next = add_branch(kept, &branches, g, "a");
+            let places: Option<Vec<usize>> = next.as_ref().map(|next| {
+                next.iter()
+                    .map(|b| given.iter().position(|g| std::ptr::eq(*g, *b)).unwrap())
+                    .collect()
+            });
+            assert_eq!(json!(places), *step, "steps {n}");
+            branches = next.unwrap_or(branches);
+        }
+    }
+}
+
+const REMOVED_RENEWS: usize = 47;
+const PAUSED_RENEWS: usize = 49;
 
 fn lone_surrogate_main(label: &str, extra: &str) -> String {
     let id = Identity::generate("machine");

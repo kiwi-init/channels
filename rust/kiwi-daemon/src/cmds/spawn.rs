@@ -29,6 +29,7 @@ use kiwi_core::state::specs::{Reaches, free_agents};
 use kiwi_core::state::tasks::{parse_task_id, task_id};
 use kiwi_core::state::types::MemberKind;
 use kiwi_harness::HarnessKind;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -213,6 +214,7 @@ enum WorktreeOutcome {
 
 fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
     let top = match Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(from)
         .args(["rev-parse", "--show-toplevel"])
@@ -234,6 +236,7 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
         args.push(b);
     }
     match Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(&top)
         .args(&args)
@@ -1762,6 +1765,7 @@ const END_USAGE: &str =
 fn unpushed(dir: &Path) -> Option<String> {
     let git = |a: &[&str]| {
         Command::new("git")
+            .quiet()
             .arg("-C")
             .arg(dir)
             .args(a)

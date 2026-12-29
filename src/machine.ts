@@ -7,7 +7,21 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { home, writePrivate } from "./config.ts";
 import { canonical, generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { claimDevice, continuesList, isNewerList, listedComputer, readDeviceList, vouchKeep, type DeviceClaim, type DeviceLink } from "@kiwi/core/devices.ts";
+import {
+  addBranch,
+  claimDevice,
+  continuesList,
+  heldIn,
+  honouredList,
+  listedComputer,
+  readDeviceList,
+  standingIn,
+  standingsIn,
+  vouchKeep,
+  type DeviceClaim,
+  type DeviceLink,
+  type DeviceList,
+} from "@kiwi/core/devices.ts";
 import type { DeviceKeep } from "@kiwi/core/protocol.ts";
 import { claimComputer, type ComputerClaim, type MachineCert } from "@kiwi/core/person.ts";
 
@@ -15,6 +29,7 @@ export interface EnrolledDevice {
   person: { pk: string; name: string; xpk: string };
   links: DeviceLink[];
   split?: ListSplit;
+  branches?: DeviceLink[][];
 }
 
 type ListSplit = { kind: "open"; at: number; fork: string } | { kind: "past"; fork: string };
@@ -64,6 +79,17 @@ export async function newMachine(relay: string): Promise<MachineFile> {
   return { identity: await generateIdentity("machine"), label, relay };
 }
 
+const listsOf = (d: EnrolledDevice): DeviceLink[][] => [d.links, ...(d.branches ?? [])];
+
+const heldBy = (d: EnrolledDevice) => heldIn(d.links, d.branches ?? []);
+
+const denied = (d: EnrolledDevice, pk: string): boolean => standingIn(listsOf(d), pk) !== null || heldBy(d).devices.has(pk);
+
+export async function trustedList(d: EnrolledDevice): Promise<DeviceList | null> {
+  const read = await readDeviceList(d.links);
+  return read.ok ? honouredList(read.list, d.links, d.branches ?? []) : null;
+}
+
 /**
  * The claims an agent's join request carries from this computer: the computer claim when its
  * person's app certified it, the device claim when it is one of their devices (both from kiwi
@@ -73,25 +99,32 @@ export async function computerClaimFor(roomId: string, agentPk: string): Promise
   const m = loadMachine() as (MachineFile & { cert?: MachineCert }) | null;
   if (!m) return undefined;
   const computer = m.cert && m.cert.machine === m.identity.pk ? await claimComputer(m.identity, m.cert, roomId, agentPk) : undefined;
-  const device = m.device?.links.length ? await claimDevice(m.identity, m.device.links, roomId, agentPk) : undefined;
+  const device = m.device?.links.length && !denied(m.device, m.identity.pk) ? await claimDevice(m.identity, m.device.links, roomId, agentPk) : undefined;
   return computer || device ? { ...(computer ? { computer } : {}), ...(device ? { device } : {}) } : undefined;
 }
 
 export async function keepProof(roomId: string, agents: readonly { pk: string; from: string }[]): Promise<{ links: DeviceLink[]; keep: DeviceKeep } | null> {
   const m = loadMachine();
-  const links = m?.device?.links;
-  if (!m || !links?.length || !agents.length) return null;
-  const read = await readDeviceList(links);
-  if (!read.ok || !listedComputer(read.list, m.identity.pk)) return null;
+  if (!m?.device?.links.length || !agents.length) return null;
+  const { links } = m.device;
+  const list = await trustedList(m.device);
+  if (!list || !listedComputer(list, m.identity.pk)) return null;
   const vouched = await Promise.all(agents.map(async (a) => ({ pk: a.pk, vouch: (await vouchKeep(m.identity, links, roomId, a.pk, a.from)).vouch })));
   return { links, keep: { device: m.identity.pk, agents: vouched } };
 }
 
-export type TakenList = "longer" | "revoked" | "split" | null;
+export type TakenList = "longer" | "revoked" | "split" | "heard" | null;
 
 export function listSplit(): boolean {
   try {
-    return loadMachine()?.device?.split?.kind === "open";
+    const device = loadMachine()?.device;
+    if (!device) return false;
+    if (device.split?.kind === "open") return true;
+    if (!device.branches?.length) return false;
+    const held = heldBy(device);
+    if (held.devices.size || held.approvals.size) return true;
+    const standings = standingsIn(listsOf(device));
+    return device.links.some((l) => l.op === "add" && standings.get(l.device) === "paused");
   } catch {
     // An unreadable key file has its own finding in kiwi doctor.
     return false;
@@ -108,6 +141,29 @@ export function takeDeviceList(links: unknown): Promise<TakenList> {
 
 const forkOf = (links: readonly DeviceLink[], kept: readonly DeviceLink[]): string => links.find((l, i) => canonical(l) !== canonical(kept[i]))?.sig ?? "";
 
+function withBranch(d: EnrolledDevice, links: DeviceLink[], me: string): EnrolledDevice {
+  const branches = addBranch(d.links, d.branches ?? [], links, me);
+  return branches ? { ...d, branches } : d;
+}
+
+function cutOff(m: MachineFile, person: string): MachineFile {
+  const next: MachineFile = { ...m, removedBy: person };
+  delete next.device;
+  return next;
+}
+
+export async function adoptedDevice(m: MachineFile, person: EnrolledDevice["person"], links: DeviceLink[]): Promise<EnrolledDevice> {
+  const removed = "this computer was removed from those devices: run kiwi unpair here, then pair it again";
+  if (m.removedBy === person.pk) throw new Error(removed);
+  const fresh: EnrolledDevice = { person, links };
+  if (m.device?.person.pk !== person.pk || !(await readDeviceList(m.device.links)).ok) return fresh;
+  const device = listsOf(m.device)
+    .filter((b) => !continuesList(links, b))
+    .reduce((d, b) => withBranch(d, b, m.identity.pk), fresh);
+  if (denied(device, m.identity.pk)) throw new Error(removed);
+  return device;
+}
+
 async function takeNow(links: unknown): Promise<TakenList> {
   if (!Array.isArray(links)) return null;
   const m = loadMachine() as (MachineFile & { cert?: MachineCert; person?: EnrolledDevice["person"] }) | null;
@@ -115,27 +171,39 @@ async function takeNow(links: unknown): Promise<TakenList> {
   if (!m || (!m.device && !certified)) return null;
   const read = await readDeviceList(links);
   if (!read.ok || read.list.person !== (m.device?.person ?? certified)?.pk) return null;
+  const given = links as DeviceLink[];
+  const me = m.identity.pk;
   if (!m.device) {
-    if (!certified || m.removedBy === certified.pk || !listedComputer(read.list, m.identity.pk)) return null;
-    saveMachine({ ...m, device: { person: certified, links: links as DeviceLink[] } });
+    if (!certified || m.removedBy === certified.pk) return null;
+    if (read.list.revoked.includes(me)) {
+      saveMachine(cutOff(m, certified.pk));
+      return "revoked";
+    }
+    if (!listedComputer(read.list, me)) return null;
+    saveMachine({ ...m, device: { person: certified, links: given } });
     return "longer";
   }
-  const kept = await readDeviceList(m.device.links);
-  if (kept.ok && !continuesList(links, m.device.links)) {
-    if (continuesList(m.device.links, links)) return null;
-    const fork = forkOf(links as DeviceLink[], m.device.links);
-    if (m.device.split?.kind === "open" || m.device.split?.fork === fork) return null;
-    saveMachine({ ...m, device: { ...m.device, split: { kind: "open", at: Date.now(), fork } } });
-    return "split";
+  const was = m.device;
+  const kept = await readDeviceList(was.links);
+  if (kept.ok && continuesList(was.links, links)) return null;
+  const { split, ...rest } = was;
+  const longer: EnrolledDevice = { ...rest, links: given, ...(split ? { split: { kind: "past", fork: split.fork } } : {}) };
+  if (!kept.ok || continuesList(links, was.links)) {
+    if (standingIn(listsOf(longer), me) === "removed") {
+      saveMachine(cutOff(m, read.list.person));
+      return "revoked";
+    }
+    saveMachine({ ...m, device: longer });
+    return "longer";
   }
-  if (kept.ok && !isNewerList(read.list, kept.list)) return null;
-  if (read.list.revoked.includes(m.identity.pk)) {
-    const next: MachineFile = { ...m, removedBy: read.list.person };
-    delete next.device;
-    saveMachine(next);
+  const heard = withBranch(was, given, me);
+  if (standingIn(listsOf(heard), me) === "removed") {
+    saveMachine(cutOff(m, read.list.person));
     return "revoked";
   }
-  const { split, ...device } = m.device;
-  saveMachine({ ...m, device: { ...device, links: links as DeviceLink[], ...(split ? { split: { kind: "past", fork: split.fork } } : {}) } });
-  return "longer";
+  const fork = forkOf(given, was.links);
+  const opens = split?.kind !== "open" && split?.fork !== fork;
+  if (!opens && heard === was) return null;
+  saveMachine({ ...m, device: opens ? { ...heard, split: { kind: "open", at: Date.now(), fork } } : heard });
+  return opens ? "split" : "heard";
 }
