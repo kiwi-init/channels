@@ -205,6 +205,27 @@ test("that holds for a computer that registers later, and no other account can u
   expect([await ask(laptop), await ask(desk)]).toEqual([403, 200]);
 });
 
+test("an account that is behind doesn't overrule a newer list its person's computer already has", async () => {
+  const { person, desk, laptop, kept, call } = await account(0);
+  const [box, tablet] = await Promise.all([id("box"), id("second desk")]);
+  const listed = await grow(kept, [desk, computer(box)]);
+  expect((await call(desk, listed)).status).toBe(204);
+  expect((await signed(box, machineScope(box.pk), "PUT", `/v1/machine/${box.pk}`, { links: listed })).status).toBe(204);
+  const later = await grow(listed, [desk, revoke(laptop)], [desk, add(tablet)]);
+  const text = JSON.stringify({ links: later });
+  const own = `elsewhere${++users}`;
+  const token = await signRequest(desk, accountScope(`dev_${own}`), "PUT", "/v1/account", text);
+  const moved = await fetch(`${server.url.origin}/v1/account`, { method: "PUT", headers: { "x-human-token": `dev:${own}`, authorization: `Bearer ${token}` }, body: text });
+  expect(moved.status).toBe(204);
+  const reach = async (by: Identity) => [
+    (await signed(by, machineScope(box.pk), "GET", `/v1/machine/${box.pk}`)).status,
+    (await signed(by, personScope(person.pk), "GET", `/v1/person/${person.pk}/machines`)).status,
+  ];
+  expect(await reach(laptop)).toEqual([403, 403]);
+  expect(await reach(tablet)).toEqual([200, 200]);
+  expect(await reach(desk)).toEqual([200, 200]);
+});
+
 test("a computer removed on a branch loses its inbox", async () => {
   const { desk, laptop, kept, call } = await account(0);
   const box = await id("box");

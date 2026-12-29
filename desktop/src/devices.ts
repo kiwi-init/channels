@@ -211,7 +211,10 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const { links, branches } = await client.kept();
     const theirs = await readList(links);
     if (theirs.person !== deps.who()?.pk || !theirs.devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
-    const next = (await ownBranches(branches)).reduce((s, b) => joinList(s, b, device.pk), adoptList(set, links as DeviceLink[], device.pk));
+    const next = (await ownBranches(branches)).reduce(
+      (s, b) => joinList(s, b, device.pk),
+      [held().links, ...held().branches].reduce((s, b) => joinList(s, b, device.pk), adoptList(set, links as DeviceLink[], device.pk)),
+    );
     save(next);
     return next;
   };
@@ -536,7 +539,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const links = [...set.links, await nextLink(list, device, body, now())];
     const put = await client.publish(links).catch((err: unknown) => {
       if (body.op !== "revoke" || !(err instanceof AccountError) || err.status !== 409) throw err;
-      save({ ...set, branches: addBranch(set.links, set.branches, links, device.pk) ?? set.branches });
+      const now = held();
+      save({ ...now, branches: addBranch(now.links, now.branches, links, device.pk) ?? now.branches });
       throw new Beside(err.message);
     });
     if (put === "branch") {
@@ -664,7 +668,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       if (target === device.pk) throw new Error("forget this app from another of your devices");
       const revoke = () => extend(client, device, { op: "revoke", device: target });
       const gone = async (err: unknown) => {
-        if (!(await readList(deps.links())).revoked.includes(target)) throw err;
+        if (removed || !(await readList(deps.links())).revoked.includes(target)) throw err;
       };
       await revoke().catch(async (err: unknown) => {
         if (err instanceof Beside) await revoke().catch(gone);

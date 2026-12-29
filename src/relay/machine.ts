@@ -109,10 +109,11 @@ async function keptList(store: MachineStore, mpk: string, person: string): Promi
   return list?.person === person ? list : null;
 }
 
-async function decidingList(list: DeviceList, vouched: readonly DeviceLink[][]): Promise<DeviceList> {
+async function decidingList(list: DeviceList, kept: DeviceLink[], vouched: readonly DeviceLink[][]): Promise<DeviceList> {
   const [links, ...branches] = vouched;
-  const own = links ? await listOf(links) : null;
-  return links && own?.person === list.person ? honouredList(own, links, branches) : list;
+  if (!links || continuesList(kept, links)) return honouredList(list, kept, branches);
+  const own = await listOf(links);
+  return own?.person === list.person ? honouredList(own, links, branches) : list;
 }
 
 async function speaksForMachine(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
@@ -120,7 +121,7 @@ async function speaksForMachine(store: MachineStore, mpk: string, signer: string
   if (!bound) return false;
   const list = await keptList(store, mpk, bound.person);
   if (!list) return signer === bound.person;
-  return speaksForPerson(await decidingList(list, await store.vouched(bound.person)), signer, now);
+  return speaksForPerson(await decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(bound.person)), signer, now);
 }
 
 export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
@@ -265,8 +266,10 @@ export async function signedPersonRequest(req: Request, now: number): Promise<{ 
 }
 
 async function honouredOf(store: PersonMachinesStore, person: string): Promise<DeviceList | null> {
-  const list = (await newestLists(await store.lists(person))).get(person);
-  return list ? decidingList(list, await store.vouched(person)) : null;
+  const told = await store.lists(person);
+  const list = (await newestLists(told)).get(person);
+  const links = told.find((l) => l.length === list?.version);
+  return list && links ? decidingList(list, links, await store.vouched(person)) : null;
 }
 
 export async function onPersonHttp(req: Request, store: PersonMachinesStore, opts: { now?: () => number } = {}): Promise<Response | null> {
