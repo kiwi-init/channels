@@ -16,7 +16,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, unsentToDraft } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, settleGone, takeBack, unsentToDraft } from "~/live/unsent"
 import { useResend, useUnsent } from "~/live/use-unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
@@ -45,7 +45,7 @@ import { dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
 import { backWords, composerKey, giveBack } from "~/chat/drafts"
-import { giveBackBlock } from "~/chat/doc/give-back"
+import { giveBackBlock, onDocChange, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
@@ -183,7 +183,9 @@ export async function postLine(from: Posting, where: Where, text: string, extras
   const id = opts.id ?? newSendId()
   const landed = new Set(messages.map((m) => m.seq))
   const change = (by: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, by)
-  change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), pendingOf(key, where, body, id, opts)], PENDING_MAX))
+  let found = opts.dm
+  const next = pendingOf(key, where, body, id, opts)
+  change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
   try {
     const seq = await from.inTurn(async () => {
       const re = opts.replyTo ?? opts.inThread
@@ -192,6 +194,8 @@ export async function postLine(from: Posting, where: Where, text: string, extras
       await (opts.dm?.kind === "room" ? intoDm(state, opts.dm.room, stays) : stays())
       if (where.kind !== "dm") return sendWhole(from, where, body, id, opts)
       const way = await dmWayFor(from, where.with, opts.dm)
+      found = way
+      opts.onWay?.(way)
       change((list) => list.map((p) => (p.key === key ? { ...p, dm: way } : p)))
       return sendWhole(from, where, body, id, { ...opts, dm: way })
     })
@@ -206,6 +210,7 @@ export async function postLine(from: Posting, where: Where, text: string, extras
       throw err
     }
     change((list) => list.filter((p) => p.key !== key))
+    if (opts.block && opts.docLine) takeBack(roomId, { ...next, ...(found ? { dm: found } : {}) }, opts.block.id, why, giveBackBlock)
     const images = opts.images ?? []
     const inPlace = !!opts.block || !!opts.keptInBox
     from.refused(inPlace ? why : backWords(why, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length), inPlace)
@@ -291,7 +296,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const mine = useMemo(() => new Set(pending.some((p) => p.failed !== undefined && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
-  const unsent = useMemo(() => landedOut(pending, mine), [pending, mine])
+  const unsent = useMemo(() => landedOut(pending, mine).filter((p) => !p.gone), [pending, mine])
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
@@ -495,8 +500,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
   const dmHere = useCallback((where: Where) => dmNow({ me, people: channel.people, roster, settled: loaded, state }, where), [me, channel.people, roster, loaded, state])
 
-  const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock), [roomId])
+  const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock, takeOutBlock), [roomId])
   const retry = useCallback((key: number): Promise<number> => retryIn(roomId, key, post, giveBackBlock), [roomId, post])
+  useEffect(() => {
+    const settle = () => settleGone(roomId, takeOutBlock)
+    settle()
+    return onDocChange(settle)
+  }, [roomId])
   useResend(roomId, connection === "live", retry, mine)
 
   const run = useMemo(

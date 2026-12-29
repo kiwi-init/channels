@@ -3,7 +3,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { limitWords, refusal } from "~/live/refused"
-import { isUpload, type BlockFiles, type SendExtras, type Where } from "~/model"
+import { isUpload, type BlockFiles, type DmWay, type SendExtras, type Where } from "~/model"
 
 type Shelf = Pick<Storage, "getItem" | "setItem">
 
@@ -136,9 +136,21 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
 
 const dropUnsent = (room: string, key: number): Pending[] => changeUnsent(room, (list) => list.filter((p) => p.key !== key))
 
-export function unsentToDraft(room: string, key: number, giveBack: (block: string) => boolean): void {
+function dropLine(room: string, p: Pending, takeOut: (block: string) => boolean): void {
+  const rest = (list: Pending[]) => list.filter((x) => x.key !== p.key)
+  const settled = !p.block || takeOut(p.block.id)
+  if (!settled && p.gone) return
+  changeUnsent(room, (list) => (settled ? rest(list) : [...rest(list), { ...p, failed: p.failed ?? "", held: true, gone: true }]))
+}
+
+export function settleGone(room: string, takeOut: (block: string) => boolean): void {
+  for (const p of unsentIn(room).filter((x) => x.gone)) dropLine(room, p, takeOut)
+}
+
+export function unsentToDraft(room: string, key: number, giveBack: (block: string) => boolean, takeOut: (block: string) => boolean): void {
   const p = unsentIn(room).find((x) => x.key === key)
-  if (p?.block && !p.held && !giveBack(p.block.id)) changeUnsent(room, (list) => list.map((x) => (x.key === key ? { ...x, held: true as const } : x)))
+  if (p?.held) return dropLine(room, p, takeOut)
+  if (p?.block && !giveBack(p.block.id)) changeUnsent(room, (list) => list.map((x) => (x.key === key ? { ...x, held: true as const } : x)))
   else dropUnsent(room, key)
 }
 
@@ -185,14 +197,27 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
   return post(p.where, p.text, resendOf(p))
 }
 
+export function takeBack(room: string, p: Pending, block: string, why: string, giveBack: (block: string) => boolean): void {
+  if (!giveBack(block)) changeUnsent(room, (list) => [...list, { ...p, failed: why, held: true }])
+}
+
 export async function retryIn(room: string, key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>, giveBack: (block: string) => boolean): Promise<number> {
   const list = unsentIn(room)
   const p = list.find((x) => x.key === key)
+  let dm = p?.dm
+  const onWay = (way: DmWay) => {
+    dm = way
+  }
   try {
-    return await retryUnsent(list, key, (gone) => void dropUnsent(room, gone), post)
+    return await retryUnsent(
+      list,
+      key,
+      (gone) => void dropUnsent(room, gone),
+      (where, text, extras) => post(where, text, { ...extras, onWay })
+    )
   } catch (err) {
     const why = refusal(err)
-    if (p?.block && why !== null && !giveBack(p.block.id)) changeUnsent(room, (now) => [...now, { ...p, failed: why, held: true }])
+    if (p?.block && why !== null) takeBack(room, { ...p, ...(dm ? { dm } : {}) }, p.block.id, why, giveBack)
     throw err
   }
 }

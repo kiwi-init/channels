@@ -519,6 +519,7 @@ export interface Pending {
   seq?: number
   failed?: string
   held?: true
+  gone?: true
   dm?: DmWay
   images?: Upload[]
   lostImages?: true

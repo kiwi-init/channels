@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
-import { blocksOf, mediaOfBlock, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import { blocksOf, markPosted, mediaOfBlock, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { changeUnsent, settleGone, unsentIn } from "~/live/unsent"
+import { giveBackBlock, onDocChange, takeOutBlock } from "~/chat/doc/give-back"
 import { startUpload } from "~/chat/doc/uploads"
 import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
@@ -100,6 +102,38 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     live.destroy()
   })
 
+  test("a reply that goes back to draft still answers its message, with its quote, and goes out so again", async () => {
+    const { live, posts, open } = liveFor("jow")
+    live.say("agreed", { re: 12, quote: "ship it friday" }, () => {})
+    open()
+    await wait(0)
+    const { id } = blocksOf(live.doc)[0]!
+    expect(giveBackBlock(id)).toBe(true)
+    expect(blocksOf(live.doc)).toMatchObject([{ id, text: "agreed", re: 12, quote: "ship it friday" }])
+    newBlock(live.doc, "text", "jow", "")
+    await wait(0)
+    expect(posts).toMatchObject([
+      { text: "agreed", id, re: 12 },
+      { text: "agreed", id, re: 12 },
+    ])
+    live.destroy()
+  })
+
+  test("only a line written in the doc says so when it is sent, so the message box alone takes back its own words", async () => {
+    const own: (true | undefined)[] = []
+    const post: Poster["post"] = (_text, _block, _reply, _media, line) => {
+      own.push(line?.docLine)
+      return Promise.resolve(true)
+    }
+    const live = new LiveDoc(relayOf(new Y.Doc()), undefined, () => {}, { me: "jow", post })
+    live.say("from the box", null, () => {})
+    newBlock(live.doc, "text", "jow", "from the doc")
+    newBlock(live.doc, "text", "jow", "")
+    await wait(5)
+    expect(own).toEqual([undefined, true])
+    live.destroy()
+  })
+
   test("a private line keeps the room it was written in, over its upload and until its doc opens", async () => {
     let on: ((e: DocEvent) => void) | null = null
     let room = "a"
@@ -107,8 +141,8 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const poster: Poster = {
       me: "jow",
       dmNow: () => ({ kind: "room", room }),
-      post: (text, _block, _reply, _media, dm) => {
-        went.push([text, dm])
+      post: (text, _block, _reply, _media, line) => {
+        went.push([text, line?.dm])
         return Promise.resolve(true)
       },
     }
@@ -140,6 +174,23 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       ["from the box", a],
       ["from the doc", a],
     ])
+    live.destroy()
+  })
+
+  test("a line deleted while its doc was closed is taken out when its block arrives, also after the doc was ready", async () => {
+    const host = new Y.Doc()
+    const { id } = newBlock(host, "text", "jow", "ship it")
+    newBlock(host, "text", "jow", "stays")
+    markPosted(host, id)
+    changeUnsent("say-room", () => [{ key: 3, where: { kind: "room", room: "general" }, text: "ship it", at: 1, failed: "no", held: true, gone: true, block: { th: "th1", id } }])
+    const off = onDocChange(() => settleGone("say-room", takeOutBlock))
+    const live = new LiveDoc(relayOf(host), undefined, () => {}, poster("jow", []))
+    expect(live.isReady).toBe(true)
+    live.want("th1")
+    await wait(5)
+    for (const doc of [live.doc, host]) expect(lines(doc)).toEqual(["stays"])
+    expect(unsentIn("say-room")).toEqual([])
+    off()
     live.destroy()
   })
 

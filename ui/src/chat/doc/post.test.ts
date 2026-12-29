@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
-import { appendToBlock, blocksOf, newBlock, richBlocks, threadOf, type BlockKind } from "@kiwi/core/doc/blocks.ts"
+import { appendToBlock, blocksOf, markPosted, newBlock, richBlocks, threadOf, type BlockKind } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { EditorState, TextSelection, type Plugin, type PluginView, type Transaction } from "prosemirror-state"
 import type { EditorView } from "prosemirror-view"
@@ -9,9 +9,9 @@ import { ySyncPlugin } from "y-prosemirror"
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { blockAfter, blocks, startBlock } from "~/chat/doc/blocks"
 import { docFeed } from "~/chat/doc/feed-of"
-import { giveBackBlock, onGiveBack } from "~/chat/doc/give-back"
+import { giveBackBlock, onGiveBack, takeOutBlock } from "~/chat/doc/give-back"
 import type { Pending } from "~/live/map"
-import { changeUnsent, unsentIn, unsentToDraft } from "~/live/unsent"
+import { changeUnsent, restoreUnsent, settleGone, unsentIn, unsentToDraft } from "~/live/unsent"
 import { LiveDoc } from "~/chat/doc/live"
 import { postFinished, type Finished } from "~/chat/doc/post"
 import { FRAGMENT, isBack, isSent, schema } from "~/chat/doc/schema"
@@ -260,15 +260,41 @@ describe("a person's block posts as their message when they press Enter", () => 
       { key: 8, where: { kind: "main" } as Pending["where"], text: "not a doc line", at: 2, failed: "offline" },
     ]
     changeUnsent("doc-room", () => failed)
-    unsentToDraft("doc-room", 8, giveBackBlock)
+    unsentToDraft("doc-room", 8, giveBackBlock, takeOutBlock)
     expect(blocksOf(doc).find((b) => b.id === id)?.sent ?? false).toBe(true)
-    unsentToDraft("doc-room", 7, giveBackBlock)
+    unsentToDraft("doc-room", 7, giveBackBlock, takeOutBlock)
     expect(unsentIn("doc-room")).toEqual([])
     expect(blocksOf(doc).find((b) => b.id === id)?.sent ?? false).toBe(false)
     doc.transact(() => threadOf(doc).delete(threadOf(doc).length - 1, 1))
     start(doc, "jow")
     expect(posts).toEqual(["ship it", "ship it"])
     posting.stop()
+  })
+
+  test("a held line deleted while its doc is closed leaves the doc once it opens, also after a restart", () => {
+    const disk = new Map<string, string>()
+    const on = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) }
+    const doc = new Y.Doc()
+    const rule = { me: "jow", local: (o: unknown) => o !== REMOTE }
+    const first = postFinished(doc, rule, () => {})
+    const id = start(doc, "jow", "ship it")
+    start(doc, "jow", "stays")
+    markPosted(doc, id)
+    first.stop()
+    restoreUnsent(on)
+    changeUnsent("doc-room", () => [{ key: 7, where: { kind: "room", room: "general" }, text: "ship it", at: 1, failed: "no", held: true, block: { th: "th1", id } }])
+    unsentToDraft("doc-room", 7, giveBackBlock, takeOutBlock)
+    restoreUnsent(on)
+    expect(unsentIn("doc-room")).toMatchObject([{ key: 7, held: true, gone: true }])
+    const kept = unsentIn("doc-room")
+    settleGone("doc-room", takeOutBlock)
+    expect(unsentIn("doc-room")).toBe(kept)
+    const again = postFinished(doc, rule, () => {})
+    settleGone("doc-room", takeOutBlock)
+    expect(blocksOf(doc).map((b) => b.text)).toEqual(["stays"])
+    expect(unsentIn("doc-room")).toEqual([])
+    again.stop()
+    restoreUnsent(null)
   })
 
   test("a retried line the channel refuses comes back as a draft in its own doc only, and posts again (T1465)", async () => {

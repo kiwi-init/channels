@@ -16,9 +16,10 @@ import { useTasksNow } from "~/live/tasks-now"
 import { useBoard } from "~/live/board"
 import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
+import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent } from "~/live/unsent"
+import { changeUnsent, unsentToDraft } from "~/live/unsent"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
 import { nicknamesOf } from "~/names"
@@ -110,7 +111,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback((key: number) => void changeUnsent(roomId, (list) => list.filter((p) => p.key !== key)), [roomId])
+  const discard = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock, takeOutBlock), [roomId])
 
   const run = useMemo(
     (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, dmNow: dmHere, retry, discard, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),

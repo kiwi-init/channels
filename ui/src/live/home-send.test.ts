@@ -7,6 +7,7 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts"
+import { onGiveBack } from "~/chat/doc/give-back"
 import { composerKey, drafts } from "~/chat/drafts"
 import { dmsOnce } from "~/live/dm"
 import { onAnnounce } from "~/kit/toasts"
@@ -98,6 +99,30 @@ test("a refused line goes back to its doc, so the message box doesn't get the wo
   await expect(post(new Rejected("no"))).rejects.toThrow("no")
   expect(drafts.get(box)).toBeUndefined()
   expect(said).toEqual(["Team: no"])
+  expect(unsentIn("r")).toEqual([])
+})
+
+test("a refused line of a doc that is closed by then is listed with the reason, its files and its reply, and doesn't go out by itself", async () => {
+  await expect(post(new Rejected("no"), { ...line, docLine: true })).rejects.toThrow("no")
+  const waits = unsentIn("r")
+  expect(waits).toMatchObject([{ text: "the plan", where: direct, failed: "no", held: true }])
+  expect(resendOf(waits[0]!)).toMatchObject({ ...line, dm: { kind: "room", room: "d1" } })
+  expect(drafts.get(box)).toBeUndefined()
+})
+
+test("a retried line that is refused, with its doc closed, keeps the private room it went to", async () => {
+  changeUnsent("r", () => [{ key: 1, where: direct, text: "the plan", at: Date.now(), failed: "offline", ...line } as Pending])
+  const again = (_: Where, _text: string, extras: SendExtras) => post(new Rejected("no"), extras)
+  await expect(retryIn("r", 1, again, () => false)).rejects.toThrow("no")
+  expect(resendOf(unsentIn("r")[0]!)).toMatchObject({ ...line, dm: { kind: "room", room: "d1" } })
+})
+
+test("a refused line of a doc that is open goes back there and isn't listed", async () => {
+  const taken: string[] = []
+  const off = onGiveBack((block) => taken.push(block) > 0)
+  await expect(post(new Rejected("no"), { ...line, docLine: true })).rejects.toThrow("no")
+  off()
+  expect(taken).toEqual(["b1"])
   expect(unsentIn("r")).toEqual([])
 })
 

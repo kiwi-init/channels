@@ -118,7 +118,12 @@ describe("a Retry the channel refuses", () => {
     await resendDue(ROOM, Date.now(), async (key) => again.push(key))
     expect(again).toEqual([])
     expect(buttons()).toContain("Delete")
-    unsentToDraft(ROOM, 1, () => false)
+    unsentToDraft(
+      ROOM,
+      1,
+      () => false,
+      () => true
+    )
     expect(unsentIn(ROOM)).toEqual([])
   })
 
@@ -130,7 +135,12 @@ describe("a Retry the channel refuses", () => {
       tried.push(key)
       return first.promise
     })
-    unsentToDraft(ROOM, 2, () => false)
+    unsentToDraft(
+      ROOM,
+      2,
+      () => false,
+      () => false
+    )
     first.resolve(9)
     await resending
     expect(tried).toEqual([1])
@@ -142,7 +152,12 @@ describe("a Retry the channel refuses", () => {
     const on = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) }
     restoreUnsent(on)
     changeUnsent(ROOM, () => [failed])
-    unsentToDraft(ROOM, 1, () => false)
+    unsentToDraft(
+      ROOM,
+      1,
+      () => false,
+      () => false
+    )
     restoreUnsent(on)
     expect(unsentIn(ROOM)).toEqual([{ ...failed, held: true }])
   })
@@ -150,9 +165,12 @@ describe("a Retry the channel refuses", () => {
   test("Back to draft keeps the line when no doc takes it", () => {
     changeUnsent(ROOM, () => [failed])
     expect(buttons()).toContain("Back to draft")
-    unsentToDraft(ROOM, 1, () => false)
+    unsentToDraft(
+      ROOM,
+      1,
+      () => false,
+      () => false
+    )
     expect(unsentIn(ROOM)).toEqual([{ ...failed, held: true }])
-    unsentToDraft(ROOM, 1, () => false)
-    expect(unsentIn(ROOM)).toEqual([])
   })
 })
