@@ -8,6 +8,7 @@ use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
 use crate::turn_reason::{Reason, limit_in_answer, why_failed};
 use kiwi_harness::AgentEvent;
+use kiwi_harness::Quiet;
 use kiwi_harness::spec::TurnUsage;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -167,6 +168,7 @@ fn split(id: &str) -> Option<(&str, &str)> {
 
 fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())

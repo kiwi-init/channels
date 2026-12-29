@@ -7,6 +7,7 @@ use crate::hooks::procs::{Procs, System};
 use kiwi_core::up::all::{Launcher, Opened};
 use kiwi_core::up::liveness::Probe;
 use kiwi_core::up::plan::SeatAt;
+use kiwi_harness::Quiet;
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -57,12 +58,37 @@ pub fn boot_time() -> Option<i64> {
                 .ok()?;
             (out.status.success() && secs > 0).then_some(secs * 1000)
         }
+        "win32" => win_boot(),
         _ => None,
     }
 }
 
+#[cfg(windows)]
+fn win_boot() -> Option<i64> {
+    crate::win::booted()
+}
+
+#[cfg(not(windows))]
+fn win_boot() -> Option<i64> {
+    None
+}
+
+#[cfg(windows)]
+fn win_created(pid: u32) -> Option<i64> {
+    crate::win::created(pid)
+}
+
+#[cfg(not(windows))]
+fn win_created(_pid: u32) -> Option<i64> {
+    None
+}
+
 /// This boot, told apart from any other (`bootId`).
+/// Windows has none: its boot time is counted back from now, so it moves a few ms between calls.
 pub fn boot_id() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
     if platform() != "linux" {
         return boot_time().map(|t| format!("boot-{t}"));
     }
@@ -84,6 +110,9 @@ impl Probe for HostProbe {
     }
     fn boot(&self) -> Option<i64> {
         boot_time()
+    }
+    fn created(&self, pid: i64) -> Option<i64> {
+        win_created(u32::try_from(pid).ok()?)
     }
 }
 
@@ -158,6 +187,7 @@ pub fn run(argv: &[String], ms: u64) -> Ran {
         return failed("nothing to run".into());
     };
     let mut child = match Command::new(cmd)
+        .quiet()
         .args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -299,6 +329,7 @@ pub fn detach(argv: &[String]) -> Option<String> {
         return Some("nothing to start".into());
     };
     let mut c = Command::new(cmd);
+    c.quiet();
     c.args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -486,6 +517,7 @@ pub fn login_env_names(shell: &str, dir: &str, env: &Env) -> Option<Vec<String>>
         .unwrap_or("xterm-256color")
         .to_string();
     let mut c = Command::new(&argv[0]);
+    c.quiet();
     c.args(&argv[1..])
         .current_dir(dir)
         .env("HISTFILE", "/dev/null")
@@ -919,6 +951,7 @@ pub fn command_kind(shell: &str, command: &str, _env: &Env) -> Option<CommandKin
     }
     argv.push(command.into());
     let mut c = Command::new(&argv[0]);
+    c.quiet();
     c.args(&argv[1..])
         .env("TERM", "dumb")
         .stdin(Stdio::null())
