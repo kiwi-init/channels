@@ -99,7 +99,7 @@ jobs:
           - { os: ubuntu-24.04, platform: linux, arch: x64 }
           - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
           - { os: windows-latest, platform: win, arch: x64 }
-          - { os: macos-26, platform: mac, arch: arm64 }
+          - { os: macos-latest, platform: mac, arch: arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -488,7 +488,7 @@ jobs:
     name: desktop / mac
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['desktop-mac']
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -858,7 +858,7 @@ jobs:
     name: cli / macos
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['cli-macos']
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -941,7 +941,7 @@ jobs:
     name: ios / build
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['ios']
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
