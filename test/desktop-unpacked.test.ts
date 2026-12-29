@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { dropCopy, unpackedCopy, unpackedStart, unusedCopy, usedByOthers } from "../desktop/src/unpacked.ts";
 
-const COPY = `appimage_extracted_${"a1".repeat(16)}`;
+const COPY = `appimage_extracted_${randomBytes(16).toString("hex")}`;
 const IMAGE = "/home/x/Unpacked-Test.AppImage";
 const MACHINE = "pid:[4026531836]";
 const ME = 100;
@@ -148,16 +150,19 @@ describe.skipIf(process.platform === "win32")("quitting an AppImage that was unp
 const seesAll = process.platform === "linux" && readlinkSync("/proc/self/ns/pid") === MACHINE;
 
 test.skipIf(!seesAll)("a real program running from the copy keeps it until it ends", async () => {
-  copyFileSync("/bin/sleep", exe);
-  const started = spawnSync("/bin/sh", ["-c", `chmod +x "$0"; "$0" 60 >/dev/null 2>&1 & echo $!`, exe], { encoding: "utf8" });
+  copyFileSync("/bin/sh", exe);
+  chmodSync(exe, 0o755);
   const used = (): Promise<boolean> => usedByOthers({ dir, image: IMAGE, exe, pid: process.pid });
+  const other = spawn(exe, ["-c", "read line"], { stdio: ["pipe", "ignore", "inherit"] });
+  const ended = once(other, "exit");
   try {
+    await once(other, "spawn");
     expect(await used()).toBe(true);
+    expect(other.exitCode).toBeNull();
   } finally {
-    process.kill(Number(started.stdout), "SIGKILL");
+    other.kill("SIGKILL");
+    await ended;
   }
-  const until = Date.now() + 3000;
-  while ((await used()) && Date.now() < until) await Bun.sleep(10);
   expect(await used()).toBe(false);
 });
 
