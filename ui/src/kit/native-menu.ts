@@ -22,22 +22,19 @@ export function selectedOnPage(selection: Selected | null, press?: { clientX: nu
   return hit ? selection.toString() : ""
 }
 
-let pressed: string | null = null
+type Page = Pick<Document, "getSelection"> & { addEventListener: (type: "mousedown" | "keydown", heard: (e: MouseEvent) => void, capture: true) => void }
 
-if (typeof document !== "undefined")
-  document.addEventListener(
-    "mousedown",
-    (e) => {
-      if (e.button === 2) pressed = selectedOnPage(document.getSelection(), e)
-    },
-    true
-  )
+export function selectionAtPress(page: Page): () => string {
+  let pressed: string | null = null
+  page.addEventListener("mousedown", (e) => void (pressed = e.button === 2 ? selectedOnPage(page.getSelection(), e) : null), true)
+  page.addEventListener("keydown", () => void (pressed = null), true)
+  return () => pressed ?? selectedOnPage(page.getSelection())
+}
 
-export const selectedBeforePress = (doc: Document = document): string => pressed ?? selectedOnPage(doc.getSelection())
+export const selectedBeforePress: () => string = typeof document === "undefined" ? () => "" : selectionAtPress(document)
 
 export function quietNativeMenu(doc: Document = document): void {
   doc.addEventListener("contextmenu", (e) => {
-    if (!e.defaultPrevented && !nativeMenuAllowed(e.target, selectedBeforePress(doc))) e.preventDefault()
-    pressed = null
+    if (!e.defaultPrevented && !nativeMenuAllowed(e.target, selectedBeforePress())) e.preventDefault()
   })
 }
