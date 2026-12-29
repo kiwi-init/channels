@@ -1,0 +1,17 @@
+name: mac label probe, temporary
+on:
+  push:
+    branches: [jonataswalker/project-thread-dzs1th]
+permissions: {}
+jobs:
+  probe:
+    name: ${{ matrix.os }} ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-latest]
+        n: [1, 2, 3]
+    steps:
+      - run: sw_vers; uname -m; echo "$ImageOS $ImageVersion"; ls -d /Applications/Xcode*.app; xcodebuild -version
