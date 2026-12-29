@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,12 +41,26 @@ const pushes: Push[] = [];
 
 useHost(fakeHost().host);
 
+const PHONE_PAUSES = new Map([
+  [1_500, 50],
+  [5_000, 250],
+]);
+const timers = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
+const shorter =
+  <R>(real: (run: () => void, ms?: number) => R) =>
+  (run: () => void, ms = 0): R =>
+    real(run, PHONE_PAUSES.get(ms) ?? ms);
+
 beforeAll(async () => {
+  globalThis.setTimeout = shorter(timers.setTimeout) as typeof setTimeout;
+  globalThis.setInterval = shorter(timers.setInterval) as typeof setInterval;
   const entry = "../ios/engine/main.ts";
   await import(entry);
   engine = (globalThis as unknown as { kiwi: Engine }).kiwi;
   engine.listen((p) => void pushes.push(p));
 });
+
+afterAll(() => void Object.assign(globalThis, timers));
 
 beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "kiwi-phone-follows-"));
