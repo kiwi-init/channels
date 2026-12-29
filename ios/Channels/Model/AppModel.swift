@@ -630,6 +630,9 @@ final class AppModel {
             path = []
             tab = .chats
             phase = .ready
+            #if DEBUG
+                if UserDefaults.standard.bool(forKey: "reviewMoves") { MovingReview.start(self, engine) }
+            #endif
         } catch {
             Trouble.note("open the sample channel", error)
         }

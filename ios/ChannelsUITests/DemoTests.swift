@@ -103,6 +103,56 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testAnApprovalOfAChangedReviewSendsNothingAndTheNextPressCounts() throws {
+        let app = try reviewThatMoves()
+        let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 5), "the review card")
+        approve.tap()
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the card says what changed")
+        XCTAssertTrue(text(app, "round 2 at bbbbbbbbb").exists, "and shows the round that is open now")
+        add(shot(app, "review changed"))
+        approve.tap()
+        XCTAssertTrue(approve.waitForNonExistence(timeout: 5), "the next press counts")
+        add(shot(app, "review approved"))
+    }
+
+    @MainActor
+    func testSendingBackAChangedReviewKeepsTheWordsAndTheNextPressCounts() throws {
+        let app = try reviewThatMoves()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer")
+        field.tap()
+        field.typeText("add a test")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the composer says what changed")
+        XCTAssertEqual(field.value as? String, "add a test", "the words are still there")
+        add(shot(app, "send back changed"))
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "the next press counts")
+        XCTAssertFalse(app.staticTexts[Self.changed].exists, "and the old news is gone")
+    }
+
+    private static let changed = "Nothing was sent. T14 is now in round 2 at bbbbbbbbb. Check it and press again."
+
+    @MainActor
+    private func text(_ app: XCUIApplication, _ part: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", part)).firstMatch
+    }
+
+    @MainActor
+    private func reviewThatMoves() throws -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-reviewMoves", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
+        XCTAssertTrue(general.waitForExistence(timeout: 15))
+        general.tap()
+        XCTAssertTrue(text(app, "round 1 at aaaaaaaaa").waitForExistence(timeout: 10), "the card shows the round and its commit")
+        return app
+    }
+
+    @MainActor
     private func shot(_ app: XCUIApplication, _ name: String) -> XCTAttachment {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

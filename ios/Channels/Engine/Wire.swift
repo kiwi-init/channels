@@ -305,7 +305,7 @@ struct RoomView: Codable, Sendable, Hashable, Identifiable {
     let sideKey: String?
     let tasks: [TaskView]
     let asks: [AskView]
-    let reviews: [ReviewView]
+    var reviews: [ReviewView]
     var needs: [NeedView]? = nil
     let last: MessageView?
     let latest: MessageView?

@@ -338,7 +338,10 @@ private struct ReviewDetail: View {
                 Text([taskLabel(review.task), review.by.map { spoken("by \(room.display($0))") }].compactMap { $0 }.joined(separator: " · "))
             }
             Section {
-                Button("Approve") { act($doing, dismiss) { try await decide { try await model.approve(room.code, task: review.task, on: told ?? review.on) } } }.disabled(doing.busy)
+                Button("Approve") {
+                    act($doing, dismiss) { try await decide { try await model.approve(room.code, task: review.task, on: told ?? review.on) } }
+                }
+                .disabled(doing.busy)
             }
             Section {
                 TextField("What needs to change", text: $why, axis: .vertical)
