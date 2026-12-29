@@ -358,6 +358,7 @@ async function newPage(port: number): Promise<Page> {
     ?.pages()
     .find((p) => p.url().startsWith("app://"));
   if (!page) throw new Error("the new app's page can't be reached");
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await page.getByRole("button", { name: "Settings", exact: true }).first().waitFor({ timeout: 30_000 });
   return page;
 }
