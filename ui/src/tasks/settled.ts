@@ -27,7 +27,7 @@ export function useSettled(now: Now, arriving: Arriving, view?: Pick<Displayed, 
   const keeps = (key: string, on: OnScreen | undefined): Seen => {
     if (on === undefined) return undefined
     if (view?.missed.has(key)) return "unseen"
-    if (held.has(key)) return held.get(key)
+    if (held.has(key)) return held.get(key) ?? "unseen"
     return arriving === "opened" && visible() ? on : "unseen"
   }
   const kept: Held = new Map([...now].map(([key, on]) => [key, keeps(key, on)]))

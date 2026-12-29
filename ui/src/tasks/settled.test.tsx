@@ -185,6 +185,27 @@ test("numbered or not is decided for each row by its own channel, also after a s
   await act(async () => root.unmount())
 })
 
+test("a row whose channel turns numbering on is unseen until it was on screen for a moment, and unnumbered again once it is off", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { now: OnScreen | undefined }) => {
+    live = useSettled(new Map([["t", p.now]]), "opened")
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (now: OnScreen | undefined) => act(async () => root.render(<Probe now={now} />))
+  await render(undefined)
+  expect(live?.on("t")).toBeUndefined()
+  await render(ONE)
+  expect(live?.on("t")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS - 1))
+  expect(live?.on("t")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(1))
+  expect(live?.on("t")).toEqual(ONE)
+  await render(undefined)
+  expect(live?.on("t")).toBeUndefined()
+  await act(async () => root.unmount())
+})
+
 test("a change that has been on screen for a moment needs no extra press", async () => {
   const view = await mounted({ t: ONE })
   await view.render({ t: TWO })
