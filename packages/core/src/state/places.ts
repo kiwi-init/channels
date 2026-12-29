@@ -51,7 +51,21 @@ export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { plac
   return ask === undefined ? undefined : state.specs.get(ask)?.room;
 }
 
-export function placeOfMessage(state: Pick<ChannelState, "tasks" | "members"> & { placeOf: ReadonlyMap<number, Place> }, m: Message): Place {
+export function roomOfNew(
+  state: Pick<ChannelState, "tasks" | "specs" | "rooms"> & { placeOf: ReadonlyMap<number, Frozen<Place>>; roomOf: ReadonlyMap<number, string> },
+  m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room" | "task">,
+): { said: string; room: string } {
+  const parent = placeParent(m);
+  const inherited = parent !== undefined ? state.roomOf.get(parent) : undefined;
+  if (inherited !== undefined && state.rooms.get(inherited)?.spec !== undefined) return { said: GENERAL_ROOM, room: inherited };
+  const said = inherited ?? m.room ?? GENERAL_ROOM;
+  return { said, room: (said === GENERAL_ROOM ? specRoomOf(state, parent, m.task) : undefined) ?? said };
+}
+
+export function placeOfMessage<P extends Frozen<Place>>(
+  state: Pick<ChannelState, "tasks" | "members"> & { placeOf: ReadonlyMap<number, P> },
+  m: Parameters<typeof placeParent>[0] & Parameters<typeof ownPlace>[1],
+): P | Place {
   const parent = placeParent(m);
   return (parent !== undefined ? state.placeOf.get(parent) : undefined) ?? ownPlace(state, m);
 }

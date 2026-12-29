@@ -244,6 +244,71 @@ describe("a kept place is checked like any other", () => {
   });
 });
 
+describe("an answer reaches the room of a spec, or isn't sent", () => {
+  const SPEC = "# A list\n\n## Done when\n- [ ] it is there";
+  const approved = async () => {
+    const ask = await s.ownerCh.send("a list, please");
+    const v = await s.ownerCh.send("", { kind: "event", ev: { op: "spec.set", ask, text: SPEC } });
+    await s.ownerCh.send("", { kind: "event", ev: { op: "spec.approve", ask, v } });
+    return { ask, room: `spec:${ask}` };
+  };
+  const landed = async () => {
+    const { messages } = await s.ownerCh.history(0);
+    const at = messages.at(-1)!;
+    return { re: at.re, room: fold(messages, rosterOf(await s.ownerCh.members()), Date.now()).roomOf.get(at.seq) };
+  };
+
+  test("with an event that has no room first, the message in the spec's room leads the answer", async () => {
+    const plover = await seat("grebe");
+    const { ask, room } = await approved();
+    const task = await run(plover.taskAdd("a task"));
+    const event = await s.ownerCh.send("waits", { kind: "event", ev: { op: "task.wait", task, reason: "an answer" } });
+    const comment = await s.ownerCh.send("flat ones only", { re: [ask] });
+    for (const re of [
+      [event, comment],
+      [comment, event],
+    ]) {
+      await run(plover.send("both", { re }));
+      expect(await landed()).toEqual({ re: [comment, event], room });
+    }
+    await refused(plover.send("alone", { re: [event], room }), `would land in #general, not in #a-list`);
+  });
+
+  test("once the request's place is gone, nothing goes out, by send, reply or ask-human, and no file is uploaded", async () => {
+    const teal = await seat("teal");
+    const { ask } = await approved();
+    const comment = await s.ownerCh.send("flat ones only", { re: [ask] });
+    const last = await s.ownerCh.send("something else");
+    await savedAt(teal, last, last);
+    let uploads = 0;
+    const put = teal.ch.fx.putFile;
+    teal.ch.fx.putFile = (...given) => (uploads++, put.apply(teal.ch.fx, given));
+    const attach = [{ name: "a.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) }];
+    for (const seq of [ask, comment]) {
+      const words = `an answer to #${seq} would land in #general, not in #a-list`;
+      await refused(teal.send("ok", { re: [seq], attach }), words);
+      await refused(teal.replyPlaced(seq, "ok", "msg", undefined, { attach }, true), words);
+      await refused(teal.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq], attach }), words);
+      await refused(teal.escalate("ok?", seq), words);
+    }
+    expect(uploads).toBe(0);
+  });
+
+  test("an edit and a delete of a message in a spec's room go out in general, as the room is on the wire", async () => {
+    const smew = await seat("smew");
+    const { ask, room } = await approved();
+    const mine = await run(smew.send("on it", { re: [ask] }));
+    expect(await landed()).toMatchObject({ room });
+    const rooms: unknown[] = [];
+    const send = smew.ch.fx.send;
+    smew.ch.fx.send = (body, opts) => (rooms.push(opts?.room), send.call(smew.ch.fx, body, opts));
+    await run(smew.change(mine, "on it now"));
+    await run(smew.change(mine, null));
+    expect(rooms).toEqual([undefined, undefined]);
+    expect((await last()).ev).toEqual({ op: "msg.delete", seq: mine });
+  });
+});
+
 describe("two answers to the same message", () => {
   test("the second goes under the first only when the first is in the same place", async () => {
     const early = await seat("early");

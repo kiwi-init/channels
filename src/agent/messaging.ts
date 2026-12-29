@@ -62,10 +62,11 @@ import {
   type ChannelState,
   handedToLead,
   leadHoldsFor,
+  findRoom,
   wireRoom,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { partnerIn, threadRoute, type Whereabouts } from "@kiwi/core/state/where-is.ts";
+import { partnerIn, straysTo, threadRoute, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
 import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
@@ -158,6 +159,18 @@ export class SessionMessaging extends SessionListen {
     return "refused" in route ? Effect.fail(new Rejected(route.refused)) : Effect.succeed(route);
   }
 
+  private staysThere(at: Pick<Whereabouts, "place" | "room">, sending: Pick<SendOptions, "re" | "room" | "task" | "dm"> & { to?: readonly string[] }, state: ChannelState) {
+    const { re, room, task, dm, to } = sending;
+    const stray = straysTo(state, { from: this.me, re, room, task, ...(to ? { to: [...to] } : {}), ...(dm ? { dm } : {}) }, at);
+    if (stray === undefined) return Effect.void;
+    const name = (id: string | undefined) => `#${findRoom(state, id ?? GENERAL_ROOM)?.name ?? id}`;
+    return Effect.fail(
+      new Rejected(
+        `an answer to #${re?.[0]} would land in ${name(stray)}, not in ${name(at.room)}, because the channel no longer keeps where #${re?.[0]} belongs: nothing was sent (answer a newer message there, or write in one of its tasks)`,
+      ),
+    );
+  }
+
   private personOpened(at: Whereabouts, partner: string, messages: readonly Message[], state: ChannelState) {
     return Effect.gen({ self: this }, function* () {
       const { first, whole } = directThreadStart(state, at.start, at.place);
@@ -198,7 +211,9 @@ export class SessionMessaging extends SessionListen {
       if (toMain && mainChatClosedTo(state, this.me) && !opts.esc && !opts.permission) return yield* new Rejected(MAIN_LEAD_ONLY);
       const thread = parent ? yield* this.inPlace(parent, to, state) : {};
       const about = aboutSpec === undefined ? {} : { re: [aboutSpec] };
-      return { state, parent, sending: { ...opts, to, room: wire.room, ...about, ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) } };
+      const sending = { ...opts, to, room: wire.room, ...about, ...(parent ? { re: parent.re } : {}), ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) };
+      if (parent) yield* this.staysThere({ place: parent.place, room: parent.room ?? (opts.room === undefined ? undefined : named) }, sending, state);
+      return { state, parent, sending };
     });
   }
 
@@ -363,6 +378,7 @@ export class SessionMessaging extends SessionListen {
       if ((room ?? GENERAL_ROOM) === GENERAL_ROOM && parent.place.kind === "main" && mainChatClosedTo(state, this.me))
         return yield* new Rejected(mainChatReplyRefusal(orig.from === this.me ? null : orig.from));
       const thread = yield* this.inPlace(parent, to, state);
+      yield* this.staysThere(parent, { re: [seq], to, room, ...thread }, state);
       const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
       const files = yield* this.uploaded({ ...extra, attach });
       const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, files.files) } : undefined;
@@ -454,7 +470,7 @@ export class SessionMessaging extends SessionListen {
         kind: "event",
         ev,
         ...(to.length ? { to } : {}),
-        ...(room !== GENERAL_ROOM ? { room } : {}),
+        room: wireRoom(state, room === GENERAL_ROOM ? undefined : room).room,
       });
       const done = yield* this.confirm(sent);
       const at = docPlaceOfMessage(state, original);

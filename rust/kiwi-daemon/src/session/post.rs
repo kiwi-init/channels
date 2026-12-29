@@ -324,11 +324,12 @@ impl Session {
         }
         let re = opts.re.clone().unwrap_or_default();
         let named_room = opts.room.as_deref().filter(|r| !r.is_empty());
-        let parent = if opts.ev.is_some() {
-            None
+        let (parent, ordered) = if opts.ev.is_some() {
+            (None, None)
         } else {
-            self.where_all(&re, &view.messages, &state).await?
+            self.where_all(&re, &view.messages, &state).await?.unzip()
         };
+        let mut said_room = None;
         let room: Option<String> = if opts.ev.is_some() {
             None
         } else {
@@ -340,6 +341,7 @@ impl Session {
                     re[0]
                 )));
             }
+            said_room = named_room.map(|_| named.clone());
             Some(found.unwrap_or(named))
         };
         if let Some(t) = opts.task
@@ -384,6 +386,9 @@ impl Session {
             sending.task = None;
             sending.dm = false;
         }
+        if ordered.is_some() {
+            sending.re = ordered;
+        }
         let about = match parent.as_ref().map(|p| &p.place) {
             Some(Place::Task { task }) => Some(*task),
             Some(_) => None,
@@ -392,6 +397,7 @@ impl Session {
         sending.on = self.speaks_on(store, &state, about).await;
         if let Some(parent) = &parent {
             parent.stay(&state, &me, &mut sending)?;
+            parent.stays_there(&state, &me, &sending, said_room.as_deref())?;
         }
         sending.wake = Some(wake_list(&state, &me, &sending));
         Ok(Cleared {
@@ -481,6 +487,7 @@ impl Session {
         replying.on = self.speaks_on(store, &state, about).await;
         replying.room = room;
         parent.stay(&state, &me, &mut replying)?;
+        parent.stays_there(&state, &me, &replying, None)?;
         Ok(Replying {
             messages,
             state,

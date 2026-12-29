@@ -11,6 +11,8 @@ use kiwi_proto::Identity;
 use serde_json::{Value, json};
 
 const SENT: i64 = 850;
+const REQUEST: i64 = 10;
+const COMMENT: i64 = 13;
 const TO_WREN: i64 = 1;
 const TO_ASH: i64 = 2;
 const TASK: i64 = 3;
@@ -19,6 +21,7 @@ const PLAIN: i64 = 5;
 const IN_DESIGN: i64 = 7;
 const ROOMLESS: i64 = 8;
 const UNDER_DIRECT: i64 = SENT - 1;
+const IN_SPEC: i64 = 14;
 const WRONG: &str = "an answer could land in the wrong place";
 
 struct Channel {
@@ -63,6 +66,16 @@ async fn channel() -> Channel {
                     &ash,
                     event(json!({"op": "fact.set", "key": "k", "value": "v"})),
                 ),
+                11 => (
+                    &ash,
+                    event(json!({"op": "spec.set", "ask": REQUEST, "text": "# A list\n\n## Done when\n- [ ] it is there"})),
+                ),
+                12 => (
+                    &ash,
+                    event(json!({"op": "spec.approve", "ask": REQUEST, "v": 11})),
+                ),
+                COMMENT => (&ash, json!({"re": [REQUEST]})),
+                IN_SPEC => (&ash, json!({"re": [REQUEST]})),
                 UNDER_DIRECT => (&ash, json!({"re": [TO_WREN]})),
                 _ => (&ash, json!({})),
             };
@@ -213,5 +226,44 @@ async fn a_named_room_has_to_be_the_one_the_message_is_in() {
     }
     let fits = c.answer(&[IN_DESIGN], named("design")).await.unwrap();
     assert_eq!(fits.room.as_deref(), Some("design"));
+    c.server.abort();
+}
+
+#[tokio::test]
+async fn an_answer_reaches_the_room_of_a_spec_or_is_not_sent() {
+    let mut c = channel().await;
+    let words = "would land in #general, not in #a-list";
+    for old in [REQUEST, COMMENT] {
+        let refused = c.plain(&[old]).await.unwrap_err();
+        assert!(refused.contains(words), "{refused}");
+        let store = &c.store;
+        let reply = c.session.may_reply(store, old, "msg").await.unwrap_err();
+        assert!(reply.text().contains(words), "{}", reply.text());
+        let asked = c
+            .session
+            .escalate(store, "ok?", Some(old), EscalateAsk::default())
+            .await
+            .err()
+            .unwrap();
+        assert!(asked.text().contains(words), "{}", asked.text());
+    }
+    let base = std::sync::Arc::make_mut(c.session.base.as_mut().unwrap());
+    let room = format!("spec:{REQUEST}");
+    base.place_of.push((IN_SPEC, Place::Main));
+    base.room_of.push((IN_SPEC, room.clone()));
+    base.thread_of.push((IN_SPEC, REQUEST));
+    c.session.look_again();
+    for re in [[ROOMLESS, IN_SPEC], [IN_SPEC, ROOMLESS]] {
+        let both = c.plain(&re).await.unwrap();
+        assert_eq!(both.re, Some(vec![IN_SPEC, ROOMLESS]));
+        let view = c.session.state(&c.store, 6_000).await.unwrap();
+        assert_eq!(view.state.room_of.get(&both.seq), Some(&room));
+    }
+    let named = SendOptions {
+        room: Some(room),
+        ..SendOptions::default()
+    };
+    let alone = c.answer(&[ROOMLESS], named).await.unwrap_err();
+    assert!(alone.contains(words), "{alone}");
     c.server.abort();
 }

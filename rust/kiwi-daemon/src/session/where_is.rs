@@ -4,8 +4,10 @@ use kiwi_core::ChannelState;
 use kiwi_core::room_rules::root_of;
 use kiwi_core::send::SendOptions;
 use kiwi_core::serde_util::OMap;
-use kiwi_core::state::places::{MAIN, own_place, place_parent, spec_room_of};
-use kiwi_core::state::rooms::wire_room;
+use kiwi_core::state::places::{
+    MAIN, own_place, place_of_message, place_parent, room_of_new, spec_room_of,
+};
+use kiwi_core::state::rooms::{find_room, wire_room};
 use kiwi_core::state::types::Place;
 use kiwi_core::wire::{GENERAL_ROOM, Message, ignored};
 
@@ -80,7 +82,74 @@ fn found(
     }
 }
 
+fn strays_to(
+    state: &ChannelState,
+    me: &str,
+    sending: &SendOptions,
+    place: &Place,
+    room: Option<&str>,
+) -> Option<String> {
+    let mut next = serde_json::json!({
+        "v": 1, "id": "", "from": me, "kind": "msg", "body": "", "ts": 0, "sigOk": true, "seq": i64::MAX
+    });
+    let fields = next.as_object_mut()?;
+    fields.extend(
+        [
+            ("re", sending.re.as_ref().map(|re| serde_json::json!(re))),
+            ("room", sending.room.as_ref().map(|r| serde_json::json!(r))),
+            ("task", sending.task.map(|t| serde_json::json!(t))),
+            ("to", sending.to.as_ref().map(|to| serde_json::json!(to))),
+            ("dm", sending.dm.then(|| serde_json::json!(true))),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| Some((k.to_owned(), v?))),
+    );
+    let next: Message = serde_json::from_value(next).expect("an unsent message");
+    let lands = real(
+        state,
+        place_of_message(&state.place_of, &state.tasks, &state.members, &next),
+    );
+    let gets = room_of_new(
+        &state.place_of,
+        &state.room_of,
+        &state.rooms,
+        &state.tasks,
+        &state.specs,
+        &next,
+    )
+    .room;
+    let same_room = room.is_none_or(|room| match lands {
+        Place::Main => gets == room,
+        _ => wired(state, &gets) == wired(state, room),
+    });
+    (lands != *place || !same_room).then_some(gets)
+}
+
 impl Whereabouts {
+    pub fn stays_there(
+        &self,
+        state: &ChannelState,
+        me: &str,
+        sending: &SendOptions,
+        named: Option<&str>,
+    ) -> Result<(), SendError> {
+        let room = self.room.as_deref().or(named);
+        let Some(stray) = strays_to(state, me, sending, &self.place, room) else {
+            return Ok(());
+        };
+        let name = |id: &str| {
+            let name = find_room(state, id).map_or(id, |r| r.name.as_str());
+            format!("#{name}")
+        };
+        let re = sending.re.as_deref().and_then(|re| re.first()).copied();
+        let re = re.unwrap_or(self.start);
+        Err(rejected(format!(
+            "an answer to #{re} would land in {}, not in {}, because the channel no longer keeps where #{re} belongs: nothing was sent (answer a newer message there, or write in one of its tasks)",
+            name(&stray),
+            name(room.unwrap_or(GENERAL_ROOM))
+        )))
+    }
+
     pub fn partner(&self, state: &ChannelState, me: &str) -> Option<&str> {
         let me = root_of(me, &state.members);
         match &self.place {
@@ -189,7 +258,7 @@ impl Session {
         re: &[i64],
         messages: &[Message],
         state: &ChannelState,
-    ) -> Result<Option<Whereabouts>, SendError> {
+    ) -> Result<Option<(Whereabouts, Vec<i64>)>, SendError> {
         let mut all = Vec::with_capacity(re.len());
         for seq in re {
             all.push(self.where_is(*seq, messages, state).await?);
@@ -222,10 +291,15 @@ impl Session {
                 re[apart], re[from]
             )));
         }
-        Ok(Some(Whereabouts {
+        let of_spec = wire_room(state, room.as_deref()).spec.is_some();
+        let leads = roomed.filter(|_| of_spec).unwrap_or(0);
+        let mut ordered = re.to_vec();
+        ordered[..=leads].rotate_right(1);
+        let at = Whereabouts {
             lands: room.clone().or_else(|| first.lands.clone()),
             room,
-            ..first.clone()
-        }))
+            ..all[leads].clone()
+        };
+        Ok(Some((at, ordered)))
     }
 }

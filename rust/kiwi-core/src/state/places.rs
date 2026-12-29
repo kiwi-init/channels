@@ -8,7 +8,9 @@ use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
 use crate::state::tasks::task_id;
-use crate::state::types::{ChannelState, Member, MemberKind, Place, PlaceSummary, Spec, Task};
+use crate::state::types::{
+    ChannelState, Member, MemberKind, Place, PlaceSummary, Room, Spec, Task,
+};
 use crate::wire::{GENERAL_ROOM, Message, TaskState, Trust, ignored};
 
 pub const MAIN: Place = Place::Main;
@@ -120,6 +122,41 @@ pub fn spec_room_of(
         _ => return None,
     };
     specs.get(&ask)?.room.clone()
+}
+
+pub struct NewRoom {
+    pub said: String,
+    pub room: String,
+}
+
+pub fn room_of_new(
+    place_of: &OMap<i64, Place>,
+    room_of: &OMap<i64, String>,
+    rooms: &OMap<String, Room>,
+    tasks: &OMap<i64, Task>,
+    specs: &OMap<i64, Spec>,
+    m: &Message,
+) -> NewRoom {
+    let parent = place_parent(m);
+    let inherited = parent.and_then(|p| room_of.get(&p));
+    if let Some(room) = inherited
+        && rooms.get(room).is_some_and(|r| r.spec.is_some())
+    {
+        return NewRoom {
+            said: GENERAL_ROOM.to_owned(),
+            room: room.clone(),
+        };
+    }
+    let said = inherited
+        .or(m.room.as_ref())
+        .map_or_else(|| GENERAL_ROOM.to_owned(), Clone::clone);
+    let of_spec = (said == GENERAL_ROOM)
+        .then(|| spec_room_of(place_of, tasks, specs, parent, m.task))
+        .flatten();
+    NewRoom {
+        room: of_spec.unwrap_or_else(|| said.clone()),
+        said,
+    }
 }
 
 pub fn place_of_message(

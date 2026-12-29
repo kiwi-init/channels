@@ -785,8 +785,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let dm_name = arg(c, "dm")
         .map(str::to_owned)
         .or_else(|| parsed.dm.clone());
-    if !parsed.to.is_empty() {
-        opts.to = Some(parsed.to.clone());
+    if raw_to.is_some() {
+        opts.to = (!parsed.to.is_empty()).then(|| parsed.to.clone());
     }
     let asking =
         c.args.get("ask").and_then(Value::as_bool) == Some(true) || arg(c, "wait").is_some();
@@ -821,7 +821,8 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let parent = s
             .where_all(&re, &view.messages, &view.state)
             .await
-            .map_err(|e| fail(e.text()))?;
+            .map_err(|e| fail(e.text()))?
+            .map(|(at, _)| at);
         let general = parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true);
         let asked = if general {
             Some((GENERAL_ROOM.to_owned(), "general".to_owned()))
@@ -1012,6 +1013,15 @@ fn well_formed_area(a: &str) -> bool {
 /// `ask-human` (messaging.ts `ask-human`): escalate a decision, or a step only a person can
 /// do, to the channel's people or to the Lead.
 async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let answers = match arg(c, "re") {
+        None => vec![],
+        Some(re) => reply_numbers(re).map_err(fail)?,
+    };
+    if answers.len() > 1 {
+        return Err(fail(
+            "ask-human --re takes one message number: nothing was sent",
+        ));
+    }
     if let Some(raw) = arg(c, "close") {
         return close_ask(shared, c, raw).await;
     }
@@ -1022,14 +1032,7 @@ async fn ask_human(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let handoff_link = arg(c, "handoff").map(str::to_owned);
     let mut handoff_plan: Option<HandoffPlan> = None;
     let mut stderr_notes: Vec<String> = Vec::new();
-    let opts = send_opts(c)?;
-    let task = opts.task;
-    let answers = opts.re.unwrap_or_default();
-    if answers.len() > 1 {
-        return Err(fail(
-            "ask-human --re takes one message number: nothing was sent",
-        ));
-    }
+    let task = send_opts(c)?.task;
     let re = answers.first().copied();
     let is_step = c.args.get("step").and_then(Value::as_bool) == Some(true);
 

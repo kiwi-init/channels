@@ -3,7 +3,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { placeKey, wireRoom } from "@kiwi/core/state.ts"
-import { partnerIn, threadRoute, whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts"
+import { partnerIn, straysTo, threadRoute, whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { t } from "~/i18n/i18n"
 import { roomOnly } from "~/live/answer"
 import { dmOther } from "~/live/dm"
@@ -50,11 +50,13 @@ export async function answerAt(run: Reader, m: Wire, also: readonly number[] = [
   let room = at.room
   for (const seq of also) {
     const other = re.includes(seq) ? null : await beside(run, at, room, seq)
-    if (!other) continue
+    if (!other || (room === undefined && wireRoom(run.state, other.room).spec !== undefined)) continue
     re.push(seq)
     room ??= other.room
   }
-  return { ...roomOnly(run.state, room), ...route, re }
+  const sending = { ...roomOnly(run.state, room), ...route, re }
+  if (straysTo(run.state, { from: run.me, ...sending }, { place: at.place, room }) !== undefined) throw new Rejected(t("live.rare.place.unknown"))
+  return sending
 }
 
 export async function placeOf(run: Reader, seq: number): Promise<Where> {
@@ -73,9 +75,11 @@ export async function placeOf(run: Reader, seq: number): Promise<Where> {
 
 export async function staysIn(run: Reader, seq: number, where: Where): Promise<void> {
   const { place, room, agrees } = await whereIs(run, seq)
-  if (agrees && place.kind === "main" && room === undefined && where.kind === "room") return
+  const specOf = (at: Where) => (at.kind === "room" ? wireRoom(run.state, at.room).spec : undefined)
+  if (agrees && place.kind === "main" && room === undefined && where.kind === "room" && specOf(where) === undefined) return
   const real = await placeOf(run, seq)
   const shown: Where = where.kind === "task" && !run.state.tasks.has(where.task) ? { kind: "room", room: GENERAL_ROOM } : where
-  const wired = (at: Where): Where => (at.kind === "room" ? { kind: "room", room: wireRoom(run.state, at.room).room ?? GENERAL_ROOM } : at)
-  if (!sameWhere(wired(real), wired(shown))) throw new Rejected(t("live.rare.place.unknown"))
+  const inMainChat = shown.kind === "room" && shown.room === GENERAL_ROOM && specOf(real) !== undefined
+  const strays = specOf(real) !== undefined && straysTo(run.state, { from: run.me, re: [seq] }, { place, room }) !== undefined
+  if (strays || (!inMainChat && !sameWhere(real, shown))) throw new Rejected(t("live.rare.place.unknown"))
 }

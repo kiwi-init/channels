@@ -16,7 +16,7 @@ import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, nextExpiry, placeKey, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { findRoom, fold, nextExpiry, placeKey, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor, wireRoom } from "@kiwi/core/state.ts";
 import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -562,7 +562,8 @@ export class SessionState {
       return yield* new Rejected(
         `#${re[apart]} is in another conversation than #${re[elsewhere(all[apart]!) ? 0 : roomed]}, and one message answers in one place: nothing was sent (answer them separately)`,
       );
-    return { ...first, room, lands: room ?? first.lands };
+    const leads = roomed > 0 && wireRoom(state, room).spec !== undefined ? roomed : 0;
+    return { ...all[leads]!, room, lands: room ?? first.lands, re: [re[leads]!, ...re.filter((_, i) => i !== leads)] };
   });
 
   readonly authorOf = Effect.fn("AgentSession.authorOf")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {

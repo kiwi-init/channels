@@ -43,7 +43,7 @@ use crate::state::people::{
     AskShape, LEAD, MAIN_LEAD_ONLY, ON_HOLD, allowed_on_hold, answers_ask, answers_lead_ask,
     answers_lead_owned, answers_shape, escalation_targets, is_lead_role, is_person, same_author,
 };
-use crate::state::places::{place_of_message, spec_room_of, summarize};
+use crate::state::places::{NewRoom, place_of_message, room_of_new, summarize};
 use crate::state::repos::repos_of;
 use crate::state::rooms::{room_name, spec_room, spec_room_id, without_deleted_name};
 use crate::state::specs::{
@@ -1964,29 +1964,14 @@ impl Cursor {
         }
         if m.kind != "event" {
             let parent = earlier_parent(m);
-            let inherited = parent.and_then(|p| self.room_of.get(&p).cloned());
-            let from_spec = inherited
-                .clone()
-                .filter(|i| self.rooms.get(i).is_some_and(|r| r.spec.is_some()));
-            let said = if from_spec.is_some() {
-                GENERAL_ROOM.to_owned()
-            } else {
-                inherited
-                    .clone()
-                    .or_else(|| m.room.clone())
-                    .unwrap_or_else(|| GENERAL_ROOM.to_owned())
-            };
-            let room = match from_spec {
-                Some(r) => r,
-                None => {
-                    if said == GENERAL_ROOM {
-                        spec_room_of(&self.place_of, &self.tasks, &self.specs, parent, m.task)
-                            .unwrap_or_else(|| said.clone())
-                    } else {
-                        said.clone()
-                    }
-                }
-            };
+            let NewRoom { said, room } = room_of_new(
+                &self.place_of,
+                &self.room_of,
+                &self.rooms,
+                &self.tasks,
+                &self.specs,
+                m,
+            );
             if !self.rooms.contains_key(&said) {
                 self.refuse(m.seq, format!("no room {said}"));
                 return Ok(());

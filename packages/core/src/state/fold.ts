@@ -28,7 +28,7 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { MAIN, placeOfMessage, specRoomOf, summarize } from "./places.ts";
+import { MAIN, placeOfMessage, roomOfNew, summarize } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
@@ -764,10 +764,7 @@ export function cursor(
       }
       if (m.kind !== "event") {
         const parent = earlierParent(m);
-        const inherited = parent !== undefined ? roomOf.get(parent) : undefined;
-        const fromSpec = inherited !== undefined && rooms.get(inherited)?.spec !== undefined ? inherited : undefined;
-        const said = (fromSpec ? GENERAL_ROOM : inherited) ?? m.room ?? GENERAL_ROOM;
-        const room = fromSpec ?? (said === GENERAL_ROOM ? (specRoomOf({ tasks, specs, placeOf }, parent, m.task) ?? said) : said);
+        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf, roomOf }, m);
         if (!rooms.has(said)) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, `no room ${said}`);

@@ -279,3 +279,35 @@ test("a message in a spec's room can be answered from the main chat and from tha
   expect(await actions.answersIn("c", { kind: "room", room: "spec:3" }, 20)).toBe(true)
   expect(await actions.answersIn("c", { kind: "room", room: "design" }, 20)).toBe(false)
 })
+
+test("a message in one spec's room can't be answered from another spec's room", async () => {
+  const spec = (ask: number, name: string) => [
+    wire(ask, "jow", { body: name }),
+    wire(ask + 1, "lead", { kind: "event", ev: { op: "spec.set", ask, text: `# ${name}\n\n## Done when\n- [ ] it is there` } }),
+    wire(ask + 2, "jow", { kind: "event", ev: { op: "spec.approve", ask, v: ask + 1 } }),
+  ]
+  const event = wire(21, "lead", { kind: "event", ev: { op: "task.wait", task: 2, reason: "an answer" } })
+  open([...spec(3, "A list"), ...spec(6, "A map"), wire(20, "lead", { re: [3] }), event])
+  const general = { kind: "room", room: "general" } as const
+  expect(await actions.answersIn("c", general, 20)).toBe(true)
+  expect(await actions.answersIn("c", { kind: "room", room: "spec:6" }, 20)).toBe(false)
+  expect(await actions.answersIn("c", general, 21)).toBe(true)
+  expect(await actions.answersIn("c", { kind: "room", room: "spec:6" }, 21)).toBe(false)
+  const run = openedRun("c")!
+  expect(await answerAt(run, event, [20])).toEqual({ re: [21] })
+})
+
+test("the old request of a spec takes no answer once its place is gone", async () => {
+  const specs = [
+    wire(3, "jow", { body: "a list, please" }),
+    wire(4, "lead", { kind: "event", ev: { op: "spec.set", ask: 3, text: "# A list\n\n## Done when\n- [ ] it is there" } }),
+    wire(5, "jow", { kind: "event", ev: { op: "spec.approve", ask: 3, v: 4 } }),
+  ]
+  open(specs)
+  const run = openedRun("c")!
+  expect(await answerAt(run, specs[0]!)).toEqual({ re: [3] })
+  const gone = { ...run, state: { ...run.state, placeOf: new Map(), roomOf: new Map(), threadOf: new Map() } }
+  const words = t("live.rare.place.unknown")
+  await expect(answerAt(gone, specs[0]!)).rejects.toThrow(words)
+  await expect(staysIn(gone, 3, { kind: "room", room: "general" })).rejects.toThrow(words)
+})

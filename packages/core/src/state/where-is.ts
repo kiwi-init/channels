@@ -1,7 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { GENERAL_ROOM, ignored, type Message } from "../protocol.ts";
 import { rootOf } from "../room-rules.ts";
-import { MAIN, ownPlace, placeKey, placeParent, specRoomOf } from "./places.ts";
+import { MAIN, ownPlace, placeKey, placeOfMessage, placeParent, roomOfNew, specRoomOf } from "./places.ts";
 import { wireRoom } from "./rooms.ts";
 import type { ChannelState, Place } from "./types.ts";
 
@@ -18,14 +18,29 @@ export interface Whereabouts {
 
 type Known = Pick<ChannelState, "placeOf" | "roomOf" | "threadOf" | "tasks" | "members" | "trust" | "specs" | "rooms">;
 
+const realPlace = (state: Pick<ChannelState, "tasks">, place: Frozen<Place>): Frozen<Place> => (place.kind === "task" && !state.tasks.has(place.task) ? MAIN : place);
+
+const wired = (state: Pick<ChannelState, "rooms">, room: string): string => wireRoom(state, room).room ?? GENERAL_ROOM;
+
+export type Unsent = Pick<Message, "from"> & Partial<Pick<Message, "re" | "room" | "task" | "to" | "dm">>;
+
+export function straysTo(state: Known, m: Unsent, at: Pick<Whereabouts, "place" | "room">): string | undefined {
+  const next = { ...m, kind: "msg" as const, seq: Number.MAX_SAFE_INTEGER };
+  const place = realPlace(state, placeOfMessage(state, next));
+  const { room } = roomOfNew(state, next);
+  const samePlace = placeKey(place) === placeKey(at.place);
+  const sameRoom = at.room === undefined || (place.kind === "main" ? room === at.room : wired(state, room) === wired(state, at.room));
+  return samePlace && sameRoom ? undefined : room;
+}
+
 export function* whereabouts(state: Known, seq: number): Generator<number, Whereabouts | null, Message | null | undefined> {
   const at = state.placeOf.get(seq);
   const atRoom = state.roomOf.get(seq);
-  const real = (place: Frozen<Place>): Frozen<Place> => (place.kind === "task" && !state.tasks.has(place.task) ? MAIN : place);
+  const real = (place: Frozen<Place>) => realPlace(state, place);
   const found = (start: number, room: string | undefined, top: Frozen<Place>): Whereabouts => {
     const place = real(top);
     const samePlace = at === undefined || placeKey(real(at)) === placeKey(place);
-    const wire = (id: string) => wireRoom(state, id).room ?? GENERAL_ROOM;
+    const wire = (id: string) => wired(state, id);
     const sameRoom = atRoom === undefined || room === undefined || wire(atRoom) === wire(room);
     const said = room === GENERAL_ROOM ? (atRoom ?? room) : (room ?? atRoom);
     const ofSpec = (said ?? GENERAL_ROOM) === GENERAL_ROOM ? specRoomOf({ tasks: state.tasks, specs: state.specs, placeOf: new Map([[seq, place]]) }, seq, undefined) : undefined;
