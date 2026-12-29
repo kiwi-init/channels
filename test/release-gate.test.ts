@@ -17,10 +17,8 @@ const FULL_LEGS = [
   "build / doc, send",
   "build / doc, edit",
   "build / fuzz",
-  "desktop / mac",
   "desktop / linux, ubuntu-24.04",
   "desktop / linux, ubuntu-26.04",
-  "cli / macos",
   "ci-ok",
 ];
 
@@ -187,23 +185,10 @@ describe("the release gate", () => {
     expect(listIn(gateSh, /FULL_LEGS='(\[[^']*\])'/)).toEqual(FULL_LEGS);
   });
 
-  for (const leg of MAC_LEGS) {
-    for (const conclusion of ["failure", "cancelled", "skipped"]) {
-      test(`${leg} ${conclusion} refuses, with every other leg green`, () => {
-        const { code, out } = gate({ runs: runAt("abc123"), jobs: red(leg, conclusion), manifest });
-        expect(code).toBe(1);
-        expect(out).toContain(`${leg}: ${conclusion}`);
-        expect(out).not.toContain("every expected leg green");
-      });
-    }
-
-    test(`${leg} missing from the run refuses, with every other leg green`, () => {
-      const { code, out } = gate({ runs: runAt("abc123"), jobs: greenJobs.filter((j) => j.name !== leg), manifest });
-      expect(code).toBe(1);
-      expect(out).toContain(`${leg} missing from attempt 1`);
-      expect(out).not.toContain("every expected leg green");
-    });
-  }
+  test("Mac legs skipped or absent don't hold a release", () => {
+    const skipped = MAC_LEGS.map((name) => ({ name, conclusion: "skipped" }));
+    for (const jobs of [greenJobs, [...greenJobs, ...skipped]]) expect(gate({ runs: runAt("abc123"), jobs, manifest }).code).toBe(0);
+  });
 
   test("the gate asks GitHub alone: no check run of another CI is read", () => {
     const { code, calls } = gate({ runs: runAt("abc123"), jobs: greenJobs, manifest });

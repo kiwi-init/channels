@@ -31,7 +31,7 @@ order: 31
 你需要 [Bun](https://bun.sh) 1.4 或更高版本，以及 git。
 
 ```bash
-git clone https://github.com/kiwi-init/channels.git
+git clone --depth 1 https://github.com/kiwi-init/channels.git
 cd channels
 bun install --frozen-lockfile --production --filter './'
 bun src/relay/bun.ts --data ./relay-data
@@ -68,11 +68,11 @@ relay-data/
 
 ## 在互联网上
 
-客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放一个 TLS 反向代理。[`deploy/`](../deploy) 中有相关文件。
+客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放一个 TLS 反向代理。[`deploy/`](../../deploy) 中有相关文件。
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile)，填上你的域名：
+[`deploy/Caddyfile`](../../deploy/Caddyfile)，填上你的域名：
 
 ```
 example.com {
@@ -84,11 +84,11 @@ example.com {
 
 ### systemd
 
-[`deploy/kiwi-relay.service`](../deploy/kiwi-relay.service) 以独立用户运行中继，绑定到回环地址，文件私有，并以只读方式访问系统的其余部分：
+[`deploy/kiwi-relay.service`](../../deploy/kiwi-relay.service) 以独立用户运行中继，绑定到回环地址，文件私有，并以只读方式访问系统的其余部分：
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload

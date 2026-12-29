@@ -35,7 +35,7 @@ You need [Bun](https://bun.sh) 1.4 or newer, and git. This runs the relay as its
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload

@@ -109,7 +109,7 @@ export async function newSpec(code: string, words: string, text: string): Promis
   const run = plainly(() => need(code))
   const said = words.trim()
   if (!said) throw new Plain(t("live.rare.say.what"))
-  const ask = await run.post({ kind: "room", room: GENERAL_ROOM }, said, {})
+  const ask = await run.post({ kind: "room", room: GENERAL_ROOM }, said, { inChannel: true })
   await writeSpec(code, ask, text.trim() || `# ${said.split("\n")[0]!.slice(0, 120)}`)
   return ask
 }

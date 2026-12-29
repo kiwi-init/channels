@@ -422,8 +422,19 @@ export interface ThreadItem {
   people: string[]
 }
 
+export type LocalCopy = { state: "waiting" | "refused" | "unknown" | "published"; why?: string }
+
+export interface Local {
+  id: string
+  copy: LocalCopy
+  mine?: true
+  held?: true
+  unheard?: string
+}
+
 export interface Message {
   seq: number
+  local?: Local
   from: string
   at: number
   text: Words
@@ -669,6 +680,8 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  direct?: { images: boolean }
+  detour?: { code: string | null; why: string }
   starting?: number
   goal?: string
   facts?: Fact[]
@@ -836,6 +849,8 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  direct?: true
+  inChannel?: true
 }
 
 export interface Folder {
@@ -852,6 +867,7 @@ export interface Actions {
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void
+  takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
   followThread(code: string, root: number, on: boolean): void

@@ -29,6 +29,7 @@ use kiwi_core::state::specs::{Reaches, free_agents};
 use kiwi_core::state::tasks::{parse_task_id, task_id};
 use kiwi_core::state::types::MemberKind;
 use kiwi_harness::HarnessKind;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -213,6 +214,7 @@ enum WorktreeOutcome {
 
 fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> WorktreeOutcome {
     let top = match Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(from)
         .args(["rev-parse", "--show-toplevel"])
@@ -234,6 +236,7 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
         args.push(b);
     }
     match Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(&top)
         .args(&args)
@@ -806,13 +809,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(task.handle.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &task.handle,
                         &alias,
-                        None,
                         now_ms(),
-                        "kiwi",
                         task.role.as_deref(),
                     );
                     let latest_head = s.head().await.unwrap_or(0);
@@ -1524,7 +1525,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .and_then(|n| state.rooms.get(&kiwi_core::state::rooms::spec_room_id(n))),
         false => kiwi_core::state::rooms::find_room(&state, &target),
     }
-    .ok_or_else(|| fail(format!("no room {target} in {alias}")))?;
+    .ok_or_else(|| fail(kiwi_core::state::rooms::no_room(&state, &target)))?;
     let now = now_ms();
     let at = fork_time(arg(c, "at"), now).ok_or_else(|| {
         fail(format!(
@@ -1762,6 +1763,7 @@ const END_USAGE: &str =
 fn unpushed(dir: &Path) -> Option<String> {
     let git = |a: &[&str]| {
         Command::new("git")
+            .quiet()
             .arg("-C")
             .arg(dir)
             .args(a)
@@ -1949,6 +1951,10 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         json!({ "ended": name, "why": why, "stopping": stopping }),
     )
 }
+
+#[cfg(all(test, unix))]
+#[path = "spawn_rejoin_tests.rs"]
+mod rejoin_tests;
 
 #[cfg(test)]
 mod tests {

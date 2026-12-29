@@ -10,7 +10,7 @@ import { Avatar, cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { useDoingNow } from "~/live/doing-now"
 import type { Channel, Person } from "~/model"
 import { sameWhere, useAct, useGo, useNav } from "~/nav"
@@ -20,7 +20,7 @@ import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { agentGo } from "~/v2/lead-place"
 import { lineOf, tally } from "~/v2/lead-state"
-import { nowLine } from "~/v2/now-line"
+import { busySince, nowLine } from "~/v2/now-line"
 import { specGroupsOf } from "~/v2/parts"
 import { githubOf, humansOf, presenceWord, showsPeople } from "~/v2/people"
 
@@ -150,8 +150,9 @@ function AgentIcon({ channel, person, doing }: { channel: Channel; person: Perso
   const go = useGo()
   const nav = useNav()
   const { actions } = useAct()
-  const now = useNow(tickOf(person) ?? AGE_TICK_MS)
   const state = stateIn(channel, person)
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(person, doing), busy, tickOf(person) ?? AGE_TICK_MS)
   const at = nowLine(state, person, doing, now)
   const off = state.kind === "ended" || person.presence === "offline"
   const target = agentGo(channel, person.name)

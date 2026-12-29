@@ -166,8 +166,8 @@ export function specTitleOf(text: string): string | null {
   return line ? line.replace(/^#\s+/, "").trim() : null;
 }
 
-export function specTitle(spec: Pick<Spec, "text" | "ask">, head?: Pick<AskHead, "goal" | "words">): string {
-  return specTitleOf(spec.text) ?? head?.goal ?? (head?.words || `#${spec.ask}`);
+export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
+  return specTitleOf(spec.text) ?? `#${spec.ask}`;
 }
 
 const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;

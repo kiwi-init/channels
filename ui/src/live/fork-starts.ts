@@ -1,3 +1,4 @@
+import { deniedComputer } from "@kiwi/app/forgotten-computers.ts"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
 
 const KEY = "kiwi:v2:fork-starts"
@@ -30,6 +31,6 @@ export function noteFork(code: string, nonce: string): void {
 
 export function forkStarted(r: JoinRequest, code: string, owner: string | null): boolean {
   if (!owner || r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== owner || r.invite.invite.persona) return false
-  if (r.computer?.revoked || r.computer?.forgotten) return false
+  if (r.computer && (r.computer.revoked || r.computer.forgotten || deniedComputer(r.computer.person, r.computer.pk))) return false
   return (load()[code] ?? []).includes(r.invite.invite.nonce)
 }

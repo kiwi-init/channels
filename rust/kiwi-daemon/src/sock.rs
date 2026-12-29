@@ -368,6 +368,16 @@ async fn handle(
                     .map(|found| json!({ "presence": found })),
             ));
         }
+        "turn-app" | "turn-reach" | "turn-submit" | "turn-withdraw" | "turns" => {
+            return Some(match crate::said::verb(shared, verb, p).await {
+                Ok(v) => ok(id, obj(v)),
+                Err(no) => {
+                    let mut v = fail(id, no.why, None);
+                    v["code"] = no.code.into();
+                    v
+                }
+            });
+        }
         "hosting" => hosting(shared, p),
         "session" => agent_session(shared, p).await,
         "doing" => doing(shared, p).await,
@@ -453,7 +463,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "certified": certified,
         "runtime": "rust",
     }));
-    if m["device"]["split"]["kind"] == "open" {
+    if crate::pairing::list_split(&shared.home) {
         said.insert("listNotes".into(), json!(["split"]));
     }
     said
@@ -572,11 +582,13 @@ async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Va
         .harness
         .mid_turn(&seat.id[..seat.id.len() - agent.len() - 1], agent);
     let harness = seat.harness.clone();
+    let channel = &seat.id[..seat.id.len() - agent.len() - 1];
+    let marks = shared.store.said_marks(channel, agent).unwrap_or_default();
     let mut said = crate::codex_queue::off_thread(move || {
         let env = std::env::vars().collect();
         obj(match row {
             Some(row) => json!({ "body": crate::agent_session::body(&home, &env, &seat, &row) }),
-            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref()),
+            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref(), &marks),
         })
     })
     .await

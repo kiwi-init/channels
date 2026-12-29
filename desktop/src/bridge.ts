@@ -3,6 +3,7 @@
 // so ui/ can type against it without touching this process.
 
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
+import type { TurnAnswer, TurnAsk, TurnPayload, TurnReach, TurnSend, TurnsAnswer } from "@kiwi/core/lead-turns.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
@@ -328,6 +329,7 @@ interface DeviceRevokeView {
 
 export interface DeviceNewsView {
   links: DeviceLink[];
+  branches?: DeviceLink[][];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
   unsent?: UnsentList;
@@ -483,6 +485,10 @@ export interface KiwiBridge {
   agentSession(ask: SessionAsk): Promise<SessionAnswer>;
   /** What each agent this computer started for a channel is doing now. */
   agentsDoing(room: string): Promise<AgentDoing[]>;
+  leadReach(ask: TurnAsk): Promise<TurnReach>;
+  leadSend(send: TurnSend): Promise<TurnAnswer>;
+  leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<TurnAnswer>;
+  leadTurns(ask: TurnAsk, seen?: string): Promise<TurnsAnswer>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */
