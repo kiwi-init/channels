@@ -305,13 +305,16 @@ fn hook_lost_midway(event: &str) -> (std::process::Output, Fake) {
         while old.asked("hook") == 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(old.asked("hook"), 1);
         assert!(home.run("daemon stop").status.success());
         assert!(old.stopped());
         let new = Fake::start(&home, "0.0.0", true, |req, _| {
             (req["verb"] == "hook")
                 .then(|| json!({ "answers": [{ "kind": "raw", "text": "a message" }] }))
         });
-        (hook.join().unwrap(), new)
+        let said = hook.join().unwrap();
+        assert_eq!(old.asked("hook"), 1);
+        (said, new)
     })
 }
 
