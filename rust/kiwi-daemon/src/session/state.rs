@@ -729,7 +729,7 @@ impl Session {
             .map(|m| m.seq)
             .into_iter()
             .chain(self.reader.letters.keys().next().copied())
-            .chain(self.unopened.first())
+            .chain(self.unopened.holds_trim(self.held))
             .min()
             .unwrap_or(i64::MAX);
         let cut = (above.len() - CACHE_KEEP).min(above.partition_point(|m| m.seq < sealed_at));
@@ -776,8 +776,10 @@ impl Session {
             .cloned()
             .collect();
         let (dropped, kept) = unread.split_at(unread.len().saturating_sub(UNREAD_KEPT));
-        self.behind
-            .trimmed(since, read_to, dropped.last().map(|m| m.seq));
+        let dropped = dropped.last().map(|m| m.seq);
+        let dropped = dropped.max(self.unopened.trimmed(older.n));
+        let kept = &kept[kept.partition_point(|m| Some(m.seq) <= dropped)..];
+        self.behind.trimmed(since, read_to, dropped);
         let mut next: Vec<Message> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
         self.base = Some(older);

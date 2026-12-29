@@ -784,6 +784,34 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_message_trimmed_past_while_it_waited_still_arrives_with_its_key() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let head = 13 + super::super::unopened::WAITS_BEHIND;
+        let last = envelope(&ch.ash, &ch.key, head, "said last");
+        ch.kept.lock().unwrap().envs.push(last);
+        let wren = ch.seat(&ch.wren);
+        let u = ch
+            .once(&wren, &for_me(), |u| u.messages.len() == 2 && !u.open)
+            .await;
+        assert_eq!(seqs(&u), [11, 13]);
+        assert!(wren.lock().await.base.as_ref().unwrap().n > 13);
+        assert!(ch.store.unopened("ROOM").unwrap().is_empty());
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        {
+            let mut s = wren.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [12]);
+    }
+
+    #[tokio::test]
     async fn an_older_message_whose_key_this_agent_never_gets_is_let_go() {
         let ch = Channel::chatter(850, &[11, 12, 13]).await;
         ch.trimmed().await;

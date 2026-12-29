@@ -6,7 +6,7 @@ use kiwi_core::wire::Message;
 use std::collections::{BTreeMap, BTreeSet};
 
 const KEYS_AGAIN_MS: i64 = 60_000;
-const WAITS_BEHIND: i64 = 4_000;
+pub(super) const WAITS_BEHIND: i64 = 4_000;
 
 #[derive(Default)]
 pub(super) struct Unopened {
@@ -37,8 +37,8 @@ impl Unopened {
             .min()
     }
 
-    pub(super) fn first(&self) -> Option<i64> {
-        self.waiting.keys().next().copied()
+    pub(super) fn holds_trim(&self, head: i64) -> Option<i64> {
+        self.first_after(head - WAITS_BEHIND - 1)
     }
 
     fn settle(&mut self, seq: i64) {
@@ -48,11 +48,12 @@ impl Unopened {
         }
     }
 
-    fn let_go_before(&mut self, floor: i64) {
-        let gone: Vec<i64> = self.waiting.range(..floor).map(|(seq, _)| *seq).collect();
-        for seq in gone {
-            self.settle(seq);
-        }
+    pub(super) fn trimmed(&mut self, n: i64) -> Option<i64> {
+        let later = self.waiting.split_off(&(n + 1));
+        let moved = std::mem::replace(&mut self.waiting, later);
+        self.noted.retain(|seq| *seq > n);
+        self.settled.retain(|seq| *seq > n);
+        moved.into_keys().next_back()
     }
 
     pub(super) fn first_after(&self, since: i64) -> Option<i64> {
@@ -72,6 +73,10 @@ fn pages_of(due: &[i64]) -> Vec<&[i64]> {
 }
 
 impl Session {
+    pub(crate) fn waits_for_a_key(&self) -> bool {
+        !self.unopened.waiting.is_empty() || self.behind.waits_for_a_key()
+    }
+
     pub(super) fn recall_unopened(&mut self, noted: BTreeMap<i64, i64>) {
         self.unopened.noted.extend(noted.keys());
         self.unopened.waiting.extend(noted);
@@ -187,7 +192,6 @@ impl Session {
         for seq in self.held_seqs() {
             self.unopened.settle(seq);
         }
-        self.unopened.let_go_before(self.held - WAITS_BEHIND);
         let new: BTreeMap<i64, i64> = self
             .unopened
             .waiting
@@ -484,6 +488,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_damaged_note_is_left_alone_until_the_history_is_fetched_again() {
+        let ch = Channel::new().await;
+        ch.read(&mut ch.seat(&ch.access.id, false)).await;
+        let sql = "UPDATE docs SET value = '[[' WHERE ns = 'log-unopened'";
+        ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        let new = BTreeMap::from([(4, 1)]);
+        assert!(ch.store.note_unopened("ROOM", &new, &[2].into()).is_err());
+        let base = json!({ "n": 2 });
+        assert!(
+            ch.store
+                .log_change("ROOM", Change::Trim { base: &base })
+                .is_err()
+        );
+        assert!(ch.store.unopened("ROOM").is_err());
+
+        assert_eq!(ch.read(&mut ch.seat(&ch.access.id, true)).await, [2]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+        assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
     async fn an_agent_that_never_gets_the_key_leaves_the_message_to_one_that_has_it() {
         let ch = Channel::new().await;
         assert_eq!(ch.read(&mut ch.seat(&ch.access.id, false)).await, [1, 3]);
@@ -573,25 +598,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_whose_key_never_comes_stops_holding_the_saved_history_back() {
+    async fn a_note_past_the_limit_goes_only_with_the_trim_that_passes_it() {
         let ch = Channel::new().await;
-        let mut wren = ch.seat(&ch.access.id, false);
-        ch.read(&mut wren).await;
+        ch.read(&mut ch.seat(&ch.access.id, false)).await;
         let base = json!({ "n": 2 });
-        let mut trims_with = |later: i64| {
-            wren.held = 2 + later;
-            assert!(wren.note_waiting(&ch.store));
-            wren.keep_reopened(&ch.store, &[]);
+        let trims_at = |head: i64| {
+            let row = json!({ "seq": head });
+            ch.store.log_append("ROOM", &[row]).unwrap();
+            let before = ch.noted();
             let trim = Change::Trim { base: &base };
-            (ch.noted(), ch.store.log_change("ROOM", trim).unwrap())
+            (before, ch.store.log_change("ROOM", trim).unwrap())
         };
-        assert_eq!(trims_with(WAITS_BEHIND), (vec![(2, 1)], false));
-        assert_eq!(trims_with(WAITS_BEHIND + 1), (vec![], true));
+        assert_eq!(trims_at(2 + WAITS_BEHIND), (vec![(2, 1)], false));
+        assert_eq!(trims_at(3 + WAITS_BEHIND), (vec![(2, 1)], true));
+        assert!(ch.noted().is_empty());
     }
 
     #[tokio::test]
     async fn the_note_of_the_client_before_this_daemon_is_taken_over() {
-        for (note, saved) in [("[[2,1]]", vec![1, 3]), ("[[\"", vec![])] {
+        let notes: [(&[u8], Vec<i64>); 4] = [
+            (b"[[2,1]]", vec![1, 3]),
+            (b"[[\"", vec![]),
+            (b"", vec![]),
+            (b"\xff\xfe", vec![]),
+        ];
+        for (note, saved) in notes {
             let ch = Channel::new().await;
             ch.read(&mut ch.seat(&ch.access.id, false)).await;
             let rows = ch.store.log_read(ch.dir.path(), "ROOM").unwrap();

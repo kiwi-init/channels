@@ -2,9 +2,10 @@
 //! src/config/cache.ts and cursors.ts. The first read of a room or seat with nothing in the
 //! database takes what the TypeScript kiwi left in `cache/` and `cursors/`, once.
 
+use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -217,9 +218,12 @@ fn read_unopened(db: &Connection, room: &str) -> Result<BTreeMap<i64, i64>> {
             |r| r.get(0),
         )
         .optional()?;
-    let kept: Vec<(i64, i64)> = kept
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let kept: Vec<(i64, i64)> = match kept {
+        Some(t) => serde_json::from_str(&t).map_err(|e| {
+            Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        None => vec![],
+    };
     Ok(kept.into_iter().collect())
 }
 
@@ -351,7 +355,12 @@ impl Store {
         let loaded = self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
-            let distrusted = !saved.ours && holds_private(&saved.log, saved.base.as_ref());
+            let unopened = match read_unopened(&tx, room) {
+                Err(Error::FromSqlConversionFailure(..)) => None,
+                read => Some(read?),
+            };
+            let distrusted = (!saved.ours || unopened.is_none())
+                && holds_private(&saved.log, saved.base.as_ref());
             if distrusted || moves {
                 let (log, base) = match distrusted {
                     true => (std::mem::take(&mut saved.log), saved.base.take()),
@@ -359,16 +368,17 @@ impl Store {
                 };
                 saved.set_aside(&tx, room, json!({"log": log, "base": base, "files": files}))?;
             }
-            if distrusted {
+            let trusted = unopened.filter(|_| !distrusted);
+            if trusted.is_none() {
                 delete_saved(&tx, room)?;
+                (saved.log, saved.base) = (vec![], None);
             }
-            let unopened = read_unopened(&tx, room)?;
             tx.commit()?;
             Ok(Loaded {
                 aside: !saved.copies.is_empty(),
                 log: saved.log,
                 base: saved.base,
-                unopened,
+                unopened: trusted.unwrap_or_default(),
             })
         })?;
         if moves {
@@ -408,12 +418,20 @@ impl Store {
                 }
                 Change::Trim { base } => {
                     let n = base_n(base);
+                    let mut waiting = read_unopened(&tx, room)?;
+                    let head = saved.log.last().and_then(seq_of).unwrap_or(0);
                     let fits = !saved
                         .log
                         .iter()
                         .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m))
-                        && read_unopened(&tx, room)?.range(..=n).next().is_none();
+                        && waiting
+                            .range(head - WAITS_BEHIND..=n.max(head - WAITS_BEHIND))
+                            .next()
+                            .is_none_or(|(seq, _)| *seq > n);
                     if fits {
+                        if waiting.range(..=n).next().is_some() {
+                            write_unopened(&tx, room, &waiting.split_off(&(n + 1)))?;
+                        }
                         saved.keep_base(&tx, room, base)?;
                         tx.execute(
                             "DELETE FROM log WHERE room = ?1 AND seq <= ?2",
@@ -572,11 +590,15 @@ impl Store {
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
         let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        let noted = read(".unopened").map(|t| serde_json::from_str::<Vec<(i64, i64)>>(&t));
-        let (log, base, noted) = match noted.transpose() {
-            Ok(noted) => (log, base, noted.unwrap_or_default()),
-            Err(_) if holds_private(&log, base.as_ref()) => (log, base, vec![]),
-            Err(_) => (vec![], None, vec![]),
+        let note = home.join("cache").join(format!("{room}.jsonl.unopened"));
+        let noted = match std::fs::read(note) {
+            Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),
+            Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
+        };
+        let (log, base, noted) = match noted {
+            Some(noted) => (log, base, noted),
+            None if holds_private(&log, base.as_ref()) => (log, base, vec![]),
+            None => (vec![], None, vec![]),
         };
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;

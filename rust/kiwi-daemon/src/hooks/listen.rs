@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 pub const LISTEN_SECONDS: u64 = 7 * 24 * 3600;
 const SETTLE_MS: u64 = 400;
 const ALIVE_EVERY_MS: u64 = 2_000;
+const WAITS_AGAIN_MS: u64 = if cfg!(test) { 100 } else { 60_000 };
 /// Without the hosted agent's feed, how often to look at the relay.
 const POLL_EVERY_MS: u64 = 15_000;
 const NO_NEWS: &str =
@@ -599,6 +600,17 @@ async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
     false
 }
 
+async fn any_waits(shared: &Shared, seats: &[&SeatPlan]) -> bool {
+    for seat in seats {
+        if let Some(s) = shared.session(&seat.alias, &seat.agent)
+            && s.lock().await.waits_for_a_key()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 async fn wait_and_tell(
     shared: &Shared,
     plan: &Plan,
@@ -614,6 +626,7 @@ async fn wait_and_tell(
     let day_ends = Instant::now() + Duration::from_secs(LISTEN_SECONDS);
     let mut last_poll = Instant::now();
     let mut look = true;
+    let mut again = None;
     loop {
         if look && has_news(shared, plan, armed).await {
             // Let a burst land, so one wake carries all of it.
@@ -623,8 +636,12 @@ async fn wait_and_tell(
                 break;
             }
         }
-        look = false;
         let now = Instant::now();
+        if look {
+            let waits = any_waits(shared, armed).await;
+            again = waits.then(|| now + Duration::from_millis(WAITS_AGAIN_MS));
+        }
+        look = false;
         if now >= day_ends {
             return told(shared, plan, armed, via).await;
         }
@@ -636,7 +653,7 @@ async fn wait_and_tell(
                 if !session_up(&plan.who, peer).await {
                     return HookResult::default();
                 }
-                if docs_waiting(shared, armed) {
+                if docs_waiting(shared, armed) || again.is_some_and(|at| Instant::now() >= at) {
                     look = true;
                 }
                 if polled && last_poll.elapsed() >= Duration::from_millis(POLL_EVERY_MS) {
@@ -978,6 +995,39 @@ mod tests {
         settle(&shared, &plan, &hand(&ch.wren.pk), "pi-extension").await;
         assert!(seen().contains(&2));
         assert_eq!(shared.store.cursor_read(h, "main", "wren").unwrap(), before);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn a_message_that_waited_wakes_a_quiet_listener_once_its_key_is_here() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(11, |seq| ("ash", format!("said {seq}"))).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = crate::session::state::tests::envelope(&ch.ash, &newer, 12, "@wren look");
+        waits["e"] = serde_json::json!(1);
+        ch.kept.lock().unwrap().envs.push(waits);
+        let (home, d) = ch.daemon().await;
+        let shared = d.shared.clone();
+        let plan = plan_for_test(home.path(), None);
+        let seats: Vec<&SeatPlan> = plan.seats.iter().collect();
+        let (_quiet, mut news) = tokio::sync::mpsc::unbounded_channel();
+        let keyed = async {
+            let seat = shared.session("main", "wren").unwrap();
+            while !seat.lock().await.waits_for_a_key() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let mut s = seat.lock().await;
+            s.access.keys.insert("1".into(), serde_json::json!(newer));
+            s.access.epoch = 1;
+        };
+        let listening = wait_and_tell(&shared, &plan, &seats, None, &mut news, false, "hooks");
+        let both = async { tokio::join!(listening, keyed).0 };
+        let woken = tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .expect("nothing woke the listener");
+        assert!(woken.stderr.unwrap().contains("@wren look"));
+        assert!(!any_waits(&shared, &seats).await);
         shared.stop();
         d.wait().await;
     }
