@@ -66,8 +66,20 @@ import {
   type MachineStore,
   type PersonMachine,
 } from "./machine.ts";
-import { bookMoved, bookPerson, onBookHttp, signedBookRequest, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, earlyNote, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountNote, type AccountStore, type FreshRecord } from "./account.ts";
+import { bookMoved, bookPerson, onBookHttp, signedBookRequest, vouchingAccount, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
+import {
+  ACCOUNT_ASKS_PER_MINUTE,
+  accountUser,
+  earlyNote,
+  isAccountPath,
+  onAccountHttp,
+  sameBranches,
+  sameEnrollment,
+  sameFresh,
+  type AccountNote,
+  type AccountStore,
+  type FreshRecord,
+} from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
@@ -512,6 +524,13 @@ export class People extends DurableObject<Env> {
   }
 }
 
+const branchRows = (sql: SqlStorage): DeviceLink[][] => (sql.exec("SELECT links FROM branches ORDER BY n").toArray() as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
+
+function writeBranches(sql: SqlStorage, branches: readonly DeviceLink[][]): void {
+  sql.exec("DELETE FROM branches");
+  branches.forEach((links, n) => sql.exec("INSERT INTO branches (n, links) VALUES (?, ?)", n, JSON.stringify(links)));
+}
+
 /** One paired computer: the person bound to it, its sealed asks for a few minutes, and its daemon's socket. */
 export class MachineInbox extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -573,6 +592,7 @@ export class MachineInbox extends DurableObject<Env> {
         if (links) sql.exec("INSERT OR REPLACE INTO links (k, links) VALUES (1, ?)", JSON.stringify(links));
         else sql.exec("DELETE FROM links");
       },
+      vouched: async (person) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).vouchedLists(),
       pending: async (_mpk, since) => (sql.exec("SELECT COUNT(*) AS n FROM boxes WHERE at >= ?", since).toArray()[0] as { n: number }).n,
       boxes: async (_mpk, since) => sql.exec("SELECT id, box, at FROM boxes WHERE at >= ? ORDER BY at", since).toArray() as unknown as MachineBox[],
       addBox: async (_mpk, b) => {
@@ -652,12 +672,30 @@ export class PersonMachines extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_slots (device TEXT PRIMARY KEY, at INTEGER NOT NULL, boxes TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS told_lists (account TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (account, n))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_claims (k INTEGER PRIMARY KEY CHECK (k = 1), claims TEXT NOT NULL)");
   }
 
   private claims(): ListClaim[] {
     const row = this.ctx.storage.sql.exec("SELECT claims FROM book_claims").toArray()[0] as { claims: string } | undefined;
     return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  }
+
+  async vouchedLists(): Promise<DeviceLink[][]> {
+    const rows = this.ctx.storage.sql.exec("SELECT links FROM told_lists WHERE account = ? ORDER BY n", vouchingAccount(this.claims())).toArray() as { links: string }[];
+    return rows.map((r) => JSON.parse(r.links) as DeviceLink[]);
+  }
+
+  async takeLists(account: string, lists: readonly DeviceLink[][]): Promise<void> {
+    const { sql } = this.ctx.storage;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM told_lists WHERE account = ?", account);
+      const accounts = this.claims().map((c) => c.account);
+      for (const row of sql.exec("SELECT DISTINCT account FROM told_lists").toArray() as { account: string }[])
+        if (!accounts.includes(row.account)) sql.exec("DELETE FROM told_lists WHERE account = ?", row.account);
+      if (!accounts.includes(account)) return;
+      lists.forEach((links, n) => sql.exec("INSERT INTO told_lists (account, n, links) VALUES (?, ?, ?)", account, n, JSON.stringify(links)));
+    });
   }
 
   async claim(claim: ListClaim): Promise<void> {
@@ -711,6 +749,7 @@ export class PersonMachines extends DurableObject<Env> {
       const store = {
         machines: async (person: string) => (await this.listed(person)).map((l) => l.machine),
         lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [l.links] : [])),
+        vouched: () => this.vouchedLists(),
       };
       return (await onBookHttp(req, this.books())) ?? (await onPersonHttp(req, store)) ?? withCors(errorResponse(new NotFound({ message: "not found" })));
     } catch (err) {
@@ -724,6 +763,7 @@ export class Account extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (seq INTEGER PRIMARY KEY, link TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS ask (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS branches (n INTEGER PRIMARY KEY, links TEXT NOT NULL)");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS recovery");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS vault");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS fresh (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
@@ -761,6 +801,13 @@ export class Account extends DurableObject<Env> {
         links.forEach((l, i) => sql.exec("INSERT INTO links (seq, link) VALUES (?, ?)", from + i + 1, JSON.stringify(l)));
         return true;
       },
+      branches: async () => branchRows(sql),
+      setBranches: async (_user, next, prev) =>
+        this.ctx.storage.transactionSync(() => {
+          if (!sameBranches(branchRows(sql), prev)) return false;
+          writeBranches(sql, next);
+          return true;
+        }),
       enrollment: async () => this.enrollment(),
       setEnrollment: async (_user, next, prev) => {
         if (!sameEnrollment(this.enrollment(), prev)) return false;
@@ -777,8 +824,9 @@ export class Account extends DurableObject<Env> {
         await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).revoke()));
       },
       tellComputers: async (keys, links) => {
-        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links as DeviceLink[])));
+        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links)));
       },
+      tellLists: (account, person, lists) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).takeLists(account, lists),
       fresh: async () => this.freshRecord(),
       setFresh: async (_user, next, prev) => {
         if (!sameFresh(this.freshRecord(), prev)) return false;
@@ -789,7 +837,7 @@ export class Account extends DurableObject<Env> {
         const rec = this.freshRecord();
         if (rec?.pending?.id !== start.id) return false;
         this.ctx.storage.transactionSync(() => {
-          for (const table of ["links", "ask"]) sql.exec(`DELETE FROM ${table}`);
+          for (const table of ["links", "branches", "ask"]) sql.exec(`DELETE FROM ${table}`);
           start.links.forEach((l, i) => sql.exec("INSERT INTO links (seq, link) VALUES (?, ?)", i + 1, JSON.stringify(l)));
           sql.exec("INSERT OR REPLACE INTO fresh (k, rec) VALUES (1, ?)", JSON.stringify({ pending: null, lastAt: rec.lastAt }));
         });

@@ -47,7 +47,6 @@ export default {
   "chat.message.edited": "편집됨",
   "chat.message.ask.lead": "{name} 님에게 묻기",
   "chat.message.edited.at": "{time}에 편집됨",
-  "chat.message.direct": "다이렉트 메시지",
   "chat.local.waiting": "아직 채널에 없습니다",
   "chat.local.refused": "채널에 복사하지 못했습니다",
   "chat.local.unknown": "이미 채널에 있을 수 있습니다. 다시 보내지 않았습니다",

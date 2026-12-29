@@ -7,12 +7,12 @@ import type { Jump } from "~/chat/search-box"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { dropMessage, dropTask, findWanted, findWantedTask, specOfWanted, useWantedMessage, useWantedTask, type Wanted, type WantedTask } from "~/live/open-message"
-import type { Channel, Where } from "~/model"
+import type { Channel, Message, Where } from "~/model"
 import { sameWhere, useActions, useGo, useNav } from "~/nav"
 
 const LINK_WAIT_MS = 5_000
 
-const asIs = (where: Where): Where => where
+const asIs = (m: Pick<Message, "where" | "aside">): Where => m.where
 
 function dropMissing(wanted: Wanted, far = false): void {
   if (wanted.told) announce(t(far ? "live.open.far.message" : "live.open.no.message", { n: String(wanted.seq) }))
@@ -24,7 +24,7 @@ function dropMissingTask(wanted: WantedTask): void {
   dropTask(wanted)
 }
 
-export function useWantedJump(channel: Channel | null, jump: Jump | null, setJump: (jump: Jump) => void, placeOf: (where: Where) => Where = asIs): void {
+export function useWantedJump(channel: Channel | null, jump: Jump | null, setJump: (jump: Jump) => void, placeOf: typeof asIs = asIs): void {
   const nav = useNav()
   const go = useGo()
   const { earlierTo } = useActions()
@@ -33,7 +33,7 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
   const target = found.kind === "found" ? found.m : null
   const root = channel ? specOfWanted(wanted, channel.code, (seq) => (channel.specs ?? []).some((s) => s.ask === seq)) : undefined
   const anchor = root === undefined ? target : null
-  const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(placeOf(anchor.where), nav.where)
+  const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(placeOf(anchor), nav.where)
   if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })
   useEffect(() => {
     if (!wanted || found.kind !== "older" || root !== undefined) return
@@ -49,10 +49,10 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
     }
     if (found.kind === "missing") return dropMissing(wanted)
     if (!anchor) return
-    if (!atAnchor) return go({ to: "where", where: anchor.where, replace: true })
+    if (!atAnchor) return go({ to: "where", where: placeOf(anchor), replace: true })
     if (jump?.m.seq !== anchor.seq) return
     dropMessage(wanted)
-  }, [wanted, found.kind, anchor, root, atAnchor, jump, go])
+  }, [wanted, found.kind, anchor, root, atAnchor, jump, go, placeOf])
   const live = !!channel && !channel.loading && channel.connection === "live"
   const unreached = !!wanted?.told && found.kind === "waiting" && root === undefined && live
   useEffect(() => {

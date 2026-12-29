@@ -342,7 +342,7 @@ function withoutLead(c: Channel, youOwn: boolean): Channel {
 
 function underTheRule<C extends Channel>(c: C): C {
   const agents = new Set(c.people.filter((p) => p.kind === "agent" && p.name !== c.lead).map((p) => p.name))
-  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: true as const } : m)) }
+  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: m.from } : m)) }
 }
 
 function withLeftOut(c: Channel): Channel {

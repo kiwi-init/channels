@@ -24,7 +24,7 @@ import { useDismiss } from "~/v2/dismiss"
 
 export function LeadChip({ channel, agent, listed }: { channel: Channel; agent?: Person | undefined; listed?: boolean }) {
   const lead = agent ?? coordinatorOf(channel)
-  if (!lead || lead.you || (listed && !isDown(stateIn(channel, lead)))) return null
+  if (!lead || lead.you || lead.left || (listed && !isDown(stateIn(channel, lead)))) return null
   return <Chip key={lead.name} channel={channel} lead={lead} here={!!agent} />
 }
 

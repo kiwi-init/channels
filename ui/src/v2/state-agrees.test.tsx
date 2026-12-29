@@ -125,6 +125,12 @@ describe("the chip, the rail, the composer line and the card say the same about 
     expect(at({ activity: { state: "waiting" } })).toContain("Waiting for a person")
   })
 
+  test("an agent that left has no chip, so nothing offers to restart it", () => {
+    const gone = agent("scout", { presence: "offline", left: true })
+    expect(chipOf(channelOf({}, { people: [gone] }))).toBe("")
+    expect(chipOf(channelOf({}, { people: [{ ...gone, left: undefined }] }))).not.toBe("")
+  })
+
   test("the rail keeps the limit and its harness beside a failed hook", () => {
     const channel = channelOf({ unarmed: { since: 0, why: "held" }, activity: { state: "idle", limit: "used up" } })
     expect(railOf(channel)).toContain("listener not armed")

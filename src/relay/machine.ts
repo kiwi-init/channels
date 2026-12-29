@@ -1,6 +1,6 @@
 import { verifyRequest } from "@kiwi/core/auth.ts";
 import { b64url } from "@kiwi/core/crypto.ts";
-import { continuesList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { continuesList, honouredList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { ASK_MAX_BYTES } from "@kiwi/core/machine-ask.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge, TooMany, Unauthorized, UpdateRequired } from "./failures.ts";
@@ -40,6 +40,7 @@ export interface MachineStore {
   unbind(mpk: string): Promise<void>;
   links(mpk: string): Promise<unknown[] | null>;
   keepLinks(mpk: string, links: unknown[] | null): Promise<void>;
+  vouched(person: string): Promise<DeviceLink[][]>;
   pending(mpk: string, since: number): Promise<number>;
   boxes(mpk: string, since: number): Promise<MachineBox[]>;
   addBox(mpk: string, b: MachineBox): Promise<void>;
@@ -60,7 +61,8 @@ export interface PersonMachine {
 
 export interface PersonMachinesStore {
   machines(person: string): Promise<PersonMachine[]>;
-  lists(person: string): Promise<unknown[][]>;
+  lists(person: string): Promise<DeviceLink[][]>;
+  vouched(person: string): Promise<DeviceLink[][]>;
 }
 
 export type MachineOutcome = Response | { upgrade: string } | null;
@@ -107,14 +109,22 @@ async function keptList(store: MachineStore, mpk: string, person: string): Promi
   return list?.person === person ? list : null;
 }
 
+async function decidingList(list: DeviceList, kept: DeviceLink[], vouched: readonly DeviceLink[][]): Promise<DeviceList> {
+  const [links, ...branches] = vouched;
+  if (!links || continuesList(kept, links)) return honouredList(list, kept, branches);
+  const own = await listOf(links);
+  return own?.person === list.person ? honouredList(own, links, branches) : list;
+}
+
 async function speaksForMachine(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
   const bound = await store.binding(mpk);
   if (!bound) return false;
   const list = await keptList(store, mpk, bound.person);
-  return list ? speaksForPerson(list, signer, now) : signer === bound.person;
+  if (!list) return signer === bound.person;
+  return speaksForPerson(await decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(bound.person)), signer, now);
 }
 
-export async function takeNewerList(store: MachineStore, mpk: string, links: unknown[], now: number): Promise<void> {
+export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
   const bound = await store.binding(mpk);
   const next = await listOf(links);
   if (!bound || !next || next.person !== bound.person) return;
@@ -195,7 +205,7 @@ export async function onMachineHttp(
   if (await store.revoked(mpk)) return refuse(new Forbidden({ message: "this computer was removed from its person's devices" }));
   const bound = await store.binding(mpk);
   const isMachine = signer === mpk;
-  const isPerson = await speaksForMachine(store, mpk, signer, now);
+  const isPerson = !isMachine && (await speaksForMachine(store, mpk, signer, now));
   const writes = (req.method === "PUT" || req.method === "POST") && opts.perAddress && !(await opts.perAddress());
   if (writes) return refuse(new TooMany({ message: "too many machine requests from this address; try again in a few minutes" }));
 
@@ -255,6 +265,13 @@ export async function signedPersonRequest(req: Request, now: number): Promise<{ 
   return { pk, signer };
 }
 
+async function honouredOf(store: PersonMachinesStore, person: string): Promise<DeviceList | null> {
+  const told = await store.lists(person);
+  const list = (await newestLists(told)).get(person);
+  const links = told.find((l) => l.length === list?.version);
+  return list && links ? decidingList(list, links, await store.vouched(person)) : null;
+}
+
 export async function onPersonHttp(req: Request, store: PersonMachinesStore, opts: { now?: () => number } = {}): Promise<Response | null> {
   if (!PERSON_PATH.test(new URL(req.url).pathname)) return null;
   if (req.method === "OPTIONS") return corsPreflight();
@@ -262,7 +279,7 @@ export async function onPersonHttp(req: Request, store: PersonMachinesStore, opt
   const signed = await signedPersonRequest(req, now);
   if (signed === null || signed instanceof Response) return signed;
   const { pk, signer } = signed;
-  const list = (await newestLists(await store.lists(pk))).get(pk);
+  const list = await honouredOf(store, pk);
   if (list ? !speaksForPerson(list, signer, now) : signer !== pk) return refuse(new Forbidden({ message: "only the person or one of their current approving devices lists their computers" }));
   const machines = await store.machines(pk);
   return answer({ machines: machines.sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key)) });

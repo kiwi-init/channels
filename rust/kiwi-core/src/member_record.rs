@@ -13,6 +13,7 @@
 //! unreadable here rather than a member with a malformed field: TypeScript would hand on
 //! the malformed value. Owner-signed records never carry one.
 
+use kiwi_proto::halves::Sent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -183,10 +184,10 @@ pub fn read_record(
     room: &str,
     pk: &str,
     owner_pk: &str,
-    verify: impl FnOnce(&Value) -> bool,
+    verify: impl FnOnce(&Sent) -> bool,
 ) -> Option<ReadRecord> {
-    let rec: Value = serde_json::from_str(raw).ok()?;
-    let r = rec.as_object()?;
+    let rec = Sent::parse(raw)?;
+    let r = rec.value.as_object()?;
     let signer = r.get("pk")?.as_str()?;
     if r.get("room").and_then(Value::as_str) != Some(room)
         || r.get("member").and_then(Value::as_str) != Some(pk)
@@ -350,7 +351,7 @@ pub fn open_record(
     room: &str,
     owner_pk: &str,
     pk: &str,
-    verify: impl FnOnce(&Value) -> bool,
+    verify: impl FnOnce(&Sent) -> bool,
 ) -> Option<RecordMember> {
     read_record(raw, room, pk, owner_pk, verify)
         .filter(|r| r.signer == owner_pk)

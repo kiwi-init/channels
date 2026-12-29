@@ -5,6 +5,7 @@
 //! additional data, so a relay can't replay ciphertext across channels.
 
 use crate::b64::{b64url, from_b64url};
+use crate::halves::Sent;
 use crate::{hex, json, random, sha256};
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes128Gcm, Aes256Gcm};
@@ -131,6 +132,10 @@ pub fn seal_iv(
 
 /// `open`: the JSON payload of a room's envelope, or `None` if it isn't valid for this room.
 pub fn open(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Value> {
+    open_sent(key, room_id, iv, ct).map(|s| s.value)
+}
+
+pub fn open_sent(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Sent> {
     let bytes = decrypt(
         key,
         &from_b64url(iv)?,
@@ -138,9 +143,9 @@ pub fn open(key: &str, room_id: &str, iv: &str, ct: &str) -> Option<Value> {
         room_id.as_bytes(),
     )?;
     if bytes.first() != Some(&PACKED) {
-        return json::parse_bytes(&bytes);
+        return Sent::from_bytes(&bytes);
     }
-    json::parse_bytes(&inflate(&bytes[1..])?)
+    Sent::from_bytes(&inflate(&bytes[1..])?)
 }
 
 /// `sealBytes`: raw bytes under a channel key with the given AD.

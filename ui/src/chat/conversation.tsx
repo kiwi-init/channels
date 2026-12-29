@@ -57,7 +57,12 @@ const HAND_MS = 1000
 const STILL_MS = 150
 const WHOLE_MS = 1000
 
-type Gap = ComponentType<{ after: string; from: number; to: number | null }>
+type Gap = ComponentType<{ after: string; from: number; to: number | null; empty?: ReactNode }>
+
+export interface Also {
+  has: (m: Message) => boolean
+  seen: (m: Message) => number | undefined
+}
 
 interface Span {
   top: number | null
@@ -166,20 +171,20 @@ function keepFrom(box: HTMLElement, rows: HTMLElement, list: readonly Message[],
 const seenOf = (channel: Channel, where: Where): number | undefined =>
   where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
 
-export const shows = (where: Where, also: Where | null, m: Message): boolean => sameWhere(m.where, where) || (!!also && sameWhere(m.where, also))
+export const shows = (where: Where, also: Also | null, m: Message): boolean => sameWhere(m.where, where) || !!also?.has(m)
 
-function unreadIn(channel: Channel, where: Where, also: Where | null): (m: Message) => boolean {
+export function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
   const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
-  const aside = (also && seenOf(channel, also)) ?? Number.POSITIVE_INFINITY
-  return (m) => shows(where, also, m) && m.seq > (sameWhere(m.where, where) ? here : aside) && m.from !== channel.you && !m.system && !m.leftOut
+  const readTo = (m: Message) => (sameWhere(m.where, where) ? here : (also?.seen(m) ?? Number.POSITIVE_INFINITY))
+  return (m) => shows(where, also, m) && m.seq > readTo(m) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
-function firstUnreadIn(channel: Channel, where: Where, also: Where | null, flat: boolean): number | undefined {
+function firstUnreadIn(channel: Channel, where: Where, also: Also | null, flat: boolean): number | undefined {
   const unread = unreadIn(channel, where, also)
   return channel.messages.find((m) => unread(m) && (flat || m.inThread === undefined))?.seq
 }
 
-function reachFor(channel: Channel, where: Where, also: Where | null, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
+function reachFor(channel: Channel, where: Where, also: Also | null, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
   const since = channel.since
   if (since === undefined || jumping || channel.loading) return null
   if (spot) return spot.seq < since ? spot.seq : null
@@ -202,7 +207,7 @@ export function Conversation({
   jump: Jump | null
   placeholder?: string
   keep?: (m: Message) => boolean
-  also?: Where | null
+  also?: Also | null
   quiet?: boolean
   flat?: boolean
   deck?: (draft: Draft) => ReactNode
@@ -235,7 +240,7 @@ export function Conversation({
   const waiting = target !== null && reached !== visit
   const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(() => {
     const m = channel.messages.find((x) => x.seq === replyWaiting(code))
-    return m && !(also && sameWhere(m.where, also)) ? { key, quoting: replyTo(m) } : null
+    return m && !also?.has(m) ? { key, quoting: replyTo(m) } : null
   })
   useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
@@ -307,7 +312,7 @@ function Feed({
   jump: Jump | null
   doc: string | null
   keep?: ((m: Message) => boolean) | undefined
-  also: Where | null
+  also: Also | null
   quiet?: boolean | undefined
   gap?: Gap | undefined
 }) {
@@ -500,7 +505,7 @@ function Feed({
   const quote = useCallback(
     (seq: number, excerpt: string) => {
       const m = list.find((x) => x.seq === seq)
-      if (!m || (also && sameWhere(m.where, also))) return
+      if (!m || also?.has(m)) return
       replying?.set(replyTo(m, excerpt))
     },
     [list, replying, also]
@@ -788,9 +793,7 @@ function Feed({
               ? channel.loading
                 ? channel.connection === "live" && <Loading />
                 : !olderHere && (
-                    <Suspense fallback={null}>
-                      <Start channel={channel} where={where} />
-                    </Suspense>
+                    <Suspense fallback={null}>{Gap ? <Gap after="" from={0} to={null} empty={<Start channel={channel} where={where} />} /> : <Start channel={channel} where={where} />}</Suspense>
                   )
               : list.slice(start, end).map((m, k) => {
                   const i = start + k
@@ -799,14 +802,13 @@ function Feed({
                   const talk = chatter.get(m.seq)
                   const talkShown = talkOpen(talk)
                   const prev = list[i - 1]
-                  const direct = !!also && sameWhere(m.where, also)
-                  const crosses = !!also && !!prev && sameWhere(prev.where, also) !== direct
+                  const apart = !!also?.has(m)
                   const afterFold = !!prev && !talkOpen(chatter.get(prev.seq))
                   return (
                     <Fragment key={keys[i]}>
-                      {Gap && prev && (
+                      {Gap && (prev || !olderHere) && (
                         <Suspense fallback={null}>
-                          <Gap after={prev.from} from={prev.at} to={m.at} />
+                          <Gap after={prev?.from ?? ""} from={prev?.at ?? 0} to={m.at} />
                         </Suspense>
                       )}
                       {(i === 0 || !sameDay(list[i - 1]?.at ?? 0, m.at)) && (
@@ -841,8 +843,8 @@ function Feed({
                           <MessageRow
                             channel={channel}
                             m={m}
-                            compact={m.seq !== mark && m.seq !== foldAt && !afterFold && !crosses && compactAt(list, i)}
-                            direct={direct}
+                            compact={m.seq !== mark && m.seq !== foldAt && !afterFold && compactAt(list, i)}
+                            apart={apart}
                             names={names}
                             tasks={tasks}
                             quote={quoteOf(list, i, bySeq)}

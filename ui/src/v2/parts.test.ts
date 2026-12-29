@@ -6,7 +6,7 @@ import {
   answerKey,
   gripKey,
   hasChat,
-  mainChatKeeps,
+  leadChatKeeps,
   menuAt,
   projectCards,
   roomNews,
@@ -82,26 +82,14 @@ describe("the projects home", () => {
   })
 })
 
-describe("the main chat is the user and the coordinator, nobody else", () => {
-  const people = [
-    { name: "jow", kind: "human" },
-    { name: "atlas", kind: "agent" },
-    { name: "win", kind: "agent" },
-  ] as Person[]
-
+describe("the orchestrator's chat", () => {
   const general = { kind: "room", room: "general" } as const
 
-  test("what other agents posted before the rule stays, and only what they posted under it is kept out", () => {
-    const keeps = mainChatKeeps({ lead: "atlas", people })
-    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map(keeps)).toEqual([true, true, true, true])
-    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map((m) => keeps({ ...m, aside: true }))).toEqual([true, true, false, true])
+  test("leaves out what another agent posted, and keeps what the channel says about it", () => {
+    expect([{}, { system: true }, { aside: "win" }, { aside: "win", system: true }].map(leadChatKeeps)).toEqual([true, true, false, true])
   })
 
-  test("with no coordinator yet, everything shows", () => {
-    expect(mainChatKeeps({ people })({ from: "win", aside: true })).toBe(true)
-  })
-
-  test("a channel has a chat once somebody writes in the main chat, or when its history starts before what is loaded", () => {
+  test("a channel has a chat once somebody writes in it, or when its history starts before what is loaded", () => {
     const said = (more: Partial<Message>) => [{ seq: 1, from: "win", where: general, ...more }] as Message[]
     expect(hasChat({ messages: [] })).toBe(false)
     expect(hasChat({ messages: said({ system: true }) })).toBe(false)
@@ -265,7 +253,7 @@ describe("answerKey", () => {
 })
 
 describe("an old room shows only while it has news", () => {
-  test("rooms with something unread are listed, a muted one only for a mention, and never the main chat", () => {
+  test("rooms with something unread are listed, a muted one only for a mention, and never the one the orchestrator reads", () => {
     const room = (id: string, more: Partial<Room> = {}): Room => ({ id, name: id, unread: 0, mentions: 0, ...more })
     const rooms = [room("general", { unread: 4 }), room("quiet"), room("design", { unread: 2 }), room("ops", { unread: 9, muted: true }), room("qa", { unread: 3, mentions: 1, muted: true })]
     expect(roomsWithNews({ rooms }).map((r) => [r.id, roomNews(r)])).toEqual([

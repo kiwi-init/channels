@@ -9,6 +9,7 @@ import { readDropped } from "./dropped.ts";
 import type { Host } from "./host.ts";
 import type { HostToKeys } from "./keys-server.ts";
 import { freePath } from "./save-file.ts";
+import { unpackedStart } from "./unpacked.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
 
@@ -53,7 +54,7 @@ export function elHost(identifier: string, dataDir: string): Host {
       ready: () => app.isReady(),
       relaunch: (execPath) => {
         const after = relaunchAfter(process.pid, execPath, process.env);
-        spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: childEnv(after.env) }).unref();
+        spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: { ...childEnv(after.env), ...unpackedStart(process.env, process.execPath) } }).unref();
       },
       onQuit: (fn) => void app.on("will-quit", fn),
     },

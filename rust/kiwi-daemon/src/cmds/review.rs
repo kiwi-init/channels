@@ -1410,7 +1410,7 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(lines.join("\n"), Value::Null)
 }
 
-const NO_COMMENTS: &str = "specs have no comments any more: say it in your task's thread (kiwi send --to T7 \"…\") and the orchestrator settles it, or as the orchestrator, in the main chat (kiwi send \"…\")";
+const NO_COMMENTS: &str = "specs have no comments any more: say it in your task's thread (kiwi send --to T7 \"…\") and the orchestrator settles it, or as the orchestrator, in your chat (kiwi send \"…\")";
 
 /// The words after the first positional: the text a verb takes.
 fn rest_words(c: &CmdParams) -> String {

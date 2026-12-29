@@ -47,7 +47,6 @@ export default {
   "chat.message.edited": "editada",
   "chat.message.ask.lead": "Perguntar a {name}",
   "chat.message.edited.at": "Editada às {time}",
-  "chat.message.direct": "Mensagem direta",
   "chat.local.waiting": "Ainda não está no canal",
   "chat.local.refused": "Não foi possível copiar para o canal",
   "chat.local.unknown": "Talvez já esteja no canal; não foi enviada de novo",

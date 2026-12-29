@@ -8,6 +8,7 @@ export const PUSH = "kiwi:push";
 export const KEYS_PUSH = "kiwi:keys-push";
 export const DROPPED = "kiwi:dropped";
 export const CARRIED = "kiwi:carried";
+export const LANGUAGE = "kiwi:language";
 
 export interface Boot {
   snapshot: StoreSnapshot;

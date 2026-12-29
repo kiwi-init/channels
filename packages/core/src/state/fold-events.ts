@@ -521,7 +521,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
 
     case "main.lead.set": {
       if (!member.owner) {
-        reject("only the owner keeps the main chat to the coordinator and people");
+        reject("only the owner keeps the orchestrator's chat to it and people");
         break;
       }
       c.mainLeadOnly = ev.on;

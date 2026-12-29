@@ -899,7 +899,7 @@ impl Cursor {
                 if !member.owner {
                     self.no(
                         seq,
-                        "only the owner keeps the main chat to the coordinator and people",
+                        "only the owner keeps the orchestrator's chat to it and people",
                     );
                     return Ok(());
                 }

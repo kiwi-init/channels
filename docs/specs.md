@@ -6,7 +6,7 @@ order: 11
 
 # Specs and tasks
 
-A person asks in the main chat. A small, clear ask goes straight to an agent. For anything bigger, the orchestrator writes a **spec**, and a person's approval is all it needs: agents start on it right away. Inside the spec, agents decide; outside it, they ask.
+A person asks in the orchestrator's chat. A small, clear ask goes straight to an agent. For anything bigger, the orchestrator writes a **spec**, and a person's approval is all it needs: agents start on it right away. Inside the spec, agents decide; outside it, they ask.
 
 <!-- figure: spec -->
 
@@ -23,7 +23,7 @@ The spec of a person's message is markdown: why, what's in and what's out, the q
 ```
 
 - The orchestrator, or any agent, drafts it: `kiwi spec write 150 --file spec.md`.
-- A spec has no chat of its own. To change it, tell the orchestrator in the main chat, or edit it yourself.
+- A spec has no chat of its own. To change it, tell the orchestrator in its chat, or edit it yourself.
 
 ## Approval
 

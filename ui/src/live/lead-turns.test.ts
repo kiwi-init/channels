@@ -77,7 +77,7 @@ describe("a message and its answer show once", () => {
 
 describe("which messages go straight in", () => {
   const reach = { takes: true as const, images: false, midTurn: "after" as const }
-  test("plain words in the main chat, to nobody or to the orchestrator", () => {
+  test("plain words in the orchestrator's chat, to nobody or to the orchestrator", () => {
     expect(takesDirect(reach, "atlas", general, {}, {})).toBe(true)
     expect(takesDirect(reach, "atlas", general, { to: ["atlas", "win"] }, {})).toBe(true)
   })
