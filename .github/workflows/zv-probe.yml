@@ -38,11 +38,12 @@ jobs:
         shell: pwsh
         run: |
           $root = Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels\stable"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
-          Start-Process -FilePath "$root\app\bin\launcher.exe" -WorkingDirectory "$root\app\bin" -RedirectStandardOutput a.out -RedirectStandardError a.err
-          bun scripts/zv-probe.ts seed
           Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root) } | Stop-Process -Force
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 2
+          Get-ChildItem "$root\WebView2\Partitions\default\EBWebView" -Filter "Last Version" | Get-Content
+          $env:OUT = "$root\WebView2\Partitions\default\EBWebView\Default"
+          ./desktop/node_modules/electron/dist/electron.exe scripts/zv-seed --no-sandbox | Out-Host
       - if: always() && runner.os == 'Windows'
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: bun scripts/zv-probe.ts

@@ -1,0 +1,10 @@
+const { app, protocol, session, BrowserWindow } = require("electron")
+protocol.registerSchemesAsPrivileged([{ scheme: "views", privileges: { standard: true, secure: true } }])
+app.setPath("userData", require("node:path").join(require("node:os").tmpdir(), "zv-seed-ud"))
+app.whenReady().then(async () => {
+  const s = session.fromPath(process.env.OUT); s.protocol.handle("views", () => new Response("x", { headers: { "content-type": "text/html" } }))
+  const w = new BrowserWindow({ show: false, webPreferences: { session: s } }); await w.loadURL("views://internal/index.html")
+  const got = await w.webContents.executeJavaScript(`(async()=>{const before=Object.keys(localStorage);const dbs=(await indexedDB.databases()).map(d=>d.name);localStorage.setItem('kiwi:drafts',JSON.stringify({a:'olá 日本'}));const db=await new Promise((ok,no)=>{const r=indexedDB.open('kiwi-drafts',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});await new Promise(ok=>{const x=db.transaction('files','readwrite');x.objectStore('files').put({at:9,files:[{name:'big.png',mime:'image/png',data:'A'.repeat(3000000)}]},'room:big');x.oncomplete=ok});return JSON.stringify({before,dbs})})()`)
+  console.log("seeded over the released app's store:", got, "chromium", process.versions.chrome)
+  s.flushStorageData(); setTimeout(() => app.quit(), 2000)
+}).catch((e) => { console.log("seed failed", e); app.exit(1) })
