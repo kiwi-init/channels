@@ -2,8 +2,7 @@ import type { Frozen } from "./state/types.ts";
 import { ago, markedText, taskStateWord } from "./format.ts";
 import { inlineText } from "./membership.ts";
 import { CHECKPOINT_MAX_LENGTH } from "./protocol.ts";
-import { commentsLine, commentsWaiting } from "./spec-lines.ts";
-import { specTitle } from "./state/specs.ts";
+import { commentsLine, commentsWaiting, quotedTitle } from "./spec-lines.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { leadCheckpointKey, openRound, taskId, unnamedAsks, unnamedTasks, type ChannelState, type Fact, type Task } from "./state.ts";
 
@@ -152,7 +151,7 @@ function boardText(items: readonly Item[], room: number, mc: string): string | n
 function commentBlocks(state: ChannelState, me: string, mc: string): Block[] {
   return commentsWaiting(state, me).map(({ spec, seqs }) => ({
     comments: spec.ask,
-    text: `#${spec.ask}'s spec “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}”: ${commentsLine(spec.ask, seqs, mc)}`,
+    text: `#${spec.ask}'s spec${quotedTitle(spec)}: ${commentsLine(spec.ask, seqs, mc)}`,
     elsewhere: `comments on #${spec.ask}'s spec (${mc} show ${spec.ask})`,
   }));
 }

@@ -651,6 +651,29 @@ impl Session {
         Ok(log)
     }
 
+    pub(crate) fn saved_state(
+        &mut self,
+        store: &Store,
+        roster: &Roster,
+        now: i64,
+    ) -> Option<ChannelState> {
+        self.cached(store).ok()?;
+        let log = self.log.clone()?;
+        if log.is_empty() && self.base.is_none() {
+            return None;
+        }
+        Some(self.fold(&log, roster, now))
+    }
+
+    pub(crate) fn holds_all_since(&self, head: i64) -> bool {
+        let log = self.log.as_deref().unwrap_or_default();
+        self.base.as_ref().is_none_or(|b| b.n <= head)
+            && (head + 1..=self.held).all(|n| {
+                log.binary_search_by_key(&n, |m| m.seq).is_ok()
+                    || self.reader.letters.contains_key(&n)
+            })
+    }
+
     fn go_on(&mut self, messages: &[Message], roster: &Roster, now: i64) -> Option<ChannelState> {
         let mut kept = self.kept.take()?;
         let state = kept.step(self, messages, roster, now)?;

@@ -32,7 +32,7 @@ describe("a spec has no room of its own: what was said in it, old or new, is in 
   const state = fold(log, roster, 0)
 
   test("the log still keeps the spec's room, for the apps that show it", () => {
-    expect(state.rooms.get("spec:1")?.name).toBe("onboarding")
+    expect(state.rooms.get("spec:1")?.name).toBe("spec-1")
     expect(state.roomOf.get(6)).toBe("spec:1")
   })
 

@@ -1,3 +1,4 @@
+import { cutText } from "./whole-text.ts";
 import { cleanNeeds } from "./needs.ts";
 import { isSpawnHarness, type SpawnHarness } from "./spawn-harnesses.ts";
 
@@ -147,7 +148,7 @@ export const AREA_FACT = "areas.";
 export const BRIEF_FACT = "brief.";
 const MAX_BRIEF = 600;
 
-export const readBrief = (value: string): string => value.replace(/\s+/g, " ").trim().slice(0, MAX_BRIEF);
+export const readBrief = (value: string): string => cutText(value.replace(/\s+/g, " ").trim(), MAX_BRIEF);
 
 export function briefsOfRoles(facts: ReadonlyMap<string, { value: string }>): Map<string, string> {
   const out = new Map<string, string>();

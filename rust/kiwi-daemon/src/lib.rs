@@ -46,6 +46,7 @@ pub mod rekey;
 mod rekey_tests;
 pub mod relay;
 pub mod runner_live;
+pub mod said;
 mod seat_turns;
 pub mod seat_wake;
 pub mod session;
@@ -145,6 +146,7 @@ pub struct Shared {
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) device_marks: device_lists::Marks,
+    pub(crate) said: said::State,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -234,6 +236,10 @@ impl Shared {
                 s.rest(&self.store, over);
             }
         }
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        *self.stop_tx.borrow()
     }
 
     pub fn stop(&self) {
@@ -588,8 +594,10 @@ impl Daemon {
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
             device_marks: device_lists::Marks::default(),
+            said: said::State::default(),
             stop_tx,
         });
+        shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
@@ -617,6 +625,7 @@ impl Daemon {
         listen(shared.clone(), &sock)?;
         let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
+        tokio::spawn(said::tend(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,

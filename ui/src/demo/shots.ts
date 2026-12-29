@@ -29,6 +29,8 @@ export const SHOTS: Record<string, Shot> = {
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
   "lead-session": { scenario: "lead-session", channel: "kiwi" },
   "lead-rest": { scenario: "lead-rest", channel: "kiwi" },
+  "lead-direct": { scenario: "lead-direct", channel: "kiwi" },
+  "lead-detour": { scenario: "lead-detour", channel: "kiwi" },
   "no-lead": { scenario: "no-lead", channel: "kiwi" },
   "no-rule": { scenario: "no-rule", channel: "kiwi" },
   "no-lead-member": { scenario: "no-lead-member", channel: "kiwi" },

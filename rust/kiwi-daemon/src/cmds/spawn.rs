@@ -809,13 +809,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(task.handle.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &task.handle,
                         &alias,
-                        None,
                         now_ms(),
-                        "kiwi",
                         task.role.as_deref(),
                     );
                     let latest_head = s.head().await.unwrap_or(0);
@@ -1527,7 +1525,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .and_then(|n| state.rooms.get(&kiwi_core::state::rooms::spec_room_id(n))),
         false => kiwi_core::state::rooms::find_room(&state, &target),
     }
-    .ok_or_else(|| fail(format!("no room {target} in {alias}")))?;
+    .ok_or_else(|| fail(kiwi_core::state::rooms::no_room(&state, &target)))?;
     let now = now_ms();
     let at = fork_time(arg(c, "at"), now).ok_or_else(|| {
         fail(format!(
