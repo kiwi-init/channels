@@ -11,8 +11,8 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
-import { appendCache, Cache, forgetIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
-import { changeCache, forgetCache, loadCache, noteUnopened, readBase, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { appendCache, Cache, forgetIdentity, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
+import { changeCache, forgetCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -47,7 +47,7 @@ beforeEach(async () => {
   wren = await joinAgent(s, "wren", computer);
   finch = await joinAgent(s, "finch", computer);
   leaves = await joinAgent(s, "robin", computer);
-  saveIdentity(wren.id, s.roomId);
+  for (const seat of [wren, finch]) saveIdentity(seat.id, s.roomId);
 });
 
 afterEach(() => {
@@ -57,6 +57,11 @@ afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
 });
+
+function wipe() {
+  for (const seat of [wren, finch]) forgetIdentity(seat.id.name, s.roomId);
+  forgetCache(s.roomId);
+}
 
 const bodies = (messages: readonly Message[]) => messages.filter((m) => m.kind === "msg").map((m) => m.body);
 const saved = () => bodies(readCache(s.roomId));
@@ -434,50 +439,76 @@ test("a noted message ahead of the saved history leaves no hole before it", asyn
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 
-test("a session writes nothing any more once its channel was wiped, also when the channel is joined again", async () => {
-  await s.ownerCh.send("one");
-  const old = reader(wren);
-  await old.read();
-  const late = reader(wren);
-  const { fx } = late.session.ch as unknown as { fx: { -readonly [K in keyof ChannelFx]: ChannelFx[K] } };
-  const { history } = fx;
-  const gate = Promise.withResolvers<void>();
-  const asked = Promise.withResolvers<void>();
-  forgetCache(s.roomId);
-  fx.history = (since) => Effect.tap(history(since), () => (asked.resolve(), Effect.promise(() => gate.promise)));
-  const reading = late.read();
-  await asked.promise;
-  const { mark } = loadCache(s.roomId);
-
+test("a session that had read further leaves no hole when a damaged note has the saved history thrown away", async () => {
+  const one = await s.ownerCh.send("one");
   await s.ownerCh.send("two");
-  old.keys(false);
-  await newKey();
-  await s.ownerCh.send("three");
-  forgetIdentity(wren.id.name, s.roomId);
-  forgetCache(s.roomId);
-  await old.read();
-  saveIdentity(finch.id, s.roomId);
-  await old.read();
-  gate.resolve();
-  await reading;
-  Object.assign(old.session.ch.access.keys, s.ownerCh.access.keys);
-  expect(await old.read()).toContain("three");
-  const nothing = () => {
-    expect(readCache(s.roomId)).toEqual([]);
-    expect(readUnopened(s.roomId)).toEqual([]);
-    expect(readBase(s.roomId)).toBeNull();
-  };
-  nothing();
-  const row = (await runAgent(old.session.state())).messages;
-  appendCache(s.roomId, row, mark);
-  expect(changeCache(s.roomId, { kind: "keepBase", base: { n: 1 } as FoldBase }, mark)).toBe(false);
-  expect(changeCache(s.roomId, { kind: "merge", messages: row }, mark)).toBe(false);
-  noteUnopened(s.roomId, [[1, 9]], [], mark);
-  nothing();
-
-  expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
-  expect(saved()).toEqual(["one", "two", "three"]);
+  const three = await s.ownerCh.send("three");
+  await reader(wren).read();
+  changeCache(s.roomId, { kind: "replay", head: three, messages: readCache(s.roomId).filter((m) => m.seq !== one) });
+  noteUnopened(s.roomId, [[one, 9]], []);
+  const ahead = reader(wren);
+  expect(await ahead.read()).toEqual(["two", "three"]);
+  writeFileSync(join(home, "cache", `${s.roomId}.jsonl.unopened`), "[[");
+  expect(loadCache(s.roomId).log).toEqual([]);
+  await s.ownerCh.send("four");
+  expect(await ahead.read()).toContain("four");
+  expect(saved()).toEqual([]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+  expect(await reader(finch).read()).toEqual(["one", "two", "three", "four"]);
+  expect(saved()).toEqual(["one", "two", "three", "four"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
 });
+
+for (const again of ["another agent", "the same name", "another agent, after an older version left the mark,"])
+  test(`a session writes nothing any more once its channel was wiped, also when ${again} joins it again`, async () => {
+    const paused = (at: "load" | "history") => {
+      const seat = reader(wren);
+      const open = Promise.withResolvers<void>();
+      const there = Promise.withResolvers<void>();
+      const wait = Effect.suspend(() => (there.resolve(), Effect.promise(() => open.promise)));
+      const fx = seat.session.ch.fx as { history: ChannelFx["history"] };
+      const { history } = fx;
+      if (at === "history") fx.history = (since) => Effect.tap(history(since), () => wait);
+      const load = Effect.updateService(Cache, (cache) => ({ ...cache, load: (roomId: string) => Effect.andThen(at === "load" ? wait : Effect.void, cache.load(roomId)) }));
+      return { there: there.promise, reading: runAgent(load(seat.session.state())), session: seat.session, open: open.resolve };
+    };
+    await s.ownerCh.send("one");
+    await reader(wren).read();
+    writeFileSync(join(home, "cache", `${s.roomId}.jsonl.unopened`), "[[");
+    const old = reader(wren);
+    await old.read();
+    const late = [paused("history"), paused("load")];
+    await Promise.all(late.map((l) => l.there));
+
+    await s.ownerCh.send("two");
+    old.keys(false);
+    await newKey();
+    await s.ownerCh.send("three");
+    const older = again.includes("older");
+    wipe();
+    if (older) writeFileSync(join(home, "cache", `${s.roomId}.jsonl.mark`), old.session.writer.mark);
+    await old.read();
+    if (again === "the same name") await loadIdentity(wren.id.name, s.roomId);
+    else saveIdentity(finch.id, s.roomId);
+    await old.read();
+    for (const l of late) l.open();
+    await Promise.all(late.map((l) => l.reading));
+    for (const l of late) await runAgent(l.session.state());
+    Object.assign(old.session.ch.access.keys, s.ownerCh.access.keys);
+    expect(await old.read()).toEqual(["one", "two", "three"]);
+
+    const { messages } = await runAgent(old.session.state());
+    const { writer } = old.session;
+    appendCache(s.roomId, messages, writer);
+    expect(changeCache(s.roomId, { kind: "keepBase", base: { n: 1 } as FoldBase }, writer)).toBe(false);
+    expect(changeCache(s.roomId, { kind: "merge", messages }, writer)).toBe(false);
+    noteUnopened(s.roomId, [[1, 9]], [], writer);
+    expect(readdirSync(join(home, "cache")).filter((f) => f.startsWith(s.roomId))).toEqual(older ? [`${s.roomId}.jsonl.mark`] : []);
+
+    if (again === "the same name") return;
+    expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
+    expect(saved()).toEqual(["one", "two", "three"]);
+  });
 
 for (const step of [1, 2, 3, 4])
   test(`a stop before step ${step} of the saving loses nothing and leaves no hole`, async () => {
@@ -516,8 +547,7 @@ for (const step of [1, 2, 3, 4])
 test("an agent still running notes nothing for a channel that was left on this computer", () => {
   noteUnopened(s.roomId, [[1, 9]], []);
   expect(readUnopened(s.roomId)).toEqual([[1, 9]]);
-  forgetIdentity(wren.id.name, s.roomId);
-  forgetCache(s.roomId);
+  wipe();
   expect(noteUnopened(s.roomId, [[1, 9]], [])).toEqual({ kind: "noted", covered: [] });
   expect(readUnopened(s.roomId)).toEqual([]);
 });

@@ -59,7 +59,7 @@ type Folds = { roster: Roster | null; foldState(messages: Message[], roster: Ros
 test("a trim folded under a short roster refolds with the whole roster before it saves a base (T1004)", async () => {
   const trims: FoldBase[] = [];
   const cache = {
-    load: () => Effect.succeed({ log: [] as Message[], base: null, aside: false, unopened: [], mark: null }),
+    load: () => Effect.succeed({ log: [] as Message[], base: null, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
@@ -126,7 +126,7 @@ test("a cached log that starts past the base refetches the gap instead of foldin
   const live = messages.filter((m) => m.seq > later);
   const replaced: Message[][] = [];
   const cache = {
-    load: () => Effect.succeed({ log: live, base: base, aside: false, unopened: [], mark: null }),
+    load: () => Effect.succeed({ log: live, base: base, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
@@ -169,7 +169,7 @@ test("a cached base that called a current member a non-member is dropped and reb
   expect(bad.tasks.find((t) => t.id === task)).toBeUndefined();
   const dropped: string[] = [];
   const cache = {
-    load: () => Effect.succeed({ log: messages.filter((m) => m.seq > bad.n), base: bad, aside: false, unopened: [], mark: null }),
+    load: () => Effect.succeed({ log: messages.filter((m) => m.seq > bad.n), base: bad, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
@@ -200,7 +200,7 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
   const base = { ...kept.base!, rejected: [...kept.base!.rejected, [kept.base!.n, "laptop isn't a member"] as [number, string]] };
   const dropped: string[] = [];
   const cache = {
-    load: () => Effect.succeed({ log: [] as Message[], base: base, aside: false, unopened: [], mark: null }),
+    load: () => Effect.succeed({ log: [] as Message[], base: base, aside: false, unopened: [], mark: "" }),
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),

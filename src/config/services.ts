@@ -18,9 +18,9 @@ import {
   type Noted,
   readUnopened,
   type CacheChange,
-  type HistoryMark,
   type LoadedCache,
   type Unopened,
+  type Writer,
 } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
@@ -56,10 +56,10 @@ export class Cache extends Context.Service<
   {
     readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly append: (roomId: string, messages: Message[], mark: HistoryMark) => Effect.Effect<void>;
-    readonly change: (roomId: string, change: CacheChange, mark: HistoryMark) => Effect.Effect<boolean>;
+    readonly append: (roomId: string, messages: Message[], by: Writer) => Effect.Effect<void>;
+    readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], mark: HistoryMark) => Effect.Effect<Noted>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -98,10 +98,10 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
   Layer.succeed(Cache, {
     load: (roomId) => Effect.sync(() => loadCache(roomId)),
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
-    append: (roomId, messages, mark) => Effect.sync(() => appendCache(roomId, messages, mark)),
-    change: (roomId, change, mark) => Effect.sync(() => changeCache(roomId, change, mark)),
+    append: (roomId, messages, by) => Effect.sync(() => appendCache(roomId, messages, by)),
+    change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
     unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
-    noteUnopened: (roomId, add, gone, mark) => Effect.sync(() => noteUnopened(roomId, add, gone, mark)),
+    noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),
