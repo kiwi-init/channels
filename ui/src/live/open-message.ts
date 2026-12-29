@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 
-import type { Message } from "~/model"
+import type { Channel, Message } from "~/model"
 
 export interface Wanted {
   readonly code: string
@@ -69,10 +69,13 @@ export function findWanted(want: Wanted | null, code: string, messages: readonly
   return messages.some((x) => x.seq > want.seq) ? { kind: "missing" } : { kind: "waiting" }
 }
 
-export function findWantedTask(want: WantedTask | null, code: string, tasks: readonly { id: number }[], loading: boolean): "none" | "waiting" | "found" | "missing" {
-  if (!want || want.code !== code) return "none"
-  if (tasks.some((k) => k.id === want.task)) return "found"
-  return loading ? "waiting" : "missing"
+export function findWantedTask(
+  want: WantedTask | null,
+  channel: Pick<Channel, "code" | "connection" | "loading" | "behind"> & { tasks: readonly { id: number }[] }
+): "none" | "waiting" | "found" | "missing" {
+  if (!want || want.code !== channel.code) return "none"
+  if (channel.tasks.some((k) => k.id === want.task)) return "found"
+  return channel.loading || channel.behind || channel.connection !== "live" ? "waiting" : "missing"
 }
 
 export function specOfWanted(want: Wanted | null, code: string, hasSpec: (seq: number) => boolean): number | undefined {

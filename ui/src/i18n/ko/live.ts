@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "작업 {id}이(가) 없습니다",
   "live.open.not.here": "이 링크는 이 앱이 참여하지 않은 채널을 엽니다.",
   "live.open.no.message": "이 링크의 메시지 #{n}은(는) 이 채널에 없습니다.",
+  "live.open.far.message": "이 링크의 메시지 #{n}까지 거슬러 올라가지 못했습니다.",
   "live.open.no.task": "이 링크의 작업 {id}은(는) 이 채널에 없습니다.",
   "live.run.task.needs.title": "작업에는 제목이 필요합니다",
   "live.actions.update.for.media": "문서에 이미지와 파일을 추가하려면 Channels를 업데이트하세요",

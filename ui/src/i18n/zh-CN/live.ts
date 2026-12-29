@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "没有任务 {id}",
   "live.open.not.here": "这个链接要打开的频道，此应用尚未加入。",
   "live.open.no.message": "这个链接指向的消息 #{n} 不在此频道中。",
+  "live.open.far.message": "未能回溯到这个链接指向的消息 #{n}。",
   "live.open.no.task": "这个链接指向的任务 {id} 不在此频道中。",
   "live.run.task.needs.title": "任务需要标题",
   "live.actions.update.for.media": "更新 Channels 后才能在文档中添加图片和文件",

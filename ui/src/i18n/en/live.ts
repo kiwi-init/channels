@@ -10,6 +10,7 @@ export default {
   "live.run.no.task": "no task {id}",
   "live.open.not.here": "That link opens a channel this app isn't in.",
   "live.open.no.message": "That link's message #{n} isn't in this channel.",
+  "live.open.far.message": "Couldn't reach that link's message #{n} .",
   "live.open.no.task": "That link's task {id} isn't in this channel.",
   "live.run.task.needs.title": "a task needs a title",
   "live.actions.update.for.media": "Update Channels to add images and files to a doc",
