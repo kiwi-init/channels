@@ -92,6 +92,7 @@ pub struct Session {
     changes_at: Option<u64>,
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
+    pub(super) history: u64,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -168,6 +169,7 @@ impl Session {
             changes_at: None,
             behind: Behind::default(),
             unopened: Unopened::default(),
+            history: 0,
         }
     }
 
@@ -256,7 +258,7 @@ impl Session {
         }
     }
 
-    fn cached(&mut self, store: &Store) -> Result<(), Refusal> {
+    pub(super) fn cached(&mut self, store: &Store) -> Result<(), Refusal> {
         if self.log.is_some() {
             return Ok(());
         }
@@ -265,6 +267,8 @@ impl Session {
             self.log = Some(Vec::new());
             return Ok(());
         };
+        self.history = loaded.history;
+        let store = &store.written_by(&self.access.id, self.history);
         self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
@@ -385,6 +389,7 @@ impl Session {
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
         self.cached(store)?;
+        let store = &store.written_by(&self.access.id, self.history);
         self.replay_private(store, now).await;
         let room = self.room();
         if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
@@ -498,8 +503,11 @@ impl Session {
                 next = by_seq.into_values().collect();
                 let low = self.base.as_ref().map_or(0, |b| b.n);
                 let rows = self.shared_form(&next, low);
-                if noted {
-                    let _ = store.log_change(&room, Change::Merge { rows: &rows });
+                if noted
+                    && store
+                        .log_change(&room, Change::Merge { rows: &rows })
+                        .is_ok()
+                {
                     self.saved = self.held;
                 }
             } else {
@@ -515,7 +523,9 @@ impl Session {
         }
         let unsaved = self.shared_form(&log, self.saved);
         if !unsaved.is_empty() {
-            let _ = store.log_append(&room, &unsaved);
+            if store.log_append(&room, &unsaved).is_err() {
+                return Ok(log);
+            }
             self.saved = self.held;
         }
         self.keep_reopened(store, &log);
@@ -673,7 +683,8 @@ impl Session {
                 .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
         {
             self.healed = true;
-            let _ = store.log_change(&self.room(), Change::DropBase);
+            let ours = store.written_by(&self.access.id, self.history);
+            let _ = ours.log_change(&self.room(), Change::DropBase);
             self.base = None;
             self.behind.rebuilt();
             self.look_again();
@@ -757,6 +768,7 @@ impl Session {
         }
         let base = kiwi_core::base_wire::to_wire(&older);
         store
+            .written_by(&self.access.id, self.history)
             .log_change(&self.room(), Change::Trim { base: &base })
             .ok()
             .filter(|done| *done)?;
@@ -2255,8 +2267,7 @@ pub(crate) mod tests {
         assert_eq!(store.log_last("OTHER").unwrap(), 1);
         let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
         assert!(aside.contains(PRIVATE_ASK));
-        std::fs::create_dir_all(&seats).unwrap();
-        std::fs::write(seats.join("wren.json"), json!({"name": "wren"}).to_string()).unwrap();
+        super::super::join::save_identity(&home, "ROOM", &r.inside).unwrap();
         r.serve(1, Value::Null).await;
         reads_it(&r.look(&r.inside, &store).await);
         assert!(!store.log_aside("ROOM").unwrap());

@@ -16,6 +16,11 @@ pub struct ProtoKeys {
     pub home: PathBuf,
 }
 
+pub(crate) fn pk_in(path: &Path) -> Option<String> {
+    let key: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    key.get("pk")?.as_str().map(str::to_owned)
+}
+
 const SETTLED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]

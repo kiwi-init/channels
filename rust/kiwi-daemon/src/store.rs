@@ -2,6 +2,7 @@
 //! kiwi scatters over `~/.kiwi`. The first start imports them once and leaves the
 //! originals where they are.
 
+use kiwi_proto::Identity;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -116,6 +117,18 @@ pub struct Store {
     db: Arc<Mutex<Connection>>,
     pub path: PathBuf,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
+    thrown_away: Arc<Mutex<HashMap<String, u64>>>,
+    writer: Writer,
+}
+
+#[derive(Clone)]
+enum Writer {
+    Anyone,
+    Agent {
+        name: String,
+        pk: String,
+        history: u64,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
@@ -177,6 +190,8 @@ impl Store {
             db: Arc::new(Mutex::new(db)),
             path: path.to_owned(),
             forgotten: Arc::default(),
+            thrown_away: Arc::default(),
+            writer: Writer::Anyone,
         })
     }
 
@@ -188,6 +203,8 @@ impl Store {
             db: Arc::new(Mutex::new(db)),
             path: PathBuf::from(":memory:"),
             forgotten: Arc::default(),
+            thrown_away: Arc::default(),
+            writer: Writer::Anyone,
         })
     }
 
@@ -202,9 +219,41 @@ impl Store {
         forgotten.insert(room.to_owned(), keys);
     }
 
+    pub(crate) fn history(&self, room: &str) -> u64 {
+        let gone = self.thrown_away.lock().unwrap_or_else(|p| p.into_inner());
+        gone.get(room).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn throws_away(&self, room: &str) {
+        let mut gone = self.thrown_away.lock().unwrap_or_else(|p| p.into_inner());
+        *gone.entry(room.to_owned()).or_default() += 1;
+    }
+
+    pub(crate) fn written_by(&self, id: &Identity, history: u64) -> Store {
+        Store {
+            writer: Writer::Agent {
+                name: id.name.clone(),
+                pk: id.pk.clone(),
+                history,
+            },
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn has_left(&self, room: &str) -> bool {
+        if let Writer::Agent { history, .. } = &self.writer
+            && *history != self.history(room)
+        {
+            return true;
+        }
         let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
-        forgotten.get(room).is_some_and(|keys| !keys.exists())
+        forgotten.get(room).is_some_and(|keys| match &self.writer {
+            Writer::Anyone => !keys.exists(),
+            Writer::Agent { name, pk, .. } => {
+                crate::keys::pk_in(&keys.join(format!("{}.json", crate::keys::safe(name)))).as_ref()
+                    != Some(pk)
+            }
+        })
     }
 
     pub fn meta(&self, k: &str) -> Result<Option<String>> {

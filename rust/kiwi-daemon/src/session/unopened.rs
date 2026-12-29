@@ -672,6 +672,92 @@ mod tests {
         assert!(ch.noted().is_empty());
     }
 
+    #[tokio::test]
+    async fn a_stop_at_any_step_of_the_saving_loses_nothing_and_leaves_no_hole() {
+        for step in [
+            "INSERT ON docs WHEN NEW.ns = 'log-unopened'",
+            "INSERT ON log WHEN NEW.seq = 1",
+            "INSERT ON log WHEN NEW.seq = 2",
+            "INSERT ON log WHEN NEW.seq = 3",
+            "DELETE ON docs WHEN OLD.ns = 'log-unopened'",
+        ] {
+            for noted in [None, Some((3, 0)), Some((2, 1))] {
+                let ch = Channel::new().await;
+                if let Some(note) = noted {
+                    let new = BTreeMap::from([note]);
+                    let none = BTreeSet::new();
+                    ch.store.note_unopened("ROOM", &new, &none).unwrap();
+                }
+                let stops = format!(
+                    "CREATE TRIGGER stops BEFORE {step} BEGIN SELECT RAISE(ABORT, 'x'); END"
+                );
+                ch.store.with(|db| db.execute_batch(&stops)).unwrap();
+                let has_key = noted.is_some();
+                ch.read(&mut ch.seat(&ch.access.id, has_key)).await;
+                let resumes = "DROP TRIGGER stops";
+                ch.store.with(|db| db.execute_batch(resumes)).unwrap();
+                let read = ch.read(&mut ch.seat(&ch.crow, true)).await;
+                assert_eq!(read, [1, 2, 3], "{step} {noted:?}");
+                assert_eq!(ch.saved(), [1, 2, 3], "{step} {noted:?}");
+                assert!(ch.noted().is_empty(), "{step} {noted:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_had_read_further_writes_nothing_after_its_history_was_thrown_away() {
+        let ch = Channel::new().await;
+        let last = ch.served.lock().unwrap().envs.split_off(2);
+        let mut ahead = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut ahead).await, [1]);
+        let damage = "UPDATE docs SET value = '[[' WHERE ns = 'log-unopened'";
+        ch.store.with(|db| db.execute_batch(damage)).unwrap();
+        let loaded = ch.store.log_load(ch.dir.path(), "ROOM").unwrap();
+        assert!(loaded.log.is_empty());
+        ch.served.lock().unwrap().envs.extend(last);
+        assert_eq!(ch.read(&mut ahead).await, [3]);
+        assert!(ch.saved().is_empty() && ch.noted().is_empty());
+        assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [1, 2, 3]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn a_session_writes_nothing_once_its_channel_was_wiped_also_when_it_is_joined_again() {
+        use super::super::join::save_identity;
+        for joins in ["crow", "wren"] {
+            let ch = Channel::new().await;
+            let home = ch.dir.path();
+            let mut old = ch.seat(&ch.access.id, false);
+            let mut late = ch.seat(&ch.access.id, true);
+            let mut unread = ch.seat(&ch.access.id, false);
+            let later = ch.served.lock().unwrap().envs.split_off(1);
+            assert_eq!(ch.read(&mut old).await, [1]);
+            late.cached(&ch.store).unwrap();
+            ch.store.log_forget(home, "ROOM").unwrap();
+            let again = match joins {
+                "crow" => ch.crow.clone(),
+                same => Identity::generate(same),
+            };
+            save_identity(home, "ROOM", &again).unwrap();
+            ch.served.lock().unwrap().envs.extend(later);
+
+            for s in [&mut old, &mut late, &mut unread] {
+                ch.read(s).await;
+                ch.give_key(&mut s.access);
+                ch.read(s).await;
+            }
+            let ours = ch.store.written_by(&ch.access.id, old.history);
+            let base = json!({ "n": 1 });
+            let keep = Change::KeepBase { base: &base };
+            assert!(!ours.log_change("ROOM", keep).unwrap());
+            assert!(ch.saved().is_empty() && ch.noted().is_empty());
+            assert!(ch.store.base_read(home, "ROOM").unwrap().is_none());
+
+            ch.read(&mut ch.seat(&again, true)).await;
+            assert_eq!(ch.saved(), [1, 2, 3]);
+        }
+    }
+
     #[test]
     fn nothing_is_noted_for_a_channel_that_was_left_until_a_key_is_back() {
         let store = Store::memory().unwrap();

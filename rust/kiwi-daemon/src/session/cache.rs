@@ -164,6 +164,7 @@ pub struct Loaded {
     pub base: Option<Value>,
     pub aside: bool,
     pub unopened: BTreeMap<i64, i64>,
+    pub history: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -381,11 +382,15 @@ impl Store {
                 (saved.log, saved.base) = (vec![], None);
             }
             tx.commit()?;
+            if trusted.is_none() {
+                self.throws_away(room);
+            }
             Ok(Loaded {
                 aside: !saved.copies.is_empty(),
                 log: saved.log,
                 base: saved.base,
                 unopened: trusted.unwrap_or_default(),
+                history: self.history(room),
             })
         })?;
         if moves {
