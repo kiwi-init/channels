@@ -173,6 +173,7 @@ pub enum Change<'a> {
     Merge { rows: &'a [Value] },
     Trim { base: &'a Value },
     KeepBase { base: &'a Value },
+    DropGapped { first: i64 },
     DropBase,
 }
 
@@ -295,6 +296,30 @@ impl Saved {
     fn reaches_past(&self, head: i64) -> bool {
         self.log.iter().filter_map(seq_of).any(|seq| seq > head)
             || self.base.as_ref().is_some_and(|b| base_n(b) > head)
+    }
+
+    fn reaches(&self, waiting: &BTreeMap<i64, i64>, first: i64) -> bool {
+        let n = self.base.as_ref().map_or(0, base_n);
+        let above: BTreeSet<i64> = self
+            .log
+            .iter()
+            .filter_map(seq_of)
+            .chain(waiting.keys().copied())
+            .filter(|seq| *seq > n)
+            .collect();
+        let last = match above.first() == Some(&(n + 1)) {
+            true => above.last().copied().unwrap_or(n),
+            false => n,
+        };
+        last >= first - 1
+    }
+
+    fn drop_base(&mut self, db: &Connection, room: &str, private: bool) -> Result<()> {
+        if private && let Some(base) = self.base.take() {
+            self.set_aside(db, room, json!({"log": [], "base": base}))?;
+        }
+        db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+        Ok(())
     }
 
     fn is_outgrown(&self) -> bool {
@@ -519,11 +544,16 @@ impl Store {
                     saved.keep_base(&tx, room, base)?;
                     true
                 }
-                Change::DropBase => {
-                    if private && let Some(base) = saved.base.take() {
-                        saved.set_aside(&tx, room, json!({"log": [], "base": base}))?;
+                Change::DropGapped { first } => {
+                    let waiting = read_unopened(&tx, room)?;
+                    let gapped = !saved.reaches(&waiting, first);
+                    if gapped {
+                        saved.drop_base(&tx, room, private)?;
                     }
-                    tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+                    gapped
+                }
+                Change::DropBase => {
+                    saved.drop_base(&tx, room, private)?;
                     true
                 }
             };
@@ -908,6 +938,44 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rows(from: i64, to: i64) -> Vec<Value> {
+        (from..=to)
+            .map(|seq| json!({"seq": seq, "body": "m"}))
+            .collect()
+    }
+
+    fn saved(s: &Store, room: &str) -> (Option<i64>, usize) {
+        s.with(|db| Saved::read(db, room))
+            .map(|kept| (kept.base.as_ref().map(base_n), kept.log.len()))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_gap_in_what_one_reader_holds_drops_the_base_only_if_the_saved_history_has_it_too() {
+        let s = Store::memory().unwrap();
+        let base = json!({"n": 7});
+        s.log_change("R", Change::KeepBase { base: &base }).unwrap();
+        s.log_append("R", &rows(8, 9)).unwrap();
+        s.note_unopened("R", &BTreeMap::from([(10, 1)]), &BTreeSet::new())
+            .unwrap();
+        let drop = |first| s.log_change("R", Change::DropGapped { first }).unwrap();
+        assert!(!drop(11));
+        assert_eq!(saved(&s, "R"), (Some(7), 2));
+        assert!(drop(12));
+        assert_eq!(saved(&s, "R"), (None, 2));
+    }
+
+    #[test]
+    fn rows_that_do_not_follow_the_base_do_not_close_the_gap() {
+        let s = Store::memory().unwrap();
+        let base = json!({"n": 4});
+        s.log_change("R", Change::KeepBase { base: &base }).unwrap();
+        s.log_append("R", &rows(8, 12)).unwrap();
+        let drop = Change::DropGapped { first: 13 };
+        assert!(s.log_change("R", drop).unwrap());
+        assert_eq!(saved(&s, "R"), (None, 5));
+    }
 
     #[test]
     fn imports_once_appends_past_the_end_and_trims() {

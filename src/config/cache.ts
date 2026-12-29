@@ -137,6 +137,7 @@ export type CacheChange =
   | { kind: "merge"; messages: readonly Message[] }
   | { kind: "trim"; base: FoldBase }
   | { kind: "keepBase"; base: FoldBase }
+  | { kind: "dropGapped"; first: number }
   | { kind: "dropBase" };
 
 export interface LoadedCache {
@@ -263,6 +264,11 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
       if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
       writePrivate(`${path}.base`, JSON.stringify(next));
     };
+    const dropBase = (): true => {
+      if (guarded) moveAside(path, [".base"]);
+      rmSync(`${path}.base`, { force: true });
+      return true;
+    };
     switch (change.kind) {
       case "replay": {
         const waiting = unopenedAt(path);
@@ -306,14 +312,20 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
       case "keepBase":
         putBase(change.base);
         return true;
+      case "dropGapped":
+        return reaches(base?.n ?? 0, [...log.map((m) => m.seq), ...(unopenedAt(path)?.keys() ?? [])], change.first) ? false : dropBase();
       case "dropBase":
-        if (guarded) moveAside(path, [".base"]);
-        rmSync(`${path}.base`, { force: true });
-        return true;
+        return dropBase();
       default:
         return change satisfies never;
     }
   });
+}
+
+function reaches(n: number, seqs: readonly number[], first: number): boolean {
+  const above = seqs.filter((seq) => seq > n);
+  const last = above.includes(n + 1) ? above.reduce((a, b) => Math.max(a, b)) : n;
+  return last >= first - 1;
 }
 
 export function clearOutgrown(roomId: string, by?: Writer): string | null {

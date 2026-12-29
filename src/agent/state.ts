@@ -368,11 +368,10 @@ export class SessionState {
       );
       if (page) {
         this.held = Math.max(this.held, this.pageEnd(page));
-        const gap = page.first !== null && page.first > from + 1;
-        if (gap) {
+        if (page.first !== null && page.first > from + 1) {
           this.partial = true;
           this.base = null;
-          yield* cache.change(this.cfg.roomId, { kind: "dropBase" }, this.writer);
+          yield* cache.change(this.cfg.roomId, { kind: "dropGapped", first: page.first }, this.writer);
         } else if (fetched) {
           yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched }, this.writer);
           this.base ??= yield* this.ch.fx.openRooms(fetched);

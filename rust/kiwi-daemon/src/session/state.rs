@@ -611,12 +611,11 @@ impl Session {
             };
             let (fresh_msgs, page_first, page_head) = page;
             self.took(&fresh_msgs, page_head);
-            let gap = page_first.is_some_and(|f| f > from + 1);
-            if gap {
+            if let Some(first) = page_first.filter(|f| *f > from + 1) {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
-                let _ = store.log_change(&room, Change::DropBase);
+                let _ = store.log_change(&room, Change::DropGapped { first });
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
                 let _ = store.log_change(&room, Change::KeepBase { base: &base });
