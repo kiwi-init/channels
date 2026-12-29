@@ -94,6 +94,7 @@ export default {
   "chat.compact.waiting.owner": "소유자의 승인을 기다리는 중",
   "chat.compact.waiting.for": "{name}의 승인을 기다리는 중",
   "chat.compact.nothing.deleted": "아무것도 삭제되지 않습니다. 이전 메시지는 이 요약 뒤로 접히고 완료된 작업은 보관됩니다.",
+  "chat.composer.doc.closed": "보내지 못함: 답장을 확인하는 동안 공유 문서가 닫혔습니다. 내용은 입력창에 그대로 있습니다.",
   "chat.composer.image": "이미지",
   "chat.composer.add.to.message": "메시지에 추가",
   "chat.composer.edit.not.loaded": "메시지 전체를 불러오지 못해 지금은 편집할 수 없습니다",

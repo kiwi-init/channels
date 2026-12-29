@@ -34,10 +34,10 @@ import {
 } from "@kiwi/core/protocol.ts";
 import { isEnded } from "@kiwi/core/finished.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";
-import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, longForGeneral, parseTaskId, taskId, wentTo, type ChannelState } from "@kiwi/core/state.ts";
+import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, longForGeneral, parseTaskId, taskId, wentTo, wireRoom, type ChannelState } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
-import { parseWhere } from "../where.ts";
+import { parseWhere, replyNumbers } from "../where.ts";
 import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
@@ -108,39 +108,42 @@ export const messageCommands: Record<string, Command> = {
         if (opt.escalate) return yield* die("send --escalate is now kiwi ask-human: nothing was sent");
         if (opt.handoff !== undefined) return yield* die("--handoff goes with kiwi ask-human: nothing was sent");
         if (opt.option !== undefined) return yield* die("--option goes with kiwi ask-human");
+        const where = parseWhere(opt.to);
+        if (typeof where === "string") return yield* die(where);
+        const re = replyNumbers(opt.re, where.re);
+        if (typeof re === "string") return yield* die(re);
         const s = yield* session();
         const body = yield* text(1);
         if (!body.trim()) return yield* die("empty message");
         if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use --to @NAME alone)");
-        const where = parseWhere(opt.to);
-        if (typeof where === "string") return yield* die(where);
         const { messages, state } = yield* s.state();
         const named = opt.task === undefined ? where.task : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
         const dm = opt.dm ?? where.dm;
-        const reArgs = [...(list(opt.re) ?? []), ...(where.re ?? []).map(String)];
         const room = opt.room ?? where.room;
         const chosen = chooseThread(state, s.me, {
           ...(named !== undefined ? { task: named } : {}),
           main: opt.main || where.main,
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
-          reply: reArgs.length > 0,
+          reply: re.length > 0,
           body,
         });
         if (typeof chosen === "string") return yield* die(chosen);
-        const to = chosen.to ?? where.to;
+        const given = chosen.to ?? where.to;
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
-        const re = reArgs.map((x) => Number(x.replace(/^#/, ""))).filter((n) => n > 0);
-        const asked = chosen.room ? findRoom(state, chosen.room) : null;
-        const parent = re.length ? yield* s.whereIs(re[0]!, messages, state) : undefined;
+        const inGeneral = !!(opt.main || where.main);
+        const asked = inGeneral ? { id: GENERAL_ROOM, name: "general" } : chosen.room ? findRoom(state, chosen.room) : null;
+        const parent = yield* s.whereAll(re, messages, state);
         const parentRoom = parent?.room;
-        if (asked && parentRoom !== undefined && parentRoom !== asked.id)
+        const compared = inGeneral && parent?.place.kind === "task" && parentRoom !== undefined ? (wireRoom(state, parentRoom).room ?? GENERAL_ROOM) : parentRoom;
+        if (asked && compared !== undefined && compared !== asked.id)
           return yield* die(
-            `#${re[0]} is in #${findRoom(state, parentRoom)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
+            `#${re[0]} is in #${findRoom(state, parentRoom ?? compared)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
           );
+        const to = (parent && (yield* s.inPlace(parent, yield* s.resolveTo(given, state), state)).to) ?? given;
         const imgs = yield* images;
-        const files = yield* attachments(s);
+        const attach = yield* attachments;
         const asking = opt.ask || !!opt.wait;
         const landing = {
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
@@ -160,7 +163,7 @@ export const messageCommands: Record<string, Command> = {
             room,
             ...(re.length ? { re } : {}),
             imgs,
-            ...(files?.length ? { files } : {}),
+            attach,
             ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           });
           out(`sent #${seq}${wentTo(chosen)}, into its shared doc`);
@@ -173,7 +176,7 @@ export const messageCommands: Record<string, Command> = {
           kind: asking && !opt.kind ? "ask" : kind,
           ...(re.length ? { re } : {}),
           imgs,
-          ...(files?.length ? { files } : {}),
+          attach,
           room,
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           ...(chosen.dm ? { dm: true } : {}),
@@ -202,16 +205,16 @@ export const messageCommands: Record<string, Command> = {
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
         const imgs = yield* images;
-        const files = yield* attachments(s);
+        const attach = yield* attachments;
         const { messages, state } = yield* s.state();
-        const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, true);
+        const placed = yield* s.replyPlaced(seq, body, kind, imgs, { attach }, true);
         out(`sent #${placed.seq}`);
         if (placed.under) out(`${placed.under.by} answered #${seq} first (#${placed.under.answer}): yours went under that answer`);
         const orig = messages.find((m) => m.seq === seq);
         const author = yield* s.authorOf(seq, messages, state);
         const offDuty = offDutyHint(state, [...(author && author !== s.me ? [author] : []), ...mentionsOf(body)]);
         const notes = [placed.general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
-        const waits = orig ? yield* waitingOn(s, state, messages, { seq: placed.seq, body, to: orig.from === s.me ? orig.to : [orig.from], task: orig.task, re: seq }) : [];
+        const waits = orig ? yield* waitingOn(s, state, messages, { seq: placed.seq, body, to: placed.to, task: orig.task, re: seq }) : [];
         for (const n of [...notes, ...waits]) out(n);
       }),
     ),
@@ -370,6 +373,10 @@ export const messageCommands: Record<string, Command> = {
     Effect.gen(function* () {
       const gone = checkFlagsGone(opt);
       if (gone) return yield* die(gone);
+      const answers = opt.re === undefined ? [] : replyNumbers(opt.re);
+      if (typeof answers === "string") return yield* die(answers);
+      if (answers.length > 1) return yield* die("ask-human --re takes one message number: nothing was sent");
+      const re = answers[0];
       const s = yield* session();
       if (opt.close !== undefined) {
         const ask = Number(opt.close.replace(/^#/, "")) || (yield* die('usage: kiwi ask-human --close N "why": closes your ask #N once you have its answer some other way'));
@@ -386,7 +393,6 @@ export const messageCommands: Record<string, Command> = {
         return yield* die(
           'usage: kiwi ask-human [--holds T7,#18] [--kind taste] [--option "A: …" --option "B: …"] [--task T7] [--re N] "the decision you need"; for a person to act: --step --holds T7 --why "…" --needs-person "…" (--do "…" | --run "…" | --link URL) "the step"',
         );
-      const re = opt.re === undefined ? undefined : Number(opt.re.replace(/^#/, "")) || (yield* die("--re takes a message number"));
       const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
       const held = list(opt.holds?.join(","))?.map((h) => [h, parseTaskId(h)] as const);
       const bad = held?.find(([, id]) => id === null);
@@ -418,11 +424,15 @@ export const messageCommands: Record<string, Command> = {
       const digestNote = () => {
         if (!named.length) process.stderr.write("kiwi: this holds nothing up, so it goes to the person's digest, not Needs you; name the task or message it holds with --holds T7,#18\n");
       };
-      const handed = (seq: number, lead: string, carries: string, next: string) =>
+      const passOn = (tell: string | null) => {
+        if (tell !== null) out(`tell @${tell} yourself, the answer comes to you: this question went out as a direct message, outside your thread with ${tell}`);
+      };
+      const handed = (seq: number, lead: string, tell: string | null, carries: string, next: string) =>
         Effect.gen(function* () {
           out(
             `sent #${seq} to ${lead}, the Lead${carries}${heldText}: your personality doesn't ask people, so the Lead ${next}; wait for the answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
           );
+          passOn(tell);
           const { state, messages } = yield* s.state();
           for (const n of yield* waitingOn(s, state, messages, { seq, body, to: [lead], task, re })) out(n);
           decidedBefore(state, messages);
@@ -464,23 +474,25 @@ export const messageCommands: Record<string, Command> = {
           ...(expect ? { expect } : {}),
           ...(links?.length ? { links } : {}),
         };
-        const { seq, to, also, lead } = yield* s.escalate(body, re, undefined, { ...(task !== undefined ? { task } : {}), ...hold, step });
-        if (lead !== null) return yield* handed(seq, lead, ", with a step", "passes it to a person");
+        const { seq, to, also, lead, tell } = yield* s.escalate(body, re, undefined, { ...(task !== undefined ? { task } : {}), ...hold, step });
+        if (lead !== null) return yield* handed(seq, lead, tell, ", with a step", "passes it to a person");
         out(
           `escalated #${seq} to ${to.join(" and ")} with a step${heldText}${alsoAnswers(also)}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
         );
+        passOn(tell);
         return yield* sameWork(seq, to);
       }
       if (opt.handoff === undefined) {
         for (const f of ["vendor", "expires", "wait"] as const) if (opt[f] !== undefined) return yield* die(`--${f} goes with --handoff URL`);
         const choices = opt.option?.map((o) => o.trim());
         if (choices && !wellFormedChoices(choices)) return yield* die(`--option takes ${CHOICES_MIN} to ${CHOICES_MAX} different answers, one line of up to ${CHOICE_MAX_LENGTH} characters each`);
-        const { seq, to, also, lead } = yield* s.escalate(body, re, undefined, { ...(choices ? { choices } : {}), ...(task !== undefined ? { task } : {}), ...hold });
-        if (lead !== null) return yield* handed(seq, lead, choices ? `, with ${choices.length} options` : "", "decides it or asks a person");
+        const { seq, to, also, lead, tell } = yield* s.escalate(body, re, undefined, { ...(choices ? { choices } : {}), ...(task !== undefined ? { task } : {}), ...hold });
+        if (lead !== null) return yield* handed(seq, lead, tell, choices ? `, with ${choices.length} options` : "", "decides it or asks a person");
         digestNote();
         out(
           `escalated #${seq} to ${to.join(" and ")}${choices ? ` with ${choices.length} options` : ""}${heldText}${alsoAnswers(also)}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
         );
+        passOn(tell);
         return yield* sameWork(seq, to);
       }
       if (opt.option !== undefined) return yield* die("--handoff has its own Done and Couldn't answers; leave out --option");
@@ -492,10 +504,11 @@ export const messageCommands: Record<string, Command> = {
       if (seconds < 1 || seconds > HANDOFF_MAX_SECONDS) return yield* die(`--expires must be between 1s and ${HANDOFF_MAX_SECONDS / 60}m`);
       const expiresAt = Date.now() + seconds * 1000;
       const head = opt.wait === undefined ? 0 : yield* s.ch.fx.head();
-      const { seq, to } = yield* s.escalate(body, re, { url: opt.handoff, vendor: vendor.slice(0, HANDOFF_MAX_VENDOR), expiresAt }, { ...(task !== undefined ? { task } : {}), ...hold });
+      const { seq, to, tell } = yield* s.escalate(body, re, { url: opt.handoff, vendor: vendor.slice(0, HANDOFF_MAX_VENDOR), expiresAt }, { ...(task !== undefined ? { task } : {}), ...hold });
       out(
         `escalated #${seq} to ${to.join(" and ")} with a browser link that opens for ${opt.expires ?? "10m"}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
       );
+      passOn(tell);
       if (opt.wait === undefined) return;
       const { outcome, replies } = yield* s.awaitHandoff(seq, head, expiresAt, parseDuration(opt.wait));
       for (const r of replies) out(render(r));

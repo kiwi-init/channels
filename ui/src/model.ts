@@ -836,6 +836,7 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  keptInBox?: true
 }
 
 export interface Folder {
@@ -857,6 +858,7 @@ export interface Actions {
   followThread(code: string, root: number, on: boolean): void
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
+  answersIn(code: string, where: Where, seq: number): Promise<boolean>
   docVersions(code: string, th: string): Promise<DocVersion[]>
   restoreDocVersion(code: string, thread: string, th: string, upto: number): Promise<boolean>
   putDocImage(code: string, upload: Upload): Promise<DocImage>

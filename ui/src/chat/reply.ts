@@ -12,6 +12,8 @@ export interface Replying {
 
 export const replyTo = (to: Message, excerpt: string | null = null): Quoting => ({ kind: "message", to, excerpt })
 
+export const givenReplies = new Map<string, Quoting>()
+
 export const ReplyContext = createContext<Replying | null>(null)
 
 export const useReplying = (): Replying | null => useContext(ReplyContext)

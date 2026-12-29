@@ -1186,6 +1186,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return { ...m, text: wrote(""), images: undefined, canChange: undefined, edited: undefined, deleted: true as const }
           }),
         })),
+      answersIn: async () => true,
       answerPermission: (code, id, allow) =>
         edit(code, (c) => ({
           ...c,

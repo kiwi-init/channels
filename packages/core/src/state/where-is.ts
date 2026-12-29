@@ -1,7 +1,8 @@
 import type { Frozen } from "./types.ts";
 import { GENERAL_ROOM, ignored, type Message } from "../protocol.ts";
 import { rootOf } from "../room-rules.ts";
-import { MAIN, ownPlace, placeParent, specRoomOf } from "./places.ts";
+import { MAIN, ownPlace, placeKey, placeParent, specRoomOf } from "./places.ts";
+import { wireRoom } from "./rooms.ts";
 import type { ChannelState, Place } from "./types.ts";
 
 const THREAD_STEPS = 100;
@@ -12,27 +13,42 @@ export interface Whereabouts {
   place: Frozen<Place>;
   start: number;
   kept: boolean;
+  agrees: boolean;
 }
 
-type Known = Pick<ChannelState, "placeOf" | "roomOf" | "tasks" | "members" | "trust" | "specs">;
+type Known = Pick<ChannelState, "placeOf" | "roomOf" | "threadOf" | "tasks" | "members" | "trust" | "specs" | "rooms">;
 
 export function* whereabouts(state: Known, seq: number): Generator<number, Whereabouts | null, Message | null | undefined> {
   const at = state.placeOf.get(seq);
-  const from = (start: number, room: string | undefined, found: Frozen<Place>): Whereabouts => {
-    const place = at ?? (found.kind === "task" && !state.tasks.has(found.task) ? MAIN : found);
-    const lands = (room ?? GENERAL_ROOM) === GENERAL_ROOM ? (specRoomOf(state, seq, undefined) ?? room) : room;
-    return { room, lands, place, start, kept: at !== undefined };
+  const atRoom = state.roomOf.get(seq);
+  const real = (place: Frozen<Place>): Frozen<Place> => (place.kind === "task" && !state.tasks.has(place.task) ? MAIN : place);
+  const found = (start: number, room: string | undefined, top: Frozen<Place>): Whereabouts => {
+    const place = real(top);
+    const samePlace = at === undefined || placeKey(real(at)) === placeKey(place);
+    const wire = (id: string) => wireRoom(state, id).room ?? GENERAL_ROOM;
+    const sameRoom = atRoom === undefined || room === undefined || wire(atRoom) === wire(room);
+    const said = room === GENERAL_ROOM ? (atRoom ?? room) : (room ?? atRoom);
+    const ofSpec = (said ?? GENERAL_ROOM) === GENERAL_ROOM ? specRoomOf({ tasks: state.tasks, specs: state.specs, placeOf: new Map([[seq, place]]) }, seq, undefined) : undefined;
+    const lands = ofSpec ?? said;
+    return { room: said === undefined ? undefined : lands, lands, place, start, kept: at !== undefined, agrees: samePlace && sameRoom };
   };
   let up = seq;
   for (let step = 0; step < THREAD_STEPS; step++) {
     const place = state.placeOf.get(up);
-    const room = state.roomOf.get(up);
-    if (place && room !== undefined) return from(up, room, place);
+    const root = state.threadOf.get(up);
+    if (place && root !== undefined && state.threadOf.get(root) === root) {
+      const room = state.roomOf.get(up) ?? state.roomOf.get(root);
+      if (room !== undefined || place.kind !== "main") return found(root, room, place);
+    }
+    if (root !== undefined && root < up) {
+      up = root;
+      continue;
+    }
     const m = yield up;
     if (!m || !m.sigOk || ignored(state.trust.get(up)) || m.ev?.op === "room.msg") return null;
-    if (m.room && m.room !== GENERAL_ROOM) return from(up, m.room, MAIN);
+    if (m.room && m.room !== GENERAL_ROOM) return found(up, m.room, place ?? MAIN);
     const parent = placeParent(m);
-    if (parent === undefined) return from(up, m.kind === "event" ? undefined : GENERAL_ROOM, place ?? ownPlace(state, m));
+    if (parent === undefined) return found(up, state.roomOf.get(up) ?? (m.kind === "event" ? undefined : GENERAL_ROOM), place ?? ownPlace(state, m));
     up = parent;
   }
   return null;
@@ -40,15 +56,22 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
 
 export type ThreadRoute = { task?: number; to?: string[]; dm?: true } | { refused: string };
 
-export function threadRoute(state: Pick<ChannelState, "members">, me: string, place: Frozen<Place>, to: readonly string[] | undefined): ThreadRoute {
-  if (place.kind === "main") return {};
-  if (place.kind === "task") return { task: place.task };
-  const root = (name: string) => rootOf(name, state.members);
-  const mine = root(me);
-  const other = place.with.find((n) => n !== mine);
-  if (!other || !place.with.includes(mine)) return { refused: "that message is in a direct thread between two others: nothing was sent" };
+const BETWEEN_OTHERS = "that message is in a direct thread between two others: nothing was sent";
+const UNSURE = "that message answers an older one from another conversation, so an answer could land in the wrong place: nothing was sent (write a new message instead)";
+
+export function partnerIn(state: Pick<ChannelState, "members">, me: string, place: Frozen<Place>): string | undefined {
+  const mine = rootOf(me, state.members);
+  return place.kind === "dm" && place.with.includes(mine) ? place.with.find((n) => n !== mine) : undefined;
+}
+
+export function threadRoute(state: Pick<ChannelState, "members">, me: string, at: Pick<Whereabouts, "place" | "kept" | "agrees">, to: readonly string[] | undefined): ThreadRoute {
+  if (!at.agrees) return { refused: UNSURE };
+  if (at.place.kind === "main") return {};
+  if (at.place.kind === "task") return at.kept ? {} : { task: at.place.task };
+  const other = partnerIn(state, me, at.place);
+  if (other === undefined) return { refused: BETWEEN_OTHERS };
   const seats = to?.length ? to : [other];
-  const one = seats.find((name) => state.members.get(name)?.active) ?? seats[0]!;
-  if (seats.some((name) => root(name) !== other)) return { refused: `that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent` };
-  return { to: [one], dm: true };
+  if (seats.some((name) => rootOf(name, state.members) !== other))
+    return { refused: `that message is in a direct thread with @${other}, and an answer there goes to @${other} only: nothing was sent` };
+  return { to: [seats.find((name) => state.members.get(name)?.active) ?? seats[0]!], dm: true };
 }

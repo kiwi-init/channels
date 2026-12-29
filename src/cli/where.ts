@@ -9,6 +9,13 @@ export interface Where {
   to?: string[];
 }
 
+export function replyNumbers(raw: string | undefined, also: readonly number[] = []): number[] | string {
+  const words = [...(raw?.split(",").map((w) => w.trim()) ?? []), ...also.map(String)];
+  const bad = words.find((w) => !/^#?0*[1-9]\d{0,14}$/.test(w));
+  if (bad !== undefined) return `--re takes message numbers, like 4 or 4,9, and "${bad}" isn't one: nothing was sent`;
+  return words.map((w) => Number(w.replace(/^#/, "")));
+}
+
 export function parseWhere(raw: string | undefined): Where | string {
   if (raw === undefined) return {};
   const words = raw

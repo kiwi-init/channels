@@ -207,7 +207,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     const [block] = blocksOf(live.doc)
@@ -225,7 +230,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     expect(posts[0]!.media).toEqual({
@@ -239,7 +249,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     expect(posts[0]!.text.split("\n").toSorted()).toEqual(["[file: notes.pdf]", "the notes"])
@@ -250,7 +265,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a picture sent with no words posts no words", async () => {
     const { live, posts, open } = liveFor("jow")
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("", null, () => {}, putAll([png], media))
+    live.say(
+      "",
+      null,
+      () => {},
+      () => putAll([png], media)
+    )
     await wait(5)
     open()
     await wait(5)
@@ -273,7 +293,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a file that doesn't upload takes the line out of the doc and gives it back", async () => {
     const { live, posts, open } = liveFor("jow")
     const back: string[] = []
-    live.say("the notes", null, (t) => back.push(t), Promise.reject(new Error("no room")))
+    live.say(
+      "the notes",
+      null,
+      (t) => back.push(t),
+      () => Promise.reject(new Error("no room"))
+    )
     open()
     await wait(5)
     expect(blocksOf(live.doc)).toEqual([])
@@ -298,19 +323,36 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     a.destroy()
   })
 
-  test("the composer finds a thread's doc only while it's open", () => {
+  test("the composer finds a thread's doc only while it's open and takes lines", () => {
     const key = "kiwi\nT10"
     expect(sayerAt(key)).toBeNull()
-    const off = letSay(key, () => true)
+    let takes = true
+    const off = letSay(
+      key,
+      () => true,
+      () => takes
+    )
     expect(sayerAt(key)?.("hi", null, () => {}, [])).toBe(true)
+    takes = false
+    expect(sayerAt(key)).toBeNull()
+    takes = true
+    expect(sayerAt(key)).not.toBeNull()
     off()
     expect(sayerAt(key)).toBeNull()
   })
 
   test("a doc closing in one view leaves the same thread open in another its composer", () => {
     const key = "kiwi\nT11"
-    const first = letSay(key, () => true)
-    const second = letSay(key, () => false)
+    const first = letSay(
+      key,
+      () => true,
+      () => true
+    )
+    const second = letSay(
+      key,
+      () => false,
+      () => true
+    )
     first()
     expect(sayerAt(key)?.("hi", null, () => {}, [])).toBe(false)
     second()
@@ -333,7 +375,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       () => Promise.resolve(null)
     )
     live.say("first", null, (t) => back.push(t))
-    live.say("uploading", null, (t) => back.push(t), new Promise<readonly BlockMedia[]>((done) => (uploaded = done)))
+    live.say(
+      "uploading",
+      null,
+      (t) => back.push(t),
+      () => new Promise<readonly BlockMedia[]>((done) => (uploaded = done))
+    )
     await wait(5)
     ;(on as ((e: DocEvent) => void) | null)?.({ _tag: "Failed", error: { kind: "relay", status: 403, message: "read-only", tag: "ReadOnly" } })
     await wait(5)
@@ -398,7 +445,9 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a doc a newer app writes takes no line from this one", async () => {
     const { live, posts, open } = liveFor("jow")
     raiseWriterFloor(live.doc, DOC_LEVEL + 1)
-    expect(live.say("from an older app", null, () => {})).toBe(false)
+    let uploads = 0
+    const upload = () => (uploads++, Promise.resolve([]))
+    expect([live.say("from an older app", null, () => {}, upload), uploads]).toEqual([false, 0])
     open()
     await wait(0)
     expect(blocksOf(live.doc)).toEqual([])

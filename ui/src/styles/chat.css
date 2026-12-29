@@ -1602,6 +1602,10 @@ button.msg-image-spot:hover {
   backdrop-filter: none;
 }
 
+.composer[aria-busy="true"] textarea {
+  color: var(--ink-3);
+}
+
 .composer:focus-within {
   box-shadow:
     var(--shadow-float),

@@ -94,7 +94,9 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const body = text.trim()
       const room = where.kind === "dm" ? dmRoomOf(state, me, where.with) : undefined
       const id = opts.id ?? newSendId()
+      const re = opts.replyTo ?? opts.inThread
       try {
+        if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
         return await send(body, room ? { kind: "msg", room, id, cid: id } : sendOptions(state, messages, me, where, body, { ...opts, id }))
       } catch (err) {
         const refused = refusal(err)
@@ -109,7 +111,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         throw err
       }
     },
-    [state, messages, me, send, roomId, title, code]
+    [state, messages, me, send, roomId, title, code, ch]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))

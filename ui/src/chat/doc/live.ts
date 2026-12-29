@@ -220,8 +220,12 @@ export class LiveDoc implements Shared {
     }
   }
 
-  say(text: string, reply: { re: number; quote?: string } | null, back: (text: string) => void, media?: Promise<readonly BlockMedia[]>): boolean {
-    if (!this.poster || this.gaveUp || this.dead || writerFloor(this.doc) > DOC_LEVEL) return false
+  get takes(): boolean {
+    return !!this.poster && !this.gaveUp && !this.dead && writerFloor(this.doc) <= DOC_LEVEL
+  }
+
+  say(text: string, reply: { re: number; quote?: string } | null, back: (text: string) => void, media?: () => Promise<readonly BlockMedia[]>): boolean {
+    if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
     const re = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : {}
@@ -234,7 +238,7 @@ export class LiveDoc implements Shared {
       return true
     }
     const done = startUpload(id)
-    media
+    media()
       .then((m) => {
         attachToBlock(this.doc, id, m)
         this.post(

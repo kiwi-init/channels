@@ -9,7 +9,6 @@ export function roomOnly(state: Pick<ChannelState, "rooms">, room: string | unde
 }
 
 export async function sendAnswer(run: Run, m: Wire, body: string, opts: Omit<SendOptions, "room">): Promise<number> {
-  const room = run.state.placeOf.has(m.seq) ? run.state.roomOf.get(m.seq) : undefined
-  const at = room === undefined ? await (await import("~/live/where-is")).answerAt(run, m) : roomOnly(run.state, room)
-  return run.send(body, { re: [m.seq], ...opts, ...at })
+  const { answerAt } = await import("~/live/where-is")
+  return run.send(body, { to: [m.from], ...opts, ...(await answerAt(run, m, opts.re)) })
 }

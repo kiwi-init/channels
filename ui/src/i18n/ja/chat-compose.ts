@@ -94,6 +94,7 @@ export default {
   "chat.compact.waiting.owner": "オーナーの承認待ち",
   "chat.compact.waiting.for": "{name} の承認待ち",
   "chat.compact.nothing.deleted": "何も削除されません。以前のメッセージはこの要約の後ろに折りたたまれ、完了したタスクはアーカイブされます。",
+  "chat.composer.doc.closed": "送信できませんでした: 返信の確認中に共有ドキュメントが閉じました。内容は入力欄に残っています。",
   "chat.composer.image": "画像",
   "chat.composer.add.to.message": "メッセージに追加",
   "chat.composer.edit.not.loaded": "メッセージ全体を読み込めなかったため、今は編集できません",

@@ -6,12 +6,14 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
-import { publish, type Run } from "~/live/store"
+import { openedRun, publish, type Run } from "~/live/store"
+import { answerAt, placeOf, staysIn } from "~/live/where-is"
 import type { Channel } from "~/model"
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } },
   { name: "lead", pk: "pk-lead", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
+  { name: "wren", pk: "pk-wren", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
 ]
 
 const wire = (seq: number, from: string, more: Partial<Wire>): Wire => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ts: seq * 1000, kind: "msg", body: "", ...more }) as Wire
@@ -27,8 +29,8 @@ let stop: () => void
 let relay: Promise<void>
 let took: (() => Promise<number>) | null
 
-function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = []) {
-  const state = fold([...base, ...kept], roster, 0)
+function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = [], first: readonly Wire[] = base) {
+  const state = fold([...first, ...kept], roster, 0)
   const run = {
     code: "c",
     roomId: "r",
@@ -162,6 +164,7 @@ describe("a second click while the first is on its way sends nothing more", () =
     open([wire(20, "lead", { ...question, sig: "s", permission }), wire(21, "jow", { body: "A: yes", re: [20], to: ["lead"] })])
     actions.overrule("c", "20", "B: no")
     actions.overrule("c", "20", "B: no")
+    await new Promise((r) => setTimeout(r, 10))
     expect(sent.map((s) => s.body)).toEqual(["B: no"])
     open([wire(30, "lead", { ...question, sig: "s", permission })])
     actions.answerPermission("c", "30", true)
@@ -186,4 +189,93 @@ describe("an edit and a delete go to the room of the message", () => {
     await over()
     expect(sent.map((s) => s.opts.room)).toEqual(["design", "design"])
   })
+})
+
+test("an edit is refused when the message was kept in another place than its own, and a delete goes out", async () => {
+  open([wire(20, "jow", {}), wire(21, "jow", { re: [9] })], [wire(9, "lead", { dm: true, to: ["jow"] })], [], [])
+  actions.editMessage("c", 21, "other words")
+  await over()
+  expect(sent).toEqual([])
+  expect(said[0]).toContain(t("live.rare.place.unknown"))
+  said = []
+  actions.deleteMessage("c", 21)
+  await over()
+  expect(sent.map((s) => s.opts.ev)).toEqual([{ op: "msg.delete", seq: 21 }])
+})
+
+describe("the place of a spec's request that isn't loaded", () => {
+  test("is read from the relay", async () => {
+    open([wire(20, "jow", {})], [], [wire(9, "jow", { room: "design" })])
+    expect(await placeOf(openedRun("c")!, 9)).toEqual({ kind: "room", room: "design" })
+  })
+
+  test("is unknown when it can't be read, and the app says so", async () => {
+    open([wire(20, "jow", {})])
+    expect(await actions.answersIn("c", { kind: "room", room: "general" }, 9)).toBe(false)
+    expect(said[0]).toContain(t("live.rare.place.unknown"))
+  })
+})
+
+describe("a message is answered where it really is, kept or not", () => {
+  const theirs = { dm: true, to: ["wren"], esc: undefined } as const
+
+  test.each([
+    ["recent", [wire(20, "lead", { ...question, ...theirs })], []],
+    ["older than the places the app keeps", [wire(30, "jow", {})], [wire(20, "lead", { ...question, ...theirs })]],
+  ])("a %s message between two others takes no answer and has no place for a comment", async (_, kept, back) => {
+    open(kept, back)
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent).toEqual([])
+    expect(said[0]).toContain(t("live.channel.theirs"))
+    await expect(placeOf(openedRun("c")!, 20)).rejects.toThrow(t("live.channel.theirs"))
+  })
+
+  test("a recent direct question is answered to its sender only", async () => {
+    open([wire(20, "lead", { ...question, dm: true })])
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ dm: true, to: ["lead"], re: [20] }])
+  })
+
+  test("a second message an answer also settles is named only when it is in the same place", async () => {
+    open([wire(20, "lead", {}), wire(21, "wren", { dm: true, to: ["lead"] }), wire(22, "lead", {})])
+    const run = openedRun("c")!
+    expect((await answerAt(run, run.messages[2]!, [22, 21, 20, 900])).re).toEqual([22, 20])
+  })
+
+  test("an event without a room never decides where an answer goes: the first known room does", async () => {
+    const { answerAt } = await import("~/live/where-is")
+    const event = wire(20, "lead", { kind: "event", ev: { op: "task.wait", task: 2, reason: "an answer" } })
+    const design = wire(21, "lead", { room: "design" })
+    const general = wire(22, "lead", {})
+    open([event, design, general])
+    const run = openedRun("c")!
+    expect(await answerAt(run, event, [21, 22])).toEqual({ room: "design", re: [20, 21] })
+    expect(await answerAt(run, design, [20, 22])).toEqual({ room: "design", re: [21, 20] })
+    expect(await answerAt(run, event)).toEqual({ re: [20] })
+  })
+
+  test("a loaded message whose place is gone is looked up, and a reply from another place is refused", async () => {
+    open([wire(30, "jow", {})], [wire(20, "lead", { dm: true, to: ["jow"] }), wire(21, "lead", { room: "design" })])
+    const run = openedRun("c")!
+    expect(await placeOf(run, 20)).toEqual({ kind: "dm", with: "lead" })
+    await staysIn(run, 20, { kind: "dm", with: "lead" })
+    await staysIn(run, 21, { kind: "room", room: "design" })
+    for (const seq of [20, 21]) await expect(staysIn(run, seq, { kind: "room", room: "general" })).rejects.toThrow(t("live.rare.place.unknown"))
+  })
+})
+
+test("a message in a spec's room can be answered from the main chat and from that room, and from no other", async () => {
+  const specs = [
+    wire(3, "jow", { body: "a list, please" }),
+    wire(4, "lead", { kind: "event", ev: { op: "spec.set", ask: 3, text: "# A list\n\n## Done when\n- [ ] it is there" } }),
+    wire(5, "jow", { kind: "event", ev: { op: "spec.approve", ask: 3, v: 4 } }),
+    wire(20, "lead", { re: [3] }),
+  ]
+  open(specs)
+  expect(await placeOf(openedRun("c")!, 20)).toEqual({ kind: "room", room: "spec:3" })
+  expect(await actions.answersIn("c", { kind: "room", room: "general" }, 20)).toBe(true)
+  expect(await actions.answersIn("c", { kind: "room", room: "spec:3" }, 20)).toBe(true)
+  expect(await actions.answersIn("c", { kind: "room", room: "design" }, 20)).toBe(false)
 })

@@ -22,6 +22,7 @@ export default {
   "chat.chatter.agents": "{count} agents",
   "chat.chatter.line": "{people} · {count} messages between agents",
   "chat.chatter.line.about": "{people} · {count} messages between agents about {tasks}",
+  "chat.composer.doc.closed": "Not sent: the shared doc closed while your reply was checked. It is still in the composer.",
   "chat.composer.image": "Image",
   "chat.composer.add.to.message": "Add to the message",
   "chat.composer.commands": "Commands",

@@ -1,6 +1,6 @@
 import { spawnOwned } from "./owned.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Event, Message } from "@kiwi/core/protocol.ts";
@@ -134,6 +134,26 @@ describe("the line in the shared doc goes where its message goes", () => {
     const state = fold(messages, rosterOf(await owner.ownerCh.members()), Date.now());
     expect(mine.map((m) => [state.roomOf.get(m.seq), m.room, m.block])).toEqual(mine.map(() => [`spec:${asked}`, undefined, undefined]));
     expect(mine).toHaveLength(4);
+  });
+
+  test("a general that is named counts as named: an answer that belongs in another room is refused, and no file goes up", async () => {
+    await event({ op: "room.create", id: "attic", name: "attic" });
+    const question = await owner.ownerCh.send("which lamp?", { kind: "ask", room: "attic", to: ["dev"] });
+    const roomless = await event({ op: "room.rename", id: "attic", name: "loft" });
+    const note = join(agent, "note.txt");
+    writeFileSync(note, "a note");
+    const stored = () => readdirSync(dataDir, { recursive: true }).length;
+    const before = stored();
+    for (const [i, where] of [["--to", "#general"], ["--to", "#main"], ["--main"]].entries()) {
+      const words = `GENERAL-NAMED ${i}`;
+      const got = await cli("send", ...where, "--re", `${roomless},${question}`, "--attach", note, words);
+      expect(got.code).not.toBe(0);
+      expect(got.out).toContain("and a reply stays in its message's room");
+      expect((await owner.ownerCh.history(0)).messages.some((m) => m.body.includes(words))).toBe(false);
+    }
+    expect(stored()).toBe(before);
+    expect(await cli("send", "--to", "#general", "--re", String(roomless), "GENERAL-FITS")).toMatchObject({ code: 0 });
+    expect((await message((m) => m.body.includes("GENERAL-FITS"))).room).toBeUndefined();
   });
 
   test("an answer to an event that only names a room is in #general, unless a room is named", async () => {
