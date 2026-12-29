@@ -8,6 +8,7 @@ import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { startUpload } from "~/chat/doc/uploads"
 import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
 import { attached, composerKey, drafts, giveBack } from "~/chat/drafts"
@@ -96,6 +97,49 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     await wait(0)
     expect(posts.map((p) => p.text)).toEqual(["ship it **today**", "and the notes"])
     expect(posts[1]!.re).toBe(12)
+    live.destroy()
+  })
+
+  test("a private line keeps the room it was written in, over its upload and until its doc opens", async () => {
+    let on: ((e: DocEvent) => void) | null = null
+    let room = "a"
+    const went: unknown[] = []
+    const poster: Poster = {
+      me: "jow",
+      dmNow: () => ({ kind: "room", room }),
+      post: (text, _block, _reply, _media, dm) => {
+        went.push([text, dm])
+        return Promise.resolve(true)
+      },
+    }
+    const live = new LiveDoc(
+      (_th, take) => ((on = take), heldPipe().pipe),
+      undefined,
+      () => {},
+      poster
+    )
+    let uploaded: (m: readonly BlockMedia[]) => void = () => {}
+    live.say(
+      "from the box",
+      null,
+      () => {},
+      () => new Promise<readonly BlockMedia[]>((done) => (uploaded = done))
+    )
+    const { id } = newBlock(live.doc, "text", "jow", "from the doc")
+    const done = startUpload(id)
+    newBlock(live.doc, "text", "jow", "")
+    room = "b"
+    uploaded([])
+    done()
+    await wait(5)
+    const a = { kind: "room", room: "a" }
+    expect(went).toEqual([])
+    ;(on as ((e: DocEvent) => void) | null)?.({ _tag: "Open", th: "th1" })
+    await wait(5)
+    expect(went.toSorted()).toEqual([
+      ["from the box", a],
+      ["from the doc", a],
+    ])
     live.destroy()
   })
 

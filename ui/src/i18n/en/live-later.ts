@@ -114,6 +114,22 @@ const words = {
   "live.icon.not.image": "that isn't an image",
   "live.icon.not.drawn": "the image couldn't be drawn",
   "live.icon.too.detailed": "that image is too detailed for an icon",
+  "live.computer.back.no.plan": "kiwi up didn't say which agents this computer has",
+  "live.computer.not.changed": "kiwi didn't change it",
+  "live.computer.hook.installed": "on",
+  "live.computer.hook.partial": "partly on",
+  "live.computer.hook.outdated": "out of date",
+  "live.computer.hook.missing": "not installed",
+  "live.computer.hook.off": "off",
+  "live.computer.wake.on": "wakes on a message",
+  "live.computer.wake.off": "doesn't wake",
+  "live.computer.wake.webhook": "wakes by webhook",
+  "live.computer.hook.line": "{harness} {state}",
+  "live.computer.seat": "{agent} in {channel}, {wake}",
+  "live.computer.hooks": "Hooks",
+  "live.computer.agents": "Agents",
+  "live.computer.none": "None",
+  "live.computer.none.yet": "None yet",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

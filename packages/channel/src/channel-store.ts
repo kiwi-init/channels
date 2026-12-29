@@ -75,6 +75,7 @@ export interface ChannelHandle {
   messages: Message[];
   reach: Message[];
   roster: Member[];
+  rosterIn: boolean;
   state: ChannelState;
   online: Map<string, Online>;
   asleep: readonly string[];
@@ -171,7 +172,7 @@ export class ChannelStore {
 
   private guardIn = false;
   private roomsIn = false;
-  private rosterIn = false;
+  private readonly rosterIn = signal(false);
   private snapshotNext = nextSnapshotTry(0, 0);
   private snapshotBusy = false;
   private checksBusy = false;
@@ -278,6 +279,7 @@ export class ChannelStore {
       messages: this.shown.value,
       reach: this.reach.value,
       roster: this.roster.value,
+      rosterIn: this.rosterIn.value,
       state: this.state.value,
       online: live.value,
       asleep: asleep.value,
@@ -365,7 +367,7 @@ export class ChannelStore {
   refreshRoster = async (): Promise<void> => {
     try {
       this.takeRoster(await this.ch.members());
-      this.rosterIn = true;
+      this.rosterIn.value = true;
       if (this.ch.isOwner && (await this.ch.rotateIfDue())) this.takeRoster(await this.ch.members());
     } catch (err) {
       this.onGone(err);
@@ -440,7 +442,7 @@ export class ChannelStore {
   private async loadRoster(): Promise<void> {
     try {
       this.takeRoster(await this.ch.members());
-      this.rosterIn = true;
+      this.rosterIn.value = true;
     } catch (err) {
       this.onGone(err);
     }
@@ -717,7 +719,7 @@ export class ChannelStore {
       early: (cached, kept) => {
         if (closed || painted) return;
         batch(() => {
-          if (!this.rosterIn) this.roster.value = kept.roster;
+          if (!this.rosterIn.peek()) this.roster.value = kept.roster;
           if (kept.base) {
             earlyBase = true;
             this.base.value = this.base.peek() ?? kept.base;

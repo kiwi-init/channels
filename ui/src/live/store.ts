@@ -7,7 +7,7 @@ import type { ChannelState, FoldBase } from "@kiwi/core/state.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { OlderHistory } from "@kiwi/channel/channel-store.ts"
 import type { DocLine } from "@kiwi/channel/kept.ts"
-import type { Channel, GoneChannel, HomeChannel, SendExtras, Where } from "~/model"
+import type { Channel, GoneChannel, HomeChannel, DmWay, SendExtras, Where } from "~/model"
 
 export interface Run {
   code: string
@@ -21,6 +21,7 @@ export interface Run {
   requests: readonly JoinRequest[]
   send: (body: string, opts: SendOptions) => Promise<number>
   post: (where: Where, text: string, opts: SendExtras) => Promise<number>
+  dmNow?: (where: Where) => DmWay | undefined
   retry: (key: number) => Promise<number>
   discard: (key: number) => void
   refreshRequests: () => Promise<void>

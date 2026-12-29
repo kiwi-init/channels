@@ -16,7 +16,7 @@ import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
 import { t } from "~/i18n/i18n"
 import { noteTyping, tracingTyping } from "~/kit/typing-hook"
-import type { BlockFiles } from "~/model"
+import type { BlockFiles, DmWay } from "~/model"
 
 export interface Shared {
   doc: Y.Doc
@@ -30,7 +30,8 @@ export type FindDoc = () => Promise<string | null>
 
 export interface Poster {
   me: string
-  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles) => Promise<boolean>
+  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles, dm?: DmWay) => Promise<boolean>
+  dmNow?: () => DmWay | undefined
   posted?: (block: string) => boolean
 }
 
@@ -71,7 +72,8 @@ export class LiveDoc implements Shared {
   private readonly moved = new Map<string, string>()
   private moveTo: { from: string; to: string } | null = null
   private readonly waiting = new Set<() => void>()
-  private readonly unposted: { b: Finished; failed: () => void }[] = []
+  private readonly unposted: { b: Finished; dm: DmWay | undefined; failed: () => void }[] = []
+  private readonly ways = new Map<string, DmWay | undefined>()
   private readonly posting: Posting | null
   private readonly floorOff: () => void
 
@@ -89,7 +91,7 @@ export class LiveDoc implements Shared {
     this.posting = poster
       ? postFinished(
           this.doc,
-          { me: poster.me, local: (origin) => origin !== PIPE, posted: poster.posted, owned: (b) => b.by === thisWindow || this.made.has(b.id), worked: this.made, hold: afterUploads },
+          { me: poster.me, local: (origin) => origin !== PIPE, posted: poster.posted, owned: (b) => b.by === thisWindow || this.made.has(b.id), worked: this.made, hold: this.uploads },
           (b) => this.post(b)
         )
       : null
@@ -190,7 +192,7 @@ export class LiveDoc implements Shared {
     switch (e._tag) {
       case "Open":
         this.opened = e.th
-        for (const u of this.unposted.splice(0)) this.post(u.b, u.failed)
+        for (const u of this.unposted.splice(0)) this.post(u.b, u.failed, u.dm)
         return
       case "Update":
         return Y.applyUpdate(this.doc, fromB64url(e.u), PIPE)
@@ -221,6 +223,7 @@ export class LiveDoc implements Shared {
     if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
+    this.ways.set(id, this.poster.dmNow?.())
     const re = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : {}
     const failed = (): void => {
       removeBlock(this.doc, id)
@@ -250,10 +253,22 @@ export class LiveDoc implements Shared {
     return true
   }
 
-  private post(b: Finished, failed: () => void = () => void giveBackBlock(b.id)): void {
+  private readonly uploads = (block: string, then: () => void): boolean => {
+    if (!afterUploads(block, then)) return false
+    if (!this.ways.has(block)) this.ways.set(block, this.poster?.dmNow?.())
+    return true
+  }
+
+  private wayOf(block: string): DmWay | undefined {
+    const dm = this.ways.has(block) ? this.ways.get(block) : this.poster?.dmNow?.()
+    this.ways.delete(block)
+    return dm
+  }
+
+  private post(b: Finished, failed: () => void = () => void giveBackBlock(b.id), dm: DmWay | undefined = this.wayOf(b.id)): void {
     if (!this.poster) return
     if (this.gaveUp) failed()
-    else if (this.opened === null) this.unposted.push({ b, failed })
+    else if (this.opened === null) this.unposted.push({ b, dm, failed })
     else {
       const media = filesOf(this.doc, b.id)
       void this.poster
@@ -261,7 +276,8 @@ export class LiveDoc implements Shared {
           withoutPictures(b.text, media.imgs),
           { th: this.opened, id: b.id },
           b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined,
-          media.imgs.length || media.files.length ? media : undefined
+          media.imgs.length || media.files.length ? media : undefined,
+          dm
         )
         .then((went) => {
           if (!went) failed()

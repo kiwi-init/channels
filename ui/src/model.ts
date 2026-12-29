@@ -809,6 +809,8 @@ export interface Sign {
   ask?: { to: string; name: string; about: string }
 }
 
+export type DmWay = { kind: "room"; room: string } | { kind: "open" }
+
 export interface SendExtras {
   replyTo?: number
   inThread?: number
@@ -818,7 +820,9 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  retry?: true
   keptInBox?: true
+  dm?: DmWay
 }
 
 export interface Folder {
@@ -831,6 +835,7 @@ export interface Folder {
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
+  dmNow?(code: string, where: Where): DmWay | undefined
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void

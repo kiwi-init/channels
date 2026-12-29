@@ -95,6 +95,7 @@ import type {
   TheirDirect,
   Upload,
   Where,
+  DmWay,
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
@@ -518,6 +519,7 @@ export interface Pending {
   seq?: number
   failed?: string
   held?: true
+  dm?: DmWay
   images?: Upload[]
   lostImages?: true
   id?: string

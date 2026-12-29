@@ -1,3 +1,4 @@
+import "~/i18n/en/live-later"
 import type { ComputerSettings, SeatWake } from "@kiwi/core/computer-settings.ts"
 import type { HookState } from "@kiwi/core/harnesses.ts"
 import { harnessName } from "@kiwi/app/harness.ts"

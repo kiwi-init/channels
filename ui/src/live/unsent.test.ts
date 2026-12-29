@@ -37,7 +37,7 @@ describe("retrying a failed doc line keeps its block (T1465)", () => {
 
   test("the retried line keeps everything it was sent with, its block too", () => {
     const failed: Pending = { key: 1, where, text: "ship it", at: 1, failed: "offline", inThread: 7, replyTo: 5, block }
-    expect(resendOf(failed)).toEqual({ inThread: 7, replyTo: 5, block, first: 1 })
+    expect(resendOf(failed)).toEqual({ inThread: 7, replyTo: 5, block, first: 1, retry: true })
   })
 
   test("a line's pictures and files go on its message as pointers, and on its retry too", () => {
@@ -47,7 +47,7 @@ describe("retrying a failed doc line keeps its block (T1465)", () => {
     expect(ownMedia({ imgs: [], files: [] })).toEqual({})
     expect(ownMedia(undefined)).toEqual({})
     const failed: Pending = { key: 1, where, text: "the notes", at: 1, failed: "offline", block, media }
-    expect(resendOf(failed)).toEqual({ block, media, first: 1 })
+    expect(resendOf(failed)).toEqual({ block, media, first: 1, retry: true })
   })
 
   test("the line shows in one place before, during and after the retry", () => {
@@ -79,7 +79,7 @@ describe("retrying a comment that failed to send (T2680)", () => {
     )
     expect(seq).toBe(9)
     expect(dropped).toEqual([3])
-    expect(posts).toEqual([{ where: spec, text: "the dialog I have in mind", extras: { inThread: 150, images: [image], first: 1 } }])
+    expect(posts).toEqual([{ where: spec, text: "the dialog I have in mind", extras: { inThread: 150, images: [image], first: 1, retry: true } }])
   })
 
   test("a retry that fails again is posted once and hands the error back", async () => {
@@ -242,8 +242,8 @@ describe("a retry can't deliver the message twice (T1760)", () => {
     const id = newSendId()
     expect(id).toMatch(/^[A-Za-z0-9_-]{16,64}$/)
     const failed: Pending = { key: 1, where, text: "ship it", at: 9, failed: "offline", id }
-    expect(resendOf(failed)).toEqual({ id, first: 9 })
-    expect(resendOf({ ...failed, at: 20, first: 9 })).toEqual({ id, first: 9 })
+    expect(resendOf(failed)).toEqual({ id, first: 9, retry: true })
+    expect(resendOf({ ...failed, at: 20, first: 9 })).toEqual({ id, first: 9, retry: true })
   })
 
   test("a failed line whose message is already in the feed is dropped, the others stay", () => {
