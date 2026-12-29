@@ -144,6 +144,7 @@ export default {
   "chat.doc.editor.too.old": "Um Channels mais novo escreve aqui. Você pode ler; a digitação volta com o novo visual.",
   "chat.doc.editor.switch": "Trocar",
   "chat.doc.editor.didnt.open": "O documento compartilhado não abriu: {why}",
+  "chat.doc.editor.chat.changed": "Não enviada: a conversa mudou enquanto sua resposta era verificada. Suas palavras ficaram onde você as escreveu.",
   "chat.doc.editor.not.sent": "Não enviada: {why}",
   "chat.doc.editor.upload.failed": "não deu para enviar um arquivo",
   "chat.doc.media.gone": "{name} não está mais disponível",

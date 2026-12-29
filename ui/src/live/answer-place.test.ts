@@ -6,7 +6,7 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
-import { publish, type Run } from "~/live/store"
+import { openedRun, publish, type Run } from "~/live/store"
 import type { Channel } from "~/model"
 
 const roster: Roster = [
@@ -243,6 +243,18 @@ describe("a message is answered where it really is, kept or not", () => {
     open([wire(20, "lead", {}), wire(21, "wren", { dm: true, to: ["lead"] }), wire(22, "lead", {})])
     const run = openedRun("c")!
     expect((await answerAt(run, run.messages[2]!, [22, 21, 20, 900])).re).toEqual([22, 20])
+  })
+
+  test("an event without a room never decides where an answer goes: the first known room does", async () => {
+    const { answerAt } = await import("~/live/where-is")
+    const event = wire(20, "lead", { kind: "event", ev: { op: "task.wait", task: 2, reason: "an answer" } })
+    const design = wire(21, "lead", { room: "design" })
+    const general = wire(22, "lead", {})
+    open([event, design, general])
+    const run = openedRun("c")!
+    expect(await answerAt(run, event, [21, 22])).toEqual({ room: "design", re: [20, 21] })
+    expect(await answerAt(run, design, [20, 22])).toEqual({ room: "design", re: [21, 20] })
+    expect(await answerAt(run, event)).toEqual({ re: [20] })
   })
 
   test("a loaded message whose place is gone is looked up, and a reply from another place is refused", async () => {

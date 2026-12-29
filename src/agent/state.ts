@@ -13,7 +13,7 @@ import { GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message }
 import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
-import { whereabouts } from "@kiwi/core/state/where-is.ts";
+import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
 import { findRoom, fold, nextExpiry, placeKey, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
@@ -438,13 +438,21 @@ export class SessionState {
   });
 
   readonly whereAll = Effect.fn("AgentSession.whereAll")({ self: this }, function* (this: SessionState, re: readonly number[], messages: readonly Message[], state: ChannelState) {
-    const [first, ...rest] = yield* Effect.forEach(re, (seq) => this.whereIs(seq, messages, state));
-    const unsure = [first, ...rest].findIndex((at) => at && !at.agrees);
-    if (rest.length && unsure >= 0)
+    const all = yield* Effect.forEach(re, (seq) => this.whereIs(seq, messages, state));
+    const [first] = all;
+    if (!first) return undefined;
+    const unsure = all.findIndex((at) => !at.agrees);
+    if (all.length > 1 && unsure >= 0)
       return yield* new Rejected(`#${re[unsure]} answers an older message from another conversation, so an answer could land in the wrong place: nothing was sent (leave it out of --re)`);
-    const apart = rest.findIndex((at) => !first || placeKey(at.place) !== placeKey(first.place) || (at.room ?? first.room) !== (first.room ?? at.room));
-    if (apart >= 0) return yield* new Rejected(`#${re[apart + 1]} is in another conversation than #${re[0]}, and one message answers in one place: nothing was sent (answer them separately)`);
-    return first;
+    const roomed = all.findIndex((at) => at.room !== undefined);
+    const room = all[roomed]?.room;
+    const elsewhere = (at: Whereabouts) => placeKey(at.place) !== placeKey(first.place);
+    const apart = all.findIndex((at) => elsewhere(at) || (at.room !== undefined && at.room !== room));
+    if (apart >= 0)
+      return yield* new Rejected(
+        `#${re[apart]} is in another conversation than #${re[elsewhere(all[apart]!) ? 0 : roomed]}, and one message answers in one place: nothing was sent (answer them separately)`,
+      );
+    return { ...first, room };
   });
 
   readonly authorOf = Effect.fn("AgentSession.authorOf")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {

@@ -8,7 +8,7 @@ import { lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
-import { preview, useReplying } from "~/chat/reply"
+import { givenReplies, preview, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, useGivenBack, useRestored } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -75,6 +75,13 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
     setFilesNow(attached.get(key) ?? [])
     area.current?.focus()
   }, [back, key, moved])
+  const takeReply = useEffectEvent(() => {
+    const given = givenReplies.get(key)
+    if (!given) return
+    givenReplies.delete(key)
+    replying?.set(given)
+  })
+  useEffect(() => takeReply(), [back, key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
@@ -182,7 +189,10 @@ function ComposerIn({ channel, where, placeholder, inThread, doc }: ComposerProp
       ...(replyTo ? { replyTo: replyTo.seq } : {}),
       ...(files.length ? { images: files } : {}),
     }
-    const back = (t: string, f: readonly Upload[]) => giveBack(key, t, f, stashText) === "stash" && setCue({ key, back: false, left: 0, lost: f.length })
+    const back = (t: string, f: readonly Upload[]) => {
+      if (giveBack(key, t, f, stashText) === "stash") setCue({ key, back: false, left: 0, lost: f.length })
+      else if (quoting) givenReplies.set(key, quoting)
+    }
     if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files)) actions.send(channel.code, where, sent, Object.keys(opts).length ? opts : undefined)
     s.forget()
     replying?.set(null)

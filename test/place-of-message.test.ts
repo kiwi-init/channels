@@ -87,6 +87,14 @@ test("a parent missing inside the kept range is looked up, and is never agreemen
   expect(walked(state, 13, [])).toMatchObject({ at: { agrees: true }, read: [] });
 });
 
+test("a kept event without a known room is opened, and the room it names counts", () => {
+  const messages = [say(1, {}), say(2, { kind: "event", ev: { op: "task.wait", task: 1, reason: "x" } }), say(3, { kind: "event", ev: { op: "task.wait", task: 1, reason: "y" }, room: "design" })];
+  const state = fold(messages, roster(), T0 + 1000);
+  expect(walked(state, 2, messages)).toMatchObject({ at: { room: undefined, place: { kind: "main" }, agrees: true }, read: [2] });
+  expect(walked(state, 3, messages)).toMatchObject({ at: { room: "design", place: { kind: "main" } }, read: [3] });
+  expect(walked(state, 2, []).at).toBeNull();
+});
+
 test("a kept message agrees with what is found, in whole channels and in ones saved in the middle", () => {
   for (let seed = 1; seed <= 8; seed++) {
     const { messages, times } = stream(seed, 140);

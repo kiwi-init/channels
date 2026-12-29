@@ -30,13 +30,14 @@ export async function whereIs(run: Reader, seq: number): Promise<Whereabouts> {
   return step.value
 }
 
-async function beside(run: Reader, at: Whereabouts, seq: number): Promise<boolean> {
+async function beside(run: Reader, at: Whereabouts, room: string | undefined, seq: number): Promise<Whereabouts | null> {
   try {
     const other = await whereIs(run, seq)
-    return other.agrees && placeKey(other.place) === placeKey(at.place) && (other.room ?? at.room) === (at.room ?? other.room)
+    const same = other.agrees && placeKey(other.place) === placeKey(at.place) && (room === undefined || other.room === undefined || other.room === room)
+    return same ? other : null
   } catch {
     // The answer still goes to the message on the card; a second one that can't be opened is left out.
-    return false
+    return null
   }
 }
 
@@ -46,8 +47,14 @@ export async function answerAt(run: Reader, m: Wire, also: readonly number[] = [
   const route = threadRoute(run.state, run.me, at, [m.from])
   if ("refused" in route) throw new Rejected(t("live.channel.theirs"))
   const re = [m.seq]
-  for (const seq of also) if (!re.includes(seq) && (await beside(run, at, seq))) re.push(seq)
-  return { ...roomOnly(at.room), ...route, re }
+  let room = at.room
+  for (const seq of also) {
+    const other = re.includes(seq) ? null : await beside(run, at, room, seq)
+    if (!other) continue
+    re.push(seq)
+    room ??= other.room
+  }
+  return { ...roomOnly(room), ...route, re }
 }
 
 export async function placeOf(run: Reader, seq: number): Promise<Where> {

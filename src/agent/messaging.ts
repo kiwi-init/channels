@@ -8,6 +8,7 @@ import { mergeCard, movedCard, sameCard, type Where } from "../card.ts";
 import { here, realSession, type Here } from "../seats.ts";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
 import { eachLive, OfflineReads, RelayError, type Live, type Refused, type SendOptions } from "@kiwi/core/client.ts";
+import type { LocalFile } from "../attach.ts";
 import { Cursor } from "../config.ts";
 import { cardLine } from "@kiwi/core/format.ts";
 import { changeTo, mentionsOf } from "@kiwi/core/changes.ts";
@@ -101,6 +102,10 @@ const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is se
 
 const answeringKey = (seq: number): string => `answering #${seq}`;
 
+interface Attaching {
+  attach?: readonly LocalFile[];
+}
+
 interface Sent {
   seq: number;
   under?: { answer: number; by: string };
@@ -145,37 +150,51 @@ export class SessionMessaging extends SessionListen {
     });
   }
 
-  readonly send = Effect.fn("AgentSession.send")(
-    { self: this },
-    function* (this: SessionMessaging, body: string, opts: SendOptions = {}) {
+  private uploaded(opts: Attaching & Pick<SendOptions, "files">) {
+    return Effect.gen({ self: this }, function* () {
+      const files = [...(opts.files ?? []), ...(yield* Effect.forEach(opts.attach ?? [], (f) => this.ch.fx.putFile(f.name, f.mime, f.bytes)))];
+      return files.length ? { files } : {};
+    });
+  }
+
+  private cleared(opts: SendOptions) {
+    return Effect.gen({ self: this }, function* () {
       const to = yield* this.resolveTo(opts.to);
       yield* this.mayI({ kind: opts.kind ?? "msg", ev: opts.ev, to });
       const { messages, state } = yield* this.state();
       const named = opts.ev ? undefined : yield* this.roomId(opts.room, state);
       const parent = !opts.ev && opts.re?.length ? yield* this.whereAll(opts.re, messages, state) : undefined;
+      if (opts.room !== undefined && parent?.room !== undefined && parent.room !== named)
+        return yield* new Rejected(`#${opts.re?.[0]} is in another room than the one named, and a reply stays in its message's room: nothing was sent (leave the room out)`);
       const room = parent?.room ?? named;
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
       const thread = parent ? yield* this.inPlace(parent, to, state) : {};
-      const sending = { ...opts, to, room, ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) };
-      const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
-      return seq;
+      return { state, parent, sending: { ...opts, to, room, ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) } };
+    });
+  }
+
+  readonly send = Effect.fn("AgentSession.send")(
+    { self: this },
+    function* (this: SessionMessaging, body: string, { attach = [], ...opts }: SendOptions & Attaching = {}) {
+      const { state, sending } = yield* this.cleared(opts);
+      const files = yield* this.uploaded({ ...opts, attach });
+      return yield* this.ch.fx.send(body, { ...sending, ...files, wake: wakeList(state, this.me, sending) });
     },
     oneLook,
   );
 
   readonly sendToDoc = Effect.fn("AgentSession.sendToDoc")(
     { self: this },
-    function* (this: SessionMessaging, text: string, at: DocPlace, opts: SendOptions = {}) {
-      const to = yield* this.resolveTo(opts.to);
-      yield* this.mayI({ kind: "msg", to });
-      const { messages, state } = yield* this.state();
-      const parent = yield* this.whereAll(opts.re ?? [], messages, state);
-      if (parent) yield* this.inPlace(parent, to, state);
+    function* (this: SessionMessaging, text: string, at: DocPlace, { attach = [], ...opts }: SendOptions & Attaching = {}) {
+      const { state, parent } = yield* this.cleared(opts);
+      if (parent && docPlaceOf(state, { parent, ...(opts.room === undefined ? {} : { room: opts.room }) })?.key !== at.key)
+        return yield* new Rejected(`#${opts.re?.[0]} is in another conversation than this shared doc: nothing was sent`);
       const body = opts.re?.length ? text : addressed(text, opts.to);
-      const id = yield* this.postedBlock(body, at, opts.imgs, opts.files);
-      return yield* this.send(body, { ...opts, block: { th: at.th, id } }).pipe(Effect.tapError(() => this.unwrite(at, id)));
+      const files = yield* this.uploaded({ ...opts, attach });
+      const id = yield* this.postedBlock(body, at, opts.imgs, files.files);
+      return yield* this.send(body, { ...opts, ...files, block: { th: at.th, id } }).pipe(Effect.tapError(() => this.unwrite(at, id)));
     },
     oneLook,
   );
@@ -295,7 +314,15 @@ export class SessionMessaging extends SessionListen {
 
   readonly replyPlaced = Effect.fn("AgentSession.replyPlaced")(
     { self: this },
-    function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, intoDoc = false) {
+    function* (
+      this: SessionMessaging,
+      seq: number,
+      body: string,
+      kind: Kind = "msg",
+      imgs?: ImageAttachment[],
+      { attach = [], ...extra }: Pick<SendOptions, "settled" | "files"> & Attaching = {},
+      intoDoc = false,
+    ) {
       const { messages, state } = yield* this.state();
       const orig = yield* this.message(seq, messages);
       if (!orig) return yield* new Rejected(`no message #${seq}`);
@@ -307,8 +334,9 @@ export class SessionMessaging extends SessionListen {
       const parent = yield* this.whereIs(seq, messages, state);
       const thread = yield* this.inPlace(parent, to, state);
       const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
-      const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
-      const replying = { to, kind, re: [seq], side: true, imgs, room: parent.room, ...thread, ...extra, ...(block ? { block } : {}) };
+      const files = yield* this.uploaded({ ...extra, attach });
+      const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, files.files) } : undefined;
+      const replying = { to, kind, re: [seq], side: true, imgs, room: parent.room, ...thread, ...extra, ...files, ...(block ? { block } : {}) };
       const me = state.members.get(this.me);
       const shared = orig.from !== this.me && !(orig.to?.length === 1 && orig.to[0] === this.me) && !(me && isPerson(me));
       const asked = state.lead === this.me || !!orig.to?.includes(this.me) || mentionsOf(orig.body).has(this.me.toLowerCase());

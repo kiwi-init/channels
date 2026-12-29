@@ -137,7 +137,7 @@ export const messageCommands: Record<string, Command> = {
           );
         const to = (parent && (yield* s.inPlace(parent, yield* s.resolveTo(given, state), state)).to) ?? given;
         const imgs = yield* images;
-        const files = yield* attachments(s);
+        const attach = yield* attachments;
         const asking = opt.ask || !!opt.wait;
         const landing = {
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
@@ -157,7 +157,7 @@ export const messageCommands: Record<string, Command> = {
             room,
             ...(re.length ? { re } : {}),
             imgs,
-            ...(files?.length ? { files } : {}),
+            attach,
             ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           });
           out(`sent #${seq}${wentTo(chosen)}, into its shared doc`);
@@ -170,7 +170,7 @@ export const messageCommands: Record<string, Command> = {
           kind: asking && !opt.kind ? "ask" : kind,
           ...(re.length ? { re } : {}),
           imgs,
-          ...(files?.length ? { files } : {}),
+          attach,
           room,
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           ...(chosen.dm ? { dm: true } : {}),
@@ -199,9 +199,9 @@ export const messageCommands: Record<string, Command> = {
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
         const imgs = yield* images;
-        const files = yield* attachments(s);
+        const attach = yield* attachments;
         const { messages, state } = yield* s.state();
-        const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, true);
+        const placed = yield* s.replyPlaced(seq, body, kind, imgs, { attach }, true);
         out(`sent #${placed.seq}`);
         if (placed.under) out(`${placed.under.by} answered #${seq} first (#${placed.under.answer}): yours went under that answer`);
         const orig = messages.find((m) => m.seq === seq);

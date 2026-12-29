@@ -30,7 +30,10 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
   for (let step = 0; step < THREAD_STEPS; step++) {
     const place = state.placeOf.get(up);
     const root = state.threadOf.get(up);
-    if (place && root !== undefined && state.threadOf.get(root) === root) return found(root, state.roomOf.get(up), place);
+    if (place && root !== undefined && state.threadOf.get(root) === root) {
+      const room = state.roomOf.get(up) ?? state.roomOf.get(root);
+      if (room !== undefined || place.kind !== "main") return found(root, room, place);
+    }
     if (root !== undefined && root < up) {
       up = root;
       continue;

@@ -144,6 +144,7 @@ export default {
   "chat.doc.editor.too.old": "更新版本的 Channels 在此写入。你可以阅读；切换到新界面后即可输入。",
   "chat.doc.editor.switch": "切换",
   "chat.doc.editor.didnt.open": "共享文档未能打开：{why}",
+  "chat.doc.editor.chat.changed": "未发送：检查回复时聊天已切换。你写的内容保留在原处。",
   "chat.doc.editor.not.sent": "未发送：{why}",
   "chat.doc.editor.upload.failed": "有文件无法上传",
   "chat.doc.media.gone": "{name} 已不可用",

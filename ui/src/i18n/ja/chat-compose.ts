@@ -144,6 +144,7 @@ export default {
   "chat.doc.editor.too.old": "新しい Channels がここに書き込んでいます。閲覧はできます。新しい表示にすると入力できます。",
   "chat.doc.editor.switch": "切り替え",
   "chat.doc.editor.didnt.open": "共有ドキュメントを開けませんでした: {why}",
+  "chat.doc.editor.chat.changed": "送信できませんでした: 返信の確認中にチャットが変わりました。入力した内容は元の場所に残っています。",
   "chat.doc.editor.not.sent": "送信できませんでした: {why}",
   "chat.doc.editor.upload.failed": "ファイルをアップロードできませんでした",
   "chat.doc.media.gone": "{name} はもう利用できません",

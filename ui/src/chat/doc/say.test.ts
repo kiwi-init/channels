@@ -207,7 +207,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     const [block] = blocksOf(live.doc)
@@ -225,7 +230,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     expect(posts[0]!.media).toEqual({
@@ -239,7 +249,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const { live, posts, open } = liveFor("jow")
     const pdf: Upload = { name: "notes.pdf", mime: "application/pdf", data: "JVBERi0=" }
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("the notes", null, () => {}, putAll([pdf, png], media))
+    live.say(
+      "the notes",
+      null,
+      () => {},
+      () => putAll([pdf, png], media)
+    )
     open()
     await wait(5)
     expect(posts[0]!.text.split("\n").toSorted()).toEqual(["[file: notes.pdf]", "the notes"])
@@ -250,7 +265,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a picture sent with no words posts no words", async () => {
     const { live, posts, open } = liveFor("jow")
     const png: Upload = { name: "shot.png", mime: "image/png", data: "iVBORw==" }
-    live.say("", null, () => {}, putAll([png], media))
+    live.say(
+      "",
+      null,
+      () => {},
+      () => putAll([png], media)
+    )
     await wait(5)
     open()
     await wait(5)
@@ -273,7 +293,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a file that doesn't upload takes the line out of the doc and gives it back", async () => {
     const { live, posts, open } = liveFor("jow")
     const back: string[] = []
-    live.say("the notes", null, (t) => back.push(t), Promise.reject(new Error("no room")))
+    live.say(
+      "the notes",
+      null,
+      (t) => back.push(t),
+      () => Promise.reject(new Error("no room"))
+    )
     open()
     await wait(5)
     expect(blocksOf(live.doc)).toEqual([])
@@ -333,7 +358,12 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       () => Promise.resolve(null)
     )
     live.say("first", null, (t) => back.push(t))
-    live.say("uploading", null, (t) => back.push(t), new Promise<readonly BlockMedia[]>((done) => (uploaded = done)))
+    live.say(
+      "uploading",
+      null,
+      (t) => back.push(t),
+      () => new Promise<readonly BlockMedia[]>((done) => (uploaded = done))
+    )
     await wait(5)
     ;(on as ((e: DocEvent) => void) | null)?.({ _tag: "Failed", error: { kind: "relay", status: 403, message: "read-only", tag: "ReadOnly" } })
     await wait(5)
@@ -350,7 +380,9 @@ describe("the composer writes into the thread's doc (T5115)", () => {
   test("a doc a newer app writes takes no line from this one", async () => {
     const { live, posts, open } = liveFor("jow")
     raiseWriterFloor(live.doc, DOC_LEVEL + 1)
-    expect(live.say("from an older app", null, () => {})).toBe(false)
+    let uploads = 0
+    const upload = () => (uploads++, Promise.resolve([]))
+    expect([live.say("from an older app", null, () => {}, upload), uploads]).toEqual([false, 0])
     open()
     await wait(0)
     expect(blocksOf(live.doc)).toEqual([])
@@ -360,13 +392,14 @@ describe("the composer writes into the thread's doc (T5115)", () => {
 })
 
 describe("a reply said into a doc is checked before anything is written", () => {
-  function doc(ok: boolean, takes = true, says = true) {
+  function doc(ok: boolean, takes = true, says = true, shown = true) {
     const did: string[] = []
     const say = checkedSay({
       takes: () => takes,
+      shown: () => shown,
       say: (text) => (did.push(`said ${text}`), says),
       answers: async (re) => (did.push(`checked ${re}`), ok),
-      send: (text, reply) => void did.push(`sent ${text} under ${reply.re}`),
+      changed: () => void did.push("told"),
     })
     const back = (text: string, files: readonly Upload[]) => void did.push(`back ${text} with ${files.length}`)
     const file: Upload = { name: "a.png", mime: "image/png", data: "" }
@@ -389,12 +422,16 @@ describe("a reply said into a doc is checked before anything is written", () => 
     expect(d.did).toEqual(["checked 12", "said words", "said words"])
   })
 
-  test("a doc that takes no words leaves it to the composer, and one that closes meanwhile sends it as a message", async () => {
+  test("a doc that takes no words leaves it to the composer, and one that closed or left the screen meanwhile gives everything back", async () => {
     const shut = doc(true, false)
     expect([shut.say(12), shut.did]).toEqual([false, []])
     const closing = doc(true, true, false)
     closing.say(12)
     await settled()
-    expect(closing.did).toEqual(["checked 12", "said words", "sent words under 12"])
+    expect(closing.did).toEqual(["checked 12", "said words", "told", "back words with 1"])
+    const left = doc(true, true, true, false)
+    left.say(12)
+    await settled()
+    expect(left.did).toEqual(["checked 12", "told", "back words with 1"])
   })
 })

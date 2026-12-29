@@ -144,6 +144,7 @@ export default {
   "chat.doc.editor.too.old": "새 버전의 Channels가 여기에 씁니다. 읽을 수는 있으며, 새 화면으로 바꾸면 다시 입력할 수 있습니다.",
   "chat.doc.editor.switch": "전환",
   "chat.doc.editor.didnt.open": "공유 문서를 열지 못했습니다: {why}",
+  "chat.doc.editor.chat.changed": "보내지 못함: 답장을 확인하는 동안 대화가 바뀌었습니다. 작성한 내용은 원래 자리에 남아 있습니다.",
   "chat.doc.editor.not.sent": "보내지 못함: {why}",
   "chat.doc.editor.upload.failed": "파일을 업로드하지 못했습니다",
   "chat.doc.media.gone": "{name}은(는) 더 이상 사용할 수 없습니다",

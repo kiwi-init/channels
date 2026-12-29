@@ -126,6 +126,64 @@ describe("a kept place is checked like any other", () => {
     expect(await last()).toMatchObject({ body: "both", re: [one, two] });
   });
 
+  test("an event without a room never decides where an answer to several goes", async () => {
+    const dunlin = await seat("dunlin");
+    for (const id of ["design", "plans"]) await s.ownerCh.send("a room", { kind: "event", ev: { op: "room.create", id, name: id } });
+    const task = await run(dunlin.taskAdd("a task"));
+    const event = await s.ownerCh.send("waits", { kind: "event", ev: { op: "task.wait", task, reason: "an answer" } });
+    const design = await s.ownerCh.send("in design", { room: "design" });
+    const plans = await s.ownerCh.send("in plans", { room: "plans" });
+    const general = await s.ownerCh.send("in general");
+    const { state, messages } = await run(dunlin.state());
+    expect([state.placeOf.get(event), state.roomOf.get(event)]).toEqual([{ kind: "main" }, undefined]);
+    expect((await run(dunlin.whereAll([event], messages, state)))?.room).toBeUndefined();
+    for (const re of [
+      [event, design],
+      [design, event],
+    ]) {
+      await run(dunlin.send("both", { re }));
+      expect(await last()).toMatchObject({ body: "both", re, room: "design" });
+      await refused(dunlin.send("both", { re, room: "plans" }), "in another room than the one named");
+      await refused(dunlin.sendToDoc("both", { key: "main", th: "th" }, { re }), "in another conversation than this shared doc");
+    }
+    await refused(dunlin.send("all", { re: [event, design, plans] }), `#${plans} is in another conversation than #${design}`);
+    await refused(dunlin.send("all", { re: [event, general, plans] }), `#${plans} is in another conversation than #${general}`);
+    await run(dunlin.send("alone", { re: [event], room: "plans" }));
+    expect(await last()).toMatchObject({ body: "alone", room: "plans" });
+  });
+
+  test("an event that can't be opened takes no answer, also when its place is kept", async () => {
+    const plover = await seat("plover");
+    const task = await run(plover.taskAdd("a task"));
+    const event = await s.ownerCh.send("waits", { kind: "event", ev: { op: "task.wait", task, reason: "an answer" } });
+    await savedAt(plover, event, 1);
+    const inside = plover as unknown as Inside;
+    const open = inside.message;
+    inside.message = (seq, held) => (seq === event ? Effect.succeed(null) : open(seq, held));
+    expect((await run(plover.state())).state.placeOf.get(event)).toEqual({ kind: "main" });
+    await refused(plover.send("seen", { re: [event] }), "can't be opened here");
+  });
+
+  test("a file is uploaded only once the message may go", async () => {
+    const knot = await seat("knot");
+    const finch = await s.ownerCh.send("for someone else", { to: ["ruff"], dm: true });
+    const open = await s.ownerCh.send("for all");
+    let uploads = 0;
+    const put = knot.ch.fx.putFile;
+    knot.ch.fx.putFile = (...given) => (uploads++, put.apply(knot.ch.fx, given));
+    const attach = [{ name: "a.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) }];
+    const words = "in a direct thread between two others";
+    await refused(knot.send("here", { re: [finch], attach }), words);
+    await refused(knot.sendToDoc("here", { key: "main", th: "th" }, { re: [finch], attach }), words);
+    await refused(knot.replyPlaced(finch, "here", "msg", undefined, { attach }, true), words);
+    await refused(knot.replyPlaced(999_999, "here", "msg", undefined, { attach }, true), "no message #999999");
+    await refused(knot.send("here", { task: 999_999, attach }), "no task");
+    expect(uploads).toBe(0);
+    await run(knot.replyPlaced(open, "here", "msg", undefined, { attach }));
+    expect((await last()).files?.map((f) => f.name)).toEqual(["a.txt"]);
+    expect(uploads).toBe(1);
+  });
+
   test("an edit is refused where an answer is, and a delete still goes out", async () => {
     const ibis = await seat("ibis");
     const asked = await run(ibis.send("which one?", { to: ["jon"], dm: true }));
