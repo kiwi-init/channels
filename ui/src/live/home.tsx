@@ -1,5 +1,5 @@
 import "~/i18n/en/live-later"
-import { memo, useCallback, useLayoutEffect, useMemo } from "react"
+import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react"
 
 import { useKnownChannels } from "@kiwi/channel/list.ts"
 import { loadMember, type StoredMember } from "@kiwi/channel/store.ts"
@@ -8,8 +8,8 @@ import { useSecrets } from "@kiwi/secrets/secrets.ts"
 import { homeOf } from "~/home"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { sendOptions } from "~/live/channel"
-import { dmRoomOf } from "~/live/dm"
+import { sendWhole } from "~/live/channel"
+import { dmsOnce } from "~/live/dm"
 import { asksOf, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard } from "~/live/board"
@@ -17,7 +17,7 @@ import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent, newSendId, nextUnsentKey } from "~/live/unsent"
+import { changeUnsent, newSendId, nextUnsentKey, pendingOf } from "~/live/unsent"
 import { refusal } from "~/live/refused"
 import { backWords, composerKey, giveBack } from "~/chat/drafts"
 import { stashText } from "~/chat/stash"
@@ -29,6 +29,33 @@ export function HomeMembers({ except = null }: { except?: string | null }) {
   const { channels } = useSecrets()
   const members = useMemo(() => channels.flatMap((c) => (c.code && c.access && !c.relay ? (loadMember(c.code) ?? []) : [])).filter((m) => !m.relay), [channels])
   return members.filter((m) => m.code !== except).map((m) => <HomeMember key={m.code} member={m} />)
+}
+
+type Sender = Parameters<typeof sendWhole>[0] & Pick<Run, "code" | "roomId"> & { title: string }
+
+export async function postFromHome(from: Sender, where: Where, text: string, opts: SendExtras): Promise<number> {
+  const { code, roomId, title } = from
+  if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
+  const body = text.trim()
+  const id = opts.id ?? newSendId()
+  try {
+    return await sendWhole(from, where, body, id, opts)
+  } catch (err) {
+    const refused = refusal(err)
+    if (refused !== null) {
+      if (opts.block || opts.keptInBox) {
+        announce(t("live.home.refused", { title, text: refused }), "error")
+        throw err
+      }
+      const images = opts.images ?? []
+      announce(t("live.home.refused", { title, text: backWords(refused, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length) }), "error")
+      throw err
+    }
+    const why = err instanceof Error ? err.message : String(err)
+    changeUnsent(roomId, (list) => [...list, { ...pendingOf(nextUnsentKey(), where, body, id, opts), failed: why }])
+    announce(t("live.home.not.sent", { title, why }), "error")
+    throw err
+  }
 }
 
 const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }) {
@@ -64,30 +91,10 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     [code, title, lead, people, asks.asks, specs, tasks, nicknames, ready]
   )
 
+  const [dmOnce] = useState(dmsOnce)
   const post = useCallback(
-    async (where: Where, text: string, opts: SendExtras): Promise<number> => {
-      if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
-      const body = text.trim()
-      const room = where.kind === "dm" ? dmRoomOf(state, me, where.with) : undefined
-      const id = opts.id ?? newSendId()
-      const re = opts.replyTo ?? opts.inThread
-      try {
-        if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
-        return await send(body, room ? { kind: "msg", room, id, cid: id } : sendOptions(state, messages, me, where, body, { ...opts, id }))
-      } catch (err) {
-        const refused = refusal(err)
-        if (refused !== null) {
-          const images = opts.images ?? []
-          announce(t("live.home.refused", { title, text: backWords(refused, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length) }), "error")
-          throw err
-        }
-        const why = err instanceof Error ? err.message : String(err)
-        changeUnsent(roomId, (list) => [...list, { key: nextUnsentKey(), where, text: body, at: Date.now(), id, failed: why }])
-        announce(t("live.home.not.sent", { title, why }), "error")
-        throw err
-      }
-    },
-    [state, messages, me, send, roomId, title, code, ch]
+    (where: Where, text: string, opts: SendExtras): Promise<number> => postFromHome({ ch, code, dmOnce, me, messages, people, roomId, roster, send, state, title }, where, text, opts),
+    [state, messages, me, send, roomId, title, code, ch, dmOnce, people, roster]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))

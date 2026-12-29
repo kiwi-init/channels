@@ -250,7 +250,7 @@ export class LiveDoc implements Shared {
     return true
   }
 
-  private post(b: Finished, failed: () => void = () => giveBackBlock(b.id)): void {
+  private post(b: Finished, failed: () => void = () => void giveBackBlock(b.id)): void {
     if (!this.poster) return
     if (this.gaveUp) failed()
     else if (this.opened === null) this.unposted.push({ b, failed })

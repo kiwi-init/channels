@@ -11,7 +11,7 @@ import { blockAfter, blocks, startBlock } from "~/chat/doc/blocks"
 import { docFeed } from "~/chat/doc/feed-of"
 import { giveBackBlock, onGiveBack } from "~/chat/doc/give-back"
 import type { Pending } from "~/live/map"
-import { unsentBlock } from "~/live/unsent"
+import { changeUnsent, unsentIn, unsentToDraft } from "~/live/unsent"
 import { LiveDoc } from "~/chat/doc/live"
 import { postFinished, type Finished } from "~/chat/doc/post"
 import { FRAGMENT, isBack, isSent, schema } from "~/chat/doc/schema"
@@ -259,10 +259,11 @@ describe("a person's block posts as their message when they press Enter", () => 
       { key: 7, where: { kind: "main" } as Pending["where"], text: "ship it", at: 1, failed: "offline", block: { th: "th1", id } },
       { key: 8, where: { kind: "main" } as Pending["where"], text: "not a doc line", at: 2, failed: "offline" },
     ]
-    expect(unsentBlock(failed, 8)).toBeNull()
-    const back = unsentBlock(failed, 7)
-    if (!back) throw new Error("no block")
-    giveBackBlock(back)
+    changeUnsent("doc-room", () => failed)
+    unsentToDraft("doc-room", 8, giveBackBlock)
+    expect(blocksOf(doc).find((b) => b.id === id)?.sent ?? false).toBe(true)
+    unsentToDraft("doc-room", 7, giveBackBlock)
+    expect(unsentIn("doc-room")).toEqual([])
     expect(blocksOf(doc).find((b) => b.id === id)?.sent ?? false).toBe(false)
     doc.transact(() => threadOf(doc).delete(threadOf(doc).length - 1, 1))
     start(doc, "jow")
@@ -340,7 +341,7 @@ describe("Back to draft keeps the line in the doc, so it's never resent (T1678)"
   test("a send the channel refuses comes back the same way: the line below goes out alone, and the editor hears it (T1401)", async () => {
     const posts: string[] = []
     const heard: string[] = []
-    const off = onGiveBack((block) => heard.push(block))
+    const off = onGiveBack((block) => heard.push(block) === 0)
     let refuse = true
     let open: ((e: DocEvent) => void) | null = null
     const live = new LiveDoc(

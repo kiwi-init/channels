@@ -517,6 +517,7 @@ export interface Pending {
   replyTo?: number
   seq?: number
   failed?: string
+  held?: true
   images?: Upload[]
   lostImages?: true
   id?: string
@@ -720,6 +721,7 @@ export function messagesOf(
       text: wrote(p.text),
       where: p.where,
       ...(p.failed !== undefined ? { failed: p.failed } : { pending: true }),
+      ...(p.held ? { held: true as const } : {}),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...pendingSpecMark(state, marks, p),
