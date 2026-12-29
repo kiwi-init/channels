@@ -134,7 +134,8 @@ fn next_start(why: Option<&Start>) -> Option<Start> {
     match why {
         None => Some(Start::First),
         Some(Start::First) => Some(Start::Messages),
-        Some(Start::Messages) => Some(Start::Doc),
+        Some(Start::Messages) => Some(Start::Said),
+        Some(Start::Said) => Some(Start::Doc),
         Some(Start::Doc) => Some(Start::Due("stand up".into())),
         Some(Start::Due(_)) => Some(Start::Again(0)),
         Some(Start::Again(_)) => Some(Start::Retry(0)),
@@ -166,7 +167,7 @@ fn every_reason_a_turn_can_start_respects_the_hold_of_a_blocked_agent() {
     let mut last = None;
     while let Some(why) = next_start(last.as_ref()) {
         let (held, over, person, working) = match &why {
-            Start::First => (Try::Now, Try::Now, Try::Now, Try::Now),
+            Start::First | Start::Said => (Try::Now, Try::Now, Try::Now, Try::Now),
             Start::Messages | Start::Doc | Start::Due(_) => {
                 (Try::Later, Try::Now, Try::Now, Try::Now)
             }
@@ -1540,6 +1541,12 @@ async fn who_a_message_is_for_is_decided_by_the_one_rule_for_an_agent_and_for_th
         pause(300).await;
         assert_eq!(s.asks().len(), asked, "lead: {lead}, to {to}: {body}");
     }
+    s.read_all().await;
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "from an agent").await;
+    s.wake();
+    s.until_asked(asked + 1).await;
+    assert!(s.last_told().contains("A message waits for you"));
     s.stop();
 }
 
@@ -1570,14 +1577,15 @@ async fn a_look_that_fails_starts_no_turn_and_is_tried_again_until_it_can_tell()
     pause(400).await;
     assert_eq!(s.turns(), 1, "a schedule needs no relay, a message does");
     s.line(Line::Open);
-    s.until_asked(2).await;
+    s.until_asked(3).await;
     pause(400).await;
     assert_eq!(
         s.turns(),
-        2,
-        "one turn, once it can tell, with no new message"
+        3,
+        "its instructions, then the person's words, once it can tell"
     );
-    assert!(s.last_ask().contains("`kiwi listen --now`"));
+    assert!(s.asks()[1].contains(kiwi_core::brief::TALK));
+    assert!(s.last_told().ends_with("): for the lead"));
     s.stop();
 }
 
@@ -1719,7 +1727,7 @@ async fn the_session_of_an_agent_kiwi_started_as_it_works() {
 
     s.mark("go");
     s.until_doing(&json!(["idle", null])).await;
-    let read = crate::agent_session::read(s.home.path(), &env, &seat, 50, None);
+    let read = crate::agent_session::read(s.home.path(), &env, &seat, 50, None, &[]);
     let rows = read["rows"].as_array().unwrap();
     let tool = rows.iter().find(|r| r["kind"] == "tool").unwrap();
     assert_eq!(tool["state"], "done", "{read}");

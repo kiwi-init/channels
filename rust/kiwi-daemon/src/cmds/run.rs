@@ -869,13 +869,11 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &req.name,
                         &req.alias,
-                        None,
                         now_ms(),
-                        "kiwi",
                         crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
                             .as_deref(),
                     );

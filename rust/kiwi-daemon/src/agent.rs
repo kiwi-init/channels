@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 /// Messages kept in memory per agent, for `listen` catch-up.
 pub const INBOX_KEEP: usize = 500;
 pub const UNREAD_MESSAGES: &str = "unread messages";
+pub const SAID: &str = "a person wrote to you";
 pub const DOC_LINE: &str = "someone wrote to you in a shared doc";
 /// A wake waits this long for more messages to arrive (WAKE_DELAY_MS).
 pub const WAKE_DELAY: Duration = Duration::from_secs(2);
@@ -128,6 +129,7 @@ pub trait Harness: Send + Sync + 'static {
         None
     }
     fn park(&self, _channel: &str, _agent: &str) {}
+    fn unheard(&self, _channel: &str, _agent: &str, _why: &str) {}
     /// The agent's seat was removed (or its room closed): its harness stops and the seat's
     /// hold is given back, as `kiwi run` exits on a fatal answer.
     fn seat_gone(&self, channel: &str, agent: &str, _token: Option<&str>) {
@@ -217,6 +219,7 @@ pub enum Ctl {
     /// A schedule came due: wake the agent with this text.
     Due(String),
     Brief(kiwi_core::brief::Briefing),
+    Said,
     /// Someone wrote to the agent in a shared doc (a doc wake was queued).
     DocWake,
     Older,
@@ -606,6 +609,7 @@ async fn run(
             c = ctl.recv() => match c {
                 Some(Ctl::Due(text)) => pending.now.push((text, None)),
                 Some(Ctl::Brief(brief)) => pending.now.push((brief.text, Some(brief.standing))),
+                Some(Ctl::Said) => pending.now.push((SAID.into(), None)),
                 Some(Ctl::DocWake) => {
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
@@ -721,7 +725,7 @@ async fn run(
                         pending.finding = Some((vec![ask], lookup));
                     } else {
                         let ok = harness.wake(ask.clone());
-                        record_wake(&h, &ask, ok);
+                        record_wake(&h, &harness, &ask, ok);
                     }
                 }
             }
@@ -732,7 +736,7 @@ async fn run(
                         ask.bin = Some(bin);
                         harness.wake(ask.clone())
                     });
-                    record_wake(&h, &ask, ok);
+                    record_wake(&h, &harness, &ask, ok);
                 }
             }
         }
@@ -806,7 +810,12 @@ fn spread(agent: &str) -> Duration {
     Duration::from_millis(h.finish() % FIRST_LOOKS_MS)
 }
 
-fn record_wake(h: &AgentHandle, ask: &WakeAsk, ok: Result<(), String>) {
+fn record_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, ask: &WakeAsk, ok: Result<(), String>) {
+    if let Err(why) = &ok
+        && ask.why == SAID
+    {
+        harness.unheard(&ask.channel, &ask.agent, why);
+    }
     let mut s = h.state.lock().unwrap();
     s.wakes += 1;
     s.last_wake = Some(
