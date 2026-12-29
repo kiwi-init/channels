@@ -328,6 +328,7 @@ interface DeviceRevokeView {
 
 export interface DeviceNewsView {
   links: DeviceLink[];
+  branches?: DeviceLink[][];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
   unsent?: UnsentList;
