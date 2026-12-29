@@ -197,6 +197,18 @@ try {
   if (await sent.getByText("Direct message", { exact: true }).count()) throw new Error("a message typed in the main chat went to the direct conversation");
   step(at);
 
+  at = "the orchestrator's reply shows once, under what you said";
+  const answer = "all good from the orchestrator";
+  await kiwi(["-c", NAME, "--as", AGENT, "send", `@${owner} ${answer}`]);
+  const reply = page.locator(".msg", { hasText: answer });
+  await reply.waitFor({ timeout: 15000 });
+  const order = await page.locator(".msg").allInnerTexts();
+  const [askedAt, answeredAt] = [order.findIndex((m) => m.includes(typed)), order.findIndex((m) => m.includes(answer))];
+  if (askedAt < 0 || answeredAt < askedAt) throw new Error(`the reply is row ${answeredAt}, the message it answers row ${askedAt}`);
+  if ((await reply.count()) !== 1) throw new Error(`the reply shows ${await reply.count()} times`);
+  if (await page.getByText("Not in the channel yet").count()) throw new Error("a message that reached the channel says it hasn't");
+  step(at);
+
   at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
   await rail.getByRole("button", { name: "Board" }).click();
   await page.locator(".v2-specs-new").click();

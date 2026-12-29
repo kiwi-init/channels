@@ -28,6 +28,8 @@ export const SHOTS: Record<string, Shot> = {
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
   "lead-session": { scenario: "lead-session", channel: "kiwi" },
   "lead-rest": { scenario: "lead-rest", channel: "kiwi" },
+  "lead-direct": { scenario: "lead-direct", channel: "kiwi" },
+  "lead-detour": { scenario: "lead-detour", channel: "kiwi" },
   "agent-session": { scenario: "agent-session", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
   "lead-busy": { scenario: "lead-busy", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
   "side-unread": { scenario: "side-unread", channel: "kiwi" },

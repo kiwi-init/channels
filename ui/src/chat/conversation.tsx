@@ -353,7 +353,7 @@ function Feed({
   const proposal = general ? channel.proposal : undefined
   const through = compact?.through
   const [earlier, setEarlier] = useState(false)
-  const unfolded = useMemo(() => (through === undefined || earlier ? all : all.filter((m) => m.seq > through)), [all, through, earlier])
+  const unfolded = useMemo(() => (through === undefined || earlier ? all : all.filter((m) => m.seq < 0 || m.seq > through)), [all, through, earlier])
   const chatter = useMemo(() => (where.kind === "room" ? chatterRuns(channel, unfolded) : new Map<number, ChatterRun>()), [channel, unfolded, where.kind])
   const [shownChatter, setShownChatter] = useState<ReadonlySet<number>>(() => new Set())
   const toggleChatter = useCallback(

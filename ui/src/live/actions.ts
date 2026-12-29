@@ -92,6 +92,7 @@ export function makeActions(): Actions {
       }),
     loadImage: (code, spot) => loadPicture(code, spot),
     discard: (code, seq) => attempt(t("live.actions.remove.failed"), async () => need(code).discard(-seq)),
+    takeBack: (code, id) => attempt(t("live.actions.not.taken.back"), () => need(code).takeBack(id)),
     leaveRoom: (code, room) =>
       attempt(t("live.actions.leave.room.failed"), async () => {
         await (await manage()).leaveRoom(code, room)
