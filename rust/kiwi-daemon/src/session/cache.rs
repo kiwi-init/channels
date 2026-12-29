@@ -5,6 +5,7 @@
 use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
+use kiwi_proto::halves;
 use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,9 +36,7 @@ fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
 
 fn files_hold_private(files: &BTreeMap<String, String>) -> bool {
     let log = files.get("").map(|t| parse_log(t)).unwrap_or_default();
-    let base = files
-        .get(".base")
-        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let base = files.get(".base").and_then(|t| halves::parse(t));
     holds_private(&log, base.as_ref())
 }
 
@@ -48,7 +47,7 @@ fn base_n(b: &Value) -> i64 {
 fn parse_log(text: &str) -> Vec<Value> {
     let by_seq: BTreeMap<i64, Value> = text
         .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(halves::parse)
         .filter_map(|m| seq_of(&m).map(|s| (s, m)))
         .collect();
     by_seq.into_values().collect()
@@ -720,7 +719,7 @@ impl Store {
             std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl{end}"))).ok()
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
-        let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let base = read(".base").and_then(|t| halves::parse(&t));
         let note = home.join("cache").join(format!("{room}.jsonl.unopened"));
         let noted = match std::fs::read(note) {
             Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),

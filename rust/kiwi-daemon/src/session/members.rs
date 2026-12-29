@@ -8,6 +8,7 @@ use super::relay_api::Refusal;
 use crate::keys::safe;
 use crate::store::{Result, Store};
 use kiwi_core::member_record::{self, RecordMember};
+use kiwi_proto::halves::Sent;
 use serde_json::Value;
 use std::path::Path;
 
@@ -95,7 +96,7 @@ pub async fn members(
         let keeps_gone = is_owner && pk != a.owner_pk;
         let read = a.key(e).and_then(|key| {
             let raw = kiwi_proto::crypto::open_with(key, rec, &member_record::record_ad(&room))?;
-            member_record::read_record(&raw, &room, &pk, &a.owner_pk, kiwi_proto::identity::verify)
+            member_record::read_record(&raw, &room, &pk, &a.owner_pk, Sent::verify)
         });
         let opened = read.and_then(|r| {
             if r.signer == a.owner_pk {

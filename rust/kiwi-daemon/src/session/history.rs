@@ -137,16 +137,16 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
         env.get("iv").and_then(Value::as_str).ok_or(false)?,
         env.get("ct").and_then(Value::as_str).ok_or(false)?,
     );
-    let p = kiwi_proto::crypto::open(key, &a.room, iv, ct).ok_or(false)?;
-    if !p.is_object() {
+    let p = kiwi_proto::crypto::open_sent(key, &a.room, iv, ct).ok_or(false)?;
+    if !p.value.is_object() {
         return Err(true);
     }
     Ok(Opened {
         seq,
         rts: ts as i64,
         occ: env.get("occ").and_then(Value::as_str).map(str::to_string),
-        sig_ok: kiwi_proto::identity::verify(&p),
-        payload: p,
+        sig_ok: p.verify(),
+        payload: p.value,
     })
 }
 

@@ -1,4 +1,4 @@
-import { cutText } from "../whole-text.ts";
+import { cutText, whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -103,7 +103,7 @@ export class ChannelInfo {
       if (!t) return null;
       const opened = (yield* openSealed(this.ch, t)) as { what?: unknown; room?: unknown; name?: unknown; at?: unknown; pk?: string; sig?: string } | null;
       if (!opened || typeof opened.name !== "string") return null;
-      const name = opened.name.slice(0, 80);
+      const name = cutText(whole({ name: opened.name }).name, 80);
       if (!name) return null;
       const byOwner = opened.what === "channel-title" && opened.room === this.ch.roomId && opened.pk === this.ch.access.ownerPk && (yield* Effect.promise(() => verify(opened)));
       if (byOwner) {
