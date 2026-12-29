@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client"
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
 import { OpenMember } from "~/live/channel"
@@ -18,7 +19,8 @@ const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }]
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
-const state = fold([], roster, NOW)
+const answered = { v: 1, id: "m7", seq: 7, from: "jow", pk: "pk-jow", sigOk: true, ts: NOW, kind: "msg", body: "the plan" } as Wire
+const state = fold([answered], roster, NOW)
 
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
@@ -28,7 +30,7 @@ function handleOf(connection: "live" | "reconnecting", send: Answer): channels.C
     ch: { syncMarks: () => new Promise(() => {}) },
     connection,
     gone: null,
-    messages: [],
+    messages: [answered],
     reach: [],
     roster,
     rosterIn: true,

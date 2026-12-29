@@ -102,7 +102,7 @@ const opened = (ask: Wire) => {
 }
 
 beforeAll(async () => {
-  await Promise.all([import("~/live/rare"), import("~/live/manage")])
+  await Promise.all([import("~/live/rare"), import("~/live/manage"), import("~/live/where-is")])
 })
 
 afterEach(async () => {
@@ -186,6 +186,7 @@ describe("one pick sends one answer", () => {
   test("a channel closed after the relay took the answer, before it landed, frees the options for when it's back", async () => {
     const r = opened(choice)
     actions.answerQuestion("c", "1", "A: yes")
+    await settled()
     r.sent[0]?.ok(2)
     await settled()
     expect(off(r.card())).toBe(2)
@@ -198,6 +199,7 @@ describe("one pick sends one answer", () => {
   test("a channel closed while the answer is still going frees the options once the relay took it", async () => {
     const r = opened(choice)
     actions.answerQuestion("c", "1", "A: yes")
+    await settled()
     publish(null)
     r.sent[0]?.ok(2)
     await settled()
@@ -210,6 +212,7 @@ describe("one pick sends one answer", () => {
     r.atHome()
     publish(null)
     actions.answerQuestion("c", "1", "A: yes")
+    await settled()
     r.sent[0]?.ok(2)
     await settled()
     expect(off(r.card())).toBe(2)
@@ -221,6 +224,7 @@ describe("one pick sends one answer", () => {
   test("going from the open channel to Home in one step keeps the options off until the answer lands", async () => {
     const r = opened(choice)
     actions.answerQuestion("c", "1", "A: yes")
+    await settled()
     r.sent[0]?.ok(2)
     await settled()
     publish(null)

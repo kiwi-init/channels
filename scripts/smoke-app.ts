@@ -53,7 +53,7 @@ const said = async (as: string): Promise<Said[]> =>
 
 async function heardFrom(words: string): Promise<Said> {
   for (let i = 0; i < 50; i++) {
-    const got = (await said("bot")).find((m) => m.from === "smoke" && m.body?.includes(words));
+    const got = (await said("bot")).find((m) => m.from === me && m.body?.includes(words));
     if (got) return got;
     await Bun.sleep(200);
   }

@@ -1,4 +1,4 @@
-import { lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { lazy, type KeyboardEvent, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
@@ -243,6 +243,12 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }, [reading])
   const ready = !busy && (!!text.trim() || files.length > 0)
 
+  const stopOnEscape = (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return
+    e.preventDefault()
+    e.stopPropagation()
+    cancel()
+  }
   const putAway = () => {
     if (busy || !text.trim()) return
     stash.add(text)
@@ -412,12 +418,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
                 else putAway()
                 return
               }
-              if (busy) {
-                if (e.key !== "Escape") return
-                e.preventDefault()
-                e.stopPropagation()
-                return cancel()
-              }
+              if (busy) return stopOnEscape(e)
               if (e.key === "ArrowUp" && !options && !text && !files.length && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
                 const last = lastOwn(channel.messages, where, inThread)
                 if (last) {
