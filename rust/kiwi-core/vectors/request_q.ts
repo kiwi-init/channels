@@ -1,7 +1,7 @@
 import { formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
-import { requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
+import { inThread, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
 import type { ChannelState, Roster } from "../../../packages/core/src/state.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
@@ -24,7 +24,7 @@ const roster: Roster = [
   seat("max", { kind: "human", addsAgents: true, answersDecisions: true, managesAgents: true }),
 ];
 
-function written(): Message[] {
+function written(noted = false): Message[] {
   const log: Message[] = [];
   const say = (from: string, body: string, over: object = {}): number => {
     const seq = log.length + 1;
@@ -57,6 +57,7 @@ function written(): Message[] {
   ev("jon", { op: "msg.edit", seq: fix, body: "" });
   ev("max", { op: "msg.delete", seq: gone });
   ev("ann", { op: "task.update", task: t2, state: "doing" });
+  if (noted) [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
   return log.filter((m) => m.seq !== unread);
 }
 
@@ -77,19 +78,27 @@ function answers(state: ChannelState, messages: readonly Message[], now: number)
       me,
       seqs: startSeqs(state, me),
       start: MAXES.map((max) => startWords(state, me, known, now, max, "mc")),
+      bare: MAXES.map((max) => reentryText(state, me, now, max, "kiwi")),
       reentry: MAXES.map((max) => reentryText(state, me, now, max, "kiwi", known)),
       tasks: tasks.map((t) => {
         const words = taskWords(state, t, me, known);
-        return { id: t.id, words, lines: requestLines(words, state, me, now, "mc"), show: formatTask(state, t, now, known, { me, mc: "kiwi" }) };
+        return { id: t.id, words, thread: [...inThread(state, t.id, known)], lines: requestLines(words, state, me, now, "mc"), show: formatTask(state, t, now, known, { me, mc: "kiwi" }) };
       }),
     })),
   );
 }
 
-const messages = written();
-const state = fold(structuredClone(messages), roster, NOW);
-if (state.rejected.size) throw new Error(json([...state.rejected]));
-const own = { messages, state, now: NOW, answers: answers(state, messages, NOW) };
+const own = (["plain", "old", "noted"] as const).map((name) => {
+  const messages = written(name === "noted");
+  const state = fold(structuredClone(messages), roster, NOW);
+  if (state.rejected.size) throw new Error(json([...state.rejected]));
+  if (name === "old") {
+    const known = messages[messages.length - 30]?.seq ?? 0;
+    state.placeOf = new Map([...state.placeOf].filter(([seq]) => seq > known));
+    state.trust = new Map([...state.trust].filter(([seq]) => seq > known));
+  }
+  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW) };
+});
 const perTest = new Map<string, number>();
 const recorded = cases.flatMap((c, i) => {
   const folded = fold(structuredClone(c.messages), c.roster, c.now, c.roomsFloor, c.guardFloor);

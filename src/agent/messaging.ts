@@ -278,7 +278,7 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number, body: string, kind: Kind = "msg", imgs?: ImageAttachment[], extra: Pick<SendOptions, "settled" | "files"> = {}, at: DocPlace | null = null) {
       const { messages, state } = yield* this.state();
-      const orig = yield* this.message(seq, messages);
+      const orig = yield* this.message(seq, messages, state);
       if (!orig) return yield* new Rejected(notShown(seq));
       const lead = orig.from === this.me ? null : leadHoldsFor(state, this.me);
       if (lead !== null && handedToLead(state, seq))
@@ -325,7 +325,7 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number) {
       const { messages, state } = yield* this.state();
-      if (!(yield* this.message(seq, messages)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
+      if (!(yield* this.message(seq, messages, state)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
       const sent = yield* this.event({ op: "fact.set", key: answeringKey(seq), value: this.me, ttl: ANSWERING_TTL / 1000 }, `answering #${seq}`, undefined, undefined, {
         slot: { name: `re:${seq}`, ttl: ANSWERING_TTL },
       }).pipe(this.taken((who) => `${who} is already answering #${seq}; a reply of yours still goes out, under theirs`));
@@ -416,7 +416,7 @@ export class SessionMessaging extends SessionListen {
       const me = state.members.get(this.me);
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
-      if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(notShown(re));
+      if (re !== undefined && !(yield* this.message(re, messages, state))) return yield* new Rejected(notShown(re));
       const to = escalationTargets(state, this.me);
       if (!to.length) return yield* new Rejected("there's no person in this channel to escalate to");
       if (ask.choices && handoff) return yield* new Rejected("a browser handoff has its own Done and Couldn't answers; leave out the options");
@@ -431,7 +431,7 @@ export class SessionMessaging extends SessionListen {
       }
       const lead = handoff || ask.permission || ask.decision === "irreversible" ? null : leadForAsk(state, this.me);
       const start = lead === null || re === undefined ? null : directThreadStart(state, re);
-      const opener = start === null ? undefined : state.members.get((yield* this.message(start, messages))?.from ?? "");
+      const opener = start === null ? undefined : state.members.get((yield* this.message(start, messages, state))?.from ?? "");
       if (lead !== null && !(opener && isPerson(opener))) {
         const holds = ask.holds?.map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
         const handed = yield* this.send(

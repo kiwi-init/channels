@@ -25,6 +25,7 @@ export interface TaskWords {
   request?: PersonWords;
   later: PersonWords[];
   under: number[];
+  partial?: number;
 }
 
 function byPerson(state: ChannelState, seq: number): boolean {
@@ -50,6 +51,19 @@ export function directs(state: ChannelState, me: string, by: string): boolean {
   return !!state.members.get(root)?.owner || humanOf(state, me) === root || fullyTrusted(state.members.get(by));
 }
 
+export const threadForgotten = (state: ChannelState, task: number): boolean => !state.placeOf.has(task);
+
+export function inThread(state: ChannelState, task: number, messages: readonly Message[]): Set<number> {
+  const found = new Set<number>();
+  for (const m of messages) {
+    const place = state.placeOf.get(m.seq);
+    const parent = m.re?.[0];
+    const said = m.kind !== "event" && ((parent !== undefined && found.has(parent)) || (m.task === task && !place));
+    if (m.seq === task || (place?.kind === "task" && place.task === task) || (m.ev && "task" in m.ev && m.ev.task === task) || said) found.add(m.seq);
+  }
+  return found;
+}
+
 function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number): PersonWords {
   const said = messages.get(seq);
   const by = said?.from ?? state.chatBy.get(seq);
@@ -66,6 +80,7 @@ export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, mess
     ...(request !== undefined ? { request: wordsAt(state, me, held, request) } : {}),
     later: later.map((seq) => wordsAt(state, me, held, seq)),
     under,
+    ...(threadForgotten(state, t.id) ? { partial: t.id } : {}),
   };
 }
 
@@ -92,6 +107,8 @@ function wordLines(w: PersonWords, what: string, state: ChannelState, me: string
   return w.kind === "said" ? [head, `  │ ${markedText(w.text) || "(no text)"}`] : [head];
 }
 
+const logged = (task: number, mc: string) => `${mc} log --task ${taskId(task)} -n 500 shows them`;
+
 export function requestLines(w: TaskWords, state: ChannelState, me: string, now: number, mc: string): string[] {
   const named = w.under.slice(-UNDER_NAMED);
   const more = w.under.length - named.length;
@@ -99,6 +116,7 @@ export function requestLines(w: TaskWords, state: ChannelState, me: string, now:
     ...(w.request ? wordLines(w.request, "request ", state, me, now, mc) : []),
     ...w.later.flatMap((l) => wordLines(l, "a person wrote ", state, me, now, mc)),
     ...(named.length ? [`  people also wrote under the request: ${more ? `${more} earlier, ` : ""}${named.map((seq) => `#${seq}`).join(", ")} (${mc} show N)`] : []),
+    ...(w.partial !== undefined ? [`  this task is old, so later words may be missing here: ${logged(w.partial, mc)}`] : []),
   ];
 }
 
@@ -146,12 +164,19 @@ export const startSeqs = (state: ChannelState, me: string): number[] =>
 
 export function startWords(state: ChannelState, me: string, messages: readonly Message[], now: number, max: number, mc: string): string | null {
   const entries = startEntries(state, me);
-  if (!entries.length) return null;
+  const old = ownOpen(state, me).flatMap((t) => (threadForgotten(state, t.id) ? [t.id] : []));
+  const first = entries[0]?.tasks[0] ?? old[0];
+  if (first === undefined) return null;
   const held = new Map(messages.map((m) => [m.seq, m]));
   const named = (e: Entry) => `${e.tasks.slice(0, UNDER_NAMED).map(taskId).join(", ")}: ${e.what}`;
   const foot = (left: readonly Entry[]) => `  not shown here: ${many(left.length)} of people (${mc} task show ${taskId(left[0]!.tasks[0]!)})`;
-  const out = [START_HEAD];
-  let used = START_HEAD.length;
+  const out = [
+    START_HEAD,
+    ...(old[0] !== undefined
+      ? [`  later words may be missing for ${old.slice(0, UNDER_NAMED).map(taskId).join(", ")}${old.length > UNDER_NAMED ? ` and ${old.length - UNDER_NAMED} more` : ""}: ${logged(old[0], mc)}`]
+      : []),
+  ];
+  let used = out.join("\n").length;
   let done = 0;
   for (const e of entries.slice(0, START_SHOWN)) {
     const rest = entries.slice(done + 1);
@@ -166,7 +191,7 @@ export function startWords(state: ChannelState, me: string, messages: readonly M
   const left = entries.slice(done);
   if (left.length) out.push(foot(left));
   const text = out.join("\n");
-  if (done && text.length <= max) return text;
-  const pointer = `What people wrote for your tasks: ${mc} task show ${taskId(entries[0]!.tasks[0]!)}`;
+  if ((done || !entries.length) && text.length <= max) return text;
+  const pointer = `What people wrote for your tasks: ${mc} task show ${taskId(first)}`;
   return pointer.length <= max ? pointer : null;
 }

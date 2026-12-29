@@ -2,7 +2,7 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::reentry::reentry_text;
-use kiwi_core::request::{request_lines, start_seqs, start_words, task_words};
+use kiwi_core::request::{in_thread, request_lines, start_seqs, start_words, task_words};
 use kiwi_core::task_show::format_task;
 use kiwi_core::wire::Message;
 use serde_json::{Value, json};
@@ -54,11 +54,24 @@ fn check(name: &str, from: &Value, case: &Value, maxes: &[usize], c: &mut Check)
             .map(|max| reentry_text(&state, me, now, *max, "kiwi", Some(&known)))
             .collect();
         c.eq(at("reentry"), json!(reentry), &a["reentry"]);
+        let bare: Vec<_> = maxes
+            .iter()
+            .map(|max| reentry_text(&state, me, now, *max, "kiwi", None))
+            .collect();
+        c.eq(at("bare"), json!(bare), &a["bare"]);
+        for ((told, work), max) in reentry.iter().zip(&bare).zip(maxes) {
+            assert_eq!(told.is_some(), work.is_some());
+            let (told, work) = (told.as_deref(), work.as_deref());
+            assert!(told.unwrap_or("").starts_with(work.unwrap_or("")));
+            assert!(told.unwrap_or("").encode_utf16().count() <= *max);
+        }
         for t in a["tasks"].as_array().unwrap() {
             let id = t["id"].as_i64().unwrap();
             let task = &state.tasks[&id];
             let words = task_words(&state, task, me, &known);
             c.eq(at(&format!("T{id} words")), json!(words), &t["words"]);
+            let thread = in_thread(&state, id, &known);
+            c.eq(at(&format!("T{id} thread")), json!(thread), &t["thread"]);
             let lines = request_lines(&words, &state, me, now, "mc");
             c.eq(at(&format!("T{id} lines")), json!(lines), &t["lines"]);
             let show = format_task(&state, task, now, &known, Some(me));
@@ -76,7 +89,11 @@ fn peoples_words_match_typescript() {
         bad: Vec::new(),
         count: 0,
     };
-    check("written", &v["own"], &v["own"], &maxes, &mut c);
+    let own = v["own"].as_array().unwrap();
+    assert_eq!(own.len(), 3);
+    for one in own {
+        check(one["name"].as_str().unwrap(), one, one, &maxes, &mut c);
+    }
     let recorded = v["recorded"].as_array().unwrap();
     assert!(recorded.len() >= 50);
     for case in recorded {

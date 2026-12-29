@@ -10,7 +10,7 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { DaemonPeek } from "../daemon/protocol.ts";
 import { seatHolds, seatRefusal } from "../hold.ts";
 import { daemonMark, daemonPeek } from "../daemon/rpc.ts";
-import { GENERAL_ROOM, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
+import { GENERAL_ROOM, ignored, knownOp, olderRules, outgrown, PAGE_LIMIT, type Message } from "@kiwi/core/protocol.ts";
 import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-base.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
@@ -425,24 +425,34 @@ export class SessionState {
 
   protected publish?(head: number, messages: readonly Message[], roster: Roster): Effect.Effect<void, never, Relay>;
 
-  readonly message = Effect.fn("AgentSession.message")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[]) {
+  private mayShow(state: ChannelState, m: Message): boolean {
+    const trust = state.trust.get(m.seq);
+    if (trust !== undefined) return !ignored(trust);
+    return m.sigOk && !!m.pk && !!this.roster?.some((r) => r.name === m.from && r.pk === m.pk);
+  }
+
+  private older(state: ChannelState, since: number, limit: number): Effect.Effect<Message[], Refused, Relay> {
+    return Effect.map(this.ch.fx.page(since, limit), (page) => page.filter((m) => this.mayShow(state, m)));
+  }
+
+  readonly message = Effect.fn("AgentSession.message")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
     const held = messages.find((m) => m.seq === seq);
     if (held || !this.base || seq > this.base.n || seq < 1) return held ?? null;
-    return (yield* this.ch.fx.page(seq - 1, 1)).find((m) => m.seq === seq) ?? null;
+    return (yield* this.older(state, seq - 1, 1)).find((m) => m.seq === seq) ?? null;
   });
 
   readonly authorOf = Effect.fn("AgentSession.authorOf")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
-    const held = state.chatBy.has(seq) ? null : yield* this.message(seq, messages).pipe(Effect.orElseSucceed(() => null));
+    const held = state.chatBy.has(seq) ? null : yield* this.message(seq, messages, state).pipe(Effect.orElseSucceed(() => null));
     return parentAuthor(state, seq, held);
   });
 
   readonly threadMessages = Effect.fn("AgentSession.threadMessages")({ self: this }, function* (this: SessionState, root: number, messages: readonly Message[], state: ChannelState) {
     const seqs = [...state.threadOf].filter(([, r]) => r === root).map(([seq]) => seq);
-    const all = yield* this.messagesAt(seqs, messages);
+    const all = yield* this.messagesAt(seqs, messages, state);
     return all.filter((m) => state.threadOf.get(m.seq) === root);
   });
 
-  readonly messagesAt = Effect.fn("AgentSession.messagesAt")({ self: this }, function* (this: SessionState, seqs: readonly number[], messages: readonly Message[]) {
+  readonly messagesAt = Effect.fn("AgentSession.messagesAt")({ self: this }, function* (this: SessionState, seqs: readonly number[], messages: readonly Message[], state: ChannelState) {
     const held = new Set(messages.map((m) => m.seq));
     const missing = seqs.filter((seq) => !held.has(seq)).sort((a, b) => a - b);
     const wanted = new Set(missing);
@@ -451,7 +461,7 @@ export class SessionState {
       const from = missing[i]!;
       let j = i;
       while (j + 1 < missing.length && missing[j + 1]! - from < PAGE_LIMIT && missing[j + 1]! - missing[j]! <= 50) j++;
-      older.push(...(yield* this.ch.fx.page(from - 1, missing[j]! - from + 1)).filter((m) => wanted.has(m.seq)));
+      older.push(...(yield* this.older(state, from - 1, missing[j]! - from + 1)).filter((m) => wanted.has(m.seq)));
       i = j + 1;
     }
     return [...older, ...messages].sort((a, b) => a.seq - b.seq);
@@ -459,40 +469,43 @@ export class SessionState {
 
   readonly wordsFor = Effect.fn("AgentSession.wordsFor")({ self: this }, function* (this: SessionState, task: Frozen<Task>, messages: readonly Message[], state: ChannelState) {
     const { request, later } = wordSeqs(state, task);
-    return yield* this.messagesAt([...(request !== undefined ? [request] : []), ...later], messages).pipe(Effect.orElseSucceed(() => messages));
+    return yield* this.messagesAt([...(request !== undefined ? [request] : []), ...later], messages, state).pipe(Effect.orElseSucceed(() => messages));
   });
 
   readonly startMessages = Effect.fn("AgentSession.startMessages")({ self: this }, function* (this: SessionState, messages: readonly Message[], state: ChannelState) {
-    return yield* this.messagesAt(startSeqs(state, this.me), messages).pipe(
+    return yield* this.messagesAt(startSeqs(state, this.me), messages, state).pipe(
       Effect.timeoutOption(START_MS),
       Effect.map((got) => Option.getOrElse(got, () => messages)),
       Effect.orElseSucceed(() => messages),
     );
   });
 
-  readonly earlier = Effect.fn("AgentSession.earlier")({ self: this }, function* (this: SessionState, messages: Message[], n: number, shown: (m: Message) => boolean = () => true) {
-    if (!this.base) return messages;
-    let out = messages;
-    let first = Math.min(messages[0]?.seq ?? this.base.n + 1, this.base.n + 1);
-    let step = 0;
-    for (let seen = out.filter(shown).length; first > 1 && seen < n; seen = out.filter(shown).length) {
-      step = Math.min(PAGE_LIMIT, first - 1, Math.max(step * 2, n - seen));
-      const since = first - 1 - step;
-      const offline = yield* OfflineReads;
-      const page = yield* this.ch.fx.page(since, step).pipe(
-        Effect.catchIf(
-          (err) => !!offline && relayDown(err),
-          (err) => Effect.sync(() => (offline?.note(downWhy(err)), null)),
-        ),
-      );
-      if (!page) break;
-      const older = page.filter((m) => m.seq <= since + step);
-      if (!older.length) break;
-      out = [...older, ...out];
-      first = since + 1;
-    }
-    return out;
-  });
+  readonly earlier = Effect.fn("AgentSession.earlier")(
+    { self: this },
+    function* (this: SessionState, messages: Message[], state: ChannelState, n: number, shown: (m: Message) => boolean = () => true, floor = 0) {
+      if (!this.base) return messages;
+      let out = messages;
+      let first = Math.min(messages[0]?.seq ?? this.base.n + 1, this.base.n + 1);
+      let step = 0;
+      for (let seen = out.filter(shown).length; first > floor + 1 && seen < n; seen = out.filter(shown).length) {
+        step = Math.min(PAGE_LIMIT, first - 1 - floor, Math.max(step * 2, n - seen));
+        const since = first - 1 - step;
+        const offline = yield* OfflineReads;
+        const page: Message[] | null = yield* this.ch.fx.page(since, step).pipe(
+          Effect.catchIf(
+            (err) => !!offline && relayDown(err),
+            (err) => Effect.sync(() => (offline?.note(downWhy(err)), null)),
+          ),
+        );
+        if (!page) break;
+        const older = page.filter((m) => m.seq <= since + step);
+        if (!older.length) break;
+        out = [...older.filter((m) => this.mayShow(state, m)), ...out];
+        first = since + 1;
+      }
+      return out;
+    },
+  );
 
   readonly roomId = Effect.fn("AgentSession.roomId")({ self: this }, function* (this: SessionState, nameOrId: string | undefined, state?: ChannelState) {
     if (!nameOrId) return GENERAL_ROOM;

@@ -356,6 +356,8 @@ mod tests {
         let closed = task(902, json!({"source": 7}));
         state.tasks.insert(901, asked.clone());
         state.tasks.insert(902, closed.clone());
+        state.place_of.insert(901, kiwi_core::state::Place::Main);
+        state.place_of.insert(902, kiwi_core::state::Place::Main);
         state.trust.shift_remove(&7);
         state.chat_by.shift_remove(&7);
         state.place_of.shift_remove(&7);

@@ -51,6 +51,8 @@ pub struct TaskWords {
     pub request: Option<PersonWords>,
     pub later: Vec<PersonWords>,
     pub under: Vec<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial: Option<i64>,
 }
 
 type Held<'a> = BTreeMap<i64, &'a Message>;
@@ -137,6 +139,27 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64) -> Person
     }
 }
 
+pub fn thread_forgotten(state: &ChannelState, task: i64) -> bool {
+    !state.place_of.contains_key(&task)
+}
+
+pub fn in_thread(state: &ChannelState, task: i64, messages: &[Message]) -> BTreeSet<i64> {
+    let mut found = BTreeSet::new();
+    for m in messages {
+        let place = state.place_of.get(&m.seq);
+        let parent = m.re.as_deref().and_then(|re| re.first());
+        let said = m.kind != "event"
+            && (parent.is_some_and(|p| found.contains(p))
+                || (m.task == Some(task) && place.is_none()));
+        let here = matches!(place, Some(Place::Task { task: at }) if *at == task);
+        let about = m.ev.as_ref().and_then(|e| e.get("task")?.as_i64()) == Some(task);
+        if m.seq == task || here || about || said {
+            found.insert(m.seq);
+        }
+    }
+    found
+}
+
 pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]) -> TaskWords {
     let held = held(messages);
     let WordSeqs {
@@ -151,6 +174,7 @@ pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]
             .map(|seq| words_at(state, me, &held, seq))
             .collect(),
         under,
+        partial: thread_forgotten(state, t.id).then_some(t.id),
     }
 }
 
@@ -226,6 +250,10 @@ impl Reader<'_> {
     }
 }
 
+fn logged(task: i64, mc: &str) -> String {
+    format!("{mc} log --task {} -n 500 shows them", task_id(task))
+}
+
 pub fn request_lines(
     w: &TaskWords,
     state: &ChannelState,
@@ -256,6 +284,12 @@ pub fn request_lines(
                 .flat_map(|l| reader.lines(l, "a person wrote ")),
         )
         .chain(under)
+        .chain(w.partial.map(|task| {
+            format!(
+                "  this task is old, so later words may be missing here: {}",
+                logged(task, mc)
+            )
+        }))
         .collect()
 }
 
@@ -333,11 +367,35 @@ pub fn start_words(
     mc: &str,
 ) -> Option<String> {
     let entries = start_entries(state, me);
-    let first = entries.first()?;
+    let old: Vec<i64> = own_open(state, me)
+        .into_iter()
+        .map(|t| t.id)
+        .filter(|id| thread_forgotten(state, *id))
+        .collect();
+    let first = entries
+        .first()
+        .map(|e| e.tasks[0])
+        .or(old.first().copied())?;
     let held = held(messages);
     let reader = Reader { state, me, now, mc };
     let mut out = vec![START_HEAD.to_owned()];
-    let mut used = js::len(START_HEAD) as i64;
+    out.extend(old.first().map(|task| {
+        let named: Vec<String> = old
+            .iter()
+            .take(UNDER_NAMED)
+            .map(|id| task_id(*id))
+            .collect();
+        let more = match old.len().saturating_sub(UNDER_NAMED) {
+            0 => String::new(),
+            n => format!(" and {n} more"),
+        };
+        format!(
+            "  later words may be missing for {}{more}: {}",
+            named.join(", "),
+            logged(*task, mc)
+        )
+    }));
+    let mut used = js::len(&out.join("\n")) as i64;
     let mut done = 0;
     for e in entries.iter().take(START_SHOWN) {
         let rest = foot(&entries[done + 1..], mc);
@@ -365,12 +423,12 @@ pub fn start_words(
     }
     out.extend(foot(&entries[done..], mc));
     let text = out.join("\n");
-    if done > 0 && js::len(&text) <= max {
+    if (done > 0 || entries.is_empty()) && js::len(&text) <= max {
         return Some(text);
     }
     let pointer = format!(
         "What people wrote for your tasks: {mc} task show {}",
-        task_id(first.tasks[0])
+        task_id(first)
     );
     (js::len(&pointer) <= max).then_some(pointer)
 }
