@@ -57,7 +57,9 @@ func press(_ code: CGKeyCode, _ flags: CGEventFlags) {
 func click(_ x: Int, _ y: Int) {
   let at = CGPoint(x: x, y: y)
   for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+    let e = CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)
+    if kind != .mouseMoved { e?.setIntegerValueField(.mouseEventClickState, value: 1) }
+    e?.post(tap: .cghidEventTap)
     usleep(50000)
   }
 }

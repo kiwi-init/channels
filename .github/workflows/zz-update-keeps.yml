@@ -7,24 +7,12 @@ permissions:
   contents: read
   actions: read
 jobs:
-  see:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: shots-macos-26-v2026.12.13-rc.1
-          run-id: 52557683392
-          github-token: ${{ github.token }}
-      - run: |
-          sudo apt-get update -q >/dev/null; sudo apt-get install -qy imagemagick >/dev/null
-          for f in *.png; do convert "$f" -resize 1100x -quality 55 o.jpg; echo "SHOT $f"; base64 -w 4000 o.jpg; echo SHOTEND; done
   try:
     name: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, art: win-x64 }
           - { os: ubuntu-24.04, art: linux-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -66,3 +54,5 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
       - if: runner.os == 'Windows'
         run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
+      - if: failure() && runner.os == 'Linux'
+        run: for f in shots/*.png; do convert "$f" -resize 1100x -quality 55 o.jpg; echo "SHOT $(basename $f)"; base64 -w 4000 o.jpg; echo SHOTEND; done
