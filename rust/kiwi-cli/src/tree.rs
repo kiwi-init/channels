@@ -1378,7 +1378,7 @@ pub struct Doctor {
     #[serde(rename = "oldPrivate")]
     pub old_private: bool,
     /// Delete them for good, after asking you once
-    #[arg(long, requires = "old_private")]
+    #[arg(long, requires = "old_private", conflicts_with = "quiet")]
     pub delete: bool,
     #[arg(long, hide = true, requires = "delete")]
     #[serde(skip_serializing_if = "Option::is_none")]

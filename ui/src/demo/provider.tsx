@@ -171,6 +171,7 @@ const COMPUTER: ThisComputer = {
 }
 
 const OLD_PRIVATE: OldPrivate = {
+  kind: "listed",
   mark: "demo",
   copies: [
     { channel: "kiwi", messages: 12, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
@@ -1738,7 +1739,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           )
         ),
       oldPrivate: () => Promise.resolve(OLD_PRIVATE),
-      deleteOldPrivate: () => Promise.resolve(true),
+      deleteOldPrivate: () => Promise.resolve("deleted"),
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {
         setComputer((c) => ({ ...c, run: { at: "working" } }))

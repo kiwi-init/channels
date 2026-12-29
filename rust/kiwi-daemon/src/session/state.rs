@@ -2608,7 +2608,10 @@ pub(crate) mod tests {
             open.state(&store, 50_000).await.unwrap();
             let before = store.log_read(&open.home, "ROOM").unwrap();
             let mark = store.copies(&open.home).unwrap().mark;
-            assert!(store.delete_copies(&open.home, &mark).unwrap());
+            assert_eq!(
+                store.delete_copies(&open.home, &mark).unwrap(),
+                crate::session::cache::Gone::Deleted { finished: true }
+            );
             open.look_again();
             let view = open.state(&store, 50_000).await.unwrap();
             clean(&view);

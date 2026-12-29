@@ -31,10 +31,9 @@ export interface OldPrivateCopy {
   last: number | null;
 }
 
-export interface OldPrivate {
-  mark: string;
-  copies: OldPrivateCopy[];
-}
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[] } | { kind: "unlisted" };
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "unknown";
 
 export type DoctorFinding = { ok: true; what: string } | { ok: false; what: string; how: string };
 
@@ -477,7 +476,7 @@ export interface KiwiBridge {
   daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;
   oldPrivate(): Promise<OldPrivate | null>;
-  deleteOldPrivate(mark: string): Promise<boolean>;
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>;
   /** Runs `kiwi up` on this computer: each seat comes back in its own tmux window, with its outcome. */
   bringBack(): Promise<UpOutcome[] | null>;
   /** What `kiwi up` would do now, changing nothing: each seat planned, running or skipped, and whether it ran before this boot. */

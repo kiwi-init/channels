@@ -533,6 +533,12 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        let (deleting, at) = (store.clone(), home.to_owned());
+        std::thread::spawn(move || match deleting.finish_deleting(&at) {
+            Ok(true) => {}
+            Ok(false) => log("deleted private messages: cleaning up isn't finished yet"),
+            Err(e) => log(format!("deleted private messages: cleaning up failed: {e}")),
+        });
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
         }

@@ -225,6 +225,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
         && !params.args.contains_key("shown")
         && !params.json
         && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
     {
         return match delete_old_private(style, &params, alone) {
             Ok(code) => code,
@@ -442,6 +443,7 @@ fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+const NOT_KNOWN: &str = "no answer yet, so it isn't known whether they are deleted. Look again in a moment: kiwi doctor --old-private";
 const COMPACT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
@@ -505,8 +507,13 @@ fn delete_old_private(
         println!("nothing was deleted");
         return Ok(0);
     }
-    let gone = doctor_answer(&with_arg(params, "shown", mark), alone)?;
-    Ok(print_reply(style, false, &gone))
+    match doctor_answer(&with_arg(params, "shown", mark), alone) {
+        Err(client::Error::Timeout | client::Error::Io(_)) => {
+            eprintln!("{NOT_KNOWN}");
+            Ok(1)
+        }
+        gone => Ok(print_reply(style, false, &gone?)),
+    }
 }
 
 fn says_yes(line: &str) -> bool {
@@ -959,6 +966,14 @@ mod tests {
         }
         assert_eq!(of("daemon"), Missing::Tell);
         assert_eq!(of("daemon stop"), Missing::Stopped);
+    }
+
+    #[test]
+    fn quiet_never_deletes() {
+        let parses = |line: &str| tree::Cli::try_parse_from(line.split_whitespace()).is_ok();
+        assert!(parses("kiwi doctor --old-private --quiet"));
+        assert!(parses("kiwi doctor --old-private --delete"));
+        assert!(!parses("kiwi doctor --old-private --delete --quiet"));
     }
 
     #[test]

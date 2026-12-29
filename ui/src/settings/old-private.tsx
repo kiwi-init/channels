@@ -4,15 +4,13 @@ import { useEffect, useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { Confirm } from "~/kit/confirm"
-import { failedToast, Plain } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { dateFormat } from "~/kit/time"
 import { announce } from "~/kit/toasts"
-import type { OldPrivate } from "~/model"
+import type { Key } from "~/i18n/en"
+import type { OldPrivate, OldPrivateCopy, OldPrivateGone } from "~/model"
 import { useApp } from "~/nav"
 import { row, say, type Acts } from "~/settings/sheet"
-
-type Copy = OldPrivate["copies"][number]
 
 export interface OldPrivateHere {
   held: OldPrivate | null
@@ -23,9 +21,16 @@ export interface OldPrivateHere {
 
 const ASKING = new URLSearchParams(location.search).get("shot") === "settings-old-private"
 
-const oldPrivateCount = (held: OldPrivate): number => held.copies.reduce((n, c) => n + c.messages, 0)
+const SAYS: Record<OldPrivateGone, Key> = {
+  deleted: "settings.agents.old.private.gone",
+  clearing: "settings.agents.old.private.clearing",
+  changed: "settings.agents.old.private.changed",
+  unknown: "settings.agents.old.private.unknown",
+}
 
-function oldPrivateLine(copy: Copy): string {
+const oldPrivateCount = (copies: OldPrivateCopy[]): number => copies.reduce((n, c) => n + c.messages, 0)
+
+function oldPrivateLine(copy: OldPrivateCopy): string {
   const day = dateFormat({ day: "numeric", month: "short", year: "numeric" })
   const from = copy.first === null ? null : day.format(copy.first)
   const to = copy.last === null ? null : day.format(copy.last)
@@ -51,26 +56,30 @@ export function useOldPrivate(): OldPrivateHere {
     }
   }, [oldPrivate])
   const remove = () => {
-    if (!held) return
+    if (held?.kind !== "listed") return
     ask(false)
     haptic("levelChange")
     deleteOldPrivate(held.mark)
+      .catch((err: unknown): OldPrivateGone => {
+        console.error("deleteOldPrivate", err)
+        return "unknown"
+      })
       .then(async (gone) => {
-        if (!gone) throw new Plain(t("settings.agents.old.private.changed"))
-        setHeld(null)
-        announce(t("settings.agents.old.private.gone"))
+        const done = gone === "deleted" || gone === "clearing"
+        announce(t(SAYS[gone]), done ? "info" : "error")
+        if (done) return setHeld(null)
+        const now = await oldPrivate()
+        if (now) setHeld(now)
       })
-      .catch((err: unknown) => {
-        failedToast(t("settings.agents.old.private.failed"), err)
-        void oldPrivate().then(setHeld, () => setHeld(null))
-      })
+      .catch((err: unknown) => console.error("oldPrivate", err))
   }
   return { held, asking, ask, remove }
 }
 
 export function oldPrivateRow({ held, ask }: OldPrivateHere, a: Acts): string {
+  if (held?.kind === "unlisted") return row({ label: t("settings.agents.old.private"), hint: say("settings.agents.old.private.unlisted", {}, { command: "kiwi doctor --old-private" }) })
   if (!held?.copies.length) return ""
-  const count = oldPrivateCount(held)
+  const count = oldPrivateCount(held.copies)
   return row({
     label: t("settings.agents.old.private"),
     hint: count ? say("settings.agents.old.private.hint", { count }) : say("settings.agents.old.private.hint.summary"),
@@ -79,7 +88,7 @@ export function oldPrivateRow({ held, ask }: OldPrivateHere, a: Acts): string {
 }
 
 export function OldPrivateConfirm({ old }: { old: OldPrivateHere }) {
-  if (!old.held?.copies.length) return null
+  if (old.held?.kind !== "listed" || !old.held.copies.length) return null
   return (
     <Confirm
       open={old.asking}

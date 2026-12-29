@@ -1,6 +1,4 @@
-import type { OldPrivate, OldPrivateCopy } from "./bridge.ts";
-
-const COPIES_MAX = 200;
+import type { OldPrivate, OldPrivateCopy, OldPrivateGone } from "./bridge.ts";
 
 const time = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -24,16 +22,15 @@ function answer(stdout: string): Record<string, unknown> | null {
 export function readOldPrivate(stdout: string): OldPrivate | null {
   const said = answer(stdout);
   if (!said || !Array.isArray(said.copies) || typeof said.mark !== "string" || !said.mark) return null;
-  return {
-    mark: said.mark,
-    copies: said.copies
-      .slice(0, COPIES_MAX)
-      .map(readCopy)
-      .filter((c): c is OldPrivateCopy => c !== null),
-  };
+  const copies = said.copies.map(readCopy).filter((c): c is OldPrivateCopy => c !== null);
+  return copies.length === said.copies.length ? { kind: "listed", mark: said.mark, copies } : { kind: "unlisted" };
 }
 
-export const readOldPrivateGone = (stdout: string): boolean => answer(stdout)?.deleted === true;
+export function readOldPrivateGone(stdout: string): OldPrivateGone {
+  const said = answer(stdout);
+  if (said?.deleted === true) return said.finished === true ? "deleted" : "clearing";
+  return said?.changed === true ? "changed" : "unknown";
+}
 
 export const oldPrivateArgs = (mark: unknown): string[] | null =>
   typeof mark === "string" && /^[\w-]{20,100}$/.test(mark) ? ["doctor", "--old-private", "--delete", `--shown=${mark}`, "--json"] : null;

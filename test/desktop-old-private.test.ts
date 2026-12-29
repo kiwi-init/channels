@@ -7,15 +7,20 @@ test("Settings reads the old private messages kiwi doctor lists, and anything el
   const garden = { channel: "garden", messages: 2, first: 1_760_000_000_000, last: 1_762_000_000_000 };
   const left = { channel: null, messages: 0, first: null, last: null };
   const said = (copies: unknown[]) => JSON.stringify({ mark: MARK, copies });
-  expect(readOldPrivate(said([garden, left]))).toEqual({ mark: MARK, copies: [garden, left] });
-  expect(readOldPrivate(said([garden, { channel: "x" }, null, { ...garden, messages: -1 }]))?.copies).toEqual([garden]);
+  expect(readOldPrivate(said([garden, left]))).toEqual({ kind: "listed", mark: MARK, copies: [garden, left] });
+  const many = Array.from({ length: 201 }, () => garden);
+  expect(readOldPrivate(said(many))).toEqual({ kind: "listed", mark: MARK, copies: many });
+  for (const odd of [{ channel: "x" }, null, { ...garden, messages: -1 }]) expect(readOldPrivate(said([garden, odd]))).toEqual({ kind: "unlisted" });
   expect(readOldPrivate(JSON.stringify({ findings: [] }))).toBeNull();
   expect(readOldPrivate("ok   version  0.27.3")).toBeNull();
 });
 
-test("Settings deletes only what it showed, and believes only a plain yes", () => {
+test("Settings deletes only what it showed, and says only what kiwi told it", () => {
   expect(oldPrivateArgs(MARK)).toEqual(["doctor", "--old-private", "--delete", `--shown=${MARK}`, "--json"]);
   expect(["", "--fix", "a b", null, 7].map(oldPrivateArgs)).toEqual([null, null, null, null, null]);
-  expect(readOldPrivateGone(JSON.stringify({ deleted: true }))).toBe(true);
-  expect([JSON.stringify({ ok: false, error: "look again" }), JSON.stringify({ findings: [] }), ""].map(readOldPrivateGone)).toEqual([false, false, false]);
+  const gone = (said: unknown) => readOldPrivateGone(JSON.stringify(said));
+  expect(gone({ deleted: true, finished: true })).toBe("deleted");
+  expect(gone({ deleted: true, finished: false })).toBe("clearing");
+  expect(gone({ deleted: false, changed: true })).toBe("changed");
+  expect([gone({ ok: false, error: "didn't answer in time" }), gone({ findings: [] }), readOldPrivateGone("")]).toEqual(["unknown", "unknown", "unknown"]);
 });

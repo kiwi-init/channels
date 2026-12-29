@@ -1,6 +1,7 @@
 use super::{Out, done, fail};
-use crate::session::cache::{Copies, SetAside};
+use crate::session::cache::{Copies, Gone, SetAside};
 use crate::store::Store;
+use jiff::tz::TimeZone;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -10,6 +11,8 @@ const HOW: &str = "kiwi doctor --old-private --delete";
 const NOT_AN_AGENT: &str = "an agent can't delete old private messages: ask the person to run kiwi doctor --old-private --delete";
 const WHY: &str =
     "Kiwi can't be sure that the relay still has all of these, so this may be the only copy.";
+const UNFINISHED: &str = "Old private messages were deleted, but cleaning up after them isn't finished: their text may still be in Kiwi's files on this computer. Kiwi tries again when it starts, and each time you run kiwi doctor --old-private.";
+const CHANGED: &str = "nothing was deleted: the set-aside messages changed since they were listed, so look again first";
 const BY_ITSELF: &str = "In a channel you are still in, Kiwi removes them by itself once it has loaded all of them again.";
 
 pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool) -> Out {
@@ -33,14 +36,19 @@ pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool) -> Out 
         )));
     };
     match store.delete_copies(home, shown) {
-        Ok(true) => done(
+        Ok(Gone::Deleted { finished: true }) => done(
             "deleted: no old private messages are set aside on this computer any more",
-            json!({ "deleted": true }),
+            json!({ "deleted": true, "finished": true }),
         ),
-        Ok(false) => Err(fail(
-            "nothing was deleted: the set-aside messages changed since they were listed, so look again first",
-        )),
-        Err(e) => Err(fail(format!("couldn't delete all of them: {e}"))),
+        Ok(Gone::Deleted { finished: false }) => {
+            done(UNFINISHED, json!({ "deleted": true, "finished": false }))
+        }
+        Ok(Gone::Changed) => Ok(json!({
+            "text": CHANGED,
+            "data": { "deleted": false, "changed": true },
+            "exit": 1,
+        })),
+        Err(e) => Err(fail(format!("nothing was deleted: {e}"))),
     }
 }
 
@@ -72,14 +80,15 @@ fn view(copies: &Copies, names: &BTreeMap<String, String>) -> Value {
             })
         })
         .collect();
-    json!({ "copies": list })
+    json!({ "copies": list, "unfinished": copies.unfinished })
 }
 
-fn day(ms: i64) -> Option<String> {
-    kiwi_core::shown::iso_ms(ms).and_then(|iso| iso.get(..10).map(str::to_string))
+fn day(ms: i64, zone: &TimeZone) -> Option<String> {
+    let at = jiff::Timestamp::from_millisecond(ms).ok()?;
+    Some(at.to_zoned(zone.clone()).date().to_string())
 }
 
-fn row(r: &SetAside, names: &BTreeMap<String, String>) -> String {
+fn row(r: &SetAside, names: &BTreeMap<String, String>, zone: &TimeZone) -> String {
     let channel = names
         .get(&r.room)
         .map_or("a channel this computer has left", String::as_str);
@@ -88,7 +97,8 @@ fn row(r: &SetAside, names: &BTreeMap<String, String>) -> String {
         1 => "1 private message".to_string(),
         n => format!("{n} private messages"),
     };
-    let when = match (r.first.and_then(day), r.last.and_then(day)) {
+    let on = |ms: Option<i64>| ms.and_then(|ms| day(ms, zone));
+    let when = match (on(r.first), on(r.last)) {
         (Some(a), Some(b)) if a == b => format!(", from {a}"),
         (Some(a), Some(b)) => format!(", from {a} to {b}"),
         _ => String::new(),
@@ -98,11 +108,18 @@ fn row(r: &SetAside, names: &BTreeMap<String, String>) -> String {
 
 fn listed(copies: &Copies, names: &BTreeMap<String, String>, asking: bool) -> String {
     if copies.rooms.is_empty() {
-        return "no old private messages are set aside on this computer".into();
+        return match copies.unfinished {
+            true => UNFINISHED.into(),
+            false => "no old private messages are set aside on this computer".into(),
+        };
     }
+    let zone = TimeZone::system();
     let mut lines = vec!["Old private messages set aside on this computer:".to_string()];
-    lines.extend(copies.rooms.iter().map(|r| row(r, names)));
+    lines.extend(copies.rooms.iter().map(|r| row(r, names, &zone)));
     lines.extend([WHY.to_string(), BY_ITSELF.to_string()]);
+    if copies.unfinished {
+        lines.push(UNFINISHED.to_string());
+    }
     if !asking {
         lines.push(format!("To delete them for good: {HOW}"));
     }
@@ -210,7 +227,10 @@ mod tests {
         let mark = k.list()["data"]["mark"].clone();
         std::fs::write(k.home.path().join("cache/R2.jsonl.base.aside"), "{}").unwrap();
         let late = json!({"oldPrivate": true, "delete": true, "shown": mark});
-        assert!(k.run(late).unwrap_err().error.contains("look again"));
+        let said = k.run(late).unwrap();
+        assert_eq!(said["data"], json!({"deleted": false, "changed": true}));
+        assert_eq!(said["exit"], 1);
+        assert!(said["text"].as_str().unwrap().contains("look again"));
         assert_eq!(k.list()["data"]["copies"].as_array().unwrap().len(), 2);
         assert!(k.aside_file().exists() && k.on_disk());
     }
@@ -226,7 +246,7 @@ mod tests {
         let said = k
             .run(json!({"oldPrivate": true, "delete": true, "shown": mark}))
             .unwrap();
-        assert_eq!(said["data"]["deleted"], true);
+        assert_eq!(said["data"], json!({"deleted": true, "finished": true}));
         assert!(k.list()["data"]["copies"].as_array().unwrap().is_empty());
         assert!(!k.aside_file().exists() && !k.on_disk());
         assert!(!k.store.log_aside("R1").unwrap());
@@ -322,6 +342,111 @@ mod tests {
                 .unwrap();
             assert_eq!(kept.len(), 100);
         }
+    }
+
+    fn yes(k: &Kept) -> Value {
+        json!({"oldPrivate": true, "delete": true, "shown": k.list()["data"]["mark"]})
+    }
+
+    fn cached(k: &Kept) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(k.home.path().join("cache"))
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_is_finished_after_a_restart() {
+        let k = Kept::with_copies();
+        let args = yes(&k);
+        let taken = k.home.path().join("cache/deleting-R2.jsonl.aside");
+        std::fs::create_dir(&taken).unwrap();
+        let said = k.run(args).unwrap();
+        assert_eq!(said["data"], json!({"deleted": true, "finished": false}));
+        assert!(said["text"].as_str().unwrap().contains("isn't finished"));
+        assert_eq!(k.list()["data"]["unfinished"], true);
+
+        let again = Store::open(&k.home.path().join("kiwi.db")).unwrap();
+        assert!(!again.log_load(k.home.path(), "R2").unwrap().aside);
+        std::fs::remove_dir(&taken).unwrap();
+        std::fs::rename(k.aside_file(), &taken).unwrap();
+        assert!(again.finish_deleting(k.home.path()).unwrap());
+        assert!(cached(&k).is_empty() && !k.on_disk());
+        let list = k.list();
+        assert_eq!(list["data"]["unfinished"], false);
+        assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reader_that_holds_the_old_text_leaves_the_deletion_unfinished() {
+        let k = Kept::with_copies();
+        let args = yes(&k);
+        let reader = rusqlite::Connection::open(k.home.path().join("kiwi.db")).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let docs: i64 = reader
+            .query_row("SELECT count(*) FROM docs", [], |r| r.get(0))
+            .unwrap();
+        assert!(docs > 0);
+        k.store
+            .with(|db| db.busy_timeout(std::time::Duration::from_millis(50)))
+            .unwrap();
+        assert_eq!(
+            k.run(args).unwrap()["data"],
+            json!({"deleted": true, "finished": false})
+        );
+        reader.execute_batch("COMMIT").unwrap();
+        assert_eq!(k.list()["data"]["unfinished"], false);
+        assert!(!k.on_disk());
+    }
+
+    #[test]
+    fn a_file_replaced_after_the_yes_is_put_back() {
+        let k = Kept::with_copies();
+        let args = yes(&k);
+        let taken = k.home.path().join("cache/deleting-R2.jsonl.aside");
+        std::fs::write(&taken, "other words").unwrap();
+        k.run(args).unwrap();
+        assert_eq!(cached(&k), ["R2.jsonl.aside.1"]);
+        let put_back = k.home.path().join("cache/R2.jsonl.aside.1");
+        assert_eq!(std::fs::read_to_string(put_back).unwrap(), "other words");
+    }
+
+    #[test]
+    fn only_names_kiwi_makes_count_and_every_byte_does() {
+        let k = Kept::with_copies();
+        let cache = k.home.path().join("cache");
+        let mut own = [
+            "R2.jsonl",
+            "R2.jsonl.aside.",
+            "R2.jsonl.aside.bak",
+            "R2.jsonl.base.aside.x",
+        ];
+        own.sort();
+        for name in own {
+            std::fs::write(cache.join(name), "mine").unwrap();
+        }
+        let damaged = cache.join("R2.jsonl.aside.3");
+        std::fs::write(&damaged, [0xff]).unwrap();
+        let args = yes(&k);
+        std::fs::write(&damaged, [0xfe]).unwrap();
+        assert_eq!(k.run(args).unwrap()["data"]["changed"], true);
+        k.run(yes(&k)).unwrap();
+        assert_eq!(cached(&k), own);
+        assert!(!k.store.log_load(k.home.path(), "R2").unwrap().aside);
+        assert_eq!(cached(&k), own);
+    }
+
+    #[test]
+    fn days_are_the_ones_of_this_computer() {
+        let half_past_midnight = 1_760_056_200_000;
+        let sao_paulo = TimeZone::get("America/Sao_Paulo").unwrap();
+        assert_eq!(day(half_past_midnight, &sao_paulo).unwrap(), "2025-10-09");
+        assert_eq!(
+            day(half_past_midnight, &TimeZone::UTC).unwrap(),
+            "2025-10-10"
+        );
     }
 
     #[test]
