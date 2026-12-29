@@ -2,10 +2,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { packRow, openRow } from "@kiwi/core/cache-row.ts";
+import { openRow, packEnvelope, packRow } from "@kiwi/core/cache-row.ts";
 import { received } from "@kiwi/core/client/history.ts";
+import { ownMessage } from "@kiwi/core/client/wire.ts";
 import { open } from "@kiwi/core/crypto.ts";
-import { verify } from "@kiwi/core/identity.ts";
+import { generateIdentity, sign, verify } from "@kiwi/core/identity.ts";
 import { NAME_RE, readRecord } from "@kiwi/core/membership.ts";
 import { openLetter } from "@kiwi/core/private-room.ts";
 import { wellFormed } from "@kiwi/core/protocol.ts";
@@ -63,10 +64,23 @@ test("a saved base and an old cache line read the same way", async () => {
   expect(readCache(v.room).map((m) => m.body)).toEqual([v.cache.want]);
 });
 
-test("a kept row stays a checked one after its half was replaced", async () => {
-  const c = v.messages.find((x) => x.name === "first half in body");
-  if (!c) throw new Error("no such case");
-  const m = await read(await open(v.key, v.room, c.iv, c.ct));
-  const again = await openRow(await packRow(v.key, v.room, 0, m), v.room, { "0": v.key });
-  expect(again).toMatchObject({ body: c.want, sigOk: true });
+test("the app keeps a received message as it was sent, so a row with a half is checked again when it opens", async () => {
+  for (const c of v.messages) {
+    const env = { seq: 1, ts: 1, iv: c.iv, ct: c.ct };
+    const again = await openRow(await packEnvelope(v.key, v.room, 0, env), v.room, { "0": v.key });
+    if (!again || "unread" in again) throw new Error(`${c.name} didn't open`);
+    expect([c.name, at(again, c.path), again.sigOk]).toEqual([c.name, c.want, c.sigOk]);
+  }
+});
+
+test("a message of one's own is whole before it is signed, so its row carries no mark and passes the check when it opens", async () => {
+  const wren = await generateIdentity("wren");
+  const signed = await sign(wren, { v: 1, id: "m1", from: "wren", kind: "msg", body: "a\ud83d", ts: 1 });
+  const own = ownMessage(signed, 1, 1);
+  if (!own) throw new Error("not well formed");
+  const row = await packRow(v.key, v.room, 0, own);
+  expect(await open(v.key, v.room, row.iv, row.ct)).not.toHaveProperty("ok");
+  expect(await openRow(row, v.room, { "0": v.key })).toMatchObject({ body: "a\ufffd", sigOk: true });
+  const edited = await packRow(v.key, v.room, 0, { ...own, body: "a" });
+  expect(await openRow(edited, v.room, { "0": v.key })).toMatchObject({ sigOk: false });
 });
