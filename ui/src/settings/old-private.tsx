@@ -75,7 +75,7 @@ export function useOldPrivate(): OldPrivateHere {
       console.error("deleteOldPrivate", err)
       return "unknown"
     })
-    announce(t(SAYS[gone]), gone === "deleted" || gone === "clearing" ? "info" : "error")
+    announce(t(SAYS[gone]), gone === "deleted" ? "info" : "error")
     await load()
   }
   return { held, asking, ask, remove: () => void remove(), look: () => void load() }
@@ -97,7 +97,7 @@ export function oldPrivateRow({ held, ask, look }: OldPrivateHere, a: Acts): str
       if (!held.copies.length) return rest && row({ label, hint: rest })
       const count = oldPrivateCount(held.copies)
       const hint = count ? say("settings.agents.old.private.hint", { count }) : say("settings.agents.old.private.hint.summary")
-      return row({ label, hint: [hint, rest].filter(Boolean).join(" "), line: a.act(t("settings.agents.old.private.delete"), () => ask(true)) })
+      return row({ label, hint: [hint, rest].filter(Boolean).join(" "), line: held.cleanup === "later" ? "" : a.act(t("settings.agents.old.private.delete"), () => ask(true)) })
     }
     default: {
       const never: never = held

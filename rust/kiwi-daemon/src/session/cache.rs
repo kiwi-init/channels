@@ -408,7 +408,8 @@ pub enum Cleanup {
 pub enum Gone {
     Changed,
     Busy,
-    Deleted { finished: bool, left: bool },
+    Unfinished,
+    Deleted { left: bool },
 }
 
 #[derive(Serialize)]
@@ -541,7 +542,7 @@ impl Job {
 
 enum Going {
     Nothing,
-    Jobs(Vec<Job>),
+    Unfinished(Job),
     Unreadable(String),
 }
 
@@ -556,14 +557,14 @@ fn read_going(db: &Connection) -> Result<Going> {
     Ok(match kept {
         None => Going::Nothing,
         Some(note) => match serde_json::from_str(&note) {
-            Ok(jobs) => Going::Jobs(jobs),
+            Ok(job) => Going::Unfinished(job),
             Err(_) => Going::Unreadable(note),
         },
     })
 }
 
-fn note_going(db: &Connection, jobs: &[Job]) -> Result<String> {
-    let note = json!(jobs).to_string();
+fn note_going(db: &Connection, job: &Job) -> Result<String> {
+    let note = json!(job).to_string();
     db.execute(
         "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
         params![GOING, GOING_FILES, note, crate::store::now_ms()],
@@ -585,28 +586,26 @@ fn cleaned(db: &mut Connection, home: &Path) -> Result<Cleanup> {
     let going = read_going(&tx)?;
     let mut finished = true;
     for (id, name) in taken_names(home).map_err(io_failed)? {
-        let noted = matches!(&going, Going::Jobs(jobs)
-            if jobs.iter().any(|j| j.id == id && j.files.contains_key(&name)));
+        let noted = matches!(&going, Going::Unfinished(job)
+            if job.id == id && job.files.contains_key(&name));
         if !noted {
             finished &= put_back(&cache, &id, &name).is_ok();
         }
     }
-    let (note, jobs) = match going {
+    let (note, job) = match going {
         Going::Nothing if finished => return Ok(Cleanup::Finished),
         Going::Nothing => return Ok(Cleanup::Later),
         Going::Unreadable(_) if !finished => return Ok(Cleanup::Later),
         Going::Unreadable(_) if !copies_in(&tx, home)?.is_empty() => return Ok(Cleanup::CutOff),
-        Going::Unreadable(note) => (note, vec![]),
-        Going::Jobs(mut jobs) => {
-            for job in jobs.iter_mut().filter(|j| !j.claimed) {
-                job.claimed = job.claim(&cache).is_ok();
-            }
-            (note_going(&tx, &jobs)?, jobs)
+        Going::Unreadable(note) => (note, None),
+        Going::Unfinished(mut job) => {
+            job.claimed = job.claimed || job.claim(&cache).is_ok();
+            (note_going(&tx, &job)?, Some(job))
         }
     };
     tx.commit()?;
     step("claimed");
-    for job in &jobs {
+    if let Some(job) = &job {
         finished &= job.claimed && job.remove(&cache).is_ok();
     }
     step("removed");
@@ -673,13 +672,24 @@ fn copies_in(db: &Connection, home: &Path) -> Result<RoomCopies> {
     while let Some(r) = rows.next()? {
         rooms.entry(r.get(0)?).or_default().0 = Some(r.get(1)?);
     }
+    let cache = home.join("cache");
+    let job = match read_going(db)? {
+        Going::Unfinished(job) => Some(job),
+        Going::Nothing | Going::Unreadable(_) => None,
+    };
     for (room, end) in aside_names(home).map_err(io_failed)? {
-        let path = home.join("cache").join(format!("{room}.jsonl{end}"));
-        let bytes = std::fs::read(path).map_err(io_failed)?;
+        let name = format!("{room}.jsonl{end}");
+        let bytes = std::fs::read(cache.join(&name)).map_err(io_failed)?;
         let file = AsideFile {
             sha: sha(&bytes),
             text: String::from_utf8_lossy(&bytes).into_owned(),
         };
+        if job
+            .as_ref()
+            .is_some_and(|j| j.waits_for(&cache, &name, &file.sha))
+        {
+            continue;
+        }
         rooms.entry(room).or_default().1.insert(end, file);
     }
     Ok(rooms)
@@ -749,20 +759,20 @@ impl Store {
         let Some(_alone) = cleaning_alone(home).map_err(|e| e.to_string())? else {
             return Ok(Gone::Busy);
         };
-        let same = self
+        let refused = self
             .with(|db| {
                 let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                match read_going(&tx)? {
+                    Going::Unfinished(_) => return Ok(Some(Gone::Busy)),
+                    Going::Unreadable(_) if !taken_names(home).map_err(io_failed)?.is_empty() => {
+                        return Ok(Some(Gone::Changed));
+                    }
+                    Going::Nothing | Going::Unreadable(_) => {}
+                }
                 let rooms = copies_in(&tx, home)?;
                 if mark_of(&rooms) != shown {
-                    return Ok(false);
+                    return Ok(Some(Gone::Changed));
                 }
-                let mut jobs = match read_going(&tx)? {
-                    Going::Jobs(jobs) => jobs,
-                    Going::Unreadable(_) if !taken_names(home).map_err(io_failed)?.is_empty() => {
-                        return Ok(false);
-                    }
-                    Going::Nothing | Going::Unreadable(_) => vec![],
-                };
                 let files = rooms
                     .into_iter()
                     .flat_map(|(room, (_, files))| {
@@ -771,22 +781,23 @@ impl Store {
                             .map(move |(end, file)| (format!("{room}.jsonl{end}"), file.sha))
                     })
                     .collect();
-                jobs.push(Job::new(files));
-                note_going(&tx, &jobs)?;
+                note_going(&tx, &Job::new(files))?;
                 tx.execute("DELETE FROM docs WHERE ns = ?1", params![ASIDE])?;
                 tx.commit()?;
-                Ok(true)
+                Ok(None)
             })
             .map_err(|e| e.to_string())?;
-        if !same {
-            return Ok(Gone::Changed);
+        if let Some(refused) = refused {
+            return Ok(refused);
         }
         step("noted");
-        let finished = self.work_off(home).is_ok_and(|c| c == Cleanup::Finished);
+        if !self.work_off(home).is_ok_and(|c| c == Cleanup::Finished) {
+            return Ok(Gone::Unfinished);
+        }
         let left = self
             .with(|db| copies_in(db, home))
             .map_or(true, |rooms| !rooms.is_empty());
-        Ok(Gone::Deleted { finished, left })
+        Ok(Gone::Deleted { left })
     }
 
     pub fn finish_deleting(&self, home: &Path) -> Result<Cleanup> {
@@ -860,11 +871,11 @@ impl Store {
                 match read_going(&tx)? {
                     Going::Nothing => {}
                     Going::Unreadable(_) => files.retain(|end, _| !is_aside(end)),
-                    Going::Jobs(jobs) => {
+                    Going::Unfinished(job) => {
                         let cache = home.join("cache");
                         files.retain(|end, text| {
                             let (name, is) = (format!("{room}.jsonl{end}"), sha(text.as_bytes()));
-                            !jobs.iter().any(|j| j.waits_for(&cache, &name, &is))
+                            !job.waits_for(&cache, &name, &is)
                         });
                     }
                 }
@@ -1420,10 +1431,10 @@ mod tests {
     fn only_the_very_note_that_was_worked_through_is_cleared() {
         let s = Store::memory().unwrap();
         let first = s
-            .with(|db| note_going(db, &[Job::new(BTreeMap::new())]))
+            .with(|db| note_going(db, &Job::new(BTreeMap::new())))
             .unwrap();
         let second = s
-            .with(|db| note_going(db, &[Job::new(BTreeMap::new())]))
+            .with(|db| note_going(db, &Job::new(BTreeMap::new())))
             .unwrap();
         assert!(!s.with(|db| clear_going(db, &first)).unwrap());
         assert!(s.with(|db| clear_going(db, &second)).unwrap());

@@ -21,8 +21,8 @@ test("Settings deletes only what it showed, and says only what kiwi told it", ()
   expect(oldPrivateArgs(MARK)).toEqual(["doctor", "--old-private", "--delete", `--shown=${MARK}`, "--json"]);
   expect(["", "--fix", "a b", null, 7].map(oldPrivateArgs)).toEqual([null, null, null, null, null]);
   const gone = (said: unknown) => readOldPrivateGone(JSON.stringify(said));
-  expect(gone({ deleted: true, finished: true })).toBe("deleted");
-  expect(gone({ deleted: true, finished: false })).toBe("clearing");
+  expect(gone({ deleted: true, left: false })).toBe("deleted");
+  expect(gone({ deleted: false, unfinished: true })).toBe("clearing");
   expect(gone({ deleted: false, changed: true })).toBe("changed");
   expect(gone({ deleted: false, busy: true })).toBe("busy");
   expect([gone({ ok: false, error: "didn't answer in time" }), gone({ findings: [] }), readOldPrivateGone("")]).toEqual(["unknown", "unknown", "unknown"]);

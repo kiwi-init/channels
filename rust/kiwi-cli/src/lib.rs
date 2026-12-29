@@ -497,6 +497,9 @@ fn delete_old_private(
         eprintln!("the running daemon is older than this command: restart it, then try again");
         return Ok(1);
     };
+    if data.and_then(|d| text_of(d, "cleanup")) == Some("later") {
+        return Ok(1);
+    }
     if copies.is_empty() {
         return Ok(0);
     }

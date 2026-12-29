@@ -11,12 +11,12 @@ const HOW: &str = "kiwi doctor --old-private --delete";
 const NOT_AN_AGENT: &str = "an agent can't delete old private messages: ask the person to run kiwi doctor --old-private --delete";
 const WHY: &str =
     "Kiwi can't be sure that the relay still has all of these, so this may be the only copy.";
-const UNFINISHED: &str = "Cleaning up after deleted private messages isn't finished: their text may still be in Kiwi's files on this computer.";
+const UNFINISHED: &str = "Deleting old private messages isn't finished: some of their text may still be in Kiwi's files on this computer.";
 const CUT_OFF: &str = "An earlier deletion was interrupted, and Kiwi can't read what was left to do. Everything it had not deleted yet is in this list: to finish, delete the list again.";
 const CHANGED: &str = "nothing was deleted: the set-aside messages changed since they were listed, so look again first";
 const BY_ITSELF: &str = "In a channel you are still in, Kiwi removes them by itself once it has loaded all of them again.";
 
-const BUSY: &str = "a cleanup is already running, so nothing was deleted: try again in a moment";
+const BUSY: &str = "an earlier cleanup isn't finished yet, so nothing was deleted: try again later";
 const LEFT: &str = "deleted the old private messages that were listed. Others are set aside on this computer now: to see them, kiwi doctor --old-private";
 
 fn shown(c: &CmdParams) -> Option<&str> {
@@ -84,20 +84,16 @@ pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool, runs: R
         )));
     };
     match store.delete_copies(home, shown) {
-        Ok(Gone::Deleted { finished, left }) => {
-            let mut said = vec![match left {
-                true => LEFT.to_string(),
-                false => "deleted: no old private messages are set aside on this computer any more"
-                    .to_string(),
-            }];
-            if !finished {
-                again();
-                said.push(goes_on(runs));
-            }
-            done(
-                said.join("\n"),
-                json!({ "deleted": true, "finished": finished, "left": left }),
-            )
+        Ok(Gone::Deleted { left }) => done(
+            match left {
+                true => LEFT,
+                false => "deleted: no old private messages are set aside on this computer any more",
+            },
+            json!({ "deleted": true, "left": left }),
+        ),
+        Ok(Gone::Unfinished) => {
+            again();
+            refused(&goes_on(runs), "unfinished")
         }
         Ok(Gone::Changed) => refused(CHANGED, "changed"),
         Ok(Gone::Busy) => refused(BUSY, "busy"),
@@ -303,10 +299,7 @@ mod tests {
         let said = k
             .run(json!({"oldPrivate": true, "delete": true, "shown": mark}))
             .unwrap();
-        assert_eq!(
-            said["data"],
-            json!({"deleted": true, "finished": true, "left": false})
-        );
+        assert_eq!(said["data"], json!({"deleted": true, "left": false}));
         assert!(k.list()["data"]["copies"].as_array().unwrap().is_empty());
         assert!(!k.aside_file().exists() && !k.on_disk());
         assert!(!k.store.log_aside("R1").unwrap());
@@ -466,7 +459,7 @@ mod tests {
             ..CmdParams::default()
         };
         let said = answer(k.home.path(), &k.store, &c, false, Runs::InTheDaemon).unwrap();
-        assert_eq!(said["data"]["finished"], false);
+        assert_eq!(said["data"], json!({"deleted": false, "unfinished": true}));
         assert!(said["text"].as_str().unwrap().contains("goes on by itself"));
         reader.execute_batch("COMMIT").unwrap();
         let noted = || !k.store.doc_keys("log-aside-going").unwrap().is_empty();
@@ -492,7 +485,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             k.run(args).unwrap()["data"],
-            json!({"deleted": true, "finished": false, "left": false})
+            json!({"deleted": false, "unfinished": true})
         );
         reader.execute_batch("COMMIT").unwrap();
         assert_eq!(k.list()["data"]["cleanup"], "finished");
@@ -745,14 +738,50 @@ mod tests {
             assert!(other.wait().unwrap().success(), "{step}");
             let said: Value =
                 serde_json::from_slice(&std::fs::read(home.join("said")).unwrap()).unwrap();
-            assert_eq!(
-                said,
-                json!({"deleted": true, "finished": true, "left": true}),
-                "{step}"
-            );
+            assert_eq!(said, json!({"deleted": true, "left": true}), "{step}");
             assert_eq!(cached(&k), ["R9.jsonl.aside"], "{step}");
             assert!(!k.on_disk(), "{step}");
             assert_eq!(k.list()["data"]["cleanup"], "finished", "{step}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_move_yet_is_confirmed_once_and_deleted_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (home, cache) = (dir.path(), dir.path().join("cache"));
+        std::fs::create_dir_all(&cache).unwrap();
+        let copy = cache.join("R2.jsonl.aside");
+        std::fs::write(&copy, SECRET).unwrap();
+        let may = |mode: u32| {
+            std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        may(0o500);
+        if std::fs::write(cache.join("root"), "").is_ok() {
+            may(0o700);
+            return;
+        }
+        for why in ["unfinished", "busy"] {
+            let said = delete_alone(home).unwrap();
+            assert_eq!(said["data"], json!({"deleted": false, why: true}));
+            assert_eq!(said["exit"], 1);
+            let list = ask_alone(home, json!({"oldPrivate": true})).unwrap();
+            assert_eq!(list["data"]["cleanup"], "later");
+            assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+            assert!(copy.exists());
+        }
+        may(0o700);
+        let stopped = other_process(home, "CLEANUP_STOP_AFTER", "taken").wait();
+        assert_eq!(stopped.unwrap().code(), Some(7));
+        assert!(!copy.exists());
+        std::fs::write(&copy, SECRET).unwrap();
+        for _ in 0..2 {
+            let list = ask_alone(home, json!({"oldPrivate": true})).unwrap();
+            assert_eq!(list["data"]["cleanup"], "finished");
+            assert_eq!(list["data"]["copies"].as_array().unwrap().len(), 1);
+            assert_eq!(std::fs::read_to_string(&copy).unwrap(), SECRET);
+            assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
         }
     }
 

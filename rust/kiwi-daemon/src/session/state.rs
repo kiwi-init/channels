@@ -2610,10 +2610,7 @@ pub(crate) mod tests {
             let mark = store.copies(&open.home).unwrap().mark;
             assert_eq!(
                 store.delete_copies(&open.home, &mark).unwrap(),
-                crate::session::cache::Gone::Deleted {
-                    finished: true,
-                    left: false
-                }
+                crate::session::cache::Gone::Deleted { left: false }
             );
             open.look_again();
             let view = open.state(&store, 50_000).await.unwrap();

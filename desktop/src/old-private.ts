@@ -33,7 +33,8 @@ export function readOldPrivate(stdout: string): OldPrivate | null {
 
 export function readOldPrivateGone(stdout: string): OldPrivateGone {
   const said = answer(stdout);
-  if (said?.deleted === true) return said.finished === true ? "deleted" : "clearing";
+  if (said?.deleted === true) return "deleted";
+  if (said?.unfinished === true) return "clearing";
   if (said?.changed === true) return "changed";
   return said?.busy === true ? "busy" : "unknown";
 }
