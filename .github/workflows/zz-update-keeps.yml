@@ -2,7 +2,6 @@ name: update keeps, temporary
 on:
   push:
     branches: [jonataswalker/project-thread-hxmkpc]
-    paths: [.github/workflows/zz-update-keeps.yml]
 permissions:
   contents: read
   actions: read
