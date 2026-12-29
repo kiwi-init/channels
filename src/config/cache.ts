@@ -279,7 +279,8 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         return true;
       }
       case "merge": {
-        const rows = new Map(change.messages.map((m) => [m.seq, m]));
+        const n = base?.n ?? 0;
+        const rows = new Map(change.messages.flatMap((m) => (m.seq > n ? [[m.seq, m] as const] : [])));
         if (guarded && log.some((m) => rows.has(m.seq) && !sameMessage(m, rows.get(m.seq)))) writePrivate(freeName(`${path}.aside`), rowsOf(log));
         for (const m of log) if (!rows.has(m.seq)) rows.set(m.seq, m);
         writeLog(
@@ -419,12 +420,13 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   if (!messages.length) return true;
   return writing(roomId, by, false, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
-    const fresh = messages.filter((m) => m.seq > last);
-    if (fresh.length < messages.length) {
+    const n = baseAt(`${path}.base`)?.n ?? 0;
+    const above = messages.filter((m) => m.seq > n);
+    const fresh = above.filter((m) => m.seq > last);
+    if (fresh.length < above.length) {
       const log = parseLog(readText(path)).messages;
       const here = new Set(log.map((m) => m.seq));
-      const n = baseAt(`${path}.base`)?.n ?? 0;
-      const missing = messages.filter((m) => m.seq > n && m.seq <= last && !here.has(m.seq));
+      const missing = above.filter((m) => m.seq <= last && !here.has(m.seq));
       if (missing.length) {
         writeLog(
           path,

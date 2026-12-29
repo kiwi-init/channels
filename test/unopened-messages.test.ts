@@ -702,19 +702,31 @@ test("a message opened while the reader's own key was away is put in its place w
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 
-test("a missing start read again while the reader's own key was away is filled by the same reader", async () => {
-  await s.ownerCh.send("one");
-  await s.ownerCh.send("two");
-  const head = await s.ownerCh.send("three");
-  await reader(wren).read();
-  changeCache(s.roomId, { kind: "replay", head, messages: readCache(s.roomId).filter((m) => m.seq === head) });
-  const again = reader(finch);
-  keysAway(true);
-  expect(await again.read()).toEqual(["one", "two", "three"]);
-  expect(saved()).toEqual(["three"]);
-  keysAway(false);
-  await again.read();
-  expect(saved()).toEqual(["one", "two", "three"]);
+for (const trimmed of [false, true])
+  test(`a missing start read again while the reader's own key was away is ${trimmed ? "not brought back after a trim" : "filled by the same reader"}`, async () => {
+    await s.ownerCh.send("one");
+    await s.ownerCh.send("two");
+    const head = await s.ownerCh.send("three");
+    await reader(wren).read();
+    changeCache(s.roomId, { kind: "replay", head, messages: readCache(s.roomId).filter((m) => m.seq === head) });
+    const again = reader(finch);
+    keysAway(true);
+    expect(await again.read()).toEqual(["one", "two", "three"]);
+    expect(saved()).toEqual(["three"]);
+    keysAway(false);
+    if (trimmed) expect(changeCache(s.roomId, { kind: "trim", base: { n: head - 1 } as FoldBase })).toBe(true);
+    await again.read();
+    expect(saved()).toEqual(trimmed ? ["three"] : ["one", "two", "three"]);
+  });
+
+test("nothing the saved base covers is written again", () => {
+  changeCache(s.roomId, { kind: "keepBase", base: { n: 5 } as FoldBase });
+  const rows = [4, 5, 6].map((seq) => ({ ...older(seq), newer: undefined }));
+  const seqs = () => readCache(s.roomId).map((m) => m.seq);
+  expect(appendCache(s.roomId, rows)).toBe(true);
+  expect(seqs()).toEqual([6]);
+  expect(changeCache(s.roomId, { kind: "merge", messages: rows })).toBe(true);
+  expect(seqs()).toEqual([6]);
 });
 
 test("a listener saves what it heard while its own key was away with the next message", async () => {
