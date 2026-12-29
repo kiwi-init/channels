@@ -10,7 +10,8 @@
 
 use indexmap::IndexMap;
 use kiwi_proto::b64::from_b64url;
-use kiwi_proto::crypto::{hmac, open, open_from, room_box_info};
+use kiwi_proto::crypto::{hmac, open, open_from, open_sent, room_box_info};
+use kiwi_proto::halves::Sent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -268,8 +269,8 @@ pub fn step_room(
 
 /// `openLetter(channel, letter, key)`: the payload sealed in a room's letter, or `None` if
 /// `key` doesn't open it for this room and key number.
-pub fn open_letter(channel: &str, letter: &RoomLetter, key: &str) -> Option<Value> {
-    open(
+pub fn open_letter(channel: &str, letter: &RoomLetter, key: &str) -> Option<Sent> {
+    open_sent(
         key,
         &bound(channel, &letter.room, letter.n),
         &letter.iv,

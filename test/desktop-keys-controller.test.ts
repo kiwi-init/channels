@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { KeysReply, KeysRequest } from "../desktop/src/bridge.ts";
-import { FLUSH_MS, keysController, LATE, LATE_BEATS, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker } from "../desktop/src/keys-controller.ts";
+import { FLUSH_MS, keysController, LATE, LATE_BEATS, PULSE_MS, RESTARTED, SILENT_MS, type KeysClock, type KeysDeps, type KeysFrame, type KeysWorker, UNSAVED } from "../desktop/src/keys-controller.ts";
 import type { KeysAnswer, KeysAsk } from "../desktop/src/keys-host.ts";
 import type { FromWorker, ToWorker } from "../desktop/src/keys-shim.ts";
 
@@ -394,13 +394,15 @@ describe("quitting", () => {
     expect((await s.keys.request(SESSION, req(1))).ok).toBe(false);
   });
 
-  test("a Worker that never says flushed is ended after 1 s", async () => {
+  test("a Worker that never says flushed is ended after 1 s, and the log says so", async () => {
     const s = setup();
     s.keys.start();
     const done = s.keys.flush();
     expect(s.clock.waits).toEqual([FLUSH_MS]);
+    expect(s.troubles).toEqual([]);
     s.clock.run();
     await done;
+    expect(s.troubles).toEqual([UNSAVED]);
     expect(s.last().killed).toBe(true);
     expect(s.workers.length).toBe(1);
   });
