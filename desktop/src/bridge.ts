@@ -71,6 +71,7 @@ export interface ChannelIdentityView {
   requestId?: string;
   imported?: boolean;
   creating?: true;
+  unmade?: true;
   closing?: true;
   relay?: string;
 }
@@ -96,6 +97,7 @@ export interface ChannelView {
   at?: number;
   requestId?: string;
   relay?: string;
+  unmade?: true;
   closing?: true;
 }
 

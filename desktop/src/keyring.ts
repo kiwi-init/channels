@@ -147,6 +147,7 @@ function watched(ev: Live): FollowEvent | null {
 
 export class Keyring implements ChannelOps {
   private readonly open = new Map<string, Channel>();
+  private readonly making = new Set<string>();
   private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
@@ -248,25 +249,30 @@ export class Keyring implements ChannelOps {
     const roomId = newRoomId();
     const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(owner.pk) });
     const seat: ChannelIdentityView = { label: name, idName: owner.name, ...keysOf(owner), roomId, code, at: Date.now(), name };
-    await this.host.save({ ...seat, creating: true });
-    const made = await Channel.create(this.host.relay(), owner, info, [], roomId, token, name).catch(async (e: unknown) => {
-      if (e instanceof RelayError && e.status >= 400 && e.status < 500) await this.host.forget(code);
-      throw e;
-    });
-    const entry: ChannelIdentityView = { ...seat, access: made.access };
-    await this.host.save(entry);
-    return publicChannel(entry);
+    this.making.add(code);
+    try {
+      await this.host.save({ ...seat, creating: true });
+      const made = await Channel.create(this.host.relay(), owner, info, [], roomId, token, name).catch(async (e: unknown) => {
+        if (e instanceof RelayError && e.status >= 400 && e.status < 500) await this.host.forget(code);
+        throw e;
+      });
+      const entry: ChannelIdentityView = { ...seat, access: made.access };
+      await this.host.save(entry);
+      return publicChannel(entry);
+    } finally {
+      this.making.delete(code);
+    }
   }
 
   async finishCreating(): Promise<void> {
-    for (const seat of this.host.seats().filter((c) => c.creating && c.code && !c.access && this.here(c))) {
+    for (const seat of this.host.seats().filter((c) => c.creating && c.code && !c.access && !this.making.has(c.code) && this.here(c))) {
       const code = seat.code!;
       try {
         const access = await Channel.resume(this.host.relay(), code, identityOf(seat));
-        await this.host.save({ ...omit(seat, "creating"), access });
+        await this.host.save({ ...omit(seat, "creating", "unmade"), access });
       } catch (e) {
-        // A relay that never got the channel says so; anything else keeps the seat for the next start.
-        if (e instanceof RelayError && (e.status === 403 || e.status === 404)) await this.host.forget(code);
+        // The seat stays for the next start whatever went wrong, and the app shows it once the relay says it has no such channel.
+        if (e instanceof RelayError && (e.status === 403 || e.status === 404) && !seat.unmade) await this.host.save({ ...seat, unmade: true });
       }
     }
   }

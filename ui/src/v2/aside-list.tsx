@@ -2,8 +2,35 @@ import { useState } from "react"
 
 import { t } from "~/i18n/i18n"
 import { relayName } from "~/kit/host-of"
-import type { AsideChannel } from "~/model"
+import type { AsideChannel, UnmadeChannel } from "~/model"
 import { useApp } from "~/nav"
+
+export function UnmadeList({ unmade }: { unmade: readonly UnmadeChannel[] }) {
+  const { app } = useApp()
+  const [busy, setBusy] = useState<string | null>(null)
+  if (!unmade.length) return null
+  const drop = async (code: string) => {
+    setBusy(code)
+    await app.actions.deleteUnmade(code)
+    setBusy(null)
+  }
+  return (
+    <section className="v2-aside" aria-label={t("v2.unmade.title")}>
+      <h2 className="v2-aside-title">{t("v2.unmade.title")}</h2>
+      <ul>
+        {unmade.map((c) => (
+          <li key={c.code}>
+            <span className="v2-aside-name">{c.title}</span>
+            <span className="v2-aside-relay">{t("v2.unmade.why", { relay: relayName(c.relay) })}</span>
+            <button type="button" className="v2-link-other" disabled={busy === c.code} aria-label={t("v2.unmade.delete.named", { name: c.title })} onClick={() => void drop(c.code)}>
+              {t("v2.unmade.delete")}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 export function AsideList({ aside }: { aside: readonly AsideChannel[] }) {
   const { app, go } = useApp()

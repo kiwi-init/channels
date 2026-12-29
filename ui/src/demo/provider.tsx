@@ -42,6 +42,7 @@ import type {
   Channel,
   ChannelTile,
   AsideChannel,
+  UnmadeChannel,
   GoneChannel,
   Message,
   OldPrivate,
@@ -109,6 +110,7 @@ interface State {
   signIn?: GithubSignIn | null
   gone?: GoneChannel
   aside?: AsideChannel[]
+  unmade?: UnmadeChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -1044,6 +1046,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       channels,
       prefs,
       seq: 1000,
+      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com" }],
       aside: [
         { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
         { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
@@ -1703,6 +1706,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         }))
         return "aside"
       },
+      deleteUnmade: async (code) => {
+        setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => c.code !== code) }))
+        return true
+      },
       bringBack: async (code) => {
         setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
         return true
@@ -1937,6 +1944,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
     aside: state.aside ?? [],
+    unmade: state.unmade ?? [],
     prefs: state.prefs,
     harnesses: HARNESSES,
     personas: PERSONAS,

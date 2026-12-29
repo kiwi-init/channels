@@ -10,7 +10,7 @@ import { End } from "~/modals/channel-settings"
 import type { App, AsideChannel, Channel, GoneChannel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { Gone } from "~/start/gone"
-import { AsideList } from "~/v2/aside-list"
+import { AsideList, UnmadeList } from "~/v2/aside-list"
 
 const account = { relay: "https://relay.example.com" } as App["account"]
 const draw = (node: ReactNode, aside?: AsideChannel[]): string =>
@@ -64,6 +64,13 @@ describe("an owner's channel the relay no longer has", () => {
   test("one that was deleted still says so", () => {
     expect(draw(<Gone gone={{ code: "c", title: "away", why: "closed" }} aside />, [])).toContain(t("start.gone.deleted", { name: "away" }))
   })
+})
+
+test("a channel whose creation never reached its relay is listed with its reason and a button that names it", () => {
+  const html = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://relay.example.com" }]} />)
+  expect(html).toContain(t("v2.unmade.why", { relay: "relay.example.com" }))
+  expect(html).toContain(t("v2.unmade.delete.named", { name: "plans" }))
+  expect(draw(<UnmadeList unmade={[]} />)).toBe("")
 })
 
 describe("the channels set aside", () => {

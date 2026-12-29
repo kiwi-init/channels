@@ -959,6 +959,7 @@ export interface Actions {
   leaveChannel(code: string): Promise<Ended>
   setAside(code: string): Promise<AsideAnswer>
   bringBack(code: string): Promise<boolean>
+  deleteUnmade(code: string): Promise<boolean>
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
@@ -1076,6 +1077,8 @@ export type Ended = "done" | "away" | "failed"
 
 type AsideAnswer = "aside" | "there" | "failed"
 
+export type UnmadeChannel = Pick<AsideChannel, "code" | "title" | "relay">
+
 export interface AsideChannel {
   code: string
   title: string
@@ -1090,6 +1093,7 @@ export interface App {
   channel: Channel | null
   gone?: GoneChannel
   aside?: AsideChannel[]
+  unmade?: UnmadeChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]

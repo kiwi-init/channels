@@ -383,6 +383,7 @@ export function makeActions(): Actions {
       return "aside"
     },
     bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
+    deleteUnmade: async (code) => (await tried(t("live.actions.delete.failed"), () => forgetPending(code).then(() => true))) ?? false,
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
