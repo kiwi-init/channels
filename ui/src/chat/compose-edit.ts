@@ -1,4 +1,5 @@
-import type { Message, Where } from "~/model"
+import { IMAGE_TYPES } from "~/chat/attach"
+import type { Channel, Message, Upload, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
 export const lastOwn = (messages: readonly Message[], where: Where, inThread?: number): Message | undefined => {
@@ -7,3 +8,6 @@ export const lastOwn = (messages: readonly Message[], where: Where, inThread?: n
   )
   return last?.local ? undefined : last
 }
+
+export const goesStraight = (direct: Channel["direct"], where: Where, files: readonly Upload[]): boolean =>
+  !!direct && where.kind === "room" && where.room === "general" && (!files.length || (direct.images && files.every((f) => IMAGE_TYPES.has(f.mime))))

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { LeadTurn, TurnAnswer, TurnSend } from "@kiwi/core/lead-turns.ts"
 
-import { lastOwn } from "~/chat/compose-edit"
+import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { localWords } from "~/chat/local-note"
 import { aimedAt, localSeq, submit, takesDirect, withTurns, type Said } from "~/live/lead-turns"
 import type { Message, Where } from "~/model"
@@ -147,4 +147,15 @@ test("Up doesn't edit an older message when your last one can't be edited yet", 
   const old: Message = { ...row(1, "jow", 1), canChange: true }
   expect(lastOwn([old], general)).toBe(old)
   expect(lastOwn([old, { ...row(-5, "jow", 2), local: { id: "a", copy: { state: "waiting" }, mine: true } }], general)).toBeUndefined()
+})
+
+test("what goes straight to the orchestrator skips the chat's shared doc, and other files still go in it", () => {
+  const general: Where = { kind: "room", room: "general" }
+  const file = (mime: string) => ({ name: "a", mime, data: "aGk=" })
+  expect(goesStraight({ images: true }, general, [])).toBe(true)
+  expect(goesStraight({ images: true }, general, [file("image/png")])).toBe(true)
+  expect(goesStraight({ images: true }, general, [file("application/pdf")])).toBe(false)
+  expect(goesStraight({ images: false }, general, [file("image/png")])).toBe(false)
+  expect(goesStraight({ images: true }, { kind: "dm", with: "atlas" }, [])).toBe(false)
+  expect(goesStraight(undefined, general, [])).toBe(false)
 })

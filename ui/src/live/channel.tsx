@@ -196,6 +196,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const leadSeat = state.lead ? state.members.get(state.lead) : undefined
   const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk)
+  const directImages = line.reach?.takes ? line.reach.images : undefined
   const restored = useRestored()
   const mine = useMemo(
     () => new Set(pending.some((p) => owedAgain(p) && p.id) ? [...messages.flatMap((m) => (m.from === me ? [m.id] : [])), ...line.turns.map((x) => x.id)] : []),
@@ -280,6 +281,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(trusted ? { youTrusted: true } : {}),
       you: me,
       ...(state.lead ? { lead: state.lead } : {}),
+      ...(directImages === undefined ? {} : { direct: { images: directImages } }),
       ...(line.detour ? { detour: line.detour } : {}),
       ...(startingSince !== undefined ? { starting: startingSince } : {}),
       ...(state.charter ? { goal: state.charter.text } : {}),
@@ -340,6 +342,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       isOwner,
       me,
       state.lead,
+      directImages,
       line.detour,
       startingSince,
       state.charter,

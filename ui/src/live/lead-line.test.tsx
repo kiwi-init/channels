@@ -198,6 +198,7 @@ test("with the relay down, what you type goes straight in and its answer shows, 
   expect(ch.relayed).toEqual([])
   expect(d.sends).toHaveLength(1)
   expect(ch.rows()).toEqual(["jow: ship it", "atlas: Shipped."])
+  expect(openedChannel("kiwi")?.direct).toEqual({ images: true })
 })
 
 test("after the app is closed and reopened with the relay still down, both are there again, once", async () => {

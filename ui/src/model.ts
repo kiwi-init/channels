@@ -680,6 +680,7 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  direct?: { images: boolean }
   detour?: { code: string | null; why: string }
   starting?: number
   goal?: string
