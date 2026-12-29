@@ -15,9 +15,25 @@ describe("the browser's own right-click menu (#1002)", () => {
     expect(nativeMenuAllowed(el(false), "some words")).toBe(true)
   })
 
+  const line = { left: 100, right: 300, top: 50, bottom: 66 }
+  const selection = (isCollapsed: boolean, text: string) => ({ isCollapsed, toString: () => text, getRangeAt: () => ({ getClientRects: () => [line, { ...line, right: 180, top: 72, bottom: 88 }] }) })
+
   test("a word selected in a text field doesn't keep a message's own menu away", () => {
-    expect(selectedOnPage({ isCollapsed: true, toString: () => "a word in the field" })).toBe("")
-    expect(selectedOnPage({ isCollapsed: false, toString: () => "some words" })).toBe("some words")
+    expect(selectedOnPage(selection(true, "a word in the field"))).toBe("")
     expect(selectedOnPage(null)).toBe("")
+  })
+
+  test("a press counts as on the selected text only where that text is", () => {
+    const at = (clientX: number, clientY: number) => selectedOnPage(selection(false, "some words"), { clientX, clientY })
+    expect(at(150, 60)).toBe("some words")
+    expect(at(150, 69)).toBe("some words")
+    expect(at(150, 80)).toBe("some words")
+    expect(at(320, 60)).toBe("")
+    expect(at(200, 80)).toBe("")
+    expect(at(150, 400)).toBe("")
+  })
+
+  test("the menu key, which presses nowhere, takes what is selected", () => {
+    expect(selectedOnPage(selection(false, "some words"))).toBe("some words")
   })
 })

@@ -9,8 +9,17 @@ export function nativeMenuAllowed(target: unknown, selected: string): boolean {
   return hasClosest(target) && !!target.closest(EDITABLE)
 }
 
-export function selectedOnPage(selection: Pick<Selection, "isCollapsed" | "toString"> | null): string {
-  return selection && !selection.isCollapsed ? selection.toString() : ""
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">
+type Selected = Pick<Selection, "isCollapsed" | "toString"> & { getRangeAt: (index: number) => { getClientRects: () => Iterable<Box> } }
+
+const LINE_GAP = 4
+
+export function selectedOnPage(selection: Selected | null, press?: { clientX: number; clientY: number }): string {
+  if (!selection || selection.isCollapsed) return ""
+  if (!press) return selection.toString()
+  const { clientX: x, clientY: y } = press
+  const hit = [...selection.getRangeAt(0).getClientRects()].some((b) => x >= b.left && x <= b.right && y >= b.top - LINE_GAP && y <= b.bottom + LINE_GAP)
+  return hit ? selection.toString() : ""
 }
 
 let pressed: string | null = null
@@ -19,7 +28,7 @@ if (typeof document !== "undefined")
   document.addEventListener(
     "mousedown",
     (e) => {
-      if (e.button === 2) pressed = selectedOnPage(document.getSelection())
+      if (e.button === 2) pressed = selectedOnPage(document.getSelection(), e)
     },
     true
   )
