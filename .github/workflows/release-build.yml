@@ -704,6 +704,11 @@ jobs:
         shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
 
+      - name: Neither app updates itself from GitHub during the test
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then echo "127.0.0.1 github.com" >> /c/Windows/System32/drivers/etc/hosts
+          else echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts; fi
+
       - name: Updating the released app loses no account, channel, setting or draft
         env:
           REHEARSAL: ${{ inputs.rehearsal }}

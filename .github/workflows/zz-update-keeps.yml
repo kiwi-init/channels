@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { os: windows-2025, art: win-x64 }
           - { os: ubuntu-24.04, art: linux-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -44,6 +45,9 @@ jobs:
           git apply stamp/stamp.patch
           case "$RUNNER_OS" in Windows) f='*windows-x64-Setup.zip' ;; *) f='*linux-x86_64.AppImage' ;; esac
           gh release download v2026.12.12 -p "$f" -D old
+      - run: |
+          if [ "$RUNNER_OS" = Windows ]; then echo "127.0.0.1 github.com" >> /c/Windows/System32/drivers/etc/hosts
+          else echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts; fi
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xauth xdotool xclip openbox imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 bubblewrap xdg-dbus-proxy fuse3 python3-gi gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools dbus > /dev/null
@@ -56,3 +60,23 @@ jobs:
         run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
       - if: failure() && runner.os == 'Linux'
         run: for f in shots/*.png; do convert "$f" -resize 1100x -quality 55 o.jpg; echo "SHOT $(basename $f)"; base64 -w 4000 o.jpg; echo SHOTEND; done
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v2026.12.12
+          path: released
+      - run: |
+          gh release download v2026.12.12 -p '*mac-arm64.zip' -D old
+          gh release download v2026.12.13-rc.1 -p '*mac-arm64.zip' -D new
+          sed -i '' 's/"version": "[^"]*"/"version": "2026.12.13-rc.1"/' desktop/package.json
+          echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts
+      - run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
+      - if: failure()
+        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 50 -Z 1100 "$f" --out o.jpg >/dev/null; echo "SHOT $(basename $f)"; base64 -b 4000 -i o.jpg; echo SHOTEND; done

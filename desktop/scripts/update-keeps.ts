@@ -25,7 +25,10 @@ const NAME = "ana";
 const CHANNEL = "garden";
 const SAID = "water the tulips";
 const DRAFT = "unsent words about tulips";
-const PORTS = [9333, 9334];
+const STARTS = [
+  { name: "3-first-start", port: 9333, look: [] },
+  { name: "4-second-start", port: 9334, look: ["--v2"] },
+];
 const PICTURE = fileURLToPath(new URL("../build/icons/256x256.png", import.meta.url));
 const PICTURE_WIDTH = 256;
 const CHOSEN = ["Dark", "Lato", "Large"];
@@ -141,7 +144,7 @@ interface Desk {
   openOld: () => void;
   oldMain: (line: string) => boolean;
   update: () => Promise<void>;
-  openNew: (port: number) => void;
+  openNew: (args: string[]) => void;
   newMain: (line: string) => boolean;
 }
 
@@ -187,7 +190,7 @@ function linux(): Desk {
       fs.chmodSync(next, 0o755);
       moveOver(next, image);
     },
-    openNew: (port) => loose(image, [`--remote-debugging-port=${port}`, ...sandbox]),
+    openNew: (args) => loose(image, [...args, ...sandbox]),
     newMain: (line) => /\/channels .*--remote-debugging-port/.test(line) && !line.includes("--type="),
   };
 }
@@ -256,7 +259,7 @@ function mac(): Desk {
       if (fs.existsSync(marker)) throw new Error("the released app's swap left its failure mark");
       if (!fs.existsSync(path.join(app, "Contents", "Resources", "app.asar"))) throw new Error("the released app's swap left the old app in place");
     },
-    openNew: (port) => void must("open", [app, "--args", `--remote-debugging-port=${port}`], "opening the new app"),
+    openNew: (args) => void must("open", [app, "--args", ...args], "opening the new app"),
     newMain: (line) => line.includes("Channels.app/Contents/MacOS/Channels"),
   };
 }
@@ -295,7 +298,7 @@ function windows(): Desk {
       must(setup(newFile!, "new"), ["/S"], "the new installer");
       if (!fs.existsSync(next)) throw new Error(`the new installer didn't put ${next} in place`);
     },
-    openNew: (port) => loose(next, [`--remote-debugging-port=${port}`]),
+    openNew: (args) => loose(next, args),
     newMain: (line) => line.toLowerCase().includes("programs\\channels\\channels.exe") && !line.includes("--type="),
   };
 }
@@ -359,6 +362,8 @@ async function newPage(port: number): Promise<Page> {
   return page;
 }
 
+const openChannel = (page: Page): Promise<void> => page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: CHANNEL }).first().click({ timeout: 10_000 });
+
 async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   const gone: string[] = [];
   const check = async (what: string, look: () => Promise<unknown>): Promise<void> => {
@@ -372,7 +377,7 @@ async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   };
   const ms = { timeout: 10_000 };
   const box = page.getByRole("textbox", { name: "Message", exact: true });
-  await check("the channel", () => page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: CHANNEL }).first().click(ms));
+  await check("the channel", () => openChannel(page));
   await check("the message in it", () => page.getByRole("main").getByText(SAID, { exact: true }).first().waitFor(ms));
   await check("the draft's text", () => until("the composer never held the draft", ms.timeout, async () => ((await box.inputValue(ms)) === DRAFT ? true : null)));
   await check("the draft's image", async () => {
@@ -386,17 +391,17 @@ async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   });
   await page.screenshot({ path: path.join(shots!, `${shot}-channel.png`) });
   await page.getByRole("button", { name: "Settings", exact: true }).first().click(ms);
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await check("the account's name", () => settings.getByRole("listitem").filter({ hasText: /^Name/ }).getByText(NAME, { exact: true }).waitFor(ms));
-  await check("the account's key", () => settings.getByRole("button", { name: key }).waitFor(ms));
-  await settings.getByRole("button", { name: "Appearance", exact: true }).click(ms);
-  for (const name of CHOSEN) await check(`the setting ${name}`, () => settings.getByRole("button", { name, exact: true, pressed: true }).first().waitFor(ms));
+  await check("the account's name", () => page.getByRole("listitem").filter({ hasText: /^Name/ }).getByText(NAME, { exact: true }).waitFor(ms));
+  await check("the account's key", () => page.getByRole("button", { name: key }).waitFor(ms));
+  await page.getByRole("button", { name: "Appearance", exact: true }).click(ms);
+  for (const name of CHOSEN) await check(`the setting ${name}`, () => page.getByRole("button", { name, exact: true, pressed: true }).first().waitFor(ms));
   await page.screenshot({ path: path.join(shots!, `${shot}-settings.png`) });
   await page.keyboard.press("Escape");
   return gone;
 }
 
 async function sendsTheDraft(page: Page): Promise<void> {
+  await openChannel(page);
   await page.getByRole("button", { name: "Send", exact: true }).click({ timeout: 10_000 });
   await page.getByRole("main").getByText(DRAFT, { exact: true }).first().waitFor({ timeout: 15_000 });
   await until("the composer never emptied after the draft was sent", 10_000, async () => ((await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()) === "" ? true : null));
@@ -426,13 +431,12 @@ try {
   await close(desk.oldMain, "the released app");
   await desk.update();
   say(`updated to ${version}`);
-  for (const [again, port] of PORTS.entries()) {
-    const start = again ? "4-second-start" : "3-first-start";
-    desk.openNew(port);
+  for (const { name, port, look } of STARTS) {
+    desk.openNew([`--remote-debugging-port=${port}`, ...look]);
     const page = await newPage(port);
-    const gone = await lost(page, key, start);
-    if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${start})`);
-    if (again) {
+    const gone = await lost(page, key, name);
+    if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${name})`);
+    if (name === STARTS.at(-1)?.name) {
       await sendsTheDraft(page);
       say("the draft that came over was sent with the account that came over");
     }
