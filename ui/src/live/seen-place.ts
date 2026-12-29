@@ -1,8 +1,9 @@
 import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
-import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import { dmOther, dmRoomWith } from "~/live/dm"
+import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
 import { seenAt } from "@kiwi/app/threads.ts"
 
@@ -24,7 +25,7 @@ export function lastIn(messages: readonly Wire[], state: ChannelState, me: strin
       const mine = rootOf(me, state.members)
       if (room?.dm && room.members?.some((x) => rootOf(x.name, state.members) === mine) && dmOther(state, me, room.members) === where.with) return m.seq
     }
-    const at = place.kind === "main" ? roomSeenKey(state.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM) : placeKey(place)
+    const at = place.kind === "main" ? roomSeenKey(shownRoomOf(state, m)) : placeKey(place)
     if (at === key) return m.seq
   }
   return 0
@@ -33,7 +34,7 @@ export function lastIn(messages: readonly Wire[], state: ChannelState, me: strin
 function readKeyOf(state: ChannelState, m: Wire, me: string): string {
   const place = state.placeOf.get(m.seq) ?? { kind: "main" as const }
   if (place.kind !== "main") return placeKey(place)
-  const id = roomOfMessage(state, m)
+  const id = shownRoomOf(state, m)
   const room = state.rooms.get(id)
   const mine = rootOf(me, state.members)
   const other = room?.dm && room.members?.some((x) => rootOf(x.name, state.members) === mine) ? dmOther(state, me, room.members) : undefined
@@ -43,7 +44,10 @@ function readKeyOf(state: ChannelState, m: Wire, me: string): string {
 export function firstMarks(state: ChannelState, messages: readonly Wire[], seat: string): Record<string, number> {
   const marks: Record<string, number> = {}
   for (const [k, v] of state.places) marks[k] = v.last
-  for (const [id, seq] of roomLast(state, messages)) marks[roomSeenKey(id)] = seq
+  for (const [id, seq] of roomLast(state, messages)) {
+    const key = roomSeenKey(shownRoom(id))
+    marks[key] = Math.max(marks[key] ?? 0, seq)
+  }
   const me = rootOf(seat, state.members)
   for (const m of messages) {
     const other = dmRoomWith(state, seat, m)

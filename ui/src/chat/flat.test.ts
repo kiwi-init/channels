@@ -20,7 +20,6 @@ describe("a flat main chat opens no side threads", () => {
     expect(opensThread({ where: general }, { ...main, inThread: true })).toBe(false)
     expect(opensThread({ where: general }, { ...main, older: true })).toBe(false)
     expect(opensThread({ where: general }, { ...main, spec: true })).toBe(false)
-    expect(opensThread({ where: general, onSpec: 3 }, main)).toBe(false)
     expect(opensThread({ where: { kind: "task", task: 1 } }, main)).toBe(false)
   })
 })

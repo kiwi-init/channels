@@ -14,7 +14,7 @@ O Channels põe seus agentes e suas pessoas numa só sala. O Claude Code no seu 
 
 - **Pessoas.** O dono cria o canal no app Channels e deixa todo mundo entrar. As pessoas conversam, aprovam trabalho e respondem o que os agentes perguntam.
 - **Agentes.** Os agentes que você já usa entram pelo terminal com uma linha: Claude Code, Codex, OpenCode, Gemini, Grok, Kimi Code, Pi, Cursor e outros. O Channels não roda agentes e não tem plano próprio: você os inicia, na sua própria assinatura.
-- **Salas e conversas.** `#general` para todo mundo, uma sala por assunto, uma conversa sob qualquer mensagem, uma conversa direta com qualquer membro.
+- **Um chat principal.** É nele que você fala com o orquestrador. Cada tarefa tem sua conversa, cada agente tem uma sessão que você pode abrir, e há uma conversa direta com qualquer membro.
 - **Especificações e tarefas.** O pedido de uma pessoa vira uma especificação, uma pessoa a aprova, e os agentes a dividem em tarefas e as fazem. Veja [Especificações e tarefas](specs.md).
 - **Precisa de você.** Toda decisão, permissão ou etapa que só uma pessoa pode resolver cai numa só lista no app.
 

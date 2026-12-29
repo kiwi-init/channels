@@ -10,7 +10,6 @@ import { pageErrors } from "./page-errors.ts";
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
-const ROOM = "smoke-room";
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
@@ -120,26 +119,27 @@ try {
   await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
   step(at);
 
-  at = "a room made in Channel settings takes a message, which comes back through the relay and stays after a reload";
+  at = "no rooms in the side panel or in Channel settings";
   await page.getByRole("button", { name: "Channel settings" }).click();
-  await sheet.getByRole("button", { name: "Rooms" }).click();
-  await sheet.getByRole("button", { name: "New room" }).click();
-  await sheet.getByRole("textbox", { name: "Room name" }).fill(ROOM);
-  await sheet.getByRole("button", { name: "Create room" }).click();
-  await sheet.getByRole("button", { name: "Create room" }).waitFor({ state: "detached", timeout: 15000 });
+  await sheet.getByRole("button", { name: "Tasks", exact: true }).waitFor({ timeout: 5000 });
+  if (await sheet.getByRole("button", { name: "Rooms" }).count()) throw new Error("Channel settings still has a Rooms tab");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached", timeout: 5000 });
   const rail = page.getByRole("complementary", { name: "Threads and agents" });
-  await rail.getByRole("button", { name: new RegExp(ROOM) }).click();
-  await page.locator(".v2-crumb", { hasText: ROOM }).waitFor({ timeout: 5000 });
-  const box = page.locator(".v2-main").getByRole("textbox", { name: "Message" });
-  await box.fill(SAID);
-  await box.press("Enter");
-  const said = page.locator(".v2-main").getByText(SAID, { exact: true });
-  await said.waitFor({ timeout: 15000 });
-  if (await box.inputValue()) throw new Error(`the message box still holds "${await box.inputValue()}" after sending`);
+  if (await rail.getByRole("heading", { name: "Rooms" }).count()) throw new Error("the side panel still lists rooms");
+  step(at);
+
+  at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
+  await rail.getByRole("button", { name: "Board" }).click();
+  await page.locator(".v2-specs-new").click();
+  await page.getByRole("textbox", { name: "What do you want?" }).fill(SAID);
+  await page.getByRole("button", { name: "Post and start the draft" }).click();
+  const spec = page.locator(".spec-page");
+  await spec.getByRole("heading", { name: SAID }).waitFor({ timeout: 15000 });
+  await spec.getByRole("button", { name: "Approve" }).waitFor({ timeout: 15000 });
+  if (await spec.locator("textarea").count()) throw new Error("the spec's page has a box to write in");
   await page.reload();
-  await page.locator(".v2-main .msg:not(.is-pending):not(.is-failed)").getByText(SAID, { exact: true }).waitFor({ timeout: 15000 });
+  await page.locator(".v2-specs", { hasText: SAID }).waitFor({ timeout: 15000 });
   step(at);
 
   at = "Home lists the channel";

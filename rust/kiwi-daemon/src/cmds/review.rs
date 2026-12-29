@@ -19,7 +19,6 @@ use kiwi_core::gate_text::{gate_name_ok, gate_note, wait_reason_refusal};
 use kiwi_core::membership::inline_text;
 use kiwi_core::reentry::lead_checkpoint_refusal;
 use kiwi_core::room_rules::is_person;
-use kiwi_core::send::SendOptions;
 use kiwi_core::serde_util::OMap;
 use kiwi_core::spec_lines::{format_spec, format_specs, planning_text, spec_line};
 use kiwi_core::stage::linked_pr;
@@ -145,7 +144,6 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
 
 const STARTED_GONE: &str = "--started is gone: Kiwi no longer orders a run's start against its approval, so task proof T7 --run ID is enough";
 const LANDED_USAGE: &str = "usage: kiwi task landed T7 [--step ID] [--link https://…] [\"note\"]";
-const SPEC_USAGE: &str = "usage: kiwi specs [--all]                     the open specs and where each stands\n       kiwi spec show N                       #N's spec in full: its stage, Done when and tasks\n       kiwi spec write N --file spec.md       write or rewrite the spec of the person's message #N (or the text, or - for stdin)\n       kiwi spec tick N \"words\" [--undo]      tick the box under Done when whose line says those words\n       kiwi spec ready N [--undo]             mark #N's spec ready once its reviews pass: only then does its approve card reach the person\n       kiwi spec start N                      take an approved spec that waits for an agent, and plan it\n       kiwi spec comment N \"…\" [--on \"line\"]  comment on #N's spec, on one line of it\n       kiwi spec cancel N \"why\"               cancel #N's spec and its open tasks (the lead or a person who approves it)\n       kiwi spec close N                      close #N's spec once every Done when box is ticked\n       kiwi spec delete N [\"why\"]             take a spec written by mistake off the list, and cancel its open tasks";
 
 pub fn streams(c: &CmdParams) -> bool {
     let p: Vec<&str> = c.path.iter().map(String::as_str).collect();
@@ -170,7 +168,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["task", "spec", "ready"] => Some(spec_ready(shared, c).await),
         ["task", "spec", "cancel" | "close" | "delete"] => Some(spec_end(shared, c).await),
         ["task", "spec", "start"] => Some(spec_start(shared, c).await),
-        ["task", "spec", "comment"] => Some(spec_comment(shared, c).await),
+        ["task", "spec", "comment"] => Some(Err(fail(NO_COMMENTS))),
         ["task", "wait"] => Some(task_wait(shared, c).await),
         ["task", "checkpoint"] => Some(task_checkpoint(shared, c).await),
         ["task", "proof"] => Some(task_proof(shared, c).await),
@@ -1402,41 +1400,7 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(lines.join("\n"), Value::Null)
 }
 
-async fn spec_comment(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let ask = ask_arg(c, 0, SPEC_USAGE)?;
-    let said = words_after(c, 1);
-    let said = said.trim();
-    if said.is_empty() {
-        return Err(fail(
-            "say the comment: kiwi spec comment N \"…\" --on \"the line it's about\"",
-        ));
-    }
-    let (seat, state) = fresh_view(shared, c).await?;
-    if !state.specs.contains_key(&ask) {
-        return Err(fail(format!("#{ask} has no spec to comment on")));
-    }
-    let quote = opt_str(c, "on").map(str::trim).filter(|s| !s.is_empty());
-    let body = match quote {
-        Some(q) => {
-            let quoted = q
-                .split('\n')
-                .map(|l| format!("> {l}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("{quoted}\n\n{said}")
-        }
-        None => said.to_string(),
-    };
-    let mut s = seat.lock().await;
-    let placed = s
-        .reply_placed(&shared.store, ask, &body, "msg", SendOptions::default())
-        .await
-        .map_err(|e| fail(e.text()))?;
-    done(
-        format!("commented on #{ask}'s spec: #{}", placed.seq),
-        Value::Null,
-    )
-}
+const NO_COMMENTS: &str = "specs have no comments any more: say it in your task's thread (kiwi send --to T7 \"…\") and the orchestrator settles it, or as the orchestrator, in the main chat (kiwi send \"…\")";
 
 /// The words after the first positional: the text a verb takes.
 fn rest_words(c: &CmdParams) -> String {
@@ -2157,5 +2121,13 @@ async fn spec_start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .specs
         .get(&ask)
         .ok_or_else(|| fail(format!("#{ask} has no spec")))?;
-    done(planning_text(&fresh, spec, "kiwi"), Value::Null)
+    done(
+        planning_text(
+            &fresh,
+            spec,
+            "kiwi",
+            fresh.lead.as_deref() == Some(me.as_str()),
+        ),
+        Value::Null,
+    )
 }

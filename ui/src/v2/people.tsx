@@ -7,12 +7,14 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
 import { ago } from "~/kit/time"
+import { EndsShown } from "~/kit/title"
 import { memberOf, type Channel, type Direct, type Person } from "~/model"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { nickname, onePerPerson, seatRoot, shown } from "~/names"
 import { personGo } from "~/person-go"
 import { AccessSlider, accessOf, accessWord, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
 import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
+import { roomNews, roomsWithNews } from "~/v2/parts"
 
 const PRESENCE_RANK = { online: 0, away: 1, offline: 2 } as const
 
@@ -94,9 +96,10 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
   }
   const humans = humansOf(channel)
   const earlier = earlierOf(channel, new Set([...listed, ...humans.map((p) => seatRoot(channel, p.name))]))
-  const earlierNews = earlier.reduce((n, d) => n + d.unread, 0)
+  const rooms = roomsWithNews(channel)
+  const earlierNews = earlier.reduce((n, d) => n + d.unread, 0) + rooms.reduce((n, r) => n + roomNews(r), 0)
   const others = humans.filter((p) => !p.you)
-  if (!others.length && !channel.youOwn && !earlier.length) return null
+  if (!others.length && !channel.youOwn && !earlier.length && !rooms.length) return null
   return (
     <section className="v2-rail-section">
       <div className="v2-rail-head">
@@ -139,14 +142,22 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
           />
         ))}
       </div>
-      {earlier.length > 0 && (
+      {earlier.length + rooms.length > 0 && (
         <>
           <button type="button" className="v2-rail-more" aria-expanded={openEarlier} onClick={() => setOpenEarlier((was) => !was)}>
-            <span>{t("v2.people.earlier", { count: earlier.length })}</span>
+            <span>{t("v2.people.earlier", { count: earlier.length + rooms.length })}</span>
             {!openEarlier && earlierNews > 0 ? <span className="v2-rail-count num is-needs">{earlierNews}</span> : <Icon name={openEarlier ? "down" : "chevron"} size={11} />}
           </button>
           {openEarlier && (
             <div className="v2-rail-list">
+              {rooms.map((r) => (
+                <button key={r.id} type="button" className="v2-rail-row is-off" onClick={() => onPick(() => go({ to: "where", where: { kind: "room", room: r.id } }))}>
+                  <span className="v2-rail-text">
+                    <EndsShown className="v2-rail-name" value={`#${r.name}`} />
+                  </span>
+                  <span className={cx("v2-rail-count num", r.mentions > 0 && "is-needs")}>{roomNews(r)}</span>
+                </button>
+              ))}
               {earlier.map((d) => (
                 <EarlierRow key={d.with} channel={channel} direct={d} onPick={onPick} />
               ))}
