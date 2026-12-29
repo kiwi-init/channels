@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::session::history::Access;
 use crate::session::state::Session;
-use crate::session::state::tests::{record, relay_with};
+use crate::session::state::tests::{record, relay_counting, relay_with};
 use crate::store::Store;
 use crate::supervised::Supervised;
 use kiwi_core::wire::Message;
@@ -339,6 +339,7 @@ enum Line {
     NoPosts,
     Cut,
     NoAnswers,
+    Slow,
 }
 
 async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHandle<()>) {
@@ -358,6 +359,9 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHan
                 if n == 0 || how == Line::Cut || (how == Line::NoPosts && post) {
                     return;
                 }
+                if how == Line::Slow {
+                    tokio::time::sleep(SLOW).await;
+                }
                 let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 far.write_all(&first[..n]).await.unwrap();
                 if how == Line::NoAnswers && post {
@@ -375,6 +379,58 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHan
         }
     });
     (url, line, h)
+}
+
+const SLOW: Duration = Duration::from_millis(400);
+
+#[tokio::test]
+async fn a_look_nobody_waits_for_any_more_still_saves_what_it_loads() {
+    let [ash, wren] = ["ash", "wren"].map(Identity::generate);
+    let key = kiwi_proto::crypto::new_channel_key();
+    let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (url, server) = relay_counting(vec![], members, asked.clone()).await;
+    let (wire, line, wires) = wire_to(&url).await;
+    let mut ch = Channel {
+        key,
+        url,
+        owner: ash.clone(),
+        sent: 0,
+    };
+    ch.tell_wren(&ash, "please look").await;
+    let home = tempfile::tempdir().unwrap();
+    let daemon = crate::Daemon::start(home.path(), crate::Plugins::default())
+        .await
+        .unwrap();
+    let seat = ch.session(&wire, home.path(), &wren);
+    daemon.shared.sessions.lock().unwrap().insert(
+        ("ch".into(), "wren".into()),
+        Arc::new(tokio::sync::Mutex::new(seat)),
+    );
+    let store = &daemon.shared.store;
+    store.cursor_write(home.path(), "ch", "wren", 0).unwrap();
+    let runners = Runners::default();
+    let _ = runners.shared.set(Arc::downgrade(&daemon.shared));
+
+    *line.lock().unwrap() = Line::Slow;
+    for _ in 0..3 {
+        let short = runners.wanted_within("ch", "wren", SLOW / 4);
+        assert!(short.await.is_none());
+    }
+    let saved = async {
+        while store.log_last("ROOM").unwrap() < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let saved = tokio::time::timeout(Duration::from_secs(20), saved).await;
+    assert!(saved.is_ok(), "the look ended without saving anything");
+    let long = Duration::from_secs(60);
+    let found = runners.wanted_within("ch", "wren", long).await.unwrap();
+    assert_eq!((found.unread, found.latest), (1, Some(1)));
+    let loads = |a: &String| a.contains("/messages?");
+    assert_eq!(asked.lock().unwrap().iter().filter(|a| loads(a)).count(), 1);
+    server.abort();
+    wires.abort();
 }
 
 struct Scene {
