@@ -55,12 +55,14 @@ pub fn outgrown_cache(cached: &[Message], base: Option<&FoldBase>) -> bool {
 static BASES: Mutex<Vec<Weak<FoldBase>>> = Mutex::new(Vec::new());
 
 fn one_copy(base: FoldBase) -> Arc<FoldBase> {
-    let mut held = BASES.lock().unwrap_or_else(|e| e.into_inner());
-    held.retain(|b| b.strong_count() > 0);
-    if let Some(same) = held.iter().filter_map(Weak::upgrade).find(|b| **b == base) {
+    let held = || BASES.lock().unwrap_or_else(|e| e.into_inner());
+    let all: Vec<_> = held().iter().filter_map(Weak::upgrade).collect();
+    if let Some(same) = all.into_iter().find(|b| **b == base) {
         return same;
     }
     let base = Arc::new(base);
+    let mut held = held();
+    held.retain(|b| b.strong_count() > 0);
     held.push(Arc::downgrade(&base));
     base
 }

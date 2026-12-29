@@ -145,7 +145,6 @@ impl Cursor {
         self.now = at;
         let open_asks = self.open_asks_in(&self.members);
         let mut v = Finishing {
-            own: false,
             members: self.members.clone(),
             tasks: self.tasks.clone(),
             facts: self.facts.clone(),

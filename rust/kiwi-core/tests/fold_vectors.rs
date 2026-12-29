@@ -377,6 +377,56 @@ fn rare_kinds_between_everyday_ones() -> Value {
     })
 }
 
+fn an_answer_that_stops_counting_while_time_passes() -> Value {
+    let said = [
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "task.add", "title": "paint", "owner": "bob" } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "task.update", "task": 1, "state": "doing" } }),
+        ),
+        (
+            "cat",
+            json!({ "kind": "event", "ev": { "op": "lease.take", "name": "brush", "ttl": 60_000 } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "lease.take", "name": "brush", "ttl": 60_000, "task": 1 } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "blocking", "body": "which colour?", "to": ["jon"], "esc": true, "holds": [1] }),
+        ),
+        ("kim", json!({ "kind": "msg", "body": "green", "re": [5] })),
+        (
+            "jon",
+            json!({ "kind": "event", "ev": { "op": "member.gone", "member": "kim", "pk": "kim" } }),
+        ),
+    ];
+    let messages: Vec<Value> = said
+        .into_iter()
+        .zip(1..)
+        .map(|((from, mut m), seq)| {
+            let rest = json!({ "v": 1, "id": format!("m{seq}"), "seq": seq, "from": from, "pk": from, "sigOk": true, "ts": seq * 1_000, "rts": seq * 1_000 });
+            let all = m.as_object_mut().unwrap();
+            all.extend(rest.as_object().unwrap().clone());
+            all.entry("body").or_insert(json!(""));
+            m
+        })
+        .collect();
+    let member = |name: &str, kind: &str| json!({ "name": name, "pk": name, "owner": name == "jon", "at": 1, "active": true, "kind": kind });
+    let mut kim = member("kim", "human");
+    kim["answersDecisions"] = json!(true);
+    json!({
+        "test": "an answer that stops counting",
+        "messages": messages,
+        "now": 8_000,
+        "roster": [member("jon", "human"), kim, member("bob", "agent"), member("cat", "agent")],
+    })
+}
+
 fn continued_like_full(cases: &[(usize, &Value)]) -> Continued {
     use kiwi_core::state::fold::fold_with_base;
     use kiwi_core::state::fold_on::OpenFold;
@@ -457,6 +507,15 @@ fn continued_like_full(cases: &[(usize, &Value)]) -> Continued {
                     break;
                 }
             }
+            for later in [30_000, 90_000, 3_600_000, 200_000_000, 60_000, 0] {
+                let now = end + later;
+                let state = open.step(&[], now).unwrap();
+                if state != fold_with_base(log, &roster, now, rooms, guard, base, None) {
+                    let test = c["test"].as_str().unwrap_or("?");
+                    out.bad
+                        .push(format!("#{i} {test}, {later} ms later, from {from}"));
+                }
+            }
         }
     }
     out
@@ -466,6 +525,7 @@ fn continued_like_full(cases: &[(usize, &Value)]) -> Continued {
 fn a_continued_state_equals_the_full_fold_for_every_kind() {
     let mut cases = cases();
     cases.push(rare_kinds_between_everyday_ones());
+    cases.push(an_answer_that_stops_counting_while_time_passes());
     let mut parts: Vec<Vec<(usize, &Value)>> = vec![Vec::new(); 4];
     for (i, c) in cases.iter().enumerate() {
         parts[i % 4].push((i, c));

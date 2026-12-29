@@ -477,7 +477,6 @@ fn lead_of(
 
 /// What `finalize` settles: the cursor's own maps (the fold) or copies (fold-on).
 pub(crate) struct Finishing {
-    pub own: bool,
     pub members: OMap<String, Member>,
     pub tasks: OMap<i64, Task>,
     pub facts: OMap<String, Fact>,
@@ -1576,14 +1575,13 @@ impl Cursor {
         tasks: &'a OMap<i64, Task>,
         members: &'a OMap<String, Member>,
         leases: &'a OMap<String, Lease>,
-        open_members: &OMap<String, Member>,
     ) -> ClockView<'a> {
         ClockView {
             tasks,
             open_asks: self
                 .holding
                 .iter()
-                .filter(|m| self.still_open_in(m, open_members))
+                .filter(|m| self.still_open_in(m, members))
                 .map(|m| (m.seq, m.holds.as_deref().unwrap_or(&[])))
                 .collect(),
             github: &self.github,
@@ -1595,7 +1593,7 @@ impl Cursor {
     }
 
     pub(crate) fn clock_view(&self) -> ClockView<'_> {
-        self.clock_view_of(&self.tasks, &self.members, &self.leases, &self.members)
+        self.clock_view_of(&self.tasks, &self.members, &self.leases)
     }
 
     fn in_line_ids(&self) -> Vec<i64> {
@@ -3075,7 +3073,6 @@ impl Cursor {
             keep(self.base(&open_asks));
         }
         let mut v = Finishing {
-            own: true,
             members: std::mem::take(&mut self.members),
             tasks: std::mem::take(&mut self.tasks),
             facts: std::mem::take(&mut self.facts),
@@ -3227,10 +3224,9 @@ impl Cursor {
                 v.leases.delete(&name);
             }
         }
-        let clock_members = if v.own { &v.members } else { &self.members };
         for (id, when) in last_ends(&left) {
             let Some(t) = v.tasks.get(&id) else { continue };
-            let view = self.clock_view_of(&v.tasks, clock_members, &v.leases, clock_members);
+            let view = self.clock_view_of(&v.tasks, &v.members, &v.leases);
             let clock = rolled(&view, t, when, Some(when));
             if clock == t.clock {
                 continue;
