@@ -219,15 +219,22 @@ function removeSaved(path: string): void {
   for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
 }
 
+function newMark(path: string): string {
+  const mark = randomUUID();
+  writePrivate(`${path}.mark`, mark);
+  return mark;
+}
+
 export function loadCache(roomId: string): LoadedCache {
   const path = cachePath(roomId);
   if (["", ".base", ".unopened"].every((end) => !existsSync(path + end))) return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark: readText(`${path}.mark`) };
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
+      const mark = newMark(path);
       moveAside(path, ["", ".base"]);
       rmSync(`${path}.form`, { force: true });
-      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [], mark: readText(`${path}.mark`) };
+      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [], mark };
     }
     const unopened = unopenedAt(path);
     if (unopened) {
@@ -235,8 +242,7 @@ export function loadCache(roomId: string): LoadedCache {
       if (past.length) putWaiting(path, unopened, past);
       return { ...now, aside: cacheAside(roomId), unopened: [...unopened], mark: readText(`${path}.mark`) };
     }
-    const mark = randomUUID();
-    writePrivate(`${path}.mark`, mark);
+    const mark = newMark(path);
     if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
     removeSaved(path);
     return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark };
@@ -313,8 +319,7 @@ export function clearOutgrown(roomId: string, by?: Writer): string | null {
     const log = parseLog(readText(path)).messages;
     const base = baseAt(`${path}.base`);
     if (asideFiles(roomId).length || holdsPrivate(log, base) || !outgrownCache(log, base)) return null;
-    const mark = randomUUID();
-    writePrivate(`${path}.mark`, mark);
+    const mark = newMark(path);
     writeLog(path, []);
     rmSync(`${path}.base`, { force: true });
     return mark;
@@ -415,6 +420,19 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   return writing(roomId, by, false, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const fresh = messages.filter((m) => m.seq > last);
+    if (fresh.length < messages.length) {
+      const log = parseLog(readText(path)).messages;
+      const here = new Set(log.map((m) => m.seq));
+      const n = baseAt(`${path}.base`)?.n ?? 0;
+      const missing = messages.filter((m) => m.seq > n && m.seq <= last && !here.has(m.seq));
+      if (missing.length) {
+        writeLog(
+          path,
+          [...log, ...missing, ...fresh].sort((a, b) => a.seq - b.seq),
+        );
+        return true;
+      }
+    }
     if (!fresh.length) return true;
     appendFileSync(path, rowsOf(fresh), { mode: 0o600 });
     writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));

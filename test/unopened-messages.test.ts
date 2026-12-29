@@ -664,6 +664,25 @@ for (const hasKey of [true, false])
     expect(saved()).toEqual(["one", "two", "three"]);
   });
 
+test("a message one reader could not write is put in its place when another one has saved past it", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  await late.read();
+  await s.ownerCh.send("two");
+  keysAway(true);
+  await late.read();
+  await s.ownerCh.send("three");
+  const { messages } = await runAgent(reader(finch).session.state());
+  keysAway(false);
+  appendCache(s.roomId, messages.slice(-1));
+  expect(saved()).toEqual(["one", "three"]);
+  await late.read();
+  expect(saved()).toEqual(["one", "two", "three"]);
+  changeCache(s.roomId, { kind: "trim", base: { n: messages.at(-2)!.seq } as FoldBase });
+  appendCache(s.roomId, messages);
+  expect(saved()).toEqual(["three"]);
+});
+
 test("a message opened while the reader's own key was away is put in its place when it is back", async () => {
   await s.ownerCh.send("one");
   const late = reader(wren);

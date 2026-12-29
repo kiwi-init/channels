@@ -290,6 +290,22 @@ test("what an older version wrote after an update is set aside each time, shown 
   rmSync(short, { recursive: true, force: true });
 });
 
+test("whoever had loaded a history that was set aside since writes nothing more", async () => {
+  const { short, messages } = await sealedLater();
+  const rows = publicView(messages);
+  appendCache(s.roomId, rows);
+  const { mark } = loadCache(s.roomId);
+  olderVersionWrote(messages.filter((m) => m.sealed));
+  const now = loadCache(s.roomId);
+  expect(now.aside).toBe(true);
+  expect(now.mark).not.toBe(mark);
+  const old = { name: outside.id.name, pk: outside.id.pk };
+  expect(appendCache(s.roomId, rows.slice(-1), { ...old, mark })).toBe(false);
+  expect(readCache(s.roomId)).toEqual([]);
+  expect(appendCache(s.roomId, rows, { ...old, mark: now.mark })).toBe(true);
+  rmSync(short, { recursive: true, force: true });
+});
+
 test("a private message an older version left out is read again after the update", async () => {
   const { short, messages } = await sealedLater();
   serveFrom(short);
