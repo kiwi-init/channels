@@ -5,6 +5,7 @@
 use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
+use kiwi_core::wire::Message;
 use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -204,6 +205,18 @@ fn saved_base(db: &Connection, room: &str) -> Result<i64> {
 fn saved_seqs(db: &Connection, room: &str) -> Result<BTreeSet<i64>> {
     let mut st = db.prepare_cached("SELECT seq FROM log WHERE room = ?1")?;
     st.query_map(params![room], |r| r.get(0))?.collect()
+}
+
+fn saved_texts(db: &Connection, room: &str) -> Result<Vec<(i64, String)>> {
+    let mut st = db.prepare_cached("SELECT seq, msg FROM log WHERE room = ?1")?;
+    st.query_map(params![room], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+fn reads_back(seq: i64, text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .and_then(serde_json::from_value::<Message>)
+        .is_ok_and(|m| m.seq == seq)
 }
 
 fn write_rows<'a>(
@@ -603,13 +616,19 @@ impl Store {
     }
 
     pub(super) fn on_disk(&self, room: &str) -> Result<OnDisk> {
-        self.with(|db| {
+        let (covered, texts, noted) = self.with(|db| {
             let tx = db.transaction()?;
-            Ok(OnDisk {
-                covered: saved_base(&tx, room)?,
-                rows: saved_seqs(&tx, room)?,
-                noted: read_unopened(&tx, room)?,
-            })
+            Ok((
+                saved_base(&tx, room)?,
+                saved_texts(&tx, room)?,
+                read_unopened(&tx, room)?,
+            ))
+        })?;
+        let readable = texts.iter().filter(|(seq, text)| reads_back(*seq, text));
+        Ok(OnDisk {
+            covered,
+            rows: readable.map(|(seq, _)| *seq).collect(),
+            noted,
         })
     }
 

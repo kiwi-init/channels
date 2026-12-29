@@ -985,6 +985,23 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_saved_message_nobody_can_read_back_keeps_a_session_awake() {
+        let ch = Channel::chatter(700, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        assert!(ch.moves_on(850).await < 600);
+        let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table("CREATE TABLE was AS SELECT msg FROM log WHERE seq = 600");
+        for damaged in ["'{}'", "'{'", "(SELECT msg FROM log WHERE seq = 601)"] {
+            table(&format!("UPDATE log SET msg = {damaged} WHERE seq = 600"));
+            assert!(!ch.rests(&wren).await, "{damaged}");
+        }
+        assert!(seqs(&ch.look(&wren, &Delivery::default()).await).contains(&600));
+        table("UPDATE log SET msg = (SELECT msg FROM was) WHERE seq = 600");
+        assert!(ch.rests_in_the_end(&wren).await);
+    }
+
+    #[tokio::test]
     async fn a_session_with_too_many_unread_messages_to_keep_stays_awake() {
         let ch = Channel::chatter(1_000, &[]).await;
         let wren = ch.seat(&ch.wren);
