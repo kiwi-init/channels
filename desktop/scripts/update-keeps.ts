@@ -394,7 +394,8 @@ async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   await check("the account's name", () => page.getByRole("listitem").filter({ hasText: /^Name/ }).getByText(NAME, { exact: true }).waitFor(ms));
   await check("the account's key", () => page.getByRole("button", { name: key }).waitFor(ms));
   await page.getByRole("button", { name: "Appearance", exact: true }).click(ms);
-  for (const name of CHOSEN) await check(`the setting ${name}`, () => page.getByRole("button", { name, exact: true, pressed: true }).first().waitFor(ms));
+  const picked = (name: string) => page.getByRole("button", { name, exact: true, pressed: true }).or(page.locator(`[role="slider"][aria-valuetext="${name}"]`));
+  for (const name of CHOSEN) await check(`the setting ${name}`, () => picked(name).first().waitFor(ms));
   await page.screenshot({ path: path.join(shots!, `${shot}-settings.png`) });
   await page.keyboard.press("Escape");
   return gone;
