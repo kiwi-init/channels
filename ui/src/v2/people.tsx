@@ -24,6 +24,8 @@ export function humansOf(channel: Pick<Channel, "people">): Person[] {
   )
 }
 
+export const showsPeople = (channel: Pick<Channel, "people" | "youOwn">): boolean => !!channel.youOwn || humansOf(channel).some((p) => !p.you)
+
 export function earlierOf(channel: Pick<Channel, "directs" | "people">, listed: ReadonlySet<string>): Direct[] {
   return channel.directs.filter((d) => !listed.has(d.with)).sort((a, b) => b.unread - a.unread)
 }
@@ -285,23 +287,29 @@ function EarlierRow({ channel, direct, onPick }: { channel: Channel; direct: Dir
   )
 }
 
-export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then: () => void) => void }) {
-  const go = useGo()
-  const nav = useNav()
+export function githubOf(channel: Pick<Channel, "repos" | "prs" | "issues">): { prs: number; red: boolean; line: string } | null {
   if (!channel.repos.length && !channel.prs?.length && !channel.issues?.length) return null
   const prs = channel.prs?.filter((p) => p.state === "open" || p.state === "draft") ?? []
   const red = prs.some((p) => p.checks === "fail" || !!p.ticks?.failed.length)
   const issues = channel.issues?.filter((i) => i.state === "open").length ?? 0
-  const line = red ? t("shell.channel.github.red") : t("shell.channel.github.open", { prs: prs.length, issues })
+  return { prs: prs.length, red, line: red ? t("shell.channel.github.red") : t("shell.channel.github.open", { prs: prs.length, issues }) }
+}
+
+export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then: () => void) => void }) {
+  const go = useGo()
+  const nav = useNav()
+  const github = githubOf(channel)
+  if (!github) return null
+  const { prs, red, line } = github
   return (
     <button
       type="button"
       className={cx("v2-rail-row v2-rail-needs v2-rail-gh", nav.tab === "github" && "is-current")}
       title={line}
-      aria-label={`${t("shell.channel.github")}${prs.length > 0 ? ` ${prs.length}` : ""}: ${line}`}
+      aria-label={`${t("shell.channel.github")}${prs > 0 ? ` ${prs}` : ""}: ${line}`}
       onClick={() => onPick(() => go({ to: "tab", tab: "github" }))}
     >
-      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className={cx("v2-rail-count num", red && "is-needs")}>{prs.length}</span>}
+      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs > 0 && <span className={cx("v2-rail-count num", red && "is-needs")}>{prs}</span>}
     </button>
   )
 }
