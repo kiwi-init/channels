@@ -316,6 +316,7 @@ function putWaiting(path: string, kept: Map<number, number>, gone: readonly numb
 
 export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): Noted {
   return locked(roomId, (path) => {
+    if (!seatHere(roomId)) return { kind: "noted", covered: [] };
     const kept = unopenedAt(path);
     if (!kept) return { kind: "damaged" };
     const covered = coveredBy(

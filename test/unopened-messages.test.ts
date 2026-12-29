@@ -11,8 +11,8 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
-import { readCache, writeCursor } from "../src/config.ts";
-import { changeCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { forgetIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
+import { changeCache, forgetCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -47,6 +47,7 @@ beforeEach(async () => {
   wren = await joinAgent(s, "wren", computer);
   finch = await joinAgent(s, "finch", computer);
   leaves = await joinAgent(s, "robin", computer);
+  saveIdentity(wren.id, s.roomId);
 });
 
 afterEach(() => {
@@ -420,6 +421,15 @@ test("a message the saved base covers is not noted, and whoever notes it is told
     ),
   ).toEqual({ kind: "noted", covered: [last] });
   expect(readUnopened(s.roomId)).toEqual([[last + 1, 9]]);
+});
+
+test("an agent still running notes nothing for a channel that was left on this computer", () => {
+  noteUnopened(s.roomId, [[1, 9]], []);
+  expect(readUnopened(s.roomId)).toEqual([[1, 9]]);
+  forgetIdentity(wren.id.name, s.roomId);
+  forgetCache(s.roomId);
+  expect(noteUnopened(s.roomId, [[1, 9]], [])).toEqual({ kind: "noted", covered: [] });
+  expect(readUnopened(s.roomId)).toEqual([]);
 });
 
 test("a note left over from a trim that was cut short goes when the history is opened", async () => {
