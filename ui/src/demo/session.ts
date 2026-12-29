@@ -89,6 +89,21 @@ const LEAD_ROWS: SessionRow[] = [
 
 export const leadDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: true, step: LEAD_NOW }]
 
+const REST_ROWS: SessionRow[] = [
+  { id: "rp", at: NOW - 41_000, kind: "prompt", text: "A message waits for you: read with `kiwi listen --now --for-me`." },
+  ago(40, "run", { about: "kiwi listen --now --for-me" }),
+  ago(38, "read", { about: "docs/plan.md" }),
+  ago(32, "run", { about: "kiwi reply 128" }),
+  { id: "rx", at: NOW - 26_000, kind: "text", text: "I told jow in the main chat that step 3 runs once at the end." },
+]
+
+export const restDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: false, step: { id: "rx", at: NOW - 26_000, kind: "text" } }]
+
+export function restSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
+  if (ask.agent !== "atlas" || ask.row) return demoSession(ask)
+  return { hosted: true, working: false, rows: REST_ROWS, more: false, seen: "r" }
+}
+
 export function leadSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
   if (ask.agent !== "atlas" || ask.row) return demoSession(ask)
   if (ask.seen === "l") return { hosted: true, working: true, same: true, seen: "l" }

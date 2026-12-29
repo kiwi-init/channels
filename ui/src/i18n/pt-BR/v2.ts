@@ -323,6 +323,7 @@ export default {
   "v2.step.message": "Mensagem para {name}",
   "v2.step.more": { one: "{count} passo anterior", other: "{count} passos anteriores" },
   "v2.step.count": { one: "{count} passo", other: "{count} passos" },
+  "v2.step.notes": { one: "{count} nota", other: "{count} notas" },
   "v2.step.hide": "Ocultar passos anteriores",
   "v2.pulse.working": "trabalhando",
   "v2.pulse.listening": "{name} está ouvindo",

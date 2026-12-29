@@ -2,10 +2,12 @@ import { useEffect } from "react"
 
 import type { Jump } from "~/chat/search-box"
 import { dropMessage, findWanted, specOfWanted, useWantedMessage } from "~/live/open-message"
-import type { Channel } from "~/model"
+import type { Channel, Where } from "~/model"
 import { sameWhere, useActions, useGo, useNav } from "~/nav"
 
-export function useWantedJump(channel: Channel | null, jump: Jump | null, setJump: (jump: Jump) => void): void {
+const asIs = (where: Where): Where => where
+
+export function useWantedJump(channel: Channel | null, jump: Jump | null, setJump: (jump: Jump) => void, placeOf: (where: Where) => Where = asIs): void {
   const nav = useNav()
   const go = useGo()
   const { earlierTo } = useActions()
@@ -14,7 +16,7 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
   const target = found.kind === "found" ? found.m : null
   const root = channel ? specOfWanted(wanted, channel.code, (seq) => (channel.specs ?? []).some((s) => s.ask === seq)) : undefined
   const anchor = root === undefined ? target : null
-  const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(anchor.where, nav.where)
+  const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(placeOf(anchor.where), nav.where)
   if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })
   useEffect(() => {
     if (!wanted || found.kind !== "older" || root !== undefined) return

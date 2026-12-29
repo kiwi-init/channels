@@ -47,6 +47,7 @@ export default {
   "chat.message.edited": "編集済み",
   "chat.message.ask.lead": "{name} に聞く",
   "chat.message.edited.at": "{time} に編集",
+  "chat.message.direct": "ダイレクトメッセージ",
   "chat.message.deleted": "メッセージは削除されました",
   "chat.message.not.sent": "送信できませんでした",
   "chat.message.not.sent.offline": "送信できませんでした: 接続がありません",

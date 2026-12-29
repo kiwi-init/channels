@@ -16,9 +16,9 @@ import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
-import type { Channel, Message, Person, Task } from "~/model"
+import type { Channel, Message, Person, Task, Where } from "~/model"
 import { openAsks } from "~/needs/open"
-import { type Nav, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { type Nav, sameWhere, useActions, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -31,7 +31,9 @@ import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { LeadSession } from "~/v2/lead-rows"
+import { leadDirect, placeIn } from "~/v2/lead-place"
 import { useDoingNow } from "~/live/doing-now"
+import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
@@ -84,7 +86,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
   const [column, setColumn] = useState(storedColumn)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump)
+  useWantedJump(channel ?? null, find.jump, find.setJump, (where) => placeIn(channel, where))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
@@ -727,6 +729,25 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
+function usePosts(channel: Channel, lead: string | null, direct: Where | null): readonly number[] {
+  const key = useMemo(
+    () => channel.messages.flatMap((m) => (m.from === lead && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
+    [channel.messages, lead, direct]
+  )
+  return useMemo(() => (key ? key.split(",").map(Number) : []), [key])
+}
+
+function useReadDirect(channel: Channel, direct: Where | null) {
+  const { markRead } = useActions()
+  const seen = useShown()
+  const unread = direct?.kind === "dm" ? (channel.directs.find((d) => d.with === direct.with)?.unread ?? 0) : 0
+  const code = channel.code
+  const due = seen && !channel.loading && unread > 0
+  useEffect(() => {
+    if (due && direct) markRead(code, direct)
+  }, [due, unread, direct, markRead, code])
+}
+
 export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const { app } = useApp()
   const remove = app.actions.deleteMessage
@@ -741,6 +762,10 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
     const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
     return (m: Message) => m.seq === jumped || keeps(m)
   }, [channel.lead, channel.people, jumped])
+  const lead = seat.kind === "filled" ? seat.who.name : null
+  const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
+  const posts = usePosts(channel, lead, direct)
+  useReadDirect(channel, direct)
   if (seat.kind !== "filled")
     return (
       <Canvas>
@@ -750,11 +775,12 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const name = shown(seat.who)
   return (
     <Canvas>
-      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name}>
+      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} posts={posts}>
         <Conversation
           channel={channel}
           jump={jump}
           keep={keep}
+          also={direct}
           quiet
           flat
           gap={LeadGap}
