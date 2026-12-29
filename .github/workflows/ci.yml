@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-mac, desktop-linux, cli-macos, and dispatch-only jobs: shots, desktop-distros, android, desktop-windows, desktop-el-pack; ios runs on Depot CI, .depot/workflows/ci.yml); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
+        description: "Only these jobs, comma-separated (static, test-unit, test-flows, build, doc, fuzz, desktop-mac, desktop-linux, cli-macos, and dispatch-only jobs: shots, desktop-distros, ios, android, desktop-windows, desktop-el-pack); empty picks from what the branch changed (.github/coverage.yml), everything when in doubt"
         required: false
         default: ""
       update_from:
@@ -57,8 +57,7 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           all="static test-unit test-flows build doc fuzz desktop-mac desktop-linux cli-macos"
-          optional="shots desktop-distros android desktop-windows desktop-el-pack"
-          elsewhere="ios"
+          optional="shots desktop-distros ios android desktop-windows desktop-el-pack"
           case "$EVENT" in
             pull_request) pick="static test-unit"; if echo "$TITLE" | grep -qE '^kiwi [0-9]{4}\.[0-9]{1,2}\.[0-9]+(-rc\.[0-9]+)?$'; then pick="$pick cli-macos"; fi ;;
             workflow_dispatch)
@@ -72,7 +71,7 @@ jobs:
               fi ;;
             *) pick="$all" ;;
           esac
-          for j in $pick; do case " $all $optional $elsewhere " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $optional $elsewhere"; exit 1 ;; esac; done
+          for j in $pick; do case " $all $optional " in *" $j "*) ;; *) echo "no job named $j; the jobs are: $all $optional"; exit 1 ;; esac; done
           json=$(for j in $all $optional; do case " $pick " in *" $j "*) v=true ;; *) v=false ;; esac; printf '"%s":%s,' "$j" "$v"; done)
           echo "run={${json%,}}" >> "$GITHUB_OUTPUT"
       - run: |
@@ -100,6 +99,7 @@ jobs:
           - { os: ubuntu-24.04, platform: linux, arch: x64 }
           - { os: ubuntu-24.04-arm, platform: linux, arch: arm64 }
           - { os: windows-latest, platform: win, arch: x64 }
+          - { os: macos-latest, platform: mac, arch: arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -488,7 +488,7 @@ jobs:
     name: desktop / mac
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['desktop-mac']
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -858,7 +858,7 @@ jobs:
     name: cli / macos
     needs: plan
     if: fromJSON(needs.plan.outputs.run)['cli-macos']
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -937,6 +937,70 @@ jobs:
             ${{ runner.temp }}/windows-start.png
           if-no-files-found: warn
 
+  ios:
+    name: ios / build
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run)['ios']
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: newest xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - name: phone engine types and tests
+        run: bunx tsrs --noEmit -p ios/engine/tsconfig.json && bunx tsrs --noEmit -p ios/scripts/tsconfig.json && bun scripts/ci-tests.ts phone
+      - name: swift lint
+        if: ${{ !cancelled() }}
+        run: xcrun swift-format lint -r --strict --configuration ios/.swift-format ios/Channels ios/ChannelsUITests ios/ChannelsLive ios/Shared ios/scripts/live-open
+      - name: app build
+        if: ${{ !cancelled() }}
+        run: xcodebuild -project ios/Channels.xcodeproj -scheme Channels -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO build
+      - name: every word the app shows is in its String Catalog
+        if: ${{ !cancelled() }}
+        run: bun ios/scripts/catalog-check.ts ios/Channels/Localizable.xcstrings "$RUNNER_TEMP/ios"
+      - name: the Live Activity opens what an agent's daemon seals
+        if: ${{ !cancelled() }}
+        run: bun ios/scripts/live-open-check.ts
+      - name: UI tests in the simulator (a Language pick changes the app at once, the phone's language is followed, updates sit behind an icon)
+        if: ${{ !cancelled() }}
+        run: |
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-[0-9]")) | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]) as $v | .value[] | select(.name | startswith("iPhone")) | {v: $v, udid}] | sort_by(.v) | last | .udid')
+          xcrun simctl list devices available | awk -v s="$sim" '/^-- iOS/ { r = $0 } index($0, s) { print r, $0; exit }'
+          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/languages.xcresult" -only-testing:ChannelsUITests/LanguageTests -only-testing:ChannelsUITests/UpdatesTests -only-testing:ChannelsUITests/TitleTests -only-testing:ChannelsUITests/DemoTests -only-testing:ChannelsUITests/LiveShotTests CODE_SIGNING_ALLOWED=NO test
+      - name: language shots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-language-shots"
+          [ -d "$RUNNER_TEMP/languages.xcresult" ] && xcrun xcresulttool export attachments --path "$RUNNER_TEMP/languages.xcresult" --output-path "$RUNNER_TEMP/ios-language-shots" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-language-shots
+          path: ${{ runner.temp }}/ios-language-shots
+          if-no-files-found: ignore
+          overwrite: true
+      - name: the feed never goes blank while you type in a short channel, in the simulator
+        if: ${{ !cancelled() }}
+        run: |
+          sim=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-[0-9]")) | (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | [(.a | tonumber), (.b | tonumber)]) as $v | .value[] | select(.name | startswith("iPhone")) | {v: $v, udid}] | sort_by(.v) | last | .udid')
+          xcrun simctl list devices available | awk -v s="$sim" '/^-- iOS/ { r = $0 } index($0, s) { print r, $0; exit }'
+          xcodebuild -project ios/Channels.xcodeproj -scheme Channels -destination "id=$sim" -derivedDataPath "$RUNNER_TEMP/ios-sim" -resultBundlePath "$RUNNER_TEMP/feed.xcresult" -only-testing:ChannelsUITests/BlankFeedTests/testTheFeedStaysWhileTyping CODE_SIGNING_ALLOWED=NO test
+      - name: feed shots
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-feed-shots"
+          [ -d "$RUNNER_TEMP/feed.xcresult" ] && xcrun xcresulttool export attachments --path "$RUNNER_TEMP/feed.xcresult" --output-path "$RUNNER_TEMP/ios-feed-shots" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-feed-shots
+          path: ${{ runner.temp }}/ios-feed-shots
+          if-no-files-found: ignore
+          overwrite: true
+
   android:
     name: android / build
     needs: plan
@@ -999,7 +1063,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, android, desktop-windows]
+    needs: [plan, static, test-unit, test-flows, build, doc, fuzz, shots, desktop-mac, desktop-linux, desktop-distros, cli-macos, ios, android, desktop-windows, desktop-el-pack]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
