@@ -29,8 +29,8 @@ const state: ChannelState = {
   lead: "lead",
   branchPrefix: "T",
   askHeads: new Map([
-    [10, { id: 10, by: "jon", words: "  ship v2  ", at: 0, goal: "Ship 2.0" }],
-    [20, { id: 20, by: "maya", words: "fix the board", at: 0 }],
+    [10, { id: 10, by: "jon", words: "  ship v2  ", at: 0, room: "general", goal: "Ship 2.0" }],
+    [20, { id: 20, by: "maya", words: "fix the board", at: 0, room: "general" }],
   ]),
   tasks: new Map(
     [
@@ -59,6 +59,11 @@ describe("the board's groups (T611)", () => {
       { key: "release:v2026.10.9", tasks: [4], head: { kind: "release", tag: "2026.10.9", at: NOW - DAY } },
       { key: "cancelled", tasks: [5], head: { kind: "cancelled" } },
     ])
+  })
+
+  test("an ask whose room is not known gives no words", () => {
+    const unknown = new Map([[20, { id: 20, by: "maya", words: "fix the board", at: 0 }]])
+    expect(groupsOf({ ...state, askHeads: unknown }, "jon", NOW).flatMap((g) => (g.head.kind === "ask" ? [g.head] : []))).toEqual([{ kind: "ask", id: 20, by: "maya", words: null, mayName: false }])
   })
 
   test("the lead may name any ask's goal", () => {

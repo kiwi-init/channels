@@ -9,6 +9,7 @@ export { fold } from "./state/fold.ts";
 export {
   askedOfPeopleByOthers,
   askGroups,
+  askWords,
   askRefusal,
   asksOnSameWork,
   openAsksOnWork,
