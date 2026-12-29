@@ -36,6 +36,7 @@ import {
   isPerson,
   landerOf,
   MAIN,
+  askWords,
   mayNameGoal,
   outsideRepos,
   placeKey,
@@ -1032,7 +1033,7 @@ export function groupsOf(state: ChannelState, me: string, now = Date.now()): Tas
           key: g.key,
           tasks,
           head: h.ask
-            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: h.ask.words.trim(), ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
+            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: askWords(state, h.ask, me)?.trim() ?? null, ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
             : { kind: "unfiled" },
         }
       case "next":
@@ -1192,7 +1193,10 @@ export function asksOf(
       ...(m.decision === "irreversible" ? { irreversible: true as const } : {}),
       options: (m.choices ?? []).map(wrote),
       holds,
-      heads: holds.map((id) => state.askHeads.get(id)),
+      heads: holds.flatMap((id) => {
+        const head = state.askHeads.get(id)
+        return head ? [{ id, by: head.by, words: askWords(state, head, me) }] : []
+      }),
       ...(m.step ? { step: m.step } : {}),
       ...(m.handoff ? { handoff: { url: m.handoff.url, label: handoffLabel(m.handoff), expiresAt: m.handoff.expiresAt } } : {}),
       ...(task !== undefined ? { task } : {}),

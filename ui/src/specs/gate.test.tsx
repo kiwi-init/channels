@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
-import { SpecCard } from "~/specs/card"
+import { SpecCard, SpecNeedCard } from "~/specs/card"
 import { SpecPage } from "~/specs/page"
 import { specsText } from "~/specs/view"
 import { maker } from "~/panes/page"
@@ -77,6 +77,28 @@ const card = (spec: Spec): string => {
 }
 
 const list = (spec: Spec): string => specsText(channelOf(spec), { shown: "open", pages: 1, on: null, now: NOW }, { show: () => {}, page: () => {}, make: () => {} }, maker("t")).replace(/\\(.)/g, "$1")
+
+describe("the request's words", () => {
+  const ready = { ready: { by: "atlas", at: NOW, v: 14 } }
+  const need = (spec: Spec): string =>
+    renderToStaticMarkup(
+      <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
+        <SpecNeedCard channel={channelOf(spec)} ask={{ kind: "spec", id: "s", at: NOW, ask: spec.ask, why: "approve" }} />
+      </ActContext.Provider>
+    )
+
+  test("the page and the card quote them", () => {
+    expect(page(draft(ready))).toContain("board as a spreadsheet")
+    expect(need(draft(ready))).toMatch(/“.*board as a spreadsheet.*”/)
+  })
+
+  test("without them the page and the card say who asked, and quote nothing", () => {
+    const hidden = draft({ ...ready, words: null })
+    expect(page(hidden)).toContain("<cite>asked by jow")
+    expect(need(hidden)).toContain("asked by jow")
+    expect(need(hidden)).not.toContain("“")
+  })
+})
 
 describe("a spec has no chat of its own", () => {
   test("its page has the work, the text and the verdicts, and nowhere to write a comment", () => {

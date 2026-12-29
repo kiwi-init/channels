@@ -1,5 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
+import { askWords } from "./state/asks.ts";
 import {
   changedSinceApproval,
   doneWhen,
@@ -89,12 +90,13 @@ export function formatSpecs(state: ChannelState, all = false, reaches?: Reaches)
   return list.map((s) => specLine(state, s, reaches)).join("\n");
 }
 
-export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
+export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches, me?: string): string {
   const head = state.askHeads.get(spec.ask);
+  const words = head ? askWords(state, head, me) : null;
   const tasks = specTasks(state, spec.ask);
   const lines = [
     `#${spec.ask} · ${specStageText(state, spec, reaches)}`,
-    head ? `asked by ${head.by}: “${inlineText(head.words, 200)}”` : null,
+    head ? `asked by ${head.by}${words === null ? "" : `: “${inlineText(words, 200)}”`}` : null,
     `version ${spec.v} by ${spec.by}${spec.edits > 1 ? ` (${spec.edits} edits by ${spec.editors.join(", ")})` : ""}`,
     spec.approved
       ? `approved by ${spec.approved.by} at version ${spec.approved.v}${changedSinceApproval(spec) ? ", changed since: a person approves the changes before new work starts on them" : ""}`

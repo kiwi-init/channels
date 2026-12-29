@@ -122,7 +122,7 @@ const play = Effect.fn("Demo.run")(function* (opts: DemoOptions) {
   const capture = yield* lead.taskAdd("Capture input at the screen edge on the Mac");
   yield* lead.taskAdd("Build the release in CI");
   const { state: board } = yield* lead.state();
-  yield* line(formatTasks(board, reviewCheckOf(roomId)));
+  yield* line(formatTasks(board, reviewCheckOf(roomId), { me: "lead" }));
 
   yield* say("Agents take what they can do (People shows who runs where), and ask each other directly.");
   yield* mac.taskClaim(proto);

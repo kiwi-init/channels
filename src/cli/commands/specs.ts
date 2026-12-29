@@ -49,7 +49,7 @@ export const specCommands: Record<string, Command> = {
           const ask = yield* askArg(2);
           const [{ state }, online] = yield* Effect.all([s.state(), s.who()], { concurrency: "unbounded" });
           const spec = state.specs.get(ask) ?? (yield* die(`#${ask} has no spec: kiwi spec write ${ask} --file spec.md writes one`));
-          return out(formatSpec(state, spec, reachesOf(online)));
+          return out(formatSpec(state, spec, reachesOf(online), s.me));
         }
         if (sub === "write" || sub === "set") {
           const ask = yield* askArg(2);
