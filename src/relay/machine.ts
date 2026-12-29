@@ -1,6 +1,6 @@
 import { verifyRequest } from "@kiwi/core/auth.ts";
 import { b64url } from "@kiwi/core/crypto.ts";
-import { continuesList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { continuesList, honouredList, isNewerList, listedComputer, newestLists, readDeviceList, speaksForPerson, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { ASK_MAX_BYTES } from "@kiwi/core/machine-ask.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, TooLarge, TooMany, Unauthorized, UpdateRequired } from "./failures.ts";
@@ -40,6 +40,8 @@ export interface MachineStore {
   unbind(mpk: string): Promise<void>;
   links(mpk: string): Promise<unknown[] | null>;
   keepLinks(mpk: string, links: unknown[] | null): Promise<void>;
+  branches(mpk: string): Promise<DeviceLink[][]>;
+  keepBranches(mpk: string, branches: readonly DeviceLink[][]): Promise<void>;
   pending(mpk: string, since: number): Promise<number>;
   boxes(mpk: string, since: number): Promise<MachineBox[]>;
   addBox(mpk: string, b: MachineBox): Promise<void>;
@@ -58,9 +60,14 @@ export interface PersonMachine {
   seenAt: number;
 }
 
+export interface MachineLists {
+  links: DeviceLink[];
+  branches: DeviceLink[][];
+}
+
 export interface PersonMachinesStore {
   machines(person: string): Promise<PersonMachine[]>;
-  lists(person: string): Promise<unknown[][]>;
+  lists(person: string): Promise<MachineLists[]>;
 }
 
 export type MachineOutcome = Response | { upgrade: string } | null;
@@ -111,15 +118,16 @@ async function speaksForMachine(store: MachineStore, mpk: string, signer: string
   const bound = await store.binding(mpk);
   if (!bound) return false;
   const list = await keptList(store, mpk, bound.person);
-  return list ? speaksForPerson(list, signer, now) : signer === bound.person;
+  if (!list) return signer === bound.person;
+  return speaksForPerson(honouredList(list, (await store.links(mpk)) as DeviceLink[], await store.branches(mpk)), signer, now);
 }
 
-export async function takeNewerList(store: MachineStore, mpk: string, links: unknown[], now: number): Promise<void> {
+export async function takeNewerList(store: MachineStore, mpk: string, links: unknown[], branches: readonly DeviceLink[][], now: number): Promise<void> {
   const bound = await store.binding(mpk);
   const next = await listOf(links);
   if (!bound || !next || next.person !== bound.person) return;
   const kept = await keptList(store, mpk, bound.person);
-  if (kept && !isNewerList(next, kept)) return;
+  if (kept && !isNewerList(next, kept)) return store.keepBranches(mpk, branches);
   if (!listedComputer(next, mpk, now)) {
     if (!kept) return;
     await store.unbind(mpk);
@@ -127,6 +135,7 @@ export async function takeNewerList(store: MachineStore, mpk: string, links: unk
     return;
   }
   await store.keepLinks(mpk, links);
+  await store.keepBranches(mpk, branches);
   if (!kept) store.close(mpk);
 }
 
@@ -255,6 +264,14 @@ export async function signedPersonRequest(req: Request, now: number): Promise<{ 
   return { pk, signer };
 }
 
+async function honouredOf(told: readonly MachineLists[], person: string): Promise<DeviceList | null> {
+  const list = (await newestLists(told.map((t) => t.links))).get(person);
+  const links = told.find((t) => t.links.length === list?.version)?.links;
+  if (!list || !links) return null;
+  const branches = new Map(told.flatMap((t) => t.branches.map((b) => [b.at(-1)!.sig, b] as const)));
+  return honouredList(list, links, [...branches.values()]);
+}
+
 export async function onPersonHttp(req: Request, store: PersonMachinesStore, opts: { now?: () => number } = {}): Promise<Response | null> {
   if (!PERSON_PATH.test(new URL(req.url).pathname)) return null;
   if (req.method === "OPTIONS") return corsPreflight();
@@ -262,7 +279,7 @@ export async function onPersonHttp(req: Request, store: PersonMachinesStore, opt
   const signed = await signedPersonRequest(req, now);
   if (signed === null || signed instanceof Response) return signed;
   const { pk, signer } = signed;
-  const list = (await newestLists(await store.lists(pk))).get(pk);
+  const list = await honouredOf(await store.lists(pk), pk);
   if (list ? !speaksForPerson(list, signer, now) : signer !== pk) return refuse(new Forbidden({ message: "only the person or one of their current approving devices lists their computers" }));
   const machines = await store.machines(pk);
   return answer({ machines: machines.sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key)) });

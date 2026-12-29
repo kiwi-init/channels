@@ -2,6 +2,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { signRequest } from "@kiwi/core/auth.ts";
+import { accountScope } from "@kiwi/core/enroll.ts";
 import { certUntil, nextLink, readDeviceList, type DeviceLink } from "@kiwi/core/devices.ts";
 import { canonical, generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { createDeviceHost, type DeviceHost } from "../desktop/src/devices.ts";
@@ -25,11 +27,12 @@ afterAll(() => {
 const key = async (name: string): Promise<Identity> => withExchangeKey(await generateIdentity(name));
 
 interface App {
+  person: Identity;
   host: DeviceHost;
   held: { device: Identity | null; links: DeviceLink[] };
 }
 
-function app(token: string, person: Identity, device: Identity | null, links: DeviceLink[]): App {
+function app(token: string, person: Identity, device: Identity | null, links: DeviceLink[], fetchImpl?: typeof fetch): App {
   const relay = server.url.origin;
   const held: App["held"] = { device, links };
   const host = createDeviceHost({
@@ -45,8 +48,9 @@ function app(token: string, person: Identity, device: Identity | null, links: De
     label: () => "desk",
     os: () => "macOS",
     wipe: () => {},
+    ...(fetchImpl ? { fetchImpl } : {}),
   });
-  return { host, held };
+  return { host, held, person };
 }
 
 async function twoDesktops(token: string): Promise<[App, App]> {
@@ -71,6 +75,49 @@ const box = async () => {
 };
 
 const sameSoFar = (a: DeviceLink[], b: DeviceLink[]) => a.slice(0, b.length).every((l, i) => canonical(l) === canonical(b[i]));
+
+const laterList = async (a: App): Promise<DeviceLink[]> => {
+  const read = await readDeviceList(a.held.links);
+  if (!read.ok) throw new Error(read.why);
+  return [...a.held.links, await nextLink(read.list, a.held.device!, { op: "renew", device: a.held.device!.pk, until: certUntil(Date.now()) + 1000 })];
+};
+
+const accountCall = async (name: string, by: Identity, links: DeviceLink[]) => {
+  const text = JSON.stringify({ links });
+  const token = await signRequest(by, accountScope(`dev_${name}`), "PUT", "/v1/account", text);
+  return fetch(`${server.url.origin}/v1/account`, { method: "PUT", headers: { "x-human-token": `dev:${name}`, authorization: `Bearer ${token}` }, body: text });
+};
+
+const revoked = async (links: DeviceLink[]) => {
+  const read = await readDeviceList(links);
+  return read.ok ? read.list.revoked : [];
+};
+
+test("a removal that lands beside the kept list is passed on, and the list the app keeps gets it too", async () => {
+  const [one, two] = await twoDesktops("dev:beside");
+  const theirs = await laterList(two);
+  const meanwhile = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (init?.method === "PUT" && String(input).endsWith("/v1/account")) expect((await accountCall("beside", two.held.device!, theirs)).status).toBeOneOf([204, 403]);
+    return fetch(input, init);
+  }) as typeof fetch;
+  const racing = app("dev:beside", one.person, one.held.device, one.held.links, meanwhile);
+  await racing.host.forget(two.held.device!.pk);
+  expect(await revoked(racing.held.links)).toEqual([two.held.device!.pk]);
+  expect(racing.held.links.slice(0, theirs.length)).toEqual(theirs);
+  const news = await racing.host.news();
+  expect(await Promise.all((news!.branches ?? []).map(revoked))).toEqual([[two.held.device!.pk]]);
+});
+
+test("a relay that refuses such a removal doesn't lose it: the app still has it for its channels", async () => {
+  const [one, two] = await twoDesktops("dev:older");
+  const older = (async (input: string | URL | Request, init?: RequestInit) =>
+    init?.method === "PUT" && String(input).endsWith("/v1/account") ? Response.json({ error: "that list doesn't extend the one kept" }, { status: 409 }) : fetch(input, init)) as typeof fetch;
+  const racing = app("dev:older", one.person, one.held.device, one.held.links, older);
+  await expect(racing.host.forget(two.held.device!.pk)).rejects.toThrow("doesn't extend");
+  const news = await racing.host.news();
+  expect(news!.links).toEqual(one.held.links);
+  expect(await Promise.all((news!.branches ?? []).map(revoked))).toEqual([[two.held.device!.pk]]);
+});
 
 test("two desktops that change the list at once keep one list between them, and trying again adds what was refused", async () => {
   let refused = 0;

@@ -194,6 +194,7 @@ export function startRelay(
     people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
     people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
     people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_branches (mpk TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (mpk, n))");
     people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
     people.run("CREATE TABLE IF NOT EXISTS account_branches (user TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (user, n))");
     people.run("DROP TABLE IF EXISTS account_recovery");
@@ -214,6 +215,8 @@ export function startRelay(
   })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
   const instance = crypto.randomUUID();
+  const machineBranches = (mpk: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM machine_branches WHERE mpk = ? ORDER BY n").all(mpk) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
   const machines: MachineStore = {
     binding: async (mpk) => {
       const row = people.query("SELECT person, mxpk, label, cert_at, seen_at FROM machines WHERE mpk = ?").get(mpk) as MachineRow | null;
@@ -230,6 +233,7 @@ export function startRelay(
       people.query("DELETE FROM machines WHERE mpk = ?").run(mpk);
       people.query("DELETE FROM machine_boxes WHERE mpk = ?").run(mpk);
       people.query("DELETE FROM machine_links WHERE mpk = ?").run(mpk);
+      people.query("DELETE FROM machine_branches WHERE mpk = ?").run(mpk);
     },
     links: async (mpk) => {
       const row = people.query("SELECT links FROM machine_links WHERE mpk = ?").get(mpk) as { links: string } | null;
@@ -239,6 +243,12 @@ export function startRelay(
       if (links) people.query("INSERT OR REPLACE INTO machine_links (mpk, links) VALUES (?, ?)").run(mpk, JSON.stringify(links));
       else people.query("DELETE FROM machine_links WHERE mpk = ?").run(mpk);
     },
+    branches: async (mpk) => machineBranches(mpk),
+    keepBranches: async (mpk, branches) =>
+      people.transaction(() => {
+        people.query("DELETE FROM machine_branches WHERE mpk = ?").run(mpk);
+        branches.forEach((links, n) => people.query("INSERT INTO machine_branches (mpk, n, links) VALUES (?, ?, ?)").run(mpk, n, JSON.stringify(links)));
+      })(),
     pending: async (mpk, since) => (people.query("SELECT COUNT(*) AS n FROM machine_boxes WHERE mpk = ? AND at >= ?").get(mpk, since) as { n: number }).n,
     boxes: async (mpk, since) => people.query("SELECT id, box, at FROM machine_boxes WHERE mpk = ? AND at >= ? ORDER BY at").all(mpk, since) as MachineBox[],
     addBox: async (mpk, b) => void people.query("INSERT INTO machine_boxes (mpk, id, box, at) VALUES (?, ?, ?, ?)").run(mpk, b.id, b.box, b.at),
@@ -283,7 +293,10 @@ export function startRelay(
         personMachine(r.mpk, bindingOf(r), machineSockets.get(r.mpk)?.since ?? null),
       ),
     lists: async (person) =>
-      (people.query("SELECT l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { links: string }[]).map((r) => JSON.parse(r.links) as unknown[]),
+      (people.query("SELECT m.mpk, l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { mpk: string; links: string }[]).map((r) => ({
+        links: JSON.parse(r.links) as DeviceLink[],
+        branches: machineBranches(r.mpk),
+      })),
   };
   const enrollmentOf = (user: string): Enrollment | null => {
     const row = people.query("SELECT rec FROM account_asks WHERE user = ?").get(user) as { rec: string } | null;
@@ -331,8 +344,8 @@ export function startRelay(
         machines.close(pk);
       }
     },
-    tellComputers: async (keys, links) => {
-      for (const pk of keys) await takeNewerList(machines, pk, links, Date.now());
+    tellComputers: async (keys, links, branches) => {
+      for (const pk of keys) await takeNewerList(machines, pk, links, branches, Date.now());
     },
     fresh: async (user) => freshOf(user),
     setFresh: async (user, next, prev) => {

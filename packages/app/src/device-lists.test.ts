@@ -4,7 +4,7 @@ import { certUntil, nextLink, readDeviceList, rootLink, type DeviceClaim, type D
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
-import { goneOwn, keepAgents, placeList, postedKeeps, postedLists, postList, tendLists, type ListsApi, type PlacedApi } from "./device-lists";
+import { goneOwn, keepAgents, placeList, postBranches, postedKeeps, postedLists, postList, tendLists, type ListsApi, type PlacedApi } from "./device-lists";
 import { revokedComputer } from "./forgotten-computers";
 
 const store = new Map<string, string>();
@@ -231,4 +231,27 @@ test("this app's keep rides on its next post into that channel only, and its own
   await goneOwn("mc2-a", revoked, gone);
   await goneOwn("mc2-b", revoked, gone);
   expect(asked).toEqual([{ "pk-a": { links: revoked, device: "mac", vouch: "a" } }, {}]);
+});
+
+test("each list beside the owner's goes out once per channel, in its own event, and one that fails doesn't hold back the rest", async () => {
+  const { added, revoked } = await lists();
+  const other = await lists();
+  const sent: unknown[] = [];
+  let failing = true;
+  const api = {
+    send: async (_body: string, opts: { ev: { branches?: DeviceLink[][] } }) => {
+      if (failing && opts.ev.branches![0] === revoked) throw new Error("too large");
+      return sent.push(opts.ev);
+    },
+  };
+  expect(await postBranches("mc2-a", added, [revoked, other.revoked], api)).toBe(1);
+  failing = false;
+  expect(await postBranches("mc2-a", added, [revoked, other.revoked], api)).toBe(1);
+  expect(await postBranches("mc2-a", added, [revoked, other.revoked], api)).toBe(0);
+  expect(await postBranches("mc2-b", [], [revoked], api)).toBe(0);
+  expect(sent).toEqual([
+    { op: "devices", links: added, branches: [other.revoked] },
+    { op: "devices", links: added, branches: [revoked] },
+  ]);
+  expect(await postBranches("mc2-b", added, [revoked], api)).toBe(1);
 });

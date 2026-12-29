@@ -12,6 +12,7 @@ import {
   claimDevice,
   continuesList,
   heldIn,
+  honouredList,
   listedComputer,
   readDeviceList,
   standingIn,
@@ -87,10 +88,7 @@ const denied = (d: EnrolledDevice, pk: string): boolean => standingIn(listsOf(d)
 export async function trustedList(d: EnrolledDevice): Promise<DeviceList | null> {
   const read = await readDeviceList(d.links);
   if (!read.ok) return null;
-  const standings = standingsIn(listsOf(d));
-  const held = heldBy(d);
-  const devices = read.list.devices.filter((x) => !standings.has(x.device) && !held.devices.has(x.device));
-  return { ...read.list, devices: devices.map((x) => (held.approvals.has(x.device) ? { ...x, approve: false } : x)) };
+  return honouredList(read.list, d.links, d.branches ?? []);
 }
 
 /**

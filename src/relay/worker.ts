@@ -524,6 +524,13 @@ export class People extends DurableObject<Env> {
   }
 }
 
+const branchRows = (sql: SqlStorage): DeviceLink[][] => (sql.exec("SELECT links FROM branches ORDER BY n").toArray() as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
+
+function writeBranches(sql: SqlStorage, branches: readonly DeviceLink[][]): void {
+  sql.exec("DELETE FROM branches");
+  branches.forEach((links, n) => sql.exec("INSERT INTO branches (n, links) VALUES (?, ?)", n, JSON.stringify(links)));
+}
+
 /** One paired computer: the person bound to it, its sealed asks for a few minutes, and its daemon's socket. */
 export class MachineInbox extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -535,6 +542,7 @@ export class MachineInbox extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, box TEXT NOT NULL, at INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS revoked (k INTEGER PRIMARY KEY CHECK (k = 1))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS branches (n INTEGER PRIMARY KEY, links TEXT NOT NULL)");
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
 
@@ -575,6 +583,7 @@ export class MachineInbox extends DurableObject<Env> {
         sql.exec("DELETE FROM binding");
         sql.exec("DELETE FROM boxes");
         sql.exec("DELETE FROM links");
+        sql.exec("DELETE FROM branches");
         await this.schedule();
       },
       links: async () => {
@@ -585,6 +594,8 @@ export class MachineInbox extends DurableObject<Env> {
         if (links) sql.exec("INSERT OR REPLACE INTO links (k, links) VALUES (1, ?)", JSON.stringify(links));
         else sql.exec("DELETE FROM links");
       },
+      branches: async () => branchRows(sql),
+      keepBranches: async (_mpk, branches) => this.ctx.storage.transactionSync(() => writeBranches(sql, branches)),
       pending: async (_mpk, since) => (sql.exec("SELECT COUNT(*) AS n FROM boxes WHERE at >= ?", since).toArray()[0] as { n: number }).n,
       boxes: async (_mpk, since) => sql.exec("SELECT id, box, at FROM boxes WHERE at >= ? ORDER BY at", since).toArray() as unknown as MachineBox[],
       addBox: async (_mpk, b) => {
@@ -611,18 +622,19 @@ export class MachineInbox extends DurableObject<Env> {
     sql.exec("DELETE FROM binding");
     sql.exec("DELETE FROM boxes");
     sql.exec("DELETE FROM links");
+    sql.exec("DELETE FROM branches");
     for (const ws of this.live()) close(ws, 4000, "unpaired");
     await this.schedule();
   }
 
-  async listed(mpk: string): Promise<{ person: string; machine: PersonMachine; links: DeviceLink[] | null } | null> {
+  async listed(mpk: string): Promise<{ person: string; machine: PersonMachine; links: DeviceLink[] | null; branches?: DeviceLink[][] } | null> {
     const store = this.store();
     const b = await store.binding(mpk);
-    return b ? { person: b.person, machine: personMachine(mpk, b, store.online(mpk)), links: (await store.links(mpk)) as DeviceLink[] | null } : null;
+    return b ? { person: b.person, machine: personMachine(mpk, b, store.online(mpk)), links: (await store.links(mpk)) as DeviceLink[] | null, branches: await store.branches(mpk) } : null;
   }
 
-  async takeList(mpk: string, links: DeviceLink[]): Promise<void> {
-    await takeNewerList(this.store(), mpk, links, Date.now());
+  async takeList(mpk: string, links: DeviceLink[], branches: DeviceLink[][] = []): Promise<void> {
+    await takeNewerList(this.store(), mpk, links, branches, Date.now());
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -653,7 +665,10 @@ export class MachineInbox extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     sql.exec("DELETE FROM boxes WHERE at < ?", now - MACHINE_BOX_TTL_MS);
-    if (!this.live().length && sql.exec("DELETE FROM binding WHERE seen_at < ?", now - MACHINE_UNSEEN_MS).rowsWritten) sql.exec("DELETE FROM links");
+    if (!this.live().length && sql.exec("DELETE FROM binding WHERE seen_at < ?", now - MACHINE_UNSEEN_MS).rowsWritten) {
+      sql.exec("DELETE FROM links");
+      sql.exec("DELETE FROM branches");
+    }
     await this.schedule();
   }
 }
@@ -707,7 +722,7 @@ export class PersonMachines extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO machines (mpk) VALUES (?)", mpk);
   }
 
-  private async listed(person: string): Promise<{ machine: PersonMachine; links: DeviceLink[] | null }[]> {
+  private async listed(person: string): Promise<{ machine: PersonMachine; links: DeviceLink[] | null; branches: DeviceLink[][] }[]> {
     const sql = this.ctx.storage.sql;
     const keys = sql
       .exec("SELECT mpk FROM machines")
@@ -715,14 +730,14 @@ export class PersonMachines extends DurableObject<Env> {
       .map((r) => String(r.mpk));
     const listed = await Promise.all(keys.map(async (mpk) => ({ mpk, got: await this.env.MACHINES.get(this.env.MACHINES.idFromName(mpk)).listed(mpk) })));
     for (const { mpk, got } of listed) if (got?.person !== person) sql.exec("DELETE FROM machines WHERE mpk = ?", mpk);
-    return listed.flatMap(({ got }) => (got?.person === person ? [{ machine: got.machine, links: got.links }] : []));
+    return listed.flatMap(({ got }) => (got?.person === person ? [{ machine: got.machine, links: got.links, branches: got.branches ?? [] }] : []));
   }
 
   override async fetch(req: Request): Promise<Response> {
     try {
       const store = {
         machines: async (person: string) => (await this.listed(person)).map((l) => l.machine),
-        lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [l.links] : [])),
+        lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [{ links: l.links, branches: l.branches }] : [])),
       };
       return (await onBookHttp(req, this.books())) ?? (await onPersonHttp(req, store)) ?? withCors(errorResponse(new NotFound({ message: "not found" })));
     } catch (err) {
@@ -754,10 +769,6 @@ export class Account extends DurableObject<Env> {
     return row ? (JSON.parse(row.rec) as FreshRecord) : null;
   }
 
-  private branches(): DeviceLink[][] {
-    return (this.ctx.storage.sql.exec("SELECT links FROM branches ORDER BY n").toArray() as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
-  }
-
   private enrollment(): Enrollment | null {
     const row = this.ctx.storage.sql.exec("SELECT rec FROM ask").toArray()[0] as { rec: string } | undefined;
     return row ? (JSON.parse(row.rec) as Enrollment) : null;
@@ -778,12 +789,11 @@ export class Account extends DurableObject<Env> {
         links.forEach((l, i) => sql.exec("INSERT INTO links (seq, link) VALUES (?, ?)", from + i + 1, JSON.stringify(l)));
         return true;
       },
-      branches: async () => this.branches(),
+      branches: async () => branchRows(sql),
       setBranches: async (_user, next, prev) =>
         this.ctx.storage.transactionSync(() => {
-          if (!sameBranches(this.branches(), prev)) return false;
-          sql.exec("DELETE FROM branches");
-          next.forEach((links, n) => sql.exec("INSERT INTO branches (n, links) VALUES (?, ?)", n, JSON.stringify(links)));
+          if (!sameBranches(branchRows(sql), prev)) return false;
+          writeBranches(sql, next);
           return true;
         }),
       enrollment: async () => this.enrollment(),
@@ -801,8 +811,8 @@ export class Account extends DurableObject<Env> {
       revoke: async (keys) => {
         await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).revoke()));
       },
-      tellComputers: async (keys, links) => {
-        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links as DeviceLink[])));
+      tellComputers: async (keys, links, branches) => {
+        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links as DeviceLink[], branches)));
       },
       fresh: async () => this.freshRecord(),
       setFresh: async (_user, next, prev) => {

@@ -308,7 +308,14 @@ export function heldIn(kept: Links, branches: readonly Links[]): Held {
   return { devices, approvals };
 }
 
-const BRANCHES_MAX = 16;
+export function honouredList(list: DeviceList, links: Links, branches: readonly Links[]): DeviceList {
+  const standings = standingsIn([links, ...branches]);
+  const held = heldIn(links, branches);
+  const devices = list.devices.filter((d) => !standings.has(d.device) && !held.devices.has(d.device));
+  return { ...list, devices: devices.map((d) => (held.approvals.has(d.device) ? { ...d, approve: false } : d)) };
+}
+
+export const DEVICE_BRANCHES_MAX = 16;
 const BRANCHES_PER_DEVICE = 4;
 const BY_PERSON = -1;
 
@@ -355,7 +362,7 @@ export function addBranch(kept: readonly DeviceLink[], branches: readonly Device
   const next = [...branches.filter((b) => !continuesList(links, b)), links];
   const ages = chargedTo(kept, next, me);
   if (ages.at(-1) === Infinity) return null;
-  if (next.length <= BRANCHES_MAX) return next;
+  if (next.length <= DEVICE_BRANCHES_MAX) return next;
   const out = ages.lastIndexOf(Math.max(...ages));
   return out === next.length - 1 ? null : next.filter((_, i) => i !== out);
 }

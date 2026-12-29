@@ -8,6 +8,7 @@ type Cut = Member & { why?: string };
 
 const SEEN_KEY = "mc.devices.seen";
 const POSTED_KEY = "mc.devices.posted";
+const BRANCHES_KEY = "mc.devices.branches";
 const PLACED_KEY = "mc.devices.placed";
 const GONE_KEY = "mc.devices.gone";
 const KEEP_KEY = "mc.devices.keep";
@@ -31,7 +32,7 @@ export interface GoneApi {
 }
 
 export interface PostApi {
-  send: (body: string, opts: { kind: "event"; ev: { op: "devices"; links: DeviceLink[]; keep?: DeviceKeep } }) => Promise<number>;
+  send: (body: string, opts: { kind: "event"; ev: { op: "devices"; links: DeviceLink[]; branches?: DeviceLink[][]; keep?: DeviceKeep } }) => Promise<number>;
 }
 
 const unsaved = new Map<string, string>();
@@ -186,6 +187,27 @@ export async function postList(code: string, links: readonly DeviceLink[], api: 
   await send(code, links, api);
   write(POSTED_KEY, { ...read<Record<string, number>>(POSTED_KEY), [code]: links.length });
   return true;
+}
+
+export async function postBranches(code: string, links: readonly DeviceLink[], branches: readonly DeviceLink[][], api: PostApi): Promise<number> {
+  if (!links.length) return 0;
+  const posted = read<Record<string, string[]>>(BRANCHES_KEY)[code] ?? [];
+  const heads = new Map(branches.flatMap((b) => (b.length ? [[b.at(-1)!.sig, b] as const] : [])));
+  const done = posted.filter((head) => heads.has(head));
+  let sent = 0;
+  for (const [head, branch] of heads) {
+    if (done.includes(head)) continue;
+    try {
+      await api.send("updated their list of devices", { kind: "event", ev: { op: "devices", links: [...links], branches: [branch] } });
+    } catch {
+      // Not posted: the next pass sends this one again, and the others still go out now.
+      continue;
+    }
+    done.push(head);
+    sent++;
+    write(BRANCHES_KEY, { ...read<Record<string, string[]>>(BRANCHES_KEY), [code]: done });
+  }
+  return sent;
 }
 
 export async function goneOwn(code: string, links: readonly DeviceLink[], api: GoneApi): Promise<Member[]> {
