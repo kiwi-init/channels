@@ -437,6 +437,29 @@ pub struct Letter {
     pub payload: Value,
 }
 
+pub(crate) fn for_people(state: &ChannelState, to: Option<&[String]>, body: &str) -> bool {
+    let named: Vec<String> = match to {
+        Some(to) if !to.is_empty() => match crate::session::post::resolve_to(state, Some(to)) {
+            Ok(Some(names)) => names,
+            _ => return true,
+        },
+        _ if body.trim_start().starts_with('@') => kiwi_core::changes::mentions_of(body)
+            .iter()
+            .cloned()
+            .collect(),
+        _ => return true,
+    };
+    let agent = |name: &String| {
+        let name = name.trim_start_matches('@');
+        let seat = state
+            .members
+            .values()
+            .find(|m| m.name.eq_ignore_ascii_case(name));
+        seat.is_some_and(|m| !kiwi_core::state::people::is_person(m))
+    };
+    named.is_empty() || !named.iter().all(agent)
+}
+
 const PLAIN: [&str; 9] = [
     "seq", "rts", "rocc", "sigOk", "proven", "lean", "side", "ops", "on",
 ];

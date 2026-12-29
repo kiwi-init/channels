@@ -881,7 +881,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ));
         }
         let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
-        if general && plain {
+        if general && plain && crate::said::for_people(&view.state, opts.to.as_deref(), &body) {
             let id = opts.id.get_or_insert_with(crate::session::send::uuid);
             answers = Some(id.clone());
         }
@@ -1552,11 +1552,23 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
     // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
-    let state = s
+    let view = s
         .state(&shared.store, now_ms())
         .await
-        .map_err(|e| fail(e.text()))?
-        .state;
+        .map_err(|e| fail(e.text()))?;
+    let state = view.state;
+    let answers = kind == "msg" && kiwi_core::state::places::in_general(&state, seq) && {
+        let me = s.me().to_string();
+        let about = s.message(seq, &view.messages, &state).await.ok().flatten();
+        about.is_none_or(|m| {
+            let to = if m.from == me {
+                m.to
+            } else {
+                Some(vec![m.from])
+            };
+            crate::said::for_people(&state, to.as_deref(), &body)
+        })
+    };
     let at = (kind == "msg")
         .then(|| doc_place_of(&state, None, false, None, Some(seq)))
         .flatten();
@@ -1592,7 +1604,7 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             return Err(fail(e.text()));
         }
     };
-    if kind == "msg" && kiwi_core::state::places::in_general(&state, seq) {
+    if answers {
         let _ = shared
             .store
             .said_posted(&alias, &agent, placed.seq, &id, &body);

@@ -891,3 +891,21 @@ fn a_session_row_names_the_message_it_is() {
         .collect();
     assert_eq!(ids, ["m1", "m2"]);
 }
+
+#[tokio::test]
+async fn a_post_to_agents_is_no_answer_to_a_person() {
+    let w = World::start().await;
+    let known = super::known(w.shared(), "ch", "bee").await.unwrap();
+    let to = |names: &[&str], body: &str| {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        for_people(&known.state, Some(&names), body)
+    };
+    assert!(!to(&["bee"], "please review this"));
+    assert!(!to(&["@bee"], "please review this"));
+    assert!(!to(&[], "@bee please review this"));
+    assert!(to(&["jo"], "done"));
+    assert!(to(&["bee", "ann"], "done"));
+    assert!(to(&["all"], "done"));
+    assert!(to(&[], "done, @bee built it"));
+    assert!(to(&[], "@ann done"));
+}

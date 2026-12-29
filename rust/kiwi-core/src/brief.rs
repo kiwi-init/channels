@@ -505,7 +505,7 @@ pub fn brief_text(
     briefing(state, me, alias, first, now, mc, role).text
 }
 
-pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in the main chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post in the main chat during the turn, that post is the answer and your closing words stay here. Nothing else you write or run here is posted.";
+pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in the main chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post to people in the main chat during the turn, that post is the answer and your closing words stay here; a post to agents isn't one. Nothing else you write or run here is posted.";
 
 pub fn hosted_briefing(
     state: &ChannelState,
