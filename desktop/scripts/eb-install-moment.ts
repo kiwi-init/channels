@@ -15,6 +15,7 @@ export type Look = { kind: "frozen"; probe: Proc | null } | { kind: "missed" | "
 
 const STOP_MS = 10_000;
 const SETTLE_MS = 250;
+const START_SLACK_MS = process.platform === "darwin" ? 0 : 2_000;
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const code = (e: unknown): unknown => (e instanceof Error && "code" in e ? e.code : null);
 
@@ -29,7 +30,7 @@ export function processes(): Proc[] {
 }
 
 const ending = (p: Proc): boolean => p.stat.startsWith("Z") || p.stat.includes("E");
-const same = (a: Proc, b: Proc): boolean => a.pid === b.pid && Math.abs(a.started - b.started) <= 2_000;
+const same = (a: Proc, b: Proc): boolean => a.pid === b.pid && Math.abs(a.started - b.started) <= START_SLACK_MS;
 export const probing = (p: Proc): boolean => p.cmd.includes("/kiwi.js --version");
 
 function send(pid: number, signal: NodeJS.Signals): void {
@@ -64,13 +65,15 @@ export class Launch {
     return ours.filter((p) => !ending(p));
   }
 
-  async freeze(): Promise<Proc[]> {
+  async freeze(): Promise<Proc[] | null> {
     for (const end = Date.now() + STOP_MS; ; await later(10)) {
+      if (this.#app.ended()) return null;
       send(-this.#app.root, "SIGSTOP");
       let running: Proc[] = [];
       for (const settled = Date.now() + SETTLE_MS; Date.now() < settled; await later(5)) {
         const group = this.look().filter((p) => p.pgid === this.#app.root);
         running = group.filter((p) => !p.stat.startsWith("T"));
+        if (this.#app.ended() || !group.length) return null;
         if (!running.length) return group;
       }
       if (Date.now() > end) throw new Error(`still running ${STOP_MS / 1000}s after SIGSTOP: ${running.map((p) => `${p.pid} ${p.stat} ${p.cmd}`).join(" | ")}`);
@@ -146,7 +149,9 @@ export async function freezeInstall(app: Launched, launch: Launch, home: string,
       await later(1);
       continue;
     }
-    const probe = (await launch.freeze()).find(probing) ?? null;
+    const group = await launch.freeze();
+    if (!group) continue;
+    const probe = group.find(probing) ?? null;
     if (unpacking(home) && (probe || !withProbe)) return { kind: "frozen", probe };
     launch.thaw();
     await later(10);

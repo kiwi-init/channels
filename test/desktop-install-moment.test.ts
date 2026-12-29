@@ -39,6 +39,14 @@ function open(name: string, ...args: string[]): App {
   return { home, app, launch, exited: run.exited };
 }
 
+function fakePs(body: string): void {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "ps"), `#!/bin/sh\n${body}\n`);
+  chmodSync(join(bin, "ps"), 0o755);
+  process.env.PATH = `${bin}:${path}`;
+}
+
 async function freeze({ app, launch, home }: App): Promise<Extract<Look, { kind: "frozen" }>> {
   const look = await freezeInstall(app, launch, home, 20_000, true);
   if (look.kind !== "frozen") throw new Error(whyNot(look, home));
@@ -73,11 +81,7 @@ test("a ps that fails is an error, not an app that is gone, and the frozen app a
   const a = open("no-ps", bundle);
   await freeze(a);
   const pids = a.launch.look().map((p) => p.pid);
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  writeFileSync(join(bin, "ps"), "#!/bin/sh\nexit 1\n");
-  chmodSync(join(bin, "ps"), 0o755);
-  process.env.PATH = `${bin}:${path}`;
+  fakePs("exit 1");
   expect(() => a.launch.look()).toThrow("ps didn't list the processes (exit 1)");
   expect(() => a.launch.quit(probing)).toThrow("ps didn't list");
   expect(() => a.launch.end()).toThrow("ps didn't list");
@@ -85,6 +89,36 @@ test("a ps that fails is an error, not an app that is gone, and the frozen app a
   await a.exited;
   expect(pids).toHaveLength(2);
   expect(a.launch.look()).toEqual([]);
+});
+
+const listed = (pid: number, pgid: number, second: number) => `echo '${pid} 1 ${pgid} Mon Dec 28 12:00:0${second} 2026 S something'; echo '${process.pid} 1 1 Mon Dec 28 11:00:00 2026 S check'`;
+
+test("a pid that a later process uses again is not this launch's", () => {
+  let ended = false;
+  const launch = new Launch({ root: 8765, mark: "no command has this", ended: () => ended });
+  fakePs(listed(8765, 8765, 0));
+  expect(launch.look().map((p) => p.pid)).toEqual([8765]);
+  ended = true;
+  fakePs(listed(8765, 2222, 0));
+  expect(launch.look().map((p) => p.pid)).toEqual([8765]);
+  fakePs(listed(8765, 2222, 3));
+  expect(launch.look()).toEqual([]);
+});
+
+test("an app that ends as it is let go for a moment is not stopped again", async () => {
+  const { app } = open("ends-meanwhile");
+  let ended = false;
+  const launch = new Launch({ ...app, ended: () => ended });
+  const thaw = launch.thaw.bind(launch);
+  launch.thaw = () => {
+    thaw();
+    ended = true;
+  };
+  fakePs(listed(app.root, app.root, 0));
+  expect(await launch.freeze()).toBeNull();
+  process.env.PATH = path;
+  expect(ended).toBe(true);
+  expect(processes().find((p) => p.pid === app.root)?.stat).not.toStartWith("T");
 });
 
 test("another launch of the same app is not this one's", async () => {
