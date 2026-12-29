@@ -1,10 +1,12 @@
-const takers = new Set<(block: string) => void>()
+type Take = (block: string) => boolean
 
-export function onGiveBack(take: (block: string) => void): () => void {
+const takers = new Set<Take>()
+
+export function onGiveBack(take: Take): () => void {
   takers.add(take)
   return () => void takers.delete(take)
 }
 
-export function giveBackBlock(block: string): void {
-  for (const take of takers) take(block)
+export function giveBackBlock(block: string): boolean {
+  return [...takers].map((take) => take(block)).includes(true)
 }

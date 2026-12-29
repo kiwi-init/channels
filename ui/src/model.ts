@@ -438,6 +438,7 @@ export interface Message {
   done?: true
   pending?: boolean
   failed?: string
+  held?: true
   mentionsYou?: boolean
   leftOut?: string
   forged?: true

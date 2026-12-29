@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { approveSpec, composer, docOpen, passOnboarding, SEND, unfold, writeBlock } from "./perf-ui.ts";
+import { approveSpec, composer, docOpen, passOnboarding, SEND, switchTo, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
@@ -44,6 +44,7 @@ interface Said {
   from: string;
   body?: string;
   re?: number[] | null;
+  files?: { name: string }[];
   block?: { th: string; id: string };
   ev?: { op: string; name?: string; on?: boolean };
 }
@@ -489,6 +490,46 @@ process.exit(0);`,
   await heardFrom("after the double click");
   const asks = (await said("bot")).filter((m) => m.from === "smoke" && m.body?.includes("where does this stand?")).length;
   if (asks !== 1) throw new Error(`the double click sent ${asks} messages`);
+  step(at);
+
+  at = "a reply whose file is still going up when the channel is switched arrives once, with its file and its reference";
+  await addChannel.click();
+  await dialog.getByRole("textbox").fill("elsewhere");
+  await dialog.getByRole("button", { name: "Create channel" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 30000 });
+  await switchTo(page, "smoke");
+  await toGeneral();
+  await helloRow.locator(".msg-body").hover();
+  await helloRow.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.locator(".main .compose-reply").waitFor();
+  await page.locator('.main .composer input[type="file"]').setInputFiles({ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("a slow note") });
+  await page.locator(".main .compose-file").waitFor({ timeout: 15000 });
+  let finishUpload = () => {};
+  const uploadHeld = new Promise<void>((done) => (finishUpload = done));
+  await page.route("**/blobs/*", async (route) => {
+    await uploadHeld;
+    await route.continue();
+  });
+  const uploading = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("/blobs/"), { timeout: 15000 });
+  await composer(page).fill("sent, then switched away");
+  await composer(page).press(SEND);
+  await uploading;
+  await switchTo(page, "elsewhere");
+  await docOpen(page);
+  if ((await said("bot")).some((m) => m.body?.includes("sent, then switched away"))) throw new Error("the message went out before its file was up");
+  finishUpload();
+  const away = await heardFrom("sent, then switched away");
+  await page.unroute("**/blobs/*");
+  if (helloSeq === undefined || !away.re?.includes(helloSeq)) throw new Error(`the message answers #${away.re?.join(", #")}, not #${helloSeq}`);
+  if (away.files?.map((f) => f.name).join() !== "slow.txt") throw new Error(`the message has the files ${JSON.stringify(away.files)}`);
+  await switchTo(page, "smoke");
+  await toGeneral();
+  await row("sent, then switched away").first().waitFor({ timeout: 15000 });
+  await writeBlock(page, "after the switch");
+  await heardFrom("after the switch");
+  const copies = (await said("bot")).filter((m) => m.body?.includes("sent, then switched away")).length;
+  if (copies !== 1) throw new Error(`the message arrived ${copies} times`);
+  await shot("switched-while-sending");
   step(at);
 
   at = "an agent proposes a compact, the owner approves it, and the history folds";

@@ -10,6 +10,9 @@ type Shelf = Pick<Storage, "getItem" | "setItem">
 const SAVED = "kiwi:unsent"
 const FRESH = 50 * 60_000
 
+const NONE: Pending[] = []
+
+const watchers = new Set<() => void>()
 let byRoom = new Map<string, Pending[]>()
 let lastKey = 0
 let shelf: Shelf | null = null
@@ -100,15 +103,22 @@ export const nextUnsentKey = (): number => ++lastKey
 
 export const newSendId = (): string => crypto.randomUUID().replaceAll("-", "")
 
-export const unsentIn = (room: string): Pending[] => byRoom.get(room) ?? []
+export const unsentIn = (room: string): Pending[] => byRoom.get(room) ?? NONE
+
+export function onUnsent(watch: () => void): () => void {
+  watchers.add(watch)
+  return () => void watchers.delete(watch)
+}
 
 export function changeUnsent(room: string, change: (list: Pending[]) => Pending[]): Pending[] {
-  const before = failedIn(unsentIn(room))
-  const next = change(unsentIn(room))
+  const had = unsentIn(room)
+  const before = failedIn(had)
+  const next = change(had)
   if (next.length) byRoom.set(room, next)
   else byRoom.delete(room)
   const after = failedIn(next)
   if (before.length !== after.length || before.some((p, i) => p !== after[i])) keep()
+  if (next !== had) for (const watch of watchers) watch()
   return next
 }
 
@@ -122,7 +132,13 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
   return next.length === list.length ? list : next
 }
 
-export const unsentBlock = (list: readonly Pending[], key: number): string | null => list.find((p) => p.key === key)?.block?.id ?? null
+const dropUnsent = (room: string, key: number): Pending[] => changeUnsent(room, (list) => list.filter((p) => p.key !== key))
+
+export function unsentToDraft(room: string, key: number, giveBack: (block: string) => boolean): void {
+  const p = unsentIn(room).find((x) => x.key === key)
+  if (p?.block && !p.held && !giveBack(p.block.id)) changeUnsent(room, (list) => list.map((x) => (x.key === key ? { ...x, held: true as const } : x)))
+  else dropUnsent(room, key)
+}
 
 export function ownMedia(media: BlockFiles | undefined): Pick<SendOptions, "imgs" | "files"> {
   return {
@@ -164,7 +180,19 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
   return post(p.where, p.text, resendOf(p))
 }
 
-const dueAgain = (p: Pending, now: number): boolean => p.failed !== undefined && !p.lostImages && !limitWords(p.failed) && now - (p.first ?? p.at) < FRESH
+export async function retryIn(room: string, key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>, giveBack: (block: string) => boolean): Promise<number> {
+  const list = unsentIn(room)
+  const p = list.find((x) => x.key === key)
+  try {
+    return await retryUnsent(list, key, (gone) => void dropUnsent(room, gone), post)
+  } catch (err) {
+    const why = refusal(err)
+    if (p?.block && why !== null && !giveBack(p.block.id)) changeUnsent(room, (now) => [...now, { ...p, failed: why, held: true }])
+    throw err
+  }
+}
+
+const dueAgain = (p: Pending, now: number): boolean => p.failed !== undefined && !p.held && !p.lostImages && !limitWords(p.failed) && now - (p.first ?? p.at) < FRESH
 
 export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set()): Promise<void> {
   if (resending.has(room)) return

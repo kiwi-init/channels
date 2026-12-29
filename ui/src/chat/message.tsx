@@ -155,7 +155,7 @@ export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
         {t("chat.message.retry")}
       </button>
       <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {m.block !== undefined ? t("chat.message.back.to.draft") : t("chat.message.delete")}
+        {m.block !== undefined && !m.held ? t("chat.message.back.to.draft") : t("chat.message.delete")}
       </button>
     </p>
   )

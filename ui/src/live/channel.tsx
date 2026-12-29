@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, QUIET_MINUTES, reviewCheckOf, type Message as Wire } from "@kiwi/core/protocol.ts"
@@ -16,7 +16,8 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, unsentToDraft } from "~/live/unsent"
+import { useResend, useUnsent } from "~/live/use-unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
@@ -60,7 +61,6 @@ export interface View {
 }
 
 const PENDING_MAX = 50
-const RESEND_EVERY_MS = 15_000
 
 const LEADING = /^(?:\s*@([\p{L}\p{N}_.-]+)[\s,]*)+/u
 
@@ -188,8 +188,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useMarksSync(ch, roomId, caughtUp)
   const known = useKnownChannels()
   const icon = iconUrl(useIcons().get(roomId) ?? null)
-  const [pending, setPendingNow] = useState<Pending[]>(() => unsentIn(roomId))
-  const setPending = useCallback((change: (list: Pending[]) => Pending[]) => setPendingNow(changeUnsent(roomId, change)), [roomId])
+  const pending = useUnsent(roomId)
+  const setPending = useCallback((change: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, change), [roomId])
   const [inTurn] = useState(sendsInTurn)
   const [dmOnce] = useState(dmsOnce)
   const shown = useShown()
@@ -419,35 +419,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [state, messages, me, send, inTurn, dmOnce, setPending, channel, roster, ch, code]
   )
 
-  const discard = useCallback((key: number) => setPending((list) => list.filter((p) => p.key !== key)), [setPending])
-  const toDraft = useCallback(
-    (key: number) => {
-      const block = unsentBlock(pending, key)
-      discard(key)
-      if (block) giveBackBlock(block)
-    },
-    [pending, discard]
-  )
-  const retry = useCallback(
-    async (key: number): Promise<number> => {
-      const block = unsentBlock(pending, key)
-      try {
-        return await retryUnsent(pending, key, discard, post)
-      } catch (err) {
-        if (block && refusal(err) !== null) giveBackBlock(block)
-        throw err
-      }
-    },
-    [pending, discard, post]
-  )
-  const resend = useEffectEvent(() => void resendDue(roomId, Date.now(), retry, mine))
-  const owed = connection === "live" && pending.some((p) => p.failed !== undefined)
-  useEffect(() => {
-    if (!owed) return
-    resend()
-    const timer = setInterval(resend, RESEND_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [owed])
+  const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock), [roomId])
+  const retry = useCallback((key: number): Promise<number> => retryIn(roomId, key, post, giveBackBlock), [roomId, post])
+  useResend(roomId, connection === "live", retry, mine)
 
   const run = useMemo(
     (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard: toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
