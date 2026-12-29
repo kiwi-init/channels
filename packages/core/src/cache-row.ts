@@ -17,8 +17,8 @@ const checked = (ok: boolean | undefined): { ok?: number } => (ok === true ? { o
 
 export async function packRow(key: string, roomId: string, epoch: number, message: Message): Promise<CachedRow> {
   const { seq, rts, rocc, sigOk, opened, proven, sealed: room, ...payload } = asSent(message);
-  void [sigOk, opened, proven];
-  const sealed = await seal(key, roomId, { seq, msg: payload, ...(room ? { sealed: room } : {}), ...(rocc !== undefined ? { rocc } : {}) });
+  void [opened, proven];
+  const sealed = await seal(key, roomId, { seq, msg: payload, ...(room ? { sealed: room } : {}), ...(rocc !== undefined ? { rocc } : {}), ...checked(sigOk) });
   return { seq, ...(rts !== undefined ? { rts } : {}), e: epoch, iv: sealed.iv, ct: sealed.ct };
 }
 

@@ -1,3 +1,4 @@
+import { whole } from "@kiwi/core/whole-text.ts";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -377,7 +378,7 @@ function parseLog(text: string): { messages: Message[]; lines: number } {
     if (!line) continue;
     lines++;
     try {
-      const m = JSON.parse(line) as Message;
+      const m = whole(JSON.parse(line) as Message);
       bySeq.set(m.seq, m);
     } catch {
       // A torn final line from a crash mid-write; the next sync refetches it.
@@ -405,7 +406,7 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): v
 
 function baseAt(path: string): FoldBase | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
+    return whole(JSON.parse(readFileSync(path, "utf8")) as FoldBase);
   } catch {
     // Missing or torn: there is no base to read here.
     return null;

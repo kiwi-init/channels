@@ -240,15 +240,15 @@ impl Dialer for ProtoKeys {
         let ch = self.channel(&seat.room)?;
         let epoch = ch.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
-        let mut p = kiwi_proto::crypto::open(
+        let p = kiwi_proto::crypto::open_sent(
             key,
             &seat.room,
             frame.get("iv")?.as_str()?,
             frame.get("ct")?.as_str()?,
         )?;
-        p.as_object_mut()?.shift_remove("e");
-        let ok = kiwi_proto::identity::verify(&p);
-        Some((p, ok))
+        let p = p.without("e");
+        let ok = p.value.is_object() && p.verify();
+        p.value.is_object().then_some((p.value, ok))
     }
 
     /// live.ts presenceOn: `{v, type: "presence", from, ops, ts, ...fields}` signed, then

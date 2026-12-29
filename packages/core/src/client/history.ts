@@ -1,3 +1,4 @@
+import { whole } from "../whole-text.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,7 +17,8 @@ interface PageOffer {
   next: number;
 }
 
-export function received(p: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+export function received(sent: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+  const p = whole(sent);
   const { ev, rts: claimedRts, rocc: claimedRocc, ...rest } = p as WirePayload & { rts?: unknown; rocc?: unknown };
   void [claimedRts, claimedRocc];
   const imgs = Array.isArray(p.imgs) ? p.imgs.filter(rasterAttachment) : undefined;
@@ -203,7 +205,7 @@ export class ChannelHistory {
       this.ch.malformed.add(m.seq);
       return null;
     }
-    if (inner.from !== m.from) {
+    if (whole({ from: inner.from }).from !== m.from) {
       this.ch.malformed.add(m.seq);
       return null;
     }

@@ -520,7 +520,7 @@ fn the_json_check_takes_what_json_parse_takes_and_nothing_else() {
     ];
     refused.iter().for_each(|t| assert!(!js_parses(t), "{t:?}"));
     assert_eq!(
-        without_lone_surrogates("{\"a\":\"\\ud800x\\ud83e\\udd5d\\\\ud800\\udc00\"}"),
+        kiwi_proto::halves::mended("{\"a\":\"\\ud800x\\ud83e\\udd5d\\\\ud800\\udc00\"}"),
         "{\"a\":\"\\ufffdx\\ud83e\\udd5d\\\\ud800\\ufffd\"}"
     );
 }
