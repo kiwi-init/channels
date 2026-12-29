@@ -241,6 +241,8 @@ pub fn computer_claims(
     }
     let links = m
         .get("device")
+        .and_then(Value::as_object)
+        .filter(|d| !crate::pairing::paused_or_removed(d, &machine.pk))
         .and_then(|d| d.get("links"))
         .filter(|l| l.as_array().is_some_and(|a| !a.is_empty()));
     if let Some(links) = links {

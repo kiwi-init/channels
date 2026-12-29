@@ -221,6 +221,33 @@ export const isNewerList = (next: DeviceList, kept: DeviceList): boolean => next
 
 export const continuesList = (next: readonly unknown[], kept: readonly unknown[]): boolean => kept.length <= next.length && kept.every((l, i) => canonical(l) === canonical(next[i]));
 
+export type Standing = "removed" | "paused" | null;
+
+function sharedLength(a: readonly DeviceLink[], b: readonly DeviceLink[]): number {
+  const i = a.findIndex((l, at) => canonical(l) !== canonical(b[at]));
+  return i < 0 ? a.length : i;
+}
+
+function answersFor(list: readonly DeviceLink[], pk: string, shared: number): string {
+  const added = list.findIndex((l) => l.op === "add" && l.device === pk);
+  return added < shared ? pk : answersFor(list, list[added]!.pk, shared);
+}
+
+const removes = (l: DeviceLink, pk: string): boolean => l.op === "revoke" && l.device === pk;
+
+function disputed(list: readonly DeviceLink[], at: number, other: readonly DeviceLink[]): boolean {
+  const shared = sharedLength(list, other);
+  if (at < shared) return false;
+  const signer = answersFor(list, list[at]!.pk, shared);
+  return other.slice(shared).some((l) => removes(l, signer));
+}
+
+export function standingIn(lists: readonly (readonly DeviceLink[])[], pk: string): Standing {
+  const removals = lists.flatMap((list) => list.flatMap((l, at) => (removes(l, pk) ? [lists.some((other) => other !== list && disputed(list, at, other))] : [])));
+  if (!removals.length) return null;
+  return removals.every(Boolean) ? "paused" : "removed";
+}
+
 export function listedComputer(list: DeviceList, pk: string, now = Date.now()): Device | null {
   const d = currentDevice(list, pk, now);
   return d && d.as === "computer" ? d : null;

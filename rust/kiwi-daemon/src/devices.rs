@@ -370,3 +370,71 @@ pub fn continues_list(next: &[Value], kept: &[Value]) -> bool {
 pub fn is_newer_list(next: &DeviceList, kept: &DeviceList) -> bool {
     next.version > kept.version
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Standing {
+    Listed,
+    Paused,
+    Removed,
+}
+
+fn says<'a>(link: &'a Value, k: &str) -> Option<&'a str> {
+    link.get(k).and_then(Value::as_str)
+}
+
+fn removes(link: &Value, pk: &str) -> bool {
+    says(link, "op") == Some("revoke") && says(link, "device") == Some(pk)
+}
+
+fn shared_length(a: &[Value], b: &[Value]) -> usize {
+    let same = |(x, y): &(&Value, &Value)| {
+        kiwi_proto::json::canonical(x) == kiwi_proto::json::canonical(y)
+    };
+    a.iter().zip(b).take_while(same).count()
+}
+
+fn answers_for<'a>(list: &'a [Value], pk: &'a str, shared: usize) -> &'a str {
+    let added = list
+        .iter()
+        .position(|l| says(l, "op") == Some("add") && says(l, "device") == Some(pk));
+    match added
+        .filter(|i| *i >= shared)
+        .and_then(|i| says(&list[i], "pk"))
+    {
+        Some(by) => answers_for(list, by, shared),
+        None => pk,
+    }
+}
+
+fn disputed(list: &[Value], at: usize, other: &[Value]) -> bool {
+    let shared = shared_length(list, other);
+    if at < shared {
+        return false;
+    }
+    let signer = answers_for(list, says(&list[at], "pk").unwrap_or_default(), shared);
+    other[shared..].iter().any(|l| removes(l, signer))
+}
+
+pub fn standing_in(lists: &[&[Value]], pk: &str) -> Standing {
+    lists
+        .iter()
+        .enumerate()
+        .flat_map(|(i, list)| {
+            list.iter()
+                .enumerate()
+                .filter(|(_, l)| removes(l, pk))
+                .map(move |(at, _)| {
+                    let doubted = lists
+                        .iter()
+                        .enumerate()
+                        .any(|(j, other)| j != i && disputed(list, at, other));
+                    if doubted {
+                        Standing::Paused
+                    } else {
+                        Standing::Removed
+                    }
+                })
+        })
+        .max()
+        .unwrap_or(Standing::Listed)
+}

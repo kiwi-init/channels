@@ -93,7 +93,7 @@ fn adopt_stores_and_refuses_exactly_what_typescript_does() {
     let v = vectors();
     let relay = v["relay"].as_str().unwrap();
     let adopts = v["adopts"].as_array().unwrap();
-    assert_eq!(adopts.len(), 29);
+    assert_eq!(adopts.len(), 33);
     adopts.iter().enumerate().for_each(|(i, a)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &a["start"]);
@@ -126,7 +126,7 @@ fn without_split_time(v: &Value) -> Value {
 fn a_heard_device_list_changes_what_typescript_changes() {
     let v = vectors();
     let takes = v["takes"].as_array().unwrap();
-    assert_eq!(takes.len(), 27);
+    assert_eq!(takes.len(), 47);
     takes.iter().enumerate().for_each(|(i, t)| {
         let home = tempfile::tempdir().unwrap();
         put(home.path(), &t["start"]);
@@ -137,6 +137,7 @@ fn a_heard_device_list_changes_what_typescript_changes() {
             Some("longer") => Taken::Longer,
             Some("revoked") => Taken::Revoked,
             Some("split") => Taken::Split,
+            Some("heard") => Taken::Heard,
             _ => Taken::Nothing,
         };
         assert_eq!(got, want, "take {i}");
@@ -364,6 +365,23 @@ fn an_adopted_computer_vouches_for_its_agents_in_join_requests() {
             assert!(after.is_empty());
         });
 }
+
+#[test]
+fn a_paused_computer_makes_no_device_claim_and_says_its_lists_disagree() {
+    let v = vectors();
+    let takes = v["takes"].as_array().unwrap();
+    let claimed = |m: &Value| {
+        let home = tempfile::tempdir().unwrap();
+        put(home.path(), m);
+        let room = "0123456789abcdef0123456789abcdef";
+        let (claims, _) = crate::session::join::computer_claims(home.path(), room, "agent");
+        (claims.contains_key("device"), list_split(home.path()))
+    };
+    assert_eq!(claimed(&takes[PAUSED]["start"]), (true, false));
+    assert_eq!(claimed(&takes[PAUSED]["after"]), (false, true));
+}
+
+const PAUSED: usize = 41;
 
 fn lone_surrogate_main(label: &str, extra: &str) -> String {
     let id = Identity::generate("machine");

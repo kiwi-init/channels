@@ -1,0 +1,134 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { certUntil, listedComputer, nextLink, readDeviceList, rootLink, speaksForPerson, standingIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
+import { adoptedDevice, computerClaimFor, keepProof, listSplit, loadMachine, saveMachine, takeDeviceList, trustedList } from "../src/machine.ts";
+
+const home = mkdtempSync(join(tmpdir(), "kiwi-device-removals-"));
+const prevHome = process.env.KIWI_HOME;
+process.env.KIWI_HOME = home;
+afterAll(() => {
+  if (prevHome === undefined) delete process.env.KIWI_HOME;
+  else process.env.KIWI_HOME = prevHome;
+  rmSync(home, { recursive: true, force: true });
+});
+
+const at = Date.now();
+const id = async (name: string): Promise<Identity> => withExchangeKey(await generateIdentity(name));
+const [person, desk, laptop, box] = await Promise.all([id("person"), id("desk"), id("laptop"), id("box")]);
+const named = { pk: person.pk, xpk: person.xpk!, name: "person" };
+const add = (who: Identity, as: "desktop" | "computer"): DeviceLinkBody => ({
+  op: "add",
+  device: who.pk,
+  dxpk: who.xpk!,
+  label: who.name,
+  os: "",
+  as,
+  approve: as === "desktop",
+  until: certUntil(at),
+});
+const renew = (who: Identity): DeviceLinkBody => ({ op: "renew", device: who.pk, until: certUntil(at) + 1 });
+const revoke = (who: Identity): DeviceLinkBody => ({ op: "revoke", device: who.pk });
+
+async function grow(links: DeviceLink[], ...steps: [Identity, DeviceLinkBody][]): Promise<DeviceLink[]> {
+  let out = links;
+  for (const [signer, body] of steps) {
+    const read = await readDeviceList(out);
+    if (!read.ok) throw new Error(read.why);
+    out = [...out, await nextLink(read.list, signer, body, at)];
+  }
+  return out;
+}
+
+const root = [await rootLink(person, { pk: desk.pk, xpk: desk.xpk!, label: "desk", os: "", as: "desktop" }, at)];
+const base = await grow(root, [desk, add(laptop, "desktop")], [desk, add(box, "computer")]);
+const hold = (links: DeviceLink[]) => saveMachine({ identity: box, label: "box", relay: "http://127.0.0.1:9", device: { person: named, links } });
+const device = () => loadMachine()?.device;
+const speaks = async (who: Identity) => speaksForPerson((await trustedList(device()!))!, who.pk, at);
+const boxIsListed = async () => !!listedComputer((await trustedList(device()!))!, box.pk, at);
+
+beforeEach(() => hold(base));
+
+describe("a removal on a list that branches off", () => {
+  test("counts whichever list came first, and survives a restart", async () => {
+    const kept = await grow(base, [laptop, renew(laptop)]);
+    const removal = await grow(base, [desk, revoke(laptop)]);
+    for (const order of [
+      [kept, removal],
+      [removal, kept],
+    ]) {
+      hold(base);
+      for (const links of order) await takeDeviceList(links);
+      expect(await speaks(laptop)).toBe(false);
+      expect(await speaks(desk)).toBe(true);
+      saveMachine(JSON.parse(readFileSync(join(home, "machine.json"), "utf8")));
+      expect(await speaks(laptop)).toBe(false);
+    }
+  });
+
+  test("counts on a third list, while the first split is open", async () => {
+    await takeDeviceList(await grow(base, [desk, renew(desk)]));
+    expect(await takeDeviceList(await grow(base, [desk, renew(box)]))).toBe("split");
+    expect(await speaks(laptop)).toBe(true);
+    expect(await takeDeviceList(await grow(base, [desk, revoke(laptop)]))).toBe("heard");
+    expect(await speaks(laptop)).toBe(false);
+  });
+
+  test("removes this computer, which then takes no list that still has it", async () => {
+    await takeDeviceList(await grow(base, [laptop, renew(laptop)]));
+    expect(await takeDeviceList(await grow(base, [desk, revoke(box)]))).toBe("revoked");
+    expect(device()).toBeUndefined();
+    expect(await takeDeviceList(base)).toBeNull();
+    await expect(adoptedDevice(loadMachine()!, named, base)).rejects.toThrow("was removed from those devices");
+  });
+
+  test("stays when the kept list grows or the app sends its list again", async () => {
+    await takeDeviceList(await grow(base, [desk, renew(desk)]));
+    await takeDeviceList(await grow(base, [desk, revoke(laptop)]));
+    const longer = await grow(base, [desk, renew(desk)], [desk, renew(box)]);
+    expect(await takeDeviceList(longer)).toBe("longer");
+    expect(await speaks(laptop)).toBe(false);
+    saveMachine({ ...loadMachine()!, device: await adoptedDevice(loadMachine()!, named, longer) });
+    expect(await speaks(laptop)).toBe(false);
+  });
+});
+
+test("devices a removed one adds wait, until a list settles the removal", async () => {
+  const tablet = await id("tablet");
+  const kept = await grow(base, [laptop, renew(laptop)]);
+  const added = await grow(kept, [laptop, add(tablet, "desktop")]);
+  await takeDeviceList(kept);
+  await takeDeviceList(await grow(base, [desk, revoke(laptop)]));
+  expect(await takeDeviceList(added)).toBeNull();
+  expect(await speaks(tablet)).toBe(false);
+  expect(await takeDeviceList(await grow(added, [desk, revoke(laptop)]))).toBe("longer");
+  expect(await speaks(tablet)).toBe(true);
+});
+
+describe("a removal signed by a device that was itself removed", () => {
+  test("pauses this computer instead of removing it", async () => {
+    await takeDeviceList(await grow(base, [desk, revoke(laptop)]));
+    expect(await takeDeviceList(await grow(base, [laptop, revoke(box)]))).toBe("split");
+    expect(device()).toBeDefined();
+    expect(await boxIsListed()).toBe(false);
+    expect(listSplit()).toBe(true);
+    expect(await computerClaimFor("0".repeat(32), desk.pk)).toBeUndefined();
+    expect(await keepProof("0".repeat(32), [{ pk: desk.pk, from: laptop.pk }])).toBeNull();
+    expect(await takeDeviceList(await grow(base, [desk, revoke(box)]))).toBe("revoked");
+  });
+
+  test("also when a device it added signs", async () => {
+    const tablet = await id("tablet");
+    const lists = [await grow(base, [desk, revoke(laptop)]), await grow(base, [laptop, add(tablet, "desktop")], [tablet, revoke(box)])];
+    expect(standingIn(lists, box.pk)).toBe("paused");
+    expect(standingIn(lists.toReversed(), box.pk)).toBe("paused");
+  });
+
+  test("but not when one list settles the order", async () => {
+    const list = await grow(base, [laptop, revoke(box)], [desk, revoke(laptop)]);
+    expect(standingIn([list], box.pk)).toBe("removed");
+    expect(standingIn([list, base], box.pk)).toBe("removed");
+  });
+});

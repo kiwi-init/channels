@@ -230,6 +230,38 @@ const past = await take(split, ownerNext);
 await take(past, lostBranch);
 await take(past, lostRemovesMachine);
 
+const spare = await id("spare");
+const withSpare = await grow(withLost, desk, addBody(spare, "desktop", true));
+const deskRenews = await grow(withSpare, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 });
+const lostRenews = await grow(withSpare, lost, { op: "renew", device: lost.pk, until: certUntil(at) + 1 });
+const deskRemovesMachine = await grow(withSpare, desk, { op: "revoke", device: machine.pk });
+const deskRemovesLost = await grow(withSpare, desk, { op: "revoke", device: lost.pk });
+const spareRemovesLost = await grow(withSpare, spare, { op: "revoke", device: lost.pk });
+const lostCutsMachine = await grow(withSpare, lost, { op: "revoke", device: machine.pk });
+const helper = await id("helper");
+const lostAddsHelper = await grow(lostRenews, lost, addBody(helper, "desktop", true));
+const helperCutsMachine = await grow(await grow(withSpare, lost, addBody(helper, "desktop", true)), helper, { op: "revoke", device: machine.pk });
+const lostAddedThenRemoved = await grow(lostAddsHelper, desk, { op: "revoke", device: lost.pk });
+
+await take(holding(lostRenews), deskRemovesMachine);
+await take(await take(holding(deskRenews), lostRenews), deskRemovesMachine);
+await take(await take(holding(deskRenews), lostRenews), lostCutsMachine);
+const heardLost = await take(await take(holding(lostRenews), deskRenews), deskRemovesLost);
+await take(heardLost, deskRemovesLost);
+await take(heardLost, lostAddsHelper);
+await take(heardLost, lostAddedThenRemoved);
+await take(heardLost, lostCutsMachine);
+await take(heardLost, helperCutsMachine);
+await take(await take(holding(deskRenews), lostRenews), helperCutsMachine);
+await take(await take(holding(deskRemovesLost), lostCutsMachine), spareRemovesLost);
+await take(await take(holding(deskRemovesLost), lostCutsMachine), deskRemovesMachine);
+await take(await take(byOldCert, revoked), links);
+
+await adopt({ cert, person: named(person), removedBy: person.pk }, { links, person: named(person) });
+await adopt(heardLost, { links: deskRemovesLost, person: named(person) });
+await adopt(heardLost, { links: lostAddsHelper, person: named(person) });
+await adopt({ device: { person: named(person), links: withSpare, branches: [deskRemovesMachine] } }, { links: lostRenews, person: named(person) });
+
 await daemon.stop();
 rmSync(kiwiHome, { recursive: true, force: true });
 
