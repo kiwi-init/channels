@@ -121,6 +121,16 @@ test("an app that ends as it is let go for a moment is not stopped again", async
   expect(processes().find((p) => p.pid === app.root)?.stat).not.toStartWith("T");
 });
 
+test("an empty group is an app that ended, before anything else says so", async () => {
+  const { app, home } = open("empty-group");
+  const version = join(home, ".kiwi", "versions", "1.2.3");
+  mkdirSync(version, { recursive: true });
+  writeFileSync(join(version, "kiwi.new-42-abc"), "");
+  const unsaid = { ...app, ended: () => false };
+  fakePs(`echo '${process.pid} 1 1 Mon Dec 28 11:00:00 2026 S check'`);
+  expect((await freezeInstall(unsaid, new Launch(unsaid), home, 2_000, true)).kind).toBe("ended");
+});
+
 test("another launch of the same app is not this one's", async () => {
   const mine = open("mine");
   const other = open("other");

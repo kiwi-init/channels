@@ -150,7 +150,7 @@ export async function freezeInstall(app: Launched, launch: Launch, home: string,
       continue;
     }
     const group = await launch.freeze();
-    if (!group) continue;
+    if (!group) return { kind: "ended", ms: Date.now() - began };
     const probe = group.find(probing) ?? null;
     if (unpacking(home) && (probe || !withProbe)) return { kind: "frozen", probe };
     launch.thaw();
