@@ -63,7 +63,7 @@ const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
-const MAC_VISIBILITY_FEATURES = ["NotifyCompositorOfWindowVisibilityOnMacOs", "VizBufferQueueDiscardOnVisibilityChange"];
+const MAC_VISIBILITY_FEATURES = ["NotifyCompositorOfWindowVisibilityOnMacOs"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 

@@ -628,9 +628,13 @@
 .v2-agent-age,
 .v2-pulse-age {
   flex: none;
-  contain: layout style;
   color: var(--ink-3);
   font: 400 var(--t-stamp) / 1.35 var(--ui);
+}
+
+.v2-agent-age {
+  min-width: 3ch;
+  text-align: end;
 }
 
 .v2-rail-meta.v2-agent-now {
@@ -794,7 +798,6 @@ button.v2-step-line:hover,
 
 .v2-step-end {
   flex: none;
-  contain: layout style;
   font-size: var(--t-stamp);
 }
 
@@ -5010,13 +5013,7 @@ button.v2-step-line:hover,
   border: 1.5px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
-  animation: v2-spin 1.6s steps(4, end) 8;
-}
-
-@keyframes v2-spin {
-  to {
-    transform: rotate(1turn);
-  }
+  will-change: transform;
 }
 
 .v2-lead-pop {

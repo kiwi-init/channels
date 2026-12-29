@@ -19,6 +19,7 @@ import { lineOf, tally, type StateLine } from "~/v2/lead-state"
 import { busySince, nowLine, type NowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { coordinatorOf } from "~/v2/parts"
+import { Spin } from "~/v2/spin"
 import { useDismiss } from "~/v2/dismiss"
 
 export function LeadChip({ channel, agent, listed }: { channel: Channel; agent?: Person | undefined; listed?: boolean }) {
@@ -80,7 +81,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
             app.actions.switchAgent(channel.code, lead.name, harness)
           }}
         >
-          {restarting ? <span className="v2-lead-spin" aria-hidden="true" /> : <Icon name="play" size={10} />}
+          {restarting ? <Spin /> : <Icon name="play" size={10} />}
           {restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
         </button>
       )}

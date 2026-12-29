@@ -16,6 +16,7 @@ import { AgentPeek, usePeek } from "~/v2/agent-peek"
 import { busySince, nowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { makeHolds, type Held } from "~/v2/agent-holds"
+import { Spin } from "~/v2/spin"
 import { forgetJoined, forgetStarting, hasJoined, isLate, spawnIn, startingIn, subscribeStarting, undoStarting, type Starting } from "~/v2/spawning"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { spawnChoices } from "~/live/harness-rows"
@@ -161,7 +162,7 @@ function AgentRow({
             {!held && doingNow.at && <span className="v2-agent-age num">{working ? tally(now - doingNow.at) : ago(doingNow.at, now)}</span>}
           </span>
           <span className={cx("v2-rail-meta v2-agent-now", working && "is-live", !held && doingNow.trouble && "is-needs")}>
-            {working && !held && <span className="v2-lead-spin" aria-hidden="true" />}
+            {working && !held && <Spin />}
             {change ?? doingNow.text}
           </span>
         </span>

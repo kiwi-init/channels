@@ -22,6 +22,7 @@ import { tally } from "~/v2/lead-state"
 import { STEP_ICONS } from "~/v2/agent-peek"
 import { busySince, nowLine, stepWords } from "~/v2/now-line"
 import { blocksOf, SHOWN_STEPS, type Step } from "~/v2/session-rows"
+import { Spin } from "~/v2/spin"
 import { PAGE, useSession } from "~/v2/use-session"
 import { wrote } from "~/words"
 
@@ -62,10 +63,6 @@ function Opened({ code, agent, id, state }: { code: string; agent: string; id: s
       {!body?.output && state !== "running" && <p>{t("v2.step.none")}</p>}
     </div>
   )
-}
-
-function Spin() {
-  return <span className="v2-lead-spin" aria-hidden="true" />
 }
 
 function Since({ at }: { at: number }) {

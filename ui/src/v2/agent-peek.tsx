@@ -9,6 +9,7 @@ import { useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { stepWords, type NowLine } from "~/v2/now-line"
 import { lastRows } from "~/v2/session-rows"
+import { Spin } from "~/v2/spin"
 
 export const STEP_ICONS: Record<StepDoes, Parameters<typeof Icon>[0]["name"]> = {
   run: "agent",
@@ -126,7 +127,7 @@ export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: str
       {rows.map((r) =>
         r.kind === "tool" ? (
           <p key={r.id} className={cx("v2-peek-step", running && r === last && "is-now")}>
-            {running && r === last ? <span className="v2-lead-spin" /> : <Icon name={STEP_ICONS[r.does]} size={12} />}
+            {running && r === last ? <Spin /> : <Icon name={STEP_ICONS[r.does]} size={12} />}
             <span className="v2-peek-words">{stepWords(r, running && r === last ? "now" : "did")}</span>
             {running && r === last && <span className="v2-step-end num">{tally(now - r.at)}</span>}
           </p>
@@ -138,7 +139,7 @@ export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: str
       )}
       {told && (
         <p className="v2-peek-step is-now">
-          {line.busy && <span className="v2-lead-spin" />}
+          {line.busy && <Spin />}
           <span className="v2-peek-words">{line.text}</span>
           {line.busy && line.at && <span className="v2-step-end num">{tally(now - line.at)}</span>}
         </p>
