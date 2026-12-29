@@ -165,6 +165,22 @@ describe("two keys for one channel", () => {
   });
 });
 
+test("a seat that is there twice is replaced only when no copy would lose an epoch key, in both directions", async () => {
+  const { held, code } = await owner();
+  const seat = held.channels[0]!;
+  const access = channelAccess(seat)!;
+  const richer = { ...seat, access: { ...access, keys: { ...access.keys, "1": "made-up" } } };
+  const setAside = (c: ChannelIdentityView) => asideSeats(putAside({ channels: [c], aside: [] }, code, relay).aside)[0]!;
+  for (const twice of [
+    [seat, richer],
+    [richer, seat],
+  ]) {
+    expect(() => putAside({ channels: [seat], aside: twice.map(setAside) }, code, relay)).toThrow("can't change");
+    expect(() => takeBack({ channels: twice, aside: [setAside(seat)] }, code, relay)).toThrow("can't change");
+    expect(asideSeats(putAside({ channels: [richer], aside: twice.map(setAside) }, code, relay).aside)).toEqual([setAside(richer)]);
+  }
+});
+
 describe("an entry of the second list", () => {
   test("never brings a wish to delete back with it", async () => {
     const { held, code } = await owner();

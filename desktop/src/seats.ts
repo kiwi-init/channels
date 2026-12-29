@@ -80,14 +80,14 @@ export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentity
   if (approvedRequest !== undefined && !stored.some((c) => c.code === code && c.pk === entry.pk && !c.access && (c.requestId ?? "") === approvedRequest)) throw new Error(REQUEST_GONE);
   const other = code ? stored.find((c) => c.code === code && c.access && c.pk !== entry.pk) : undefined;
   if (other) throw new Error(`this app is already in this channel as ${other.idName ?? other.label}`);
-  const same = stored.find((c) => c.pk === entry.pk && c.code === code);
-  if (same) {
+  const replaced = stored.filter((c) => c.pk === entry.pk && c.code === code);
+  for (const same of replaced) {
     if (same.sk !== entry.sk || (same.xsk !== undefined && same.xsk !== entry.xsk)) throw new Error(`the keys of a saved channel can't change (${entry.label})`);
     const now = epochKeys(entry.access);
     if ([...epochKeys(same.access)].some(([e, k]) => now.get(e) !== k)) throw new Error(`the keys of a saved channel can't change (${entry.label})`);
     keepChannel(same, entry);
   }
-  return [...stored.filter((c) => c !== same && !(code && c.code === code)), entry];
+  return [...stored.filter((c) => !replaced.includes(c) && !(code && c.code === code)), entry];
 }
 
 export function withAccess(stored: ChannelIdentityView[], code: string, pk: string, access: ChannelAccess): ChannelIdentityView[] {
