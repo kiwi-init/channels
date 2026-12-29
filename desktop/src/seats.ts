@@ -105,14 +105,14 @@ export interface HeldSeats {
 }
 
 export function putAside({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
-  const before = new Set<unknown>(asideSeats(aside).filter((c) => c.code === code));
   const seat = channels.find((c) => c.code === code && c.access);
   if (!seat) throw new Error("this app isn't in that channel");
-  const open = omit(seat, "closing");
-  return {
-    channels: channels.filter((c) => c !== seat),
-    aside: [...asideEntries(aside).filter((c) => !before.has(c)), { ...open, relay: seat.relay ?? relay }],
-  };
+  const before = asideSeats(aside).filter((c) => c.code === code);
+  if (before.some((c) => c.pk !== seat.pk)) throw new Error("another key for this channel is already set aside in this app, so nothing was moved");
+  const entry = { ...omit(seat, "closing"), relay: seat.relay ?? relay };
+  acceptSeat(before, entry);
+  const replaced = new Set<unknown>(before);
+  return { channels: channels.filter((c) => c !== seat), aside: [...asideEntries(aside).filter((c) => !replaced.has(c)), entry] };
 }
 
 export function withClosing(stored: ChannelIdentityView[], code: string, on: boolean): ChannelIdentityView[] {
@@ -126,8 +126,8 @@ export function withClosing(stored: ChannelIdentityView[], code: string, on: boo
 export function takeBack({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
   const seat = asideSeats(aside).find((c) => c.code === code);
   if (!seat) throw new Error("that channel isn't set aside in this app");
-  const { relay: at, ...here } = seat;
-  return { channels: acceptSeat(channels, at === relay ? here : seat), aside: asideEntries(aside).filter((c) => c !== seat) };
+  const open = omit(seat, "closing");
+  return { channels: acceptSeat(channels, seat.relay === relay ? omit(open, "relay") : open), aside: asideEntries(aside).filter((c) => c !== seat) };
 }
 
 function cleanEntry(e: ChannelIdentityView): ChannelIdentityView | null {

@@ -78,6 +78,7 @@ export default {
   "live.actions.repo.not.removed": "リポジトリを削除できませんでした",
   "live.actions.leave.failed": "退出できませんでした",
   "live.actions.delete.failed": "削除できませんでした",
+  "live.actions.delete.unsure": "チャンネルが削除されたか確認できません。次に Channels を起動したときに、リレーへもう一度確認します",
   "live.actions.aside.failed": "保管できませんでした",
   "live.actions.back.failed": "元に戻せませんでした",
   "live.relay.unreadable": "不明なアドレス",

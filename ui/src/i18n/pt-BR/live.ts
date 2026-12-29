@@ -78,6 +78,7 @@ export default {
   "live.actions.repo.not.removed": "Repo não removido",
   "live.actions.leave.failed": "Não deu para sair",
   "live.actions.delete.failed": "Não deu para excluir",
+  "live.actions.delete.unsure": "Não dá para saber se o canal foi excluído. O Channels pergunta de novo ao relay na próxima vez que abrir",
   "live.actions.aside.failed": "Não deu para pôr de lado",
   "live.actions.back.failed": "Não deu para trazer de volta",
   "live.relay.unreadable": "um endereço ilegível",

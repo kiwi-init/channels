@@ -1,4 +1,4 @@
-import type { ChannelAccess } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import type { ChannelIdentityView, ChannelView, PublicAccess } from "./bridge.ts";
 
 const str = (v: unknown): v is string => typeof v === "string";
@@ -42,7 +42,18 @@ export function wellFormedEntry(v: unknown): v is ChannelIdentityView {
   return true;
 }
 
+function fitsItsRoom(c: ChannelIdentityView): boolean {
+  const room = publicAccess(c.access)?.roomId;
+  if (c.code === undefined || (c.roomId !== undefined && c.roomId !== room)) return false;
+  try {
+    return decodeJoinCode(c.code).roomId === room;
+  } catch {
+    // Not a code this app can read: the entry stays where it is, unused.
+    return false;
+  }
+}
+
 export const asideEntries = (kept: unknown): unknown[] => (Array.isArray(kept) ? kept : kept === undefined || kept === null ? [] : [kept]);
 
 export const asideSeats = (kept: unknown): ChannelIdentityView[] =>
-  asideEntries(kept).filter((v): v is ChannelIdentityView => wellFormedEntry(v) && !!v.access && (v.relay === undefined || str(v.relay)));
+  asideEntries(kept).filter((v): v is ChannelIdentityView => wellFormedEntry(v) && fitsItsRoom(v) && (v.relay === undefined || str(v.relay)));

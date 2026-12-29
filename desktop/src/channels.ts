@@ -144,6 +144,7 @@ parent.on("message", (e) => {
       mine = m.mine;
       loadMemory();
       void keyring.finishCreating().catch(() => {});
+      void keyring.settleClosing().catch(() => {});
       return;
     case "seats":
       seats = m.seats;

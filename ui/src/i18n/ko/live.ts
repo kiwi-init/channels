@@ -78,6 +78,7 @@ export default {
   "live.actions.repo.not.removed": "저장소를 제거하지 못했습니다",
   "live.actions.leave.failed": "나가지 못했습니다",
   "live.actions.delete.failed": "삭제하지 못했습니다",
+  "live.actions.delete.unsure": "채널이 삭제되었는지 확인할 수 없습니다. 다음에 Channels를 시작할 때 릴레이에 다시 확인합니다",
   "live.actions.aside.failed": "보관하지 못했습니다",
   "live.actions.back.failed": "되돌리지 못했습니다",
   "live.relay.unreadable": "알 수 없는 주소",

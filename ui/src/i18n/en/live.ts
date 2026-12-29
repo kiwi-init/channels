@@ -78,6 +78,7 @@ export default {
   "live.actions.repo.not.removed": "Repo not removed",
   "live.actions.leave.failed": "Couldn't leave",
   "live.actions.delete.failed": "Couldn't delete it",
+  "live.actions.delete.unsure": "Can't tell whether the channel was deleted. Channels asks the relay again the next time it starts",
   "live.actions.aside.failed": "Couldn't set it aside",
   "live.actions.back.failed": "Couldn't bring it back",
   "live.relay.unreadable": "an unreadable address",

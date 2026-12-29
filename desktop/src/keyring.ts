@@ -331,6 +331,10 @@ export class Keyring implements ChannelOps {
     return has;
   }
 
+  async settleClosing(): Promise<void> {
+    for (const seat of this.host.seats().filter((c) => c.closing && c.code && c.access && this.here(c))) await this.relayHas(seat.code!).catch(() => {});
+  }
+
   private async stillOpen(code: string): Promise<void> {
     if (this.host.seats().some((c) => c.code === code && c.closing)) await this.host.aside?.closing(code, false);
   }

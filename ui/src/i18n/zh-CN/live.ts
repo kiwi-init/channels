@@ -78,6 +78,7 @@ export default {
   "live.actions.repo.not.removed": "仓库未移除",
   "live.actions.leave.failed": "无法离开",
   "live.actions.delete.failed": "无法删除",
+  "live.actions.delete.unsure": "无法确认频道是否已删除。Channels 下次启动时会再次询问中继",
   "live.actions.aside.failed": "无法搁置",
   "live.actions.back.failed": "无法恢复",
   "live.relay.unreadable": "未知地址",

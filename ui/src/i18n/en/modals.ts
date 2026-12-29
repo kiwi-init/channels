@@ -157,7 +157,7 @@ const words = {
     "Leaving needs the relay at {relay}. You can set the channel aside instead: it leaves the list on this computer, and its key stays in this app, so you can bring it back from Home.",
   "modals.channel.settings.away.aside": "Set aside",
   "modals.channel.settings.away.there": "The relay answers again, so nothing was set aside.",
-  "modals.channel.settings.away.done": "Set {title} aside. You can bring it back from Home.",
+  "modals.channel.settings.away.done": "{title} is set aside. You can bring it back from Home.",
   "modals.doc.versions.title": "Earlier versions",
   "modals.doc.versions.restore.failed": "Couldn't restore that version. Try again.",
   "modals.doc.versions.restored": "Restored the doc to {day} at {time}",

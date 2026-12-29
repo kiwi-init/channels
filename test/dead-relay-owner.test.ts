@@ -145,6 +145,42 @@ describe("setting a channel aside", () => {
   });
 });
 
+describe("two keys for one channel", () => {
+  test("are never merged: the move is refused and both stay", async () => {
+    const { held, code } = await owner();
+    const aside = putAside(held, code, relay);
+    const member = { ...held.channels[0]!, pk: "another", sk: "made-up" };
+    const both = { channels: [member], aside: aside.aside };
+    expect(() => putAside(both, code, relay)).toThrow("another key for this channel is already set aside");
+    expect(both).toEqual({ channels: [member], aside: aside.aside });
+  });
+
+  test("and the same key is replaced only by one that still opens everything", async () => {
+    const { held, code } = await owner();
+    const seat = held.channels[0]!;
+    const { aside } = putAside(held, code, relay);
+    expect(asideSeats(putAside({ channels: [seat], aside }, code, relay).aside)).toHaveLength(1);
+    const poorer = { ...seat, access: { ...channelAccess(seat)!, keys: {} } };
+    expect(() => putAside({ channels: [poorer], aside }, code, relay)).toThrow("can't change");
+  });
+});
+
+describe("an entry of the second list", () => {
+  test("never brings a wish to delete back with it", async () => {
+    const { held, code } = await owner();
+    const [entry] = asideSeats(putAside(held, code, relay).aside);
+    for (const closing of [true, "false"]) expect(takeBack({ channels: [], aside: [{ ...entry, closing }] }, code, relay).channels[0]).not.toHaveProperty("closing");
+  });
+
+  test("is left alone when its code is another room's", async () => {
+    const { held, code } = await owner();
+    const { code: other } = await owner();
+    const entry = { ...asideSeats(putAside(held, code, relay).aside)[0]!, code: other };
+    expect(asideSeats([entry, { ...entry, code: "not a code" }])).toEqual([]);
+    expect(() => takeBack({ channels: [], aside: [entry] }, other, relay)).toThrow("isn't set aside");
+  });
+});
+
 describe("a second list that is damaged", () => {
   const broken = [null, 7, { code: "mc2-torn" }, { label: "no key", pk: "pk", code: "mc2-torn" }];
 
@@ -226,6 +262,13 @@ describe("the owner's wish to delete", () => {
     held.at = NOWHERE;
     await expect(keys().callRaw(code, "close", [])).rejects.toThrow();
     expect(await keys().relayHas(code)).toBe("away");
+    expect(seatIn(held.channels, code)?.closing).toBeUndefined();
+  });
+
+  test("that couldn't be taken off is asked about again at the next start", async () => {
+    const { held, keys, code } = await owner();
+    held.channels = withClosing(held.channels, code, true);
+    await keys().settleClosing();
     expect(seatIn(held.channels, code)?.closing).toBeUndefined();
   });
 

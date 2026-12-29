@@ -94,5 +94,6 @@ export function localOps(): ChannelOps {
     budget,
   });
   void keyring.finishCreating().catch(() => {});
+  void keyring.settleClosing().catch(() => {});
   return keyring;
 }

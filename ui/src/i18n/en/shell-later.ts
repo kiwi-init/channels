@@ -149,7 +149,7 @@ const words = {
   "start.gone.lost.keep": "The relay at {relay} answers, but it doesn't have this channel. Its key is still in this app. You can set the channel aside and bring it back later.",
   "start.gone.lost.aside": "Set aside",
   "start.gone.lost.there": "The relay has this channel again, so nothing was set aside.",
-  "start.gone.lost.done": "Set {name} aside. You can bring it back from Home.",
+  "start.gone.lost.done": "{name} is set aside. You can bring it back from Home.",
   "start.gone.back": "Back to channels",
   "start.waiting.declined.named": "{owner} didn't let you in.",
   "start.waiting.declined": "The owner didn't let you in.",

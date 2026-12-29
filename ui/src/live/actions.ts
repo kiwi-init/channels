@@ -77,14 +77,16 @@ async function ended(code: string, what: string, end: () => Promise<void>): Prom
     return "done"
   } catch (err) {
     // The relay may have ended it and only its answer got lost. If not, the channel stays: the caller offers to set it aside, or the announcement says why it couldn't end.
-    const has = loadMember(code) ? await relayHas(code) : null
+    const member = loadMember(code)
+    const has = member ? await relayHas(code) : null
     if (has === "no") {
       await dropped(code)
       return "done"
     }
     staying(code)
     if (has === "away" && canSetAside()) return "away"
-    announce(t("live.run.failed", { what, why: say(err) }), "error")
+    const unsure = has === null && member?.access.ownerPk === member?.identity.pk
+    announce(unsure ? t("live.actions.delete.unsure") : t("live.run.failed", { what, why: say(err) }), "error")
     return "failed"
   }
 }
