@@ -223,66 +223,83 @@ export const continuesList = (next: readonly unknown[], kept: readonly unknown[]
 
 export type Standing = "removed" | "paused" | null;
 
-function sharedLength(a: readonly DeviceLink[], b: readonly DeviceLink[]): number {
-  const i = a.findIndex((l, at) => canonical(l) !== canonical(b[at]));
+type Links = readonly DeviceLink[];
+
+interface Indexed {
+  links: Links;
+  revokes: ReadonlyMap<string, number>;
+}
+
+function sharedLength(a: Links, b: Links): number {
+  const i = a.findIndex((l, at) => l.sig !== b[at]?.sig);
   return i < 0 ? a.length : i;
 }
 
-function answersFor(list: readonly DeviceLink[], pk: string, shared: number): string {
-  const added = list.findIndex((l) => l.op === "add" && l.device === pk);
-  return added < shared ? pk : answersFor(list, list[added]!.pk, shared);
+function addersPast(links: Links, shared: number): Map<string, string> {
+  const by = new Map<string, string>();
+  for (const l of links.slice(shared)) if (l.op === "add") by.set(l.device, by.get(l.pk) ?? l.pk);
+  return by;
 }
 
-const removes = (l: DeviceLink, pk: string): boolean => l.op === "revoke" && l.device === pk;
+const indexed = (links: Links): Indexed => ({ links, revokes: new Map(links.flatMap((l, at) => (l.op === "revoke" ? [[l.device, at] as const] : []))) });
 
-function disputed(list: readonly DeviceLink[], at: number, other: readonly DeviceLink[]): boolean {
-  const shared = sharedLength(list, other);
-  if (at < shared) return false;
-  const signer = answersFor(list, list[at]!.pk, shared);
-  return other.slice(shared).some((l) => removes(l, signer));
+function disputedIn(list: Indexed, other: Indexed): string[] {
+  const shared = sharedLength(list.links, other.links);
+  const adders = addersPast(list.links, shared);
+  return [...list.revokes].flatMap(([device, at]) => {
+    if (at < shared) return [];
+    const signer = list.links[at]!.pk;
+    return (other.revokes.get(adders.get(signer) ?? signer) ?? -1) >= shared ? [device] : [];
+  });
 }
 
-export function standingIn(lists: readonly (readonly DeviceLink[])[], pk: string): Standing {
-  const removals = lists.flatMap((list) => list.flatMap((l, at) => (removes(l, pk) ? [lists.some((other) => other !== list && disputed(list, at, other))] : [])));
-  if (!removals.length) return null;
-  return removals.every(Boolean) ? "paused" : "removed";
+export function standingsIn(lists: readonly Links[]): Map<string, "removed" | "paused"> {
+  const all = lists.map(indexed);
+  const out = new Map<string, "removed" | "paused">();
+  for (const list of all) {
+    const disputed = new Set(all.flatMap((other) => (other === list ? [] : disputedIn(list, other))));
+    for (const device of list.revokes.keys()) if (!disputed.has(device) || !out.has(device)) out.set(device, disputed.has(device) ? "paused" : "removed");
+  }
+  return out;
 }
+
+export const standingIn = (lists: readonly Links[], pk: string): Standing => standingsIn(lists).get(pk) ?? null;
 
 const BRANCHES_MAX = 16;
 const BRANCHES_PER_DEVICE = 4;
 const BY_PERSON = -1;
 
-const STANDINGS: readonly Standing[] = [null, "paused", "removed"];
+type Standings = ReadonlyMap<string, "removed" | "paused">;
 
-const rank = (lists: readonly (readonly DeviceLink[])[], pk: string): number => STANDINGS.indexOf(standingIn(lists, pk));
+const rises = (was: Standings, now: Standings, pk: string): boolean => now.get(pk) !== was.get(pk) && was.get(pk) !== "removed";
 
-const addedAt = (list: readonly DeviceLink[], pk: string): number => list.findIndex((l) => l.op === "add" && l.device === pk);
-
-function removersIn(kept: readonly DeviceLink[], before: readonly DeviceLink[][], branch: readonly DeviceLink[], me: string | null): number[] {
+function removersIn(kept: Links, was: Standings, now: Standings, branch: Links, me: string | null): number[] {
   const shared = sharedLength(kept, branch);
-  const was = [kept, ...before];
+  const added = new Map(kept.flatMap((l, at) => (l.op === "add" ? [[l.device, at] as const] : [])));
+  const adders = addersPast(branch, shared);
   const signers = branch
     .slice(shared)
-    .filter((l) => l.op === "revoke" && (l.device === me || addedAt(kept, l.device) >= 0) && rank([...was, branch], l.device) > rank(was, l.device))
-    .map((l) => {
-      if (l.pk === l.person) return BY_PERSON;
-      const at = addedAt(kept, answersFor(branch, l.pk, shared));
-      return at < 0 ? kept.length : at;
-    });
+    .filter((l) => l.op === "revoke" && (l.device === me || added.has(l.device)) && rises(was, now, l.device))
+    .map((l) => (l.pk === l.person ? BY_PERSON : (added.get(adders.get(l.pk) ?? l.pk) ?? kept.length)));
   return [...new Set(signers)].sort((a, b) => a - b);
 }
 
-function chargedTo(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], me: string | null): (number | null)[] {
-  return branches.reduce<(number | null)[]>((charged, b, i) => {
-    const free = removersIn(kept, branches.slice(0, i), b, me).find((s) => s === BY_PERSON || charged.filter((c) => c === s).length < BRANCHES_PER_DEVICE);
-    return [...charged, free ?? null];
-  }, []);
+function chargedTo(kept: Links, branches: readonly Links[], me: string | null): number[] {
+  const charged: number[] = [];
+  let was: Standings = standingsIn([kept]);
+  for (const [i, b] of branches.entries()) {
+    const now = standingsIn([kept, ...branches.slice(0, i + 1)]);
+    const free = removersIn(kept, was, now, b, me).find((s) => s === BY_PERSON || charged.filter((c) => c === s).length < BRANCHES_PER_DEVICE);
+    charged.push(free ?? Infinity);
+    was = now;
+  }
+  return charged;
 }
 
 export function addBranch(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], links: DeviceLink[], me: string | null = null): DeviceLink[][] | null {
-  if (!removersIn(kept, branches, links, me).length) return null;
+  if (!removersIn(kept, standingsIn([kept, ...branches]), standingsIn([kept, ...branches, links]), links, me).length) return null;
   const next = [...branches.filter((b) => !continuesList(links, b)), links];
-  const ages = chargedTo(kept, next, me).map((c) => c ?? Infinity);
+  const ages = chargedTo(kept, next, me);
   if (ages.at(-1) === Infinity) return null;
   if (next.length <= BRANCHES_MAX) return next;
   const out = ages.lastIndexOf(Math.max(...ages));

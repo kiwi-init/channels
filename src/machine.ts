@@ -7,7 +7,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { home, writePrivate } from "./config.ts";
 import { canonical, generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { addBranch, claimDevice, continuesList, listedComputer, readDeviceList, standingIn, vouchKeep, type DeviceClaim, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { addBranch, claimDevice, continuesList, listedComputer, readDeviceList, standingIn, standingsIn, vouchKeep, type DeviceClaim, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import type { DeviceKeep } from "@kiwi/core/protocol.ts";
 import { claimComputer, type ComputerClaim, type MachineCert } from "@kiwi/core/person.ts";
 
@@ -71,7 +71,9 @@ const denied = (d: EnrolledDevice, pk: string): boolean => standingIn(listsOf(d)
 
 export async function trustedList(d: EnrolledDevice): Promise<DeviceList | null> {
   const read = await readDeviceList(d.links);
-  return read.ok ? { ...read.list, devices: read.list.devices.filter((x) => !denied(d, x.device)) } : null;
+  if (!read.ok) return null;
+  const standings = standingsIn(listsOf(d));
+  return { ...read.list, devices: read.list.devices.filter((x) => !standings.has(x.device)) };
 }
 
 /**
@@ -103,8 +105,10 @@ export function listSplit(): boolean {
   try {
     const device = loadMachine()?.device;
     if (!device) return false;
-    const listed = device.links.flatMap((l) => (l.op === "add" ? [l.device] : []));
-    return device.split?.kind === "open" || (!!device.branches?.length && listed.some((pk) => standingIn(listsOf(device), pk) === "paused"));
+    if (device.split?.kind === "open") return true;
+    if (!device.branches?.length) return false;
+    const standings = standingsIn(listsOf(device));
+    return device.links.some((l) => l.op === "add" && standings.get(l.device) === "paused");
   } catch {
     // An unreadable key file has its own finding in kiwi doctor.
     return false;
@@ -126,8 +130,12 @@ function withBranch(d: EnrolledDevice, links: DeviceLink[], me: string): Enrolle
   return branches ? { ...d, branches } : d;
 }
 
-const waits = (next: EnrolledDevice, from: number): boolean =>
-  !!next.branches?.length && next.links.slice(from).some((l) => (l.op === "add" || l.op === "approve") && !next.links.some((x) => x.op === "revoke" && x.device === l.pk) && denied(next, l.pk));
+function waits(next: EnrolledDevice, from: number): boolean {
+  if (!next.branches?.length) return false;
+  const standings = standingsIn(listsOf(next));
+  const revoked = new Set(next.links.flatMap((l) => (l.op === "revoke" ? [l.device] : [])));
+  return next.links.slice(from).some((l) => (l.op === "add" || l.op === "approve") && !revoked.has(l.pk) && standings.has(l.pk));
+}
 
 function cutOff(m: MachineFile, person: string): MachineFile {
   const next: MachineFile = { ...m, removedBy: person };

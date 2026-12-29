@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { certUntil, listedComputer, nextLink, readDeviceList, rootLink, speaksForPerson, standingIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { addBranch, certUntil, listedComputer, nextLink, readDeviceList, rootLink, speaksForPerson, standingIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { adoptedDevice, computerClaimFor, keepProof, listSplit, loadMachine, saveMachine, takeDeviceList, trustedList } from "../src/machine.ts";
 
@@ -216,4 +216,17 @@ describe("one device's branches", () => {
     await takeDeviceList(await grow(list, [laptop, renew(laptop)], [laptop, revoke(targets[0]!)]));
     expect(device()!.branches).toHaveLength(1);
   });
+});
+
+test("the longest lists a person can have are judged at once", () => {
+  const link = (seq: number, op: "add" | "revoke" | "renew", pk: string, on: string, tag: string) =>
+    ({ kind: "kiwi-device", v: 1, person: "person", op, pk, device: on, seq, at: seq, sig: `${tag} ${seq}` }) as unknown as DeviceLink;
+  const adds = Array.from({ length: 512 }, (_, i) => link(i + 1, "add", i ? "d0" : "person", `d${i}`, "shared"));
+  const kept = [...adds, link(513, "renew", "d0", "d0", "kept")];
+  const branch = (b: number) => [...adds, ...Array.from({ length: 510 }, (_, i) => link(513 + i, "revoke", `d${500 + b}`, `d${((i + b) % 490) + 1}`, `branch ${b}`))];
+  let held: DeviceLink[][] = [];
+  const from = performance.now();
+  for (let b = 0; b < 8; b++) held = addBranch(kept, held, branch(b)) ?? held;
+  expect(held.length).toBeGreaterThan(0);
+  expect(performance.now() - from).toBeLessThan(2_000);
 });

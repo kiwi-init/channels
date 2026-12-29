@@ -1,10 +1,11 @@
 use crate::devices::{
     Standing, add_branch, continues_list, is_newer_list, listed_computer, read_device_list,
-    standing_in,
+    standing_in, standings_in,
 };
 use kiwi_proto::Identity;
 use kiwi_proto::json::canonical;
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -575,9 +576,11 @@ pub fn list_split(home: &Path) -> bool {
         .and_then(|s| s.get("kind"))
         .and_then(Value::as_str)
         == Some("open");
-    open || (!branches_of(device).is_empty()
-        && named_in(held_links(device))
-            .any(|pk| standing_in(&lists_of(device), pk) == Standing::Paused))
+    if open || branches_of(device).is_empty() {
+        return open;
+    }
+    let standings = standings_in(&lists_of(device));
+    named_in(held_links(device)).any(|pk| standings.get(pk) == Some(&Standing::Paused))
 }
 
 pub fn paused_or_removed(device: &Machine, pk: &str) -> bool {
@@ -633,19 +636,23 @@ fn with_branch(device: &Machine, links: &[Value], me: &str) -> Option<Machine> {
 }
 
 fn waits(next: &Machine, from: usize) -> bool {
+    if branches_of(next).is_empty() {
+        return false;
+    }
     let links = held_links(next);
     let text = |l: &'_ Value, k: &str| l.get(k).and_then(Value::as_str).map(str::to_string);
-    let revoked = |pk: &str| {
-        links.iter().any(|l| {
-            text(l, "op").as_deref() == Some("revoke") && text(l, "device").as_deref() == Some(pk)
-        })
-    };
-    !branches_of(next).is_empty()
-        && links[from..]
-            .iter()
-            .filter(|l| matches!(text(l, "op").as_deref(), Some("add" | "approve")))
-            .filter_map(|l| text(l, "pk"))
-            .any(|pk| !revoked(&pk) && paused_or_removed(next, &pk))
+    let is = |l: &Value, op: &str| text(l, "op").as_deref() == Some(op);
+    let revoked: HashSet<String> = links
+        .iter()
+        .filter(|l| is(l, "revoke"))
+        .filter_map(|l| text(l, "device"))
+        .collect();
+    let standings = standings_in(&lists_of(next));
+    links[from..]
+        .iter()
+        .filter(|l| is(l, "add") || is(l, "approve"))
+        .filter_map(|l| text(l, "pk"))
+        .any(|pk| !revoked.contains(&pk) && standings.contains_key(pk.as_str()))
 }
 
 fn cut_off(home: &Path, m: &mut Machine, person: &str) -> Result<Taken, String> {

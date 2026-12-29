@@ -2,6 +2,7 @@ use kiwi_core::checks::safe_integer;
 use kiwi_core::js;
 use serde_json::Value;
 use sha2::Digest;
+use std::collections::{HashMap, HashSet};
 
 const LABEL_MAX: usize = 64;
 const OS_MAX: usize = 32;
@@ -382,60 +383,68 @@ fn says<'a>(link: &'a Value, k: &str) -> Option<&'a str> {
     link.get(k).and_then(Value::as_str)
 }
 
-fn removes(link: &Value, pk: &str) -> bool {
-    says(link, "op") == Some("revoke") && says(link, "device") == Some(pk)
-}
-
 fn shared_length(a: &[Value], b: &[Value]) -> usize {
-    let same = |(x, y): &(&Value, &Value)| {
-        kiwi_proto::json::canonical(x) == kiwi_proto::json::canonical(y)
-    };
-    a.iter().zip(b).take_while(same).count()
+    a.iter()
+        .zip(b)
+        .take_while(|(x, y)| says(x, "sig") == says(y, "sig"))
+        .count()
 }
 
-fn answers_for<'a>(list: &'a [Value], pk: &'a str, shared: usize) -> &'a str {
-    let added = list
-        .iter()
-        .position(|l| says(l, "op") == Some("add") && says(l, "device") == Some(pk));
-    match added
-        .filter(|i| *i >= shared)
-        .and_then(|i| says(&list[i], "pk"))
-    {
-        Some(by) => answers_for(list, by, shared),
-        None => pk,
+fn adders_past(list: &[Value], shared: usize) -> HashMap<&str, &str> {
+    let mut by: HashMap<&str, &str> = HashMap::new();
+    for l in &list[shared..] {
+        if says(l, "op") == Some("add")
+            && let (Some(device), Some(pk)) = (says(l, "device"), says(l, "pk"))
+        {
+            let root = by.get(pk).copied().unwrap_or(pk);
+            by.insert(device, root);
+        }
     }
+    by
 }
 
-fn disputed(list: &[Value], at: usize, other: &[Value]) -> bool {
-    let shared = shared_length(list, other);
-    if at < shared {
-        return false;
+fn places<'a>(list: &'a [Value], op: &str) -> HashMap<&'a str, usize> {
+    list.iter()
+        .enumerate()
+        .filter(|(_, l)| says(l, "op") == Some(op))
+        .filter_map(|(at, l)| says(l, "device").map(|pk| (pk, at)))
+        .collect()
+}
+
+pub type Standings<'a> = HashMap<&'a str, Standing>;
+
+pub fn standings_in<'a>(lists: &[&'a [Value]]) -> Standings<'a> {
+    let revokes: Vec<HashMap<&str, usize>> = lists.iter().map(|l| places(l, "revoke")).collect();
+    let mut out = Standings::new();
+    for (i, list) in lists.iter().enumerate() {
+        let mut disputed: HashSet<&str> = HashSet::new();
+        for (j, other) in lists.iter().enumerate().filter(|(j, _)| *j != i) {
+            let shared = shared_length(list, other);
+            let adders = adders_past(list, shared);
+            disputed.extend(revokes[i].iter().filter_map(|(device, at)| {
+                let signer = says(&list[*at], "pk")?;
+                let root = adders.get(signer).copied().unwrap_or(signer);
+                let answered = revokes[j].get(root).is_some_and(|r| *r >= shared);
+                (*at >= shared && answered).then_some(*device)
+            }));
+        }
+        for device in revokes[i].keys() {
+            let now = if disputed.contains(device) {
+                Standing::Paused
+            } else {
+                Standing::Removed
+            };
+            let was = out.entry(device).or_insert(now);
+            *was = now.max(*was);
+        }
     }
-    let signer = answers_for(list, says(&list[at], "pk").unwrap_or_default(), shared);
-    other[shared..].iter().any(|l| removes(l, signer))
+    out
 }
 
 pub fn standing_in(lists: &[&[Value]], pk: &str) -> Standing {
-    lists
-        .iter()
-        .enumerate()
-        .flat_map(|(i, list)| {
-            list.iter()
-                .enumerate()
-                .filter(|(_, l)| removes(l, pk))
-                .map(move |(at, _)| {
-                    let doubted = lists
-                        .iter()
-                        .enumerate()
-                        .any(|(j, other)| j != i && disputed(list, at, other));
-                    if doubted {
-                        Standing::Paused
-                    } else {
-                        Standing::Removed
-                    }
-                })
-        })
-        .max()
+    standings_in(lists)
+        .get(pk)
+        .copied()
         .unwrap_or(Standing::Listed)
 }
 
@@ -449,33 +458,32 @@ enum Remover {
     Spent,
 }
 
-fn added_at(list: &[Value], pk: &str) -> Option<usize> {
-    list.iter()
-        .position(|l| says(l, "op") == Some("add") && says(l, "device") == Some(pk))
-}
-
-fn removers_in(kept: &[Value], before: &[&[Value]], branch: &[Value], me: &str) -> Vec<Remover> {
+fn removers_in(
+    kept: &[Value],
+    was: &Standings,
+    now: &Standings,
+    branch: &[Value],
+    me: &str,
+) -> Vec<Remover> {
     let shared = shared_length(kept, branch);
-    let was: Vec<&[Value]> = std::iter::once(kept)
-        .chain(before.iter().copied())
-        .collect();
-    let with: Vec<&[Value]> = was.iter().copied().chain([branch]).collect();
+    let added = places(kept, "add");
+    let adders = adders_past(branch, shared);
     let mut signers: Vec<Remover> = branch[shared..]
         .iter()
         .filter(|l| says(l, "op") == Some("revoke"))
         .filter(|l| {
-            says(l, "device").is_some_and(|pk| {
-                (pk == me || added_at(kept, pk).is_some())
-                    && standing_in(&with, pk) > standing_in(&was, pk)
-            })
+            says(l, "device")
+                .is_some_and(|pk| (pk == me || added.contains_key(pk)) && now.get(pk) > was.get(pk))
         })
         .filter_map(|l| {
             let pk = says(l, "pk")?;
             if says(l, "person") == Some(pk) {
                 return Some(Remover::Person);
             }
-            let at = added_at(kept, answers_for(branch, pk, shared));
-            Some(Remover::Device(at.unwrap_or(kept.len())))
+            let root = adders.get(pk).copied().unwrap_or(pk);
+            Some(Remover::Device(
+                added.get(root).copied().unwrap_or(kept.len()),
+            ))
         })
         .collect();
     signers.sort_unstable();
@@ -484,19 +492,20 @@ fn removers_in(kept: &[Value], before: &[&[Value]], branch: &[Value], me: &str) 
 }
 
 fn charged_to(kept: &[Value], branches: &[&[Value]], me: &str) -> Vec<Remover> {
-    branches
-        .iter()
-        .enumerate()
-        .fold(Vec::new(), |mut charged, (i, b)| {
-            let free = removers_in(kept, &branches[..i], b, me)
-                .into_iter()
-                .find(|s| {
-                    *s == Remover::Person
-                        || charged.iter().filter(|c| *c == s).count() < BRANCHES_PER_DEVICE
-                });
-            charged.push(free.unwrap_or(Remover::Spent));
-            charged
-        })
+    let mut lists = vec![kept];
+    let mut was = standings_in(&lists);
+    let mut charged: Vec<Remover> = Vec::new();
+    for b in branches {
+        lists.push(b);
+        let now = standings_in(&lists);
+        let free = removers_in(kept, &was, &now, b, me).into_iter().find(|s| {
+            *s == Remover::Person
+                || charged.iter().filter(|c| *c == s).count() < BRANCHES_PER_DEVICE
+        });
+        charged.push(free.unwrap_or(Remover::Spent));
+        was = now;
+    }
+    charged
 }
 
 pub fn add_branch<'a>(
@@ -505,7 +514,9 @@ pub fn add_branch<'a>(
     links: &'a [Value],
     me: &str,
 ) -> Option<Vec<&'a [Value]>> {
-    if removers_in(kept, branches, links, me).is_empty() {
+    let was: Vec<&[Value]> = [kept].into_iter().chain(branches.iter().copied()).collect();
+    let now: Vec<&[Value]> = was.iter().copied().chain([links]).collect();
+    if removers_in(kept, &standings_in(&was), &standings_in(&now), links, me).is_empty() {
         return None;
     }
     let mut next: Vec<&[Value]> = branches
