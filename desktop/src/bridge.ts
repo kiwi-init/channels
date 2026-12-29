@@ -27,6 +27,7 @@ export type PastedImage = { type: string; data: string };
 export interface OldPrivateCopy {
   channel: string | null;
   messages: number;
+  whole: number | null;
   first: number | null;
   last: number | null;
 }

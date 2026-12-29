@@ -3,14 +3,15 @@ import type { OldPrivate, OldPrivateCopy, OldPrivateGone } from "./bridge.ts";
 const CLEANUPS = ["finished", "later", "cut-off"] as const;
 const LAST_DATE = 8.64e15;
 
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const isTime = (v: unknown): v is number | null => v === null || (typeof v === "number" && Math.abs(v) <= LAST_DATE);
 const isName = (v: unknown): v is string | null => v === null || (typeof v === "string" && v !== "");
 
 function readCopy(x: unknown): OldPrivateCopy | null {
   if (!x || typeof x !== "object") return null;
-  const { channel, messages, first, last } = x as Record<string, unknown>;
-  if (typeof messages !== "number" || !Number.isSafeInteger(messages) || messages < 0) return null;
-  return isName(channel) && isTime(first) && isTime(last) ? { channel, messages, first, last } : null;
+  const { channel, messages, whole, first, last } = x as Record<string, unknown>;
+  if (!isCount(messages) || !(whole === null || (isCount(whole) && whole >= messages))) return null;
+  return isName(channel) && isTime(first) && isTime(last) ? { channel, messages, whole, first, last } : null;
 }
 
 function answer(stdout: string): Record<string, unknown> | null {

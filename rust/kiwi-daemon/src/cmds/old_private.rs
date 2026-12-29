@@ -124,6 +124,7 @@ fn view(copies: &Copies, names: &BTreeMap<String, String>) -> Value {
             json!({
                 "channel": names.get(&r.room),
                 "messages": r.messages,
+                "whole": r.whole,
                 "first": r.first,
                 "last": r.last,
             })
@@ -146,10 +147,23 @@ fn row(r: &SetAside, names: &BTreeMap<String, String>, zone: &TimeZone) -> Strin
     let channel = names
         .get(&r.room)
         .map_or("a channel this computer has left", String::as_str);
-    let count = match r.messages {
-        0 => "a summary of private messages".to_string(),
-        1 => "1 private message".to_string(),
-        n => format!("{n} private messages"),
+    let all = |n: usize| match n {
+        1 => "1 message".to_string(),
+        n => format!("{n} messages"),
+    };
+    let count = match (r.whole, r.messages) {
+        (None, 0) => "a summary of private messages".to_string(),
+        (None, 1) => "1 private message".to_string(),
+        (None, n) => format!("{n} private messages"),
+        (Some(0), _) => "the whole saved history, a summary with private messages".to_string(),
+        (Some(n), 0) => format!(
+            "the whole saved history, {} and a summary with private ones",
+            all(n)
+        ),
+        (Some(n), private) => format!(
+            "the whole saved history, {}, {private} of them private",
+            all(n)
+        ),
     };
     let on = |ms: Option<i64>| ms.and_then(|ms| day(ms, zone));
     let when = match (on(r.first), on(r.last)) {
@@ -268,6 +282,7 @@ mod tests {
         let copies = said["data"]["copies"].as_array().unwrap();
         assert_eq!(copies.len(), 2);
         assert_eq!(copies[0]["messages"], 2);
+        assert!(copies.iter().all(|c| c["whole"].is_null()));
     }
 
     #[test]
@@ -556,7 +571,8 @@ mod tests {
         let cache = k.home.path().join("cache");
         let config = json!({ "channels": { "garden": { "roomId": "HERE" } } });
         std::fs::write(k.home.path().join("config.json"), config.to_string()).unwrap();
-        let log = format!("{}\n", private(4, SECRET));
+        let public = json!({"seq": 5, "ts": 1_760_000_000_000_i64, "body": "hello all"});
+        let log = format!("{}\n{public}\n", private(4, SECRET));
         let base = json!({"n": 3, "secret": ["r"], "state": SECRET}).to_string();
         for room in ["HERE", "LEFT"] {
             std::fs::write(cache.join(format!("{room}.jsonl")), &log).unwrap();
@@ -577,11 +593,19 @@ mod tests {
         let copies = list["data"]["copies"].as_array().unwrap();
         assert_eq!(copies.len(), 1);
         assert_eq!(copies[0]["messages"], 1);
+        assert_eq!(copies[0]["whole"], 2);
+        assert_eq!(copies[0]["last"], 1_760_000_000_000_i64);
+        assert!(list["text"].as_str().unwrap().contains(
+            "a channel this computer has left: the whole saved history, 2 messages, 1 of them private"
+        ));
+        let says = |log: &str| {
+            std::fs::write(&left[0], log).unwrap();
+            k.list()["text"].as_str().unwrap().to_string()
+        };
+        assert!(says("").contains("the whole saved history, a summary with private messages"));
         assert!(
-            list["text"]
-                .as_str()
-                .unwrap()
-                .contains("a channel this computer has left: 1 private message")
+            says(r#"{"seq": 5, "ts": 5, "body": "hello all"}"#)
+                .contains("the whole saved history, 1 message and a summary with private ones")
         );
         let said = k.run(yes(&k)).unwrap();
         assert_eq!(said["data"], json!({"deleted": true, "left": false}));
@@ -603,13 +627,92 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_joined_again_after_the_yes_keeps_its_history() {
+        let config =
+            json!({ "channels": { "a": { "roomId": "HERE" }, "b": { "roomId": "LEFT" } } });
+        let keys = |home: &Path| crate::session::people::identity_dir(home, "LEFT");
+        for case in ["in the config", "config damaged", "a key is here"] {
+            let k = Kept::new();
+            let left = left_behind(&k);
+            std::fs::write(k.aside_file(), SECRET).unwrap();
+            let before = left.each_ref().map(|f| std::fs::read(f).unwrap());
+            let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", "noted").wait();
+            assert_eq!(stopped.unwrap().code(), Some(7));
+            let at = k.home.path().join("config.json");
+            match case {
+                "in the config" => std::fs::write(at, config.to_string()).unwrap(),
+                "config damaged" => std::fs::write(at, "{").unwrap(),
+                _ => {
+                    std::fs::create_dir_all(keys(k.home.path())).unwrap();
+                    std::fs::write(keys(k.home.path()).join("ash.json"), "{}").unwrap();
+                }
+            }
+            for _ in 0..2 {
+                let list = k.list();
+                assert_eq!(list["data"]["cleanup"], "finished", "{case}");
+                assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+                let now = left
+                    .each_ref()
+                    .map(|f| std::fs::read(f).unwrap_or_default());
+                assert_eq!(now, before, "{case}");
+                assert!(!k.aside_file().exists(), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_channel_joined_again_halfway_keeps_what_was_not_taken_yet() {
+        let k = Kept::new();
+        let [log, base] = left_behind(&k);
+        let before = std::fs::read(&base).unwrap();
+        let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", "taken").wait();
+        assert_eq!(stopped.unwrap().code(), Some(7));
+        assert!(!log.exists() && base.exists());
+        let config =
+            json!({ "channels": { "a": { "roomId": "HERE" }, "b": { "roomId": "LEFT" } } });
+        std::fs::write(k.home.path().join("config.json"), config.to_string()).unwrap();
+        for _ in 0..2 {
+            let list = k.list();
+            assert_eq!(list["data"]["cleanup"], "finished");
+            assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+            assert_eq!(std::fs::read(&base).unwrap(), before);
+            assert_eq!(
+                cached(&k),
+                [
+                    "HERE.jsonl",
+                    "HERE.jsonl.base",
+                    "LEFT.jsonl.base",
+                    "OPEN.jsonl"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn loading_a_channel_joined_again_never_hides_its_history() {
+        let k = Kept::new();
+        let left = left_behind(&k);
+        let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", "noted").wait();
+        assert_eq!(stopped.unwrap().code(), Some(7));
+        let config =
+            json!({ "channels": { "a": { "roomId": "HERE" }, "b": { "roomId": "LEFT" } } });
+        std::fs::write(k.home.path().join("config.json"), config.to_string()).unwrap();
+        assert!(k.store.log_load(k.home.path(), "LEFT").unwrap().aside);
+        assert!(left.iter().all(|f| !f.exists()));
+        let list = k.list();
+        assert_eq!(list["data"]["cleanup"], "finished");
+        assert_eq!(list["data"]["copies"][0]["channel"], "b");
+        assert_eq!(list["data"]["copies"][0]["messages"], 1);
+    }
+
+    #[test]
     fn a_history_that_grew_after_the_yes_stays_and_is_listed_again() {
         for step in ["noted", "claimed"] {
             let k = Kept::new();
             let [log, _] = left_behind(&k);
             let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", step).wait();
             assert_eq!(stopped.unwrap().code(), Some(7));
-            let grown = format!("{}\n{}\n", private(4, SECRET), private(5, "one more"));
+            let grown = format!("{}\n{}\n", private(4, SECRET), private(6, "one more"));
             let (now, name) = match log.exists() {
                 true => (log, "LEFT.jsonl"),
                 false => (

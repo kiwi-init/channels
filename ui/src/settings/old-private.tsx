@@ -32,14 +32,21 @@ const SAYS: Record<OldPrivateGone, Key> = {
   unknown: "settings.agents.old.private.unknown",
 }
 
-const oldPrivateCount = (copies: OldPrivateCopy[]): number => copies.reduce((n, c) => n + c.messages, 0)
+const oldPrivateCount = (copies: OldPrivateCopy[]): number => copies.reduce((n, c) => n + (c.whole ?? c.messages), 0)
+
+function oldPrivateWhat({ whole, messages }: OldPrivateCopy): string {
+  if (whole === null) return messages ? t("settings.agents.old.private.count", { count: messages }) : t("settings.agents.old.private.summary")
+  if (!whole) return t("settings.agents.old.private.whole.summary")
+  const total = t("settings.agents.old.private.count", { count: whole })
+  return messages ? t("settings.agents.old.private.whole", { total, count: messages }) : t("settings.agents.old.private.whole.more", { total })
+}
 
 function oldPrivateLine(copy: OldPrivateCopy): string {
   const day = dateFormat({ day: "numeric", month: "short", year: "numeric" })
   const from = copy.first === null ? null : day.format(copy.first)
   const to = copy.last === null ? null : day.format(copy.last)
   const when = from && to && from !== to ? `${from} – ${to}` : from
-  return [copy.messages ? t("settings.agents.old.private.count", { count: copy.messages }) : t("settings.agents.old.private.summary"), when].filter(Boolean).join(" · ")
+  return [oldPrivateWhat(copy), when].filter(Boolean).join(" · ")
 }
 
 export function useOldPrivate(): OldPrivateHere {

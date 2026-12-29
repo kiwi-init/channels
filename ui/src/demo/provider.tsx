@@ -175,8 +175,8 @@ const OLD_PRIVATE: OldPrivate = {
   mark: "demo",
   cleanup: "finished",
   copies: [
-    { channel: "kiwi", messages: 12, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
-    { channel: null, messages: 1, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 3, 12) },
+    { channel: "kiwi", messages: 12, whole: null, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
+    { channel: null, messages: 3, whole: 120, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 21, 12) },
   ],
 }
 
@@ -185,7 +185,7 @@ const NO_OLD_PRIVATE: OldPrivate = { kind: "listed", mark: "demo", copies: [], c
 function oldPrivateAtFirst(scenario: Scenario): OldPrivate {
   if (scenario === "old-private-unlisted") return { kind: "unlisted" }
   if (scenario === "old-private-unfinished") return { kind: "listed", mark: "demo", copies: [], cleanup: "later" }
-  return scenario === "old-private-cut-off" ? { kind: "listed", mark: "demo", copies: [{ channel: "kiwi", messages: 12, first: null, last: null }], cleanup: "cut-off" } : OLD_PRIVATE
+  return scenario === "old-private-cut-off" ? { kind: "listed", mark: "demo", copies: [{ channel: "kiwi", messages: 12, whole: null, first: null, last: null }], cleanup: "cut-off" } : OLD_PRIVATE
 }
 
 const FINDINGS: Finding[] = [

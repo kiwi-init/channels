@@ -389,6 +389,7 @@ impl Saved {
 pub struct SetAside {
     pub room: String,
     pub messages: usize,
+    pub whole: Option<usize>,
     pub first: Option<i64>,
     pub last: Option<i64>,
 }
@@ -442,12 +443,30 @@ fn as_copy(name: &str) -> Option<(&str, &str)> {
 }
 
 fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
-    let cfg = crate::hooks::config::load(home).ok()?;
+    let text = std::fs::read(crate::hooks::config::config_path(home)).ok()?;
+    let cfg: Value = serde_json::from_slice(&text).ok()?;
     let channels = cfg.get("channels")?.as_object()?;
     channels
         .values()
-        .map(|ch| Some(ch.get("roomId")?.as_str()?.to_string()))
+        .map(|ch| {
+            let room = ch.get("roomId")?.as_str()?;
+            (!room.is_empty()).then(|| room.to_string())
+        })
         .collect()
+}
+
+fn seat_here(home: &Path, room: &str) -> bool {
+    match std::fs::read_dir(crate::session::people::identity_dir(home, room)) {
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Ok(mut keys) => {
+            keys.any(|k| k.map_or(true, |k| k.path().extension().is_some_and(|e| e == "json")))
+        }
+    }
+}
+
+fn has_left(home: &Path) -> impl Fn(&str) -> bool {
+    let (home, here) = (home.to_owned(), rooms_here(home));
+    move |room| here.as_ref().is_some_and(|here| !here.contains(room)) && !seat_here(&home, room)
 }
 
 fn copy_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
@@ -521,10 +540,20 @@ impl Job {
         }
     }
 
-    fn claim(&self, cache: &Path) -> std::io::Result<()> {
+    fn claim(&self, home: &Path) -> std::io::Result<()> {
+        crate::hooks::config::with_lock(&home.join("config.lock"), || self.take(home))
+            .map_err(std::io::Error::other)?
+    }
+
+    fn take(&self, home: &Path) -> std::io::Result<()> {
+        let (cache, left) = (&home.join("cache"), has_left(home));
         for (name, is) in &self.files {
             let taken = taken_path(cache, &self.id, name);
             if taken.try_exists()? {
+                continue;
+            }
+            let in_use = as_copy(name).is_some_and(|(room, end)| is_history(end) && !left(room));
+            if in_use {
                 continue;
             }
             let here = cache.join(name);
@@ -618,7 +647,7 @@ fn cleaned(db: &mut Connection, home: &Path) -> Result<Cleanup> {
         Going::Unreadable(_) if !copies_in(&tx, home)?.is_empty() => return Ok(Cleanup::CutOff),
         Going::Unreadable(note) => (note, None),
         Going::Unfinished(mut job) => {
-            job.claimed = job.claimed || job.claim(&cache).is_ok();
+            job.claimed = job.claimed || job.claim(home).is_ok();
             (note_going(&tx, &job)?, Some(job))
         }
     };
@@ -697,8 +726,7 @@ fn copies_in(db: &Connection, home: &Path) -> Result<RoomCopies> {
         Going::Nothing | Going::Unreadable(_) => None,
     };
     let names = copy_names(home).map_err(io_failed)?;
-    let rooms_here = rooms_here(home);
-    let left = |room: &str| rooms_here.as_ref().is_some_and(|here| !here.contains(room));
+    let left = has_left(home);
     for (room, end) in names {
         if is_history(&end) && !left(&room) {
             continue;
@@ -753,16 +781,23 @@ fn described(room: String, (kept, files): (Option<String>, RoomFiles)) -> SetAsi
                 .filter_map(|(end, text)| Some((end, text.as_str()?))),
         ));
     }
+    let times = |m: &Value| Some((seq_of(m)?, relay_time(m).map(|t| t as i64)));
     let private: BTreeMap<i64, Option<i64>> = all
         .iter()
         .filter(|m| m.get("sealed").is_some() || is_letter(m))
-        .filter_map(|m| Some((seq_of(m)?, relay_time(m).map(|t| t as i64))))
+        .filter_map(times)
         .collect();
+    let whole: Option<BTreeMap<i64, Option<i64>>> = files
+        .keys()
+        .any(|end| is_history(end))
+        .then(|| all.iter().filter_map(times).collect());
+    let goes = whole.as_ref().unwrap_or(&private);
     SetAside {
         room,
         messages: private.len(),
-        first: private.values().flatten().min().copied(),
-        last: private.values().flatten().max().copied(),
+        whole: whole.as_ref().map(BTreeMap::len),
+        first: goes.values().flatten().min().copied(),
+        last: goes.values().flatten().max().copied(),
     }
 }
 
@@ -906,7 +941,7 @@ impl Store {
                         let cache = home.join("cache");
                         files.retain(|end, text| {
                             let (name, is) = (format!("{room}.jsonl{end}"), sha(text.as_bytes()));
-                            !job.waits_for(&cache, &name, &is)
+                            is_history(end) || !job.waits_for(&cache, &name, &is)
                         });
                     }
                 }
@@ -1494,13 +1529,29 @@ mod tests {
         let active = json!({"seq": 1, "ts": 1, "body": "hi", "sealed": {"room": "r", "n": 1}});
         std::fs::write(cache.join("R.jsonl"), active.to_string()).unwrap();
         let config = home.path().join("config.json");
-        for here in [r#"{"channels": {"garden": {"roomId": "R"}}}"#, "{", "{}"] {
-            std::fs::write(&config, here).unwrap();
-            assert!(!s.log_forget(home.path(), "R").unwrap(), "{here}");
-            assert!(s.copies(home.path()).unwrap().rooms.is_empty(), "{here}");
-            assert!(cache.join("R.jsonl").exists(), "{here}");
+        let here = [
+            None,
+            Some(r#"{"channels": {"garden": {"roomId": "R"}}}"#),
+            Some(r#"{"channels": {"garden": {}}}"#),
+            Some(r#"{"channels": {"garden": {"roomId": ""}}}"#),
+            Some("{"),
+            Some("{}"),
+        ];
+        for here in here {
+            if let Some(text) = here {
+                std::fs::write(&config, text).unwrap();
+            }
+            assert!(!s.log_forget(home.path(), "R").unwrap(), "{here:?}");
+            assert!(s.copies(home.path()).unwrap().rooms.is_empty(), "{here:?}");
+            assert!(cache.join("R.jsonl").exists(), "{here:?}");
         }
-        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&config, r#"{"channels": {}}"#).unwrap();
+        let keys = crate::session::people::identity_dir(home.path(), "R");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join("ash.json"), "torn").unwrap();
+        assert!(!s.log_forget(home.path(), "R").unwrap());
+        assert!(s.copies(home.path()).unwrap().rooms.is_empty());
+        std::fs::remove_file(keys.join("ash.json")).unwrap();
         assert!(s.log_forget(home.path(), "R").unwrap());
         assert_eq!(s.copies(home.path()).unwrap().rooms.len(), 1);
         std::fs::remove_file(cache.join("R.jsonl")).unwrap();

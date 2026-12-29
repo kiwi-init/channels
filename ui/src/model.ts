@@ -1007,6 +1007,7 @@ export interface Usage {
 export interface OldPrivateCopy {
   channel: string | null
   messages: number
+  whole: number | null
   first: number | null
   last: number | null
 }

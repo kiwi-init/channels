@@ -82,6 +82,7 @@ async function oldPrivate(browser: Browser): Promise<string | null> {
       await row.getByRole("button", { name: "Delete" }).click();
       await confirm.waitFor({ timeout: 10_000 });
       if (!(await confirm.innerText()).includes("may be the only copy")) return "the old private messages confirm doesn't say this may be the only copy";
+      if (!(await confirm.innerText()).includes("whole saved history: 120 messages, 3 of them private")) return "the old private messages confirm doesn't say that a whole history goes";
       if (leave === "Cancel") await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       else await page.keyboard.press("Escape");
       await confirm.waitFor({ state: "hidden", timeout: 10_000 });
@@ -132,7 +133,7 @@ async function oldPrivateRows(browser: Browser): Promise<string | null> {
     bad = await says("a list that didn't load again", "couldn't load the list again", ["Check again"]);
     if (bad) return bad;
     await row.getByRole("button", { name: "Check again" }).click();
-    return await says("after checking again", "13 messages", ["Delete"]);
+    return await says("after checking again", "132 messages", ["Delete"]);
   } finally {
     await page.close();
   }
