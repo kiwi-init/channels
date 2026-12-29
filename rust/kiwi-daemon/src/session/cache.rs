@@ -176,6 +176,12 @@ pub enum Change<'a> {
     DropBase,
 }
 
+pub(super) struct OnDisk {
+    pub covered: i64,
+    pub rows: BTreeSet<i64>,
+    pub noted: BTreeMap<i64, i64>,
+}
+
 const OTHERS: i64 = 0;
 const OURS: i64 = 1;
 
@@ -593,6 +599,17 @@ impl Store {
             write_unopened(&tx, room, &waiting)?;
             tx.commit()?;
             Ok(Some(covered))
+        })
+    }
+
+    pub(super) fn on_disk(&self, room: &str) -> Result<OnDisk> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            Ok(OnDisk {
+                covered: saved_base(&tx, room)?,
+                rows: saved_seqs(&tx, room)?,
+                noted: read_unopened(&tx, room)?,
+            })
         })
     }
 
