@@ -729,7 +729,7 @@ test("nothing the saved base covers is written again", () => {
   expect(seqs()).toEqual([6]);
 });
 
-test("an append goes by the base as it is now, also after another process replaced or dropped it", () => {
+test("an append goes by the base file as it is now, also after it was replaced or removed", () => {
   const rows = (...all: number[]) => all.map((seq) => ({ ...older(seq), newer: undefined }));
   const seqs = () => readCache(s.roomId).map((m) => m.seq);
   const file = join(home, "cache", `${s.roomId}.jsonl.base`);
@@ -743,6 +743,24 @@ test("an append goes by the base as it is now, also after another process replac
   rmSync(file);
   expect(appendCache(s.roomId, rows(7, 8, 9))).toBe(true);
   expect(seqs()).toEqual([7, 8, 9]);
+});
+
+test("an append waits while the base can't be read, and a damaged base doesn't stop it", () => {
+  const rows = (...all: number[]) => all.map((seq) => ({ ...older(seq), newer: undefined }));
+  const seqs = () => readCache(s.roomId).map((m) => m.seq);
+  const file = join(home, "cache", `${s.roomId}.jsonl.base`);
+  changeCache(s.roomId, { kind: "keepBase", base: { n: 5 } as FoldBase });
+  renameSync(file, `${file}.away`);
+  mkdirSync(file);
+  expect(appendCache(s.roomId, rows(6))).toBe(false);
+  expect(seqs()).toEqual([]);
+  rmSync(file, { recursive: true });
+  renameSync(`${file}.away`, file);
+  expect(appendCache(s.roomId, rows(4, 5, 7))).toBe(true);
+  expect(seqs()).toEqual([7]);
+  writeFileSync(file, '{"n":');
+  expect(appendCache(s.roomId, rows(8))).toBe(true);
+  expect(seqs()).toEqual([7, 8]);
 });
 
 test("a listener saves what it heard while its own key was away with the next message", async () => {

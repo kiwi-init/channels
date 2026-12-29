@@ -421,6 +421,7 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   return writing(roomId, by, false, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const n = baseEnd(`${path}.base`);
+    if (n === null) return false;
     const above = messages.filter((m) => m.seq > n);
     const fresh = above.filter((m) => m.seq > last);
     if (fresh.length < above.length) {
@@ -442,26 +443,43 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   });
 }
 
-function baseAt(path: string): FoldBase | null {
+function textAt(path: string): string | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
+    return readFileSync(path, "utf8");
   } catch {
-    // Missing or torn: there is no base to read here.
+    // Missing or unreadable just now: the caller decides what that means.
     return null;
   }
 }
 
+function parseBase(text: string): FoldBase | null {
+  try {
+    return JSON.parse(text) as FoldBase;
+  } catch {
+    // Torn: there is no base to read here.
+    return null;
+  }
+}
+
+function baseAt(path: string): FoldBase | null {
+  const text = textAt(path);
+  return text === null ? null : parseBase(text);
+}
+
 const baseEnds = new Map<string, { file: string; n: number }>();
 
-function baseEnd(path: string): number {
+function baseEnd(path: string): number | null {
   const now = statSync(path, { throwIfNoEntry: false, bigint: true });
   if (!now) return 0;
   const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
   const known = baseEnds.get(path);
   if (known?.file === file) return known.n;
-  const n = baseAt(path)?.n ?? 0;
-  baseEnds.set(path, { file, n });
-  return n;
+  const text = textAt(path);
+  if (text === null) return null;
+  const base = parseBase(text);
+  if (!base) return 0;
+  baseEnds.set(path, { file, n: base.n });
+  return base.n;
 }
 
 export function readBase(roomId: string): FoldBase | null {
