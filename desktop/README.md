@@ -157,7 +157,7 @@ already asks for:
   version's own install step (on Windows, the new installer), starts it twice, and fails if anything is missing.
   Publishing waits for it. It doesn't cover the download, or the signature on `SHA256SUMS`. A rehearsal's Mac build has no Developer ID, so
   there it runs with `--unsigned`: it opens the store key to the build itself and skips the released app's signature check.
-  It refuses to run where Channels has data, and takes over the screen, keyboard and clipboard: use a throwaway machine.
+  It replaces the keychain, the app and its data and takes over the screen, so it runs only with `CI=true`, on a throwaway machine.
 
 ## Layout
 

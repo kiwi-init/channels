@@ -348,6 +348,8 @@ async function newPage(port: number): Promise<Page> {
       .catch(() => []);
     return list.some((p) => p.url.startsWith("app://")) ? true : null;
   });
+  const agent = ((await fetch(`${at}/json/version`).then((r) => r.json())) as { "User-Agent": string })["User-Agent"];
+  if (!agent.includes(`/${version} `)) throw new Error(`the app that opened isn't ${version}: it says it is ${agent}`);
   const page = (await chromium.connectOverCDP(at))
     .contexts()[0]
     ?.pages()
@@ -405,6 +407,7 @@ function logs(): void {
   for (const f of [path.join(tmp, "apps.log"), path.join(dataDir, "main.log"), main]) if (fs.existsSync(f)) console.log(`--- ${f}\n${fs.readFileSync(f, "utf8").split("\n").slice(-40).join("\n")}`);
 }
 
+if (process.env["CI"] !== "true") throw new Error("this replaces the keychain, the app and its data, so it runs only on a throwaway machine: set CI=true to say this is one");
 if (fs.existsSync(dataDir)) throw new Error(`${dataDir} is already here: this runs only on a machine without Channels, so it never touches a person's own data`);
 fs.mkdirSync(shots, { recursive: true });
 const desk = process.platform === "darwin" ? mac() : process.platform === "win32" ? windows() : linux();
