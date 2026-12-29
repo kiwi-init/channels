@@ -46,7 +46,9 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
+import { quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
+import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
@@ -397,7 +399,8 @@ function followAccent(): void {
 }
 
 let quitting = false;
-let flushed = false;
+let keysStopped = false;
+let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -405,24 +408,28 @@ else {
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
-    const error = childGoneError(d, flushed);
+    const error = childGoneError(d, keysStopped);
     if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
     if (!mac && hadWindow) app.quit();
   });
+  app.on("quit", () => dropCopy(unused));
+  const mayEnd = quitOnce({
+    stopWork: stopCliWork,
+    flushKeys: () => keys.flush(),
+    keysStopped: () => {
+      keysStopped = true;
+    },
+    look: async () => {
+      unused = await unusedCopy(process.env, process.execPath);
+    },
+    log: logMainError,
+    quit: () => app.quit(),
+  });
   app.on("before-quit", (e) => {
-    if (!quitting) stopCliWork();
     quitting = true;
-    if (flushed) return;
-    e.preventDefault();
-    void keys
-      .flush()
-      .catch(() => {})
-      .finally(() => {
-        flushed = true;
-        app.quit();
-      });
+    if (!mayEnd()) e.preventDefault();
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });

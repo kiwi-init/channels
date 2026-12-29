@@ -222,6 +222,7 @@ function config(): Configuration {
       artifactName: appImageName(version, linuxArch),
       desktop: { entry: { Name: "Channels", StartupWMClass: "Channels", ...(kind === "release" ? { MimeType: `x-scheme-handler/${JOIN_SCHEME};` } : {}) } },
     },
+    toolsets: { appimage: "1.0.3" },
     appImage: { compression: "gzip" },
     win: { target: [{ target: "nsis", arch }], artifactName: "Channels-Setup.exe", icon: target === "win" ? windowsIcon() : null },
     nsis: { oneClick: true, perMachine: false },
@@ -295,7 +296,7 @@ const archives = target === "mac" ? macArchives(app) : target === "win" ? winArc
 const problems = await checkFuses(app);
 if (target === "linux") {
   const squashfs = spawnSync(process.execPath, [path.join(import.meta.dir, "appimage-squashfs.ts"), out], { stdio: "inherit" });
-  if (squashfs.status !== 0) problems.push("the AppImage's squashfs pages in slowly at launch (desktop/scripts/appimage-squashfs.ts)");
+  if (squashfs.status !== 0) problems.push("the AppImage's runtime or squashfs would keep it from opening, or from opening fast (desktop/scripts/appimage-squashfs.ts)");
 }
 if (target === "mac") {
   const id = must("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", path.join(app, "Contents", "Info.plist")], "reading the bundle id").trim();
