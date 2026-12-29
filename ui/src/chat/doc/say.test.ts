@@ -12,7 +12,7 @@ import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
 import { attached, composerKey, drafts, giveBack } from "~/chat/drafts"
 import type { BlockFiles, Upload } from "~/model"
-import { letSay, sayerAt } from "~/chat/doc/sayer"
+import { checkedSay, letSay, sayerAt } from "~/chat/doc/sayer"
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -356,5 +356,45 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     expect(blocksOf(live.doc)).toEqual([])
     expect(posts).toEqual([])
     live.destroy()
+  })
+})
+
+describe("a reply said into a doc is checked before anything is written", () => {
+  function doc(ok: boolean, takes = true, says = true) {
+    const did: string[] = []
+    const say = checkedSay({
+      takes: () => takes,
+      say: (text) => (did.push(`said ${text}`), says),
+      answers: async (re) => (did.push(`checked ${re}`), ok),
+      send: (text, reply) => void did.push(`sent ${text} under ${reply.re}`),
+    })
+    const back = (text: string, files: readonly Upload[]) => void did.push(`back ${text} with ${files.length}`)
+    const file: Upload = { name: "a.png", mime: "image/png", data: "" }
+    return { did, say: (re?: number) => say("words", re === undefined ? null : { re, quote: null }, back, [file]) }
+  }
+  const settled = () => new Promise((r) => setTimeout(r, 1))
+
+  test("a refused one leaves the doc alone, and the words and files come back", async () => {
+    const d = doc(false)
+    expect(d.say(12)).toBe(true)
+    await settled()
+    expect(d.did).toEqual(["checked 12", "back words with 1"])
+  })
+
+  test("one that may go is written after the check, and one that answers nothing at once", async () => {
+    const d = doc(true)
+    d.say(12)
+    await settled()
+    d.say()
+    expect(d.did).toEqual(["checked 12", "said words", "said words"])
+  })
+
+  test("a doc that takes no words leaves it to the composer, and one that closes meanwhile sends it as a message", async () => {
+    const shut = doc(true, false)
+    expect([shut.say(12), shut.did]).toEqual([false, []])
+    const closing = doc(true, true, false)
+    closing.say(12)
+    await settled()
+    expect(closing.did).toEqual(["checked 12", "said words", "sent words under 12"])
   })
 })

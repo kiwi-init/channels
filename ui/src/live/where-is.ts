@@ -2,6 +2,7 @@ import "~/i18n/en/live-later"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
+import { placeKey } from "@kiwi/core/state.ts"
 import { partnerIn, threadRoute, whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts"
 import { t } from "~/i18n/i18n"
 import { roomOnly } from "~/live/answer"
@@ -29,12 +30,24 @@ export async function whereIs(run: Reader, seq: number): Promise<Whereabouts> {
   return step.value
 }
 
-export async function answerAt(run: Reader, m: Wire): Promise<Pick<SendOptions, "room" | "task" | "to" | "dm">> {
+async function beside(run: Reader, at: Whereabouts, seq: number): Promise<boolean> {
+  try {
+    const other = await whereIs(run, seq)
+    return other.agrees && placeKey(other.place) === placeKey(at.place) && (other.room ?? at.room) === (at.room ?? other.room)
+  } catch {
+    // The answer still goes to the message on the card; a second one that can't be opened is left out.
+    return false
+  }
+}
+
+export async function answerAt(run: Reader, m: Wire, also: readonly number[] = []): Promise<Pick<SendOptions, "room" | "task" | "to" | "dm" | "re">> {
   const at = await whereIs(run, m.seq)
   if (!at.agrees) throw new Rejected(t("live.rare.place.unknown"))
   const route = threadRoute(run.state, run.me, at, [m.from])
   if ("refused" in route) throw new Rejected(t("live.channel.theirs"))
-  return { ...roomOnly(at.room), ...route }
+  const re = [m.seq]
+  for (const seq of also) if (!re.includes(seq) && (await beside(run, at, seq))) re.push(seq)
+  return { ...roomOnly(at.room), ...route, re }
 }
 
 export async function placeOf(run: Reader, seq: number): Promise<Where> {
@@ -52,8 +65,8 @@ export async function placeOf(run: Reader, seq: number): Promise<Where> {
 }
 
 export async function staysIn(run: Reader, seq: number, where: Where): Promise<void> {
-  const { place, room } = await whereIs(run, seq)
-  if (place.kind === "main" && room === undefined && where.kind === "room") return
+  const { place, room, agrees } = await whereIs(run, seq)
+  if (agrees && place.kind === "main" && room === undefined && where.kind === "room") return
   const real = await placeOf(run, seq)
   const shown: Where = where.kind === "task" && !run.state.tasks.has(where.task) ? { kind: "room", room: GENERAL_ROOM } : where
   if (!sameWhere(real, shown)) throw new Rejected(t("live.rare.place.unknown"))

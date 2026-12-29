@@ -152,7 +152,7 @@ export class SessionMessaging extends SessionListen {
       yield* this.mayI({ kind: opts.kind ?? "msg", ev: opts.ev, to });
       const { messages, state } = yield* this.state();
       const named = opts.ev ? undefined : yield* this.roomId(opts.room, state);
-      const parent = !opts.ev && opts.re?.length ? yield* this.whereIs(opts.re[0]!, messages, state) : undefined;
+      const parent = !opts.ev && opts.re?.length ? yield* this.whereAll(opts.re, messages, state) : undefined;
       const room = parent?.room ?? named;
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
@@ -170,11 +170,9 @@ export class SessionMessaging extends SessionListen {
     function* (this: SessionMessaging, text: string, at: DocPlace, opts: SendOptions = {}) {
       const to = yield* this.resolveTo(opts.to);
       yield* this.mayI({ kind: "msg", to });
-      const answers = opts.re?.[0];
-      if (answers !== undefined) {
-        const { messages, state } = yield* this.state();
-        yield* this.inPlace(yield* this.whereIs(answers, messages, state), to, state);
-      }
+      const { messages, state } = yield* this.state();
+      const parent = yield* this.whereAll(opts.re ?? [], messages, state);
+      if (parent) yield* this.inPlace(parent, to, state);
       const body = opts.re?.length ? text : addressed(text, opts.to);
       const id = yield* this.postedBlock(body, at, opts.imgs, opts.files);
       return yield* this.send(body, { ...opts, block: { th: at.th, id } }).pipe(Effect.tapError(() => this.unwrite(at, id)));
@@ -389,7 +387,11 @@ export class SessionMessaging extends SessionListen {
       const ev: Event = body === null ? { op: "msg.delete", seq } : { op: "msg.edit", seq, body };
       yield* this.mayI({ kind: "event", ev });
       const to = changeTo(original);
-      const { room } = yield* this.whereIs(seq, messages, state);
+      const { room, agrees } = yield* this.whereIs(seq, messages, state);
+      if (body !== null && !agrees)
+        return yield* new Rejected(
+          `#${seq} answers an older message from another conversation, so an edit could land in the wrong place: nothing was sent (delete it and write a new message instead)`,
+        );
       const sent = yield* this.ch.fx.send(body === null ? `deleted #${seq}` : `edited #${seq}`, {
         kind: "event",
         ev,
@@ -482,7 +484,7 @@ export class SessionMessaging extends SessionListen {
           },
         );
         yield* this.confirm(handed);
-        return { seq: handed, to: [lead], also: [], lead };
+        return { seq: handed, to: [lead], also: [], lead, tell: partner !== undefined && partner !== lead ? partner : null };
       }
       const seq = yield* this.send(body, {
         to,
@@ -505,6 +507,7 @@ export class SessionMessaging extends SessionListen {
         to,
         also: decidersOf(state, { esc: true, to, ...(handoff ? { handoff } : {}), ...(ask.permission ? { permission: ask.permission } : {}), ...(ask.step ? { step: ask.step } : {}) }),
         lead: null,
+        tell: partner !== undefined && !seats.length ? partner : null,
       };
     },
     oneLook,

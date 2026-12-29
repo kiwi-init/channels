@@ -33,7 +33,7 @@ import { withNames } from "~/chat/linked"
 import { peopleMatches, specMatches, taskMatches } from "~/chat/matches"
 import { withExcerpt } from "~/chat/quote"
 import { preview } from "~/chat/reply"
-import { letSay } from "~/chat/doc/sayer"
+import { checkedSay, letSay } from "~/chat/doc/sayer"
 import { DOC_LEVEL, onWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import { useCommands } from "~/chat/use-commands"
 import type { Key } from "~/i18n/en"
@@ -925,21 +925,29 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
   useEffect(
     () =>
       live?.isReady
-        ? letSay(`${code}\n${thread}`, (text, reply, back, files) =>
-            live.say(
-              text,
-              reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
-              (t) => back(t, files),
-              files.length
-                ? putAll(files, media).catch((e: unknown) => {
-                    announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
-                    throw e
-                  })
-                : undefined
-            )
+        ? letSay(
+            `${code}\n${thread}`,
+            checkedSay({
+              takes: () => live.takes,
+              say: (text, reply, back, files) =>
+                live.say(
+                  text,
+                  reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
+                  (t) => back(t, files),
+                  files.length
+                    ? putAll(files, media).catch((e: unknown) => {
+                        announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
+                        throw e
+                      })
+                    : undefined
+                ),
+              answers: (re) => actions.answersIn(code, here.current, re),
+              send: (text, reply, files) =>
+                void actions.send(code, here.current, reply.quote ? withExcerpt(reply.quote, text) : text, { replyTo: reply.re, ...(files.length ? { images: [...files] } : {}) }),
+            })
           )
         : undefined,
-    [live, live?.isReady, code, thread, media]
+    [live, live?.isReady, code, thread, media, actions]
   )
 
   return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} hold={hold} media={media} /> : null

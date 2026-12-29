@@ -30,6 +30,7 @@ interface Inside {
   base: FoldBase | null;
   log: Message[] | null;
   postedBlock: (body: string) => Effect.Effect<string>;
+  message: (seq: number, messages: readonly Message[]) => Effect.Effect<Message | null>;
 }
 
 async function seat(name: string, role?: "lead" | "builder"): Promise<AgentSession> {
@@ -40,10 +41,12 @@ async function seat(name: string, role?: "lead" | "builder"): Promise<AgentSessi
   return session;
 }
 
-async function savedAt(session: AgentSession, n: number, oldest: number): Promise<void> {
+async function savedAt(session: AgentSession, n: number, oldest: number, unread?: number): Promise<void> {
   await run(session.state());
   const inside = session as unknown as Inside;
-  const { messages } = await s.ownerCh.history(0);
+  const messages = (await s.ownerCh.history(0)).messages.filter((m) => m.seq !== unread);
+  const open = inside.message;
+  inside.message = (seq, held) => (seq === unread ? Effect.succeed(null) : open(seq, held));
   const early = messages.filter((m) => m.seq <= n);
   const kept: { base?: FoldBase } = {};
   const state = fold(early, rosterOf(await s.ownerCh.members()), Date.now(), null, null, null, (base) => void (kept.base = base));
@@ -97,6 +100,43 @@ describe("a kept place is checked like any other", () => {
     await refused(otter.escalate("is it this one?", closed), words);
   });
 
+  test("an answer to a message whose parent can't be opened is refused, also one reply further down", async () => {
+    const wader = await seat("wader");
+    const before = await s.ownerCh.send("still here");
+    const gap = await s.ownerCh.send("can't be opened", { to: ["wader"], dm: true });
+    const under = await s.ownerCh.send("under it", { re: [gap] });
+    const below = await s.ownerCh.send("and under that", { re: [under] });
+    await savedAt(wader, below, 1, gap);
+    const { state } = await run(wader.state());
+    expect([before, gap, under, below].map((seq) => state.placeOf.has(seq))).toEqual([true, false, true, true]);
+    for (const seq of [under, below]) {
+      await refused(wader.send("me too", { re: [seq] }), "can't be opened here");
+      await refused(wader.sendToDoc("me too", { key: "room:general", th: "th" }, { re: [before, seq] }), `#${seq} can't be opened here`);
+    }
+  });
+
+  test("a message that answers several goes out only when all of them are in one place", async () => {
+    const ruff = await seat("ruff");
+    const one = await s.ownerCh.send("one");
+    const two = await s.ownerCh.send("two");
+    const direct = await s.ownerCh.send("only for you", { to: ["ruff"], dm: true });
+    await refused(ruff.send("all of it", { re: [one, direct] }), `#${direct} is in another conversation than #${one}`);
+    await refused(ruff.sendToDoc("all of it", { key: "room:general", th: "th" }, { re: [one, direct] }), `#${direct} is in another conversation`);
+    await run(ruff.send("both", { re: [one, two] }));
+    expect(await last()).toMatchObject({ body: "both", re: [one, two] });
+  });
+
+  test("an edit is refused where an answer is, and a delete still goes out", async () => {
+    const ibis = await seat("ibis");
+    const asked = await run(ibis.send("which one?", { to: ["jon"], dm: true }));
+    const mine = await run(ibis.send("this one?", { re: [asked] }));
+    await savedAt(ibis, mine, mine + 1);
+    const late = await ibis.ch.send("or that one?", { re: [asked] });
+    await refused(ibis.change(late, "that one"), "an edit could land in the wrong place");
+    await run(ibis.change(late, null));
+    expect((await last()).ev).toEqual({ op: "msg.delete", seq: late });
+  });
+
   test("a recent message in others' direct thread takes no answer from a third seat", async () => {
     const finch = await seat("finch");
     const wren = await seat("wren");
@@ -142,7 +182,27 @@ describe("a kept place is checked like any other", () => {
     expect(asked.to).toHaveLength(1);
     expect(asked.to[0]).toMatch(/^jon/);
     const question = await last();
-    expect([question.seq, question.to, question.dm, question.re]).toEqual([asked.seq, asked.to, true, undefined]);
+    expect([question.seq, question.to, question.dm, question.re, asked.tell]).toEqual([asked.seq, asked.to, true, undefined, "tia"]);
+  });
+});
+
+describe("two answers to the same message", () => {
+  test("the second goes under the first only when the first is in the same place", async () => {
+    const early = await seat("early");
+    const late = await seat("late");
+    const inTask = await run(early.taskAdd("a task"));
+    const asked = await s.ownerCh.send("how is it going?");
+    await run(early.answering(asked));
+    await early.ch.send("for both", { re: [inTask, asked] });
+    const apart = await run(late.replyPlaced(asked, "well"));
+    expect(apart.under).toBeUndefined();
+    expect(await last()).toMatchObject({ seq: apart.seq, re: [asked] });
+
+    const again = await s.ownerCh.send("and now?");
+    const first = await run(early.reply(again, "fine"));
+    const second = await run(late.replyPlaced(again, "me too"));
+    expect(second.under).toEqual({ answer: first, by: "early" });
+    expect(await last()).toMatchObject({ seq: second.seq, re: [first] });
   });
 });
 
@@ -156,12 +216,12 @@ describe("a question from a direct thread goes to the person who opened it, or t
     const kites = await run(kite.send("yes?", { re: [byPerson] }));
     const again = await s.ownerCh.send("go on", { to: ["kite"], dm: true, re: [kites] });
     const toPerson = await run(kite.escalate("glass or flat?", again));
-    expect([toPerson.lead, toPerson.to]).toEqual([null, ["jon"]]);
+    expect([toPerson.lead, toPerson.to, toPerson.tell]).toEqual([null, ["jon"], null]);
 
     const byAgent = await run(lark.send("jon, a word", { to: ["jon"], dm: true }));
     const answer = await s.ownerCh.send("go on", { to: ["lark"], dm: true, re: [byAgent] });
     const toLead = await run(lark.escalate("glass or flat?", answer));
-    expect([toLead.lead, toLead.to]).toEqual(["puma", ["puma"]]);
+    expect([toLead.lead, toLead.to, toLead.tell]).toEqual(["puma", ["puma"], "jon"]);
 
     const head = (await last()).seq;
     const words = "who started the direct thread with @jon";

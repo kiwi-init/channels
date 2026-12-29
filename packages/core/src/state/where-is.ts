@@ -19,8 +19,6 @@ type Known = Pick<ChannelState, "placeOf" | "roomOf" | "threadOf" | "tasks" | "m
 export function* whereabouts(state: Known, seq: number): Generator<number, Whereabouts | null, Message | null | undefined> {
   const at = state.placeOf.get(seq);
   const atRoom = state.roomOf.get(seq);
-  let oldest = Number.POSITIVE_INFINITY;
-  for (const known of state.placeOf.keys()) if (known < oldest) oldest = known;
   const real = (place: Frozen<Place>): Frozen<Place> => (place.kind === "task" && !state.tasks.has(place.task) ? MAIN : place);
   const found = (start: number, room: string | undefined, top: Frozen<Place>): Whereabouts => {
     const place = real(top);
@@ -32,7 +30,7 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
   for (let step = 0; step < THREAD_STEPS; step++) {
     const place = state.placeOf.get(up);
     const root = state.threadOf.get(up);
-    if (place && root !== undefined && root >= oldest && (state.threadOf.get(root) === root || !state.placeOf.has(root))) return found(root, state.roomOf.get(up), place);
+    if (place && root !== undefined && state.threadOf.get(root) === root) return found(root, state.roomOf.get(up), place);
     if (root !== undefined && root < up) {
       up = root;
       continue;
@@ -41,8 +39,7 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
     if (!m || !m.sigOk || ignored(state.trust.get(up)) || m.ev?.op === "room.msg") return null;
     if (m.room && m.room !== GENERAL_ROOM) return found(up, m.room, place ?? MAIN);
     const parent = placeParent(m);
-    if (parent === undefined || (place && parent >= oldest && !state.placeOf.has(parent)))
-      return found(up, state.roomOf.get(up) ?? (m.kind === "event" ? undefined : GENERAL_ROOM), place ?? ownPlace(state, m));
+    if (parent === undefined) return found(up, state.roomOf.get(up) ?? (m.kind === "event" ? undefined : GENERAL_ROOM), place ?? ownPlace(state, m));
     up = parent;
   }
   return null;

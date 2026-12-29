@@ -165,7 +165,8 @@ export async function change(code: string, seq: number, text: string | null): Pr
   if (!original) throw new Error(t("live.rare.message.not.loaded"))
   const ev: Event = text === null ? { op: "msg.delete", seq } : { op: "msg.edit", seq, body: text.trim() }
   const to = changeTo(original)
-  const { room } = await whereIs(run, seq)
+  const { room, agrees } = await whereIs(run, seq)
+  if (text !== null && !agrees) throw new Error(t("live.rare.place.unknown"))
   await run.send(text === null ? `deleted #${seq}` : `edited #${seq}`, { kind: "event", ev, ...(to.length ? { to } : {}), ...roomOnly(room) })
   if (original.block) await changeBlock((thread, th, on) => run.ch.doc(thread, th, on), run.state.docs, original.block, text === null ? null : text.trim())
 }

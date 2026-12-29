@@ -213,8 +213,12 @@ export class LiveDoc implements Shared {
     }
   }
 
+  get takes(): boolean {
+    return !!this.poster && !this.gaveUp && !this.dead && writerFloor(this.doc) <= DOC_LEVEL
+  }
+
   say(text: string, reply: { re: number; quote?: string } | null, back: (text: string) => void, media?: Promise<readonly BlockMedia[]>): boolean {
-    if (!this.poster || this.gaveUp || this.dead || writerFloor(this.doc) > DOC_LEVEL) return false
+    if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
     const re = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : {}

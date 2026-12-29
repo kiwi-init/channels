@@ -129,7 +129,7 @@ export const messageCommands: Record<string, Command> = {
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
         const asked = chosen.room ? findRoom(state, chosen.room) : null;
-        const parent = re.length ? yield* s.whereIs(re[0]!, messages, state) : undefined;
+        const parent = yield* s.whereAll(re, messages, state);
         const parentRoom = parent?.room;
         if (asked && parentRoom !== undefined && parentRoom !== asked.id)
           return yield* die(
@@ -418,11 +418,15 @@ export const messageCommands: Record<string, Command> = {
       const digestNote = () => {
         if (!named.length) process.stderr.write("kiwi: this holds nothing up, so it goes to the person's digest, not Needs you; name the task or message it holds with --holds T7,#18\n");
       };
-      const handed = (seq: number, lead: string, carries: string, next: string) =>
+      const passOn = (tell: string | null) => {
+        if (tell !== null) out(`tell @${tell} yourself, the answer comes to you: this question went out as a direct message, outside your thread with ${tell}`);
+      };
+      const handed = (seq: number, lead: string, tell: string | null, carries: string, next: string) =>
         Effect.gen(function* () {
           out(
             `sent #${seq} to ${lead}, the Lead${carries}${heldText}: your personality doesn't ask people, so the Lead ${next}; wait for the answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
           );
+          passOn(tell);
           const { state, messages } = yield* s.state();
           for (const n of yield* waitingOn(s, state, messages, { seq, body, to: [lead], task, re })) out(n);
           decidedBefore(state, messages);
@@ -464,23 +468,25 @@ export const messageCommands: Record<string, Command> = {
           ...(expect ? { expect } : {}),
           ...(links?.length ? { links } : {}),
         };
-        const { seq, to, also, lead } = yield* s.escalate(body, re, undefined, { ...(task !== undefined ? { task } : {}), ...hold, step });
-        if (lead !== null) return yield* handed(seq, lead, ", with a step", "passes it to a person");
+        const { seq, to, also, lead, tell } = yield* s.escalate(body, re, undefined, { ...(task !== undefined ? { task } : {}), ...hold, step });
+        if (lead !== null) return yield* handed(seq, lead, tell, ", with a step", "passes it to a person");
         out(
           `escalated #${seq} to ${to.join(" and ")} with a step${heldText}${alsoAnswers(also)}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
         );
+        passOn(tell);
         return yield* sameWork(seq, to);
       }
       if (opt.handoff === undefined) {
         for (const f of ["vendor", "expires", "wait"] as const) if (opt[f] !== undefined) return yield* die(`--${f} goes with --handoff URL`);
         const choices = opt.option?.map((o) => o.trim());
         if (choices && !wellFormedChoices(choices)) return yield* die(`--option takes ${CHOICES_MIN} to ${CHOICES_MAX} different answers, one line of up to ${CHOICE_MAX_LENGTH} characters each`);
-        const { seq, to, also, lead } = yield* s.escalate(body, re, undefined, { ...(choices ? { choices } : {}), ...(task !== undefined ? { task } : {}), ...hold });
-        if (lead !== null) return yield* handed(seq, lead, choices ? `, with ${choices.length} options` : "", "decides it or asks a person");
+        const { seq, to, also, lead, tell } = yield* s.escalate(body, re, undefined, { ...(choices ? { choices } : {}), ...(task !== undefined ? { task } : {}), ...hold });
+        if (lead !== null) return yield* handed(seq, lead, tell, choices ? `, with ${choices.length} options` : "", "decides it or asks a person");
         digestNote();
         out(
           `escalated #${seq} to ${to.join(" and ")}${choices ? ` with ${choices.length} options` : ""}${heldText}${alsoAnswers(also)}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
         );
+        passOn(tell);
         return yield* sameWork(seq, to);
       }
       if (opt.option !== undefined) return yield* die("--handoff has its own Done and Couldn't answers; leave out --option");
@@ -492,10 +498,11 @@ export const messageCommands: Record<string, Command> = {
       if (seconds < 1 || seconds > HANDOFF_MAX_SECONDS) return yield* die(`--expires must be between 1s and ${HANDOFF_MAX_SECONDS / 60}m`);
       const expiresAt = Date.now() + seconds * 1000;
       const head = opt.wait === undefined ? 0 : yield* s.ch.fx.head();
-      const { seq, to } = yield* s.escalate(body, re, { url: opt.handoff, vendor: vendor.slice(0, HANDOFF_MAX_VENDOR), expiresAt }, { ...(task !== undefined ? { task } : {}), ...hold });
+      const { seq, to, tell } = yield* s.escalate(body, re, { url: opt.handoff, vendor: vendor.slice(0, HANDOFF_MAX_VENDOR), expiresAt }, { ...(task !== undefined ? { task } : {}), ...hold });
       out(
         `escalated #${seq} to ${to.join(" and ")} with a browser link that opens for ${opt.expires ?? "10m"}; wait for their answer before acting on it (if it comes some other way, close it: kiwi ask-human --close ${seq} "why")`,
       );
+      passOn(tell);
       if (opt.wait === undefined) return;
       const { outcome, replies } = yield* s.awaitHandoff(seq, head, expiresAt, parseDuration(opt.wait));
       for (const r of replies) out(render(r));

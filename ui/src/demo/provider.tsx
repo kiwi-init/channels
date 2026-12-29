@@ -1043,6 +1043,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           }),
         })),
       placeOf: async () => ({ kind: "room", room: "general" }),
+      answersIn: async () => true,
       answerPermission: (code, id, allow) =>
         edit(code, (c) => ({
           ...c,

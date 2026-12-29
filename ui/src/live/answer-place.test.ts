@@ -28,8 +28,8 @@ let stop: () => void
 let relay: Promise<void>
 let took: (() => Promise<number>) | null
 
-function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = []) {
-  const state = fold([...base, ...kept], roster, 0)
+function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = [], first: readonly Wire[] = base) {
+  const state = fold([...first, ...kept], roster, 0)
   const run = {
     code: "c",
     roomId: "r",
@@ -190,6 +190,18 @@ describe("an edit and a delete go to the room of the message", () => {
   })
 })
 
+test("an edit is refused when the message was kept in another place than its own, and a delete goes out", async () => {
+  open([wire(20, "jow", {}), wire(21, "jow", { re: [9] })], [wire(9, "lead", { dm: true, to: ["jow"] })], [], [])
+  actions.editMessage("c", 21, "other words")
+  await over()
+  expect(sent).toEqual([])
+  expect(said[0]).toContain(t("live.rare.place.unknown"))
+  said = []
+  actions.deleteMessage("c", 21)
+  await over()
+  expect(sent.map((s) => s.opts.ev)).toEqual([{ op: "msg.delete", seq: 21 }])
+})
+
 describe("the place of a spec's request that isn't loaded", () => {
   test("is read from the relay", async () => {
     open([wire(20, "jow", {})], [], [wire(9, "jow", { room: "design" })])
@@ -223,6 +235,14 @@ describe("a message is answered where it really is, kept or not", () => {
     actions.answerQuestion("c", "20", "A: yes")
     await over()
     expect(sent.map(routeOf)).toEqual([{ dm: true, to: ["lead"], re: [20] }])
+  })
+
+  test("a second message an answer also settles is named only when it is in the same place", async () => {
+    const { answerAt } = await import("~/live/where-is")
+    const { openedRun } = await import("~/live/store")
+    open([wire(20, "lead", {}), wire(21, "wren", { dm: true, to: ["lead"] }), wire(22, "lead", {})])
+    const run = openedRun("c")!
+    expect((await answerAt(run, run.messages[2]!, [22, 21, 20, 900])).re).toEqual([22, 20])
   })
 
   test("a loaded message whose place is gone is looked up, and a reply from another place is refused", async () => {

@@ -6,5 +6,5 @@ export const roomOnly = (room: string | undefined): Pick<SendOptions, "room"> =>
 
 export async function sendAnswer(run: Run, m: Wire, body: string, opts: Omit<SendOptions, "room">): Promise<number> {
   const { answerAt } = await import("~/live/where-is")
-  return run.send(body, { to: [m.from], re: [m.seq], ...opts, ...(await answerAt(run, m)) })
+  return run.send(body, { to: [m.from], ...opts, ...(await answerAt(run, m, opts.re)) })
 }

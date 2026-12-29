@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { knownOp, PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
 import { fold, ownPlace, placeParent, type ChannelState, type Place } from "@kiwi/core/state.ts";
+import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { roster, stream, T0 } from "./fold-stream.ts";
 
 const source = readFileSync(new URL("../packages/core/src/protocol.ts", import.meta.url), "utf8");
@@ -60,5 +61,44 @@ test("and for whole channels", () => {
   for (let seed = 1; seed <= 8; seed++) {
     const { messages, times } = stream(seed, 140);
     sameAsFolded(messages, times.at(-1)!);
+  }
+});
+
+function walked(state: ChannelState, seq: number, stored: readonly Message[]): { at: Whereabouts | null; read: number[] } {
+  const read: number[] = [];
+  const walk = whereabouts(state, seq);
+  let step = walk.next();
+  while (!step.done) {
+    read.push(step.value);
+    step = walk.next(stored.find((m) => m.seq === step.value) ?? null);
+  }
+  return { at: step.value, read };
+}
+
+test("a parent missing inside the kept range is looked up, and is never agreement", () => {
+  const messages = [say(1, {}), say(11, { re: [10] }), say(12, { re: [11] }), say(13, { re: [1] })];
+  const state = fold(messages, roster(), T0 + 1000);
+  for (const seq of [11, 12]) {
+    expect(walked(state, seq, messages)).toMatchObject({ at: null, read: expect.arrayContaining([10]) });
+    expect(walked(state, seq, [...messages, say(10, { room: "design" })]).at).toMatchObject({ room: "design", agrees: false });
+    expect(walked(state, seq, [...messages, say(10, { dm: true, to: ["win"] })]).at).toMatchObject({ place: { kind: "dm" }, agrees: false });
+    expect(walked(state, seq, [...messages, say(10, {})]).at).toMatchObject({ place: { kind: "main" }, agrees: true });
+  }
+  expect(walked(state, 13, [])).toMatchObject({ at: { agrees: true }, read: [] });
+});
+
+test("a kept message agrees with what is found, in whole channels and in ones saved in the middle", () => {
+  for (let seed = 1; seed <= 8; seed++) {
+    const { messages, times } = stream(seed, 140);
+    const whole = fold([...messages], roster(), times.at(-1)!);
+    const cut = 70;
+    const recent = <T>(m: ReadonlyMap<number, T>) => new Map([...m].filter(([seq]) => seq > cut));
+    const saved = { ...whole, placeOf: recent(whole.placeOf), roomOf: recent(whole.roomOf), threadOf: recent(whole.threadOf) } as ChannelState;
+    const known = (seq: number) => messages.some((m) => m.seq === seq);
+    for (const state of [whole, saved])
+      for (const m of messages.filter((x) => state.placeOf.has(x.seq) && x.kind !== "event" && (x.re ?? []).every(known))) {
+        const { at } = walked(state, m.seq, messages);
+        if (at) expect({ seed, seq: m.seq, agrees: at.agrees }).toEqual({ seed, seq: m.seq, agrees: true });
+      }
   }
 });

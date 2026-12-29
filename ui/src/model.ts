@@ -839,6 +839,7 @@ export interface Actions {
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
   placeOf(code: string, seq: number): Promise<Where | null>
+  answersIn(code: string, where: Where, seq: number): Promise<boolean>
   docVersions(code: string, th: string): Promise<DocVersion[]>
   restoreDocVersion(code: string, thread: string, th: string, upto: number): Promise<boolean>
   putDocImage(code: string, upload: Upload): Promise<DocImage>

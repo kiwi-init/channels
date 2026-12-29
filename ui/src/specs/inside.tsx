@@ -13,6 +13,7 @@ import { Icon } from "~/kit/icons"
 import { ago, clock } from "~/kit/time"
 import type { Channel, Spec } from "~/model"
 import { useAct } from "~/nav"
+import { useCommentSend } from "~/specs/lookup"
 import { nickname, Shown } from "~/names"
 import { SENT } from "~/sent"
 import { alarmsOf, boxesOf, faceOf, insideOf, lastMove, storyOf, tasksOf, workersOf, type Alarm } from "~/specs/read"
@@ -42,10 +43,10 @@ export function Inside({ channel, spec }: { channel: Channel; spec: Spec }) {
   const boxes = boxesOf(spec)
   const counted = tasks.filter((task) => !task.cancelled)
   const done = counted.filter((task) => task.status === "done").length
-  const ask = async () => {
+  const { busy: asking, send } = useCommentSend(`${channel.code}:${spec.ask}`, channel.code, actions)
+  const ask = () => {
     const lead = channel.lead && channel.lead !== channel.you ? channel.lead : null
-    const where = await actions.placeOf(channel.code, spec.ask)
-    if (where) await actions.send(channel.code, where, `${lead ? `@${lead} ` : ""}${SENT.specWhereNow}`, { inThread: spec.ask })
+    send(spec.ask, { text: `${lead ? `@${lead} ` : ""}${SENT.specWhereNow}`, extras: { inThread: spec.ask } }, () => {})
   }
   return (
     <div className="spec-inside">
@@ -82,7 +83,7 @@ export function Inside({ channel, spec }: { channel: Channel; spec: Spec }) {
               </span>
             )}
             {!spec.result && (
-              <button type="button" className="btn is-quiet is-small" title={t("specs.inside.ask.title")} onClick={ask}>
+              <button type="button" className="btn is-quiet is-small" title={t("specs.inside.ask.title")} disabled={asking} onClick={ask}>
                 {t("specs.inside.ask")}
               </button>
             )}

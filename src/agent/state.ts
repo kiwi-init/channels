@@ -15,7 +15,7 @@ import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { whereabouts } from "@kiwi/core/state/where-is.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { findRoom, fold, nextExpiry, placeKey, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -435,6 +435,16 @@ export class SessionState {
     while (!step.done) step = walk.next(yield* this.message(step.value, messages));
     if (step.value) return step.value;
     return yield* new Rejected(`#${seq} can't be opened here, or answers one that can't, so this can't tell which conversation it is in: nothing was sent`);
+  });
+
+  readonly whereAll = Effect.fn("AgentSession.whereAll")({ self: this }, function* (this: SessionState, re: readonly number[], messages: readonly Message[], state: ChannelState) {
+    const [first, ...rest] = yield* Effect.forEach(re, (seq) => this.whereIs(seq, messages, state));
+    const unsure = [first, ...rest].findIndex((at) => at && !at.agrees);
+    if (rest.length && unsure >= 0)
+      return yield* new Rejected(`#${re[unsure]} answers an older message from another conversation, so an answer could land in the wrong place: nothing was sent (leave it out of --re)`);
+    const apart = rest.findIndex((at) => !first || placeKey(at.place) !== placeKey(first.place) || (at.room ?? first.room) !== (first.room ?? at.room));
+    if (apart >= 0) return yield* new Rejected(`#${re[apart + 1]} is in another conversation than #${re[0]}, and one message answers in one place: nothing was sent (answer them separately)`);
+    return first;
   });
 
   readonly authorOf = Effect.fn("AgentSession.authorOf")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
