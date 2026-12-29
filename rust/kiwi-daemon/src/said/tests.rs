@@ -910,3 +910,50 @@ async fn a_post_to_agents_is_no_answer_to_a_person() {
     assert!(to(&[], "done, @bee built it"));
     assert!(to(&[], "@ann done"));
 }
+
+#[tokio::test]
+async fn an_app_removed_on_another_branch_of_the_list_speaks_no_more() {
+    let w = World::start().await;
+    let [person, first_mac, this_mac, phone] = ["p", "one", "two", "phone"].map(Identity::generate);
+    let me = pairing::read_only(w.home.path()).unwrap().unwrap()["identity"].clone();
+    let mut kept = Devices {
+        person: person.clone(),
+        links: vec![],
+    };
+    for mac in [&first_mac, &this_mac] {
+        kept.add(&person, (&mac.pk, mac.xpk.as_deref().unwrap()), "desktop");
+    }
+    let mine = (me["pk"].as_str().unwrap(), me["xpk"].as_str().unwrap());
+    kept.add(&person, mine, "computer");
+    w.pair(&kept.links, &person);
+    let app = w.app_of(&person, &this_mac, crate::store::now_ms());
+    w.run("turn-app", &json!({ "app": app })).await.unwrap();
+
+    let mut branch = Devices {
+        person: person.clone(),
+        links: kept.links.clone(),
+    };
+    branch.link(&person, json!({ "op": "revoke", "device": this_mac.pk }));
+    kept.add(
+        &first_mac,
+        (&phone.pk, phone.xpk.as_deref().unwrap()),
+        "phone",
+    );
+    let take = |d: &Devices| {
+        pairing::take_device_list(w.home.path(), &d.links, crate::store::now_ms()).unwrap()
+    };
+    assert_eq!(take(&kept), pairing::Taken::Longer);
+    assert_eq!(take(&branch), pairing::Taken::Split);
+    let other = Identity::generate("other");
+    kept.add(
+        &first_mac,
+        (&other.pk, other.xpk.as_deref().unwrap()),
+        "phone",
+    );
+    assert_eq!(take(&kept), pairing::Taken::Longer);
+    assert!(!pairing::list_split(w.home.path()));
+
+    let m = w.message(&w.owner, "qqqqqqqqqqqqqqqq", "still me?");
+    let p = w.asked(&w.owner, "submit", Some(&this_mac), &m);
+    assert_eq!(w.run("turn-submit", &p).await, Err("not_here"));
+}

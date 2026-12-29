@@ -5,10 +5,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentSession, runAgent } from "../src/agent.ts";
-import { outgrownCache } from "../src/agent/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { saveIdentity } from "../src/config.ts";
-import { changeCache, readBase } from "../src/config/cache.ts";
+import { changeCache, outgrownCache, readBase } from "../src/config/cache.ts";
 
 const keepBase = (roomId: string, base: FoldBase) => changeCache(roomId, { kind: "keepBase", base });
 import * as Effect from "effect/Effect";

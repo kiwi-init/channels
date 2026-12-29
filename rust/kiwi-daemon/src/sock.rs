@@ -463,7 +463,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "certified": certified,
         "runtime": "rust",
     }));
-    if m["device"]["split"]["kind"] == "open" {
+    if crate::pairing::list_split(&shared.home) {
         said.insert("listNotes".into(), json!(["split"]));
     }
     said

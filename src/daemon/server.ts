@@ -7,7 +7,7 @@ import { DEFAULT_RELAY, hasKiwiState, home, identitiesIn, loadConfig, loadIdenti
 import { readCursor } from "../config/cursors.ts";
 import { savedIdentityKey } from "../config/identities.ts";
 import type { ListNote } from "@kiwi/core/list-notes.ts";
-import { keepProof, listSplit, saveMachine, takeDeviceList } from "../machine.ts";
+import { adoptedDevice, keepProof, listSplit, saveMachine, takeDeviceList } from "../machine.ts";
 import { isNewerList, listedComputer, readDeviceList, type DeviceLink } from "@kiwi/core/devices.ts";
 import { readMachineCert } from "@kiwi/core/person.ts";
 import { VERSION } from "../version.ts";
@@ -859,7 +859,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
       if (!listedComputer(read.list, m.identity.pk)) throw new Error("that device list doesn't list this computer");
       const kept = m.device?.person.pk === named.pk ? await readDeviceList(m.device.links) : null;
       if (kept?.ok && isNewerList(kept.list, read.list)) throw new Error("this computer already holds a newer device list");
-      const device = { person: named, links: params.links as DeviceLink[] };
+      const device = await adoptedDevice(m, named, params.links as DeviceLink[]);
       paired = m.cert?.pk === named.pk ? { ...m, device } : { identity: m.identity, label: m.label, relay: m.relay, device };
     } else {
       const cert = await readMachineCert(params.cert);
@@ -1116,7 +1116,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
   let relayForget: Promise<unknown> = Promise.resolve();
   const unpairHere = async (): Promise<void> => {
     const m = loadPairedMachine();
-    if (m?.cert || m?.device) {
+    if (m?.cert || m?.device || m?.removedBy) {
       saveMachine({ identity: m.identity, label: m.label, relay: m.relay });
       listRefused = false;
       relayForget = relayForget
