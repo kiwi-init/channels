@@ -495,8 +495,11 @@ impl Supervised {
     fn wake_joined(&self, channel: String, agent: String) {
         let (runners, home) = (self.runners.clone(), self.home.clone());
         let (books, ways) = (self.codex.clone(), self.ways.clone());
+        let since = ways.clock();
         tokio::spawn(async move {
-            let way = ways.open_or_wait(&runners, &home, &channel, &agent).await;
+            let way = ways
+                .open_or_wait(&runners, &home, &channel, &agent, since)
+                .await;
             let crate::seat_wake::Way::Open(mark) = way else {
                 return;
             };
@@ -519,7 +522,7 @@ impl Supervised {
             if settled {
                 ways.settled(&channel, &agent, mark);
             } else {
-                ways.waits(&home, &channel, &agent).await;
+                ways.waits(&home, &channel, &agent, since).await;
             }
         });
     }

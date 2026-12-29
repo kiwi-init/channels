@@ -162,8 +162,12 @@ impl Ways {
         }
     }
 
-    pub(crate) async fn waits(&self, home: &std::path::Path, alias: &str, agent: &str) {
-        self.store.note_wait(alias, agent);
+    pub(crate) fn clock(&self) -> u64 {
+        self.store.wait_clock()
+    }
+
+    pub(crate) async fn waits(&self, home: &std::path::Path, alias: &str, agent: &str, since: u64) {
+        self.store.note_wait(alias, agent, since);
         let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
         let gone = crate::codex_queue::off_thread(move || seat_gone(&home, &seat, &name)).await;
         if gone == Some(true) {
@@ -206,11 +210,12 @@ impl Ways {
         home: &std::path::Path,
         alias: &str,
         agent: &str,
+        since: u64,
     ) -> Way {
         if self.open(home, alias, agent).await {
             return Way::Open(self.store.take_wait(alias, agent));
         }
-        self.waits(home, alias, agent).await;
+        self.waits(home, alias, agent, since).await;
         let looked = tokio::time::Instant::now();
         starts_reading(runners, alias, agent).await;
         tokio::time::sleep_until(looked + WAKE_DELAY).await;
@@ -225,7 +230,6 @@ impl Ways {
     }
 }
 
-/// Whether this computer has no key left for the seat. A config that can't be read says nothing.
 fn seat_gone(home: &std::path::Path, alias: &str, agent: &str) -> bool {
     let Ok(cfg) = crate::hooks::config::load(home) else {
         return false;
@@ -234,9 +238,8 @@ fn seat_gone(home: &std::path::Path, alias: &str, agent: &str) -> bool {
         .and_then(|c| c.get("roomId"))
         .and_then(Value::as_str);
     room.is_none_or(|room| {
-        !crate::session::people::identities_in(home, room)
-            .iter()
-            .any(|n| n == agent)
+        let key = crate::session::join::identity_path(home, room, agent);
+        matches!(key.try_exists(), Ok(false))
     })
 }
 
@@ -813,7 +816,7 @@ mod tests {
             });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
             let before = crate::store::Store::open(&crate::paths::store_path(h)).unwrap();
-            notes.iter().for_each(|n| before.note_wait("main", n));
+            notes.iter().for_each(|n| before.note_wait("main", n, 0));
             drop(before);
             let daemon = crate::Daemon::start(h, crate::Plugins::default())
                 .await
@@ -1085,9 +1088,19 @@ mod tests {
             seats.saved(),
             [r#"["main","codex"]"#, r#"["main","wayless"]"#]
         );
-        seats.sup.ways.waits(home, "main", "gone").await;
+        let ways = &seats.sup.ways;
+        ways.waits(home, "main", "gone", ways.clock()).await;
         assert!(!shared.store.wait_due("main", "gone"));
+        let under_way = ways.clock();
         crate::cmds::run::forget_for_good(&shared, "main", "wayless");
+        ways.waits(home, "main", "wayless", under_way).await;
+        assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
+        let under_way = ways.clock();
+        let harness: &dyn crate::agent::Harness = &*seats.sup;
+        harness.seat_gone("main", "codex", None);
+        ways.waits(home, "main", "codex", under_way).await;
+        assert!(seats.saved().is_empty());
+        ways.waits(home, "main", "codex", ways.clock()).await;
         assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
         crate::session::people::wipe_channel(home, &shared.store, "main").unwrap();
         assert!(seats.saved().is_empty());
