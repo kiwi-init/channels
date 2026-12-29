@@ -200,7 +200,7 @@ export async function resendDue(room: string, now: number, retry: (key: number) 
   changeUnsent(room, (list) => landedOut(list, landed))
   try {
     for (const { key } of unsentIn(room).filter((p) => dueAgain(p, now))) {
-      if (!unsentIn(room).some((p) => p.key === key && p.failed !== undefined)) continue
+      if (!unsentIn(room).some((p) => p.key === key && dueAgain(p, now))) continue
       try {
         await retry(key)
       } catch (err) {

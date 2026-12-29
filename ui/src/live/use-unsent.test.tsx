@@ -121,6 +121,31 @@ describe("a Retry the channel refuses", () => {
     expect(unsentIn(ROOM)).toEqual([])
   })
 
+  test("a line held while another is being sent again doesn't go out after it", async () => {
+    changeUnsent(ROOM, () => [failed, { ...failed, key: 2, id: "send-2" }])
+    const first = Promise.withResolvers<number>()
+    const tried: number[] = []
+    const resending = resendDue(ROOM, Date.now(), async (key) => {
+      tried.push(key)
+      return first.promise
+    })
+    unsentToDraft(ROOM, 2, () => false)
+    first.resolve(9)
+    await resending
+    expect(tried).toEqual([1])
+    expect(unsentIn(ROOM)).toMatchObject([{ key: 1 }, { key: 2, held: true }])
+  })
+
+  test("a held line is still held after a restart", () => {
+    const disk = new Map<string, string>()
+    const on = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) }
+    restoreUnsent(on)
+    changeUnsent(ROOM, () => [failed])
+    unsentToDraft(ROOM, 1, () => false)
+    restoreUnsent(on)
+    expect(unsentIn(ROOM)).toEqual([{ ...failed, held: true }])
+  })
+
   test("Back to draft keeps the line when no doc takes it", () => {
     changeUnsent(ROOM, () => [failed])
     expect(buttons()).toContain("Back to draft")
