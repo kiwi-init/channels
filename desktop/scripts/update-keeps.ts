@@ -45,14 +45,15 @@ if (process.env["CI"] !== "true" || process.env["GITHUB_ACTIONS"] !== "true" || 
 
 const localAppData = process.env["LOCALAPPDATA"] ?? path.join(home, "AppData", "Local");
 
-function installPlace(): string {
-  if (process.platform === "darwin") return "/Applications/Channels.app";
-  if (process.platform === "win32") return path.join(localAppData, "Programs", "Channels");
-  return path.join(home, "Applications", "Channels.AppImage");
+function installPlaces(): [string, ...string[]] {
+  if (process.platform === "darwin") return ["/Applications/Channels.app", path.join(home, "Applications", "Channels.app")];
+  if (process.platform === "win32") return [path.join(localAppData, "Programs", "Channels")];
+  return [path.join(home, "Applications", "Channels.AppImage"), path.resolve(dataDir, "../..", "Channels", "Channels.AppImage")];
 }
 
-const installed = installPlace();
-const already = [installed, path.dirname(dataDir), path.join(home, ".kiwi"), path.join(home, ".channels"), ...legacyDirs(process.platform).map((d) => d.dir)].filter((p) => fs.existsSync(p));
+const places = installPlaces();
+const [installed] = places;
+const already = [...places, path.dirname(dataDir), path.join(home, ".kiwi"), path.join(home, ".channels"), ...legacyDirs(process.platform).map((d) => d.dir)].filter((p) => fs.existsSync(p));
 const items = [...["Channels", RELEASE_ID].map((service) => ({ service, name: "store-key" })), ...LEGACY_NAMES.map((name) => ({ service: `${name} Safe Storage`, name: `${name} Key` }))];
 for (const item of items) if (await Bun.secrets.get(item)) already.push(`the keychain item ${item.service}`);
 if (already.length) throw new Error(`Channels has been on this machine, and this never touches a person's own data: ${already.join(", ")}`);
