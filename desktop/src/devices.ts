@@ -215,7 +215,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       (s, b) => joinList(s, b, device.pk),
       [held().links, ...held().branches].reduce((s, b) => joinList(s, b, device.pk), adoptList(set, links as DeviceLink[], device.pk)),
     );
-    save(next);
+    if (!removed) save(next);
     return next;
   };
 
@@ -539,15 +539,16 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     const links = [...set.links, await nextLink(list, device, body, now())];
     const put = await client.publish(links).catch((err: unknown) => {
       if (body.op !== "revoke" || !(err instanceof AccountError) || err.status !== 409) throw err;
-      const now = held();
-      save({ ...now, branches: addBranch(now.links, now.branches, links, device.pk) ?? now.branches });
+      const since = held();
+      if (!removed) save({ ...since, branches: addBranch(since.links, since.branches, links, device.pk) ?? since.branches });
       throw new Beside(err.message);
     });
     if (put === "branch") {
       await followRelay(client, { ...set, links }, device);
       throw new Beside("your device list changed meanwhile: try again");
     }
-    save(adoptList(set, links, device.pk));
+    const since = held();
+    if (!removed) save([since.links, ...since.branches].reduce((next, l) => joinList(next, l, device.pk), adoptList(set, links, device.pk)));
     return { links, list };
   };
 

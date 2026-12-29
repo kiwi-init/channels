@@ -648,6 +648,14 @@ describe("the wire", () => {
     expect(back.list[0]?.get(1)).toBe(2);
     expect("u" in back).toBe(false);
   });
+
+  test("a value nested deeper than any real one is cut short instead of failing the whole answer", () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 20_000; i++) deep = [deep];
+    const back = fromWire(JSON.parse(JSON.stringify(toWire([{ body: "hi" }, { ev: { links: [{ a: deep }] } }])))) as { body?: string }[];
+    expect(back).toHaveLength(2);
+    expect(back[0]).toEqual({ body: "hi" });
+  });
 });
 
 describe("the window's code holds no channel keys", () => {

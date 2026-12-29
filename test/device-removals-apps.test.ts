@@ -175,6 +175,7 @@ describe("the owner's app", () => {
 });
 
 interface Desk {
+  during: (() => Promise<unknown>) | null;
   host: DeviceHost;
   held: { links: DeviceLink[]; branches: DeviceLink[][]; wiped: boolean; saves: number };
   relay: { links: DeviceLink[]; readers: string[] };
@@ -183,6 +184,7 @@ interface Desk {
 function app(me: Identity, links: DeviceLink[], kept: DeviceLink[], key: Identity | null = null): Desk {
   const held: Desk["held"] = { links, branches: [], wiped: false, saves: 0 };
   const relay: Desk["relay"] = { links: kept, readers: [] };
+  const desk = { during: null } as Desk;
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const { pathname } = new URL(String(input));
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { links: DeviceLink[]; boxes?: object }) : null;
@@ -195,6 +197,9 @@ function app(me: Identity, links: DeviceLink[], kept: DeviceLink[], key: Identit
     if (!body) return Response.json({ user: "dev_x", links: relay.links });
     if (!continuesList(body.links, relay.links)) return Response.json({ error: "that list doesn't extend the one kept" }, { status: 409 });
     relay.links = body.links;
+    const work = desk.during;
+    desk.during = null;
+    await work?.();
     return new Response(null, { status: 204 });
   }) as typeof fetch;
   const host = createDeviceHost({
@@ -213,7 +218,7 @@ function app(me: Identity, links: DeviceLink[], kept: DeviceLink[], key: Identit
     wipe: () => void (held.wiped = true),
     fetchImpl,
   });
-  return { host, held, relay };
+  return Object.assign(desk, { host, held, relay });
 }
 
 describe("the desktop app", () => {
@@ -263,6 +268,20 @@ describe("the desktop app", () => {
       expect(d.held).toMatchObject({ links: removal, branches: [back], wiped: false });
       expect((await d.host.news())?.removed).toBeNull();
     }
+  });
+
+  test("a removal heard while it sends a change of its own stays", async () => {
+    const d = app(desk, longer, longer);
+    await d.host.poll();
+    d.during = async () => {
+      const sent = d.relay.links;
+      d.relay.links = removal;
+      await d.host.list();
+      d.relay.links = sent;
+    };
+    await d.host.renew(box.pk);
+    expect(d.held.links).toEqual(d.relay.links);
+    expect(d.held.branches).toEqual([removal]);
   });
 
   test("a device held back gets no channel book and lists no computer", async () => {
