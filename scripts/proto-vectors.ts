@@ -377,6 +377,11 @@ const events: Record<string, unknown>[] = [
     links: [{ kind: "kiwi-device-link", v: 1, person: pkA, seq: 1, prev: null, at: 5, op: "revoke", device: "d", pk: pkA, sig: "s" }],
     keep: { device: "d", agents: [{ pk: pkA, vouch: "v" }] },
   },
+  {
+    op: "devices",
+    links: [{ kind: "kiwi-device-link", v: 1, person: pkA, seq: 1, prev: null, at: 5, op: "revoke", device: "d", pk: pkA, sig: "s" }],
+    branches: [[{ kind: "kiwi-device-link", v: 1, person: pkA, seq: 1, prev: null, at: 5, op: "revoke", device: "e", pk: pkA, sig: "t" }]],
+  },
   { op: "react", seq: 4, emoji: "👍" },
   { op: "react", seq: 4, emoji: null },
   { op: "msg.edit", seq: 4, body: "fixed" },

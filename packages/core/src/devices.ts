@@ -328,7 +328,7 @@ export function honouredList(list: DeviceList, links: Links, branches: readonly 
 
 export const deniedIn = (set: ListSet, pk: string): boolean => standingIn([set.links, ...set.branches], pk) !== null || heldIn(set.links, set.branches).devices.has(pk);
 
-const BRANCHES_MAX = 16;
+export const DEVICE_BRANCHES_MAX = 16;
 const BRANCHES_PER_DEVICE = 4;
 const BY_PERSON = -1;
 
@@ -375,7 +375,7 @@ export function addBranch(kept: readonly DeviceLink[], branches: readonly Device
   const next = [...branches.filter((b) => !continuesList(links, b)), links];
   const ages = chargedTo(kept, next, me);
   if (ages.at(-1) === Infinity) return null;
-  if (next.length <= BRANCHES_MAX) return next;
+  if (next.length <= DEVICE_BRANCHES_MAX) return next;
   const out = ages.lastIndexOf(Math.max(...ages));
   return out === next.length - 1 ? null : next.filter((_, i) => i !== out);
 }

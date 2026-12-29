@@ -21,6 +21,7 @@ pub fn format_tasks(
     all: bool,
     owner: Option<&str>,
     now: i64,
+    me: Option<&str>,
 ) -> String {
     let tasks: Vec<&Task> = state
         .tasks
@@ -36,15 +37,24 @@ pub fn format_tasks(
         };
     }
     let mut lines: Vec<String> = warning.into_iter().collect();
-    lines.extend(grouped_lines(state, &tasks, "", now));
+    lines.extend(grouped_lines(state, &tasks, me, "", now));
     lines.join("\n")
 }
 
-fn grouped_lines(state: &ChannelState, tasks: &[&Task], indent: &str, now: i64) -> Vec<String> {
+fn grouped_lines(
+    state: &ChannelState,
+    tasks: &[&Task],
+    me: Option<&str>,
+    indent: &str,
+    now: i64,
+) -> Vec<String> {
     ask_groups(state, tasks)
         .into_iter()
         .flat_map(|g| {
-            let mut out = vec![format!("{indent}{}", crate::format::ask_line(g.head))];
+            let mut out = vec![format!(
+                "{indent}{}",
+                crate::format::ask_line(state, g.head, me)
+            )];
             out.extend(
                 g.tasks
                     .into_iter()

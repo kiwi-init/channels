@@ -682,6 +682,18 @@ there, so its agents get in on their own and the app can read its settings. A co
 the list, and then takes asks from your person key or any current approving desktop in it, never a
 phone or another computer.
 
+The relay keeps your device list so your apps can read it: public keys, device names and systems,
+and who added, renewed or removed each device and when, all signed by your own devices. When a
+removal arrives on a list that doesn't continue the kept one, the relay keeps that list too, up to
+16 of them, instead of dropping the removal. It checks the signatures like every other reader, can
+withhold a list but not make one, and learns nothing of a new kind from them. Your apps pass these
+lists on inside your channels, encrypted like any message, so your computers don't ask the relay
+for them. They stay as long as the device list itself, and starting over
+deletes both. The relay's record of a person's computers also holds a copy
+of the lists of the account that vouches for that person key, the one the channel book trusts, so a
+removed device can't reach those computers either and no other account has a say. That copy stays
+with the person key's record.
+
 The kl1 link code and `kiwi pair` are gone. A phone linked with a kl1 code before then still
 holds copies of the person key and its channels' keys; see below.
 

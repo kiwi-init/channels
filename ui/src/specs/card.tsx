@@ -91,7 +91,13 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
           <Title value={spec.title} />
         </p>
         <p className="spec-need-words">
-          “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>
+          {spec.words === null ? (
+            <span className="dimmer">{t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}</span>
+          ) : (
+            <>
+              “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>
+            </>
+          )}
         </p>
         {boxes.length > 0 && (
           <ul className="spec-boxes is-small">

@@ -611,7 +611,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 arg(c, "owner")
             };
             let check = format!("{REVIEW_CHECK}/{room}");
-            let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            let lines = format_tasks(
+                &view.state,
+                &check,
+                flag(c, "all"),
+                owner,
+                now_ms(),
+                Some(&me),
+            );
             seat.lock()
                 .await
                 .read_board(&shared.store, &view.state, &lines)
@@ -641,7 +648,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         arg(c, "owner")
     };
     let check = format!("{REVIEW_CHECK}/{room}");
-    let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    let text = format_tasks(
+        &view.state,
+        &check,
+        flag(c, "all"),
+        owner,
+        now_ms(),
+        Some(&me),
+    );
     seat.lock()
         .await
         .read_board(&shared.store, &view.state, &text)
@@ -1900,7 +1914,9 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .tasks
         .get(&id)
         .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
-    let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages);
+    let me = seat.lock().await.me().to_string();
+    let text =
+        kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages, Some(&me));
     seat.lock()
         .await
         .read_task(&shared.store, &view.state, task)
