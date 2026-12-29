@@ -1,4 +1,5 @@
 use super::rows::Row;
+use std::collections::BTreeSet;
 
 const UNSAVED_KEPT: usize = 1_600;
 
@@ -14,14 +15,25 @@ pub(super) struct Unsaved {
 }
 
 impl Unsaved {
+    pub(super) fn fits(&self, part: &Part) -> bool {
+        let new = part.rows.iter().filter(|m| m.seq > self.kept_to());
+        self.parts.is_empty() || self.len() + new.count() <= UNSAVED_KEPT
+    }
+
     pub(super) fn keep(&mut self, mut part: Part) {
-        let kept_to = self.parts.last().map_or(part.after, |last| last.to);
-        part.after = part.after.max(kept_to);
+        part.after = part.after.max(self.kept_to());
         part.rows.retain(|m| m.seq > part.after);
         self.parts.push(part);
-        while self.parts.len() > 1 && self.len() > UNSAVED_KEPT {
-            self.parts.remove(0);
+    }
+
+    pub(super) fn seen(&mut self, seen: &BTreeSet<i64>) {
+        for part in &mut self.parts {
+            part.rows.retain(|m| !seen.contains(&m.seq));
         }
+    }
+
+    fn kept_to(&self) -> i64 {
+        self.parts.last().map_or(0, |last| last.to)
     }
 
     pub(super) fn read_to(&mut self, seq: i64) {
@@ -41,6 +53,10 @@ impl Unsaved {
         starts.find(|after| *after > seq)
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        self.parts.is_empty()
+    }
+
     pub(super) fn len(&self) -> usize {
         self.parts.iter().map(|part| part.rows.len()).sum()
     }
@@ -48,9 +64,9 @@ impl Unsaved {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rows::rows;
     use super::*;
     use serde_json::json;
+    use std::sync::Arc;
 
     fn part(after: i64, to: i64) -> Part {
         let said = |seq| {
@@ -60,7 +76,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let rows = rows((after + 1..=to).map(said));
+        let rows = (after + 1..=to).map(said).map(Arc::new).collect();
         Part { after, to, rows }
     }
 
@@ -82,13 +98,19 @@ mod tests {
     }
 
     #[test]
-    fn what_was_read_goes_and_the_oldest_part_goes_first() {
+    fn what_was_read_goes_and_nothing_unread_makes_room() {
         let mut unsaved = Unsaved::default();
+        assert!(unsaved.fits(&part(0, 2_000)));
         unsaved.keep(part(0, 1_000));
+        assert!(unsaved.fits(&part(900, 1_600)) && !unsaved.fits(&part(2_000, 2_601)));
         unsaved.keep(part(2_000, 2_600));
-        assert_eq!(unsaved.len(), 1_600);
+        assert!(!unsaved.fits(&part(3_000, 3_001)));
+        unsaved.seen(&BTreeSet::from([1, 2_001]));
+        assert_eq!(unsaved.len(), 1_598);
+        unsaved.read_to(1_000);
+        assert_eq!((unsaved.len(), unsaved.next_from(0)), (599, Some(2_000)));
+        assert!(unsaved.fits(&part(3_000, 3_001)));
         unsaved.keep(part(3_000, 3_001));
-        assert_eq!((unsaved.len(), unsaved.next_from(0)), (601, Some(2_000)));
         unsaved.read_to(2_599);
         assert_eq!(unsaved.after(2_599).map(|p| p.rows.len()), Some(1));
         unsaved.read_to(2_600);

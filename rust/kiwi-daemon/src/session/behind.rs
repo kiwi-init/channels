@@ -304,7 +304,11 @@ impl Session {
         d: &Delivery,
         fetches: bool,
     ) -> Older {
-        self.unsaved.read_to(since);
+        if !self.unsaved.is_empty()
+            && let Ok(Some(read_to)) = store.cursor_read(&self.home, &self.alias, self.me())
+        {
+            self.unsaved.read_to(read_to.min(since));
+        }
         let end = self.open_through();
         if since >= end {
             self.behind.scans.retain(|(of, _)| of != d);
@@ -324,6 +328,7 @@ impl Session {
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
+        self.unsaved.seen(&seen);
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
@@ -490,6 +495,7 @@ impl Session {
             .ok()
             .flatten()
             .unwrap_or(0);
+        self.unsaved.seen(&seen);
         for (_, scan) in &mut self.behind.scans {
             scan.found
                 .retain(|m| m.seq > read_to && !seen.contains(&m.seq));
@@ -866,6 +872,10 @@ pub(crate) mod tests {
         assert!(!ch.rests(&wren).await, "nobody knows what the disk has");
         table("ALTER TABLE away RENAME TO log_base");
         assert!(ch.rests(&wren).await && !wren.lock().await.has_read());
+        table("ALTER TABLE cursors RENAME TO away");
+        let counted = wren.lock().await.unread_count(&ch.store, 5_000).await;
+        assert_eq!(counted.unwrap().0, 0);
+        table("ALTER TABLE away RENAME TO cursors");
         let u = ch.look(&wren, &for_me()).await;
         assert_eq!((seqs(&u), u.open), (vec![11], false));
         ch.take(&wren, &u, None).await;
@@ -884,10 +894,14 @@ pub(crate) mod tests {
     }
 
     impl Channel {
-        async fn moves_on(&self, upto: i64) -> i64 {
+        fn says(&self, upto: i64) {
             let from = self.kept.lock().unwrap().envs.len() as i64 + 1;
             let more = (from..=upto).map(|seq| envelope(&self.ash, &self.key, seq, "said more"));
             self.kept.lock().unwrap().envs.extend(more);
+        }
+
+        async fn moves_on(&self, upto: i64) -> i64 {
+            self.says(upto);
             self.trimmed().await
         }
 
@@ -950,6 +964,42 @@ pub(crate) mod tests {
         assert_eq!(wren.lock().await.unsaved.len(), 690 + 300);
         newest_first(&ch.reads_all(&wren).await, base, 2_800);
         assert_eq!(ch.cursor(), 2_800);
+    }
+
+    #[tokio::test]
+    async fn a_kept_message_shown_ahead_of_the_cursor_does_not_come_again() {
+        let ch = Channel::chatter(700, &[12]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let base = ch.moves_on(850).await;
+        ch.kept.lock().unwrap().oldest = base;
+        assert!(ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 10);
+        let mut got = ch.reads_all(&wren).await;
+        got.sort();
+        let left: Vec<i64> = (11..=850).filter(|seq| *seq != 12).collect();
+        assert_eq!(got, left);
+    }
+
+    #[tokio::test]
+    async fn a_session_with_too_many_unread_messages_to_keep_stays_awake() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        ch.sleeps(&wren).await;
+        for (upto, rests) in [(1_800, true), (2_600, false)] {
+            ch.says(upto);
+            if !rests {
+                ch.kept.lock().unwrap().oldest = 701;
+            }
+            wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+            assert_eq!(ch.rests(&wren).await, rests, "{upto}");
+        }
+        let here = wren.lock().await.open_through();
+        newest_first(&ch.reads_all(&wren).await, here, 2_600);
+        assert!(ch.rests_in_the_end(&wren).await);
     }
 
     #[tokio::test]

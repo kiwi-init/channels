@@ -147,8 +147,9 @@ impl Session {
             .unopened
             .first_after(after)
             .is_some_and(|seq| seq <= to);
-        match lost.is_subset(&had) && public && !waits {
-            true => Rest::Goes(Some(Part { after, to, rows })),
+        let part = Part { after, to, rows };
+        match lost.is_subset(&had) && public && !waits && self.unsaved.fits(&part) {
+            true => Rest::Goes(Some(part)),
             false => Rest::Stays,
         }
     }
@@ -254,7 +255,7 @@ impl Session {
         let mut next = self.open_rows(rows);
         next.extend(others);
         next.sort_by_key(|m| m.seq);
-        self.log = Some(rows::rows(next));
+        self.log = Some(self.pool.rows(next));
     }
 
     pub(super) fn note_waiting(&mut self, store: &Store) -> bool {

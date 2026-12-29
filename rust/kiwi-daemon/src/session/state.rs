@@ -8,7 +8,7 @@ use super::cache::Change;
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
-use super::rows::{self, Row};
+use super::rows::{self, Pool, Row};
 use super::unopened::{Rest, Unopened};
 use super::unsaved::Unsaved;
 use crate::store::Store;
@@ -103,7 +103,7 @@ impl Kept {
             return None;
         }
         let state = self.open.step(batch, now)?;
-        self.messages.extend(rows::rows(batch.iter().cloned()));
+        self.messages.extend(session.pool.rows_of(batch));
         Some(state)
     }
 }
@@ -151,6 +151,7 @@ pub struct Session {
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
     pub(super) unsaved: Unsaved,
+    pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
     pub(super) start_missing: bool,
@@ -202,6 +203,7 @@ impl Session {
     pub fn new(alias: &str, home: PathBuf, access: Access) -> Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
         Session {
+            pool: Pool::of(&access.room),
             alias: alias.to_string(),
             keys: Some(home.clone()),
             home,
@@ -281,7 +283,7 @@ impl Session {
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
-        rows::tidy();
+        self.pool.tidy();
         true
     }
 
@@ -316,7 +318,7 @@ impl Session {
         match m {
             Some(m) => {
                 let log = self.log.get_or_insert_with(Vec::new);
-                log.extend(rows::rows([m]));
+                log.extend(self.pool.rows(vec![m]));
                 self.held = seq;
             }
             None => self.owe(seq),
@@ -420,7 +422,8 @@ impl Session {
                 .map(one_copy);
             self.partial |= self.covers_sealed();
         }
-        self.log = Some(rows::rows(self.open_rows(cached)));
+        let opened = self.open_rows(cached);
+        self.log = Some(self.pool.rows(opened));
         self.recall_unopened(loaded.unopened);
         Ok(())
     }
@@ -512,7 +515,7 @@ impl Session {
         self.behind.rebuilt();
         self.outgrown = false;
         self.aside = false;
-        self.log = Some(rows::rows(messages));
+        self.log = Some(self.pool.rows(messages));
     }
 
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
@@ -536,7 +539,7 @@ impl Session {
                 self.outgrown = false;
                 self.saved = self.held;
                 self.start_missing = false;
-                self.log = Some(rows::rows(whole));
+                self.log = Some(self.pool.rows(whole));
             } else {
                 self.held = before;
                 self.refused = true;
@@ -626,12 +629,13 @@ impl Session {
             if hole {
                 let mut by_seq: std::collections::BTreeMap<i64, Row> =
                     next.into_iter().map(|m| (m.seq, m)).collect();
-                by_seq.extend(rows::rows(fresh_msgs).into_iter().map(|m| (m.seq, m)));
+                by_seq.extend(self.pool.rows(fresh_msgs).into_iter().map(|m| (m.seq, m)));
                 next = by_seq.into_values().collect();
                 self.start_missing = true;
             } else {
                 let top = next.last().map_or(0, |m| m.seq);
-                next.extend(rows::rows(fresh_msgs.into_iter().filter(|m| m.seq > top)));
+                let newer = fresh_msgs.into_iter().filter(|m| m.seq > top).collect();
+                next.extend(self.pool.rows(newer));
             }
             self.log = Some(next);
             self.fetched = true;
@@ -708,7 +712,7 @@ impl Session {
         self.kept = Some(Kept {
             open,
             base: self.base.clone(),
-            messages: rows::rows(messages.iter().cloned()),
+            messages: self.pool.rows_of(messages),
             roster: roster.clone(),
             rooms_floor,
             guard_floor,
@@ -979,7 +983,7 @@ impl Session {
         let messages = rows::messages(&next);
         self.log = Some(next);
         self.kept = None;
-        rows::tidy();
+        self.pool.tidy();
         Some(messages)
     }
 
