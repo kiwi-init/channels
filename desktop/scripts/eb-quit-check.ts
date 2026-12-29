@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { payloadOf, shippedApp } from "./eb-app.ts";
-import { killAll, launch } from "./eb-drive.ts";
+import { launch } from "./eb-drive.ts";
 import { homeKeychain } from "./eb-home-keychain.ts";
-import { ending, freezeInstall, halfMade, mainLog, probing, processes, quitFrozen, whyNot, type Look, type Proc } from "./eb-install-moment.ts";
+import { freezeInstall, halfMade, Launch, mainLog, outlived, probing, whyNot, type Proc } from "./eb-install-moment.ts";
 
 const given = resolve(process.argv[2] ?? "");
 if (!existsSync(given)) {
@@ -52,68 +52,58 @@ async function quitAt(moment: Moment, tries = TRIES): Promise<string[]> {
   mkdirSync(join(home, "Library", "Application Support"), { recursive: true });
   const dropKeychain = homeKeychain(home);
   const child = launch(join(macos, read("CFBundleExecutable")), { ...process.env, HOME: home });
-  const groups = new Set<number>([child.pid!]);
-  const look = (): Proc[] => {
-    const all = processes();
-    for (const p of all) if (p.ppid === child.pid) groups.add(p.pgid);
-    return all.filter((p) => p.pid !== process.pid && !ending(p) && (groups.has(p.pgid) || p.cmd.includes(app)));
-  };
+  const opened = { root: child.pid!, mark: basename(tmp), ended: () => child.exitCode !== null || child.signalCode !== null };
+  const ours = new Launch(opened);
   const runtime = join(macos, existsSync(join(macos, "bun")) ? "bun" : "main");
-  const main = (ours: Proc[]): boolean => ours.some((p) => p.cmd.includes(runtime) && !building(p) && !probing(p) && !daemon(p));
-  let missed: Exclude<Look, { kind: "frozen" }> | null = null;
-  let frozen = false;
-  if (moment.kind === "unpacking") {
-    const seen = await freezeInstall(child.pid!, home, START_MS, onAppBun);
-    frozen = seen.kind === "frozen";
-    if (seen.kind === "frozen") quitFrozen(child.pid!, seen.probe);
-    else missed = seen;
-  } else {
-    const began = Date.now();
-    let buildAt: number | null = null;
-    let up = false;
-    let due = false;
-    while (!due && Date.now() - began < START_MS) {
-      const ours = look();
-      up ||= main(ours);
-      if (buildAt === null && ours.some(building)) buildAt = Date.now();
-      due = up && moment.due(ours, buildAt);
-      if (!due) await later(20);
+  const main = (seen: Proc[]): boolean => seen.some((p) => p.cmd.includes(runtime) && !building(p) && !probing(p) && !daemon(p));
+  let again = false;
+  try {
+    let probe: Proc | null = null;
+    if (moment.kind === "unpacking") {
+      const look = await freezeInstall(opened, ours, home, START_MS, onAppBun);
+      if (look.kind === "frozen") probe = look.probe;
+      else {
+        again = look.kind === "missed" && tries > 1;
+        if (again) console.log(`${whyNot(look, home)}\ntrying again with a fresh home`);
+        else problems.push(whyNot(look, home));
+      }
+    } else {
+      const began = Date.now();
+      let buildAt: number | null = null;
+      let up = false;
+      let due = false;
+      while (!due && !opened.ended() && Date.now() - began < START_MS) {
+        const seen = ours.look();
+        up ||= main(seen);
+        if (buildAt === null && seen.some(building)) buildAt = Date.now();
+        due = up && moment.due(seen, buildAt);
+        if (!due) await later(20);
+      }
+      if (!due)
+        problems.push(`${up ? "the app never got to this moment" : "the app's bun process didn't start"} in ${((Date.now() - began) / 1000).toFixed(1)}s. The end of main.log:\n${mainLog(home)}`);
     }
-    if (!due) problems.push(`${up ? "the app never got to this moment" : "the app's bun process didn't start"} in ${START_MS / 1000}s. The end of main.log:\n${mainLog(home)}`);
-  }
-  const again = missed?.kind === "missed" && tries > 1;
-  if (missed && again) console.log(`${whyNot(missed, home)}\ntrying again with a fresh home`);
-  else if (missed) problems.push(whyNot(missed, home));
-  const sentAt = Date.now();
-  if (!frozen) {
-    try {
-      process.kill(-child.pid!, "SIGTERM");
-    } catch {
-      // The group is gone already: the app exited on its own, which the problems above report.
+    const sentAt = Date.now();
+    ours.quit((p) => installing(p) || p.pid === probe?.pid);
+    let seen = ours.look();
+    while (main(seen) && Date.now() - sentAt < QUIT_MS) {
+      await later(20);
+      seen = ours.look();
     }
+    const quitIn = Date.now() - sentAt;
+    if (main(seen)) problems.push(`the app's bun was still running ${(quitIn / 1000).toFixed(1)}s after SIGTERM`);
+    const left = new Map<number, string>();
+    for (const end = Date.now() + AFTER_MS; Date.now() < end; await later(20)) for (const p of outlived(ours, probe, installing)) left.set(p.pid, short(p));
+    if (left.size) problems.push(`part of the CLI install outlived the app: ${[...left.values()].join(" | ")}`);
+    const files = halfMade(home);
+    if (files.length) problems.push(`a half-made CLI stayed behind: ${files.join(", ")}`);
+    if (!again && !problems.length)
+      console.log(`quit ${moment.name}: the app was gone ${(quitIn / 1000).toFixed(1)}s after SIGTERM, no part of the CLI install outlived it and no half-made file stayed`);
+  } finally {
+    ours.end();
+    dropKeychain();
+    rmSync(home, { recursive: true, force: true });
   }
-  let ours = look();
-  while (main(ours) && Date.now() - sentAt < QUIT_MS) {
-    await later(20);
-    ours = look();
-  }
-  const quitIn = Date.now() - sentAt;
-  if (main(ours)) problems.push(`the app's bun was still running ${(quitIn / 1000).toFixed(1)}s after SIGTERM`);
-  const outlived = new Map<number, string>();
-  for (const end = Date.now() + AFTER_MS; Date.now() < end; await later(20)) for (const p of look().filter(installing)) outlived.set(p.pid, short(p));
-  if (outlived.size) problems.push(`part of the CLI install outlived the app: ${[...outlived.values()].join(" | ")}`);
-  const files = halfMade(home);
-  if (files.length) problems.push(`a half-made CLI stayed behind: ${files.join(", ")}`);
-  killAll(
-    processes()
-      .filter((p) => p.pid !== process.pid && !ending(p) && (groups.has(p.pgid) || p.cmd.includes(app) || p.cmd.includes(home)))
-      .map((p) => p.pid),
-  );
-  dropKeychain();
-  rmSync(home, { recursive: true, force: true });
-  if (again) return [...problems.map((p) => `quit ${moment.name}: ${p}`), ...(await quitAt(moment, tries - 1))];
-  if (!problems.length) console.log(`quit ${moment.name}: the app was gone ${(quitIn / 1000).toFixed(1)}s after SIGTERM, no part of the CLI install outlived it and no half-made file stayed`);
-  return problems.map((p) => `quit ${moment.name}: ${p}`);
+  return [...problems.map((p) => `quit ${moment.name}: ${p}`), ...(again ? await quitAt(moment, tries - 1) : [])];
 }
 
 const problems: string[] = [];
