@@ -1681,7 +1681,7 @@ pub fn message_head(
         Some(spec) => {
             let same = re.len() == 1 && re[0] == spec.ask;
             format!(
-                " comment on #{}'s spec{}",
+                " about #{}'s spec{}",
                 spec.ask,
                 if same { "" } else { reply_to.as_str() }
             )
@@ -1690,13 +1690,17 @@ pub fn message_head(
     };
     // Which room, once there's more than one: every chat line then says it, general included.
     let room = match state {
-        Some(st) if !event && st.rooms.len() > 1 => {
+        Some(st) if !event && st.rooms.values().filter(|r| r.spec.is_none()).count() > 1 => {
             let id = st
                 .room_of
                 .get(&m.seq)
                 .map(String::as_str)
                 .or(m.room.as_deref())
                 .unwrap_or(GENERAL_ROOM);
+            let id = match st.rooms.get(id) {
+                Some(r) if r.spec.is_some() => GENERAL_ROOM,
+                _ => id,
+            };
             if id.is_empty() {
                 String::new()
             } else {
@@ -1991,7 +1995,9 @@ fn take_spec(m: &Message, state: Option<&ChannelState>, me: Option<&str>) -> Str
     {
         return String::new();
     }
-    if state.lead.as_deref() == Some(me) || free_agents(state, None).iter().any(|a| a == me) {
+    if state.lead.as_deref() == Some(me) {
+        format!("; that's the go-ahead, so get its agents working now: kiwi spec start {ask}")
+    } else if free_agents(state, None).iter().any(|a| a == me) {
         format!("; it waits for an agent, so take it now: kiwi spec start {ask}")
     } else {
         String::new()

@@ -13,7 +13,7 @@ import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
-import { boxesOf, commentsOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
+import { boxesOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
 
 export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
@@ -27,7 +27,6 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
   const { go } = useAct()
   const line = stageLine(channel, spec)
   const who = workersOf(channel, spec)
-  const said = commentsOf(channel, spec).length
   const open = (part: "spec" | "inside" | "result") => go({ to: "spec", ask: spec.ask, part })
   return (
     <div className={cx("spec-card", `is-${spec.stage}`, spec.changed && "is-changed")}>
@@ -55,7 +54,6 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
         <span className="spec-card-meta">
           <span className={line.tone}>{line.word}</span>
           <span>{line.line}</span>
-          {said > 0 && <span className="num">{t("specs.card.comments", { count: said })}</span>}
         </span>
       </button>
     </div>
@@ -115,7 +113,7 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
               {t("specs.card.approve")}
             </button>
             <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
-              {t("specs.card.read.and.comment")}
+              {t("specs.card.read")}
             </button>
             <span className="spec-need-hint">{t("specs.card.starts.when.free")}</span>
           </>

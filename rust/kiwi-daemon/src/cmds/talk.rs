@@ -659,7 +659,7 @@ fn parse_where(raw: Option<&str>) -> Result<Where, String> {
     }
     if places.len() > 1 {
         return Err(format!(
-            "--to names one place ({} are two): #general, #room, T7, @name or #123",
+            "--to names one place ({} are two): #general, T7, @name or #123",
             places.join(" and ")
         ));
     }
