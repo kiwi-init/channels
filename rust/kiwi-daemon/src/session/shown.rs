@@ -30,6 +30,7 @@ enum Source {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StepLook {
+    made: i64,
     at: i64,
     step: Option<String>,
     landing: bool,
@@ -39,6 +40,7 @@ struct StepLook {
 struct Look {
     seen: i64,
     number: Option<i64>,
+    made: i64,
     at: i64,
     source: Source,
 }
@@ -54,12 +56,14 @@ pub(super) struct Looks {
     tasks: BTreeMap<i64, Vec<Look>>,
     steps: BTreeMap<i64, Vec<StepLook>>,
     own: Vec<Own>,
+    made: i64,
 }
 
 #[derive(Default)]
 struct Counted {
     generation: String,
     count: i64,
+    made: i64,
     looks: HashMap<String, Looks>,
 }
 
@@ -68,6 +72,7 @@ struct Read {
     home: PathBuf,
     key: String,
     who: String,
+    made: i64,
     alive: BTreeSet<i64>,
     looks: Vec<(i64, Look)>,
     step: Option<(i64, StepLook)>,
@@ -116,6 +121,12 @@ impl Reads {
         self.unprinted.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    fn made(&self) -> i64 {
+        let mut now = self.counted();
+        now.made += 1;
+        now.made
+    }
+
     pub(crate) fn hand_out(&self, looked: &Looked) -> Option<String> {
         let reads = Some(looked.take()).filter(|r| !r.is_empty())?;
         let token = random_b64(12);
@@ -142,18 +153,22 @@ impl Reads {
             home,
             key,
             who,
+            made,
             alive,
             looks: seen,
             step,
         } = read;
         let kept = self.keep(&home, &key, |looks, at| {
-            looks.tasks.retain(|id, _| alive.contains(id));
-            looks.steps.retain(|id, _| alive.contains(id));
+            if made > looks.made {
+                looks.made = made;
+                looks.tasks.retain(|id, _| alive.contains(id));
+                looks.steps.retain(|id, _| alive.contains(id));
+            }
             for (task, look) in seen {
-                looks.note(task, Look { at, ..look });
+                looks.note(task, Look { made, at, ..look });
             }
             if let Some((task, look)) = step {
-                looks.note_step(task, StepLook { at, ..look });
+                looks.note_step(task, StepLook { made, at, ..look });
             }
         });
         not_counted(kept, &who);
@@ -218,6 +233,7 @@ fn not_counted(kept: std::io::Result<i64>, who: &str) {
 impl StepLook {
     fn of(task: &Task) -> StepLook {
         StepLook {
+            made: 0,
             at: 0,
             step: current_step(task.steps.as_deref()).map(|s| s.id.clone()),
             landing: task.state == TaskState::Landing,
@@ -228,11 +244,16 @@ impl StepLook {
 impl Looks {
     fn note(&mut self, task: i64, look: Look) {
         let looks = self.tasks.entry(task).or_default();
-        if looks.last().is_some_and(|l| {
-            (l.seen, l.number) == (look.seen, look.number)
-                && (l.source == look.source || look.source == Source::Board)
-        }) {
-            return;
+        if let Some(last) = looks.last_mut() {
+            if last.made > look.made {
+                return;
+            }
+            if (last.seen, last.number) == (look.seen, look.number)
+                && (last.source == look.source || look.source == Source::Board)
+            {
+                last.made = look.made;
+                return;
+            }
         }
         looks.push(look);
         let over = looks.len().saturating_sub(LOOKS_KEPT);
@@ -241,11 +262,14 @@ impl Looks {
 
     fn note_step(&mut self, task: i64, look: StepLook) {
         let looks = self.steps.entry(task).or_default();
-        if looks
-            .last()
-            .is_some_and(|l| (&l.step, l.landing) == (&look.step, look.landing))
-        {
-            return;
+        if let Some(last) = looks.last_mut() {
+            if last.made > look.made {
+                return;
+            }
+            if (&last.step, last.landing) == (&look.step, look.landing) {
+                last.made = look.made;
+                return;
+            }
         }
         looks.push(look);
         let over = looks.len().saturating_sub(LOOKS_KEPT);
@@ -291,10 +315,12 @@ impl Looks {
         let look = Look {
             seen,
             number: None,
+            made: 0,
             at: 0,
             source: Source::Task(round),
         };
         let step = StepLook {
+            made: 0,
             at: 0,
             step,
             landing: true,
@@ -303,6 +329,7 @@ impl Looks {
             tasks: BTreeMap::from([(task, vec![look])]),
             steps: BTreeMap::from([(task, vec![step])]),
             own: vec![],
+            made: 0,
         }
     }
 
@@ -401,6 +428,7 @@ impl Session {
             let look = Look {
                 seen: seen_by(state.numbered.unwrap_or_default(), task),
                 number: assignment_of(state.numbered, task),
+                made: 0,
                 at: 0,
                 source,
             };
@@ -411,6 +439,7 @@ impl Session {
             home: self.home.clone(),
             key: self.looks_key(&session),
             who: self.reader(),
+            made: store.reads.made(),
             alive: alive.map(|(id, _)| *id).collect(),
             looks: looks.collect(),
             step: steps,

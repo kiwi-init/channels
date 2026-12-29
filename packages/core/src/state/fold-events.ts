@@ -20,7 +20,7 @@ import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
 import { leadCheckpointKey, leadCheckpointKeyRefusal } from "./lead.ts";
 import { addRelease, applyGithub, dropRelease, prKey, repoKey, type GithubPr, type GithubState } from "./github.ts";
-import { branchLinks, prLinks, prOfTask } from "../prs.ts";
+import { branchLinks, openHeads, prLinks, prOfTask } from "../prs.ts";
 import { recordedRuns } from "../review-check.ts";
 import { approvedAt, sameHead } from "../stage.ts";
 import { reposOf } from "./repos.ts";
@@ -184,11 +184,6 @@ function keepApproval(c: FoldCtx, task: Task, kept: KeptEvidence, mark: StepMark
   }
   const pr = prOfTask(c.github, c.branchPrefix, task);
   if (pr?.sha && pr.state === "open") approvalHoldsAgain(task, pr.sha, mark);
-}
-
-function linkedHead(c: FoldCtx, task: Task): string | undefined {
-  const pr = prOfTask(c.github, c.branchPrefix, task);
-  return pr?.state === "open" ? pr.sha || undefined : undefined;
 }
 
 function membersOnly(c: FoldCtx, member: FoldMember, m: Message, ev: { members: RoomMember[]; dm?: true; self?: true }, known: Room | undefined): string | null {
@@ -911,9 +906,10 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const linked = linkedHead(c, task);
       const verdictWrong =
-        (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender) ?? firstApprovalRefusal(c.numbered, task, ev, sender.person, linked);
+        (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ??
+        judgeRefusal(c.numbered, task, ev, sender) ??
+        firstApprovalRefusal(c.numbered, task, ev, sender.person, () => openHeads(c.github, c.branchPrefix, task));
       if (verdictWrong) {
         reject(verdictWrong);
         break;
@@ -956,7 +952,8 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
               : { kind: "withdrawn", seq: m.seq };
       const judge = review ? mayFinish : isPerson(member) || lead;
       if (!open && lands && state === "landing" && judge) {
-        const head = ev.at?.trim() || linked;
+        const linked = prOfTask(c.github, c.branchPrefix, task);
+        const head = ev.at?.trim() || (linked?.state === "open" ? linked.sha : undefined);
         task.rounds.push({
           n: (task.rounds.at(-1)?.n ?? 0) + 1,
           ...(head ? { at: head } : {}),

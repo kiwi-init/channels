@@ -4,7 +4,7 @@ use super::shown::{Looks, Round, Started, UnknownStart, round_of};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
-use kiwi_core::prs::linked_head;
+use kiwi_core::prs::open_heads;
 use kiwi_core::state::assignments::{ends, first_approval, landing_step, seen_by};
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
@@ -197,12 +197,40 @@ fn shown(ev: &Value, numbered: i64, task: &Task, looks: &Looks, reads: i64) -> S
     }
 }
 
-fn at_head(shown: Shown, said: Option<&str>, asked: Option<&str>, head: &str) -> Shown {
-    match (said, asked) {
-        (Some(s), _) if s != head => Shown::Older,
-        (_, Some(a)) if a != head => Shown::Older,
-        (None, None) if matches!(shown, Shown::Now) => Shown::Never,
-        _ => shown,
+enum Commit {
+    Named(String),
+    Offered(String),
+    Other(String),
+}
+
+impl Commit {
+    fn text(&self) -> &str {
+        match self {
+            Commit::Named(at) | Commit::Offered(at) | Commit::Other(at) => at,
+        }
+    }
+}
+
+fn commit_of(
+    id: &str,
+    heads: &[String],
+    said: Option<&str>,
+    at: Option<&str>,
+) -> Result<Commit, SendError> {
+    let clash = said.is_some() && at.is_some() && said != at;
+    match (said.or(at), heads) {
+        (Some(c), []) if !clash => Ok(Commit::Named(c.to_string())),
+        (Some(c), []) => Ok(Commit::Other(c.to_string())),
+        (Some(c), _) if !clash && heads.iter().any(|h| h == c) => Ok(Commit::Named(c.to_string())),
+        (Some(_), _) => Ok(Commit::Other(heads.join(" and "))),
+        (None, [head]) => Ok(Commit::Offered(head.clone())),
+        (None, []) => Err(rejected(format!(
+            "{id} lands in steps and no commit is known for it, so nothing was sent: open a review round first with `kiwi task review {id} --at COMMIT`, or name the commit you approve with `--at COMMIT`"
+        ))),
+        (None, _) => Err(rejected(format!(
+            "{id} has open pull requests at {}, so nothing was sent: name the commit you approve with `--at COMMIT`",
+            heads.join(" and ")
+        ))),
     }
 }
 
@@ -224,34 +252,36 @@ impl Session {
         let at = ev["at"].as_str().map(str::trim).filter(|a| !a.is_empty());
         let at = at.map(str::to_string);
         let first = first_approval(task, &Ev(&ev));
-        let head = match first {
+        let stated = match from.as_ref().and_then(Caller::stated) {
+            Some(stated) => Some(said(stated).ok_or_else(|| {
+                rejected(format!(
+                    "\"{stated}\" isn't what `--seen` takes: use the value Kiwi named for {id}"
+                ))
+            })?),
+            None => None,
+        };
+        let commit = match first {
             true => {
-                let linked = linked_head(&state.github, state.branch_prefix.as_deref(), task);
-                let head = linked.map(str::to_string).or_else(|| at.clone());
-                Some(head.ok_or_else(|| {
-                    rejected(format!(
-                        "{id} lands in steps and no commit is known for it, so nothing was sent: open a review round first with `kiwi task review {id} --at COMMIT`, or name the commit you approve with `--at COMMIT`"
-                    ))
-                })?)
+                let heads = open_heads(&state.github, state.branch_prefix.as_deref(), task);
+                let said = match &stated {
+                    Some((_, Target::Head(head))) => Some(head.as_str()),
+                    _ => None,
+                };
+                Some(commit_of(&id, &heads, said, at.as_deref())?)
             }
             false => None,
         };
-        let mut said_head = None;
-        let shown = match from.as_ref().and_then(Caller::stated) {
-            Some(stated) => {
-                let (seen, target) = said(stated).ok_or_else(|| {
-                    rejected(format!(
-                        "\"{stated}\" isn't what `--seen` takes: use the value Kiwi named for {id}"
-                    ))
-                })?;
+        let head = commit.as_ref().map(Commit::text);
+        let shown = match stated {
+            Some((seen, target)) => {
                 let stepless = !matches!(target, Target::Step(_));
-                let misplaced = matches!(target, Target::Head(_)) && !first;
+                let misplaced = match target {
+                    Target::Head(_) => !first,
+                    Target::Step(_) => step_now(&ev, task).is_none(),
+                    Target::Owner | Target::Round(_) => false,
+                };
                 let (round, step) = match target {
-                    Target::Owner => (None, None),
-                    Target::Head(at) => {
-                        said_head = Some(at);
-                        (None, None)
-                    }
+                    Target::Owner | Target::Head(_) => (None, None),
                     Target::Round(r) => (Some(r), None),
                     Target::Step(s) => (None, Some(s)),
                 };
@@ -273,24 +303,25 @@ impl Session {
                 (None, _) | (_, Started::Unknown(_)) => Shown::Never,
             },
         };
-        let shown = match &head {
-            Some(h) => at_head(shown, said_head.as_deref(), at.as_deref(), h),
-            None => shown,
+        let shown = match (&commit, shown) {
+            (Some(Commit::Other(_)), _) => Shown::Older,
+            (Some(Commit::Offered(_)), Shown::Now) => Shown::Never,
+            (_, shown) => shown,
         };
         match shown {
             Shown::Now => {}
             Shown::Older => {
                 return Err(reread(
                     "You haven't",
-                    &standing(&ev, numbered, task, head.as_deref()),
+                    &standing(&ev, numbered, task, head),
                     task.id,
                 ));
             }
             Shown::Never => {
-                let question = question(&ev, numbered, task, head.as_deref());
+                let question = question(&ev, numbered, task, head);
                 let text = format!(
                     "this terminal hasn't shown {id} as it is now, so nothing was sent. {}. Read it with `kiwi task show {id}` and decide again here, or say that this is what you decide on: `--seen {}`",
-                    standing(&ev, numbered, task, head.as_deref()),
+                    standing(&ev, numbered, task, head),
                     question.seen
                 );
                 if let Some(Caller::Command { asked, .. }) = &from {
@@ -338,11 +369,14 @@ mod tests {
                 Target::Round(round(3, Some("run:a/b@1"))),
             ),
             ("12:s2", 12, Target::Step("s2".into())),
+            ("12:@abc", 12, Target::Head("abc".into())),
         ] {
             assert_eq!(word(seen, &open), text);
             assert_eq!(said(text), Some((seen, open)));
         }
-        for bad in ["", "x", "12:", "12:x", "12:2@", ":2@abc", "12:s", ":s1"] {
+        for bad in [
+            "", "x", "12:", "12:x", "12:2@", ":2@abc", "12:s", ":s1", "12:@",
+        ] {
             assert_eq!(said(bad), None, "{bad}");
         }
     }

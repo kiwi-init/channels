@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { EVENT_OPS_VERSION, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
+import { EVENT_OPS_VERSION, GITHUB_CLOSED_KEEP_MS, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
 import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
 import { landingStep, seenBy } from "@kiwi/core/state/assignments.ts";
 
@@ -12,6 +12,7 @@ const facts = (path: string, head = HEAD) => ({ path, branch: null, head, subjec
 const ids: Record<string, Identity> = {};
 let roster: Roster;
 let seq = 0;
+let clock = 0;
 let log: Message[] = [];
 
 beforeAll(async () => {
@@ -22,14 +23,15 @@ beforeAll(async () => {
 
 beforeEach(() => {
   seq = 0;
+  clock = 0;
   log = [];
 });
 
 async function raw(from: string, ev: Event, ops = NUMBERED_OPS): Promise<number> {
   seq++;
-  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ops, ev });
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: clock + seq, ops, ev });
   expect([ev, wellFormed(p)]).toEqual([ev, true]);
-  log.push({ ...p, seq, rts: seq, sigOk: await verify(p) });
+  log.push({ ...p, seq, rts: clock + seq, sigOk: await verify(p) });
   return seq;
 }
 
@@ -791,8 +793,8 @@ describe("a person's decision", () => {
   });
 
   describe("on a task that lands in steps and was never in review", () => {
-    const head = (id: number, sha: string, open = true): Promise<number> =>
-      send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, state: open ? "open" : "closed", merged: false, branch: `T${id}-ship`, sha, at: seq }] });
+    const head = (id: number, sha: string, open = true, number = 7, branch = `T${id}-ship`): Promise<number> =>
+      send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number, state: open ? "open" : "closed", merged: false, branch, sha, at: clock + seq }] });
     const landing = async (): Promise<number> => {
       await send("jon", { op: "repos.set", repos: ["o/r"] });
       await send("jon", { op: "branch.prefix.set", prefix: "T" });
@@ -822,6 +824,37 @@ describe("a person's decision", () => {
       expect(refusal(await decision(yes(t), seenNow(t)))).toBe(first);
       expect(refusal(await decision(yes(t, HEAD), seenNow(t)))).toBeUndefined();
       expect(task(t).rounds).toMatchObject([{ n: 1, at: HEAD, result: { kind: "approved" } }]);
+    });
+
+    test("a pull request closed long ago changes nothing, also where the history was cut", async () => {
+      const t = await landing();
+      const seen = seenNow(t);
+      await head(t, "c".repeat(40), false);
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await head(t, NEXT, true, 8, "elsewhere");
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: t, note: "nice" });
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      expect(base?.github?.prs.map((p) => p.number)).toEqual([8]);
+      for (const from of [undefined, base]) {
+        const now = fold(log, roster, clock + seq, undefined, undefined, from);
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: NEXT }]);
+      }
+    });
+
+    test("with two open pull requests the person names the commit", async () => {
+      const t = await landing();
+      await head(t, NEXT);
+      await head(t, HEAD, true, 8, `T${t}-more`);
+      const both = `T${t} is with ann since #${seenNow(t)}, with open pull requests at ${HEAD} and ${NEXT}: nothing changed, name the commit you approve`;
+      for (const at of [undefined, "c".repeat(40)]) expect([at, refusal(await decision(yes(t, at), seenNow(t)))]).toEqual([at, both]);
+      expect(refusal(await decision(yes(t, HEAD), seenNow(t)))).toBeUndefined();
     });
 
     test("while numbering is off the approval still takes the commit of the pull request", async () => {

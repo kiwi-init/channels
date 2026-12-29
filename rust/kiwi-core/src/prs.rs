@@ -2,6 +2,8 @@
 //!
 //! Which PR is a task's, and what its checks say.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 use crate::membership::inline_text;
@@ -242,11 +244,28 @@ pub fn pr_of_task<'a>(
     best.or_else(|| proof_pr(github, t.proof.as_deref()))
 }
 
-pub fn linked_head<'a>(github: &'a GithubState, prefix: Option<&str>, t: &Task) -> Option<&'a str> {
-    pr_of_task(github, prefix, t)
-        .filter(|pr| pr.state == PrState::Open)
-        .and_then(|pr| pr.sha.as_deref())
-        .filter(|sha| !sha.is_empty())
+pub fn open_heads(github: &GithubState, prefix: Option<&str>, t: &Task) -> Vec<String> {
+    let heads_of = |prs: Vec<&GithubPr>| -> Vec<String> {
+        let open = prs.into_iter().filter(|p| p.state == PrState::Open);
+        let shas = open.filter_map(|p| p.sha.clone()).filter(|s| !s.is_empty());
+        shas.collect::<BTreeSet<_>>().into_iter().collect()
+    };
+    let by_branch = heads_of(
+        github
+            .prs
+            .values()
+            .filter(|p| branch_links(p, prefix, t.id, t.created_at))
+            .collect(),
+    );
+    if !by_branch.is_empty() {
+        return by_branch;
+    }
+    let proof = t.proof.iter().flatten().flat_map(|p| pr_links(&p.url));
+    heads_of(
+        proof
+            .filter_map(|l| github.prs.get(&pr_key(&l.repo, l.number)))
+            .collect(),
+    )
 }
 
 /// Every task's PR. TypeScript caches this per `github` object; it's rebuilt here.
