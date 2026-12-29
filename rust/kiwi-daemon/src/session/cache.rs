@@ -5,6 +5,7 @@
 use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
+use kiwi_core::wire::Message;
 use kiwi_proto::halves;
 use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -205,6 +206,22 @@ fn saved_seqs(db: &Connection, room: &str) -> Result<BTreeSet<i64>> {
     st.query_map(params![room], |r| r.get(0))?.collect()
 }
 
+fn saved_texts(db: &Connection, room: &str) -> Result<Vec<(i64, String)>> {
+    let mut st = db.prepare_cached("SELECT seq, msg FROM log WHERE room = ?1")?;
+    st.query_map(params![room], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
+}
+
+fn saved_row(text: &str) -> Option<Value> {
+    halves::parse(text)
+}
+
+fn reads_back(seq: i64, text: &str) -> bool {
+    saved_row(text)
+        .and_then(|m| serde_json::from_value::<Message>(m).ok())
+        .is_some_and(|m| m.seq == seq)
+}
+
 fn write_rows<'a>(
     db: &Connection,
     room: &str,
@@ -302,7 +319,7 @@ impl Saved {
             let mut rows = st.query(params![room])?;
             while let Some(r) = rows.next()? {
                 ours &= r.get::<_, i64>(1)? == OURS;
-                if let Ok(m) = serde_json::from_str::<Value>(&r.get::<_, String>(0)?) {
+                if let Some(m) = saved_row(&r.get::<_, String>(0)?) {
                     ours &= m.get("sealed").is_none();
                     log.push(m);
                 }
@@ -602,13 +619,19 @@ impl Store {
     }
 
     pub(super) fn on_disk(&self, room: &str) -> Result<OnDisk> {
-        self.with(|db| {
+        let (covered, texts, noted) = self.with(|db| {
             let tx = db.transaction()?;
-            Ok(OnDisk {
-                covered: saved_base(&tx, room)?,
-                rows: saved_seqs(&tx, room)?,
-                noted: read_unopened(&tx, room)?,
-            })
+            Ok((
+                saved_base(&tx, room)?,
+                saved_texts(&tx, room)?,
+                read_unopened(&tx, room)?,
+            ))
+        })?;
+        let readable = texts.iter().filter(|(seq, text)| reads_back(*seq, text));
+        Ok(OnDisk {
+            covered,
+            rows: readable.map(|(seq, _)| *seq).collect(),
+            noted,
         })
     }
 

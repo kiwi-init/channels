@@ -27,12 +27,14 @@ pub mod receive;
 pub mod relay_api;
 pub mod replies;
 pub mod resolve;
+mod rows;
 pub mod send;
 pub mod shown;
 pub mod start;
 pub mod state;
 pub mod tasks;
 mod unopened;
+mod unsaved;
 
 use serde_json::{Map, Value};
 use std::path::Path;
