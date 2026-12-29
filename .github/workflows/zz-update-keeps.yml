@@ -1,0 +1,51 @@
+name: update keeps, temporary
+on:
+  push:
+    branches: [jonataswalker/project-thread-hxmkpc]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    name: ${{ matrix.os }} to ${{ matrix.to }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025, ubuntu-24.04]
+        to: [v2026.12.13-rc.1]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM: v2026.12.12
+      TO: ${{ matrix.to }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.FROM }}
+          path: released
+      - run: |
+          case "$RUNNER_OS" in macOS) f='*mac-arm64.zip' ;; Windows) f='*windows-x64-Setup.zip' ;; *) f='*linux-x86_64.AppImage' ;; esac
+          gh release download "$FROM" -p "$f" -D old
+          gh release download "$TO" -p "$f" -D new
+          V="${TO#v}" bun -e 'const f="desktop/package.json"; const p=JSON.parse(await Bun.file(f).text()); p.version=process.env.V; await Bun.write(f, JSON.stringify(p,null,2))'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xauth xdotool xclip openbox imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 bubblewrap xdg-dbus-proxy fuse3 python3-gi gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools dbus > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash desktop/scripts/update-keeps/desk-linux.sh bun desktop/scripts/update-keeps.ts old/* new/* released shots
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
+      - if: runner.os != 'Linux'
+        run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.os }}-${{ matrix.to }}
+          path: shots
