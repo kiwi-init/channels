@@ -1254,19 +1254,6 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                     reply: true,
                     ..Default::default()
                 },
-                ThreadAsk {
-                    body,
-                    dm: Some(dm),
-                    reply: true,
-                    ..Default::default()
-                },
-                ThreadAsk {
-                    body,
-                    dm: Some(dm),
-                    direct: true,
-                    reply: true,
-                    ..Default::default()
-                },
             ];
             for a in &asks {
                 let (c, w) = choice_json(&choose_thread(st, me, a));
@@ -1312,6 +1299,19 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
             direct.extend(asked.iter().map(|m| not_direct(st, me, name, m)));
         }
     }
+    let mut answering = Vec::new();
+    for me in &names {
+        for direct in [false, true] {
+            let a = ThreadAsk {
+                dm: Some(dm),
+                direct,
+                reply: true,
+                ..Default::default()
+            };
+            answering.push(choice_json(&choose_thread(st, me, &a)).0);
+        }
+    }
+    eq("answering", json!(answering));
     eq("replied", json!(replied));
     eq("direct", json!(direct));
     eq(

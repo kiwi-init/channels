@@ -299,22 +299,10 @@ function stateFacts(s: ChannelState, now: number) {
   const bodies = ["", ...names.map((n) => `@${n} keep T${holds[0] ?? 1}`), names.map((n) => `@${n}`).join(" "), `@${names[0] ?? "x"} > quoted\nT${holds[1] ?? 2} next`, "x\n".repeat(7), "y".repeat(601)];
   out.leads = bodies.map((b) => leadsTaskOf(s, b) ?? null);
   out.choose = names.flatMap((me) =>
-    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }, { body, dm: names[1] ?? "x", reply: true }, { body, dm: names[1] ?? "x", direct: true, reply: true }].map((a) => {
+    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
       const c = chooseThread(s, me, a);
       return [c, typeof c === "string" ? null : wentTo(c)];
     })),
-  );
-  const said = [...s.placeOf.keys()].slice(-2);
-  out.replied = names.slice(0, 2).flatMap((me) => [...said, 987654].map((seq) => repliedAt(s, me, seq)));
-  out.direct = names.slice(0, 2).flatMap((me) =>
-    names.slice(0, 2).flatMap((name) => [
-      ...[...said, 987654].map((re) => notDirect(s, me, name, { to: [name], re: [re], dm: true })),
-      notDirect(s, me, name, { to: [name], dm: true }),
-      notDirect(s, me, name, { to: [name] }),
-      notDirect(s, me, name, { to: [name], dm: true, task: 5 }),
-      notDirect(s, me, name, { to: [name], dm: true, room: "r" }),
-      notDirect(s, me, name, { dm: true }),
-    ]),
   );
   out.long = names.flatMap((me) => bodies.map((b) => longForGeneral(s, me, b)));
   out.summarize = json(summarize(s.placeOf, s.tasks, s.trust, [[{ kind: "task", task: 999 }, 3, 1], [{ kind: "main" }, 2, 2]]));
@@ -332,7 +320,25 @@ function stateFacts(s: ChannelState, now: number) {
   return out;
 }
 
-const states: unknown[] = [];
+function directFacts(s: ChannelState) {
+  const names = [...s.members.keys()];
+  const said = [...s.placeOf.keys()].slice(-2);
+  const replied = names.slice(0, 2).flatMap((me) => [...said, 987654].map((seq) => repliedAt(s, me, seq)));
+  const direct = names.slice(0, 2).flatMap((me) =>
+    names.slice(0, 2).flatMap((name) => [
+      ...[...said, 987654].map((re) => notDirect(s, me, name, { to: [name], re: [re], dm: true })),
+      notDirect(s, me, name, { to: [name], dm: true }),
+      notDirect(s, me, name, { to: [name] }),
+      notDirect(s, me, name, { to: [name], dm: true, task: 5 }),
+      notDirect(s, me, name, { to: [name], dm: true, room: "r" }),
+      notDirect(s, me, name, { dm: true }),
+    ]),
+  );
+  const answering = names.flatMap((me) => [{ dm: names[1] ?? "x", reply: true }, { dm: names[1] ?? "x", direct: true, reply: true }].map((a) => chooseThread(s, me, a)));
+  return { replied, direct, answering };
+}
+
+const states: ({ case: number } & Record<string, unknown>)[] = [];
 let budget = 0;
 for (let i = 0; i < cases.length; i++) {
   const c = cases[i]!;
@@ -346,10 +352,16 @@ for (let i = 0; i < cases.length; i++) {
   if (!interesting) continue;
   const facts = stateFacts(s, c.now);
   const text = JSON.stringify(facts);
-  if (budget + text.length > 16_600_000) continue;
+  if (budget + text.length > 14_800_000) continue;
   budget += text.length;
-  states.push({ case: i, test: c.test, now: c.now, ...facts });
+  states.push({ case: i, test: c.test, now: c.now, ...facts, ...directFacts(s) });
 }
+
+const file = Bun.file(new URL("state_c.json.gz", dir));
+const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
+const fits = new Set(states.map((s) => s.case));
+const lost = recorded.states.map((s) => s.case).filter((id) => !fits.has(id));
+if (lost.length) throw new Error(`these recorded cases don't fit any more, so nothing was written: ${lost.join(", ")}`);
 
 await Bun.write(new URL("state_c.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ titles, parse, places, dms, rooms, specText, handed, snapshots, states })), { level: 9 }));
 console.log(`${titles.length} title pairs, ${states.length} states, ${budget} bytes of state facts`);
