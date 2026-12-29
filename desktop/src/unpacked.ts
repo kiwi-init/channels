@@ -3,12 +3,9 @@ import path from "node:path";
 
 import { ownAppImage } from "./update-asset.ts";
 
-export interface RunningProcess {
-  pid: number;
-  parent: number;
-  exe: string | null;
-  args: string;
-}
+const WHOLE_MACHINE = "pid:[4026531836]";
+const LOOK_MS = 200;
+const AT_ONCE = 64;
 
 const realOr = (p: string): string => {
   try {
@@ -26,65 +23,89 @@ export function unpackedCopy(env: NodeJS.ProcessEnv, exe: string): string | null
   return /^appimage_extracted_[0-9a-f]{32}$/.test(path.basename(dir)) && ownAppImage(env["APPIMAGE"], dir, realOr(exe)) ? dir : null;
 }
 
-const errorCode = (e: unknown): string | undefined => (e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : undefined);
-
-function runningAt(proc: string, pid: number): RunningProcess | null {
-  const at = path.join(proc, String(pid));
-  try {
-    const stat = fs.readFileSync(path.join(at, "stat"), "utf8");
-    const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-    const args = fs.readFileSync(path.join(at, "cmdline"), "utf8");
-    let exe: string | null = null;
-    try {
-      exe = fs.readlinkSync(path.join(at, "exe"));
-    } catch {
-      // Another person's process and a sandboxed one hide their program; their arguments still name it.
-    }
-    return { pid, parent, exe, args };
-  } catch (e) {
-    // A process that ended while it was read uses nothing; one that can't be read could use anything.
-    if (errorCode(e) === "ENOENT" || errorCode(e) === "ESRCH") return null;
-    throw e;
-  }
+export interface Copy {
+  dir: string;
+  image: string;
+  exe: string;
+  pid: number;
 }
 
-export function runningProcesses(proc = "/proc"): RunningProcess[] | null {
+const ended = (e: unknown): boolean => e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ESRCH");
+
+function programOf(at: string): string | null {
   try {
-    if (!fs.existsSync(path.join(proc, "1"))) return null;
-    return fs
-      .readdirSync(proc)
-      .filter((name) => /^\d+$/.test(name))
-      .flatMap((name) => runningAt(proc, Number(name)) ?? []);
+    return fs.readlinkSync(path.join(at, "exe"));
   } catch {
-    // Without the whole list nobody can say that the copy is unused.
+    // Another person's process and a sandboxed one hide their program; their arguments still name it.
     return null;
   }
 }
 
-export function usedByOthers(dir: string, image: string, me: { pid: number; exe: string }, all: readonly RunningProcess[]): boolean {
-  const parents = new Map(all.map((p) => [p.pid, p.parent]));
-  const descends = (pid: number, from: number): boolean => {
-    const seen = new Set<number>();
-    for (let at: number | undefined = pid; at && !seen.has(at); at = parents.get(at)) {
-      if (at === from) return true;
-      seen.add(at);
-    }
-    return false;
-  };
-  return all.some((p) => {
-    if (p.pid === me.pid) return false;
-    const inside = p.exe === null ? p.args.includes(`/${path.basename(dir)}/`) : p.exe.startsWith(`${dir}/`);
-    if (inside) return !((p.exe === null || p.exe === me.exe) && descends(p.pid, me.pid));
-    return p.exe === image && !descends(me.pid, p.pid);
-  });
+async function descends(proc: string, pid: number, from: number): Promise<boolean> {
+  const seen = new Set<number>();
+  let at = pid;
+  while (at > 0 && !seen.has(at)) {
+    if (at === from) return true;
+    seen.add(at);
+    const stat = await fs.promises.readFile(path.join(proc, String(at), "stat"), "utf8");
+    at = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+  }
+  return false;
 }
 
-export function dropUnpackedCopy(env: NodeJS.ProcessEnv, exe: string, pid = process.pid, all: () => RunningProcess[] | null = runningProcesses): void {
+async function uses(proc: string, pid: number, copy: Copy): Promise<boolean> {
+  try {
+    const at = path.join(proc, String(pid));
+    const args = (): Promise<string> => fs.promises.readFile(path.join(at, "cmdline"), "utf8");
+    const exe = programOf(at);
+    const said = exe === null ? await args() : exe;
+    if (said.includes(`/${path.basename(copy.dir)}/`)) {
+      const line = exe === null ? said : exe === copy.exe ? await args() : "";
+      const ownChild = line.startsWith(copy.exe) && line.includes("--type=") && (await descends(proc, pid, copy.pid));
+      return !ownChild;
+    }
+    const image = path.basename(copy.image);
+    const starting = exe === null ? said.includes(image) : path.basename(exe) === image;
+    return starting && !(await descends(proc, copy.pid, pid));
+  } catch (e) {
+    // A process that ended while it was read uses nothing; one that can't be read could use anything.
+    return !ended(e);
+  }
+}
+
+export async function usedByOthers(copy: Copy, proc = "/proc", stop?: AbortSignal): Promise<boolean> {
+  try {
+    if ((await fs.promises.readlink(path.join(proc, "self", "ns", "pid"))) !== WHOLE_MACHINE) return true;
+    await fs.promises.access(path.join(proc, "1"));
+    const pids = (await fs.promises.readdir(proc)).filter((name) => /^\d+$/.test(name) && Number(name) !== copy.pid);
+    for (let i = 0; i < pids.length; i += AT_ONCE) {
+      if (stop?.aborted) return true;
+      const found = await Promise.all(pids.slice(i, i + AT_ONCE).map((name) => uses(proc, Number(name), copy)));
+      if (found.includes(true)) return true;
+    }
+    return false;
+  } catch {
+    // Without the whole list nobody can say that the copy is unused.
+    return true;
+  }
+}
+
+export async function unusedCopy(
+  env: NodeJS.ProcessEnv,
+  exe: string,
+  pid = process.pid,
+  used: (copy: Copy, stop: AbortSignal) => Promise<boolean> = (copy, stop) => usedByOthers(copy, "/proc", stop),
+): Promise<string | null> {
   const dir = unpackedCopy(env, exe);
   const image = env["APPIMAGE"];
-  if (!dir || !image || env["NO_CLEANUP"] !== undefined) return;
-  const running = all();
-  if (!running || usedByOthers(dir, image, { pid, exe: realOr(exe) }, running)) return;
+  if (!dir || !image || env["NO_CLEANUP"] !== undefined) return null;
+  const stop = AbortSignal.timeout(LOOK_MS);
+  const late = new Promise<true>((resolve) => stop.addEventListener("abort", () => resolve(true), { once: true }));
+  return (await Promise.race([used({ dir, image, exe: realOr(exe), pid }, stop), late])) ? null : dir;
+}
+
+export function dropCopy(dir: string | null): void {
+  if (!dir) return;
   try {
     fs.rmSync(dir, { recursive: true, force: true });
   } catch {

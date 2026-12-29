@@ -47,7 +47,7 @@ import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
-import { dropUnpackedCopy } from "./unpacked.ts";
+import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
@@ -389,6 +389,7 @@ function followAccent(): void {
 
 let quitting = false;
 let flushed = false;
+let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -402,7 +403,7 @@ else {
   app.on("window-all-closed", () => {
     if (!mac && hadWindow) app.quit();
   });
-  app.on("quit", () => dropUnpackedCopy(process.env, process.execPath));
+  app.on("quit", () => dropCopy(unused));
   app.on("before-quit", (e) => {
     if (!quitting) stopCliWork();
     quitting = true;
@@ -411,6 +412,10 @@ else {
     void keys
       .flush()
       .catch(() => {})
+      .then(() => unusedCopy(process.env, process.execPath))
+      .then((dir) => {
+        unused = dir;
+      })
       .finally(() => {
         flushed = true;
         app.quit();

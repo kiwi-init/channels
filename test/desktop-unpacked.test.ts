@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { dropUnpackedCopy, runningProcesses, unpackedCopy, unpackedStart, usedByOthers, type RunningProcess } from "../desktop/src/unpacked.ts";
+import { dropCopy, unpackedCopy, unpackedStart, unusedCopy, usedByOthers } from "../desktop/src/unpacked.ts";
 
 const COPY = `appimage_extracted_${"a1".repeat(16)}`;
-const IMAGE = "/home/x/Channels.AppImage";
+const IMAGE = "/home/x/Unpacked-Test.AppImage";
+const MACHINE = "pid:[4026531836]";
 const ME = 100;
 
 let tmp = "";
@@ -25,45 +26,96 @@ beforeEach(() => {
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
-const running = (pid: number, parent: number, program: string | null, args = program ?? ""): RunningProcess => ({ pid, parent, exe: program, args });
-const mine = (): RunningProcess[] => [running(1, 0, null, "/sbin/init"), running(90, 1, IMAGE), running(ME, 90, exe), running(101, ME, exe), running(102, 101, null, `${exe}\0--type=renderer`)];
-const quit = (all: RunningProcess[] | null, env: NodeJS.ProcessEnv = {}): boolean => {
-  dropUnpackedCopy({ APPDIR: dir, APPIMAGE: IMAGE, ...env }, exe, ME, () => all);
+interface Fake {
+  pid: number;
+  parent: number;
+  exe?: string;
+  args: string[];
+}
+
+const mine = (): Fake[] => [
+  { pid: 1, parent: 0, args: ["/sbin/init"] },
+  { pid: 2, parent: 0, args: [] },
+  { pid: 90, parent: 1, exe: IMAGE, args: [IMAGE] },
+  { pid: ME, parent: 90, exe, args: [exe] },
+  { pid: 101, parent: ME, exe, args: [exe, "--type=zygote"] },
+  { pid: 102, parent: 101, args: [exe, "--type=renderer"] },
+];
+
+function procOf(all: readonly Fake[], namespace = MACHINE): string {
+  const proc = mkdtempSync(join(tmp, "proc-"));
+  mkdirSync(join(proc, "self", "ns"), { recursive: true });
+  symlinkSync(namespace, join(proc, "self", "ns", "pid"));
+  for (const p of all) {
+    const at = join(proc, String(p.pid));
+    mkdirSync(at);
+    writeFileSync(join(at, "stat"), `${p.pid} (a (b) c) S ${p.parent} 1 1`);
+    writeFileSync(join(at, "cmdline"), p.args.map((a) => `${a}\0`).join(""));
+    if (p.exe) symlinkSync(p.exe, join(at, "exe"));
+  }
+  return proc;
+}
+
+async function quit(others: readonly Fake[] = [], { env = {}, namespace = MACHINE }: { env?: NodeJS.ProcessEnv; namespace?: string } = {}): Promise<boolean> {
+  const proc = procOf([...mine(), ...others], namespace);
+  dropCopy(await unusedCopy({ APPDIR: dir, APPIMAGE: IMAGE, ...env }, exe, ME, (copy) => usedByOthers(copy, proc)));
   return !existsSync(dir);
-};
+}
 
 describe.skipIf(process.platform === "win32")("quitting an AppImage that was unpacked", () => {
-  test("deletes the copy the runtime unpacked, and nothing else", () => {
-    expect(quit(mine())).toBe(true);
+  test("deletes the copy the runtime unpacked, and nothing else", async () => {
+    expect(await quit()).toBe(true);
     expect(existsSync(join(tmp, "kept"))).toBe(true);
   });
 
-  test("keeps it while a second profile runs from it, and the last one to quit deletes it", () => {
-    const second = [running(190, 1, IMAGE), running(200, 190, exe), running(201, 200, null, `${exe}\0--type=renderer`)];
-    expect(quit([...mine(), ...second])).toBe(false);
-    expect(quit(mine())).toBe(true);
+  test("keeps it while a second profile runs from it, and the last one to quit deletes it", async () => {
+    const second = [
+      { pid: 190, parent: 1, exe: IMAGE, args: [IMAGE] },
+      { pid: 200, parent: 190, exe, args: [exe] },
+      { pid: 201, parent: 200, args: [exe, "--type=renderer"] },
+    ];
+    expect(await quit(second)).toBe(false);
+    expect(await quit()).toBe(true);
   });
 
-  test("keeps it while another start is still unpacking", () => {
-    expect(quit([...mine(), running(190, 1, IMAGE)])).toBe(false);
+  test("keeps it for a page of another profile alone", async () => {
+    expect(await quit([{ pid: 201, parent: 1, args: [exe, "--type=renderer"] }])).toBe(false);
   });
 
-  test("keeps it for another person's app, whose program can't be read", () => {
-    expect(quit([...mine(), running(200, 1, null, `/tmp/${COPY}/channels\0--no-sandbox`)])).toBe(false);
+  test("keeps it while another start is still unpacking", async () => {
+    expect(await quit([{ pid: 190, parent: 1, exe: IMAGE, args: [IMAGE] }])).toBe(false);
+    expect(await quit([{ pid: 190, parent: 1, exe: "/media/usb/Unpacked-Test.AppImage", args: ["x"] }])).toBe(false);
   });
 
-  test("keeps it for a helper that outlives the app", () => {
-    expect(quit([...mine(), running(103, ME, join(dir, "resources", "kiwi"))])).toBe(false);
+  test("keeps it for another person's start or app, whose program can't be read", async () => {
+    expect(await quit([{ pid: 190, parent: 1, args: ["./Unpacked-Test.AppImage", "--appimage-extract-and-run"] }])).toBe(false);
+    expect(await quit([{ pid: 200, parent: 1, args: [`/tmp/${COPY}/channels`, "--no-sandbox"] }])).toBe(false);
   });
 
-  test("keeps it when the person asked the runtime to", () => {
-    expect(quit(mine(), { NO_CLEANUP: "1" })).toBe(false);
-    expect(quit(mine(), { NO_CLEANUP: "" })).toBe(false);
+  test("keeps it for a helper of ours that isn't one of Electron's own", async () => {
+    const helper = join(dir, "resources", "kiwi");
+    expect(await quit([{ pid: 103, parent: ME, exe: helper, args: [helper, "daemon"] }])).toBe(false);
+    expect(await quit([{ pid: 103, parent: ME, args: [helper, "daemon"] }])).toBe(false);
+    expect(await quit([{ pid: 103, parent: ME, exe, args: [exe] }])).toBe(false);
   });
 
-  test("keeps it when the running processes can't be read", () => {
-    expect(quit(null)).toBe(false);
-    expect(runningProcesses(join(tmp, "nothing"))).toBeNull();
+  test("keeps it when the person asked the runtime to", async () => {
+    expect(await quit([], { env: { NO_CLEANUP: "1" } })).toBe(false);
+    expect(await quit([], { env: { NO_CLEANUP: "" } })).toBe(false);
+  });
+
+  test("keeps it in a container, which doesn't see the machine's other processes", async () => {
+    expect(await quit([], { namespace: "pid:[4026532999]" })).toBe(false);
+  });
+
+  test("keeps it when the running processes can't be read", async () => {
+    expect(await usedByOthers({ dir, image: IMAGE, exe, pid: ME }, join(tmp, "nothing"))).toBe(true);
+  });
+
+  test("keeps it, and quits, when looking takes too long", async () => {
+    const began = performance.now();
+    expect(await unusedCopy({ APPDIR: dir, APPIMAGE: IMAGE }, exe, ME, () => new Promise(() => {}))).toBeNull();
+    expect(performance.now() - began).toBeLessThan(2000);
   });
 
   test("a mounted AppImage, another app's copy and an installed app have no copy to delete", () => {
@@ -83,19 +135,20 @@ describe.skipIf(process.platform === "win32")("quitting an AppImage that was unp
   });
 });
 
-test.skipIf(process.platform !== "linux")("a real program running from the copy keeps it until it ends", () => {
+const seesAll = process.platform === "linux" && readlinkSync("/proc/self/ns/pid") === MACHINE;
+
+test.skipIf(!seesAll)("a real program running from the copy keeps it until it ends", async () => {
   copyFileSync("/bin/sleep", exe);
   const started = spawnSync("/bin/sh", ["-c", `chmod +x "$0"; "$0" 60 >/dev/null 2>&1 & echo $!`, exe], { encoding: "utf8" });
-  const other = Number(started.stdout);
-  const used = (): boolean => usedByOthers(dir, IMAGE, { pid: process.pid, exe }, runningProcesses() ?? []);
+  const used = (): Promise<boolean> => usedByOthers({ dir, image: IMAGE, exe, pid: process.pid });
   try {
-    expect(used()).toBe(true);
+    expect(await used()).toBe(true);
   } finally {
-    process.kill(other, "SIGKILL");
+    process.kill(Number(started.stdout), "SIGKILL");
   }
-  const until = Date.now() + 5000;
-  while (used() && Date.now() < until) Bun.sleepSync(10);
-  expect(used()).toBe(false);
+  const until = Date.now() + 3000;
+  while ((await used()) && Date.now() < until) await Bun.sleep(10);
+  expect(await used()).toBe(false);
 });
 
 describe.skipIf(process.platform === "win32")("starting again after an update", () => {
