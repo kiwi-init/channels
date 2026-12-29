@@ -1,3 +1,4 @@
+import { whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import { b64url, seal, slotId } from "../crypto.ts";
 import type { CheckAsk } from "../checks.ts";
@@ -151,7 +152,7 @@ export class ChannelSending {
       if (opts.id !== undefined && opts.id.length > 100) return yield* new Rejected("a message id is at most 100 characters");
       if (opts.cid !== undefined && !wellFormedSendId(opts.cid)) return yield* new Rejected("a send id is 16 to 64 letters, digits, - or _");
       const attached = imgs?.length ? yield* this.images.stored(imgs) : undefined;
-      const payload: Payload = {
+      const payload = whole<Payload>({
         v: PROTOCOL_VERSION,
         id: opts.id ?? crypto.randomUUID(),
         from: this.ch.name,
@@ -182,7 +183,7 @@ export class ChannelSending {
         ...(opts.pick && opts.re?.length && !opts.ev ? { pick: true as const } : {}),
         ...(opts.block && !opts.ev ? { block: opts.block } : {}),
         ts: Date.now(),
-      };
+      });
       const malformed = malformationOf(payload);
       if (malformed) return yield* new Rejected(`${malformed}; nothing was sent`);
       if (opts.after && !wellFormedAfter(opts.after)) return yield* new Rejected("a send on a known head names that head and the time it was judged at as whole numbers");
