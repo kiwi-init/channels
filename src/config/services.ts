@@ -55,8 +55,8 @@ export class Cache extends Context.Service<
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
     readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
     readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
-    readonly unopened: (roomId: string) => Effect.Effect<Unopened>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[]) => Effect.Effect<void>;
+    readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[]) => Effect.Effect<boolean>;
   }
 >()("kiwi/Cache") {}
 

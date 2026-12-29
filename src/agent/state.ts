@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Channel, downWhy, OfflineReads, relayDown, type Info, type MemberRow, type Refused, type Relay } from "@kiwi/core/client.ts";
 import { Cache, Cursor, docsDir, loadConfig, type ChannelConfig } from "../config.ts";
+import { WAITS_BEHIND } from "../config/cache.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -36,7 +37,6 @@ interface LastFold {
 }
 const UNREAD_KEPT = 800;
 const KEYS_AGAIN_MS = 60_000;
-export const WAITS_BEHIND = 4_000;
 
 const PRIVATE_KEPT = "Some older private messages could not be loaded. They are still on this computer, set aside.";
 const PRIVATE_GONE = "Some older private messages could not be loaded: this channel's history here is partial.";
@@ -152,18 +152,18 @@ export class SessionState {
   }
 
   protected readonly keepHeard = Effect.fn("AgentSession.keepHeard")({ self: this }, function* (this: SessionState, m: Message) {
-    yield* this.noteWaiting();
+    if (!(yield* this.noteWaiting())) return;
     const unsaved = this.sharedForm([m], this.saved, m.seq);
     yield* (yield* Cache).append(this.cfg.roomId, unsaved);
     this.saved = Math.max(this.saved, lastSeq(unsaved));
   });
 
   protected readonly noteWaiting = Effect.fn("AgentSession.noteWaiting")({ self: this }, function* (this: SessionState) {
-    for (const seq of [...this.ch.unopened.keys()]) if (this.held - seq > WAITS_BEHIND) this.settle(seq);
     const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
-    if (!waiting.length) return;
-    yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, []);
+    if (!waiting.length) return true;
+    if (!(yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, []))) return false;
     for (const [seq] of waiting) this.noted.add(seq);
+    return true;
   });
 
   private settle(seq: number): void {
@@ -190,7 +190,9 @@ export class SessionState {
   private readonly recoveredHere = Effect.fn("AgentSession.recoveredHere")({ self: this }, function* (this: SessionState) {
     if (![...this.ch.unopened.keys()].some((seq) => this.noted.has(seq))) return [];
     const cache = yield* Cache;
-    const still = new Set((yield* cache.unopened(this.cfg.roomId)).map(([seq]) => seq));
+    const noted = yield* cache.unopened(this.cfg.roomId);
+    if (!noted) return [];
+    const still = new Set(noted.map(([seq]) => seq));
     const gone = new Set([...this.ch.unopened.keys()].filter((seq) => this.noted.has(seq) && !still.has(seq)));
     if (!gone.size) return [];
     for (const seq of gone) this.noted.delete(seq);
@@ -345,9 +347,10 @@ export class SessionState {
           const bySeq = new Map(this.log!.map((m) => [m.seq, m]));
           for (const m of page.messages) bySeq.set(m.seq, m);
           this.log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-          yield* this.noteWaiting();
-          yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) });
-          this.saved = this.held;
+          if (yield* this.noteWaiting()) {
+            yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) });
+            this.saved = this.held;
+          }
         } else {
           const fresh = page.messages.filter((m) => m.seq > lastSeq(this.log!));
           if (fresh.length) this.log = [...this.log!, ...fresh];
@@ -356,7 +359,7 @@ export class SessionState {
       }
     }
     const log = this.log!;
-    yield* this.noteWaiting();
+    if (!(yield* this.noteWaiting())) return log;
     yield* this.keepReopened(log);
     const unsaved = this.sharedForm(log, this.saved);
     if (unsaved.length) {
@@ -442,7 +445,11 @@ export class SessionState {
       if (kept.base && this.publish && (!strangers(kept.base.rejected, since) || fresh)) yield* this.publish(kept.base.n, messages, roster);
       const above = messages.filter((m) => m.seq > since);
       if (above.length > CACHE_TRIM_AT && !this.partial) {
-        const sealedAt = Math.min(messages.find((m) => m.ev?.op === "room.seal")?.seq ?? Infinity, ...this.letters.keys(), ...this.ch.unopened.keys());
+        const sealedAt = Math.min(
+          messages.find((m) => m.ev?.op === "room.seal")?.seq ?? Infinity,
+          ...this.letters.keys(),
+          ...[...this.ch.unopened.keys()].filter((seq) => this.held - seq <= WAITS_BEHIND),
+        );
         const old = above.slice(0, above.length - CACHE_KEEP).filter((m) => m.seq < sealedAt);
         const trimmed = (): FoldBase | undefined => {
           if (old.length <= CACHE_TRIM_AT - CACHE_KEEP) return undefined;
@@ -487,6 +494,7 @@ export class SessionState {
       const kept = unread.slice(-UNREAD_KEPT);
       const lastDropped = unread.at(-kept.length - 1)?.seq;
       if (lastDropped !== undefined) this.unreadDroppedTo = Math.max(this.unreadDroppedTo, lastDropped);
+      for (const seq of [...this.ch.unopened.keys(), ...this.noted, ...this.settled]) if (seq <= older.n) for (const waits of [this.ch.unopened, this.noted, this.settled]) waits.delete(seq);
       this.base = older;
       this.log = [...kept, ...this.log.filter((m) => m.seq > older.n)];
     });

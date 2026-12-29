@@ -12,9 +12,8 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { readCache, writeCursor } from "../src/config.ts";
-import { changeCache, noteUnopened, readUnopened } from "../src/config/cache.ts";
+import { changeCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
-import { WAITS_BEHIND } from "../src/agent/state.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
@@ -109,7 +108,7 @@ test("a listener that gets the channel's new key late hears what it missed, once
   late.keys(false);
   await newKey();
   const two = await s.ownerCh.send("two");
-  await waitFor(() => readUnopened(s.roomId).some(([seq]) => seq === two));
+  await waitFor(() => (readUnopened(s.roomId) ?? []).some(([seq]) => seq === two));
   expect(readCursor("ch", wren.id.name)).toBeLessThan(two);
   late.keys(true);
   const three = await s.ownerCh.send("three");
@@ -131,7 +130,7 @@ test("a listener on a quiet channel hears a message once its key is here, also w
   late.keys(false);
   await newKey();
   const two = await s.ownerCh.send("two");
-  await waitFor(() => readUnopened(s.roomId).some(([seq]) => seq === two));
+  await waitFor(() => (readUnopened(s.roomId) ?? []).some(([seq]) => seq === two));
   const fx = late.session.ch.fx as { envelopes: ChannelFx["envelopes"]; history: ChannelFx["history"] };
   const { envelopes, history } = fx;
   let failed = 0;
@@ -239,7 +238,7 @@ test("nothing is saved past a message that could not be noted", async () => {
   const two = await s.ownerCh.send("two");
   const blocked = join(home, "cache", `${s.roomId}.jsonl.unopened`);
   mkdirSync(join(blocked, "full"), { recursive: true });
-  await expect(late.read()).rejects.toThrow();
+  expect(await late.read()).toEqual(["one"]);
   expect(saved()).toEqual(["one"]);
   rmSync(blocked, { recursive: true });
   expect(await late.read()).toEqual(["one"]);
@@ -296,7 +295,10 @@ test("a private message that waited for its key is saved closed and shown to its
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 
-test("a damaged note has the saved history fetched again", async () => {
+test.each([
+  ["torn", '[["'],
+  ["empty", ""],
+])("a damaged note (%s) is left alone, and has the saved history fetched again", async (_which, torn) => {
   for (const seat of [wren, finch]) writeCursor("ch", seat.id.name, 0);
   await s.ownerCh.send("one");
   const late = reader(wren);
@@ -306,11 +308,20 @@ test("a damaged note has the saved history fetched again", async () => {
   await late.read();
   await s.ownerCh.send("three");
   await late.read();
+  const live = reader(wren);
+  live.keys(false);
+  await live.read();
   const note = join(home, "cache", `${s.roomId}.jsonl.unopened`);
   expect(existsSync(note)).toBe(true);
-  writeFileSync(note, '[["');
-  expect(bodies((await runAgent(reader(finch).session.read({ all: true }))).messages)).toEqual(["one", "two", "three"]);
-  expect(saved()).toEqual(["one", "two", "three"]);
+  writeFileSync(note, torn);
+  const before = saved();
+  const four = await s.ownerCh.send("four");
+  for (let i = 0; i < 2; i++) await live.read();
+  expect(live.session.ch.unopened.has(four)).toBe(true);
+  expect(readFileSync(note, "utf8")).toBe(torn);
+  expect(saved()).toEqual(before);
+  expect(bodies((await runAgent(reader(finch).session.read({ all: true }))).messages)).toEqual(["one", "two", "three", "four"]);
+  expect(saved()).toEqual(["one", "two", "three", "four"]);
   expect(existsSync(note)).toBe(false);
 });
 
@@ -328,7 +339,7 @@ test("a waiting message the relay no longer has is let go after one question", a
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 
-test("a message whose key never comes stops holding the saved history back after a fixed number of later ones", async () => {
+test("a message whose key never comes holds the saved history back for a fixed number of later ones, and its note goes with the trim", async () => {
   const last = await s.ownerCh.send("one");
   await reader(wren).read();
   const [row] = readCache(s.roomId).filter((m) => m.seq === last);
@@ -340,10 +351,57 @@ test("a message whose key never comes stops holding the saved history back after
     noteUnopened(s.roomId, [[last, 9]], []);
     (late.session.ch.fx as { history: ChannelFx["history"] }).history = () => Effect.succeed({ head, messages: [], first: null, through: head, whole: false });
     await runAgent(late.session.sync(null));
-    return { waits: [...late.session.ch.unopened.keys()], noted: readUnopened(s.roomId), trims: changeCache(s.roomId, { kind: "trim", base: { n: last } as FoldBase }) };
+    const noted = readUnopened(s.roomId);
+    return { waits: [...late.session.ch.unopened.keys()], noted, trims: changeCache(s.roomId, { kind: "trim", base: { n: last } as FoldBase }) };
   };
   expect(await saw(last + WAITS_BEHIND)).toEqual({ waits: [last], noted: [[last, 9]], trims: false });
-  expect(await saw(last + WAITS_BEHIND + 1)).toEqual({ waits: [], noted: [], trims: true });
+  expect(await saw(last + WAITS_BEHIND + 1)).toEqual({ waits: [last], noted: [[last, 9]], trims: true });
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("past the limit the history is trimmed for real, and the message can still be asked for", async () => {
+  const one = await s.ownerCh.send("one");
+  await reader(wren).read();
+  const row = readCache(s.roomId).find((m) => m.seq === one);
+  if (!row) throw new Error("the message was not saved");
+  const read = async (head: number) => {
+    const rows = Array.from({ length: 900 }, (_, i) => ({ ...row, id: `later-${i}`, body: `later ${i}`, seq: head - 899 + i }));
+    changeCache(s.roomId, { kind: "replay", head, messages: [...readCache(s.roomId).filter((m) => m.seq < one), ...rows] });
+    noteUnopened(s.roomId, [[one, 9]], []);
+    const { session } = reader(wren);
+    const { messages } = await runAgent(session.state());
+    return { noted: readUnopened(s.roomId), rows: saved().length, one: (await runAgent(session.message(one, messages)))?.body };
+  };
+  expect(await read(one + WAITS_BEHIND)).toEqual({ noted: [[one, 9]], rows: 900, one: undefined });
+  expect(await read(one + WAITS_BEHIND + 1)).toEqual({ noted: [], rows: 300, one: "one" });
+});
+
+test("the limit goes by the shared note, also for an agent that let go of the message itself", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  await late.read();
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  await late.read();
+  const without = reader(finch);
+  const { access } = without.session.ch;
+  delete access.keys["1"];
+  access.epoch = 2;
+  (without.session.ch.fx as { refreshKeys: ChannelFx["refreshKeys"] }).refreshKeys = () => Effect.void;
+  await without.read();
+  await without.read();
+  expect([...without.session.ch.unopened]).toEqual([]);
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+  const [row] = readCache(s.roomId);
+  if (!row) throw new Error("nothing was saved");
+  const trims = (head: number) => {
+    changeCache(s.roomId, { kind: "replay", head, messages: [{ ...row, seq: head }] });
+    return changeCache(s.roomId, { kind: "trim", base: { n: two } as FoldBase });
+  };
+  expect(trims(two + WAITS_BEHIND)).toBe(false);
+  expect(trims(two + WAITS_BEHIND + 1)).toBe(true);
+  expect(readUnopened(s.roomId)).toEqual([]);
 });
 
 test("the saved history is not trimmed past a message that still waits for its key", async () => {

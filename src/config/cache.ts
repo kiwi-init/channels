@@ -128,6 +128,8 @@ export interface LoadedCache {
   unopened: Unopened;
 }
 
+export const WAITS_BEHIND = 4_000;
+
 export type Unopened = readonly (readonly [seq: number, epoch: number])[];
 
 function asideFiles(roomId: string): { base: boolean; path: string }[] {
@@ -186,13 +188,13 @@ function moveAside(path: string, which: readonly ("" | ".base")[]): void {
 
 export function loadCache(roomId: string): LoadedCache {
   const path = cachePath(roomId);
-  if (!existsSync(path) && !existsSync(`${path}.base`)) return { log: [], base: null, aside: cacheAside(roomId), unopened: readUnopened(roomId) };
+  if (!existsSync(path) && !existsSync(`${path}.base`)) return { log: [], base: null, aside: cacheAside(roomId), unopened: readUnopened(roomId) ?? [] };
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
       moveAside(path, ["", ".base"]);
       rmSync(`${path}.form`, { force: true });
-      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) };
+      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [] };
     }
     const unopened = unopenedAt(path);
     if (unopened) return { ...now, aside: cacheAside(roomId), unopened: [...unopened] };
@@ -234,7 +236,12 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
       }
       case "trim": {
         if (log.some((m) => m.seq <= change.base.n && isPrivate(m))) return false;
-        if ([...(unopenedAt(path)?.keys() ?? [0])].some((seq) => seq <= change.base.n)) return false;
+        const waiting = unopenedAt(path);
+        if (!waiting) return false;
+        const expired = (log.at(-1)?.seq ?? 0) - WAITS_BEHIND;
+        const passed = [...waiting.keys()].filter((seq) => seq <= change.base.n);
+        if (passed.some((seq) => seq >= expired)) return false;
+        putWaiting(path, waiting, passed);
         putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
@@ -259,10 +266,10 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
 }
 
 const unopenedAt = (path: string): Map<number, number> | null => {
-  const text = readText(`${path}.unopened`);
-  if (!text) return new Map();
+  const file = `${path}.unopened`;
+  if (!existsSync(file)) return new Map();
   try {
-    const kept: unknown = JSON.parse(text);
+    const kept: unknown = JSON.parse(readFileSync(file, "utf8"));
     const pairs = Array.isArray(kept) ? kept.filter((k): k is [number, number] => Array.isArray(k) && k.length === 2 && k.every(Number.isSafeInteger)) : null;
     return pairs && Array.isArray(kept) && pairs.length === kept.length ? new Map(pairs) : null;
   } catch {
@@ -271,15 +278,24 @@ const unopenedAt = (path: string): Map<number, number> | null => {
   }
 };
 
-export const readUnopened = (roomId: string): Unopened => [...(unopenedAt(cachePath(roomId)) ?? [])];
+export function readUnopened(roomId: string): Unopened | null {
+  const waiting = unopenedAt(cachePath(roomId));
+  return waiting && [...waiting];
+}
 
-export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): void {
-  locked(roomId, (path) => {
-    const kept = unopenedAt(path) ?? new Map<number, number>();
+function putWaiting(path: string, kept: Map<number, number>, gone: readonly number[]): void {
+  for (const seq of gone) kept.delete(seq);
+  if (kept.size) writePrivate(`${path}.unopened`, JSON.stringify([...kept].sort(([a], [b]) => a - b)));
+  else rmSync(`${path}.unopened`, { force: true });
+}
+
+export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): boolean {
+  return locked(roomId, (path) => {
+    const kept = unopenedAt(path);
+    if (!kept) return false;
     for (const [seq, e] of add) kept.set(seq, e);
-    for (const seq of gone) kept.delete(seq);
-    if (kept.size) writePrivate(`${path}.unopened`, JSON.stringify([...kept].sort(([a], [b]) => a - b)));
-    else rmSync(`${path}.unopened`, { force: true });
+    putWaiting(path, kept, gone);
+    return true;
   });
 }
 
