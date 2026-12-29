@@ -28,7 +28,8 @@ import { Confirm } from "~/settings/controls"
 import { acts, card, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, type Acts } from "~/settings/sheet"
 import { useAppCan } from "~/live/app-can"
 import { isMuted } from "~/live/mute"
-import { copyText } from "~/kit/toasts"
+import { announce, copyText } from "~/kit/toasts"
+import { hostOf } from "~/kit/host-of"
 import { HeldStrip, useHeld } from "~/kit/held"
 
 const TABS: readonly (readonly [ChannelTab, Key])[] = [
@@ -85,10 +86,8 @@ export function ChannelSettings({ channel, tab: first, end, onClose }: { channel
         channel={channel}
         open={ending}
         onClose={() => setEnding(false)}
-        onDone={() => {
+        onEnded={() => {
           setEnding(false)
-          if (own) app.actions.closeChannel(channel.code)
-          else app.actions.leaveChannel(channel.code)
           const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
           if (next) go({ to: "channel", code: next.code })
           else onClose()
@@ -569,12 +568,53 @@ function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) 
   return <ChannelSheet md={md} p={p} field={fields} calm />
 }
 
-export function End({ channel, open, onClose, onDone }: { channel: Channel; open: boolean; onClose: () => void; onDone: () => void }) {
+export function End({ channel, open, aside, onClose, onEnded }: { channel: Channel; open: boolean; aside?: boolean; onClose: () => void; onEnded: (how: "done" | "aside") => void }) {
+  const { app } = useApp()
+  const own = channel.youOwn
   const [typed, setTyped] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [relay, setRelay] = useState<"there" | "away" | null>(null)
+  const keeps = !!aside && !!app.aside
+  const away = keeps && (relay ? relay === "away" : channel.connection !== "live")
   const close = () => {
     setTyped("")
+    setRelay(null)
     onClose()
   }
+  const during = async (act: () => Promise<void>) => {
+    setBusy(true)
+    await act()
+    setBusy(false)
+  }
+  const end = () =>
+    during(async () => {
+      const how = await (own ? app.actions.closeChannel(channel.code) : app.actions.leaveChannel(channel.code))
+      if (how === "done") return onEnded("done")
+      if (how === "away" && keeps) return setRelay("away")
+      if (how === "away") announce(t("modals.channel.settings.away.title", { title: channel.title }), "error")
+      close()
+    })
+  const putAside = () =>
+    during(async () => {
+      const how = await app.actions.setAside(channel.code)
+      if (how === "aside") return onEnded("aside")
+      if (how === "failed") return close()
+      announce(t("modals.channel.settings.away.there"))
+      setRelay("there")
+    })
+  if (away)
+    return (
+      <Confirm
+        open={open}
+        title={t("modals.channel.settings.away.title", { title: channel.title })}
+        sub={t(own ? "modals.channel.settings.away.sub" : "modals.channel.settings.away.leave.sub", { relay: hostOf(app.account?.relay ?? "") })}
+        action={t("modals.channel.settings.away.aside")}
+        calm
+        ready={!busy}
+        onClose={close}
+        onConfirm={() => void putAside()}
+      />
+    )
   if (!channel.youOwn)
     return (
       <Confirm
@@ -582,8 +622,9 @@ export function End({ channel, open, onClose, onDone }: { channel: Channel; open
         title={t("modals.channel.settings.leave.title", { title: channel.title })}
         sub={t("modals.channel.settings.leave.sub")}
         action={t("modals.channel.settings.leave")}
+        ready={!busy}
         onClose={close}
-        onConfirm={onDone}
+        onConfirm={() => void end()}
       />
     )
   return (
@@ -592,9 +633,9 @@ export function End({ channel, open, onClose, onDone }: { channel: Channel; open
       title={t("modals.channel.settings.delete.title", { title: channel.title })}
       sub={t("modals.channel.settings.delete.sub")}
       action={t("modals.channel.settings.delete.channel")}
-      ready={typed.trim().toLowerCase() === channel.title.trim().toLowerCase()}
+      ready={!busy && typed.trim().toLowerCase() === channel.title.trim().toLowerCase()}
       onClose={close}
-      onConfirm={onDone}
+      onConfirm={() => void end()}
     >
       <Field label={t("modals.channel.settings.delete.type", { title: channel.title })}>
         <input ref={autofocus} className="input is-mono" placeholder={channel.title} value={typed} onChange={(e) => setTyped(e.target.value)} />

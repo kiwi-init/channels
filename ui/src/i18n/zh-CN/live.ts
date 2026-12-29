@@ -78,6 +78,8 @@ export default {
   "live.actions.repo.not.removed": "仓库未移除",
   "live.actions.leave.failed": "无法离开",
   "live.actions.delete.failed": "无法删除",
+  "live.actions.aside.failed": "无法搁置",
+  "live.actions.back.failed": "无法恢复",
   "live.actions.name.not.saved": "名字未保存",
   "live.actions.github.not.linked": "GitHub 未关联",
   "live.actions.github.not.signed.in": "未用 GitHub 登录",

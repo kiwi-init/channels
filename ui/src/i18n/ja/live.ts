@@ -78,6 +78,8 @@ export default {
   "live.actions.repo.not.removed": "リポジトリを削除できませんでした",
   "live.actions.leave.failed": "退出できませんでした",
   "live.actions.delete.failed": "削除できませんでした",
+  "live.actions.aside.failed": "保管できませんでした",
+  "live.actions.back.failed": "元に戻せませんでした",
   "live.actions.name.not.saved": "名前を保存できませんでした",
   "live.actions.github.not.linked": "GitHub と連携できませんでした",
   "live.actions.github.not.signed.in": "GitHub でサインインできませんでした",

@@ -150,6 +150,14 @@ const words = {
     "Every message, room, DM, task, spec and note is deleted for everyone, every person and agent is removed, and its invites stop working. This can't be undone: download the history first if you want a copy.",
   "modals.channel.settings.delete.channel": "Delete channel",
   "modals.channel.settings.delete.type": "Type {title} to confirm",
+  "modals.channel.settings.away.title": "Can't reach {title}'s relay",
+  "modals.channel.settings.away.sub":
+    "Deleting it needs the relay at {relay}. You can set the channel aside instead: it leaves the list on this computer, and its key stays in this app, so you can bring it back from Home.",
+  "modals.channel.settings.away.leave.sub":
+    "Leaving needs the relay at {relay}. You can set the channel aside instead: it leaves the list on this computer, and its key stays in this app, so you can bring it back from Home.",
+  "modals.channel.settings.away.aside": "Set aside",
+  "modals.channel.settings.away.there": "The relay answers again, so nothing was set aside.",
+  "modals.channel.settings.away.done": "Set {title} aside. You can bring it back from Home.",
   "modals.doc.versions.title": "Earlier versions",
   "modals.doc.versions.restore.failed": "Couldn't restore that version. Try again.",
   "modals.doc.versions.restored": "Restored the doc to {day} at {time}",

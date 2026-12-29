@@ -17,6 +17,7 @@ import {
   type Unread,
 } from "@kiwi/core/cache-row.ts";
 import { Channel, ChannelGone, RelayError, Relay, Unreachable, eachLive, fetchRelay, type Live, type PresenceFields } from "@kiwi/core/client.ts";
+import type { MemberRefusal } from "@kiwi/core/client/errors.ts";
 import { mergeLists, type DeviceLink, type DeviceList, type ListSet } from "@kiwi/core/devices.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { heldPipe, type PipeIn } from "@kiwi/core/doc/held-pipe.ts";
@@ -68,8 +69,13 @@ export interface KeyHost {
   mine(): readonly string[] | null;
   budget: SigningBudget;
   search?: () => SearchPlace | null;
+  aside?: { put(code: string): Promise<void>; back(code: string): Promise<void>; closing(code: string, on: boolean): Promise<void> };
   docStore?: (seat: { roomId: string; pk: string; sk: string }) => DocStore | null;
 }
+
+const RELAY_HAS_MS = 10_000;
+
+const stillHas = (e: MemberRefusal): boolean => (e instanceof ChannelGone ? e.why === "removed" : e instanceof RelayError && e.tagged);
 
 const runtime = ManagedRuntime.make(Layer.succeed(Relay, fetchRelay));
 
@@ -178,6 +184,7 @@ export class Keyring implements ChannelOps {
     if (!isCall(op)) throw new Error("no such call");
     const ch = this.channel(code);
     const list = await this.trusted(ch, op, args);
+    if (op === "close") await this.host.aside?.closing(code, true);
     const fn = ch[op] as unknown as (...a: unknown[]) => Promise<unknown>;
     return fn.apply(ch, list);
   }
@@ -302,13 +309,47 @@ export class Keyring implements ChannelOps {
   async forget(code: string): Promise<void> {
     for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
     await this.searcher()?.host.forget(code);
+    this.letGo(code);
+    await this.host.forget(code);
+  }
+
+  async relayHas(code: string): Promise<boolean> {
+    const asked = this.channel(code).fx.head();
+    const has = await runtime.runPromise(
+      asked.pipe(
+        Effect.timeoutOrElse({ duration: RELAY_HAS_MS, orElse: () => Effect.fail(new Unreachable({ cause: new Error(`no answer in ${RELAY_HAS_MS / 1000}s`) })) }),
+        Effect.as(true),
+        Effect.catch((e) => Effect.succeed(stillHas(e))),
+      ),
+    );
+    if (has) await this.stillOpen(code);
+    return has;
+  }
+
+  private async stillOpen(code: string): Promise<void> {
+    if (this.host.seats().some((c) => c.code === code && c.closing)) await this.host.aside?.closing(code, false);
+  }
+
+  async setAside(code: string): Promise<boolean> {
+    if (!this.host.aside) throw new Error("this app can't set a channel aside");
+    if (await this.relayHas(code)) return false;
+    await this.host.aside.put(code);
+    this.letGo(code);
+    return true;
+  }
+
+  async bringBack(code: string): Promise<void> {
+    if (!this.host.aside) throw new Error("this app can't set a channel aside");
+    await this.host.aside.back(code);
+  }
+
+  private letGo(code: string): void {
     for (const [sub, f] of this.follows) {
       if (f.code !== code) continue;
       f.stop();
       this.follows.delete(sub);
     }
     for (const k of [...this.open.keys()]) if (k.startsWith(`${code}\n`)) this.open.delete(k);
-    await this.host.forget(code);
   }
 
   async presence(code: string, p: PresenceFields): Promise<void> {
@@ -443,6 +484,7 @@ export class Keyring implements ChannelOps {
     switch (ev._tag) {
       case "Open":
         f.presence = ev.presence;
+        await this.stillOpen(f.code).catch(() => {});
         return { _tag: "Open", kind: ev.kind };
       case "Message": {
         const key = ch.access.keys[String(ch.access.epoch)];

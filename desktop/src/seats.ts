@@ -1,4 +1,5 @@
 import { decodeJoinCode, keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
 import { publicAccess } from "./public-channel.ts";
 
@@ -96,6 +97,36 @@ export function withAccess(stored: ChannelIdentityView[], code: string, pk: stri
   mergeChannels([seat], [next]);
   keepChannel(seat, next);
   return stored.map((c) => (c === seat ? next : c));
+}
+
+export interface HeldSeats {
+  channels: ChannelIdentityView[];
+  aside: ChannelIdentityView[];
+}
+
+export function putAside({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
+  const seat = channels.find((c) => c.code === code && c.access);
+  if (!seat) throw new Error("this app isn't in that channel");
+  const open = omit(seat, "closing");
+  return {
+    channels: channels.filter((c) => c !== seat),
+    aside: [...aside.filter((c) => seatOf(c) !== seatOf(seat)), { ...open, relay: seat.relay ?? relay }],
+  };
+}
+
+export function withClosing(stored: ChannelIdentityView[], code: string, on: boolean): ChannelIdentityView[] {
+  return stored.map((c) => {
+    if (c.code !== code || !c.access || !!c.closing === on) return c;
+    const open = omit(c, "closing");
+    return on ? { ...open, closing: true } : open;
+  });
+}
+
+export function takeBack({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
+  const seat = aside.find((c) => c.code === code);
+  if (!seat) throw new Error("that channel isn't set aside in this app");
+  const { relay: at, ...here } = seat;
+  return { channels: acceptSeat(channels, at === relay ? here : seat), aside: aside.filter((c) => c !== seat) };
 }
 
 function wellFormedEntry(v: unknown): v is ChannelIdentityView {

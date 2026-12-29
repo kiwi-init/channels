@@ -10,7 +10,7 @@ import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@k
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
-import { type StoredMember } from "@kiwi/channel/store.ts"
+import { keptWhenLost, type StoredMember } from "@kiwi/channel/store.ts"
 import { useIcons } from "@kiwi/app/icons.ts"
 import { markSeen, setOpenNews } from "@kiwi/channel/news.ts"
 import { lastPreview } from "@kiwi/app/preview.ts"
@@ -606,7 +606,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
 
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
-    markGone({ code, title, why: gone })
+    markGone({ code, title, why: gone, ...(gone === "closed" && keptWhenLost(code) ? { lost: true as const } : {}) })
     closeOpened(code)
   }, [code, channel, run, gone, title])
   useLayoutEffect(() => () => closeOpened(code), [code])

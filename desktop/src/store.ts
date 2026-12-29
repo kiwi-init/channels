@@ -13,6 +13,7 @@ export interface StoreFile {
   relayUrl: string;
   person: PersonView | null;
   channels: ChannelIdentityView[];
+  aside?: ChannelIdentityView[];
   computers: ComputerView[];
   phones?: PhoneView[];
   pending: PendingItem[];
@@ -98,7 +99,8 @@ export function onChannelList(changed: () => void): () => void {
   return () => void listeners.delete(changed);
 }
 
-export const listedChannels = (s: StoreFile): { label: string; code: string }[] => s.channels.flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
+export const listedChannels = (s: StoreFile): { label: string; code: string }[] =>
+  [...s.channels, ...(s.aside ?? [])].flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
 
 export const snapshot = (): StoreSnapshot => snapshotOf(store);
 export const mutate = (fn: (s: StoreFile) => void) => {

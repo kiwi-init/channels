@@ -41,6 +41,7 @@ const publicOf = (l: Local): StoreSnapshot => ({
   relayUrl: "",
   person: l.person ? { name: l.person.name, pk: l.person.pk, xpk: l.person.xpk } : null,
   channels: l.channels.map(publicChannel),
+  aside: l.aside.map(publicChannel),
   computers: l.computers,
   phones: [],
   pending: l.pending,

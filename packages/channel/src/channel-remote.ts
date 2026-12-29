@@ -128,6 +128,9 @@ export function remoteOps(port: KeysPort): ChannelOps {
     requestJoin: (code, name) => ask({ op: "requestJoin", code, name }) as Promise<ChannelView>,
     joinStatus: (code) => ask({ op: "joinStatus", code }) as Promise<JoinCheck>,
     forget: async (code) => void (await ask({ op: "forget", code })),
+    relayHas: (code) => ask({ op: "relayHas", code }) as Promise<boolean>,
+    setAside: (code) => ask({ op: "setAside", code }) as Promise<boolean>,
+    bringBack: async (code) => void (await ask({ op: "bringBack", code })),
     presence: async (code, p) => void (await ask({ op: "presence", code, p: toWire(p) })),
     openRows: (code, rows) => ask({ op: "openRows", code, rows: toWire(rows) }) as Promise<(Message | Unread | null)[]>,
     reopenRows: async (code, rows) => {

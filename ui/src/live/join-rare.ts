@@ -3,7 +3,7 @@ import { handleFor } from "@kiwi/core/membership.ts"
 import { ROBOT_FACES } from "@kiwi/core/protocol.ts"
 import { tokenForCreate } from "@kiwi/app/auth.ts"
 import { askToJoin, createChannel, inviteInfo } from "@kiwi/channel/join.ts"
-import { isJoinCode, loadMember, loadPending } from "@kiwi/channel/store.ts"
+import { bringBack, isAside, isJoinCode, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { linkOf } from "@kiwi/channel/channel-ops.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { bridge, secrets } from "@kiwi/secrets/secrets.ts"
@@ -52,6 +52,7 @@ export async function newChannel(title: string): Promise<string> {
 export async function lookUpInvite(typed: string): Promise<InviteInfo> {
   const code = joinCodeOf(typed)
   if (!code) throw new Error(t("live.join.not.invite"))
+  if (isAside(code)) await bringBack(code)
   if (loadMember(code) || loadPending(code)) return { code, owner: null, state: "member" }
   const info = await inviteInfo(code)
   if (!info) return { code, owner: null, state: "gone" }
@@ -62,6 +63,7 @@ export async function lookUpInvite(typed: string): Promise<InviteInfo> {
 export async function joinChannel(typed: string, name?: string): Promise<string> {
   const code = joinCodeOf(typed)
   if (!code) throw new Error(t("live.join.not.invite"))
+  if (isAside(code)) await bringBack(code)
   if (loadMember(code) || loadPending(code)) return code
   const person = secrets().person
   if (!person) throw new Error(t("live.join.name.first"))
@@ -73,7 +75,7 @@ export async function joinGranted(d: EnrollDone): Promise<void> {
   const name = handleFor(d.person.name)
   let asked = 0
   for (const c of d.channels) {
-    if (loadMember(c.code) || loadPending(c.code)) continue
+    if (loadMember(c.code) || loadPending(c.code) || isAside(c.code)) continue
     await askToJoin(c.code, name)
     asked++
   }

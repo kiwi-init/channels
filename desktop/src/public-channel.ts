@@ -24,5 +24,6 @@ export function publicChannel(c: ChannelIdentityView): ChannelView {
     ...(c.at !== undefined ? { at: c.at } : {}),
     ...(c.requestId !== undefined ? { requestId: c.requestId } : {}),
     ...(c.relay !== undefined ? { relay: c.relay } : {}),
+    ...(c.closing ? { closing: true } : {}),
   };
 }

@@ -5,6 +5,7 @@ import type { ChannelIdentityView, ComputerView, PendingItem, PersonView } from 
 export interface Local {
   person: PersonView | null;
   channels: ChannelIdentityView[];
+  aside: ChannelIdentityView[];
   computers: ComputerView[];
   pending: PendingItem[];
   personalities: Personality[];
@@ -29,7 +30,14 @@ export function read<T>(key: string): T | null {
 
 export function readLocal(): Local {
   const v = read<Partial<Local>>(LOCAL_KEY);
-  return { person: v?.person ?? null, channels: v?.channels ?? [], computers: v?.computers ?? [], pending: v?.pending ?? [], personalities: Array.isArray(v?.personalities) ? v.personalities : [] };
+  return {
+    person: v?.person ?? null,
+    channels: v?.channels ?? [],
+    aside: v?.aside ?? [],
+    computers: v?.computers ?? [],
+    pending: v?.pending ?? [],
+    personalities: Array.isArray(v?.personalities) ? v.personalities : [],
+  };
 }
 
 export function writeLocal(patch: Partial<Local>): Local {

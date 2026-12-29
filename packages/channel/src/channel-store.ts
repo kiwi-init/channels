@@ -21,7 +21,7 @@ import { untilOpen } from "./until-open.ts";
 import type { Watches } from "./watch.ts";
 import { subscribeTick, tickOf } from "./clock.ts";
 import { noteAgentWorked } from "./recent.ts";
-import { forgetChannel, loadMember, renameChannel, type StoredMember } from "./store.ts";
+import { forgetChannel, keptWhenLost, loadMember, renameChannel, type StoredMember } from "./store.ts";
 import { asleepNames, hear, onlineByName, sharedOnline, type Online } from "./online.ts";
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts";
 import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
@@ -474,7 +474,7 @@ export class ChannelStore {
   private onGone(err: unknown): boolean {
     noteSignInGone(err);
     if (!(err instanceof ChannelGone)) return false;
-    void forgetChannel(this.code);
+    if (err.why === "removed" || !keptWhenLost(this.code)) void forgetChannel(this.code);
     this.gone.value = err.why;
     return true;
   }
