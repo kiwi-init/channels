@@ -90,12 +90,16 @@ describe("links to a message, and the drawer's news dot", () => {
     expect(wantedNow()).toBeNull()
   })
 
-  test("a task wanted by an open link opens once its channel has it, and is called missing only when the channel has loaded", () => {
+  test("a task wanted by an open link opens once its channel has it, and is called missing only when the channel has caught up", () => {
     const want = { code: "mc2-abc", task: 7 }
-    expect(findWantedTask(null, "mc2-abc", [{ id: 7 }], false)).toBe("none")
-    expect(findWantedTask(want, "mc2-other", [{ id: 7 }], false)).toBe("none")
-    expect(findWantedTask(want, "mc2-abc", [], true)).toBe("waiting")
-    expect(findWantedTask(want, "mc2-abc", [{ id: 6 }, { id: 7 }], true)).toBe("found")
-    expect(findWantedTask(want, "mc2-abc", [{ id: 6 }], false)).toBe("missing")
+    const channel = { code: "mc2-abc", connection: "live" as const, tasks: [{ id: 1 }] }
+    const having = { ...channel, tasks: [{ id: 7 }] }
+    expect(findWantedTask(null, having)).toBe("none")
+    expect(findWantedTask(want, { ...having, code: "mc2-other" })).toBe("none")
+    expect(findWantedTask(want, { ...channel, loading: true })).toBe("waiting")
+    expect(findWantedTask(want, { ...channel, behind: true })).toBe("waiting")
+    expect(findWantedTask(want, { ...channel, connection: "connecting" })).toBe("waiting")
+    expect(findWantedTask(want, { ...having, loading: true })).toBe("found")
+    expect(findWantedTask(want, channel)).toBe("missing")
   })
 })
