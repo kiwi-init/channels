@@ -198,7 +198,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     )}
                     {find.older ? (
                       <Canvas>
-                        <OlderView channel={channel} older={find.older} onBack={() => find.setOlder(null)} />
+                        <OlderView channel={channel} older={find.older} places={placesIn(channel)} onBack={() => find.setOlder(null)} />
                       </Canvas>
                     ) : view ? (
                       <PageView channel={channel} view={view} />
