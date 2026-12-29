@@ -592,6 +592,7 @@ export type Scenario =
   | "lead-rest"
   | "no-lead"
   | "no-lead-member"
+  | "no-rule"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -883,7 +884,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
-  if (scenario !== "no-lead" && scenario !== "no-lead-member") for (const [code, c] of channels) channels.set(code, underTheRule(c))
+  if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }

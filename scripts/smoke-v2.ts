@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { newChannel, ownName } from "./perf-ui.ts";
+import { newChannel, ownName, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
 import { runCall } from "./smoke-calls.ts";
 import { isolatedHarnessEnv } from "./harness-env.ts";
@@ -16,6 +16,8 @@ const AGENT = "bot";
 const OLD = "smoke-v2-old";
 const BEFORE = "written in the classic look";
 const FROM_AGENT = "an agent in the main chat";
+const OTHER = "helper";
+const FROM_OTHER = "another agent answering it";
 const AFTER = "still answering here";
 const ROOT = resolve(import.meta.dir, "..");
 const SAID = "hello from the v2 smoke";
@@ -54,19 +56,19 @@ page.on("console", (m) => {
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
-async function letIn(channel: string): Promise<void> {
+async function letIn(channel: string, agent = AGENT): Promise<void> {
   await page.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
   const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
   await link.waitFor({ timeout: 15000 });
   const code = (await link.innerText()).trim().replace(/^.*#/, "");
   await page.keyboard.press("Escape");
-  const joining = kiwi(["join", code, channel, "--relay", BASE, "--as", AGENT], 90_000);
+  const joining = kiwi(["join", code, channel, "--relay", BASE, "--as", agent], 90_000);
   await page
     .getByRole("button", { name: /^Needs you/ })
     .first()
     .click({ timeout: 30000 });
-  await page.getByRole("button", { name: `It matches: let ${AGENT} in` }).click({ timeout: 30000 });
+  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 30000 });
   await joining;
 }
 
@@ -225,17 +227,19 @@ try {
   at = "a channel made in the classic look, with agents' messages and no orchestrator, opens on its chat";
   await page.goto(`${BASE}?v2=0`);
   await newChannel(page, OLD);
-  await page.locator(".compose textarea").first().fill(BEFORE);
-  await page.keyboard.press("Enter");
-  await page.locator(".msg:not(.is-pending)", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  await writeBlock(page, BEFORE);
   await page.goto(`${BASE}?v2=1`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
   await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
   await letIn(OLD);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await letIn(OLD, OTHER);
   await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
+  await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
   await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 15000 });
   await page.locator(".compose textarea").fill(AFTER);
   await page.keyboard.press("Enter");
   await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });

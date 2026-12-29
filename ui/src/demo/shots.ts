@@ -30,6 +30,7 @@ export const SHOTS: Record<string, Shot> = {
   "lead-session": { scenario: "lead-session", channel: "kiwi" },
   "lead-rest": { scenario: "lead-rest", channel: "kiwi" },
   "no-lead": { scenario: "no-lead", channel: "kiwi" },
+  "no-rule": { scenario: "no-rule", channel: "kiwi" },
   "no-lead-member": { scenario: "no-lead-member", channel: "kiwi" },
   "agent-session": { scenario: "agent-session", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
   "lead-busy": { scenario: "lead-busy", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
