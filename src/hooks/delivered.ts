@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from "node:path";
 import type { AgentSession } from "../agent.ts";
 import { Cursor, home } from "../config.ts";
+import { markSeen } from "../config/cursors.ts";
 import { tellDocWakes } from "../config/doc-wakes.ts";
 import { alive } from "./listeners.ts";
 
@@ -81,9 +82,19 @@ function pendingFile(alias: string, as: string, session: string, token: string):
   return join(home(), "listen-hooks", `${encodeURIComponent(alias)}.${encodeURIComponent(as)}.${encodeURIComponent(session)}.${encodeURIComponent(token)}.pending`);
 }
 
-export function notePending(alias: string, as: string, session: string, token: string, seq: number, docs: readonly string[] = []): void {
+export interface Reach {
+  upTo: number;
+  ahead: number[];
+}
+
+export function reachOf(shown: readonly number[], left: readonly number[], reached: number): Reach {
+  const upTo = left.length ? Math.min(Math.max(0, ...shown), reached, Math.min(...left) - 1) : reached;
+  return { upTo, ahead: shown.filter((seq) => seq > upTo) };
+}
+
+export function notePending(alias: string, as: string, session: string, token: string, { upTo, ahead }: Reach, docs: readonly string[] = []): void {
   mkdirSync(join(home(), "listen-hooks"), { recursive: true, mode: 0o700 });
-  writeFileSync(pendingFile(alias, as, session, token), [String(seq), ...docs].join("\n"));
+  writeFileSync(pendingFile(alias, as, session, token), [[upTo, ...ahead].join(" "), ...docs].join("\n"));
 }
 
 export function settlePending(alias: string, as: string, session: string, landed: string): number | null {
@@ -95,9 +106,10 @@ export function settlePending(alias: string, as: string, session: string, landed
     // No handoff under that token for this seat: nothing landed here to count as delivered.
     return null;
   }
-  const seq = Number(lines[0]);
+  const [seq = 0, ...ahead] = (lines[0] ?? "").split(" ").map(Number);
   const settled = Number.isInteger(seq) && seq > 0 ? seq : 0;
   if (settled) noteDelivered(alias, as, session, settled);
+  markSeen(alias, as, ahead.filter(Number.isSafeInteger));
   tellDocWakes(alias, as, lines.slice(1).filter(Boolean));
   rmSync(file, { force: true });
   return settled;

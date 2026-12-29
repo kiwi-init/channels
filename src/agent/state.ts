@@ -79,6 +79,7 @@ export class SessionState {
   private lastFold: LastFold | null = null;
   private unreadDroppedTo = 0;
   private readonly noted = new Set<number>();
+  private readonly settled = new Set<number>();
   private keysAskedAt = -Infinity;
   readonly opened: number;
 
@@ -141,7 +142,7 @@ export class SessionState {
   }
 
   private pageEnd(page: { head: number; messages: readonly Message[] }): number {
-    return Math.max(lastSeq(page.messages), ...[...this.letters.keys()].filter((seq) => seq <= page.head));
+    return Math.max(lastSeq(page.messages), ...[...this.letters.keys(), ...this.ch.keyless].filter((seq) => seq <= page.head));
   }
 
   private sharedForm(log: readonly Message[], above: number, upto = this.held): Message[] {
@@ -162,32 +163,53 @@ export class SessionState {
     for (const [seq] of waiting) this.noted.add(seq);
   });
 
+  private settle(seq: number): void {
+    this.ch.unopened.delete(seq);
+    if (this.noted.has(seq)) this.settled.add(seq);
+  }
+
   private readonly keepReopened = Effect.fn("AgentSession.keepReopened")({ self: this }, function* (this: SessionState, log: readonly Message[]) {
     if (!this.noted.size) return;
     const rows = new Map(this.sharedForm(log, 0).map((m) => [m.seq, m]));
-    for (const seq of rows.keys()) this.ch.unopened.delete(seq);
-    const settled = [...this.noted].filter((seq) => seq <= this.held && !this.ch.unopened.has(seq));
+    for (const seq of rows.keys()) this.settle(seq);
+    const settled = [...this.settled].filter((seq) => seq <= this.held);
     if (!settled.length) return;
     const cache = yield* Cache;
     const reopened = settled.flatMap((seq) => rows.get(seq) ?? []).filter((m) => m.seq > (this.base?.n ?? 0));
     if (reopened.length) yield* cache.change(this.cfg.roomId, { kind: "merge", messages: reopened });
     yield* cache.noteUnopened(this.cfg.roomId, [], settled);
-    for (const seq of settled) this.noted.delete(seq);
+    for (const seq of settled) {
+      this.noted.delete(seq);
+      this.settled.delete(seq);
+    }
+  });
+
+  private readonly recoveredHere = Effect.fn("AgentSession.recoveredHere")({ self: this }, function* (this: SessionState) {
+    if (![...this.ch.unopened.keys()].some((seq) => this.noted.has(seq))) return [];
+    const cache = yield* Cache;
+    const still = new Set((yield* cache.unopened(this.cfg.roomId)).map(([seq]) => seq));
+    const gone = new Set([...this.ch.unopened.keys()].filter((seq) => this.noted.has(seq) && !still.has(seq)));
+    if (!gone.size) return [];
+    for (const seq of gone) this.noted.delete(seq);
+    const rows = (yield* cache.load(this.cfg.roomId)).log.filter((m) => gone.has(m.seq));
+    for (const m of rows) this.settle(m.seq);
+    return rows;
   });
 
   private readonly readAgain = Effect.fn("AgentSession.readAgain")({ self: this }, function* (this: SessionState) {
+    const found: Message[] = yield* this.recoveredHere();
     const waiting = [...this.ch.unopened].filter(([seq]) => seq <= this.held);
-    if (!waiting.length) return;
     const now = Date.now();
-    if (waiting.some(([, e]) => e > this.ch.access.epoch) && Math.abs(now - this.keysAskedAt) >= KEYS_AGAIN_MS) {
+    const lacks = ([, e]: readonly [number, number]) => !this.ch.access.keys[String(e)];
+    if (waiting.some(lacks) && Math.abs(now - this.keysAskedAt) >= KEYS_AGAIN_MS) {
       this.keysAskedAt = now;
-      yield* Effect.ignoreCause(this.ch.fx.refreshKeys());
+      const asked = yield* Effect.exit(this.ch.fx.refreshKeys());
+      if (Exit.isSuccess(asked)) for (const w of waiting) if (lacks(w) && w[1] <= this.ch.access.epoch) this.ch.unopened.delete(w[0]);
     }
     const due = waiting
-      .filter(([, e]) => e <= this.ch.access.epoch)
+      .filter((w) => !lacks(w))
       .map(([seq]) => seq)
       .sort((a, b) => a - b);
-    const found: Message[] = [];
     for (let i = 0; i < due.length;) {
       const from = due[i]!;
       let j = i;
@@ -195,7 +217,7 @@ export class SessionState {
       const wanted = new Set(due.slice(i, j + 1));
       const page = yield* orNone(this.ch.fx.envelopes(from - 1, due[j]! - from + 1));
       if (!page) break;
-      for (const seq of wanted) this.ch.unopened.delete(seq);
+      for (const seq of wanted) this.settle(seq);
       for (const env of page.messages.filter((e) => wanted.has(e.seq))) {
         const m = yield* this.ch.fx.decrypt(env);
         const row = this.letters.get(env.seq) ?? m;
@@ -263,7 +285,8 @@ export class SessionState {
       const here = new Set(this.log.map((m) => m.seq));
       for (const [seq, e] of yield* cache.unopened(this.cfg.roomId)) {
         this.noted.add(seq);
-        if (!here.has(seq) && !this.letters.has(seq)) this.ch.unopened.set(seq, e);
+        if (here.has(seq) || this.letters.has(seq)) this.settled.add(seq);
+        else this.ch.unopened.set(seq, e);
       }
     }
     yield* this.replayPrivate();
@@ -283,7 +306,7 @@ export class SessionState {
     const look = yield* Look;
     const seen = peeked === undefined ? yield* this.peek() : peeked;
     const low = this.base?.n ?? 0;
-    const start = Math.min(this.log[0]?.seq ?? Infinity, ...[...this.letters.keys()].filter((seq) => seq > low && seq <= this.held));
+    const start = Math.min(this.log[0]?.seq ?? Infinity, ...[...this.letters.keys(), ...this.ch.keyless, ...this.noted].filter((seq) => seq > low && seq <= this.held));
     const first = start === Infinity ? undefined : start;
     const holed = first !== undefined && first > low + 1;
     const heldTo = this.held;
@@ -319,6 +342,7 @@ export class SessionState {
           const bySeq = new Map(this.log!.map((m) => [m.seq, m]));
           for (const m of page.messages) bySeq.set(m.seq, m);
           this.log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+          yield* this.noteWaiting();
           yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) });
           this.saved = this.held;
         } else {

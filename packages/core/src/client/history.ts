@@ -217,6 +217,7 @@ export class ChannelHistory {
 
   private waitForKey(env: Envelope): void {
     const e = env.e ?? 0;
+    this.ch.keyless.add(env.seq);
     if (Number.isSafeInteger(e) && (e > this.ch.access.epoch || this.ch.access.keys[String(e)])) this.ch.unopened.set(env.seq, e);
   }
 

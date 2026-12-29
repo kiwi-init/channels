@@ -136,6 +136,10 @@ export class Channel {
     return this.core.unopened;
   }
 
+  get keyless(): ReadonlySet<number> {
+    return this.core.keyless;
+  }
+
   dropped(seq: number): boolean {
     return this.core.malformed.has(seq);
   }

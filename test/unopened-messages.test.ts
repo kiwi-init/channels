@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -13,7 +13,8 @@ import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { readCache, writeCursor } from "../src/config.ts";
 import { changeCache, noteUnopened, readUnopened } from "../src/config/cache.ts";
-import { readCursor } from "../src/config/cursors.ts";
+import { readCursor, readSeen } from "../src/config/cursors.ts";
+import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
@@ -71,7 +72,10 @@ function reader(seat: Seat) {
   let online = true;
   fx.refreshKeys = () => Effect.suspend(() => (online ? refreshKeys() : Effect.fail(new ChannelGone("closed"))));
   fx.envelopes = (since, limit) => Effect.suspend(() => (asked.push(since + 1), envelopes(since, limit)));
-  return { session, asked, keys: (on: boolean) => void (online = on), read: async () => bodies((await runAgent(session.state())).messages) };
+  const reads: number[] = [];
+  const { history } = fx;
+  fx.history = (since) => Effect.suspend(() => (reads.push(since), history(since)));
+  return { session, asked, reads, keys: (on: boolean) => void (online = on), read: async () => bodies((await runAgent(session.state())).messages) };
 }
 
 const newKey = async () => {
@@ -132,6 +136,102 @@ test("a message read past without its key is unread after a restart, once, for e
   expect(bodies((await runAgent(reader(finch).session.read({ all: true }))).messages)).toEqual(["one", "two"]);
   expect(saved()).toEqual(["one", "two"]);
   expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("an agent that never gets the key leaves the message to one that has it", async () => {
+  await s.ownerCh.send("one");
+  for (const seat of [wren, finch]) writeCursor("ch", seat.id.name, 0);
+  const late = reader(wren);
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  await runAgent(late.session.read({ all: true }));
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+
+  const without = reader(finch);
+  const { access } = without.session.ch;
+  delete access.keys["1"];
+  access.epoch = 2;
+  (without.session.ch.fx as { refreshKeys: ChannelFx["refreshKeys"] }).refreshKeys = () => Effect.void;
+  expect(bodies((await runAgent(without.session.read({ all: true }))).messages)).toEqual(["one"]);
+  await without.read();
+  expect(without.asked).toEqual([]);
+  expect([...without.session.ch.unopened]).toEqual([]);
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+
+  expect(bodies((await runAgent(reader(wren).session.read({ all: true }))).messages)).toEqual(["two"]);
+  expect(saved()).toEqual(["one", "two"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a message without its key at the very end, or at the very start, is not asked for at every look", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  await late.read();
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  expect(await late.read()).toEqual(["one"]);
+  const { reads } = late;
+  reads.length = 0;
+  await late.read();
+  await late.read();
+  expect([...new Set(reads)]).toEqual([two]);
+
+  const restarted = reader(finch);
+  restarted.keys(false);
+  changeCache(s.roomId, { kind: "replay", head: two, messages: [] });
+  noteUnopened(s.roomId, [[1, 1]], []);
+  await restarted.read();
+  restarted.reads.length = 0;
+  await restarted.read();
+  expect([...new Set(restarted.reads)]).toEqual([two]);
+});
+
+test("a row another agent here recovered is read from the saved history by one still running", async () => {
+  await s.ownerCh.send("one");
+  const late = reader(wren);
+  await late.read();
+  late.keys(false);
+  await newKey();
+  await s.ownerCh.send("two");
+  await s.ownerCh.send("three");
+  expect(await late.read()).toEqual(["one"]);
+  expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+  late.asked.length = 0;
+  expect(await late.read()).toEqual(["one", "two", "three"]);
+  expect(late.asked).toEqual([]);
+});
+
+test("nothing is saved past a message that could not be noted", async () => {
+  await s.ownerCh.send("one");
+  await reader(wren).read();
+  const late = reader(wren);
+  await late.read();
+  late.keys(false);
+  await newKey();
+  const two = await s.ownerCh.send("two");
+  const blocked = join(home, "cache", `${s.roomId}.jsonl.unopened`);
+  mkdirSync(join(blocked, "full"), { recursive: true });
+  await expect(late.read()).rejects.toThrow();
+  expect(saved()).toEqual(["one"]);
+  rmSync(blocked, { recursive: true });
+  expect(await late.read()).toEqual(["one"]);
+  expect(readUnopened(s.roomId)).toEqual([[two, 1]]);
+});
+
+test("a hook that shows messages past one that waits never passes the one that waits, and shows none twice", () => {
+  expect(reachOf([11, 13], [], 11)).toEqual({ upTo: 11, ahead: [13] });
+  expect(reachOf([11, 13], [12], 14)).toEqual({ upTo: 11, ahead: [13] });
+  expect(reachOf([11, 12], [13], 13)).toEqual({ upTo: 12, ahead: [] });
+  expect(reachOf([], [12], 14)).toEqual({ upTo: 0, ahead: [] });
+  writeCursor("ch", "wren", 0);
+  notePending("ch", "wren", "s1", "t1", { upTo: 0, ahead: [2, 3] });
+  expect(readSeen("ch", "wren").size).toBe(0);
+  expect(settlePending("ch", "wren", "s1", "t1")).toBe(0);
+  expect([...readSeen("ch", "wren")]).toEqual([2, 3]);
+  expect(deliveredUpTo("ch", "wren", "s1")).toBe(0);
 });
 
 test("a private message that waited for its key is saved closed and shown to its member only", async () => {
