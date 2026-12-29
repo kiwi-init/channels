@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { AgentDoing, StepBody, StepState } from "@kiwi/core/agent-session.ts"
 
-import { stateIn } from "~/agent-state"
+import { stateIn, tickOf } from "~/agent-state"
 import { Body } from "~/chat/body"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
@@ -145,7 +145,7 @@ function Now({ channel, person, doing }: { channel: Channel; person: Person; doi
   const background = person.activity?.command?.kind === "waits"
   const busy = doing ? doing.working : state.kind === "working"
   const since = busy ? busySince(person, doing) : (doing?.step?.at ?? person.activity?.since)
-  const now = useElapsedNow(since, busy || background, null)
+  const now = useElapsedNow(since, busy || background, tickOf(person))
   const line = nowLine(state, person, doing, now)
   if (!line.busy && !line.trouble && !background) return null
   return (

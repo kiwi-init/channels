@@ -41,26 +41,20 @@ export function useMarksSync(ch: ChannelLink, roomId: string, caughtUp: boolean)
           wrote = ""
         })
     }
-    let every: ReturnType<typeof setInterval> | undefined
-    const arm = () => {
-      if (every !== undefined) window.clearInterval(every)
-      every = document.hidden ? undefined : window.setInterval(push, WRITE_EVERY_MS)
-    }
-    const visibility = () => {
+    const hidden = () => {
       if (document.visibilityState === "hidden") push()
-      arm()
     }
     if (Date.now() - (pulledAt.get(roomId) ?? -Infinity) >= PULL_EVERY_MS) pull()
     window.addEventListener("focus", pull)
     window.addEventListener("blur", push)
-    document.addEventListener("visibilitychange", visibility)
-    arm()
+    document.addEventListener("visibilitychange", hidden)
+    const every = window.setInterval(push, WRITE_EVERY_MS)
     return () => {
       live = false
       window.removeEventListener("focus", pull)
       window.removeEventListener("blur", push)
-      document.removeEventListener("visibilitychange", visibility)
-      if (every !== undefined) window.clearInterval(every)
+      document.removeEventListener("visibilitychange", hidden)
+      window.clearInterval(every)
     }
   }, [ch, roomId])
 }

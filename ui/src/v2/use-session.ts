@@ -22,13 +22,15 @@ export function useSession(code: string, agent: string, limit: number, on = true
     let live = true
     let seen: string | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
+    let asks = 0
     const look = async () => {
       clearTimeout(timer)
       if (!live || document.hidden) return
+      const mine = ++asks
       let wait = REST_MS
       try {
         const got = await ask(code, { agent, limit, ...(seen ? { seen } : {}) })
-        if (!live) return
+        if (!live || mine !== asks) return
         if (got?.hosted && got.working) wait = LIVE_MS
         if (got?.hosted && "rows" in got) {
           seen = got.seen ?? undefined
@@ -40,11 +42,10 @@ export function useSession(code: string, agent: string, limit: number, on = true
         } else if (!got?.hosted) setRead((was) => was ?? { rows: [], more: false, limit })
       } catch {
         // The daemon is restarting or busy: what was read stays, and the next look asks again.
-        if (!live) return
+        if (!live || mine !== asks) return
         setRead((was) => was ?? { rows: [], more: false, limit })
       }
-      clearTimeout(timer)
-      if (live && !document.hidden) timer = setTimeout(look, wait)
+      if (!document.hidden) timer = setTimeout(look, wait)
     }
     const back = () => {
       if (document.hidden) clearTimeout(timer)

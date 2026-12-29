@@ -75,19 +75,21 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let seen: string | undefined
+    let asks = 0
     const look = async () => {
       clearTimeout(timer)
       if (!live || document.hidden) return
+      const mine = ++asks
       try {
         const got = await ask(code, { agent, limit: ASKED, ...(seen ? { seen } : {}) })
-        if (!live) return
+        if (!live || mine !== asks) return
         if (got?.hosted && "rows" in got) {
           seen = got.seen ?? undefined
           setRows(got.rows)
         } else if (!got?.hosted) setRows((was) => was ?? [])
       } catch {
         // The daemon is restarting or busy: the card keeps what it has, and the next look asks again.
-        if (!live) return
+        if (!live || mine !== asks) return
         setRows((was) => was ?? [])
       }
       if (!document.hidden) timer = setTimeout(look, LOOK_MS)
