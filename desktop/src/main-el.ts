@@ -47,6 +47,7 @@ import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
+import { dropUnpackedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
@@ -401,6 +402,7 @@ else {
   app.on("window-all-closed", () => {
     if (!mac && hadWindow) app.quit();
   });
+  app.on("quit", () => dropUnpackedCopy(process.env, process.execPath));
   app.on("before-quit", (e) => {
     if (!quitting) stopCliWork();
     quitting = true;
