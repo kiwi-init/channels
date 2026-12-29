@@ -866,7 +866,11 @@ impl Session {
         {
             self.healed = true;
             let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
-            let _ = ours.log_change(&self.room(), Change::DropBase);
+            let wrong = |base: &Value| {
+                kiwi_core::base_wire::base_from_wire(base)
+                    .is_some_and(|b| kiwi_core::agent_state::poisoned(&b, &roster))
+            };
+            let _ = ours.log_change(&self.room(), Change::DropWrong { wrong: &wrong });
             self.base = None;
             self.behind.rebuilt();
             self.look_again();
@@ -2555,7 +2559,8 @@ pub(crate) mod tests {
                 }
                 "poisoned" => base["rejected"] = json!([[1, "wren isn't a member"]]),
                 "holed" => {
-                    store.log_change("ROOM", Change::DropBase).unwrap();
+                    let wrong = Change::DropWrong { wrong: &|_| true };
+                    store.log_change("ROOM", wrong).unwrap();
                 }
                 _ => {}
             }
@@ -2653,7 +2658,7 @@ pub(crate) mod tests {
             ("merge", Some(Change::Merge { rows: &public })),
             ("trim", Some(Change::Trim { base: &newer })),
             ("keep base", Some(Change::KeepBase { base: &newer })),
-            ("drop base", Some(Change::DropBase)),
+            ("drop base", Some(Change::DropWrong { wrong: &|_| true })),
             ("clear", None),
         ];
         for (name, change) in changes {

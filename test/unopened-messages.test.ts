@@ -822,14 +822,14 @@ test("a trim that can't write its base leaves the note and the history", async (
   const head = last + WAITS_BEHIND + 1;
   changeCache(s.roomId, { kind: "replay", head, messages: [{ ...row, seq: head }] });
   noteUnopened(s.roomId, [[last, 9]], []);
-  const base = join(home, "cache", `${s.roomId}.jsonl.base`);
-  mkdirSync(join(base, "full"), { recursive: true });
-  const trim = () => changeCache(s.roomId, { kind: "trim", base: { n: last } as FoldBase });
-  expect(trim).toThrow();
+  const trim = (base: object) => changeCache(s.roomId, { kind: "trim", base: base as FoldBase });
+  const full = () => {
+    throw new Error("no space left on device");
+  };
+  expect(() => trim({ n: last, toJSON: full })).toThrow("no space left");
   expect(readUnopened(s.roomId)).toEqual([[last, 9]]);
   expect(saved()).toEqual(["one"]);
-  rmSync(base, { recursive: true });
-  expect(trim()).toBe(true);
+  expect(trim({ n: last })).toBe(true);
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 

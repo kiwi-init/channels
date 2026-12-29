@@ -402,7 +402,7 @@ export class SessionState {
     let messages = synced;
     if (this.base && !this.healed && poisoned(this.base, roster)) {
       this.healed = true;
-      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropBase" }, this.writer);
+      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropWrong", wrong: (base) => poisoned(base, roster) }, this.writer);
       this.base = null;
       messages = yield* this.sync(seen);
     }

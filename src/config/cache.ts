@@ -138,7 +138,7 @@ export type CacheChange =
   | { kind: "trim"; base: FoldBase }
   | { kind: "keepBase"; base: FoldBase }
   | { kind: "dropGapped"; first: number }
-  | { kind: "dropBase" };
+  | { kind: "dropWrong"; wrong: (base: FoldBase) => boolean };
 
 export interface LoadedCache {
   log: Message[];
@@ -218,6 +218,7 @@ function moveAside(path: string, which: readonly ("" | ".base")[]): void {
 export const outgrownCache = (cached: readonly Message[], base: FoldBase | null): boolean => cached.some((m) => m.newer !== undefined && knownOp(m.newer.op)) || (!!base && outgrown(base));
 
 function removeSaved(path: string): void {
+  if (savedBase(`${path}.base`) === UNREADABLE) moveAside(path, [".base"]);
   for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
 }
 
@@ -255,8 +256,9 @@ export const cacheAside = (roomId: string): boolean => asideFiles(roomId).length
 
 export function changeCache(roomId: string, change: CacheChange, by?: Writer): boolean {
   return writing(roomId, by, false, (path) => {
+    const base = savedBase(`${path}.base`);
+    if (base === UNREADABLE) return false;
     const log = parseLog(readText(path)).messages;
-    const base = baseAt(`${path}.base`);
     const aside = asideFiles(roomId);
     const guarded = aside.length > 0 || holdsPrivate(log, base);
     const putBase = (next: FoldBase): void => {
@@ -314,8 +316,8 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         return true;
       case "dropGapped":
         return reaches(base?.n ?? 0, [...log.map((m) => m.seq), ...(unopenedAt(path)?.keys() ?? [])], change.first) ? false : dropBase();
-      case "dropBase":
-        return dropBase();
+      case "dropWrong":
+        return !!base && change.wrong(base) && dropBase();
       default:
         return change satisfies never;
     }
@@ -331,7 +333,8 @@ function reaches(n: number, seqs: readonly number[], first: number): boolean {
 export function clearOutgrown(roomId: string, by?: Writer): string | null {
   return writing(roomId, by, null, (path) => {
     const log = parseLog(readText(path)).messages;
-    const base = baseAt(`${path}.base`);
+    const base = savedBase(`${path}.base`);
+    if (base === UNREADABLE) return null;
     if (asideFiles(roomId).length || holdsPrivate(log, base) || !outgrownCache(log, base)) return null;
     const mark = newMark(path);
     writeLog(path, []);
@@ -456,13 +459,27 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   });
 }
 
-function baseAt(path: string): FoldBase | null {
+const UNREADABLE = "unreadable";
+
+function savedBase(path: string): FoldBase | null | typeof UNREADABLE {
+  let text: string;
   try {
-    return whole(JSON.parse(readFileSync(path, "utf8")) as FoldBase);
+    text = readText(path);
+  } catch {
+    // There, but unreadable just now: nobody may treat it as gone.
+    return UNREADABLE;
+  }
+  try {
+    return whole(JSON.parse(text) as FoldBase);
   } catch {
     // Missing or torn: there is no base to read here.
     return null;
   }
+}
+
+function baseAt(path: string): FoldBase | null {
+  const base = savedBase(path);
+  return base === UNREADABLE ? null : base;
 }
 
 const baseEnds = new Map<string, { file: string; n: number }>();

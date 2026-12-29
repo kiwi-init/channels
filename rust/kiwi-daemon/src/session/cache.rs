@@ -174,7 +174,7 @@ pub enum Change<'a> {
     Trim { base: &'a Value },
     KeepBase { base: &'a Value },
     DropGapped { first: i64 },
-    DropBase,
+    DropWrong { wrong: &'a dyn Fn(&Value) -> bool },
 }
 
 pub(super) struct OnDisk {
@@ -552,9 +552,12 @@ impl Store {
                     }
                     gapped
                 }
-                Change::DropBase => {
-                    saved.drop_base(&tx, room, private)?;
-                    true
+                Change::DropWrong { wrong } => {
+                    let is = saved.base.as_ref().is_some_and(wrong);
+                    if is {
+                        saved.drop_base(&tx, room, private)?;
+                    }
+                    is
                 }
             };
             tx.commit()?;
@@ -975,6 +978,20 @@ mod tests {
         let drop = Change::DropGapped { first: 13 };
         assert!(s.log_change("R", drop).unwrap());
         assert_eq!(saved(&s, "R"), (None, 5));
+    }
+
+    #[test]
+    fn a_late_drop_of_a_wrong_base_leaves_the_good_one_another_reader_put_there() {
+        let s = Store::memory().unwrap();
+        let (bad, good) = (json!({"n": 9, "bad": true}), json!({"n": 9}));
+        let wrong = |b: &Value| b.get("bad").is_some();
+        let late = Change::DropWrong { wrong: &wrong };
+        s.log_change("R", Change::KeepBase { base: &bad }).unwrap();
+        assert!(s.log_change("R", late).unwrap());
+        assert_eq!(saved(&s, "R"), (None, 0));
+        s.log_change("R", Change::KeepBase { base: &good }).unwrap();
+        assert!(!s.log_change("R", late).unwrap());
+        assert_eq!(saved(&s, "R"), (Some(9), 0));
     }
 
     #[test]

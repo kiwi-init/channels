@@ -179,7 +179,7 @@ test("a cached base that called a current member a non-member is dropped and reb
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
-        if (c.kind === "dropBase") dropped.push(room);
+        if (c.kind === "dropWrong") dropped.push(room);
         return true;
       }),
   };
@@ -211,7 +211,7 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
     noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
-        if (c.kind === "dropBase") dropped.push(room);
+        if (c.kind === "dropWrong") dropped.push(room);
         return true;
       }),
   };
