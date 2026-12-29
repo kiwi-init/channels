@@ -34,6 +34,7 @@ enum Source {
 pub(super) struct Look {
     seen: i64,
     number: Option<i64>,
+    made: i64,
     at: i64,
     source: Source,
 }
@@ -48,12 +49,14 @@ struct Own {
 pub(super) struct Looks {
     tasks: BTreeMap<i64, Vec<Look>>,
     own: Vec<Own>,
+    made: i64,
 }
 
 #[derive(Default)]
 struct Counted {
     generation: String,
     count: i64,
+    made: i64,
     looks: HashMap<String, Looks>,
 }
 
@@ -62,6 +65,7 @@ struct Read {
     home: PathBuf,
     key: String,
     who: String,
+    made: i64,
     alive: BTreeSet<i64>,
     looks: Vec<(i64, Look)>,
 }
@@ -109,6 +113,12 @@ impl Reads {
         self.unprinted.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    fn made(&self) -> i64 {
+        let mut now = self.counted();
+        now.made += 1;
+        now.made
+    }
+
     pub(crate) fn hand_out(&self, looked: &Looked) -> Option<String> {
         let reads = Some(looked.take()).filter(|r| !r.is_empty())?;
         let token = random_b64(12);
@@ -135,13 +145,17 @@ impl Reads {
             home,
             key,
             who,
+            made,
             alive,
             looks: seen,
         } = read;
         let kept = self.keep(&home, &key, |looks, at| {
-            looks.tasks.retain(|id, _| alive.contains(id));
+            if made > looks.made {
+                looks.made = made;
+                looks.tasks.retain(|id, _| alive.contains(id));
+            }
             for (task, look) in seen {
-                looks.note(task, Look { at, ..look });
+                looks.note(task, Look { made, at, ..look });
             }
         });
         not_counted(kept, &who);
@@ -208,6 +222,7 @@ impl Look {
         Look {
             seen,
             number: None,
+            made: 0,
             at: 0,
             source: Source::Task { round, step },
         }
@@ -217,11 +232,16 @@ impl Look {
 impl Looks {
     fn note(&mut self, task: i64, look: Look) {
         let looks = self.tasks.entry(task).or_default();
-        if looks.last().is_some_and(|l| {
-            (l.seen, l.number) == (look.seen, look.number)
-                && (l.source == look.source || look.source == Source::Board)
-        }) {
-            return;
+        if let Some(last) = looks.last_mut() {
+            if last.made > look.made {
+                return;
+            }
+            if (last.seen, last.number) == (look.seen, look.number)
+                && (last.source == look.source || look.source == Source::Board)
+            {
+                last.made = look.made;
+                return;
+            }
         }
         looks.push(look);
         let over = looks.len().saturating_sub(LOOKS_KEPT);
@@ -262,6 +282,7 @@ impl Looks {
         Looks {
             tasks: BTreeMap::from([(task, vec![look])]),
             own: vec![],
+            made: 0,
         }
     }
 
@@ -345,6 +366,7 @@ impl Session {
             let look = Look {
                 seen: seen_by(numbered, task),
                 number: assignment_of(Some(numbered), task),
+                made: 0,
                 at: 0,
                 source,
             };
@@ -355,6 +377,7 @@ impl Session {
             home: self.home.clone(),
             key: self.looks_key(&session),
             who: self.reader(),
+            made: store.reads.made(),
             alive: alive.map(|(id, _)| *id).collect(),
             looks: looks.collect(),
         };

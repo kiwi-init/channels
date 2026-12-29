@@ -133,18 +133,24 @@ pub fn first_approval_refusal(
     task: &Task,
     ev: &Ev,
     person: bool,
-    head: Option<&str>,
+    open_heads: impl FnOnce() -> Vec<String>,
 ) -> Option<String> {
     let switch = numbered.filter(|_| person && first_approval(task, ev))?;
     let at = ev.str("at").map(js::trim).filter(|a| !a.is_empty());
-    match (at, head) {
-        (Some(_), None) => None,
-        (Some(a), Some(h)) if a == h => None,
-        (_, Some(h)) => Some(format!(
-            "{}, with its pull request at {h}: nothing changed, look at it again and decide",
+    let heads = open_heads();
+    match (at, heads.as_slice()) {
+        (Some(_), []) => None,
+        (Some(a), _) if heads.iter().any(|h| h == a) => None,
+        (_, [head]) => Some(format!(
+            "{}, with its pull request at {head}: nothing changed, look at it again and decide",
             with_whom(switch, task)
         )),
-        (None, None) => Some(format!(
+        (_, [_, _, ..]) => Some(format!(
+            "{}, with open pull requests at {}: nothing changed, name the commit you approve",
+            with_whom(switch, task),
+            heads.join(" and ")
+        )),
+        (None, []) => Some(format!(
             "{} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first",
             task_id(task.id)
         )),

@@ -886,6 +886,14 @@ impl Session {
                 reviewer_title(gate.as_deref())
             )));
         }
+        if self.person
+            && state.numbered.is_some()
+            && change.verdict.is_some()
+            && t.rounds.is_empty()
+            && let Some(n) = change.round
+        {
+            return Err(rejected(format!("{tid} has no review round {n}")));
+        }
         let judged = if change.verdict.is_some() && !t.rounds.is_empty() {
             let asks_what_was_shown =
                 self.person && state.numbered.is_some() && change.at.is_none();

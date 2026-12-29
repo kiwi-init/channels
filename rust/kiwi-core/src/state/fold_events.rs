@@ -14,7 +14,7 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::needs::{clean_needs, clean_needs_text};
 use crate::personality::clean_persona;
-use crate::prs::{branch_links, linked_head, pr_links, pr_of_task};
+use crate::prs::{branch_links, open_heads, pr_links, pr_of_task};
 use crate::review_check::recorded_runs;
 use crate::room_rules::{dm_pair, in_room, leave_seal, root_of, self_only};
 use crate::scopes::read_scopes;
@@ -2222,10 +2222,9 @@ impl Cursor {
         let verdict_wrong = verdict_wrong.or_else(|| {
             judge_refusal(self.numbered, task, &ev, ev_review.flatten(), ev_at, sender)
         });
-        let linked =
-            linked_head(&self.github, self.branch_prefix.as_deref(), task).map(str::to_owned);
         let verdict_wrong = verdict_wrong.or_else(|| {
-            first_approval_refusal(self.numbered, task, &ev, person, linked.as_deref())
+            let heads = || open_heads(&self.github, self.branch_prefix.as_deref(), task);
+            first_approval_refusal(self.numbered, task, &ev, person, heads)
         });
         if let Some(w) = verdict_wrong {
             self.no(seq, w);
@@ -2320,11 +2319,16 @@ impl Cursor {
         };
         let new_head: Option<String> =
             if open.is_none() && lands && state == Some(TaskState::Landing) && judge {
+                let linked = pr_of_task(&self.github, self.branch_prefix.as_deref(), task);
                 let head = ev_at
                     .map(js::trim)
                     .filter(|h| !h.is_empty())
                     .map(str::to_owned)
-                    .or(linked);
+                    .or_else(|| {
+                        linked
+                            .filter(|l| l.state == PrState::Open)
+                            .and_then(|l| l.sha.clone())
+                    });
                 Some(head.unwrap_or_default())
             } else {
                 None

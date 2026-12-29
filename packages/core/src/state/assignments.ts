@@ -58,11 +58,13 @@ function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent
   return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;
 }
 
-export function firstApprovalRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, person: boolean, head: string | undefined): string | null {
+export function firstApprovalRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, person: boolean, openHeads: () => string[]): string | null {
   if (numbered === null || !person || ev.verdict !== "approved" || openRound(task) || !hasOpenSteps(task)) return null;
   const at = ev.at?.trim() || undefined;
-  if (at !== undefined && (head === undefined || at === head)) return null;
-  if (head !== undefined) return `${withWhom(numbered, task)}, with its pull request at ${head}: nothing changed, look at it again and decide`;
+  const heads = openHeads();
+  if (at !== undefined && (!heads.length || heads.includes(at))) return null;
+  if (heads.length > 1) return `${withWhom(numbered, task)}, with open pull requests at ${heads.join(" and ")}: nothing changed, name the commit you approve`;
+  if (heads.length) return `${withWhom(numbered, task)}, with its pull request at ${heads[0]}: nothing changed, look at it again and decide`;
   return `${taskId(task.id)} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
 }
 

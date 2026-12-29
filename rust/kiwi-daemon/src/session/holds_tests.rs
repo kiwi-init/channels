@@ -1589,6 +1589,15 @@ async fn a_first_approval_can_name_its_commit_itself() {
     let t = Box::pin(never_in_review(&w)).await;
     let mut a = w.seat("jon1");
     a.reads(t).await;
+    let caller = a.caller(w.reads());
+    a.session.look_again();
+    let change = crate::session::tasks::TaskChange {
+        at: Some(HEAD.into()),
+        ..verdict(Some(2))
+    };
+    let sent = a.session.task_update(&w.store, t, change, None);
+    let why = called_by(caller, sent).await.unwrap_err().text();
+    assert!(why.contains("has no review round 2"), "{why}");
     approves(&mut a, t, Some(HEAD)).await.0.unwrap();
     assert_eq!(w.task(t).await.rounds[0].at.as_deref(), Some(HEAD));
 }
@@ -1624,6 +1633,44 @@ async fn a_task_counts_as_shown_only_once_it_was_printed() {
     assert!(a.question.is_some());
     a.printed(&caller);
     a.sends(done(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_was_printed_first_replaces_nothing_newer_when_it_is_reported_last() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut a = w.seat("jon1");
+    let first = a.loads(t).await;
+    w.give(t, Some("bob")).await;
+    let other = w.add("ann").await;
+    let second = a.loads(t).await;
+    let third = a.loads(other).await;
+    for caller in [third, second, first] {
+        a.printed(&caller);
+    }
+    a.sends(done(t)).await.unwrap();
+    a.sends(done(other)).await.unwrap();
+}
+
+#[tokio::test]
+async fn of_two_open_pull_requests_the_person_names_the_commit() {
+    let w = World::new().await;
+    let t = Box::pin(never_in_review(&w)).await;
+    pull_request_at(&w, t, HEAD).await;
+    let second = json!({
+        "event": "pull_request", "repo": "o/r", "number": 8, "state": "open", "merged": false,
+        "branch": format!("T{t}-more"), "sha": NEXT, "at": 1,
+    });
+    let ev = json!({ "op": "github", "items": [second] });
+    w.seat("jon").sends(ev).await.unwrap();
+    let mut a = w.seat("jon1");
+    a.reads(t).await;
+    let (refused, question) = approves(&mut a, t, None).await;
+    let why = refused.unwrap_err();
+    assert!(why.contains(&format!("at {HEAD} and {NEXT}")), "{why}");
+    assert_eq!(question, None);
+    approves(&mut a, t, Some(NEXT)).await.0.unwrap();
+    assert_eq!(w.task(t).await.rounds[0].at.as_deref(), Some(NEXT));
 }
 
 #[tokio::test]
@@ -1735,6 +1782,14 @@ async fn a_person_ends_the_step_they_were_shown_and_never_the_next_one() {
     assert!(lands(&mut d, t, None).await.1.is_some());
     assert_eq!(w.head().await, before, "nothing was sent");
     assert_eq!(current(&w, t).await.as_deref(), Some("s2"));
+
+    c.states = Some(format!("{t}:s1"));
+    let delete = json!({ "op": "task.delete", "task": t });
+    c.sends(delete).await.unwrap_err();
+    assert_eq!(c.question.take().unwrap().seen, t.to_string());
+    let (refused, _) = lands(&mut c, t, Some("s1")).await;
+    refused.unwrap_err();
+    assert_eq!(w.head().await, before, "nothing was sent");
 
     c.states = Some(format!("{t}:s2"));
     assert_eq!(lands(&mut c, t, None).await.0.unwrap(), "s2");
