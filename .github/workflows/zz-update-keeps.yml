@@ -6,21 +6,11 @@ permissions:
   contents: read
   actions: read
 jobs:
-  try:
-    name: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-2025, art: win-x64 }
-          - { os: ubuntu-24.04, art: linux-x64 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -28,34 +18,11 @@ jobs:
         with:
           ref: v2026.12.12
           path: released
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rehearsal-desktop-el-${{ matrix.art }}
-          path: new
-          run-id: 52560268725
-          github-token: ${{ github.token }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: stamp
-          path: stamp
-          run-id: 52560268725
-          github-token: ${{ github.token }}
       - run: |
-          git apply stamp/stamp.patch
-          case "$RUNNER_OS" in Windows) f='*windows-x64-Setup.zip' ;; *) f='*linux-x86_64.AppImage' ;; esac
-          gh release download v2026.12.12 -p "$f" -D old
-      - run: |
-          if [ "$RUNNER_OS" = Windows ]; then echo "127.0.0.1 github.com" >> /c/Windows/System32/drivers/etc/hosts
-          else echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts; fi
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb xauth xdotool xclip openbox imagemagick libwebkit2gtk-4.1-0 libayatana-appindicator3-1 bubblewrap xdg-dbus-proxy fuse3 python3-gi gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools dbus > /dev/null
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash desktop/scripts/update-keeps/desk-linux.sh bun desktop/scripts/update-keeps.ts old/* new/* released shots
-      - if: runner.os == 'Windows'
-        shell: pwsh
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3
-      - if: runner.os == 'Windows'
-        run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
-      - if: failure() && runner.os == 'Linux'
-        run: for f in shots/*.png; do convert "$f" -resize 1100x -quality 55 o.jpg; echo "SHOT $(basename $f)"; base64 -w 4000 o.jpg; echo SHOTEND; done
+          gh release download v2026.12.12 -p '*mac-arm64.zip' -D old
+          gh release download v2026.12.13-rc.1 -p '*mac-arm64.zip' -D new
+          sed -i '' 's/"version": "[^"]*"/"version": "2026.12.13-rc.1"/' desktop/package.json
+          echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts
+      - run: bun desktop/scripts/update-keeps.ts old/* new/* released shots
+      - if: failure()
+        run: for f in shots/*.png; do sips -s format jpeg -s formatOptions 50 -Z 1100 "$f" --out o.jpg >/dev/null; echo "SHOT $(basename $f)"; base64 -b 4000 -i o.jpg; echo SHOTEND; done
