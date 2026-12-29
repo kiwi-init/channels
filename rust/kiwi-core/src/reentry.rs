@@ -4,6 +4,7 @@
 use crate::format::{ago, marked_text, task_state_word};
 use crate::js;
 use crate::membership::inline_text;
+use crate::request::start_words;
 use crate::spec_lines::{comments_line, comments_waiting};
 use crate::state::compact::{unnamed_asks, unnamed_tasks};
 use crate::state::lead::lead_checkpoint_key;
@@ -17,6 +18,7 @@ pub const REENTRY_MAX: usize = 4_000;
 const CHECKPOINT_SHOWN: usize = 1_500;
 const NOTE_SHOWN: i64 = 300;
 const FOOTER_IDS: usize = 8;
+const WORDS_SHARE: usize = 4;
 const COMMENTS_NAMED: usize = 2;
 const BOARD_HEAD: &str = "The board you keep as lead:";
 const HEADER: &str = "Where your work stands, from the channel (this session starts without what an earlier one knew):";
@@ -410,8 +412,9 @@ pub fn reentry_text(
     now: i64,
     max: usize,
     mc: &str,
+    messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(HEADER, state, me, now, max, mc)
+    standing(HEADER, state, me, now, max, mc, messages)
 }
 
 pub fn resumed_text(
@@ -420,8 +423,9 @@ pub fn resumed_text(
     now: i64,
     max: usize,
     mc: &str,
+    messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(RESUMED_HEADER, state, me, now, max, mc)
+    standing(RESUMED_HEADER, state, me, now, max, mc, messages)
 }
 
 fn standing(
@@ -431,6 +435,7 @@ fn standing(
     now: i64,
     max: usize,
     mc: &str,
+    messages: Option<&[Message]>,
 ) -> Option<String> {
     let mut mine: Vec<(&Task, Part)> = state
         .tasks
@@ -470,6 +475,14 @@ fn standing(
     }
     let specs = comments.len();
     blocks.extend(lead.iter().map(|l| lead_block(l, now, mc)));
+    let words = messages.and_then(|m| start_words(state, me, m, now, max / WORDS_SHARE, mc));
+    blocks.extend(words.map(|text| Block {
+        text,
+        elsewhere: Some(format!(
+            "what people wrote for your tasks ({mc} task show T<n>)"
+        )),
+        ..Block::default()
+    }));
     blocks.extend(mine.iter().map(|(t, part)| task_block(t, *part, now, mc)));
     blocks.extend(comments);
     if let Some(c) = &state.compact {

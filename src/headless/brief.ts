@@ -2,6 +2,7 @@ import { inlineText } from "@kiwi/core/membership.ts";
 import { areasOfRoles, briefsOfRoles, readRoute, roleModels, rolesOf, ROLE_NAMES, ROUTE_FACT } from "@kiwi/core/roles.ts";
 import { dueSchedules, scheduledText, schedulesOf, whenText } from "@kiwi/core/schedules.ts";
 import { peoplesSchedules } from "@kiwi/core/schedule-trust.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
@@ -125,7 +126,7 @@ export function roleBrief(state: Pick<ChannelState, "facts">, role: string | und
   return [`You were started for the ${role} role.`, said ? `People said it's for: "${said}"` : "", owns?.length ? `It takes the work in ${owns.join(", ")}.` : ""].filter(Boolean).join(" ");
 }
 
-export function briefText(state: ChannelState, me: string, alias: string, first: string | null, now = Date.now(), mc = "kiwi", role?: string): string {
+export function briefText(state: ChannelState, me: string, alias: string, first: string | null, now = Date.now(), mc = "kiwi", role?: string, messages?: readonly Message[]): string {
   const lead = state.lead === me;
   const parts = [
     `You're ${me} in the Kiwi Channels project "${alias}", running on this computer with no terminal attached. Read and send this channel's messages with the \`${mc}\` CLI in your shell: \`${listenCmd(lead, mc)}\` reads what's for you, \`${mc} send "…"\` and \`${mc} reply N "…"\` answer, and \`${mc} help\` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.`,
@@ -134,7 +135,7 @@ export function briefText(state: ChannelState, me: string, alias: string, first:
       : `Talk about your work in its task's thread: \`${mc} send "…"\` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people.`,
     lead ? rolesLine(state, mc) : roleBrief(state, role),
     lead ? schedulesLine(state, mc) : "",
-    reentryText(state, me, now, undefined, mc) ?? "",
+    reentryText(state, me, now, undefined, mc, messages) ?? "",
     first ?? "",
   ];
   return parts.filter(Boolean).join("\n\n");

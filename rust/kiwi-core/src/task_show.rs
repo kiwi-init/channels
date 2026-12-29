@@ -8,6 +8,7 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::mover::{mover_of, mover_text};
 use crate::prs::landing_waits;
+use crate::request::{request_lines, task_words};
 use crate::stage::{evidence_of, pr_lines, ref_text, stage_of, stage_text};
 use crate::state::github::issue_of;
 use crate::state::landing_steps::run_sight;
@@ -22,7 +23,13 @@ use crate::wire::{Message, TaskState};
 
 /// `formatTask`: the whole task, as `kiwi task show` prints it. `messages` is the channel's
 /// messages (for the evidence line).
-pub fn format_task(state: &ChannelState, t: &Task, now: i64, messages: &[Message]) -> String {
+pub fn format_task(
+    state: &ChannelState,
+    t: &Task,
+    now: i64,
+    messages: &[Message],
+    me: Option<&str>,
+) -> String {
     let mut out: Vec<String> = Vec::new();
     let status = status_of(state, t);
     let owner_part = if let Some(o) = some_text(t.owner.as_deref()) {
@@ -61,6 +68,10 @@ pub fn format_task(state: &ChannelState, t: &Task, now: i64, messages: &[Message
         "  ask: {}",
         ask_line(t.ask.and_then(|a| state.ask_heads.get(&a)))
     ));
+    if let Some(me) = me {
+        let words = task_words(state, t, me, messages);
+        out.extend(request_lines(&words, state, me, now, "kiwi"));
+    }
     if let Some(f) = t.from {
         let title = state
             .tasks
@@ -422,7 +433,7 @@ mod tests {
         let mut s = board();
         let t = task(7, "ann", "todo");
         s.tasks.insert(7, t.clone());
-        let text = format_task(&s, &t, 120_000, &[]);
+        let text = format_task(&s, &t, 120_000, &[], None);
         let mut lines = text.lines();
         assert_eq!(lines.next(), Some("T7 task 7"));
         let status = lines.next().unwrap();
@@ -444,7 +455,7 @@ mod tests {
         t.owner = None;
         t.left_by = Some("bob".into());
         s.tasks.insert(8, t.clone());
-        let text = format_task(&s, &t, 0, &[]);
+        let text = format_task(&s, &t, 0, &[], None);
         assert!(
             text.contains(" · unassigned: bob left the channel · created by"),
             "{text}"
@@ -458,7 +469,7 @@ mod tests {
         t.needs = Some(vec!["xcode".into(), "macos".into()]);
         t.areas = Some(vec!["rust/kiwi-core".into()]);
         s.tasks.insert(7, t.clone());
-        let text = format_task(&s, &t, 0, &[]);
+        let text = format_task(&s, &t, 0, &[], None);
         assert!(text.contains("\n  needs: xcode, macos"), "{text}");
         assert!(
             text.contains("\n  folders it changed: rust/kiwi-core"),
@@ -474,9 +485,9 @@ mod tests {
         child.from = Some(7);
         s.tasks.insert(7, parent.clone());
         s.tasks.insert(9, child.clone());
-        let p = format_task(&s, &parent, 0, &[]);
+        let p = format_task(&s, &parent, 0, &[], None);
         assert!(p.contains("\n  follow-ups: T9"), "{p}");
-        let c = format_task(&s, &child, 0, &[]);
+        let c = format_task(&s, &child, 0, &[], None);
         assert!(c.contains("\n  from T7: task 7"), "{c}");
     }
 
@@ -492,7 +503,7 @@ mod tests {
             .unwrap(),
         ];
         s.tasks.insert(7, t.clone());
-        let text = format_task(&s, &t, 120_000, &[]);
+        let text = format_task(&s, &t, 120_000, &[], None);
         assert!(
             text.ends_with("\n\nnotes:\n  #3 ann, 1m ago: hello")
                 || text.contains("\n\nnotes:\n  #3 ann, 1m ago: hello"),
@@ -505,7 +516,7 @@ mod tests {
         let mut s = board();
         let t = task(7, "ann", "todo");
         s.tasks.insert(7, t.clone());
-        let text = format_task(&s, &t, 0, &[]);
+        let text = format_task(&s, &t, 0, &[], None);
         for absent in [
             "needs:",
             "follow-ups:",

@@ -135,7 +135,15 @@ const cycles = (seat: LoopSeat, stop: { asked: boolean; busy: boolean }, termina
         if (!taken) claims.set(workName(work), Date.now() + CLAIM_RETRY_MS);
         continue;
       }
-      const ended = yield* runSession(seat, s, work, firstPrompt(work, seen.state, seat.me, seat.alias), stop, claims, terminal);
+      const ended = yield* runSession(
+        seat,
+        s,
+        work,
+        firstPrompt(work, seen.state, seat.me, seat.alias, Date.now(), "kiwi", yield* s.startMessages((yield* s.state()).messages, seen.state)),
+        stop,
+        claims,
+        terminal,
+      );
       yield* hold(seat);
       if (ended.kind === "done") yield* say(`${workName(ended.work)} is over; its session ended`);
       if (ended.kind === "fresh")

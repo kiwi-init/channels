@@ -7,6 +7,7 @@ use crate::Shared;
 use crate::session::relay_api::Refusal;
 use crate::session::send::{Post, SendError};
 use crate::turn_reason::{Reason, limit_in_answer, why_failed};
+use kiwi_core::brief::Given;
 use kiwi_harness::AgentEvent;
 use kiwi_harness::spec::TurnUsage;
 use serde_json::{Map, Value, json};
@@ -592,11 +593,25 @@ impl Runners {
         let mut s = seat.lock().await;
         s.look_again();
         let now = crate::store::now_ms();
-        let view = s.state(&shared.store, now).await;
-        Some(view.map(|view| {
-            let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
-            reminder_of(&view.state, channel, agent, role.as_deref(), lost, now)
-        }))
+        let view = match s.state(&shared.store, now).await {
+            Ok(view) => view,
+            Err(e) => return Some(Err(e)),
+        };
+        let messages = s.start_messages(&view.messages, &view.state).await;
+        let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+        let given = Given {
+            first: None,
+            role: role.as_deref(),
+            messages: Some(&messages),
+        };
+        Some(Ok(reminder_of(
+            &view.state,
+            channel,
+            agent,
+            given,
+            lost,
+            now,
+        )))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -1116,18 +1131,19 @@ fn reminder_of(
     state: &kiwi_core::ChannelState,
     channel: &str,
     agent: &str,
-    role: Option<&str>,
+    given: Given,
     lost: LostTrack,
     now: i64,
 ) -> Option<kiwi_harness::Reminder> {
     let lead = state.lead.as_deref() == Some(agent);
     let resumed = || {
         let max = kiwi_core::reentry::REENTRY_MAX;
-        kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi").unwrap_or_default()
+        kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi", given.messages)
+            .unwrap_or_default()
     };
     match lost {
         LostTrack::Fresh => {
-            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", role);
+            let brief = kiwi_core::brief::briefing(state, agent, channel, now, "kiwi", given);
             Some(kiwi_harness::Reminder {
                 text: brief.text,
                 if_briefed: brief.standing,
@@ -1138,7 +1154,7 @@ fn reminder_of(
             if_briefed: if lead {
                 resumed()
             } else {
-                kiwi_core::brief::with_role(state, role, resumed())
+                kiwi_core::brief::with_role(state, given.role, resumed())
             },
         }),
         LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
@@ -1174,8 +1190,9 @@ mod tests {
 
     #[test]
     fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
-        let of =
-            |lead: &str, asks, lost| reminder_of(&led(lead, asks), "lab", "boss", None, lost, 2);
+        let of = |lead: &str, asks, lost| {
+            reminder_of(&led(lead, asks), "lab", "boss", Given::default(), lost, 2)
+        };
         let open = || vec![asked(4, "still open?")];
         let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
         let both = |text: &str| {
@@ -1223,7 +1240,8 @@ mod tests {
             let spec = SessionSpec::new(HarnessKind::Claude, &bin, tmp.path(), "");
             sup.add("lab/boss", Launch::Headless(spec), None);
             let was = led("boss", vec![asked(4, "closed in turn one")]);
-            let brief = kiwi_core::brief::briefing(&was, "boss", "lab", None, 2, "kiwi", None);
+            let brief =
+                kiwi_core::brief::briefing(&was, "boss", "lab", 2, "kiwi", Given::default());
             assert!(brief.text.contains("closed in turn one"));
             sup.brief("lab/boss", brief.text, brief.standing);
             let is = led("boss", now_open.clone());
@@ -1235,7 +1253,15 @@ mod tests {
                     SupEvent::Reviving { run, .. } => sup.remind(
                         "lab/boss",
                         run,
-                        reminder_of(&is, "lab", "boss", None, LostTrack::Restarted, 3).unwrap(),
+                        reminder_of(
+                            &is,
+                            "lab",
+                            "boss",
+                            Given::default(),
+                            LostTrack::Restarted,
+                            3,
+                        )
+                        .unwrap(),
                     ),
                     _ => {}
                 }

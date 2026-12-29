@@ -388,7 +388,7 @@ const serve = (seat: HeadlessSeat, stop: Stop, daemon: HeldListener): Effect.Eff
       let heard = seen.forMe;
       const brief = resume
         ? [RESTARTED(seen.state.lead === seat.me), first.text].filter(Boolean).join("\n\n")
-        : briefText(seen.state, seat.me, seat.alias, first.text, Date.now(), "kiwi", process.env.KIWI_ROLE || undefined);
+        : briefText(seen.state, seat.me, seat.alias, first.text, Date.now(), "kiwi", process.env.KIWI_ROLE || undefined, yield* s.startMessages((yield* s.state()).messages, seen.state));
       const agent = startAgent({
         provider: seat.provider,
         bin: seat.bin,

@@ -5,8 +5,8 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::brief::{
-    Seen, brief_text, briefing, next_work, nudge, restarted, role_brief, roles_line, scheduled_run,
-    work_name,
+    Given, Seen, brief_text, briefing, next_work, nudge, restarted, role_brief, roles_line,
+    scheduled_run, work_name,
 };
 use kiwi_core::format::{
     Snapshot, ago, card_line, clean_body, describe_event, format_status, left, marked_text,
@@ -355,12 +355,12 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
         c.eq(|| at(&format!("now for {me}")), json!(now), &w["now"]);
         c.eq(
             || at(&format!("reentryText {me}")),
-            opt(reentry_text(&state, me, now, REENTRY_MAX, "kiwi")),
+            opt(reentry_text(&state, me, now, REENTRY_MAX, "kiwi", None)),
             &w["reentry"],
         );
         let short: Vec<Value> = [400, 120, 60]
             .into_iter()
-            .map(|max| opt(reentry_text(&state, me, now, max, "mc")))
+            .map(|max| opt(reentry_text(&state, me, now, max, "mc", None)))
             .collect();
         c.eq(
             || at(&format!("reentryText short {me}")),
@@ -447,7 +447,12 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
     );
 
     let mut briefs = vec![brief_text(
-        &state, lead, "alias", None, nows[0], "kiwi", None,
+        &state,
+        lead,
+        "alias",
+        nows[0],
+        "kiwi",
+        Given::default(),
     )];
     let agent = state
         .members
@@ -462,10 +467,13 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
             &state,
             a,
             "proj",
-            Some("First."),
             nows[1],
             "mc",
-            Some("coder"),
+            Given {
+                first: Some("First."),
+                role: Some("coder"),
+                messages: None,
+            },
         ));
     }
     let want = case["briefs"].as_array().unwrap();
@@ -660,8 +668,28 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         &sc["nudges"],
     );
     let briefs = [
-        brief_text(&state, lead, "c", Some("Go."), nows[0], "kiwi", None),
-        brief_text(&state, other, "c", None, nows[0], "mc", Some("security")),
+        brief_text(
+            &state,
+            lead,
+            "c",
+            nows[0],
+            "kiwi",
+            Given {
+                first: Some("Go."),
+                ..Given::default()
+            },
+        ),
+        brief_text(
+            &state,
+            other,
+            "c",
+            nows[0],
+            "mc",
+            Given {
+                role: Some("security"),
+                ..Given::default()
+            },
+        ),
     ];
     let want = sc["briefs"].as_array().unwrap();
     for (k, b) in briefs.into_iter().enumerate() {
@@ -676,7 +704,7 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
         .flat_map(|me| {
             [4000, 2500, 900, 300, 100, 30]
                 .into_iter()
-                .map(|max| opt(reentry_text(&state, me, nows[0], max, "kiwi")))
+                .map(|max| opt(reentry_text(&state, me, nows[0], max, "kiwi", None)))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -713,7 +741,7 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
             let state = crowded(&state, size, other);
             [9000, 4000, 1500, 400, 150]
                 .into_iter()
-                .map(|max| opt(reentry_text(&state, lead, nows[0], max, "kiwi")))
+                .map(|max| opt(reentry_text(&state, lead, nows[0], max, "kiwi", None)))
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -724,7 +752,7 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
     );
     let whole = |text: Option<String>| text.unwrap().split_once('\n').unwrap().1.to_owned();
     let (at, room) = (nows[0], 100_000);
-    let resumed = resumed_text(&state, lead, at, room, "kiwi");
+    let resumed = resumed_text(&state, lead, at, room, "kiwi", None);
     assert!(
         resumed.as_deref().unwrap().starts_with(
             "Where your work stands now, from the channel:\nThe board you keep as lead:"
@@ -732,9 +760,19 @@ fn check_scenario(sc: &Value, folds: &[Value], c: &mut Check) {
     );
     assert_eq!(
         whole(resumed),
-        whole(reentry_text(&state, lead, at, room, "kiwi"))
+        whole(reentry_text(&state, lead, at, room, "kiwi", None))
     );
-    let first = briefing(&state, lead, "c", Some("Go."), at, "kiwi", None);
+    let first = briefing(
+        &state,
+        lead,
+        "c",
+        at,
+        "kiwi",
+        Given {
+            first: Some("Go."),
+            ..Given::default()
+        },
+    );
     assert!(
         first
             .standing

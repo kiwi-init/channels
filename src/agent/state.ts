@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import { Channel, downWhy, OfflineReads, relayDown, type Info, type MemberRow, type Refused, type Relay } from "@kiwi/core/client.ts";
 import { Cache, Cursor, docsDir, loadConfig, type ChannelConfig } from "../config.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
@@ -14,7 +15,8 @@ import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-bas
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { startSeqs, wordSeqs } from "@kiwi/core/request.ts";
+import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor, type Frozen, type Task } from "@kiwi/core/state.ts";
 import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -35,6 +37,7 @@ interface LastFold {
   state: ChannelState;
 }
 const UNREAD_KEPT = 800;
+const START_MS = 1_000;
 
 const PRIVATE_KEPT = "Some older private messages could not be loaded. They are still on this computer, set aside.";
 const PRIVATE_GONE = "Some older private messages could not be loaded: this channel's history here is partial.";
@@ -434,11 +437,14 @@ export class SessionState {
   });
 
   readonly threadMessages = Effect.fn("AgentSession.threadMessages")({ self: this }, function* (this: SessionState, root: number, messages: readonly Message[], state: ChannelState) {
+    const seqs = [...state.threadOf].filter(([, r]) => r === root).map(([seq]) => seq);
+    const all = yield* this.messagesAt(seqs, messages);
+    return all.filter((m) => state.threadOf.get(m.seq) === root);
+  });
+
+  readonly messagesAt = Effect.fn("AgentSession.messagesAt")({ self: this }, function* (this: SessionState, seqs: readonly number[], messages: readonly Message[]) {
     const held = new Set(messages.map((m) => m.seq));
-    const missing = [...state.threadOf]
-      .filter(([seq, r]) => r === root && !held.has(seq))
-      .map(([seq]) => seq)
-      .sort((a, b) => a - b);
+    const missing = seqs.filter((seq) => !held.has(seq)).sort((a, b) => a - b);
     const wanted = new Set(missing);
     const older: Message[] = [];
     for (let i = 0; i < missing.length;) {
@@ -448,7 +454,20 @@ export class SessionState {
       older.push(...(yield* this.ch.fx.page(from - 1, missing[j]! - from + 1)).filter((m) => wanted.has(m.seq)));
       i = j + 1;
     }
-    return [...older, ...messages.filter((m) => state.threadOf.get(m.seq) === root)].sort((a, b) => a.seq - b.seq);
+    return [...older, ...messages].sort((a, b) => a.seq - b.seq);
+  });
+
+  readonly wordsFor = Effect.fn("AgentSession.wordsFor")({ self: this }, function* (this: SessionState, task: Frozen<Task>, messages: readonly Message[], state: ChannelState) {
+    const { request, later } = wordSeqs(state, task);
+    return yield* this.messagesAt([...(request !== undefined ? [request] : []), ...later], messages).pipe(Effect.orElseSucceed(() => messages));
+  });
+
+  readonly startMessages = Effect.fn("AgentSession.startMessages")({ self: this }, function* (this: SessionState, messages: readonly Message[], state: ChannelState) {
+    return yield* this.messagesAt(startSeqs(state, this.me), messages).pipe(
+      Effect.timeoutOption(START_MS),
+      Effect.map((got) => Option.getOrElse(got, () => messages)),
+      Effect.orElseSucceed(() => messages),
+    );
   });
 
   readonly earlier = Effect.fn("AgentSession.earlier")({ self: this }, function* (this: SessionState, messages: Message[], n: number, shown: (m: Message) => boolean = () => true) {

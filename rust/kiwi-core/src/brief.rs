@@ -20,7 +20,7 @@ use crate::spec_lines::planning_text;
 use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
-use crate::wire::TaskState;
+use crate::wire::{Message, TaskState};
 
 // ---- src/loop/work.ts (pure parts) ----
 
@@ -493,29 +493,39 @@ impl From<String> for Briefing {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Given<'a> {
+    pub first: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub messages: Option<&'a [Message]>,
+}
+
 pub fn brief_text(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> String {
-    briefing(state, me, alias, first, now, mc, role).text
+    briefing(state, me, alias, now, mc, given).text
 }
 
 pub fn briefing(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> Briefing {
+    let Given {
+        first,
+        role,
+        messages,
+    } = given;
     let lead = state.lead.as_deref() == Some(me);
-    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc, messages).unwrap_or_default();
     let standing = if lead {
         open_work
     } else {
@@ -725,7 +735,8 @@ mod tests {
                 .contains("sched:")
         );
         assert!(
-            !brief_text(&state, "atlas", "atlas", None, monday, "kiwi", None).contains("sneaky")
+            !brief_text(&state, "atlas", "atlas", monday, "kiwi", Given::default())
+                .contains("sneaky")
         );
     }
 
