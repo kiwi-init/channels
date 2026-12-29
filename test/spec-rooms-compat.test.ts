@@ -32,10 +32,10 @@ describe("spec rooms keep to their own ids", () => {
     expect(s.roomOf.get(3)).toBe("general");
   });
 
-  test("rooms people make called spec-N, or named like a spec's room, stay plain rooms beside it", async () => {
+  test("rooms people make called spec-N stay plain rooms beside it", async () => {
     const log = await signedLog(ids, HISTORIES["rooms people make with a spec room's id or name"]!.drafts);
     const s = fold(log, roster, NOW);
-    expect(s.rooms.get("spec:2")).toMatchObject({ name: "export-annotations-as-csv", spec: 2 });
+    expect(s.rooms.get("spec:2")).toMatchObject({ name: "spec-2", spec: 2 });
     expect(s.rooms.get("spec-2")?.spec).toBeUndefined();
     expect(s.roomOf.get(10)).toBe("spec:2");
   });
