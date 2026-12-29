@@ -926,6 +926,23 @@ mod tests {
     }
 
     #[test]
+    fn a_covered_row_that_disagrees_sets_nothing_aside() {
+        for (n, aside) in [(1, false), (0, true)] {
+            let store = Store::memory().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let letter =
+                |rts: i64| json!({ "seq": 1, "pk": "p", "rts": rts, "ev": { "op": "room.msg" } });
+            store.log_append("ROOM", &[letter(1)]).unwrap();
+            let base = json!({ "n": n });
+            let keep = Change::KeepBase { base: &base };
+            assert!(store.log_change("ROOM", keep).unwrap());
+            let merge = Change::Merge { rows: &[letter(2)] };
+            assert!(store.log_change("ROOM", merge).unwrap());
+            assert_eq!(store.log_load(home.path(), "ROOM").unwrap().aside, aside);
+        }
+    }
+
+    #[test]
     fn a_late_replay_never_shortens_what_is_saved() {
         let store = Store::memory().unwrap();
         let home = tempfile::tempdir().unwrap();

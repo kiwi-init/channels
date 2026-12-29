@@ -459,14 +459,14 @@ impl Store {
                     fits
                 }
                 Change::Merge { rows } => {
-                    let new = Replay::new(i64::MAX, rows);
+                    let n = saved.base.as_ref().map_or(0, base_n);
+                    let mut new = Replay::new(i64::MAX, rows);
+                    new.rows.retain(|seq, _| *seq > n);
                     if private && !new.agrees_with(&saved.log) {
                         let log = std::mem::take(&mut saved.log);
                         saved.set_aside(&tx, room, json!({"log": log, "base": null}))?;
                     }
-                    let n = saved.base.as_ref().map_or(0, base_n);
-                    let above = rows.iter().filter(|m| seq_of(m) > Some(n));
-                    write_rows(&tx, room, above, OURS)?;
+                    write_rows(&tx, room, new.rows.into_values(), OURS)?;
                     true
                 }
                 Change::Trim { base } => {
