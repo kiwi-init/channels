@@ -647,9 +647,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
 
   useEffect(() => {
     if (firstVisit.current) return
-    if (split) splitAsides(roomId)
+    if (apart) splitAsides(roomId)
     if (caughtUp && writer) takeOver(roomId, () => asidesRead(messages, state, me, seenIn(roomId), writer))
-  }, [split, caughtUp, messages, roomId, state, me, writer])
+  }, [apart, caughtUp, messages, roomId, state, me, writer])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))

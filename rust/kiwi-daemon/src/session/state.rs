@@ -8,7 +8,9 @@ use super::cache::Change;
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
-use super::unopened::Unopened;
+use super::rows::{self, Pool, Row};
+use super::unopened::{Rest, Unopened};
+use super::unsaved::Unsaved;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
@@ -75,7 +77,7 @@ fn one_copy(base: FoldBase) -> Arc<FoldBase> {
 struct Kept {
     open: OpenFold,
     base: Option<Arc<FoldBase>>,
-    messages: Vec<Message>,
+    messages: Vec<Row>,
     roster: Roster,
     rooms_floor: Option<RoomsFloor>,
     guard_floor: Option<GuardFloor>,
@@ -96,11 +98,12 @@ impl Kept {
                 (Some(was), Some(is)) => Arc::ptr_eq(was, is),
                 (was, is) => was.is_none() && is.is_none(),
             };
-        let batch = messages
-            .strip_prefix(self.messages.as_slice())
-            .filter(|_| same)?;
+        let (was, batch) = messages.split_at_checked(self.messages.len())?;
+        if !same || was.iter().ne(self.messages.iter().map(|r| &**r)) {
+            return None;
+        }
         let state = self.open.step(batch, now)?;
-        self.messages.extend_from_slice(batch);
+        self.messages.extend(session.pool.rows_of(batch));
         Some(state)
     }
 }
@@ -111,7 +114,7 @@ pub struct Session {
     pub home: PathBuf,
     pub access: Access,
     pub reader: Reader,
-    pub(super) log: Option<Vec<Message>>,
+    pub(super) log: Option<Vec<Row>>,
     saved: i64,
     pub(super) held: i64,
     pub(super) owed: i64,
@@ -147,6 +150,8 @@ pub struct Session {
     pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
+    pub(super) unsaved: Unsaved,
+    pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
     pub(super) start_missing: bool,
@@ -198,6 +203,7 @@ impl Session {
     pub fn new(alias: &str, home: PathBuf, access: Access) -> Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
         Session {
+            pool: Pool::of(&access.room),
             alias: alias.to_string(),
             keys: Some(home.clone()),
             home,
@@ -232,6 +238,7 @@ impl Session {
             changes_at: None,
             behind: Behind::default(),
             unopened: Unopened::default(),
+            unsaved: Unsaved::default(),
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -254,8 +261,12 @@ impl Session {
 
     pub(crate) fn rest(&mut self, store: &Store, ended: bool) -> bool {
         let wait = if ended { ENDED_RESTS } else { QUIET_RESTS };
-        if self.log.is_none() || self.used.elapsed() < wait || self.would_lose(store) {
+        if self.log.is_none() || self.used.elapsed() < wait {
             return false;
+        }
+        match self.rests_with(store) {
+            Rest::Stays => return false,
+            Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
         }
         self.log = None;
         self.base = None;
@@ -272,6 +283,7 @@ impl Session {
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
+        self.pool.tidy();
         true
     }
 
@@ -305,7 +317,8 @@ impl Session {
             .map(|m| self.reader.settle(&m));
         match m {
             Some(m) => {
-                self.log.get_or_insert_with(Vec::new).push(m);
+                let log = self.log.get_or_insert_with(Vec::new);
+                log.extend(self.pool.rows(vec![m]));
                 self.held = seq;
             }
             None => self.owe(seq),
@@ -409,7 +422,8 @@ impl Session {
                 .map(one_copy);
             self.partial |= self.covers_sealed();
         }
-        self.log = Some(self.open_rows(cached));
+        let opened = self.open_rows(cached);
+        self.log = Some(self.pool.rows(opened));
         self.recall_unopened(loaded.unopened);
         Ok(())
     }
@@ -501,7 +515,7 @@ impl Session {
         self.behind.rebuilt();
         self.outgrown = false;
         self.aside = false;
-        self.log = Some(messages);
+        self.log = Some(self.pool.rows(messages));
     }
 
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
@@ -525,7 +539,7 @@ impl Session {
                 self.outgrown = false;
                 self.saved = self.held;
                 self.start_missing = false;
-                self.log = Some(whole);
+                self.log = Some(self.pool.rows(whole));
             } else {
                 self.held = before;
                 self.refused = true;
@@ -613,21 +627,20 @@ impl Session {
             }
             let mut next = log;
             if hole {
-                let mut by_seq: std::collections::BTreeMap<i64, Message> =
+                let mut by_seq: std::collections::BTreeMap<i64, Row> =
                     next.into_iter().map(|m| (m.seq, m)).collect();
-                for m in fresh_msgs {
-                    by_seq.insert(m.seq, m);
-                }
+                by_seq.extend(self.pool.rows(fresh_msgs).into_iter().map(|m| (m.seq, m)));
                 next = by_seq.into_values().collect();
                 self.start_missing = true;
             } else {
-                let top = last_seq(&next);
-                next.extend(fresh_msgs.into_iter().filter(|m| m.seq > top));
+                let top = next.last().map_or(0, |m| m.seq);
+                let newer = fresh_msgs.into_iter().filter(|m| m.seq > top).collect();
+                next.extend(self.pool.rows(newer));
             }
             self.log = Some(next);
             self.fetched = true;
         }
-        let log = self.log.clone().unwrap_or_default();
+        let log = rows::messages(self.log.as_deref().unwrap_or_default());
         if !self.note_waiting(store) {
             return Ok(log);
         }
@@ -658,7 +671,7 @@ impl Session {
         now: i64,
     ) -> Option<ChannelState> {
         self.cached(store).ok()?;
-        let log = self.log.clone()?;
+        let log = rows::messages(self.log.as_deref()?);
         if log.is_empty() && self.base.is_none() {
             return None;
         }
@@ -699,7 +712,7 @@ impl Session {
         self.kept = Some(Kept {
             open,
             base: self.base.clone(),
-            messages: messages.to_vec(),
+            messages: self.pool.rows_of(messages),
             roster: roster.clone(),
             rooms_floor,
             guard_floor,
@@ -954,7 +967,7 @@ impl Session {
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
         let log = self.log.take().unwrap_or_default();
-        let unread: Vec<Message> = log
+        let unread: Vec<Row> = log
             .iter()
             .filter(|m| m.seq > read_to && m.seq <= older.n && !seen.contains(&m.seq))
             .cloned()
@@ -964,11 +977,14 @@ impl Session {
         let dropped = dropped.max(self.unopened.trimmed(older.n));
         let kept = &kept[kept.partition_point(|m| Some(m.seq) <= dropped)..];
         self.behind.trimmed(since, read_to, dropped);
-        let mut next: Vec<Message> = kept.to_vec();
+        let mut next: Vec<Row> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
         self.base = Some(one_copy(older));
-        self.log = Some(next.clone());
-        Some(next)
+        let messages = rows::messages(&next);
+        self.log = Some(next);
+        self.kept = None;
+        self.pool.tidy();
+        Some(messages)
     }
 
     /// state.ts unread: what this seat hasn't read and wants, past its cursor and seen set.

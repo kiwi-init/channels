@@ -27,6 +27,7 @@ function ledIn(state: ChannelState, messages: readonly Wire[]): ReadonlySet<stri
 
 export function writtenAside(state: ChannelState, messages: readonly Wire[]): AsideOf {
   const led = ledIn(state, messages)
+  if (!led.size) return () => undefined
   const ruled = leadOnlyAt(state, messages)
   const known = new Map<number, string | undefined>()
   const writer = (m: Wire): string | undefined => {

@@ -17,7 +17,7 @@ import type { Where } from "~/model"
 
 const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
-const roster: Roster = [
+const everyone: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" },
   { name: "owl", pk: "pk-owl", owner: false, at: 0, active: true, kind: "agent", role: "lead" },
   { name: "win", pk: "pk-win", owner: false, at: 0, active: true, kind: "agent" },
@@ -30,9 +30,10 @@ interface Now {
   messages: Wire[]
   lead: string | null
   caughtUp?: boolean
+  roster?: Roster
 }
 
-function handleOf({ messages, lead, caughtUp = true }: Now): channels.ChannelHandle {
+function handleOf({ messages, lead, caughtUp = true, roster = everyone }: Now): channels.ChannelHandle {
   const none = async () => {}
   const state = { ...fold(messages, roster, NOW), lead }
   return {
@@ -145,6 +146,24 @@ test("what was read together before the channel had an orchestrator isn't new in
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 20 })
 })
 
+test("the general mark that moves before the orchestrator is known doesn't take an agent's unread post along", async () => {
+  const log = [said(10), said(20), said(30, "owl")]
+  markSeenIn("split-late-lead", { main: 10 })
+  const early = await opened("split-late-lead", { messages: log, lead: null, caughtUp: false })
+  await early.show(general)
+  await early.now({ messages: log, lead: "owl" }, general)
+  expect(early.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("the general mark of another device that comes in before the first split doesn't take an agent's unread post along", async () => {
+  const log = [said(10), said(20), said(30, "owl")]
+  markSeenIn("split-synced", { main: 10 })
+  const ch = await opened("split-synced", { messages: log, lead: null, caughtUp: false })
+  await act(async () => markSeenIn("split-synced", { main: 30 }))
+  await ch.now({ messages: log, lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
 async function withUnread(room: string) {
   markSeenIn(room, { main: 10 })
   const log = [said(10), said(20), said(30, "owl")]
@@ -235,6 +254,15 @@ test("the orchestrator's chat read while the channel still loads doesn't take an
   await ch.show(general)
   await ch.now({ messages: log, lead: "owl" }, general)
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("in a channel that never had an orchestrator, a post read on another device is read here too", async () => {
+  markSeenIn("split-never", { main: 10 })
+  const now = { messages: [said(10), said(20)], lead: null, roster: everyone.map((r) => ({ name: r.name, pk: r.pk, owner: r.owner, at: r.at, active: r.active, kind: r.kind })) }
+  const ch = await opened("split-never", now)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await act(async () => markSeenIn("split-never", { main: 20 }))
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
 })
 
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {
