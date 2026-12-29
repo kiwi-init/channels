@@ -156,29 +156,35 @@ impl Ways {
         }
     }
 
-    pub(crate) fn waited(&self, alias: &str, agent: &str) -> bool {
+    fn waited(&self, alias: &str, agent: &str) -> bool {
         self.waiting
             .lock()
             .is_ok_and(|mut w| w.remove(&(alias.to_owned(), agent.to_owned())))
     }
 
+    pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
+        let seat = (alias.to_owned(), agent.to_owned());
+        self.waiting.lock().is_ok_and(|w| w.contains(&seat))
+            && self
+                .reads
+                .config(home)
+                .is_some_and(|read| has_way_with(&read, alias, agent, daemon_env))
+            && self.waited(alias, agent)
+    }
+
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
         let reads = self.reads.clone();
         let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
-        let has = crate::codex_queue::off_thread(move || {
+        crate::codex_queue::off_thread(move || {
             reads
                 .config(&home)
                 .is_some_and(|read| has_way_with(&read, &seat, &name, daemon_env))
         })
         .await
-        .unwrap_or(false);
-        if has {
-            self.waited(alias, agent);
-        }
-        has
+        .unwrap_or(false)
     }
 
-    pub(crate) async fn open_soon(
+    pub(crate) async fn open_or_wait(
         &self,
         runners: &crate::runner_live::Runners,
         home: &std::path::Path,
@@ -186,13 +192,21 @@ impl Ways {
         agent: &str,
     ) -> bool {
         if self.open(home, alias, agent).await {
+            self.waited(alias, agent);
             return true;
         }
+        self.waits(alias, agent);
         let looked = tokio::time::Instant::now();
         starts_reading(runners, alias, agent).await;
         tokio::time::sleep_until(looked + WAKE_DELAY).await;
-        self.waits(alias, agent);
-        self.open(home, alias, agent).await
+        if self.open(home, alias, agent).await
+            && let Some(shared) = runners.shared()
+            && let Ok(agents) = shared.agents.lock()
+            && let Some(h) = agents.get(&(alias.to_owned(), agent.to_owned()))
+        {
+            h.tell(crate::agent::Ctl::Announce);
+        }
+        false
     }
 }
 
@@ -610,7 +624,11 @@ fn joined_reach_with(
             working && writes_without_a_pid(&r)
         }
     });
-    crate::agent::JoinedReach { via, session_runs }
+    crate::agent::JoinedReach {
+        via,
+        session_runs,
+        late: false,
+    }
 }
 
 fn writes_without_a_pid(r: &Value) -> bool {
@@ -718,7 +736,14 @@ mod tests {
         home: tempfile::TempDir,
         config: Value,
         daemon: crate::Daemon,
-        sup: crate::supervised::Supervised,
+        sup: Arc<crate::supervised::Supervised>,
+    }
+
+    struct Offline;
+    impl crate::Dialer for Offline {
+        fn dial(&self, _: &crate::relay::SeatKey, _: u64) -> Result<crate::relay::Dial, String> {
+            Err("offline".into())
+        }
     }
 
     impl Seats {
@@ -759,11 +784,26 @@ mod tests {
             let _ = runners
                 .shared
                 .set(std::sync::Arc::downgrade(&daemon.shared));
-            let sup = crate::supervised::Supervised::start(
+            let sup = Arc::new(crate::supervised::Supervised::start(
                 h.to_path_buf(),
                 daemon.shared.store.clone(),
                 runners,
-            );
+            ));
+            for agent in ["gone", "wayless", "codex"] {
+                let handle = crate::agent::start(
+                    crate::agent::AgentSpec {
+                        channel: "main".into(),
+                        agent: agent.into(),
+                        harness: "none".into(),
+                        ..Default::default()
+                    },
+                    &crate::relay::RelayHub::default(),
+                    Arc::new(Offline),
+                    sup.clone(),
+                );
+                let seat = ("main".to_owned(), agent.to_owned());
+                daemon.shared.agents.lock().unwrap().insert(seat, handle);
+            }
             Seats {
                 home,
                 config,
@@ -773,15 +813,12 @@ mod tests {
         }
 
         fn message_for(&self, agent: &str) {
-            use crate::agent::{Harness, UNREAD_MESSAGES, WakeAsk};
-            let ask = WakeAsk {
-                channel: "main".into(),
-                agent: agent.into(),
-                harness: "none".into(),
-                why: UNREAD_MESSAGES.into(),
-                ..Default::default()
-            };
-            self.sup.wake(ask).unwrap();
+            self.tell(agent, crate::agent::Ctl::Older);
+        }
+
+        fn tell(&self, agent: &str, what: crate::agent::Ctl) {
+            let seat = ("main".to_owned(), agent.to_owned());
+            assert!(self.daemon.shared.agents.lock().unwrap()[&seat].tell(what));
         }
 
         fn opened(&self) -> Vec<String> {
@@ -885,8 +922,7 @@ mod tests {
         }
 
         fn beacon(&self, agent: &str) {
-            use crate::agent::Harness;
-            self.sup.joined_reach("main", agent, false);
+            self.tell(agent, crate::agent::Ctl::Announce);
         }
     }
 
@@ -918,7 +954,7 @@ mod tests {
         let mut seats = Seats::with(&["hello", "@gone look"]).await;
         seats.reads_to("gone", 0);
         seats.message_for("gone");
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        seats.waits("gone").await;
         assert!(seats.opened().is_empty());
         seats.gets_a_way("gone", &url);
         woken_once(&posts).await;
@@ -940,6 +976,20 @@ mod tests {
         seats.beacon("gone");
         seats.beacon("gone");
         woken_once(&posts).await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hooks_are_no_late_way() {
+        let mut seats = Seats::start().await;
+        seats.message_for("wayless");
+        seats.waits("wayless").await;
+        seats.config["bindings"]["/wayless"] = json!({ "alias": "main", "as": "wayless", "harness": "claude", "session": "c1", "at": 2 });
+        seats.save(&seats.config.to_string());
+        seats.beacon("wayless");
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        seats.waits("wayless").await;
+        assert!(seats.opened().is_empty());
         seats.end().await;
     }
 

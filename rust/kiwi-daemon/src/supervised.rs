@@ -495,7 +495,7 @@ impl Supervised {
         let (runners, home) = (self.runners.clone(), self.home.clone());
         let (books, ways) = (self.codex.clone(), self.ways.clone());
         tokio::spawn(async move {
-            if !ways.open_soon(&runners, &home, &channel, &agent).await {
+            if !ways.open_or_wait(&runners, &home, &channel, &agent).await {
                 return;
             }
             let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
@@ -617,13 +617,10 @@ impl Harness for Supervised {
             .shared()
             .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
             .unwrap_or_default();
-        if reach.via.is_some()
-            && tokio::runtime::Handle::try_current().is_ok()
-            && self.ways.waited(channel, agent)
-        {
-            self.wake_joined(channel.to_owned(), agent.to_owned());
+        crate::agent::JoinedReach {
+            late: self.ways.late(&self.home, channel, agent),
+            ..reach
         }
-        reach
     }
 
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
