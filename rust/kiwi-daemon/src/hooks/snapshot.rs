@@ -9,6 +9,7 @@ use crate::store::Store;
 use kiwi_core::state::types::{SnapshotBase, TaskSnapshot};
 use kiwi_core::task_snapshot::{SNAPSHOT_DIRTY_SHOWN, SnapshotFacts, same_facts};
 use kiwi_core::wire::TaskState;
+use kiwi_harness::Quiet;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -26,6 +27,7 @@ pub(crate) struct Worktree {
 
 async fn git(args: &[&str], cwd: &str) -> Option<String> {
     let run = tokio::process::Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())

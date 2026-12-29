@@ -13,6 +13,7 @@ use crate::{Failure, Shared};
 use kiwi_core::finished::{STOPPED, ended_key};
 use kiwi_core::spawn_harnesses::{is_spawn_harness, spawn_harness_flag, spawn_harness_words};
 use kiwi_harness::HarnessKind;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -163,6 +164,7 @@ fn room_of(home: &Path, alias: &str) -> Option<String> {
 fn project_of(dir: &Path) -> String {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
+            .quiet()
             .arg("-C")
             .arg(dir)
             .args(args)

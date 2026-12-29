@@ -59,6 +59,12 @@ export interface DeviceList {
   devices: Device[];
   revoked: string[];
   revokes: Revoke[];
+  from?: ListSet;
+}
+
+export interface ListSet {
+  links: DeviceLink[];
+  branches: DeviceLink[][];
 }
 
 export type ReadList = { ok: true; list: DeviceList } | { ok: false; why: string };
@@ -308,6 +314,20 @@ export function heldIn(kept: Links, branches: readonly Links[]): Held {
   return { devices, approvals };
 }
 
+export function honouredList(list: DeviceList, links: Links, branches: readonly Links[]): DeviceList {
+  if (!branches.length) return list;
+  const standings = standingsIn([links, ...branches]);
+  const held = heldIn(links, branches);
+  const devices = list.devices.filter((d) => !standings.has(d.device) && !held.devices.has(d.device));
+  return {
+    ...list,
+    devices: devices.map((d) => (held.approvals.has(d.device) ? { ...d, approve: false } : d)),
+    revoked: [...standings].flatMap(([device, standing]) => (standing === "removed" ? [device] : [])),
+  };
+}
+
+export const deniedIn = (set: ListSet, pk: string): boolean => standingIn([set.links, ...set.branches], pk) !== null || heldIn(set.links, set.branches).devices.has(pk);
+
 const BRANCHES_MAX = 16;
 const BRANCHES_PER_DEVICE = 4;
 const BY_PERSON = -1;
@@ -358,6 +378,66 @@ export function addBranch(kept: readonly DeviceLink[], branches: readonly Device
   if (next.length <= BRANCHES_MAX) return next;
   const out = ages.lastIndexOf(Math.max(...ages));
   return out === next.length - 1 ? null : next.filter((_, i) => i !== out);
+}
+
+export function joinList(set: ListSet, links: DeviceLink[], me: string | null = null): ListSet {
+  if (continuesList(set.links, links)) return set;
+  if (continuesList(links, set.links)) return { ...set, links };
+  const branches = addBranch(set.links, set.branches, links, me);
+  return branches ? { ...set, branches } : set;
+}
+
+export const adoptList = (set: ListSet, links: DeviceLink[], me: string | null = null): ListSet =>
+  [set.links, ...set.branches].reduce((next, b) => joinList(next, b, me), { links, branches: [] } as ListSet);
+
+function honouredSet(set: ListSet, list: DeviceList, branches: readonly DeviceList[]): DeviceList {
+  const said = new Map([...branches, list].flatMap((l) => l.revokes.map((r) => [r.device, r] as const)));
+  return { ...honouredList(list, set.links, set.branches), revokes: [...said.values()], from: set };
+}
+
+export async function readListSet(links: readonly DeviceLink[], branches: readonly (readonly DeviceLink[])[]): Promise<DeviceList | null> {
+  const [main, ...rest] = await Promise.all([links, ...branches].map((l) => readDeviceList(l)));
+  if (!main?.ok) return null;
+  const { person } = main.list;
+  const sound = rest.flatMap((r, i) => (r.ok && r.list.person === person ? [{ links: [...branches[i]!], list: r.list }] : []));
+  return honouredSet(
+    { links: [...links], branches: sound.map((b) => b.links) },
+    main.list,
+    sound.map((b) => b.list),
+  );
+}
+
+export async function mergeLists(sets: readonly ListSet[], own: ListSet | null = null): Promise<Map<string, DeviceList>> {
+  const reads = new Map<DeviceLink[], DeviceList>();
+  const merged = new Map<string, ListSet>();
+  const read = async (links: DeviceLink[]): Promise<DeviceList | null> => {
+    const known = merged.get(links[0]?.person ?? "");
+    if (known && continuesList(known.links, links)) return reads.get(known.links)!;
+    const got = await readDeviceList(links);
+    if (got.ok) reads.set(links, got.list);
+    return got.ok ? got.list : null;
+  };
+  let mine: string | null = null;
+  for (const set of own ? [own, ...sets] : sets) {
+    const main = await read(set.links);
+    if (!main) continue;
+    const { person } = main;
+    if (set === own) mine = person;
+    const was = merged.get(person);
+    if (!was) merged.set(person, { links: set.links, branches: [] });
+    else merged.set(person, person !== mine && set.links.length > was.links.length ? adoptList(was, set.links) : joinList(was, set.links));
+    for (const b of set.branches) if ((await read(b))?.person === person) merged.set(person, joinList(merged.get(person)!, b));
+  }
+  return new Map(
+    [...merged].map(([person, set]) => [
+      person,
+      honouredSet(
+        set,
+        reads.get(set.links)!,
+        set.branches.map((b) => reads.get(b)!),
+      ),
+    ]),
+  );
 }
 
 export function listedComputer(list: DeviceList, pk: string, now = Date.now()): Device | null {
@@ -428,15 +508,22 @@ export function checkKeep(c: unknown, roomId: string, agentPk: string, fromPk: s
   return checkVouch(c, keepVouch(roomId, agentPk, fromPk), newer, now);
 }
 
+async function judgedBy(known: DeviceList | undefined, claimed: DeviceList, links: DeviceLink[]): Promise<DeviceList | null> {
+  if (!known) return claimed;
+  if (!known.from) return isNewerList(known, claimed) ? known : claimed;
+  const { from } = known;
+  if (continuesList(from.links, links)) return known;
+  return isNewerList(known, claimed) ? readListSet(from.links, [links, ...from.branches]) : readListSet(links, [from.links, ...from.branches]);
+}
+
 async function checkVouch(c: unknown, text: string, newer?: (person: string) => DeviceList | undefined, now = Date.now()): Promise<CheckedDevice | null> {
   if (!c || typeof c !== "object") return null;
   const claim = c as Partial<DeviceClaim>;
   if (!Array.isArray(claim.links) || typeof claim.device !== "string" || typeof claim.vouch !== "string") return null;
   const read = await readDeviceList(claim.links);
   if (!read.ok) return null;
-  const known = newer?.(read.list.person);
-  const list = known && isNewerList(known, read.list) ? known : read.list;
-  const d = currentDevice(list, claim.device, now);
+  const list = await judgedBy(newer?.(read.list.person), read.list, claim.links);
+  const d = list && currentDevice(list, claim.device, now);
   if (!d) return null;
   return (await verifyText(d.device, claim.vouch, text)) ? { person: list.person, version: list.version, device: d } : null;
 }

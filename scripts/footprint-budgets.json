@@ -165,6 +165,20 @@
       "unit": "% of a core",
       "what": "the app while nothing happens"
     },
+    "cpu.working_app_pct": {
+      "max": 5,
+      "target": 3,
+      "unit": "% of a core",
+      "what": "the app and its Electron helpers while 4 agents work in a channel its window does not show, so no spinner or timer is drawn",
+      "owner": "app"
+    },
+    "cpu.working_daemon_pct": {
+      "max": 5,
+      "target": 2,
+      "unit": "% of a core",
+      "what": "the daemon while 4 agents work",
+      "owner": "Rust rewrite"
+    },
     "work.replies_missing_pct": {
       "max": 10,
       "unit": "%",
