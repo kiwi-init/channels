@@ -4,10 +4,11 @@ use super::shown::{Looks, Round, Started, UnknownStart, round_of};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
-use kiwi_core::state::assignments::{decides, ends, landing_step, seen_by};
+use kiwi_core::prs::linked_head;
+use kiwi_core::state::assignments::{ends, first_approval, landing_step, seen_by};
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::{LandingStep, Task};
+use kiwi_core::state::types::{ChannelState, LandingStep, Task};
 use kiwi_core::steps::{current_step, well_formed_step_id};
 use kiwi_ipc::Question;
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ impl Asked {
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
     Owner,
+    Head(String),
     Round(Round),
     Step(String),
 }
@@ -45,6 +47,7 @@ enum Shown {
 fn word(seen: i64, target: &Target) -> String {
     match target {
         Target::Owner => seen.to_string(),
+        Target::Head(at) => format!("{seen}:@{at}"),
         Target::Round(Round { n, at: None }) => format!("{seen}:{n}"),
         Target::Round(Round { n, at: Some(at) }) => format!("{seen}:{n}@{at}"),
         Target::Step(step) => format!("{seen}:{step}"),
@@ -57,6 +60,10 @@ fn said(word: &str) -> Option<(i64, Target)> {
     };
     if well_formed_step_id(&json!(round)) {
         return Some((seen.parse().ok()?, Target::Step(round.to_string())));
+    }
+    if let Some(at) = round.strip_prefix('@') {
+        let head = Some(at.to_string()).filter(|a| !a.is_empty())?;
+        return Some((seen.parse().ok()?, Target::Head(head)));
     }
     let (n, at) = match round.split_once('@') {
         Some((n, at)) if !at.is_empty() => (n, Some(at.to_string())),
@@ -79,7 +86,7 @@ fn step_now<'a>(ev: &Value, task: &'a Task) -> Option<&'a LandingStep> {
     current_step(task.steps.as_deref()).filter(|s| ev["step"] == json!(s.id))
 }
 
-fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
+fn question(ev: &Value, numbered: i64, task: &Task, head: Option<&str>) -> Question {
     let id = task_id(task.id);
     let open = round_of(task);
     let owner = match task.owner.as_deref().filter(|o| !o.is_empty()) {
@@ -108,9 +115,10 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
             format!("round {} of {id} {}, {owner}", r.n, at(r))
         }
         Some(r) => format!("{id}, {owner}, with round {} open {}", r.n, at(r)),
-        None => match step.filter(|_| ev["op"] != "task.landed") {
-            Some(s) => format!("{id}, {owner}, at step {}", words_of(s)),
-            None => format!("{id}, {owner}"),
+        None => match (step.filter(|_| ev["op"] != "task.landed"), head) {
+            (Some(s), _) => format!("{id}, {owner}, at step {}", words_of(s)),
+            (None, Some(h)) => format!("{id} at {}, {owner}", short(h)),
+            (None, None) => format!("{id}, {owner}"),
         },
     };
     Question {
@@ -123,13 +131,16 @@ fn question(ev: &Value, numbered: i64, task: &Task) -> Question {
             &match (step, open) {
                 (Some(s), _) => Target::Step(s.id.clone()),
                 (None, Some(r)) => Target::Round(r),
-                (None, None) => Target::Owner,
+                (None, None) => match head {
+                    Some(h) => Target::Head(h.to_string()),
+                    None => Target::Owner,
+                },
             },
         ),
     }
 }
 
-fn standing(ev: &Value, numbered: i64, task: &Task) -> String {
+fn standing(ev: &Value, numbered: i64, task: &Task, head: Option<&str>) -> String {
     let who = with_whom(task, numbered);
     if let Some(step) = step_now(ev, task) {
         return format!("{who}, at step {}", words_of(step));
@@ -140,7 +151,10 @@ fn standing(ev: &Value, numbered: i64, task: &Task) -> String {
             r.n,
             r.at.as_deref().unwrap_or("no commit")
         ),
-        None => format!("{who}, with no review round open"),
+        None => match head {
+            Some(h) => format!("{who}, at {h}, with no review round open"),
+            None => format!("{who}, with no review round open"),
+        },
     }
 }
 
@@ -183,6 +197,15 @@ fn shown(ev: &Value, numbered: i64, task: &Task, looks: &Looks, reads: i64) -> S
     }
 }
 
+fn at_head(shown: Shown, said: Option<&str>, asked: Option<&str>, head: &str) -> Shown {
+    match (said, asked) {
+        (Some(s), _) if s != head => Shown::Older,
+        (_, Some(a)) if a != head => Shown::Older,
+        (None, None) if matches!(shown, Shown::Now) => Shown::Never,
+        _ => shown,
+    }
+}
+
 fn rejected(text: String) -> SendError {
     SendError::Rejected(text)
 }
@@ -191,15 +214,29 @@ impl Session {
     pub(super) fn person_decides(
         &self,
         store: &Store,
+        state: &ChannelState,
         numbered: i64,
         task: &Task,
         mut ev: Value,
     ) -> Result<Value, SendError> {
-        if !decides(&Ev(&ev)) {
-            return Ok(ev);
-        }
         let id = task_id(task.id);
         let from = caller();
+        let at = ev["at"].as_str().map(str::trim).filter(|a| !a.is_empty());
+        let at = at.map(str::to_string);
+        let first = first_approval(task, &Ev(&ev));
+        let head = match first {
+            true => {
+                let linked = linked_head(&state.github, state.branch_prefix.as_deref(), task);
+                let head = linked.map(str::to_string).or_else(|| at.clone());
+                Some(head.ok_or_else(|| {
+                    rejected(format!(
+                        "{id} lands in steps and no commit is known for it, so nothing was sent: open a review round first with `kiwi task review {id} --at COMMIT`, or name the commit you approve with `--at COMMIT`"
+                    ))
+                })?)
+            }
+            false => None,
+        };
+        let mut said_head = None;
         let shown = match from.as_ref().and_then(Caller::stated) {
             Some(stated) => {
                 let (seen, target) = said(stated).ok_or_else(|| {
@@ -208,14 +245,20 @@ impl Session {
                     ))
                 })?;
                 let stepless = !matches!(target, Target::Step(_));
+                let misplaced = matches!(target, Target::Head(_)) && !first;
                 let (round, step) = match target {
                     Target::Owner => (None, None),
+                    Target::Head(at) => {
+                        said_head = Some(at);
+                        (None, None)
+                    }
                     Target::Round(r) => (Some(r), None),
                     Target::Step(s) => (None, Some(s)),
                 };
                 let looks = Looks::stated(task.id, seen, round, step);
                 match shown(&ev, numbered, task, &looks, 0) {
                     Shown::Older if stepless && step_now(&ev, task).is_some() => Shown::Never,
+                    Shown::Now if misplaced => Shown::Never,
                     other => other,
                 }
             }
@@ -230,20 +273,24 @@ impl Session {
                 (None, _) | (_, Started::Unknown(_)) => Shown::Never,
             },
         };
+        let shown = match &head {
+            Some(h) => at_head(shown, said_head.as_deref(), at.as_deref(), h),
+            None => shown,
+        };
         match shown {
             Shown::Now => {}
             Shown::Older => {
                 return Err(reread(
                     "You haven't",
-                    &standing(&ev, numbered, task),
+                    &standing(&ev, numbered, task, head.as_deref()),
                     task.id,
                 ));
             }
             Shown::Never => {
-                let question = question(&ev, numbered, task);
+                let question = question(&ev, numbered, task, head.as_deref());
                 let text = format!(
                     "this terminal hasn't shown {id} as it is now, so nothing was sent. {}. Read it with `kiwi task show {id}` and decide again here, or say that this is what you decide on: `--seen {}`",
-                    standing(&ev, numbered, task),
+                    standing(&ev, numbered, task, head.as_deref()),
                     question.seen
                 );
                 if let Some(Caller::Command { asked, .. }) = &from {
@@ -253,6 +300,9 @@ impl Session {
             }
         }
         ev["seen"] = json!(seen_by(numbered, task));
+        if let Some(head) = head {
+            ev["at"] = json!(head);
+        }
         if ev["op"] != "task.landed"
             && let Some(round) = round_of(task)
         {

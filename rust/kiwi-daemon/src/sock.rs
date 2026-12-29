@@ -220,6 +220,13 @@ async fn handle(
 ) -> Option<Value> {
     let r = match verb {
         "hello" => Ok(hello(shared)),
+        kiwi_ipc::PRINTED => match text(p, "token") {
+            Some(token) => {
+                shared.store.reads.printed(token);
+                Ok(Map::new())
+            }
+            None => Err(r#"printed needs {"token"}"#.to_string()),
+        },
         "admit" => match crate::admitter::room_of(p) {
             Some((relay, room, owner)) => {
                 crate::admitter::watch(&relay, &room, &owner, crate::admitter::GRACE_MS);
@@ -471,6 +478,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "certified": certified,
         "runtime": "rust",
     }));
+    said.insert(kiwi_ipc::CHECKS_SEEN.into(), true.into());
     if crate::pairing::list_split(&shared.home) {
         said.insert("listNotes".into(), json!(["split"]));
     }
@@ -865,6 +873,12 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
             && let Some(q) = caller.question()
         {
             reply[kiwi_ipc::QUESTION] = json!(q);
+        }
+        if reply["ok"] == true
+            && reply["exit"].as_i64().unwrap_or(0) == 0
+            && let Some(token) = caller.looked().and_then(|l| shared.store.reads.hand_out(l))
+        {
+            reply[kiwi_ipc::PRINTED] = json!(token);
         }
         return reply;
     }

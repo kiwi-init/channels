@@ -242,6 +242,13 @@ pub fn pr_of_task<'a>(
     best.or_else(|| proof_pr(github, t.proof.as_deref()))
 }
 
+pub fn linked_head<'a>(github: &'a GithubState, prefix: Option<&str>, t: &Task) -> Option<&'a str> {
+    pr_of_task(github, prefix, t)
+        .filter(|pr| pr.state == PrState::Open)
+        .and_then(|pr| pr.sha.as_deref())
+        .filter(|sha| !sha.is_empty())
+}
+
 /// Every task's PR. TypeScript caches this per `github` object; it's rebuilt here.
 fn task_pr_index(state: &ChannelState) -> OMap<i64, TaskPr<'_>> {
     let mut best: OMap<i64, &GithubPr> = OMap::new();

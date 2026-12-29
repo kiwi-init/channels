@@ -1,6 +1,7 @@
 use super::person_decides::Asked;
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
+use super::shown::Looked;
 use super::shown::round_of;
 use super::shown::{Looks, Started, UnknownStart};
 use super::state::{Session, View};
@@ -12,7 +13,7 @@ use crate::hooks::snapshot;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
 use kiwi_core::state::assignments::{
-    PAST_ASSIGNMENTS_KEPT, assignment_of, ends, landing_step, seen_by,
+    PAST_ASSIGNMENTS_KEPT, assignment_of, decides, ends, landing_step, seen_by,
 };
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::{lander_of, task_id};
@@ -48,6 +49,7 @@ pub enum Caller {
         reads: Option<String>,
         stated: Option<String>,
         asked: Asked,
+        looked: Looked,
     },
     Hook {
         session: Option<String>,
@@ -68,6 +70,14 @@ impl Caller {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             asked: Asked::default(),
+            looked: Looked::default(),
+        }
+    }
+
+    pub(crate) fn looked(&self) -> Option<&Looked> {
+        match self {
+            Caller::Command { looked, .. } => Some(looked),
+            Caller::Hook { .. } | Caller::Loop => None,
         }
     }
 
@@ -542,6 +552,15 @@ pub(super) fn reread(who: &str, what: &str, task: i64) -> SendError {
     ))
 }
 
+async fn agent_calls() -> bool {
+    let Some(Caller::Command { env, .. }) = caller() else {
+        return false;
+    };
+    crate::codex_queue::on_blocking_pool(move || resolve::agent_in(&env))
+        .await
+        .unwrap_or(true)
+}
+
 async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
     let (env, cwd) = match CALLER.try_with(Clone::clone) {
         Ok(Caller::Command { env, cwd, .. }) => (env, cwd),
@@ -626,21 +645,36 @@ impl Session {
         else {
             return Ok(ev);
         };
-        if self.numbering == Some(None) {
+        let stated = caller().is_some_and(|c| c.stated().is_some());
+        if self.numbering == Some(None) && !stated {
             return Ok(ev);
         }
         let view = self.state(store, crate::store::now_ms()).await?;
         let me = self.me().to_string();
         let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
+            if stated {
+                return Err(rejected(format!(
+                    "this channel doesn't number its assignments now, so what `--seen` names can't be checked and nothing was sent: read {id} with `kiwi task show {id}`, then decide again without it",
+                    id = task_id(id)
+                )));
+            }
             return Ok(ev);
         };
         if ev.get("on").is_some() || ev.get("seen").is_some() {
             return Ok(ev);
         }
         if self.person {
-            return self.person_decides(store, numbered, task, ev);
+            if !stated && !decides(&Ev(&ev)) {
+                return Ok(ev);
+            }
+            if agent_calls().await {
+                return Err(rejected(format!(
+                    "an agent runs this command, and only {me} decides here, so nothing was sent: {me} does it in their own terminal or in the app"
+                )));
+            }
+            return self.person_decides(store, &view.state, numbered, task, ev);
         }
-        if caller().is_some_and(|c| c.stated().is_some()) {
+        if stated {
             return Err(rejected(format!(
                 "`--seen` is for what a person decides: read {id} with `kiwi task show {id}`, then run this without it",
                 id = task_id(id)
@@ -704,7 +738,8 @@ impl Session {
 
     pub(super) async fn calling_session(&self) -> Option<String> {
         if self.person {
-            return caller()?.terminal();
+            let terminal = caller()?.terminal()?;
+            return (!agent_calls().await).then_some(terminal);
         }
         let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
         who.session().map(str::to_string)

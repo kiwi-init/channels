@@ -35,7 +35,7 @@ export function reseedThen(task: Task, then: string | undefined): void {
   task.steps = next.length ? next : undefined;
 }
 
-export const hasOpenSteps = (task: Task): boolean => currentStep(task) !== undefined;
+export const hasOpenSteps = (task: Frozen<Task>): boolean => currentStep(task) !== undefined;
 
 const beforeApproval = (task: Frozen<Task>): boolean => task.state !== "landing" && task.state !== "done" && !task.archived;
 

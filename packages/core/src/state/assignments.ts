@@ -2,6 +2,7 @@ import type { Event } from "../protocol.ts";
 import { currentStep, stepText, type LandingStep } from "../steps.ts";
 import type { TaskPlace } from "../task-place.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
+import { hasOpenSteps } from "./landing-steps.ts";
 import { openRound, revisedOut, taskId } from "./tasks.ts";
 import type { Frozen, Task } from "./types.ts";
 
@@ -70,6 +71,14 @@ function stepRefusal(task: Frozen<Task>, ev: NumberedEvent): string | null {
   return ev.step === undefined
     ? `${now}, and this command names no step: nothing changed. Look at it again and decide, and update Kiwi there if this comes back`
     : `${now}, not at ${ev.step}: nothing changed, look at it again and decide`;
+}
+
+export function firstApprovalRefusal(numbered: number | null, task: Frozen<Task>, ev: Extract<Event, { op: "task.update" }>, person: boolean, head: string | undefined): string | null {
+  if (numbered === null || !person || ev.verdict !== "approved" || openRound(task) || !hasOpenSteps(task)) return null;
+  const at = ev.at?.trim() || undefined;
+  if (at !== undefined && (head === undefined || at === head)) return null;
+  if (head !== undefined) return `${withWhom(numbered, task)}, with its pull request at ${head}: nothing changed, look at it again and decide`;
+  return `${taskId(task.id)} lands in steps and no commit is known for it: nothing changed, open a review round at the commit first`;
 }
 
 export const holderRefusal = (numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null =>

@@ -67,7 +67,7 @@ import {
   verdictRefusal,
   worked,
 } from "./tasks.ts";
-import { claimRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
+import { claimRefusal, firstApprovalRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
 import { addResetRefusal, clearOnCard, markReset, resetRefusal } from "./reset.ts";
 import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold, LeadCheckpoint, Lease, Nickname, PersonaLead, Room, SecretRoom, Task } from "./types.ts";
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
@@ -184,6 +184,11 @@ function keepApproval(c: FoldCtx, task: Task, kept: KeptEvidence, mark: StepMark
   }
   const pr = prOfTask(c.github, c.branchPrefix, task);
   if (pr?.sha && pr.state === "open") approvalHoldsAgain(task, pr.sha, mark);
+}
+
+function linkedHead(c: FoldCtx, task: Task): string | undefined {
+  const pr = prOfTask(c.github, c.branchPrefix, task);
+  return pr?.state === "open" ? pr.sha || undefined : undefined;
 }
 
 function membersOnly(c: FoldCtx, member: FoldMember, m: Message, ev: { members: RoomMember[]; dm?: true; self?: true }, known: Room | undefined): string | null {
@@ -906,7 +911,9 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const verdictWrong = (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender);
+      const linked = linkedHead(c, task);
+      const verdictWrong =
+        (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender) ?? firstApprovalRefusal(c.numbered, task, ev, sender.person, linked);
       if (verdictWrong) {
         reject(verdictWrong);
         break;
@@ -949,8 +956,7 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
               : { kind: "withdrawn", seq: m.seq };
       const judge = review ? mayFinish : isPerson(member) || lead;
       if (!open && lands && state === "landing" && judge) {
-        const linked = prOfTask(c.github, c.branchPrefix, task);
-        const head = ev.at?.trim() || (linked?.state === "open" ? linked.sha : undefined);
+        const head = ev.at?.trim() || linked;
         task.rounds.push({
           n: (task.rounds.at(-1)?.n ?? 0) + 1,
           ...(head ? { at: head } : {}),
