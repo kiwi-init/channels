@@ -132,15 +132,15 @@ fn a_session_with_no_transcript_is_taped_and_only_its_owner_can_read_it() {
     tapes.event(id, "agy", &detail(None, None, Some(true)));
     tapes.event(id, "agy", &AgentEvent::text("Done."));
     tapes.event(id, "agy", &AgentEvent::turn_failed("quota"));
-    let got = read(at, &env, &seat, 200, None);
+    let got = read(at, &env, &seat, 200, None, &[]);
     let rows = got["rows"].as_array().unwrap();
     let kinds: Vec<&str> = rows.iter().map(|r| r["kind"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["prompt", "thought", "tool", "text", "failed"]);
     let opened = body(at, &env, &seat, rows[2]["id"].as_str().unwrap()).unwrap();
     assert_eq!(opened, json!({ "input": "bun test", "output": "1\n2" }));
-    let again = read(at, &env, &seat, 200, got["seen"].as_str());
+    let again = read(at, &env, &seat, 200, got["seen"].as_str(), &[]);
     assert_eq!(again["same"], true);
-    let last = read(at, &env, &seat, 2, None);
+    let last = read(at, &env, &seat, 2, None, &[]);
     assert_eq!(last["rows"].as_array().unwrap().len(), 2);
     assert_eq!(last["more"], true);
     #[cfg(unix)]
@@ -173,7 +173,7 @@ fn claude_and_codex_are_read_from_their_own_files_and_never_taped() {
     let said = |k: &str, d: &str| (k.to_owned(), at.join(d).to_string_lossy().into_owned());
     let env = Env::from([said("CLAUDE_CONFIG_DIR", "c"), said("CODEX_HOME", "x")]);
     let count = |s: &Seat| {
-        read(at, &env, s, 200, None)["rows"]
+        read(at, &env, s, 200, None, &[])["rows"]
             .as_array()
             .unwrap()
             .len()

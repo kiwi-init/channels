@@ -15,7 +15,19 @@ import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./htt
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
 import { MAILBOX_TTL_MS } from "@kiwi/core/mailbox.ts";
 import { corsPreflight, onMailboxHttp, withCors, type MailboxStore } from "./mailbox.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, earlyNote, onAccountHttp, sameEnrollment, sameFresh, type AccountNote, type AccountStore, type FreshRecord } from "./account.ts";
+import {
+  ACCOUNT_ASKS_PER_MINUTE,
+  accountUser,
+  isAccountPath,
+  earlyNote,
+  onAccountHttp,
+  sameBranches,
+  sameEnrollment,
+  sameFresh,
+  type AccountNote,
+  type AccountStore,
+  type FreshRecord,
+} from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import {
   MACHINE_ASKS_PER_MINUTE,
@@ -36,7 +48,7 @@ import { clientAddress, parseTrustProxy, trustProxyFromArgs, trustProxyHint, tru
 import { onAdminHttp, type PeopleAdmin } from "./admin.ts";
 import { onStripeHttp, type StripeBook } from "./stripe.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
-import { bookMoved, onBookHttp, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
+import { bookMoved, onBookHttp, vouchingAccount, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
 import { PeopleBook, type LeaseAsk } from "./people.ts";
 import { Policy, policyFrom, type RelayPolicy, type RoomPolicy } from "./policy.ts";
 import {
@@ -182,7 +194,9 @@ export function startRelay(
     people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
     people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
     people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS person_lists (person TEXT NOT NULL, account TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (person, account, n))");
     people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
+    people.run("CREATE TABLE IF NOT EXISTS account_branches (user TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (user, n))");
     people.run("DROP TABLE IF EXISTS account_recovery");
     people.run("DROP TABLE IF EXISTS account_vaults");
     people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
@@ -201,6 +215,14 @@ export function startRelay(
   })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
   const instance = crypto.randomUUID();
+  const claimsOf = (person: string): ListClaim[] => {
+    const row = people.query("SELECT claims FROM book_claims WHERE person = ?").get(person) as { claims: string } | null;
+    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  };
+  const vouchedLists = (person: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM person_lists WHERE person = ? AND account = ? ORDER BY n").all(person, vouchingAccount(claimsOf(person))) as { links: string }[]).map(
+      (r) => JSON.parse(r.links) as DeviceLink[],
+    );
   const machines: MachineStore = {
     binding: async (mpk) => {
       const row = people.query("SELECT person, mxpk, label, cert_at, seen_at FROM machines WHERE mpk = ?").get(mpk) as MachineRow | null;
@@ -226,6 +248,7 @@ export function startRelay(
       if (links) people.query("INSERT OR REPLACE INTO machine_links (mpk, links) VALUES (?, ?)").run(mpk, JSON.stringify(links));
       else people.query("DELETE FROM machine_links WHERE mpk = ?").run(mpk);
     },
+    vouched: async (person) => vouchedLists(person),
     pending: async (mpk, since) => (people.query("SELECT COUNT(*) AS n FROM machine_boxes WHERE mpk = ? AND at >= ?").get(mpk, since) as { n: number }).n,
     boxes: async (mpk, since) => people.query("SELECT id, box, at FROM machine_boxes WHERE mpk = ? AND at >= ? ORDER BY at").all(mpk, since) as MachineBox[],
     addBox: async (mpk, b) => void people.query("INSERT INTO machine_boxes (mpk, id, box, at) VALUES (?, ?, ?, ?)").run(mpk, b.id, b.box, b.at),
@@ -236,10 +259,6 @@ export function startRelay(
       machineSockets.get(mpk)?.ws.close(4000, "unpaired");
       machineSockets.delete(mpk);
     },
-  };
-  const claimsOf = (person: string): ListClaim[] => {
-    const row = people.query("SELECT claims FROM book_claims WHERE person = ?").get(person) as { claims: string } | null;
-    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
   };
   const books: BookStore = {
     claims: async (person) => claimsOf(person),
@@ -270,7 +289,8 @@ export function startRelay(
         personMachine(r.mpk, bindingOf(r), machineSockets.get(r.mpk)?.since ?? null),
       ),
     lists: async (person) =>
-      (people.query("SELECT l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { links: string }[]).map((r) => JSON.parse(r.links) as unknown[]),
+      (people.query("SELECT l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]),
+    vouched: async (person) => vouchedLists(person),
   };
   const enrollmentOf = (user: string): Enrollment | null => {
     const row = people.query("SELECT rec FROM account_asks WHERE user = ?").get(user) as { rec: string } | null;
@@ -280,7 +300,17 @@ export function startRelay(
     const row = people.query("SELECT rec FROM account_fresh WHERE user = ?").get(user) as { rec: string } | null;
     return row ? (JSON.parse(row.rec) as FreshRecord) : null;
   };
+  const branchesOf = (user: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM account_branches WHERE user = ? ORDER BY n").all(user) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
   const accounts: AccountStore = {
+    branches: async (user) => branchesOf(user),
+    setBranches: async (user, next, prev) =>
+      people.transaction(() => {
+        if (!sameBranches(branchesOf(user), prev)) return false;
+        people.query("DELETE FROM account_branches WHERE user = ?").run(user);
+        next.forEach((links, n) => people.query("INSERT INTO account_branches (user, n, links) VALUES (?, ?, ?)").run(user, n, JSON.stringify(links)));
+        return true;
+      })(),
     note: async (user) => {
       const row = people.query("SELECT note FROM account_notes WHERE user = ?").get(user) as { note: string } | null;
       return row ? (JSON.parse(row.note) as AccountNote) : null;
@@ -311,6 +341,15 @@ export function startRelay(
     tellComputers: async (keys, links) => {
       for (const pk of keys) await takeNewerList(machines, pk, links, Date.now());
     },
+    tellLists: async (account, person, lists) =>
+      people.transaction(() => {
+        people.query("DELETE FROM person_lists WHERE person = ? AND account = ?").run(person, account);
+        const accounts = claimsOf(person).map((c) => c.account);
+        for (const row of people.query("SELECT DISTINCT account FROM person_lists WHERE person = ?").all(person) as { account: string }[])
+          if (!accounts.includes(row.account)) people.query("DELETE FROM person_lists WHERE person = ? AND account = ?").run(person, row.account);
+        if (!accounts.includes(account)) return;
+        lists.forEach((links, n) => people.query("INSERT INTO person_lists (person, account, n, links) VALUES (?, ?, ?, ?)").run(person, account, n, JSON.stringify(links)));
+      })(),
     fresh: async (user) => freshOf(user),
     setFresh: async (user, next, prev) => {
       if (!sameFresh(freshOf(user), prev)) return false;
@@ -321,7 +360,7 @@ export function startRelay(
       people.transaction(() => {
         const rec = freshOf(user);
         if (rec?.pending?.id !== start.id) return false;
-        for (const table of ["account_links", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
+        for (const table of ["account_links", "account_branches", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
         start.links.forEach((l, i) => people.query("INSERT INTO account_links (user, seq, link) VALUES (?, ?, ?)").run(user, i + 1, JSON.stringify(l)));
         people.query("INSERT OR REPLACE INTO account_fresh (user, rec) VALUES (?, ?)").run(user, JSON.stringify({ pending: null, lastAt: rec.lastAt }));
         return true;

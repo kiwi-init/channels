@@ -1,4 +1,7 @@
-use crate::devices::{continues_list, is_newer_list, listed_computer, read_device_list};
+use crate::devices::{
+    DeviceKind, Standing, add_branch, continues_list, held_in, is_newer_list, listed_computer,
+    read_device_list, standing_in, standings_in,
+};
 use kiwi_proto::Identity;
 use kiwi_proto::json::canonical;
 use serde_json::{Map, Value, json};
@@ -9,6 +12,8 @@ use std::time::Duration;
 pub const DEFAULT_RELAY: &str = "https://channels.kiwiinit.com";
 const LABEL_MAX: usize = 64;
 const NAME_MAX: usize = 80;
+const REMOVED: &str =
+    "this computer was removed from those devices: run kiwi unpair here, then pair it again";
 const FORGET_TIMEOUT: Duration = Duration::from_secs(15);
 
 static PAIRING: Mutex<()> = Mutex::new(());
@@ -493,7 +498,7 @@ pub fn adopt(
                 return Err("this computer already holds a newer device list".into());
             }
         }
-        let device = json!({ "person": named.value, "links": links });
+        let device = Value::Object(adopted_device(&m, &named, links, me)?);
         let cert_pk = m
             .get("cert")
             .and_then(|c| c.get("pk"))
@@ -504,7 +509,7 @@ pub fn adopt(
             p
         } else {
             let mut p = Machine::new();
-            for k in ["identity", "label", "relay"] {
+            for k in ["identity", "label", "relay", "app"] {
                 if let Some(v) = m.get(k) {
                     p.insert(k.into(), v.clone());
                 }
@@ -547,6 +552,7 @@ pub enum Taken {
     Longer,
     Revoked,
     Split,
+    Heard,
     Nothing,
 }
 
@@ -557,11 +563,148 @@ pub fn trusts_a_person(home: &Path) -> bool {
         .is_some_and(|m| present(m.get("device")).is_some() || certified_person(&m).is_some())
 }
 
+const APP: &str = "kiwi.app.v1";
+const APP_FRESH_MS: i64 = 5 * 60_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LocalApp {
+    Unpaired,
+    Unknown,
+    Key { pk: String, since: i64 },
+}
+
+fn paired_person(m: &Machine) -> Option<String> {
+    let person = present(device_person(m)).or_else(|| certified_person(m))?;
+    Some(person.get("pk")?.as_str()?.to_owned())
+}
+
+fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
+    let Some(person) = paired_person(m) else {
+        return false;
+    };
+    let Some(device) = present(m.get("device")) else {
+        return pk == person;
+    };
+    let Some(device) = device.as_object() else {
+        return false;
+    };
+    let me = m.get("identity").and_then(|i| i.get("pk"));
+    let Some(links) = device.get("links").and_then(Value::as_array) else {
+        return false;
+    };
+    let Ok(list) = read_device_list(links) else {
+        return false;
+    };
+    let me = me.and_then(Value::as_str).unwrap_or_default();
+    !lists_disagree(device)
+        && !paused_or_removed(device, me)
+        && !paused_or_removed(device, pk)
+        && list.person == person
+        && listed_computer(&list, me, now).is_some()
+        && !list.revoked.iter().any(|r| r == pk)
+        && (pk == person
+            || list.devices.iter().any(|d| {
+                d.device == pk && d.until > now && d.approve && d.kind == DeviceKind::Desktop
+            }))
+}
+
+pub(crate) fn local_app(m: &Machine, now: i64) -> LocalApp {
+    let Some(person) = paired_person(m) else {
+        return LocalApp::Unpaired;
+    };
+    let app = m.get("app");
+    let field = |k: &str| app.and_then(|a| a.get(k));
+    let (Some(pk), Some(since)) = (
+        field("pk").and_then(Value::as_str),
+        field("at").and_then(Value::as_i64),
+    ) else {
+        return LocalApp::Unknown;
+    };
+    if field("person").and_then(Value::as_str) != Some(&person) || !app_may(m, pk, now) {
+        return LocalApp::Unknown;
+    }
+    LocalApp::Key {
+        pk: pk.to_owned(),
+        since,
+    }
+}
+
+pub(crate) fn set_app(home: &Path, app: &Value, now: i64) -> Result<Option<String>, String> {
+    let _held = PAIRING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = load_machine(home)?.ok_or("this computer has no key yet")?;
+    if app.is_null() {
+        if m.contains_key("app") {
+            m.insert("app".into(), json!({ "at": now }));
+            save_machine(home, &m)?;
+        }
+        return Ok(None);
+    }
+    let field = |k: &str| app.get(k).and_then(Value::as_str).unwrap_or_default();
+    let me = m.get("identity").and_then(|i| i.get("pk"));
+    let at = app.get("at").and_then(Value::as_i64).unwrap_or(0);
+    let shape = app.as_object().is_some_and(|o| {
+        o.len() == 6
+            && ["t", "machine", "person", "at", "pk", "sig"]
+                .iter()
+                .all(|k| o.contains_key(*k))
+    });
+    if !shape
+        || field("t") != APP
+        || me.and_then(Value::as_str) != Some(field("machine"))
+        || at.abs_diff(now) > APP_FRESH_MS.unsigned_abs()
+        || !kiwi_proto::identity::verify(app)
+    {
+        return Err("that isn't a fresh statement by an app about this computer".into());
+    }
+    if paired_person(&m).as_deref() != Some(field("person")) || !app_may(&m, field("pk"), now) {
+        return Err(
+            "that app isn't one of the desktops of the person this computer is paired with".into(),
+        );
+    }
+    let held = m.get("app");
+    let held_at = held.and_then(|a| a.get("at")).and_then(Value::as_i64);
+    if held_at.is_some_and(|h| at <= h) {
+        return match held == Some(app) {
+            true => Ok(Some(field("pk").to_owned())),
+            false => Err("this computer already holds a newer statement: sign a new one".into()),
+        };
+    }
+    m.insert("app".into(), app.clone());
+    save_machine(home, &m)?;
+    Ok(Some(field("pk").to_owned()))
+}
+
 pub fn list_split(home: &Path) -> bool {
-    read_only(home).ok().flatten().is_some_and(|m| {
-        let split = m.get("device").and_then(|d| d.get("split"));
-        split.and_then(|s| s.get("kind")).and_then(Value::as_str) == Some("open")
-    })
+    let Some(m) = read_only(home).ok().flatten() else {
+        return false;
+    };
+    m.get("device")
+        .and_then(Value::as_object)
+        .is_some_and(lists_disagree)
+}
+
+fn lists_disagree(device: &Machine) -> bool {
+    let open = device
+        .get("split")
+        .and_then(|s| s.get("kind"))
+        .and_then(Value::as_str)
+        == Some("open");
+    if open || branches_of(device).is_empty() {
+        return open;
+    }
+    let held = held_in(held_links(device), &branches_of(device));
+    if !held.devices.is_empty() || !held.approvals.is_empty() {
+        return true;
+    }
+    let standings = standings_in(&lists_of(device));
+    named_in(held_links(device)).any(|pk| standings.get(pk) == Some(&Standing::Paused))
+}
+
+pub fn paused_or_removed(device: &Machine, pk: &str) -> bool {
+    standing_in(&lists_of(device), pk) != Standing::Listed
+        || held_in(held_links(device), &branches_of(device))
+            .devices
+            .contains_key(pk)
 }
 
 fn certified_person(m: &Machine) -> Option<&Value> {
@@ -580,6 +723,73 @@ fn fork_of(links: &[Value], kept: &[Value]) -> Value {
         .and_then(|(_, l)| l.get("sig"))
         .cloned()
         .unwrap_or_else(|| json!(""))
+}
+
+fn branches_of(device: &Machine) -> Vec<&[Value]> {
+    device
+        .get("branches")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b.as_array().map(Vec::as_slice))
+        .collect()
+}
+
+fn lists_of(device: &Machine) -> Vec<&[Value]> {
+    std::iter::once(held_links(device))
+        .chain(branches_of(device))
+        .collect()
+}
+
+fn named_in(links: &[Value]) -> impl Iterator<Item = &str> {
+    links
+        .iter()
+        .filter(|l| l.get("op").and_then(Value::as_str) == Some("add"))
+        .filter_map(|l| l.get("device").and_then(Value::as_str))
+}
+
+fn with_branch(device: &Machine, links: &[Value], me: &str) -> Option<Machine> {
+    let branches = add_branch(held_links(device), &branches_of(device), links, me)?;
+    let mut next = device.clone();
+    next.insert("branches".into(), json!(branches));
+    Some(next)
+}
+
+fn cut_off(home: &Path, m: &mut Machine, person: &str) -> Result<Taken, String> {
+    m.shift_remove("device");
+    m.insert("removedBy".into(), json!(person));
+    save_machine(home, m)?;
+    Ok(Taken::Revoked)
+}
+
+fn adopted_device(
+    m: &Machine,
+    named: &Named<'_>,
+    links: &[Value],
+    me: &str,
+) -> Result<Machine, String> {
+    if m.get("removedBy").and_then(Value::as_str) == Some(named.pk) {
+        return Err(REMOVED.into());
+    }
+    let mut device = Machine::new();
+    device.insert("person".into(), named.value.clone());
+    device.insert("links".into(), json!(links));
+    let was = m
+        .get("device")
+        .and_then(Value::as_object)
+        .filter(|d| d.get("person").and_then(|p| p.get("pk")) == Some(&json!(named.pk)))
+        .filter(|d| read_device_list(held_links(d)).is_ok());
+    for list in was.map(lists_of).unwrap_or_default() {
+        if !continues_list(links, list)
+            && let Some(next) = with_branch(&device, list, me)
+        {
+            device = next;
+        }
+    }
+    if paused_or_removed(&device, me) {
+        return Err(REMOVED.into());
+    }
+    Ok(device)
 }
 
 pub fn take_device_list(home: &Path, links: &[Value], now: i64) -> Result<Taken, String> {
@@ -613,9 +823,14 @@ pub fn take_device_list(home: &Path, links: &[Value], now: i64) -> Result<Taken,
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    let Some(mut device) = device else {
-        let removed = m.get("removedBy").and_then(Value::as_str) == Some(list.person.as_str());
-        if removed || listed_computer(&list, &me, now).is_none() {
+    let Some(device) = device else {
+        if m.get("removedBy").and_then(Value::as_str) == Some(list.person.as_str()) {
+            return Ok(Taken::Nothing);
+        }
+        if list.revoked.contains(&me) {
+            return cut_off(home, &mut m, &list.person);
+        }
+        if listed_computer(&list, &me, now).is_none() {
             return Ok(Taken::Nothing);
         }
         m.insert("device".into(), json!({ "person": person, "links": links }));
@@ -624,37 +839,45 @@ pub fn take_device_list(home: &Path, links: &[Value], now: i64) -> Result<Taken,
     };
     let split = present(device.get("split")).cloned();
     let field = |k: &str| split.as_ref().and_then(|s| s.get(k)).cloned();
-    if let Ok(kept) = read_device_list(held_links(&device)) {
-        if !continues_list(links, held_links(&device)) {
-            let fork = fork_of(links, held_links(&device));
-            if field("kind") == Some(json!("open")) || field("fork").as_ref() == Some(&fork) {
-                return Ok(Taken::Nothing);
-            }
-            device.insert(
-                "split".into(),
-                json!({ "kind": "open", "at": now, "fork": fork }),
-            );
-            m.insert("device".into(), Value::Object(device));
-            save_machine(home, &m)?;
-            return Ok(Taken::Split);
-        }
-        if !is_newer_list(&list, &kept) {
-            return Ok(Taken::Nothing);
-        }
-    }
-    if list.revoked.contains(&me) {
-        m.shift_remove("device");
-        m.insert("removedBy".into(), json!(list.person));
-        save_machine(home, &m)?;
-        return Ok(Taken::Revoked);
-    }
-    device.insert("links".into(), json!(links));
+    let held = held_links(&device);
+    let mut longer = device.clone();
+    longer.insert("links".into(), json!(links));
     if let Some(fork) = field("fork") {
-        device.insert("split".into(), json!({ "kind": "past", "fork": fork }));
+        longer.insert("split".into(), json!({ "kind": "past", "fork": fork }));
     }
-    m.insert("device".into(), Value::Object(device));
+    if read_device_list(held).is_err() || continues_list(links, held) {
+        if standing_in(&lists_of(&longer), &me) == Standing::Removed {
+            return cut_off(home, &mut m, &list.person);
+        }
+        m.insert("device".into(), Value::Object(longer));
+        save_machine(home, &m)?;
+        return Ok(Taken::Longer);
+    }
+    let heard = with_branch(&device, links, &me);
+    if heard
+        .as_ref()
+        .is_some_and(|d| standing_in(&lists_of(d), &me) == Standing::Removed)
+    {
+        return cut_off(home, &mut m, &list.person);
+    }
+    let fork = Some(fork_of(links, held)).filter(|fork| {
+        field("kind") != Some(json!("open")) && field("fork").as_ref() != Some(fork)
+    });
+    let taken = match (&fork, &heard) {
+        (Some(_), _) => Taken::Split,
+        (None, Some(_)) => Taken::Heard,
+        (None, None) => return Ok(Taken::Nothing),
+    };
+    let mut next = heard.unwrap_or_else(|| device.clone());
+    if let Some(fork) = fork {
+        next.insert(
+            "split".into(),
+            json!({ "kind": "open", "at": now, "fork": fork }),
+        );
+    }
+    m.insert("device".into(), Value::Object(next));
     save_machine(home, &m)?;
-    Ok(Taken::Longer)
+    Ok(taken)
 }
 
 fn held_links(device: &Machine) -> &[Value] {
@@ -723,7 +946,10 @@ pub fn unpair(home: &Path) -> Result<Option<Machine>, String> {
     let Some(m) = load_machine(home)? else {
         return Ok(None);
     };
-    if !truthy(m.get("cert")) && !truthy(m.get("device")) {
+    if !["cert", "device", "removedBy"]
+        .iter()
+        .any(|k| truthy(m.get(*k)))
+    {
         return Ok(None);
     }
     let mut kept = Machine::new();
@@ -731,6 +957,9 @@ pub fn unpair(home: &Path) -> Result<Option<Machine>, String> {
         if let Some(v) = m.get(k) {
             kept.insert(k.into(), v.clone());
         }
+    }
+    if m.contains_key("app") {
+        kept.insert("app".into(), json!({ "at": crate::store::now_ms() }));
     }
     save_machine(home, &kept)?;
     Ok(Some(m))

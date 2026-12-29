@@ -24,7 +24,8 @@ export interface FreshNotice {
 export interface AccountClient {
   user(): Promise<string>;
   links(): Promise<unknown[]>;
-  publish(links: DeviceLink[]): Promise<void>;
+  kept(): Promise<{ links: unknown[]; branches: unknown[] }>;
+  publish(links: DeviceLink[]): Promise<"kept" | "branch">;
   enrollment(): Promise<Enrollment | null>;
   answer(id: string, answer: EnrollAnswer): Promise<void>;
   drop(id: string): Promise<void>;
@@ -54,7 +55,7 @@ export function accountClient(relay: string, token: () => Promise<string>, devic
   };
   const read = async () => {
     const res = await call("GET", "/v1/account", undefined, { signed: false });
-    const got = (await res.json()) as { user: string; links: unknown[] };
+    const got = (await res.json()) as { user: string; links: unknown[]; branches?: unknown };
     user = got.user;
     return got;
   };
@@ -62,7 +63,11 @@ export function accountClient(relay: string, token: () => Promise<string>, devic
   return {
     user: me,
     links: async () => (await read()).links,
-    publish: async (links) => void (await call("PUT", "/v1/account", { links })),
+    kept: async () => {
+      const { links, branches } = await read();
+      return { links, branches: Array.isArray(branches) ? branches : [] };
+    },
+    publish: async (links) => ((await call("PUT", "/v1/account", { links, beside: true })).status === 202 ? "branch" : "kept"),
     enrollment: async () => {
       const res = await call("GET", "/v1/account/ask", undefined, { missing: true });
       return res.status === 404 ? null : ((await res.json()) as Enrollment);

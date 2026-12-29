@@ -9,6 +9,7 @@ export { fold } from "./state/fold.ts";
 export {
   askedOfPeopleByOthers,
   askGroups,
+  askWords,
   askRefusal,
   asksOnSameWork,
   openAsksOnWork,
@@ -77,7 +78,7 @@ export {
   tickDoneWhen,
   type DoneWhen,
 } from "./state/specs.ts";
-export { findRoom, newRoomId, wireRoom } from "./state/rooms.ts";
+export { findRoom, newRoomId, noRoom, wireRoom } from "./state/rooms.ts";
 export { bareAt, memberNamed, readsAsHandle } from "./state/mentions.ts";
 export {
   checkChangeRefusal,

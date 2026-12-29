@@ -5,10 +5,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentSession, runAgent } from "../src/agent.ts";
-import { outgrownCache } from "../src/agent/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { saveIdentity } from "../src/config.ts";
-import { changeCache, readBase } from "../src/config/cache.ts";
+import { changeCache, outgrownCache, readBase } from "../src/config/cache.ts";
 
 const keepBase = (roomId: string, base: FoldBase) => changeCache(roomId, { kind: "keepBase", base });
 import * as Effect from "effect/Effect";
@@ -601,7 +600,7 @@ describe("sessions fold from a snapshot only when the log after it is whole", ()
       const { messages, state } = await runAgent(agent.state());
       expect(messages.length).toBe(2);
       const shown = (m: Message) => m.body.startsWith("keep");
-      const older = await runAgent(agent.earlier(messages, 3, shown));
+      const older = await runAgent(agent.earlier(messages, state, 3, shown));
       expect(
         older
           .filter(shown)

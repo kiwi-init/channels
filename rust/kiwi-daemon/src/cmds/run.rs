@@ -13,6 +13,7 @@ use crate::{Failure, Shared};
 use kiwi_core::finished::{STOPPED, ended_key};
 use kiwi_core::spawn_harnesses::{is_spawn_harness, spawn_harness_flag, spawn_harness_words};
 use kiwi_harness::HarnessKind;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -163,6 +164,7 @@ fn room_of(home: &Path, alias: &str) -> Option<String> {
 fn project_of(dir: &Path) -> String {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
+            .quiet()
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -864,21 +866,25 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         detected.refresh(shared, &mut s, given_card, None).await;
                     }
                     s.look_again();
-                    let state = s
-                        .state(&shared.store, now_ms())
-                        .await
-                        .map(|next| next.state)
-                        .unwrap_or(v.state);
+                    let view = s.state(&shared.store, now_ms()).await.unwrap_or(v);
+                    let messages = s.start_messages(&view.messages, &view.state).await;
+                    let state = view.state;
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &req.name,
                         &req.alias,
-                        None,
                         now_ms(),
-                        "kiwi",
-                        crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
+                        kiwi_core::brief::Given {
+                            first: None,
+                            role: crate::cmds::spawn::role_here(
+                                &shared.home,
+                                &req.alias,
+                                &req.name,
+                            )
                             .as_deref(),
+                            messages: Some(&messages),
+                        },
                     );
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)

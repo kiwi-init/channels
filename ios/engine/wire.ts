@@ -22,6 +22,7 @@ export interface HiddenSeat {
 interface EnrolledPhone {
   key: PersonView;
   links: DeviceLink[];
+  branches?: DeviceLink[][];
   person: PublicPerson;
 }
 

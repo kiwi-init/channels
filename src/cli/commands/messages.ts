@@ -33,6 +33,7 @@ import {
   type Step,
 } from "@kiwi/core/protocol.ts";
 import { isEnded } from "@kiwi/core/finished.ts";
+import { inThread, threadForgotten } from "@kiwi/core/request.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";
 import {
   asksOnSameWork,
@@ -306,7 +307,7 @@ export const messageCommands: Record<string, Command> = {
       const s = yield* readSession(link?.code);
       const seq = link?.seq ?? (Number((args[1] ?? "").replace(/^#/, "")) || (yield* die("usage: kiwi show N|LINK [dir] | kiwi show N|LINK --raw")));
       const { messages, state } = yield* s.state();
-      const found = yield* s.message(seq, messages);
+      const found = yield* s.message(seq, messages, state);
       const said = found && !ignored(state.trust.get(seq)) ? asKept(found, state) : yield* die(notShown(seq));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
@@ -344,6 +345,7 @@ export const messageCommands: Record<string, Command> = {
         const room = opt.room === undefined ? undefined : yield* s.roomId(opt.room, state);
         const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`no task ${opt.task}`)));
         if (task !== undefined && !state.tasks.has(task)) return yield* die(`no task T${task}`);
+        const aged = task !== undefined && threadForgotten(state, task);
         const inTask = (m: Message) => {
           const place = state.placeOf.get(m.seq);
           return (place?.kind === "task" && place.task === task) || m.seq === task || (!!m.ev && "task" in m.ev && m.ev.task === task);
@@ -352,16 +354,18 @@ export const messageCommands: Record<string, Command> = {
         const compacted = `(history compacted through #${since}: kiwi compact shows the summary, kiwi log --all everything)`;
         if (since && opt.json) process.stderr.write(`${compacted}\n`);
         else if (since) out(compacted);
-        const visible = (m: Message) =>
+        const visible = (m: Message, here = inTask(m)) =>
           m.seq > since &&
           (opt.all || !isQuiet(m)) &&
           !ignored(state.trust.get(m.seq)) &&
           (room === undefined || (m.kind !== "event" && state.roomOf.get(m.seq) === room)) &&
-          (task === undefined || inTask(m));
+          (task === undefined || here);
         const n = Number(opt.n ?? 30);
         if (!Number.isInteger(n) || n < 0) return yield* die(`-n takes a number of messages, like -n 30`);
         if (n === 0) return;
-        const shown = (yield* s.earlier(held, n, visible)).filter(visible);
+        const read = yield* s.earlier(held, state, aged ? Infinity : n, (m) => visible(m), aged ? task - 1 : 0);
+        const thread = aged ? inThread(state, task, read) : null;
+        const shown = read.filter((m) => visible(m, thread?.has(m.seq)));
         for (const m of shown.slice(-n)) out(render(asKept(m, state), state));
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;

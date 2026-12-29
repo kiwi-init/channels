@@ -7,6 +7,7 @@ use super::config::{
 };
 use super::here::Here;
 use super::procs::{self, Env, Tree};
+use kiwi_harness::Quiet;
 use serde_json::{Map, Value, json};
 use sha2::Digest;
 use std::path::{Component, Path, PathBuf};
@@ -447,6 +448,7 @@ pub fn tmux_place_from(env: &Env) -> Option<(String, String)> {
 
 pub(crate) fn run_now(argv: &[String], ms: u64) -> Option<String> {
     let mut child = std::process::Command::new(&argv[0])
+        .quiet()
         .args(&argv[1..])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

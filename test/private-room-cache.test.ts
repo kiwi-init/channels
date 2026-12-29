@@ -10,7 +10,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { fold, type FoldBase } from "@kiwi/core/state.ts";
 import { appendCache, PRIVATE_LEFT, readCache, saveIdentity, updateConfig, wipeChannel, writeCursor } from "../src/config.ts";
-import { changeCache, loadCache, type CacheChange } from "../src/config/cache.ts";
+import { changeCache, clearOutgrown, loadCache, type CacheChange } from "../src/config/cache.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
@@ -290,6 +290,22 @@ test("what an older version wrote after an update is set aside each time, shown 
   rmSync(short, { recursive: true, force: true });
 });
 
+test("whoever had loaded a history that was set aside since writes nothing more", async () => {
+  const { short, messages } = await sealedLater();
+  const rows = publicView(messages);
+  appendCache(s.roomId, rows);
+  const { mark } = loadCache(s.roomId);
+  olderVersionWrote(messages.filter((m) => m.sealed));
+  const now = loadCache(s.roomId);
+  expect(now.aside).toBe(true);
+  expect(now.mark).not.toBe(mark);
+  const old = { name: outside.id.name, pk: outside.id.pk };
+  expect(appendCache(s.roomId, rows.slice(-1), { ...old, mark })).toBe(false);
+  expect(readCache(s.roomId)).toEqual([]);
+  expect(appendCache(s.roomId, rows, { ...old, mark: now.mark })).toBe(true);
+  rmSync(short, { recursive: true, force: true });
+});
+
 test("a private message an older version left out is read again after the update", async () => {
   const { short, messages } = await sealedLater();
   serveFrom(short);
@@ -425,9 +441,9 @@ test("looking at an old private message doesn't stop the saved history from bein
   expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(stray);
   await s.ownerCh.send("latest");
   const session = readBy(inside);
-  const { messages } = await runAgent(session.state());
+  const { messages, state } = await runAgent(session.state());
   expect(seqs(messages)).not.toContain(stray);
-  expect(await runAgent(session.message(stray, messages))).toBeNull();
+  expect(await runAgent(session.message(stray, messages, state))).toBeNull();
   const before = loadCache(s.roomId).base!.n;
   await chatter(850);
   await runAgent(session.state());
@@ -458,9 +474,9 @@ test("a private message below the relay's snapshot is shown to its member only",
     [outside, false],
   ] as const) {
     const session = readBy(seat);
-    const { messages: held } = await runAgent(session.state());
+    const { messages: held, state } = await runAgent(session.state());
     expect(seqs(held)).not.toContain(letter);
-    expect((await runAgent(session.message(letter, held)))?.body === LETTER).toBe(seen);
+    expect((await runAgent(session.message(letter, held, state)))?.body === LETTER).toBe(seen);
   }
   expect(filesOnDisk()).not.toContain(LETTER);
   rmSync(pruned, { recursive: true, force: true });
@@ -522,13 +538,13 @@ test("nothing an older version saved just before a change is lost", async () => 
   const base = baseOf(publicView(messages));
   expect(base.n).toBeGreaterThan(saved.n);
   const rows = publicView(messages.slice(0, 1));
-  const changes: CacheChange[] = [
+  const changes: (CacheChange | null)[] = [
     { kind: "replay", head: 1, messages: rows },
     { kind: "merge", messages: rows },
     { kind: "trim", base },
     { kind: "keepBase", base },
     { kind: "dropBase" },
-    { kind: "clear" },
+    null,
   ];
   for (const change of changes)
     for (const [wrote, withBase] of [
@@ -540,7 +556,8 @@ test("nothing an older version saved just before a change is lost", async () => 
       loadCache(s.roomId);
       appendCache(s.roomId, rows);
       olderVersionWrote(wrote, withBase);
-      changeCache(s.roomId, change);
+      if (change) changeCache(s.roomId, change);
+      else expect(clearOutgrown(s.roomId)).toBeNull();
       appendCache(s.roomId, publicView(messages));
       const left = loadCache(s.roomId);
       expect(text([left.log, left.base])).not.toContain(LETTER);

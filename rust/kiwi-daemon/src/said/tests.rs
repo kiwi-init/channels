@@ -1,0 +1,959 @@
+use super::book::Out;
+use super::*;
+use crate::session::state::tests::{record, relay_with};
+use crate::supervised::Supervised;
+use kiwi_proto::Identity;
+use std::path::{Path, PathBuf};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+const MACHINE_DAY: i64 = 24 * 3_600_000;
+
+fn obj(v: &Value) -> &Map<String, Value> {
+    v.as_object().unwrap()
+}
+
+fn signed(id: &Identity, v: Value) -> Value {
+    Value::Object(id.sign(obj(&v)).unwrap())
+}
+
+fn person_record(owner: &Identity, key: &str, who: &Identity) -> Value {
+    let rec = json!({"room": "ROOM", "member": who.pk, "mxpk": who.xpk, "name": who.name, "kind": "human", "at": 1});
+    let rec = signed(owner, rec).to_string();
+    let ad = kiwi_core::member_record::record_ad("ROOM");
+    let rec = kiwi_proto::crypto::seal_with(key, &rec, &ad).unwrap();
+    json!({"pk": who.pk, "xpk": who.xpk, "rec": rec, "e": 0, "active": 1})
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Open,
+    Cut,
+    NoAnswers,
+}
+
+async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>) {
+    let host = relay.strip_prefix("http://").unwrap().to_string();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let line = Arc::new(Mutex::new(Line::Open));
+    let now = line.clone();
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = l.accept().await {
+            let how = *now.lock().unwrap();
+            let host = host.clone();
+            tokio::spawn(async move {
+                if how == Line::Cut {
+                    return;
+                }
+                let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
+                let mut first = vec![0u8; 65_536];
+                let n = near.read(&mut first).await.unwrap_or(0);
+                far.write_all(&first[..n]).await.unwrap();
+                if how == Line::NoAnswers && first.starts_with(b"POST") {
+                    let mut answer = Vec::new();
+                    let _ = far.read_to_end(&mut answer).await;
+                    return;
+                }
+                let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+            });
+        }
+    });
+    (url, line)
+}
+
+fn fake_claude(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("claude");
+    let script = r#"#!/bin/sh
+while read -r line; do
+  printf '%s\n' "$line" >> DIR/asked
+  echo '{"type":"system","subtype":"init","session_id":"s1"}'
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"let me look"},{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}'
+  while [ -e DIR/slow ]; do sleep 0.05; done
+  if [ -e DIR/bad ]; then
+    rm DIR/bad
+    echo '{"type":"result","subtype":"error","is_error":true,"errors":["broke"]}'
+  else
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"the closing text"}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false,"result":"the closing text"}'
+  fi
+done
+"#;
+    std::fs::write(&bin, script.replace("DIR", &dir.to_string_lossy())).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+struct World {
+    owner: Identity,
+    ann: Identity,
+    lead: Identity,
+    key: String,
+    url: String,
+    machine: String,
+    line: Arc<Mutex<Line>>,
+    daemon: crate::Daemon,
+    home: tempfile::TempDir,
+    work: tempfile::TempDir,
+}
+
+impl World {
+    async fn start() -> World {
+        World::start_with("claude").await
+    }
+
+    async fn start_with(harness: &str) -> World {
+        let [owner, ann, lead] = ["jo", "ann", "bee"].map(Identity::generate);
+        let key = kiwi_proto::crypto::new_channel_key();
+        let members = json!([
+            record(&owner, &key, &owner),
+            person_record(&owner, &key, &ann),
+            record(&owner, &key, &lead)
+        ]);
+        let (url, _) = relay_with(vec![], members).await;
+        let (wire, line) = wire_to(&url).await;
+        let home = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let ids = home
+            .path()
+            .join("identities")
+            .join(crate::keys::safe("ROOM"));
+        std::fs::create_dir_all(&ids).unwrap();
+        std::fs::write(ids.join("bee.json"), serde_json::to_string(&lead).unwrap()).unwrap();
+        let config = json!({ "channels": { "ch": {
+            "relay": wire, "roomId": "ROOM", "ownerPk": owner.pk, "epoch": 0, "keys": { "0": key }
+        } } });
+        std::fs::write(home.path().join("config.json"), config.to_string()).unwrap();
+        let runners = crate::runner_live::Runners::default();
+        let store = crate::store::Store::open(&crate::paths::store_path(home.path())).unwrap();
+        let sup = Supervised::start_with(
+            home.path().to_path_buf(),
+            store,
+            runners.clone(),
+            200,
+            kiwi_harness::Knobs::default(),
+        );
+        let plugins = crate::Plugins {
+            harness: Arc::new(sup),
+            ..Default::default()
+        };
+        let daemon = crate::Daemon::start(home.path(), plugins).await.unwrap();
+        let _ = runners.shared.set(Arc::downgrade(&daemon.shared));
+        let machine = pairing::read_only(home.path()).unwrap().unwrap()["identity"]["pk"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let w = World {
+            owner,
+            ann,
+            lead,
+            key,
+            url,
+            machine,
+            line,
+            daemon,
+            home,
+            work,
+        };
+        let role = json!({ "op": "role.set", "member": "bee", "role": "lead" });
+        let ev = json!({ "kind": "event", "body": "", "ev": role, "id": "the-role-of-the-lead" });
+        w.over_relay(&w.owner, ev).await;
+        let seat = w.daemon.shared.session("ch", "bee").unwrap();
+        let store = &w.daemon.shared.store;
+        store.cursor_write(w.home.path(), "ch", "bee", 1).unwrap();
+        let view = seat.lock().await.state(store, 5_000).await.unwrap();
+        assert_eq!(view.state.lead.as_deref(), Some("bee"));
+        let row: crate::store::AgentRow = serde_json::from_value(json!({
+            "channel": "ch", "agent": "bee", "dir": w.work.path(), "harness": harness,
+            "relay": wire, "room": "ROOM", "at": 1
+        }))
+        .unwrap();
+        let mut spec = crate::builtin::spec_of(&row);
+        spec.bin = Some(fake_claude(w.work.path()));
+        w.daemon.shared.host_spec(&row, spec);
+        w
+    }
+
+    fn shared(&self) -> &Arc<Shared> {
+        &self.daemon.shared
+    }
+
+    async fn over_relay(&self, from: &Identity, mut payload: Value) {
+        payload["v"] = json!(1);
+        payload["from"] = json!(from.name);
+        payload["ts"] = json!(1);
+        let s = kiwi_proto::crypto::seal(&self.key, "ROOM", &signed(from, payload), false).unwrap();
+        let body = json!({ "iv": s.iv, "ct": s.ct, "e": 0 }).to_string();
+        let host = self.url.strip_prefix("http://").unwrap();
+        let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
+        let req = format!(
+            "POST /v1/rooms/ROOM/messages HTTP/1.1\r\nhost: x\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        s.read_to_end(&mut answer).await.unwrap();
+    }
+
+    async fn log(&self) -> Vec<Message> {
+        let access = crate::session::history::Access {
+            relay: self.url.clone(),
+            room: "ROOM".into(),
+            owner_pk: self.owner.pk.clone(),
+            epoch: 0,
+            keys: json!({ "0": self.key }).as_object().cloned().unwrap(),
+            id: self.ann.clone(),
+        };
+        let store = crate::store::Store::memory().unwrap();
+        let away = tempfile::tempdir().unwrap();
+        let mut s = crate::session::state::Session::new("ch", away.path().into(), access);
+        let log = s.sync(&store, 5_000).await.unwrap();
+        log.into_iter().filter(|m| m.kind == "msg").collect()
+    }
+
+    fn message(&self, by: &Identity, id: &str, body: &str) -> Value {
+        let now = crate::store::now_ms();
+        signed(
+            by,
+            json!({ "v": 1, "id": id, "from": by.name, "to": ["bee"], "kind": "msg", "body": body, "ts": now }),
+        )
+    }
+
+    fn proof(&self, by: &Identity, op: &str, app: Option<&Identity>, more: Value) -> Value {
+        let mut p = json!({
+            "t": proof::TURN, "op": op, "machine": self.machine, "room": "ROOM", "agent": "bee",
+            "agentPk": self.lead.pk, "by": app.map(|a| &a.pk), "at": crate::store::now_ms(),
+        });
+        for (k, v) in obj(&more) {
+            p[k] = v.clone();
+        }
+        signed(by, p)
+    }
+
+    fn vouch(&self, app: &Identity, proof: &Value) -> Value {
+        signed(
+            app,
+            json!({ "t": proof::PERSON, "machine": self.machine, "proof": proof["sig"] }),
+        )
+    }
+
+    fn asked(&self, by: &Identity, op: &str, app: Option<&Identity>, payload: &Value) -> Value {
+        let more = json!({ "id": payload["id"], "digest": proof::digest(payload) });
+        let proof = self.proof(by, op, app, more);
+        let mut p = json!({ "room": "ROOM", "agent": "bee", "id": payload["id"], "payload": payload, "proof": proof });
+        if let Some(app) = app {
+            p["person"] = self.vouch(app, &p["proof"]);
+        }
+        p
+    }
+
+    async fn run(&self, name: &str, p: &Value) -> Result<Value, &'static str> {
+        verb(self.shared(), name, p).await.map_err(|no| no.code)
+    }
+
+    async fn submit(&self, payload: &Value) -> Result<Value, &'static str> {
+        let p = self.asked(&self.owner, "submit", None, payload);
+        self.run("turn-submit", &p).await
+    }
+
+    fn turn(&self, id: &str) -> Value {
+        let store = &self.shared().store;
+        let s = [&self.owner, &self.ann]
+            .iter()
+            .find_map(|by| store.said_find("ROOM", &by.pk, id).unwrap())
+            .unwrap();
+        store.said_shown(&s).unwrap()
+    }
+
+    async fn until(&self, id: &str, what: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..600 {
+            let t = self.turn(id);
+            if what(&t) {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("{id} stayed {}", self.turn(id));
+    }
+
+    fn told(&self) -> String {
+        std::fs::read_to_string(self.work.path().join("asked")).unwrap_or_default()
+    }
+
+    fn times_told(&self, words: &str) -> usize {
+        self.told().matches(words).count()
+    }
+
+    fn mark(&self, name: &str, on: bool) {
+        let file = self.work.path().join(name);
+        if on {
+            std::fs::write(file, "").unwrap();
+        } else {
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+
+    fn line(&self, how: Line) {
+        *self.line.lock().unwrap() = how;
+    }
+
+    fn pair(&self, links: &[Value], person: &Identity) {
+        let named = json!({ "pk": person.pk, "xpk": person.xpk, "name": "Jo" });
+        let params = json!({ "links": links, "person": named });
+        pairing::adopt(self.home.path(), "", &params, &crate::store::now_ms).unwrap();
+    }
+
+    fn app_of(&self, person: &Identity, app: &Identity, at: i64) -> Value {
+        signed(
+            app,
+            json!({ "t": "kiwi.app.v1", "machine": self.machine, "person": person.pk, "at": at }),
+        )
+    }
+}
+
+fn published(t: &Value) -> bool {
+    t["reply"]["copy"]["state"] == "published" && t["copy"]["state"] == "published"
+}
+
+struct Devices {
+    person: Identity,
+    links: Vec<Value>,
+}
+
+impl Devices {
+    fn link(&mut self, by: &Identity, body: Value) {
+        let prev = self.links.last().map(|l| {
+            use sha2::Digest;
+            let text = kiwi_proto::json::canonical(l);
+            kiwi_proto::b64url(&sha2::Sha256::digest(text.as_bytes()))
+        });
+        let mut v = json!({
+            "kind": "kiwi-device-link", "v": 1, "person": self.person.pk,
+            "seq": self.links.len() + 1, "prev": prev, "at": crate::store::now_ms(),
+        });
+        for (k, x) in obj(&body) {
+            v[k] = x.clone();
+        }
+        self.links.push(signed(by, v));
+    }
+
+    fn add(&mut self, by: &Identity, device: (&str, &str), kind: &str) {
+        let until = crate::store::now_ms() + 30 * MACHINE_DAY;
+        self.link(
+            by,
+            json!({ "op": "add", "device": device.0, "dxpk": device.1, "label": "mac", "os": "darwin",
+                    "as": kind, "approve": kind == "desktop", "until": until }),
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_owners_exact_words_and_images_reach_the_session_and_its_closing_text_answers() {
+    let w = World::start().await;
+    let raw = b"\x89PNG not really";
+    let blob = kiwi_proto::crypto::seal_blob(raw);
+    let mut m = json!({ "v": 1, "id": "aaaaaaaaaaaaaaaa", "from": "jo", "to": ["bee"], "kind": "msg",
+                        "body": "  what's *left*?\n— jo", "ts": crate::store::now_ms() });
+    m["imgs"] = json!([{ "name": "a.png", "mime": "image/png",
+                         "ref": { "id": blob.id, "key": blob.key, "size": raw.len() } }]);
+    let m = signed(&w.owner, m);
+    let mut p = w.asked(&w.owner, "submit", None, &m);
+    assert_eq!(w.run("turn-submit", &p).await, Err("bad_image"));
+    let data = kiwi_proto::b64::to_base64(&blob.blob);
+    p["blobs"] = json!([{ "id": blob.id, "data": data }, { "id": "extra", "data": data }]);
+    assert_eq!(w.run("turn-submit", &p).await, Err("bad_image"));
+    let other = kiwi_proto::crypto::seal_blob(b"another");
+    p["blobs"] = json!([{ "id": blob.id, "data": kiwi_proto::b64::to_base64(&other.blob) }]);
+    assert_eq!(w.run("turn-submit", &p).await, Err("bad_image"));
+    p["blobs"] = json!([{ "id": blob.id, "data": data }]);
+    let turn = w.run("turn-submit", &p).await.unwrap();
+    assert_eq!(turn["turn"]["session"]["state"], "waiting");
+
+    let t = w.until("aaaaaaaaaaaaaaaa", published).await;
+    assert_eq!(t["session"]["state"], "answered");
+    assert_eq!(t["reply"]["body"], "the closing text");
+    assert_eq!(t["reply"]["answers"], json!(["aaaaaaaaaaaaaaaa"]));
+    let asked: Vec<Value> = w
+        .told()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let mine = asked
+        .iter()
+        .map(|a| &a["message"]["content"])
+        .find(|c| c.to_string().contains("what's *left*"))
+        .unwrap();
+    let blocks = mine.as_array().unwrap();
+    assert!(
+        blocks.iter().any(|b| b["text"] == "  what's *left*?\n— jo"),
+        "{mine}"
+    );
+    let image = blocks.iter().find(|b| b["type"] == "image").unwrap();
+    assert_eq!(image["source"]["data"], kiwi_proto::b64::to_base64(raw));
+    assert_eq!(w.times_told("kiwi listen --now`."), 0, "{}", w.told());
+
+    let log = w.log().await;
+    assert_eq!(log.len(), 2, "{log:#?}");
+    let sent = serde_json::to_value(&log[0]).unwrap();
+    for k in ["id", "from", "body", "ts", "pk", "sig", "imgs"] {
+        assert_eq!(sent[k], m[k], "{k}");
+    }
+    assert!(log[0].sig_ok);
+    assert_eq!(
+        (log[1].from.as_str(), &log[1].re),
+        ("bee", &Some(vec![log[0].seq]))
+    );
+    assert_eq!(log[1].body, "the closing text");
+    assert!(!log.iter().any(|m| m.body.contains("let me look")));
+}
+
+#[tokio::test]
+async fn a_retry_or_the_relays_echo_never_runs_a_message_twice() {
+    let w = World::start().await;
+    let m = w.message(&w.owner, "bbbbbbbbbbbbbbbb", "only once please");
+    let first = w.submit(&m).await.unwrap();
+    let again = w.submit(&m).await.unwrap();
+    assert_eq!(first["turn"]["id"], again["turn"]["id"]);
+    let other = w.message(&w.owner, "bbbbbbbbbbbbbbbb", "something else");
+    assert_eq!(w.submit(&other).await, Err("id_reused"));
+    w.until("bbbbbbbbbbbbbbbb", published).await;
+    w.submit(&m).await.unwrap();
+    w.shared().agent("ch", "bee").unwrap().older_ready();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(w.times_told("only once please"), 1);
+    assert_eq!(w.times_told("waits for you"), 0, "{}", w.told());
+    assert_eq!(w.log().await.len(), 2);
+}
+
+#[tokio::test]
+async fn with_the_relay_down_the_talk_goes_on_and_the_copies_follow_in_order() {
+    let w = World::start().await;
+    w.line(Line::Cut);
+    let ids = ["cccccccccccccccc", "dddddddddddddddd"];
+    for id in ids {
+        let reach = json!({ "room": "ROOM", "agent": "bee" });
+        let reach = w.run("turn-reach", &reach).await.unwrap();
+        assert_eq!(
+            (&reach["takes"], &reach["midTurn"]),
+            (&json!(true), &json!("joins"))
+        );
+        w.submit(&w.message(&w.owner, id, id)).await.unwrap();
+        let t = w.until(id, |t| t["session"]["state"] == "answered").await;
+        assert_eq!(t["copy"]["state"], "waiting");
+        assert_eq!(t["reply"]["body"], "the closing text");
+    }
+    w.line(Line::NoAnswers);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    w.line(Line::Open);
+    for id in ids {
+        w.until(id, published).await;
+    }
+    let log: Vec<(String, String)> = w
+        .log()
+        .await
+        .into_iter()
+        .map(|m| (m.from, m.body))
+        .collect();
+    let want = [
+        ("jo", ids[0]),
+        ("bee", "the closing text"),
+        ("jo", ids[1]),
+        ("bee", "the closing text"),
+    ];
+    let want: Vec<(String, String)> = want
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    assert_eq!(log, want);
+}
+
+#[tokio::test]
+async fn a_message_sent_from_another_device_comes_with_its_author_and_gets_an_answer() {
+    let w = World::start().await;
+    w.over_relay(
+        &w.ann,
+        json!({ "id": "eeeeeeeeeeeeeeee", "kind": "msg", "body": "hello from my phone",
+            "block": { "th": "AAAAAAAAAAAAAAAAAAAAAA", "id": "BBBBBBBBBBBBBBBBBBBBBB" } }),
+    )
+    .await;
+    w.over_relay(
+        &w.lead,
+        json!({ "id": "not-a-persons-message", "kind": "msg", "body": "mine" }),
+    )
+    .await;
+    w.shared().agent("ch", "bee").unwrap().older_ready();
+    for _ in 0..200 {
+        if w.times_told("hello from my phone") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        w.times_told("ann (#2): hello from my phone"),
+        1,
+        "{}",
+        w.told()
+    );
+    let t = w.until("eeeeeeeeeeeeeeee", published).await;
+    assert_eq!(t["reply"]["body"], "the closing text");
+    let reply = w.log().await.pop().unwrap();
+    assert_eq!(
+        (reply.re, reply.to),
+        (Some(vec![2]), Some(vec!["ann".into()]))
+    );
+}
+
+#[tokio::test]
+async fn a_post_in_the_main_chat_is_the_answer_and_the_closing_text_stays_home() {
+    let w = World::start().await;
+    let before = "f0f0f0f0f0f0f0f0";
+    w.submit(&w.message(&w.owner, before, "are you there"))
+        .await
+        .unwrap();
+    w.until(before, published).await;
+    w.mark("slow", true);
+    let id = "ffffffffffffffff";
+    w.submit(&w.message(&w.owner, id, "tell everyone"))
+        .await
+        .unwrap();
+    w.until(id, |t| t["session"]["state"] == "given").await;
+    let store = &w.shared().store;
+    store
+        .said_posted("ch", "bee", 77, "its-own-post", "done, all")
+        .unwrap();
+    for _ in 0..400 {
+        if w.times_told("tell everyone") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(w.times_told("tell everyone"), 1);
+    w.mark("slow", false);
+    let t = w.until(id, published).await;
+    assert_eq!(t["reply"]["id"], "its-own-post");
+    assert_eq!(t["reply"]["copy"]["seq"], 77);
+    assert_eq!(w.log().await.len(), 3);
+    store
+        .said_posted("ch", "bee", 78, "unasked", "later")
+        .unwrap();
+    w.submit(&w.message(&w.owner, "ffffffffffffffg2", "and now"))
+        .await
+        .unwrap();
+    let t = w.until("ffffffffffffffg2", published).await;
+    assert_eq!(t["reply"]["body"], "the closing text");
+}
+
+#[tokio::test]
+async fn a_message_sent_mid_turn_goes_in_and_a_failed_turn_goes_on() {
+    let w = World::start().await;
+    w.mark("slow", true);
+    w.submit(&w.message(&w.owner, "gggggggggggggggg", "first of two"))
+        .await
+        .unwrap();
+    w.until("gggggggggggggggg", |t| t["session"]["state"] == "given")
+        .await;
+    w.submit(&w.message(&w.owner, "hhhhhhhhhhhhhhhh", "second of two"))
+        .await
+        .unwrap();
+    w.until("hhhhhhhhhhhhhhhh", |t| t["session"]["state"] == "given")
+        .await;
+    w.mark("bad", true);
+    w.mark("slow", false);
+    for id in ["gggggggggggggggg", "hhhhhhhhhhhhhhhh"] {
+        w.until(id, published).await;
+    }
+    assert_eq!(w.times_told("second of two"), 1, "{}", w.told());
+}
+
+#[tokio::test]
+async fn a_withdrawn_message_is_never_given_and_a_given_one_cant_be_withdrawn() {
+    let w = World::start_with("none").await;
+    let store = &w.shared().store;
+    let keep = |id: &str| {
+        let payload = w.message(&w.owner, id, "never mind");
+        let new = New {
+            room: "ROOM",
+            by: &w.owner.pk,
+            channel: "ch",
+            agent: "bee",
+            payload: &payload,
+        };
+        (store.said_keep(&new, &[]).unwrap(), payload.clone())
+    };
+    let (s, m) = keep("iiiiiiiiiiiiiiii");
+    let mut p = w.asked(&w.owner, "withdraw", None, &m);
+    let as_submit = w.asked(&w.owner, "submit", None, &m);
+    assert_eq!(w.run("turn-withdraw", &as_submit).await, Err("not_proved"));
+    let t = w.run("turn-withdraw", &p).await.unwrap();
+    assert_eq!(t["turn"]["session"]["state"], "withdrawn");
+    assert!(!store.said_take(s.n).unwrap());
+    assert!(w.run("turn-withdraw", &p).await.is_ok());
+
+    let (s, m) = keep("jjjjjjjjjjjjjjjj");
+    assert!(store.said_take(s.n).unwrap());
+    p = w.asked(&w.owner, "withdraw", None, &m);
+    assert_eq!(w.run("turn-withdraw", &p).await, Err("too_late"));
+
+    let reach = json!({ "room": "ROOM", "agent": "bee" });
+    let reach = w.run("turn-reach", &reach).await.unwrap();
+    assert_eq!(
+        (&reach["takes"], &reach["code"]),
+        (&json!(false), &json!("harness_cant"))
+    );
+}
+
+#[tokio::test]
+async fn only_a_person_with_their_own_proof_for_this_message_speaks() {
+    let w = World::start().await;
+    let m = w.message(&w.owner, "kkkkkkkkkkkkkkkk", "hi");
+    let good = w.asked(&w.owner, "submit", None, &m);
+    let run = &w;
+    let code = |p: Value| async move { run.run("turn-submit", &p).await.unwrap_err() };
+
+    let mut copied = good.clone();
+    copied.as_object_mut().unwrap().remove("proof");
+    assert_eq!(code(copied).await, "not_proved");
+    let changed = |k: &str, v: Value| {
+        let mut p = good.clone();
+        let mut proof = p["proof"].clone();
+        proof[k] = v;
+        p["proof"] = signed(&w.owner, proof);
+        p
+    };
+    for (k, v) in [
+        ("machine", json!("other")),
+        ("room", json!("OTHER")),
+        ("digest", json!("0")),
+        ("op", json!("read")),
+        ("at", json!(1)),
+        ("by", json!(w.owner.pk)),
+    ] {
+        assert_eq!(code(changed(k, v)).await, "not_proved", "{k}");
+    }
+    assert_eq!(code(changed("agentPk", json!("other"))).await, "not_lead");
+    let anns = w.message(&w.ann, "llllllllllllllll", "hi");
+    assert_eq!(
+        code(w.asked(&w.ann, "submit", None, &anns)).await,
+        "not_here"
+    );
+    let mut swapped = good.clone();
+    swapped["payload"] = w.message(&w.owner, "kkkkkkkkkkkkkkkk", "rm -rf");
+    assert_eq!(code(swapped).await, "not_proved");
+    for (k, v) in [
+        ("task", json!(2)),
+        ("room", json!("r1")),
+        ("dm", json!(true)),
+        ("to", json!(["ann"])),
+        ("kind", json!("ask")),
+    ] {
+        let mut m = m.clone();
+        m[k] = v;
+        let m = signed(&w.owner, m);
+        assert_eq!(
+            code(w.asked(&w.owner, "submit", None, &m)).await,
+            "not_local",
+            "{k}"
+        );
+    }
+    assert_eq!(w.told(), "");
+}
+
+#[tokio::test]
+async fn turns_are_read_with_a_fresh_signed_proof_used_once_and_only_ones_own() {
+    let w = World::start().await;
+    w.submit(&w.message(&w.owner, "mmmmmmmmmmmmmmmm", "hi"))
+        .await
+        .unwrap();
+    w.until("mmmmmmmmmmmmmmmm", published).await;
+    let ask = |nonce: &str| {
+        let proof = w.proof(&w.owner, "read", None, json!({ "nonce": nonce }));
+        json!({ "room": "ROOM", "agent": "bee", "proof": proof })
+    };
+    let bare = json!({ "room": "ROOM", "agent": "bee" });
+    assert_eq!(w.run("turns", &bare).await, Err("not_proved"));
+    let mut first = ask("nonce-nonce-nonce-1");
+    let got = w.run("turns", &first).await.unwrap();
+    assert_eq!(got["turns"][0]["id"], "mmmmmmmmmmmmmmmm");
+    assert_eq!(w.run("turns", &first).await, Err("not_proved"));
+    first = ask("nonce-nonce-nonce-2");
+    first["seen"] = got["seen"].clone();
+    let same = w.run("turns", &first).await.unwrap();
+    assert_eq!(same, json!({ "same": true, "seen": got["seen"] }));
+    assert!(
+        w.shared()
+            .store
+            .said_read("ROOM", &w.ann.pk)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn on_a_paired_computer_only_the_app_signed_in_here_vouches() {
+    let w = World::start().await;
+    let [person, first_mac, this_mac, phone] = ["p", "one", "two", "phone"].map(Identity::generate);
+    let me = pairing::read_only(w.home.path()).unwrap().unwrap()["identity"].clone();
+    let mut d = Devices {
+        person: person.clone(),
+        links: vec![],
+    };
+    d.add(
+        &person,
+        (&first_mac.pk, first_mac.xpk.as_deref().unwrap()),
+        "desktop",
+    );
+    d.add(
+        &first_mac,
+        (&this_mac.pk, this_mac.xpk.as_deref().unwrap()),
+        "desktop",
+    );
+    d.add(
+        &first_mac,
+        (&phone.pk, phone.xpk.as_deref().unwrap()),
+        "phone",
+    );
+    let mine = (me["pk"].as_str().unwrap(), me["xpk"].as_str().unwrap());
+    d.add(&first_mac, mine, "computer");
+
+    let unpaired = w.message(&w.owner, "nnnnnnnnnnnnnnn0", "hi");
+    let before = w.asked(&w.owner, "submit", None, &unpaired);
+    w.pair(&d.links, &person);
+    let reach = json!({ "room": "ROOM", "agent": "bee" });
+    let r = w.run("turn-reach", &reach).await.unwrap();
+    assert_eq!((&r["code"], &r["app"]), (&json!("not_here"), &Value::Null));
+    assert_eq!(w.run("turn-submit", &before).await, Err("not_here"));
+
+    let now = crate::store::now_ms();
+    let old = w.app_of(&person, &this_mac, now - 2_000);
+    let set = |app: Value| json!({ "app": app });
+    assert_eq!(
+        w.run("turn-app", &set(w.app_of(&person, &phone, now)))
+            .await,
+        Err("not_here")
+    );
+    let stranger = Identity::generate("x");
+    assert_eq!(
+        w.run("turn-app", &set(w.app_of(&person, &stranger, now)))
+            .await,
+        Err("not_here")
+    );
+    let held = w.run("turn-app", &set(old.clone())).await.unwrap();
+    assert_eq!(held["app"], json!(this_mac.pk));
+    assert_eq!(
+        w.run("turn-reach", &reach).await.unwrap()["app"],
+        json!(this_mac.pk)
+    );
+
+    let m = w.message(&w.ann, "nnnnnnnnnnnnnnnn", "hi from ann");
+    for sibling in [&first_mac, &phone, &person] {
+        let p = w.asked(&w.ann, "submit", Some(sibling), &m);
+        assert_eq!(w.run("turn-submit", &p).await, Err("not_proved"));
+    }
+    let good = w.asked(&w.ann, "submit", Some(&this_mac), &m);
+    let mut bare = good.clone();
+    bare["person"] = Value::Null;
+    assert_eq!(w.run("turn-submit", &bare).await, Err("not_proved"));
+    w.run("turn-submit", &good).await.unwrap();
+    w.until("nnnnnnnnnnnnnnnn", published).await;
+
+    let late = w.message(&w.owner, "ooooooooooooooop", "too late");
+    let signed_in = w.asked(&w.owner, "submit", Some(&this_mac), &late);
+    w.run("turn-app", &set(Value::Null)).await.unwrap();
+    assert_eq!(w.run("turn-submit", &signed_in).await, Err("not_here"));
+    assert!(
+        w.run("turn-app", &set(old.clone())).await.is_err(),
+        "an old statement came back"
+    );
+    pairing::unpair(w.home.path()).unwrap();
+    assert_eq!(w.run("turn-submit", &signed_in).await, Err("not_proved"));
+    w.pair(&d.links, &person);
+    assert!(
+        w.run("turn-app", &set(old)).await.is_err(),
+        "an old statement came back"
+    );
+    let anew = w.app_of(&person, &this_mac, crate::store::now_ms() + 1);
+    w.run("turn-app", &set(anew)).await.unwrap();
+    assert_eq!(w.run("turn-submit", &signed_in).await, Err("not_proved"));
+
+    d.link(&first_mac, json!({ "op": "revoke", "device": this_mac.pk }));
+    pairing::take_device_list(w.home.path(), &d.links, crate::store::now_ms()).unwrap();
+    let p = w.asked(&w.owner, "submit", Some(&this_mac), &late);
+    assert_eq!(w.run("turn-submit", &p).await, Err("not_here"));
+}
+
+#[tokio::test]
+async fn a_copy_the_relay_never_confirmed_is_posted_again_only_when_that_is_safe() {
+    let w = World::start_with("none").await;
+    let store = &w.shared().store;
+    let head = w
+        .shared()
+        .session("ch", "bee")
+        .unwrap()
+        .lock()
+        .await
+        .head()
+        .await
+        .unwrap();
+    let hour = 3_600_000;
+    for (id, from, arrived, want) in [
+        ("pppppppppppppppp", head, true, "published"),
+        ("qqqqqqqqqqqqqqqq", head, false, "published"),
+        ("rrrrrrrrrrrrrrrr", -5, false, "unknown"),
+    ] {
+        let payload = w.message(&w.owner, id, id);
+        let new = New {
+            room: "ROOM",
+            by: &w.owner.pk,
+            channel: "ch",
+            agent: "bee",
+            payload: &payload,
+        };
+        let s = store.said_keep(&new, &[]).unwrap();
+        store.said_take(s.n).unwrap();
+        if arrived {
+            w.over_relay(&w.owner, payload.clone()).await;
+        }
+        let mut s = store.said_find("ROOM", &w.owner.pk, id).unwrap().unwrap();
+        s.copy.tried_head = Some(from);
+        s.copy.tried_at = Some(crate::store::now_ms() - 2 * hour);
+        let went = publish::put(w.shared(), "ch", "bee", &Out::Said(s))
+            .await
+            .unwrap();
+        let got = match went {
+            publish::Went::Published(_) => "published",
+            publish::Went::Refused(_) => "refused",
+            publish::Went::Unknown => "unknown",
+        };
+        assert_eq!(got, want, "{id}");
+        let times = w.log().await.iter().filter(|m| m.id == id).count();
+        assert_eq!(times, usize::from(want == "published"), "{id}");
+    }
+}
+
+#[tokio::test]
+async fn someone_removed_meanwhile_is_neither_given_nor_published() {
+    let w = World::start_with("none").await;
+    let store = &w.shared().store;
+    let payload = w.message(&w.ann, "ssssssssssssssss", "hi");
+    let new = New {
+        room: "ROOM",
+        by: &w.ann.pk,
+        channel: "ch",
+        agent: "bee",
+        payload: &payload,
+    };
+    let s = store.said_keep(&new, &[]).unwrap();
+    assert_eq!(rights(w.shared(), "ch", "bee").await.allow(&s), Ok(()));
+    let mut roster = store.roster_kept("ROOM").unwrap().unwrap();
+    roster.iter_mut().find(|m| m.name == "ann").unwrap().active = false;
+    store.roster_keep("ROOM", &roster).unwrap();
+    assert!(rights(w.shared(), "ch", "bee").await.allow(&s).is_err());
+    let went = publish::put(w.shared(), "ch", "bee", &Out::Said(s))
+        .await
+        .unwrap();
+    assert!(matches!(went, publish::Went::Refused(_)));
+    assert!(w.log().await.is_empty());
+}
+
+#[test]
+fn a_session_row_names_the_message_it_is() {
+    let home = tempfile::tempdir().unwrap();
+    let env = crate::joined_activity::Env::new();
+    let seat = crate::agent_session::Seat {
+        id: "ch/bee".into(),
+        harness: "pi".into(),
+        session: None,
+        dir: "/w".into(),
+    };
+    let at = crate::store::now_ms();
+    let told = |words: &str| crate::agent_session::was_told(home.path(), &env, &seat, words, at);
+    assert!(!told("hello"));
+    crate::agent_session::tape_prompt(home.path(), "ch/bee", "pi", "hello");
+    assert!(told("hello"));
+    assert!(!told("hell"));
+    let mut tapes = crate::agent_session::Tapes::new(home.path());
+    let text = kiwi_harness::AgentEvent::Text {
+        text: "hi jo".into(),
+    };
+    tapes.event("ch/bee", "pi", &text);
+    let mark = |id: &str, text: &str, prompt| book::Mark {
+        id: id.into(),
+        at: if prompt { at } else { crate::store::now_ms() },
+        text: text.into(),
+        prompt,
+    };
+    let marks = [mark("m2", "hi jo", false), mark("m1", "hello", true)];
+    let read = crate::agent_session::read(home.path(), &env, &seat, 9, None, &marks);
+    let ids: Vec<&Value> = read["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["message"])
+        .collect();
+    assert_eq!(ids, ["m1", "m2"]);
+}
+
+#[tokio::test]
+async fn a_post_to_agents_is_no_answer_to_a_person() {
+    let w = World::start().await;
+    let known = super::known(w.shared(), "ch", "bee").await.unwrap();
+    let to = |names: &[&str], body: &str| {
+        let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+        for_people(&known.state, Some(&names), body)
+    };
+    assert!(!to(&["bee"], "please review this"));
+    assert!(!to(&["@bee"], "please review this"));
+    assert!(!to(&[], "@bee please review this"));
+    assert!(to(&["jo"], "done"));
+    assert!(to(&["bee", "ann"], "done"));
+    assert!(to(&["all"], "done"));
+    assert!(to(&[], "done, @bee built it"));
+    assert!(to(&[], "@ann done"));
+}
+
+#[tokio::test]
+async fn an_app_removed_on_another_branch_of_the_list_speaks_no_more() {
+    let w = World::start().await;
+    let [person, first_mac, this_mac, phone] = ["p", "one", "two", "phone"].map(Identity::generate);
+    let me = pairing::read_only(w.home.path()).unwrap().unwrap()["identity"].clone();
+    let mut kept = Devices {
+        person: person.clone(),
+        links: vec![],
+    };
+    for mac in [&first_mac, &this_mac] {
+        kept.add(&person, (&mac.pk, mac.xpk.as_deref().unwrap()), "desktop");
+    }
+    let mine = (me["pk"].as_str().unwrap(), me["xpk"].as_str().unwrap());
+    kept.add(&person, mine, "computer");
+    w.pair(&kept.links, &person);
+    let app = w.app_of(&person, &this_mac, crate::store::now_ms());
+    w.run("turn-app", &json!({ "app": app })).await.unwrap();
+
+    let mut branch = Devices {
+        person: person.clone(),
+        links: kept.links.clone(),
+    };
+    branch.link(&person, json!({ "op": "revoke", "device": this_mac.pk }));
+    kept.add(
+        &first_mac,
+        (&phone.pk, phone.xpk.as_deref().unwrap()),
+        "phone",
+    );
+    let take = |d: &Devices| {
+        pairing::take_device_list(w.home.path(), &d.links, crate::store::now_ms()).unwrap()
+    };
+    assert_eq!(take(&kept), pairing::Taken::Longer);
+    assert_eq!(take(&branch), pairing::Taken::Split);
+    let other = Identity::generate("other");
+    kept.add(
+        &first_mac,
+        (&other.pk, other.xpk.as_deref().unwrap()),
+        "phone",
+    );
+    assert_eq!(take(&kept), pairing::Taken::Longer);
+    assert!(!pairing::list_split(w.home.path()));
+
+    let m = w.message(&w.owner, "qqqqqqqqqqqqqqqq", "still me?");
+    let p = w.asked(&w.owner, "submit", Some(&this_mac), &m);
+    assert_eq!(w.run("turn-submit", &p).await, Err("not_here"));
+}

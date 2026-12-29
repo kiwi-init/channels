@@ -2,6 +2,7 @@ import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
 import { dmPlace, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import type { AsideOf } from "~/live/aside"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
@@ -14,11 +15,16 @@ export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me
   return placeKey({ kind: "task", task: where.task })
 }
 
-export function lastIn(messages: readonly Wire[], state: ChannelState, me: string, where: Where): number {
+export function lastIn(messages: readonly Wire[], state: ChannelState, me: string, where: Where, asideOf?: AsideOf): number {
   const key = seenKeyOf(state, where, me)
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (!m || m.kind === "event") continue
+    const aside = asideOf?.(m)
+    if (aside) {
+      if (where.kind === "dm" && where.with === aside) return m.seq
+      continue
+    }
     const place = state.placeOf.get(m.seq) ?? { kind: "main" as const }
     if (where.kind === "dm" && place.kind === "main") {
       const room = state.rooms.get(roomOfMessage(state, m))

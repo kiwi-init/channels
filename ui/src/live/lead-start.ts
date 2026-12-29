@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 
+import { deniedComputer } from "@kiwi/app/forgotten-computers.ts"
 import type { JoinRequest, Member } from "@kiwi/core/membership.ts"
 import { store } from "~/live/value"
 
@@ -107,7 +108,7 @@ export function startingLead(r: JoinRequest, owner: string | null, starts: reado
   if (!owner || r.kind !== "agent" || r.invite?.kind !== "live") return false
   const invite = r.invite.invite
   if (invite.by !== owner || invite.persona?.id !== LEAD_PRESET || startOf(r, starts) < 0) return false
-  return !r.computer?.revoked && !r.computer?.forgotten
+  return !r.computer?.revoked && !r.computer?.forgotten && !(r.computer && deniedComputer(r.computer.person, r.computer.pk))
 }
 
 export interface LeadPass {

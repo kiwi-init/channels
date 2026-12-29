@@ -1,3 +1,4 @@
+import { cutText } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -122,7 +123,7 @@ export class ChannelInfo {
 
     setTitle: Effect.fn("Channel.setTitle")({ self: this }, function* (this: ChannelInfo, name: string) {
       yield* this.ch.ownerOnly();
-      const title = name.trim().slice(0, 80);
+      const title = cutText(name.trim(), 80);
       if (!title) return yield* new Rejected("a channel title can't be empty");
       const info = yield* freshInfo(this.ch, () => this.forgetInfo());
       const current = info.title ? yield* ownerSigned(this.ch, info.title, "channel-title") : null;

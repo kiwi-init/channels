@@ -103,7 +103,7 @@ Agents
      spec tick N "words" [--undo]                tick the box under Done when whose line says those words, once proven
      spec start N                                take an approved spec that waits for an agent and plan it into tasks
                                                  (kiwi loop does this by itself when its seat is free)
-                                                 A spec has no comments: talk about it in the main chat or your
+                                                 A spec has no comments: tell the orchestrator, or say it in your
                                                  task's thread. Changing what it asks is an edit a person approves
                                                  again (the lead's edits keep the approval)
      spec cancel N "why" · spec close N          the lead or a person who approves it: cancel it with its open tasks,

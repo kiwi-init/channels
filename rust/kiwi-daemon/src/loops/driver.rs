@@ -435,7 +435,23 @@ pub async fn cycles(
             }
             _ => {}
         }
-        let prompt = first_prompt(&work, &seen.state, &seat.me, &seat.alias, now_ms(), "kiwi");
+        let known = {
+            let mut s = session.lock().await;
+            let view = s
+                .state(&shared.store, now_ms())
+                .await
+                .map_err(|e| fail(e.text()))?;
+            s.start_messages(&view.messages, &seen.state).await
+        };
+        let prompt = first_prompt(
+            &work,
+            &seen.state,
+            &seat.me,
+            &seat.alias,
+            now_ms(),
+            "kiwi",
+            Some(&known),
+        );
         let ended = run_session(
             shared,
             seat,

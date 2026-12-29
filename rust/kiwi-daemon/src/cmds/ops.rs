@@ -11,6 +11,7 @@ use crate::Shared;
 use kiwi_core::harness_inventory::{
     KNOWN_HARNESSES, Row, binaries, inventory_text, row_json, version_in, vouched, wake_of,
 };
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::Map;
 use serde_json::{Value, json};
@@ -230,6 +231,7 @@ fn version_text(path: &Path, dirs: &[PathBuf]) -> Option<String> {
 fn run_version(path: &Path, dirs: &[PathBuf]) -> Option<(bool, String)> {
     let search = std::env::join_paths(dirs).ok()?.into_string().ok()?;
     let mut child = Command::new(path)
+        .quiet()
         .arg("--version")
         .env_clear()
         .envs(crate::kits::probe_env(&search))

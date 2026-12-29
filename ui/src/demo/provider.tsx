@@ -29,7 +29,27 @@ import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
 import { openedTab, TABS_3, TABS_8 } from "~/demo/tabs"
 import { DEMO_FROZEN } from "~/demo/shots"
 import { notAnsweringWhy, placedWhy, type LauncherAnswer, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
-import type { Account, Actions, App, BackRun, Enrolling, Finding, GithubSignIn, ThisComputer, Channel, ChannelTile, GoneChannel, Message, Person, Prefs, Spec, Task, TaskStep, Usage } from "~/model"
+import type {
+  Account,
+  Actions,
+  App,
+  BackRun,
+  Enrolling,
+  Finding,
+  GithubSignIn,
+  ThisComputer,
+  Channel,
+  ChannelTile,
+  GoneChannel,
+  Message,
+  Person,
+  Prefs,
+  Spec,
+  Task,
+  TaskStep,
+  Usage,
+  Where,
+} from "~/model"
 import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
@@ -316,6 +336,15 @@ function withStoppedLead(c: Channel): Channel {
   }
 }
 
+function withoutLead(c: Channel, youOwn: boolean): Channel {
+  return { ...c, lead: undefined, youOwn, people: c.people.map((p) => (p.role === "lead" ? { ...p, role: undefined } : p)) }
+}
+
+function underTheRule<C extends Channel>(c: C): C {
+  const agents = new Set(c.people.filter((p) => p.kind === "agent" && p.name !== c.lead).map((p) => p.name))
+  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: m.from } : m)) }
+}
+
 function withLeftOut(c: Channel): Channel {
   const at = Date.now() - 20_000
   const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
@@ -570,6 +599,31 @@ function withCompact(c: Channel, approved: boolean): Channel {
   }
 }
 
+function withDirect(c: Channel, detour: boolean): Channel {
+  if (detour) return { ...c, detour: { code: "not_here", why: "this computer isn't paired with a person" } }
+  const at = (min: number) => Date.now() - min * 60_000
+  const where: Where = { kind: "room", room: "general" }
+  const lead = c.lead ?? "atlas"
+  return {
+    ...c,
+    connection: "connecting",
+    messages: [
+      ...c.messages,
+      { seq: -901, from: c.you, at: at(0.6), text: wrote("What's left before the release?"), where, local: { id: "demo-ask", copy: { state: "waiting" }, mine: true } },
+      {
+        seq: -902,
+        from: lead,
+        at: at(0.5),
+        text: wrote("Two things: the installer check on Linux, and maya's sign-off. Both should land today."),
+        where,
+        inThread: -901,
+        local: { id: "demo-answer", copy: { state: "waiting" } },
+      },
+      { seq: -903, from: c.you, at: at(0.4), text: wrote("Good. Hold the announcement until both are in."), where, local: { id: "demo-held", copy: { state: "waiting" }, mine: true, held: true } },
+    ],
+  }
+}
+
 export type Scenario =
   | "full"
   | "agent-limit"
@@ -581,6 +635,11 @@ export type Scenario =
   | "rail-marks"
   | "lead-session"
   | "lead-rest"
+  | "lead-direct"
+  | "lead-detour"
+  | "no-lead"
+  | "no-lead-member"
+  | "no-rule"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -867,10 +926,13 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "lead-direct" || scenario === "lead-detour") channels.set("kiwi", { ...withDirect(DEMO_CHANNEL, scenario === "lead-detour"), docs: demoDocs("kiwi") })
+  if (scenario === "no-lead" || scenario === "no-lead-member") channels.set("kiwi", { ...withoutLead(DEMO_CHANNEL, scenario === "no-lead"), docs: demoDocs("kiwi") })
   if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
+  if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
@@ -1124,6 +1186,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       retry: (code, seq) => edit(code, (c) => ({ ...c, messages: c.messages.map((m) => (m.seq === seq ? { ...m, failed: undefined } : m)) })),
       loadImage: () => {},
+      takeBack: (code, id) => edit(code, (c) => ({ ...c, messages: c.messages.filter((m) => m.local?.id !== id) })),
       openDoc: (code, thread, th, on) => openDemoDoc(code, thread, th, on),
       keepDocLines: (code, thread, lines) => keepDemoDocLines(code, thread, lines),
       findDoc: async () => null,

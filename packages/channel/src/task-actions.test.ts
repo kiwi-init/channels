@@ -14,10 +14,10 @@ const ids = new Map<string, Identity>();
 let seq = 0;
 const log: Message[] = [];
 
-async function join(name: string, kind: "human" | "agent"): Promise<void> {
+async function join(name: string, kind: "human" | "agent", owner = false): Promise<void> {
   const id = await generateIdentity(name);
   ids.set(name, id);
-  roster.push({ name, pk: id.pk, owner: false, at: 0, active: true, kind });
+  roster.push({ name, pk: id.pk, owner, at: 0, active: true, kind });
 }
 
 async function post(from: string, ev: Event, to?: string[]): Promise<number> {
@@ -45,6 +45,7 @@ await join("jon", "human");
 await join("dev", "agent");
 await join("grok-reviewer", "agent");
 await join("codex", "agent");
+await join("boss", "human", true);
 
 async function inReview(review: string): Promise<number> {
   const id = await post("dev", { op: "task.add", title: `checked by ${review}`, owner: "dev", review });
@@ -63,6 +64,32 @@ describe("which tasks need this person's review", () => {
     expect(taskActions(task(byAnyone), "jon", true)).toEqual({ kind: "open", review: "verdict" });
     expect(ids).not.toContain(byGrok);
     expect(reviewsFor(state().tasks.values(), "dev", false)).toEqual([]);
+  });
+
+  test("a new commit after the approval is the owner's to send again, not this person's to approve", async () => {
+    const head = (id: number, sha: string) =>
+      post("boss", { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, state: "open", merged: false, branch: `T${id}-ship`, sha, at: seq * 1000 }] });
+    const waits = (id: number): boolean => reviewsFor(state().tasks.values(), "jon", true).some((t) => t.id === id);
+    const [first, second] = ["a".repeat(40), "b".repeat(40)];
+    await post("boss", { op: "repos.set", repos: ["o/r"] });
+    await post("boss", { op: "branch.prefix.set", prefix: "T" });
+    const id = await post("boss", { op: "task.add", title: "ships in steps", owner: "dev", review: "jon", then: "merge" });
+    await head(id, first);
+    await post("dev", { op: "task.update", task: id, state: "review", at: first });
+    expect(waits(id)).toBe(true);
+    await sendAs("jon", approveTask(task(id)));
+    expect(task(id).state).toBe("landing");
+    await head(id, second);
+    expect(task(id).state).toBe("review");
+    const refused = await sendAs("jon", approveTask(task(id)));
+    expect(state().rejected.get(refused)).toBe(`a verdict on T${id} names the round it judges`);
+    expect(waits(id)).toBe(false);
+    expect(taskActions(task(id), "jon", true)).toEqual({ kind: "open", review: "send-back" });
+    await post("dev", { op: "task.update", task: id, state: "review", at: second });
+    expect(waits(id)).toBe(true);
+    const approved = await sendAs("jon", approveTask(task(id)));
+    expect(state().rejected.get(approved)).toBeUndefined();
+    expect(task(id).state).toBe("landing");
   });
 });
 

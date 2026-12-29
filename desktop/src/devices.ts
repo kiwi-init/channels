@@ -2,18 +2,26 @@ import { accountClient, AccountError, type AccountClient, type FreshNotice } fro
 import { AUTH_SKEW_MS } from "@kiwi/core/auth.ts";
 import { BookRefused, bookClient, bookReaders, nextEntries, openBook, sealBook, type BookEntry } from "@kiwi/core/book.ts";
 import {
+  addBranch,
+  adoptList,
   approvingDevice,
-  currentDevice,
   certUntil,
+  continuesList,
+  currentDevice,
+  DEVICE_BRANCHES_MAX,
   dueForRenewal,
+  joinList,
   listedComputer,
   nextLink,
   readDeviceList,
+  readListSet,
   rootLink,
   runnerHosts,
+  standingIn,
   type DeviceLink,
   type DeviceLinkBody,
   type DeviceList,
+  type ListSet,
 } from "@kiwi/core/devices.ts";
 import { askToEnroll, enrollDigits, enrollMailbox, enrollNonce, readEnrollGrant, revealMatches, type EnrollGrant, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical, generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
@@ -38,6 +46,7 @@ import { timedFetch } from "./within.ts";
 
 const TRIES = 3;
 const RENEW_EVERY_MS = 6 * 3_600_000;
+const SEND_BESIDE_EVERY_MS = 5 * 60_000;
 const START_OVER_EVERY_MS = 5 * 60_000;
 
 interface Session {
@@ -69,7 +78,8 @@ export interface DeviceHostDeps {
   device: () => Identity | null;
   saveDevice: (d: Identity) => void;
   links: () => DeviceLink[];
-  saveLinks: (links: DeviceLink[]) => void;
+  branches?: () => DeviceLink[][];
+  saveLinks: (links: DeviceLink[], branches: DeviceLink[][]) => void;
   channels: () => { label: string; code: string }[];
   forgotten?: () => readonly string[];
   login?: () => string;
@@ -105,6 +115,17 @@ async function readList(links: unknown[]): Promise<DeviceList> {
   return read.list;
 }
 
+async function honoured(set: ListSet): Promise<DeviceList> {
+  const list = await readListSet(set.links, set.branches);
+  return list ?? readList(set.links);
+}
+
+const labelIn = (set: ListSet, person: string, pk: string): string => {
+  if (pk === person) return "your person key";
+  for (const l of [...set.links, ...set.branches.flat()]) if (l.op === "add" && l.device === pk) return l.label;
+  return "a device";
+};
+
 async function myDevice(deps: Pick<DeviceHostDeps, "device" | "saveDevice">, name: string): Promise<Identity> {
   const held = deps.device();
   if (held?.xsk) return held;
@@ -113,12 +134,22 @@ async function myDevice(deps: Pick<DeviceHostDeps, "device" | "saveDevice">, nam
   return made;
 }
 
+interface Heard {
+  kept: DeviceLink[];
+  theirs: DeviceList;
+  branches: DeviceLink[][];
+}
+
+class Beside extends Error {}
+
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
   let synced: (Session & { relay: string; token: string }) | null = null;
   let removed: DeviceNewsView["removed"] = null;
   let renewedAt = -Infinity;
+  let relayed: { as: string; branches: DeviceLink[][] } = { as: "", branches: [] };
+  const sentAt = new Map<string, number>();
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
   let unsent: UnsentList | null = null;
   let sending: Promise<void> = Promise.resolve();
@@ -132,16 +163,60 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     if (removed.wiped) deps.wipe();
   };
 
-  const signerLabel = (list: DeviceList, pk: string): string =>
-    pk === list.person ? "your person key" : (list.devices.find((d) => d.device === pk)?.label ?? list.revokes.find((r) => r.device === pk)?.label ?? "a device");
+  const held = (): ListSet => ({ links: deps.links(), branches: deps.branches?.() ?? [] });
 
-  const revokedHere = async (links: unknown[], device: Identity): Promise<boolean> => {
-    const read = await readDeviceList(links);
-    const who = deps.who();
-    if (!read.ok || !who || read.list.person !== who.pk || !read.list.revoked.includes(device.pk)) return false;
-    const by = read.list.revokes.find((r) => r.device === device.pk)?.by ?? "";
-    cutOff(signerLabel(read.list, by));
-    return true;
+  const save = (set: ListSet) => deps.saveLinks(set.links, set.branches);
+
+  const hear = ({ kept, theirs, branches }: Heard, device: Identity): ListSet | null => {
+    const was = held();
+    const lists = [kept, ...branches, was.links, ...was.branches];
+    if (standingIn(lists, device.pk) === "removed") {
+      const signed = lists.flat().find((l) => l.op === "revoke" && l.device === device.pk)?.pk ?? "";
+      cutOff(labelIn({ links: kept, branches: lists }, theirs.person, signed));
+      return null;
+    }
+    const follows = kept.length >= was.links.length && theirs.devices.some((d) => d.device === device.pk) && !continuesList(was.links, kept);
+    const own = !was.links.length ? { links: kept, branches: [] } : follows ? adoptList(was, kept, device.pk) : joinList(was, kept, device.pk);
+    const set = branches.reduce((next, b) => joinList(next, b, device.pk), own);
+    if (was.links.length && set !== was) save(set);
+    return set;
+  };
+
+  const ownBranches = async (branches: readonly unknown[]): Promise<DeviceLink[][]> => {
+    const as = JSON.stringify([deps.who()?.pk, branches]);
+    if (as === relayed.as) return relayed.branches;
+    const mine: DeviceLink[][] = [];
+    for (const b of branches.slice(0, DEVICE_BRANCHES_MAX)) {
+      const read = Array.isArray(b) ? await readDeviceList(b) : null;
+      if (read?.ok && read.list.person === deps.who()?.pk) mine.push(b as DeviceLink[]);
+    }
+    relayed = { as, branches: mine };
+    return mine;
+  };
+
+  const sendBeside = async (client: AccountClient, set: ListSet, theirs: readonly DeviceLink[][]): Promise<void> => {
+    for (const b of set.branches) {
+      const head = b.at(-1)!.sig;
+      if (theirs.some((l) => continuesList(l, b)) || now() - (sentAt.get(head) ?? -Infinity) < SEND_BESIDE_EVERY_MS) continue;
+      sentAt.set(head, now());
+      try {
+        await client.publish(b);
+      } catch {
+        // The relay is away or doesn't take this list: the channels still carry it, and a later round sends it again.
+      }
+    }
+  };
+
+  const followRelay = async (client: AccountClient, set: ListSet, device: Identity): Promise<ListSet> => {
+    const { links, branches } = await client.kept();
+    const theirs = await readList(links);
+    if (theirs.person !== deps.who()?.pk || !theirs.devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
+    const next = (await ownBranches(branches)).reduce(
+      (s, b) => joinList(s, b, device.pk),
+      [held().links, ...held().branches].reduce((s, b) => joinList(s, b, device.pk), adoptList(set, links as DeviceLink[], device.pk)),
+    );
+    if (!removed) save(next);
+    return next;
   };
 
   const reachable = async (): Promise<boolean> => (await deps.reachable?.()) ?? true;
@@ -177,8 +252,11 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       return held;
     };
     const client = accountClient(relay, current, device, deps.fetchImpl ?? timedFetch);
-    const kept = await client.links();
-    if (await revokedHere(kept, device)) return null;
+    const got = await client.kept();
+    const kept = got.links as DeviceLink[];
+    const theirs = kept.length ? await readDeviceList(kept) : null;
+    const heard = theirs?.ok && theirs.list.person === who.pk ? hear({ kept, theirs: theirs.list, branches: await ownBranches(got.branches) }, device) : undefined;
+    if (heard === null) return null;
     const started = deps.started?.();
     let ours = deps.links();
     if (!ours.length && started && (await readList([started.link])).person === who.pk) ours = [started.link];
@@ -187,38 +265,49 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       if (!person) throw new Error("this app lost its device list: forget it from another of your devices and sign in again");
       ours = [await rootLink(person, { pk: device.pk, xpk: device.xpk!, label: deps.label(), os: deps.os(), as: "desktop" }, now())];
     }
+    let set: ListSet = { ...held(), links: ours };
     if (!kept.length) {
-      await client.publish(ours);
+      if ((await client.publish(ours)) === "branch") set = await followRelay(client, set, device);
     } else {
-      const theirs = await readList(kept);
-      if (theirs.person !== who.pk) throw new AnotherPerson({ client, device, current });
-      if (kept.length >= ours.length) ours = kept as DeviceLink[];
-      else await client.publish(ours);
+      if (!heard) {
+        await readList(kept);
+        throw new AnotherPerson({ client, device, current });
+      }
+      set = heard;
+      if (heard.links.length > kept.length) {
+        if ((await client.publish(heard.links)) === "branch") set = await followRelay(client, heard, device);
+      } else if (!continuesList(kept, heard.links)) throw new Error("this app isn't in your device list any more");
     }
-    if (!(await readList(ours)).devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
-    deps.saveLinks(ours);
+    if (!(await readList(set.links)).devices.some((d) => d.device === device.pk)) throw new Error("this app isn't in your device list any more");
+    save(set);
     synced = { relay, token, client, device, current };
     return synced;
   };
 
   const refresh = async (s: Session): Promise<boolean> => {
-    const kept = (await s.client.links()) as DeviceLink[];
-    if (await revokedHere(kept, s.device)) return false;
-    if (kept.length && (await readList(kept)).person !== deps.who()?.pk) throw new AnotherPerson(s);
-    if (kept.length > deps.links().length) deps.saveLinks(kept);
-    return true;
+    const got = await s.client.kept();
+    const kept = got.links as DeviceLink[];
+    if (!kept.length) return true;
+    const theirs = await readList(kept);
+    if (theirs.person !== deps.who()?.pk) throw new AnotherPerson(s);
+    const branches = await ownBranches(got.branches);
+    const set = hear({ kept, theirs, branches }, s.device);
+    if (set) await sendBeside(s.client, set, [kept, ...branches]);
+    return !!set;
   };
 
   const renewDue = async (s: Session) => {
     if (now() - renewedAt < RENEW_EVERY_MS) return;
     renewedAt = now();
-    const list = await readList(deps.links());
+    const set = held();
+    const list = await honoured(set);
     if (!list.devices.some((d) => d.device === s.device.pk && d.approve)) return;
-    for (const d of dueForRenewal(list, now())) await extend(s.client, s.device, { op: "renew", device: d.device, until: certUntil(now()) });
+    const removed = new Set(list.revoked);
+    for (const d of dueForRenewal(await readList(set.links), now())) if (!removed.has(d.device)) await extend(s.client, s.device, { op: "renew", device: d.device, until: certUntil(now()) });
   };
 
   const shareBook = async (s: { device: Identity }): Promise<UnsentList | null> => {
-    const list = await readList(deps.links());
+    const list = await honoured(held());
     if (!approvingDevice(list, s.device.pk, now())) return "expired";
     const client = bookClient(deps.relayUrl(), s.device, list.person, deps.fetchImpl);
     if (!shared) {
@@ -439,13 +528,27 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   };
 
   const extend = async (client: AccountClient, device: Identity, body: DeviceLinkBody): Promise<{ links: DeviceLink[]; list: DeviceList }> => {
-    const kept = (await client.links()) as DeviceLink[];
-    const base = kept.length > deps.links().length ? kept : deps.links();
-    const list = await readList(base);
+    const got = await client.kept();
+    const kept = got.links as DeviceLink[];
+    const theirs = kept.length ? await readList(kept) : null;
+    if (theirs && theirs.person !== deps.who()?.pk) throw new Error("this app's person doesn't match your device list");
+    const set = theirs ? hear({ kept, theirs, branches: await ownBranches(got.branches) }, device) : held();
+    if (!set) throw new Error("this app was removed from your devices");
+    const list = await honoured(set);
     if (!list.devices.some((d) => d.device === device.pk && d.approve)) throw new Error("this app can't change your devices any more");
-    const links = [...base, await nextLink(list, device, body, now())];
-    await client.publish(links);
-    deps.saveLinks(links);
+    const links = [...set.links, await nextLink(list, device, body, now())];
+    const put = await client.publish(links).catch((err: unknown) => {
+      if (body.op !== "revoke" || !(err instanceof AccountError) || err.status !== 409) throw err;
+      const since = held();
+      if (!removed) save({ ...since, branches: addBranch(since.links, since.branches, links, device.pk) ?? since.branches });
+      throw new Beside(err.message);
+    });
+    if (put === "branch") {
+      await followRelay(client, { ...set, links }, device);
+      throw new Beside("your device list changed meanwhile: try again");
+    }
+    const since = held();
+    if (!removed) save([since.links, ...since.branches].reduce((next, l) => joinList(next, l, device.pk), adoptList(set, links, device.pk)));
     return { links, list };
   };
 
@@ -564,7 +667,14 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     async forget(target) {
       const { client, device } = await signedIn();
       if (target === device.pk) throw new Error("forget this app from another of your devices");
-      await extend(client, device, { op: "revoke", device: target });
+      const revoke = () => extend(client, device, { op: "revoke", device: target });
+      const gone = async (err: unknown) => {
+        if (removed || !(await readList(deps.links())).revoked.includes(target)) throw err;
+      };
+      await revoke().catch(async (err: unknown) => {
+        if (err instanceof Beside) await revoke().catch(gone);
+        else await gone(err);
+      });
     },
 
     async renew(target) {
@@ -575,11 +685,12 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     async addComputer(m) {
       const s = await sync();
       if (!s || !(await refresh(s))) return null;
-      const list = await readList(deps.links());
+      const list = await honoured(held());
       if (!approvingDevice(list, s.device.pk, now())) return null;
       if (list.revoked.includes(m.pk)) throw new Error("this computer was removed from your devices: it needs a new kiwi key before it can be added again");
       if (listedComputer(list, m.pk, now())) return deps.links();
-      const listed = list.devices.find((d) => d.device === m.pk);
+      const listed = (await readList(deps.links())).devices.find((d) => d.device === m.pk);
+      if (listed && !list.devices.some((d) => d.device === m.pk)) throw new Error("this computer is on hold: forget it, then add it again with a new kiwi key");
       if (listed && listed.as !== "computer") throw new Error("this computer's key is listed as another kind of device");
       if (listed) {
         const { links } = await extend(s.client, s.device, { op: "renew", device: m.pk, until: certUntil(now()) });
@@ -595,13 +706,14 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
     async news() {
       if (removed) return { links: [], revokes: [], removed };
-      const links = deps.links();
-      const list = links.length ? await readList(links) : null;
+      const set = held();
+      const { links, branches } = set;
+      const list = links.length ? await honoured(set) : null;
       const start = startOverView(list);
       if (!list) return start && { links: [], revokes: [], removed: null, start };
-      const revokes = list.revokes.map((r) => ({ device: r.device, label: r.label, as: r.as, by: signerLabel(list, r.by), at: r.at, older: r.older }));
+      const revokes = list.revokes.map((r) => ({ device: r.device, label: r.label, as: r.as, by: labelIn(set, list.person, r.by), at: r.at, older: r.older }));
       const phones = list.devices.some((d) => d.as === "phone" && d.until > now());
-      return { links, revokes, removed: null, ...(unsent && phones ? { unsent } : {}), ...(start ? { start } : {}) };
+      return { links, ...(branches.length ? { branches } : {}), revokes, removed: null, ...(unsent && phones ? { unsent } : {}), ...(start ? { start } : {}) };
     },
   };
 }

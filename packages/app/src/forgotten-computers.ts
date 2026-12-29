@@ -1,4 +1,4 @@
-import type { DeviceList } from "@kiwi/core/devices.ts";
+import { deniedIn, type DeviceList } from "@kiwi/core/devices.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 
 let known: ReadonlyMap<string, DeviceList> = new Map();
@@ -8,6 +8,11 @@ export function keepLists(lists: ReadonlyMap<string, DeviceList>): void {
 }
 
 export const revokedComputer = (person: string, pk: string): boolean => !!known.get(person)?.revoked.includes(pk);
+
+export function deniedComputer(person: string, pk: string): boolean {
+  const list = known.get(person);
+  return !!list && (list.from ? deniedIn(list.from, pk) : list.revoked.includes(pk));
+}
 
 export function launchedBy(roster: readonly Member[], devices: readonly string[], person: string): { pk: string; from: string; name: string }[] {
   return roster.flatMap((r) =>

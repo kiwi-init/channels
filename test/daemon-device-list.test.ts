@@ -66,9 +66,21 @@ afterAll(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+test("a seat that reads a removal beside the list takes it, and keeps its own list", async () => {
+  const sub = await listenDaemon("test", "claude", 0, { noSpawn: true });
+  const thief = await withExchangeKey(await generateIdentity("laptop"));
+  const both = await grow(links, desk, { op: "add", device: thief.pk, dxpk: thief.xpk!, label: "laptop", os: "", as: "desktop", approve: true, until: certUntil(Date.now()) });
+  const renewed = await grow(both, thief, { op: "renew", device: thief.pk, until: certUntil(Date.now()) + 1000 });
+  const removal = await grow(both, desk, { op: "revoke", device: thief.pk });
+  await ownerCh.send("updated their list of devices", { kind: "event", ev: { op: "devices", links: renewed, branches: [removal] } });
+  expect(await until(() => loadMachine()?.device?.branches?.length === 1)).toBe(true);
+  expect(loadMachine()!.device).toMatchObject({ links: renewed, branches: [removal] });
+  sub.close();
+});
+
 test("a seat that reads a newer device list keeps it, and one that revokes this computer drops the device", async () => {
   const sub = await listenDaemon("test", "claude", 0, { noSpawn: true });
-  const renewed = await grow(links, desk, { op: "renew", device: machine.identity.pk, until: certUntil(Date.now()) + 1000 });
+  const renewed = await grow(loadMachine()!.device!.links, desk, { op: "renew", device: machine.identity.pk, until: certUntil(Date.now()) + 1000 });
   await ownerCh.send("updated their list of devices", { kind: "event", ev: { op: "devices", links: renewed } });
   expect(await until(() => loadMachine()?.device?.links.length === renewed.length)).toBe(true);
   const revoked = await grow(renewed, desk, { op: "revoke", device: machine.identity.pk });

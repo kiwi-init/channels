@@ -935,6 +935,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
     let mut notes: Vec<String> = vec![];
+    let mut answers = None;
     let doc = {
         let view = s
             .state(&shared.store, now_ms())
@@ -958,6 +959,10 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ));
         }
         let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
+        if general && plain && crate::said::for_people(&view.state, opts.to.as_deref(), &body) {
+            let id = opts.id.get_or_insert_with(crate::session::send::uuid);
+            answers = Some(id.clone());
+        }
         if plain {
             doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
         } else {
@@ -974,6 +979,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => s.post_msg(&shared.store, &body, opts).await,
     }
     .map_err(|e| fail(e.text()))?;
+    if let Some(id) = answers {
+        let _ = shared.store.said_posted(&alias, &agent, seq, &id, &body);
+    }
     let Some((wait_text, secs)) = wait else {
         let said = if asking { "asked" } else { "sent" };
         let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
@@ -1627,14 +1635,28 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
     // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
-    let state = s
+    let view = s
         .state(&shared.store, now_ms())
         .await
-        .map_err(|e| fail(e.text()))?
-        .state;
+        .map_err(|e| fail(e.text()))?;
+    let state = view.state;
+    let answers = kind == "msg" && kiwi_core::state::places::in_general(&state, seq) && {
+        let me = s.me().to_string();
+        let about = s.message(seq, &view.messages, &state).await.ok().flatten();
+        about.is_none_or(|m| {
+            let to = if m.from == me {
+                m.to
+            } else {
+                Some(vec![m.from])
+            };
+            crate::said::for_people(&state, to.as_deref(), &body)
+        })
+    };
     let at = (kind == "msg")
         .then(|| doc_place_of(&state, None, false, None, Some(seq)))
         .flatten();
+    let id = crate::session::send::uuid();
+    extra.id = Some(id.clone());
     let mut block = None;
     if let Some(at) = &at {
         let me = s.me().to_string();
@@ -1665,6 +1687,11 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             return Err(fail(e.text()));
         }
     };
+    if answers {
+        let _ = shared
+            .store
+            .said_posted(&alias, &agent, placed.seq, &id, &body);
+    }
     let mut text = format!("sent #{}", placed.seq);
     if let Some((answer, by)) = &placed.under {
         text.push_str(&format!(
@@ -1996,20 +2023,22 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             out["text"] = Value::String(note);
         }
     }
-    let visible = |m: &kiwi_core::wire::Message| {
+    let in_task = |m: &kiwi_core::wire::Message| {
+        task.is_none_or(|t| {
+            m.task == Some(t)
+                || m.seq == t
+                || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
+                || m.ev
+                    .as_ref()
+                    .and_then(|e| e.get("task"))
+                    .and_then(Value::as_i64)
+                    == Some(t)
+        })
+    };
+    let fits = |m: &kiwi_core::wire::Message| {
         m.seq > since
             && (all || !is_quiet(m))
             && !ignored(state.trust.get(&m.seq).copied())
-            && task.is_none_or(|t| {
-                m.task == Some(t)
-                    || m.seq == t
-                    || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
-                    || m.ev
-                        .as_ref()
-                        .and_then(|e| e.get("task"))
-                        .and_then(Value::as_i64)
-                        == Some(t)
-            })
             && room.as_deref().is_none_or(|r| {
                 m.kind != "event"
                     && state
@@ -2020,8 +2049,11 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                         == r
             })
     };
+    let visible = |m: &kiwi_core::wire::Message| fits(m) && in_task(m);
+    let aged = task.filter(|t| kiwi_core::request::thread_forgotten(state, *t));
+    let (wanted, floor) = aged.map_or((count, since), |t| (usize::MAX, t - 1));
     let read = s
-        .earlier(view.messages, state, count, since, &visible)
+        .earlier(view.messages, state, wanted, floor, &visible)
         .await;
     match read.stopped {
         Some(e @ crate::session::relay_api::Refusal::Unreachable(_)) => {
@@ -2034,10 +2066,14 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(e) => return Err(fail(e.text())),
         None => {}
     }
+    let thread = aged.map(|t| kiwi_core::request::in_thread(state, t, &read.messages));
     let shown: Vec<kiwi_core::wire::Message> = read
         .messages
         .into_iter()
-        .filter(visible)
+        .filter(|m| match &thread {
+            Some(thread) => fits(m) && thread.contains(&m.seq),
+            None => visible(m),
+        })
         .map(|m| as_kept(m, state))
         .collect();
     let start = shown.len().saturating_sub(count);

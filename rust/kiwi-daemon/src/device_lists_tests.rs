@@ -19,6 +19,8 @@ const REVOKED: usize = 8;
 const OLDER_WITH_LOST: usize = 17;
 const FORGED: usize = 20;
 const BRANCH: usize = 21;
+const HELD_WHILE_REMOVED: usize = 27;
+const THIRD_LIST: usize = 28;
 
 fn put(home: &Path, m: &Value) {
     std::fs::write(home.join("machine.json"), m.to_string()).unwrap();
@@ -32,6 +34,14 @@ fn devices(by: &Identity, links: &Value) -> Value {
     let m = json!({
         "v": 1, "id": "d", "from": by.name, "kind": "event", "body": "", "ts": 1,
         "ev": {"op": "devices", "links": links},
+    });
+    Value::Object(by.sign(m.as_object().unwrap()).unwrap())
+}
+
+fn devices_beside(by: &Identity, links: &Value, branches: &Value) -> Value {
+    let m = json!({
+        "v": 1, "id": "d", "from": by.name, "kind": "event", "body": "", "ts": 1,
+        "ev": {"op": "devices", "links": links, "branches": branches},
     });
     Value::Object(by.sign(m.as_object().unwrap()).unwrap())
 }
@@ -173,6 +183,62 @@ async fn unsigned_older_and_branching_lists_leave_the_kept_list_alone() {
     until("the copy to be read", || mark(&d) == Some(8)).await;
     assert!(machine(h) == noted);
     end(d).await;
+}
+
+#[tokio::test]
+async fn a_removal_on_a_third_list_counts_after_a_restart() {
+    let key = new_channel_key();
+    let relay = FakeRelay::start(&["wren"], &key).await;
+    let home = relay.home(&key);
+    let h = home.path();
+    put(h, &take(THIRD_LIST)["start"]);
+    relay.say(
+        4,
+        0,
+        &key,
+        devices(&relay.owner, &take(THIRD_LIST)["links"]),
+    );
+    let d = daemon(h).await;
+    until("the split to be noted", || {
+        machine(h)["device"]["split"]["kind"] == "open"
+    })
+    .await;
+    end(d).await;
+
+    let removal = take(HELD_WHILE_REMOVED)["links"].clone();
+    relay.say(5, 0, &key, devices(&relay.owner, &removal));
+    let kept = machine(h);
+    let home = relay.home(&key);
+    let h = home.path();
+    put(h, &kept);
+    let d = daemon(h).await;
+    until("the removal", || machine(h).get("device").is_none()).await;
+    end(d).await;
+    assert!(machine(h)["removedBy"].is_string());
+}
+
+#[tokio::test]
+async fn a_removal_carried_beside_the_owners_list_is_taken() {
+    let key = new_channel_key();
+    let relay = FakeRelay::start(&["wren"], &key).await;
+    let home = relay.home(&key);
+    let h = home.path();
+    let start = take(HELD_WHILE_REMOVED)["start"].clone();
+    put(h, &start);
+    let removal = take(HELD_WHILE_REMOVED)["links"].clone();
+    relay.say(
+        4,
+        0,
+        &key,
+        devices_beside(&relay.owner, &start["device"]["links"], &json!([removal])),
+    );
+    let d = daemon(h).await;
+    until("the removal", || machine(h).get("device").is_none()).await;
+    end(d).await;
+    assert_eq!(
+        machine(h)["removedBy"],
+        take(HELD_WHILE_REMOVED)["after"]["removedBy"]
+    );
 }
 
 #[tokio::test]

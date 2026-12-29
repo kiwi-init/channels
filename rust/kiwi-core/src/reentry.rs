@@ -4,10 +4,10 @@
 use crate::format::{ago, marked_text, task_state_word};
 use crate::js;
 use crate::membership::inline_text;
-use crate::spec_lines::{comments_line, comments_waiting};
+use crate::request::start_words;
+use crate::spec_lines::{comments_line, comments_waiting, quoted_title};
 use crate::state::compact::{unnamed_asks, unnamed_tasks};
 use crate::state::lead::lead_checkpoint_key;
-use crate::state::specs::spec_title;
 use crate::state::tasks::{open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
 use crate::task_snapshot::{SnapshotFacts, snapshot_lines};
@@ -17,6 +17,7 @@ pub const REENTRY_MAX: usize = 4_000;
 const CHECKPOINT_SHOWN: usize = 1_500;
 const NOTE_SHOWN: i64 = 300;
 const FOOTER_IDS: usize = 8;
+const WORDS_SHARE: usize = 4;
 const COMMENTS_NAMED: usize = 2;
 const BOARD_HEAD: &str = "The board you keep as lead:";
 const HEADER: &str = "Where your work stands, from the channel (this session starts without what an earlier one knew):";
@@ -347,12 +348,9 @@ fn comment_blocks(state: &ChannelState, me: &str, mc: &str) -> Vec<Block> {
         .into_iter()
         .map(|(spec, seqs)| Block {
             text: format!(
-                "#{}'s spec “{}”: {}",
+                "#{}'s spec{}: {}",
                 spec.ask,
-                inline_text(
-                    &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
-                    120
-                ),
+                quoted_title(spec),
                 comments_line(spec.ask, &seqs, mc)
             ),
             on_spec: true,
@@ -410,8 +408,10 @@ pub fn reentry_text(
     now: i64,
     max: usize,
     mc: &str,
+    messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(HEADER, state, me, now, max, mc)
+    let work = standing(HEADER, state, me, now, max, mc)?;
+    Some(with_words(work, state, me, now, max, mc, messages))
 }
 
 pub fn resumed_text(
@@ -420,8 +420,27 @@ pub fn resumed_text(
     now: i64,
     max: usize,
     mc: &str,
+    messages: Option<&[Message]>,
 ) -> Option<String> {
-    standing(RESUMED_HEADER, state, me, now, max, mc)
+    let work = standing(RESUMED_HEADER, state, me, now, max, mc)?;
+    Some(with_words(work, state, me, now, max, mc, messages))
+}
+
+fn with_words(
+    work: String,
+    state: &ChannelState,
+    me: &str,
+    now: i64,
+    max: usize,
+    mc: &str,
+    messages: Option<&[Message]>,
+) -> String {
+    let left = max.saturating_sub(js::len(&work) + 1);
+    let room = left.min(max / WORDS_SHARE);
+    match messages.and_then(|m| start_words(state, me, m, now, room, mc)) {
+        Some(words) => format!("{work}\n{words}"),
+        None => work,
+    }
 }
 
 fn standing(

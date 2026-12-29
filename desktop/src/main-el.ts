@@ -26,7 +26,7 @@ import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
-import { answering, BOOT, CALL, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
@@ -40,6 +40,9 @@ import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
 import { catchMainErrors, logFile, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
+import { carriedLine, carriedPartOf } from "./old-page-carry.ts";
+import { readOldPage } from "./old-page-el.ts";
+import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./old-page.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
@@ -49,6 +52,8 @@ import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
+import { checkSpelling, showTextMenu } from "./text-menu-el.ts";
+import { textMenuLang, type TextMenuLang } from "./text-menu.ts";
 import { ASK_AGAIN_URL } from "./keyring-wait.ts";
 import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -63,6 +68,7 @@ const IDENTIFIER = KIWI_EL_IDENTIFIER;
 const MAX_DROPPED = 20;
 const mac = process.platform === "darwin";
 const UNUSED_WEB_FEATURES = ["DIPS", "CompressionDictionaryTransport"];
+const MAC_VISIBILITY_FEATURES = ["NotifyCompositorOfWindowVisibilityOnMacOs"];
 
 const fromEnv = (name: string): string | undefined => (KIWI_EL_TEST ? process.env[name] || undefined : undefined);
 
@@ -74,13 +80,17 @@ app.setName("Channels");
 app.setPath("userData", path.join(dataDir, "web"));
 app.setAppLogsPath(path.join(dataDir, "logs"));
 
-protocol.registerSchemesAsPrivileged([{ scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: PAGE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  { scheme: OLD_ORIGIN.scheme, privileges: { standard: true, secure: true } },
+]);
 
 const host = elHost(IDENTIFIER, dataDir);
 useHost(host);
 catchMainErrors();
 hearPageErrors();
 app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
+if (mac) app.commandLine.appendSwitch("enable-features", MAC_VISIBILITY_FEATURES.join(","));
 
 const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
 
@@ -106,6 +116,32 @@ async function openTheStore(): Promise<void> {
   opened = await openSealedStore({ dir: dataDir, keys: elKeySources(keyService(IDENTIFIER, app.isPackaged)) });
   openStore(v2Vault(opened));
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
+}
+
+let oldPage: OldRead | null = null;
+
+async function openOldPage(): Promise<void> {
+  try {
+    const places = oldPlaces(IDENTIFIER, KIWI_EL_CHANNEL);
+    const given = fromEnv("KIWI_EL_OLD_PAGE");
+    oldPage = await readOldPage(dataDir, given ? [oldPlaceAt(path.resolve(given))] : fromEnv("KIWI_EL_DATA") ? [] : places);
+    for (const problem of oldPage?.problems ?? []) logMainLine(`the older app's page storage: ${problem}`);
+  } catch (e) {
+    // The older app's storage never stops this one from opening; the next start tries again.
+    logMainError(e);
+  }
+}
+
+function carriedOver(raw: unknown): void {
+  const was = oldPage;
+  const got = carriedPartOf(raw);
+  if (!was || !got) return;
+  const part = "settings" in got ? "settings" : "images";
+  const refused = "images" in got && got.images.refused > 0;
+  if (was[part].length) logMainLine(carriedLine(got));
+  oldPage = part === "settings" ? { ...was, settings: [] } : null;
+  session.defaultSession.flushStorageData();
+  markStart(dataDir, { done: refused ? [] : was.done.filter((p) => p === part), again: part === "images" && (was.late || refused) });
 }
 
 function keepMenuEntry(): void {
@@ -214,6 +250,8 @@ interface Page {
 
 let page: Page | null = null;
 let hideOnClose = mac;
+let hadWindow = false;
+let shownLang: TextMenuLang = "en";
 
 const ours = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => !!page && e.sender === page.wc && fromOurPage(e.senderFrame, isPageUrl);
 
@@ -226,7 +264,7 @@ function listen(): void {
     }
     if (page.current) keys.pageGone();
     page.current = crypto.randomUUID();
-    e.returnValue = { snapshot: snapshot(), session: page.current };
+    e.returnValue = { snapshot: snapshot(), session: page.current, carried: oldPage && { settings: oldPage.settings, images: oldPage.images } };
   });
   ipcMain.handle(CALL, (e, name: unknown, args: unknown) => (ours(e) ? answering(() => answer(table, name, args)) : { ok: false, message: "not the app's page" }));
   ipcMain.handle(KEYS, (e, raw: unknown) => {
@@ -236,8 +274,17 @@ function listen(): void {
     if (!req) return { ok: false, message: "keys takes a request with an id" };
     return answering(() => keys.request(at, req));
   });
+  ipcMain.on(CARRIED, (e, raw: unknown) => {
+    if (ours(e)) carriedOver(raw);
+  });
   ipcMain.on(DROPPED, (e, paths: unknown) => {
     if (ours(e)) setDropped(droppedPaths(paths, MAX_DROPPED));
+  });
+  ipcMain.on(LANGUAGE, (e, raw: unknown) => {
+    const lang = textMenuLang(raw);
+    if (!ours(e) || !lang || lang === shownLang) return;
+    shownLang = lang;
+    checkSpelling(lang);
   });
   toPage = (frame) => {
     if (page && frame.session === page.current && !page.wc.isDestroyed()) page.wc.send(KEYS_PUSH, frame);
@@ -294,6 +341,7 @@ function createWindow(): BrowserWindow {
       devTools: !app.isPackaged,
     },
   });
+  hadWindow = true;
   const wc = win.webContents;
   const me: Page = { win, wc, current: null };
   page = me;
@@ -309,6 +357,7 @@ function createWindow(): BrowserWindow {
     reload: load,
   });
   followPower(wc);
+  showTextMenu(win, () => shownLang);
   if (!mac)
     wc.on("before-input-event", (e, input) => {
       const a = keyShortcut(input);
@@ -360,7 +409,7 @@ else {
     if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
-    if (!mac) app.quit();
+    if (!mac && hadWindow) app.quit();
   });
   app.on("before-quit", (e) => {
     if (!quitting) stopCliWork();
@@ -386,7 +435,9 @@ else {
     const broken = brokenStore();
     if (broken) logMainError(broken);
     else keys.start();
+    await openOldPage();
     listen();
+    checkSpelling(shownLang);
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged && process.platform === "linux") keepMenuEntry();

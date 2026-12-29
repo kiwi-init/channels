@@ -2,6 +2,7 @@ import { marks } from "@kiwi/core/search-marks.ts"
 import { buildIndex, countWords, indexOf, rank, snippet, terms, type Counted, type Index } from "@kiwi/core/search-rank.ts"
 
 import { preview } from "~/chat/preview"
+import { findWanted } from "~/live/open-message"
 import type { Channel, Message, OlderHit, Task, Where } from "~/model"
 import { between, nickname } from "~/names"
 import { titleRank } from "~/tasks/title-rank"
@@ -113,4 +114,11 @@ export function meaningPool(channel: Pick<Channel, "messages" | "nicknames" | "r
   for (const m of recent) add(m.seq, m.from, m.where, wordsPlain(m.text, channel.nicknames), { kind: "message", m })
   for (const o of older) add(o.seq, o.from, o.where, wordsPlain(wrote(o.text), channel.nicknames), { kind: "older", o })
   return { items, hits }
+}
+
+export function loadedHit(channel: Pick<Channel, "code" | "messages" | "since">, o: OlderHit, placeOf: (m: Message) => Where): { m: Message; where: Where } | null {
+  const found = findWanted({ code: channel.code, seq: o.seq }, channel.code, channel.messages, channel.since)
+  if (found.kind === "older") return null
+  if (found.kind === "found") return { m: found.m, where: placeOf(found.m) }
+  return { m: { seq: o.seq, from: o.from, at: o.at, text: wrote(o.text), where: o.where }, where: o.where }
 }

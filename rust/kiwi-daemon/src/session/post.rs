@@ -78,7 +78,7 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
         None => Ok(GENERAL_ROOM.into()),
         Some(n) => kiwi_core::state::rooms::find_room(state, n)
             .map(|r| r.id.clone())
-            .ok_or_else(|| format!("no room {n}: kiwi rooms lists them")),
+            .ok_or_else(|| kiwi_core::state::rooms::no_room(state, n)),
     }
 }
 

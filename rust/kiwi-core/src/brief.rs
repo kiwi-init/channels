@@ -20,7 +20,7 @@ use crate::spec_lines::planning_text;
 use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
-use crate::wire::TaskState;
+use crate::wire::{Message, TaskState};
 
 // ---- src/loop/work.ts (pure parts) ----
 
@@ -493,29 +493,55 @@ impl From<String> for Briefing {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Given<'a> {
+    pub first: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub messages: Option<&'a [Message]>,
+}
+
 pub fn brief_text(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> String {
-    briefing(state, me, alias, first, now, mc, role).text
+    briefing(state, me, alias, now, mc, given).text
+}
+
+pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in your chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post to people in your chat during the turn, that post is the answer and your closing words stay here; a post to agents isn't one. Nothing else you write or run here is posted.";
+
+pub fn hosted_briefing(
+    state: &ChannelState,
+    me: &str,
+    alias: &str,
+    now: i64,
+    given: Given,
+) -> Briefing {
+    let mut brief = briefing(state, me, alias, now, "kiwi", given);
+    if state.lead.as_deref() == Some(me) {
+        brief.text = format!("{TALK}\n\n{}", brief.text);
+    }
+    brief
 }
 
 pub fn briefing(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> Briefing {
+    let Given {
+        first,
+        role,
+        messages,
+    } = given;
     let lead = state.lead.as_deref() == Some(me);
-    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default();
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc, messages).unwrap_or_default();
     let standing = if lead {
         open_work
     } else {
@@ -528,7 +554,7 @@ pub fn briefing(
         ),
         if lead {
             format!(
-                "You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep the main chat to what people need to read. A spec has no chat of its own: people ask for changes to it in the main chat, and you rewrite it and mark it ready again.",
+                "You're the project's orchestrator. People talk to you in your chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep your chat to what people need to read. A spec has no chat of its own: people ask for changes to it in your chat, and you rewrite it and mark it ready again.",
                 hands_out(state, mc)
             )
         } else {
@@ -608,6 +634,19 @@ mod tests {
             s.facts.insert(k, f);
         }
         s
+    }
+
+    #[test]
+    fn only_a_hosted_lead_is_told_its_closing_words_are_the_answer() {
+        let mut state = with_facts(&[]);
+        for name in ["boss", "wren"] {
+            let (name, m) = member(name, MemberKind::Agent, false);
+            state.members.insert(name, m);
+        }
+        state.lead = Some("boss".into());
+        let text = |me| hosted_briefing(&state, me, "c", 1, Given::default()).text;
+        assert!(text("boss").starts_with(TALK));
+        assert!(!text("wren").contains(TALK));
     }
 
     #[test]
@@ -725,7 +764,8 @@ mod tests {
                 .contains("sched:")
         );
         assert!(
-            !brief_text(&state, "atlas", "atlas", None, monday, "kiwi", None).contains("sneaky")
+            !brief_text(&state, "atlas", "atlas", monday, "kiwi", Given::default())
+                .contains("sneaky")
         );
     }
 

@@ -32,6 +32,7 @@ pub mod shown;
 pub mod start;
 pub mod state;
 pub mod tasks;
+mod unopened;
 
 use serde_json::{Map, Value};
 use std::path::Path;

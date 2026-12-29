@@ -91,7 +91,17 @@ fn lists_in(opened: Vec<Opened>) -> Vec<Vec<Value>> {
     opened
         .into_iter()
         .filter(|o| o.sig_ok && op_of(&o.payload) == Some("devices"))
-        .filter_map(|o| o.payload.get("ev")?.get("links")?.as_array().cloned())
+        .flat_map(|o| {
+            let given = |k: &str| o.payload.get("ev")?.get(k)?.as_array().cloned();
+            let branches = given("branches").unwrap_or_default();
+            given("links")
+                .into_iter()
+                .chain(branches.into_iter().filter_map(|b| match b {
+                    Value::Array(links) => Some(links),
+                    _ => None,
+                }))
+                .collect::<Vec<_>>()
+        })
         .collect()
 }
 
@@ -108,6 +118,9 @@ async fn take(home: PathBuf, lists: Vec<Vec<Value>>) -> Result<(), String> {
                 }
                 Taken::Split => crate::log(
                     "this computer got a device list that does not continue the one it has, and kept its own",
+                ),
+                Taken::Heard => crate::log(
+                    "this computer's device list: took a removal from a list that does not continue its own",
                 ),
                 Taken::Nothing => {}
             }
