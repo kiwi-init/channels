@@ -9,15 +9,54 @@
 //! Both are about object identity in JavaScript: here every state is its own value, so
 //! `misses` stays empty.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::state::fold::{Cursor, Finishing, MsgX};
 use crate::state::types::{ChannelState, FoldBase, GuardFloor, RoomsFloor, Roster};
 use crate::wire::Message;
 
+pub struct OpenFold {
+    c: Box<Cursor>,
+}
+
+impl OpenFold {
+    pub fn start(
+        messages: &[Message],
+        roster: &Roster,
+        now: i64,
+        rooms_floor: Option<&RoomsFloor>,
+        guard_floor: Option<&GuardFloor>,
+        given: Option<&FoldBase>,
+    ) -> (OpenFold, ChannelState) {
+        let mut c = Box::new(Cursor::new(
+            messages,
+            roster,
+            rooms_floor,
+            guard_floor,
+            given,
+            true,
+        ));
+        let state = c.publish(now);
+        (OpenFold { c }, state)
+    }
+
+    pub fn base(&self) -> Option<&FoldBase> {
+        self.c.from.as_ref()
+    }
+
+    pub fn step(&mut self, batch: &[Message], at: i64) -> Option<ChannelState> {
+        if !follows(&self.c, batch) || batch.iter().any(tells_what_was) {
+            return None;
+        }
+        self.c.now = 0;
+        go_on(&mut self.c, batch);
+        Some(self.c.publish(at))
+    }
+}
+
 /// `Folded`: the state so far, and a way to step on.
 pub struct Folded {
-    c: Cursor,
+    open: OpenFold,
     state: ChannelState,
     misses: Vec<String>,
 }
@@ -33,10 +72,10 @@ impl Folded {
 
     /// `next(batch, now)`: step on through `batch`, or `None` when it can't.
     pub fn next(&mut self, batch: &[Message], at: i64) -> Option<&ChannelState> {
-        if !batch.is_empty() && !more(&mut self.c, batch) {
+        if !batch.is_empty() && !more(&mut self.open.c, batch) {
             return None;
         }
-        self.state = self.c.publish(at);
+        self.state = self.open.c.publish(at);
         Some(&self.state)
     }
 }
@@ -51,10 +90,9 @@ pub fn folded(
     given: Option<&FoldBase>,
     _verify: bool,
 ) -> Folded {
-    let mut c = Cursor::new(messages, roster, rooms_floor, guard_floor, given, true);
-    let state = c.publish(now);
+    let (open, state) = OpenFold::start(messages, roster, now, rooms_floor, guard_floor, given);
     Folded {
-        c,
+        open,
         state,
         misses: Vec::new(),
     }
@@ -62,19 +100,35 @@ pub fn folded(
 
 /// `more(batch)`: whether the batch steps on from the cursor, and if so, step it.
 fn more(c: &mut Cursor, batch: &[Message]) -> bool {
-    let mut top = c.head;
+    if !follows(c, batch) {
+        return false;
+    }
     for m in batch {
-        if m.seq <= top || c.seen.contains(&m.seq) || c.forward.contains(&m.seq) {
-            return false;
-        }
         if m.kind == "event" && (m.op() != Some("react") || m.newer.is_some()) {
             return false;
         }
         if m.permission().is_some() || m.has_perm() || m.has_settled() {
             return false;
         }
-        top = m.seq;
     }
+    go_on(c, batch);
+    true
+}
+
+fn follows(c: &Cursor, batch: &[Message]) -> bool {
+    let mut top = c.head;
+    batch.iter().all(|m| {
+        let next = m.seq > top && !c.seen.contains(&m.seq) && !c.forward.contains(&m.seq);
+        top = m.seq;
+        next
+    })
+}
+
+fn tells_what_was(m: &Message) -> bool {
+    matches!(m.op(), Some("scope.set" | "power.set"))
+}
+
+fn go_on(c: &mut Cursor, batch: &[Message]) {
     for m in batch {
         c.seen.insert(m.seq);
         if (m.kind == "ask" || m.kind == "blocking") && m.permission().is_none() {
@@ -85,9 +139,8 @@ fn more(c: &mut Cursor, batch: &[Message]) -> bool {
         }
     }
     for m in batch {
-        c.step(Rc::new(m.clone()));
+        c.step(Arc::new(m.clone()));
     }
-    true
 }
 
 impl Cursor {

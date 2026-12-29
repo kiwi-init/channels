@@ -14,6 +14,7 @@ use kiwi_core::agent_state::Delivery;
 use kiwi_core::public_base::{covers_sealed, public_board};
 use kiwi_core::room_rules::public_view;
 use kiwi_core::state::fold::fold_with_base;
+use kiwi_core::state::fold_on::OpenFold;
 use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
@@ -48,6 +49,35 @@ pub fn outgrown_cache(cached: &[Message], base: Option<&FoldBase>) -> bool {
             b.folded.map(|f| f.max(0) as u64),
         )
     })
+}
+
+struct Kept {
+    open: OpenFold,
+    messages: Vec<Message>,
+    roster: Roster,
+    rooms_floor: Option<RoomsFloor>,
+    guard_floor: Option<GuardFloor>,
+}
+
+impl Kept {
+    fn step(
+        &mut self,
+        session: &Session,
+        messages: &[Message],
+        roster: &Roster,
+        now: i64,
+    ) -> Option<ChannelState> {
+        let same = self.roster == *roster
+            && self.rooms_floor.as_ref() == session.rooms_floor.as_ref().and_then(Option::as_ref)
+            && self.guard_floor.as_ref() == session.guard_floor.as_ref().and_then(Option::as_ref)
+            && self.open.base() == session.base.as_ref();
+        let batch = messages
+            .strip_prefix(self.messages.as_slice())
+            .filter(|_| same)?;
+        let state = self.open.step(batch, now)?;
+        self.messages.extend_from_slice(batch);
+        Some(state)
+    }
 }
 
 /// One seat's view of one channel.
@@ -91,6 +121,7 @@ pub struct Session {
     changes_at: Option<u64>,
     pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
+    kept: Option<Kept>,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -167,6 +198,7 @@ impl Session {
             head: None,
             changes_at: None,
             behind: Behind::default(),
+            kept: None,
         }
     }
 
@@ -505,17 +537,36 @@ impl Session {
         Ok(log)
     }
 
+    fn go_on(&mut self, messages: &[Message], roster: &Roster, now: i64) -> Option<ChannelState> {
+        let mut kept = self.kept.take()?;
+        let state = kept.step(self, messages, roster, now)?;
+        self.kept = Some(kept);
+        Some(state)
+    }
+
     /// foldOnce: the channel's state from the log, the roster and the floors.
-    pub fn fold(&self, messages: &[Message], roster: &Roster, now: i64) -> ChannelState {
-        fold_with_base(
+    pub fn fold(&mut self, messages: &[Message], roster: &Roster, now: i64) -> ChannelState {
+        if let Some(state) = self.go_on(messages, roster, now) {
+            return state;
+        }
+        let rooms_floor = self.rooms_floor.clone().flatten();
+        let guard_floor = self.guard_floor.clone().flatten();
+        let (open, state) = OpenFold::start(
             messages,
             roster,
             now,
-            self.rooms_floor.as_ref().and_then(Option::as_ref),
-            self.guard_floor.as_ref().and_then(Option::as_ref),
+            rooms_floor.as_ref(),
+            guard_floor.as_ref(),
             self.base.as_ref(),
-            None,
-        )
+        );
+        self.kept = Some(Kept {
+            open,
+            messages: messages.to_vec(),
+            roster: roster.clone(),
+            rooms_floor,
+            guard_floor,
+        });
+        state
     }
 
     /// state.ts cursor: where this seat has read to; a seat with none starts at the head.
@@ -1113,6 +1164,67 @@ pub(crate) mod tests {
         let state = again.fold(&log, &Roster::default(), 5_000);
         assert_eq!(state.head, 3);
         server.abort();
+    }
+
+    #[test]
+    fn a_kept_state_goes_on_only_while_nothing_under_it_changed() {
+        let access = Access {
+            relay: String::new(),
+            room: "ROOM".into(),
+            owner_pk: String::new(),
+            epoch: 0,
+            keys: serde_json::Map::new(),
+            id: kiwi_proto::Identity::generate("wren"),
+        };
+        let session = || Session::new("ch", PathBuf::new(), access.clone());
+        let log: Vec<Message> = (1..=9)
+            .map(|seq| {
+                let m = json!({
+                    "v": 1, "id": format!("m{seq}"), "from": "ann", "pk": "a", "kind": "msg", "body": format!("hi {seq}"),
+                    "ts": seq * 1_000, "rts": seq * 1_000, "seq": seq, "sigOk": true,
+                });
+                serde_json::from_value(m).unwrap()
+            })
+            .collect();
+        let person = |scopes: &[&str]| -> Roster {
+            serde_json::from_value(json!([{
+                "name": "ann", "pk": "a", "owner": false, "at": 1, "active": true, "kind": "human", "scopes": scopes,
+            }]))
+            .unwrap()
+        };
+        let (reads, writes) = (person(&["ask"]), person(&["post"]));
+        let mut base = None;
+        let mut keep = |b| base = Some(b);
+        fold_with_base(&log[..4], &writes, 4_000, None, None, None, Some(&mut keep));
+        let mut edited = log.clone();
+        edited[1].body = "other words".into();
+
+        let mut s = session();
+        let look = |s: &mut Session, log: &[Message], roster: &Roster, goes_on: bool| {
+            let now = last_seq(log) * 1_000;
+            let mut fresh = session();
+            fresh.base = s.base.clone();
+            fresh.rooms_floor = s.rooms_floor.clone();
+            let whole = fresh.fold(log, roster, now);
+            let continued = s.go_on(log, roster, now);
+            assert_eq!(continued.is_some(), goes_on);
+            assert!(continued.is_none_or(|state| state == whole));
+            assert!(s.fold(log, roster, now) == whole);
+        };
+        look(&mut s, &log[..3], &writes, false);
+        look(&mut s, &log[..3], &writes, true);
+        look(&mut s, &log[..6], &writes, true);
+        look(&mut s, &edited[..7], &writes, false);
+        look(&mut s, &log[..7], &writes, false);
+        look(&mut s, &log[..8], &reads, false);
+        s.rooms_floor = Some(Some(RoomsFloor {
+            list: vec![],
+            since: 1,
+        }));
+        look(&mut s, &log[..8], &reads, false);
+        look(&mut s, &log[..9], &reads, true);
+        s.base = base;
+        look(&mut s, &log[4..], &reads, false);
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@
 //! which marks the message forged and "malformed message", as the TS catch does.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -498,7 +498,7 @@ pub struct Cursor {
     pub(crate) now: i64,
     pub(crate) forward: HashSet<i64>,
     pub(crate) from: Option<FoldBase>,
-    pub(crate) base_asks_list: Vec<Rc<Message>>,
+    pub(crate) base_asks_list: Vec<Arc<Message>>,
     pub(crate) after: i64,
     pub(crate) members: OMap<String, Member>,
     pub(crate) signed: HashSet<String>,
@@ -548,11 +548,11 @@ pub struct Cursor {
     pub(crate) askers: HashMap<i64, String>,
     pub(crate) decisions: HashSet<i64>,
     pub(crate) settled_by: HashMap<i64, HashSet<String>>,
-    pub(crate) holding: Vec<Rc<Message>>,
+    pub(crate) holding: Vec<Arc<Message>>,
     pub(crate) holds_of: OMap<i64, Vec<i64>>,
     pub(crate) timed: OSet<i64>,
-    pub(crate) perm_replies: HashMap<i64, Vec<Rc<Message>>>,
-    pub(crate) perm_by_seq: HashMap<i64, Rc<Message>>,
+    pub(crate) perm_replies: HashMap<i64, Vec<Arc<Message>>>,
+    pub(crate) perm_by_seq: HashMap<i64, Arc<Message>>,
     pub(crate) thread_of: OMap<i64, i64>,
     pub(crate) thread_people: OMap<i64, OSet<String>>,
     pub(crate) ask_heads: OMap<i64, AskHead>,
@@ -588,7 +588,7 @@ pub struct Cursor {
     pub(crate) landing_steps: Option<Vec<StepSpec>>,
     pub(crate) seen: HashSet<i64>,
     pub(crate) doubled: HashSet<i64>,
-    pub(crate) stepped: Vec<Rc<Message>>,
+    pub(crate) stepped: Vec<Arc<Message>>,
     /// `stepAt`: None is Infinity (before the first step).
     pub(crate) step_at: Option<i64>,
 }
@@ -1173,7 +1173,7 @@ impl Cursor {
                 .map(|(seq, by)| (*seq, by.iter().cloned().collect()))
                 .collect();
             c.base_asks = f.asks.iter().map(|a| a.seq).collect();
-            c.base_asks_list = f.asks.iter().cloned().map(Rc::new).collect();
+            c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
         }
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
             if is_ask(a) && a.permission().is_none() {
@@ -1388,7 +1388,7 @@ impl Cursor {
         }
         c.from = from;
         for m in messages {
-            c.step(Rc::new(m.clone()));
+            c.step(Arc::new(m.clone()));
         }
         c
     }
@@ -1527,7 +1527,7 @@ impl Cursor {
     }
 
     /// `stillOpen(m)`, reading `members` (the cursor's, or the finishing copy).
-    pub(crate) fn still_open_in(&self, m: &Rc<Message>, members: &OMap<String, Member>) -> bool {
+    pub(crate) fn still_open_in(&self, m: &Arc<Message>, members: &OMap<String, Member>) -> bool {
         if !is_ask(m) {
             return false;
         }
@@ -1548,7 +1548,7 @@ impl Cursor {
                     let by_seq = self
                         .perm_by_seq
                         .get(&r.seq)
-                        .is_some_and(|x| Rc::ptr_eq(x, r));
+                        .is_some_and(|x| Arc::ptr_eq(x, r));
                     permission_answer_in(m, r, &self.trust, members, by_seq).is_some()
                 })
             });
@@ -1566,7 +1566,7 @@ impl Cursor {
         }
     }
 
-    pub(crate) fn still_open(&self, m: &Rc<Message>) -> bool {
+    pub(crate) fn still_open(&self, m: &Arc<Message>) -> bool {
         self.still_open_in(m, &self.members)
     }
 
@@ -1772,7 +1772,7 @@ impl Cursor {
     }
 
     /// One message folded in.
-    pub fn step(&mut self, m: Rc<Message>) {
+    pub fn step(&mut self, m: Arc<Message>) {
         if m.seq <= self.after {
             return;
         }
@@ -1799,7 +1799,7 @@ impl Cursor {
         }
     }
 
-    fn step_body(&mut self, m: &Rc<Message>) -> Step {
+    fn step_body(&mut self, m: &Arc<Message>) -> Step {
         self.head = self.head.max(m.seq);
         let at = m.rts.unwrap_or(m.ts);
         self.step_at = Some(at);
@@ -2430,7 +2430,7 @@ impl Cursor {
         self.rejected.insert(seq, why);
     }
 
-    fn step_event(&mut self, m: &Rc<Message>, ev: Ev, at: i64) -> Step {
+    fn step_event(&mut self, m: &Arc<Message>, ev: Ev, at: i64) -> Step {
         let op = ev.op();
         let seq = m.seq;
         let member_person = is_person(&self.members[&m.from]);
@@ -3056,7 +3056,7 @@ impl Cursor {
     }
 
     /// The open asks now: `[...(from?.asks ?? []), ...stepped].filter(stillOpen)`.
-    pub(crate) fn open_asks_in(&self, members: &OMap<String, Member>) -> Vec<Rc<Message>> {
+    pub(crate) fn open_asks_in(&self, members: &OMap<String, Member>) -> Vec<Arc<Message>> {
         self.base_asks_list
             .iter()
             .chain(self.stepped.iter())
@@ -3107,7 +3107,7 @@ impl Cursor {
     pub(crate) fn state_now(
         &self,
         the_lead: Option<String>,
-        open_asks: Vec<Rc<Message>>,
+        open_asks: Vec<Arc<Message>>,
     ) -> ChannelState {
         ChannelState {
             members: self.members.clone(),
@@ -3263,7 +3263,7 @@ impl Cursor {
     }
 
     /// What `keep` gets: the base the next fold resumes from.
-    fn base(&self, open_asks: &[Rc<Message>]) -> FoldBase {
+    fn base(&self, open_asks: &[Arc<Message>]) -> FoldBase {
         let head = self.head;
         let hw = self.hw;
         let cut = head - KEEP_SEQS;
