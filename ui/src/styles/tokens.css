@@ -365,7 +365,7 @@
   --card-gap: 8px;
   --r-card-v2: max(0px, calc(var(--r-win) - var(--card-gap)));
   --column: 232px;
-  --column-min: 120px;
+  --column-min: 200px;
   --column-max: 440px;
   --grip: 4px;
   --grip-rest: 28px;

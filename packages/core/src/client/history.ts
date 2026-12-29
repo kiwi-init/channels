@@ -85,7 +85,7 @@ export class ChannelHistory {
     }),
 
     decrypt: Effect.fn("Channel.decrypt")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
-      const m = yield* this.received(env);
+      const m = yield* this.received(env, () => this.waitForKey(env));
       return m && (yield* this.ch.fx.unseal(m));
     }),
 
@@ -175,10 +175,13 @@ export class ChannelHistory {
     }),
   };
 
-  private readonly received = Effect.fn("Channel.received")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
+  private readonly received = Effect.fn("Channel.received")({ self: this }, function* (this: ChannelHistory, env: Envelope, noKey?: () => void) {
     if (!Number.isSafeInteger(env.seq) || env.seq < 1 || !Number.isFinite(env.ts)) return null;
     const key = yield* this.keyFor(env.e ?? 0);
-    if (!key) return null;
+    if (!key) {
+      noKey?.();
+      return null;
+    }
     const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
     if (!wellFormed(p)) {
       if (p !== null) this.ch.malformed.add(env.seq);
@@ -211,6 +214,12 @@ export class ChannelHistory {
     }
     return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
   });
+
+  private waitForKey(env: Envelope): void {
+    const e = env.e ?? 0;
+    this.ch.keyless.add(env.seq);
+    if (Number.isSafeInteger(e) && (e > this.ch.access.epoch || this.ch.access.keys[String(e)])) this.ch.unopened.set(env.seq, e);
+  }
 
   keyFor(e: number): Effect.Effect<string | undefined, never, Relay> {
     return Effect.gen({ self: this }, function* () {
