@@ -183,6 +183,7 @@ export async function postLine(from: Posting, where: Where, text: string, extras
   const id = opts.id ?? newSendId()
   const landed = new Set(messages.map((m) => m.seq))
   const change = (by: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, by)
+  let found = opts.dm
   const next = pendingOf(key, where, body, id, opts)
   change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
   try {
@@ -193,6 +194,8 @@ export async function postLine(from: Posting, where: Where, text: string, extras
       await (opts.dm?.kind === "room" ? intoDm(state, opts.dm.room, stays) : stays())
       if (where.kind !== "dm") return sendWhole(from, where, body, id, opts)
       const way = await dmWayFor(from, where.with, opts.dm)
+      found = way
+      opts.onWay?.(way)
       change((list) => list.map((p) => (p.key === key ? { ...p, dm: way } : p)))
       return sendWhole(from, where, body, id, { ...opts, dm: way })
     })
@@ -207,7 +210,7 @@ export async function postLine(from: Posting, where: Where, text: string, extras
       throw err
     }
     change((list) => list.filter((p) => p.key !== key))
-    if (opts.block && opts.docLine) takeBack(roomId, next, opts.block.id, why, giveBackBlock)
+    if (opts.block && opts.docLine) takeBack(roomId, { ...next, ...(found ? { dm: found } : {}) }, opts.block.id, why, giveBackBlock)
     const images = opts.images ?? []
     const inPlace = !!opts.block || !!opts.keptInBox
     from.refused(inPlace ? why : backWords(why, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length), inPlace)

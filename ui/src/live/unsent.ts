@@ -3,7 +3,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { limitWords, refusal } from "~/live/refused"
-import { isUpload, type BlockFiles, type SendExtras, type Where } from "~/model"
+import { isUpload, type BlockFiles, type DmWay, type SendExtras, type Where } from "~/model"
 
 type Shelf = Pick<Storage, "getItem" | "setItem">
 
@@ -139,6 +139,7 @@ const dropUnsent = (room: string, key: number): Pending[] => changeUnsent(room, 
 function dropLine(room: string, p: Pending, takeOut: (block: string) => boolean): void {
   const rest = (list: Pending[]) => list.filter((x) => x.key !== p.key)
   const settled = !p.block || takeOut(p.block.id)
+  if (!settled && p.gone) return
   changeUnsent(room, (list) => (settled ? rest(list) : [...rest(list), { ...p, failed: p.failed ?? "", held: true, gone: true }]))
 }
 
@@ -203,11 +204,20 @@ export function takeBack(room: string, p: Pending, block: string, why: string, g
 export async function retryIn(room: string, key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>, giveBack: (block: string) => boolean): Promise<number> {
   const list = unsentIn(room)
   const p = list.find((x) => x.key === key)
+  let dm = p?.dm
+  const onWay = (way: DmWay) => {
+    dm = way
+  }
   try {
-    return await retryUnsent(list, key, (gone) => void dropUnsent(room, gone), post)
+    return await retryUnsent(
+      list,
+      key,
+      (gone) => void dropUnsent(room, gone),
+      (where, text, extras) => post(where, text, { ...extras, onWay })
+    )
   } catch (err) {
     const why = refusal(err)
-    if (p?.block && why !== null) takeBack(room, p, p.block.id, why, giveBack)
+    if (p?.block && why !== null) takeBack(room, { ...p, ...(dm ? { dm } : {}) }, p.block.id, why, giveBack)
     throw err
   }
 }

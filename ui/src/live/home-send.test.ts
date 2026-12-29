@@ -106,8 +106,15 @@ test("a refused line of a doc that is closed by then is listed with the reason, 
   await expect(post(new Rejected("no"), { ...line, docLine: true })).rejects.toThrow("no")
   const waits = unsentIn("r")
   expect(waits).toMatchObject([{ text: "the plan", where: direct, failed: "no", held: true }])
-  expect(resendOf(waits[0]!)).toMatchObject(line)
+  expect(resendOf(waits[0]!)).toMatchObject({ ...line, dm: { kind: "room", room: "d1" } })
   expect(drafts.get(box)).toBeUndefined()
+})
+
+test("a retried line that is refused, with its doc closed, keeps the private room it went to", async () => {
+  changeUnsent("r", () => [{ key: 1, where: direct, text: "the plan", at: Date.now(), failed: "offline", ...line } as Pending])
+  const again = (_: Where, _text: string, extras: SendExtras) => post(new Rejected("no"), extras)
+  await expect(retryIn("r", 1, again, () => false)).rejects.toThrow("no")
+  expect(resendOf(unsentIn("r")[0]!)).toMatchObject({ ...line, dm: { kind: "room", room: "d1" } })
 })
 
 test("a refused line of a doc that is open goes back there and isn't listed", async () => {

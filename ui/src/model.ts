@@ -826,6 +826,7 @@ export interface SendExtras {
   keptInBox?: true
   docLine?: true
   dm?: DmWay
+  onWay?: (dm: DmWay) => void
 }
 
 export interface Folder {
