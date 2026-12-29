@@ -3580,7 +3580,7 @@ button.v2-step-line:hover,
 .v2-index-name {
   grid-area: name;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: clip;
   font: 400 var(--t-index) / 1.1 var(--display);
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
