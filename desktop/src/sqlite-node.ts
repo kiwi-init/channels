@@ -25,3 +25,5 @@ export const nodeSql: Sql = {
     return wrap(db);
   },
 };
+
+export const openFile = (file: string): Db => wrap(new DatabaseSync(file));

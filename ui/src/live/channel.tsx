@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { outcomesOf, scoresOf } from "@kiwi/core/outcomes.ts"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
@@ -70,6 +70,7 @@ import { loadUsage, showLimit } from "~/usage/store"
 import { backWords, composerKey, giveBack } from "~/chat/drafts"
 import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
+import { useShown } from "~/live/shown"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
@@ -122,16 +123,6 @@ function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Whe
   const { block, ...rest } = opts
   const th = state.docs.get(docThread(where.kind === "dm" ? dmPlace(me, where.with) : where))
   return th ? { ...rest, block: { th, id: block.id } } : rest
-}
-
-function useShown(): boolean {
-  return useSyncExternalStore(
-    (l) => {
-      document.addEventListener("visibilitychange", l)
-      return () => document.removeEventListener("visibilitychange", l)
-    },
-    () => !document.hidden
-  )
 }
 
 const nameOf = (item: { name: string }): string => item.name

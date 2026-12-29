@@ -52,6 +52,7 @@ pub mod sock;
 pub mod store;
 pub mod supervised;
 mod turn_reason;
+mod waits;
 pub mod wake_log;
 mod wake_pane;
 #[cfg(windows)]
@@ -224,6 +225,13 @@ impl Shared {
             .unwrap()
             .get(&(channel.to_string(), agent.to_string()))
             .cloned()
+    }
+
+    pub fn close_seat(&self, alias: &str, agent: &str) {
+        let key = (alias.to_string(), agent.to_string());
+        self.agents.lock().unwrap().remove(&key);
+        self.sessions.lock().unwrap().remove(&key);
+        let _ = self.store.drop_agent(alias, agent);
     }
 
     /// Start an agent's task from its stored row.
@@ -458,6 +466,8 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
+    #[cfg(all(test, unix))]
+    clock: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) fn log(line: impl AsRef<str>) {
@@ -583,7 +593,7 @@ impl Daemon {
         }
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
-        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
         drop(starting);
         Ok(Daemon {
@@ -591,6 +601,8 @@ impl Daemon {
             sock,
             stopped,
             _lock: lock,
+            #[cfg(all(test, unix))]
+            clock: Some(_clock),
         })
     }
 

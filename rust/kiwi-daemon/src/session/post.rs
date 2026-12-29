@@ -335,6 +335,12 @@ impl Session {
             sending.task = None;
             sending.dm = false;
         }
+        let about = match parent.as_ref().map(|p| &p.place) {
+            Some(Place::Task { task }) => Some(*task),
+            Some(_) => None,
+            None => sending.task,
+        };
+        sending.on = self.speaks_on(store, &state, about).await;
         if let Some(parent) = &parent {
             parent.stay(&state, &me, &mut sending)?;
         }
@@ -407,6 +413,11 @@ impl Session {
         replying.kind = Some(kind.into());
         replying.re = Some(vec![seq]);
         replying.side = true;
+        let about = match &parent.place {
+            Place::Task { task } => Some(*task),
+            _ => None,
+        };
+        replying.on = self.speaks_on(store, &state, about).await;
         replying.room = room;
         parent.stay(&state, &me, &mut replying)?;
         let general = goes_to_general(None, false, None, Some(&parent));

@@ -92,10 +92,12 @@ impl Fake {
                             r["ok"] = true.into();
                         }
                         let stops = r["ok"] == true && (verb == "stop" || r["stopping"] == true);
-                        let _ = w.write_all(format!("{r}\n").as_bytes());
                         if stops {
                             stopped.store(true, Ordering::SeqCst);
                             drop(files.lock().unwrap().take());
+                        }
+                        let _ = w.write_all(format!("{r}\n").as_bytes());
+                        if stops {
                             let _ = UnixStream::connect(&sock);
                             return;
                         }
@@ -303,13 +305,16 @@ fn hook_lost_midway(event: &str) -> (std::process::Output, Fake) {
         while old.asked("hook") == 0 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(old.asked("hook"), 1);
         assert!(home.run("daemon stop").status.success());
         assert!(old.stopped());
         let new = Fake::start(&home, "0.0.0", true, |req, _| {
             (req["verb"] == "hook")
                 .then(|| json!({ "answers": [{ "kind": "raw", "text": "a message" }] }))
         });
-        (hook.join().unwrap(), new)
+        let said = hook.join().unwrap();
+        assert_eq!(old.asked("hook"), 1);
+        (said, new)
     })
 }
 
@@ -326,4 +331,27 @@ fn a_listen_hook_that_loses_its_daemon_asks_the_next_one() {
 fn a_permission_is_not_asked_twice() {
     let (o, new) = hook_lost_midway("permission");
     assert_eq!(new.asked("hook"), 0, "{}", said(&o));
+}
+
+#[test]
+fn a_command_says_how_many_reads_the_daemon_had_counted_when_it_started() {
+    let home = Home::new();
+    let _fake = Fake::start(&home, "0.0.0", true, |req, _| {
+        (req["path"] == json!(["lock"]))
+            .then(|| json!({ "text": format!("reads {}", req["env"]["CHANNELS_READS"]) }))
+    });
+    let says = |reads: &str| {
+        let o = home
+            .command("lock")
+            .env("CHANNELS_READS", "999")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), reads);
+    };
+    says("reads \"none\"");
+    write(&home.kiwi().join("reads"), "gen 12\n");
+    says("reads \"gen 12\"");
+    std::fs::remove_file(home.kiwi().join("reads")).unwrap();
+    std::fs::create_dir(home.kiwi().join("reads")).unwrap();
+    says("reads \"unreadable\"");
 }

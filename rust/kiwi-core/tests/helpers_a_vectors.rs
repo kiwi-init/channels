@@ -21,6 +21,8 @@ use kiwi_core::steps::{
     parse_span, span_text, wait_from_older, well_formed_step_edit, well_formed_step_landed,
     well_formed_step_spec, well_formed_step_specs,
 };
+use kiwi_core::task_place::is_task_place;
+use kiwi_core::task_snapshot::{SnapshotFacts, same_facts, well_formed_snapshot};
 use kiwi_core::wire::{Card, Kind};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -316,6 +318,34 @@ fn steps_match_typescript() {
             "wellFormedStepLanded({})",
             c[0]
         );
+    }
+    for c in cases("folders") {
+        let head = "a".repeat(40);
+        let place = json!({ "computer": "c", "path": c[0], "branch": null, "head": head });
+        assert_eq!(is_task_place(&place), c[1], "isTaskPlace({})", c[0]);
+        let facts =
+            json!({ "path": c[0], "branch": null, "head": head, "subject": "s", "dirty": [] });
+        assert_eq!(
+            well_formed_snapshot(facts.as_object().unwrap()),
+            c[2],
+            "wellFormedSnapshot({})",
+            c[0]
+        );
+        let at = |path: &Value| SnapshotFacts {
+            path: s(path).to_owned(),
+            branch: None,
+            head: head.clone(),
+            subject: "s".to_owned(),
+            dirty: vec![],
+            more: None,
+            base: None,
+        };
+        let same: Vec<Value> = cases("folders")
+            .iter()
+            .map(|other| other[0].clone())
+            .filter(|other| same_facts(&at(&c[0]), &at(other)))
+            .collect();
+        assert_eq!(json!(same), c[3], "sameFacts({})", c[0]);
     }
     for c in cases("spans") {
         assert_eq!(opt(parse_span(s(&c[0]))), c[1], "parseSpan({})", c[0]);

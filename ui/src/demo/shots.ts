@@ -14,6 +14,7 @@ export interface Shot {
   usage?: Partial<Usage>
   broken?: true
   wm?: "floating"
+  rail?: "icons"
   copyRefused?: true
 }
 
@@ -27,8 +28,13 @@ export const SHOTS: Record<string, Shot> = {
   "lead-stopped": { scenario: "lead-stopped", channel: "kiwi" },
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
   "lead-session": { scenario: "lead-session", channel: "kiwi" },
+  "lead-rest": { scenario: "lead-rest", channel: "kiwi" },
+  "no-lead": { scenario: "no-lead", channel: "kiwi" },
+  "no-rule": { scenario: "no-rule", channel: "kiwi" },
+  "no-lead-member": { scenario: "no-lead-member", channel: "kiwi" },
   "agent-session": { scenario: "agent-session", channel: "kiwi", nav: { where: { kind: "dm", with: "win" } } },
   "lead-busy": { scenario: "lead-busy", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
+  "rail-icons": { scenario: "rail-marks", channel: "kiwi", rail: "icons" },
   "side-unread": { scenario: "side-unread", channel: "kiwi" },
   "channel-broken": { ...kiwi(), broken: true },
   "linux-floating": { ...kiwi(), wm: "floating" },

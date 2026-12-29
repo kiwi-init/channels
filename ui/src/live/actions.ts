@@ -13,7 +13,7 @@ import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
-import { noteStart } from "~/live/lead-start"
+import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
@@ -238,6 +238,7 @@ export function makeActions(): Actions {
       return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
     },
     cancelCoordinator: async (code) => {
+      cancelStarts(code)
       await (await import("~/live/coordinator")).cancelStart(code)
     },
     stopAgent: (code, handle) =>

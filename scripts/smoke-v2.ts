@@ -1,19 +1,43 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { ownName } from "./perf-ui.ts";
+import { newChannel, ownName, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
+import { runCall } from "./smoke-calls.ts";
+import { isolatedHarnessEnv } from "./harness-env.ts";
 
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
+const AGENT = "bot";
+const OLD = "smoke-v2-old";
+const BEFORE = "written in the classic look";
+const FROM_AGENT = "an agent in the main chat";
+const OTHER = "helper";
+const FROM_OTHER = "another agent answering it";
+const AFTER = "still answering here";
+const ROOT = resolve(import.meta.dir, "..");
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
+const cli = join(data, "cli");
+mkdirSync(join(cli, "bin"), { recursive: true });
+for (const opener of ["open", "xdg-open"]) {
+  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(cli, "bin", opener), 0o755);
+}
+const cliEnv = {
+  KIWI_MODEL: "claude-sonnet-5-5",
+  ...isolatedHarnessEnv(process.env, join(cli, "harness")),
+  KIWI_HOME: join(cli, "home"),
+  CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
+  PATH: `${join(cli, "bin")}:${process.env.PATH}`,
+};
+const kiwi = (args: string[], limitMs = 30_000): Promise<string> => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs, name: `kiwi ${args.join(" ")}` });
 const { relay, port } = await startLocalRelay(data, DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
@@ -32,11 +56,41 @@ page.on("console", (m) => {
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
+async function letIn(channel: string, agent = AGENT): Promise<void> {
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
+  const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
+  await link.waitFor({ timeout: 15000 });
+  const code = (await link.innerText()).trim().replace(/^.*#/, "");
+  await page.keyboard.press("Escape");
+  const joining = kiwi(["join", code, channel, "--relay", BASE, "--as", agent], 90_000);
+  await page
+    .getByRole("button", { name: /^Needs you/ })
+    .first()
+    .click({ timeout: 30000 });
+  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 30000 });
+  await joining;
+}
+
+async function handLead(): Promise<void> {
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15000 });
+  await page
+    .getByRole("button", { name: new RegExp(`^${AGENT}\\b`) })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "View profile" }).click();
+  const profile = page.getByRole("dialog").filter({ has: page.getByRole("switch", { name: "Standby lead" }) });
+  await profile.getByRole("switch", { name: "Standby lead" }).click();
+  await profile.getByRole("button", { name: "Hand the lead" }).click({ timeout: 15000 });
+  await profile.getByRole("button", { name: "Hand the lead" }).waitFor({ state: "detached", timeout: 15000 });
+  await page.keyboard.press("Escape");
+}
+
 try {
   at = "first run opens the v2 look, with nothing yet";
   await page.goto(`${BASE}?v2=1`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
-  await ownName(page);
+  const owner = await ownName(page);
   const sidebar = page.getByRole("navigation", { name: "Channels" });
   await sidebar.waitFor();
   await page.getByRole("heading", { name: "Start your first channel" }).or(page.locator(".v2-empty")).first().waitFor({ timeout: 15000 });
@@ -129,6 +183,34 @@ try {
   if (await rail.getByRole("heading", { name: "Rooms" }).count()) throw new Error("the side panel still lists rooms");
   step(at);
 
+  at = "an agent joins, writes to the owner, and is handed the lead";
+  await letIn(NAME);
+  const direct = "a direct word before the lead";
+  await kiwi(["-c", NAME, "--as", AGENT, "send", "--to", `@${owner}`, direct]);
+  await handLead();
+  step(at);
+
+  at = "the orchestrator's row opens the main chat, with your direct messages in it";
+  await rail.getByRole("button", { name: "Board" }).click();
+  const lead = rail.locator(".v2-agent-open", { hasText: AGENT });
+  if (await lead.getAttribute("aria-current")) throw new Error("the orchestrator's row is highlighted on the Board");
+  await lead.click();
+  await rail.locator('.v2-agent-open[aria-current="page"]', { hasText: AGENT }).waitFor({ timeout: 5000 });
+  if (await page.locator(".v2-crumb").count()) throw new Error(`the orchestrator opened a page of its own: ${await page.locator(".v2-crumb").innerText()}`);
+  const old = page.locator(".msg", { hasText: direct });
+  await old.getByText("Direct message", { exact: true }).waitFor({ timeout: 15000 });
+  if (await old.getByRole("button", { name: "Reply", exact: true }).count()) throw new Error("a direct message in the main chat offers Reply");
+  step(at);
+
+  at = "what you type in the main chat goes to the main chat";
+  const typed = "sup from the main chat";
+  await page.locator(".compose textarea").fill(typed);
+  await page.keyboard.press("Enter");
+  const sent = page.locator(".msg:not(.is-pending)", { hasText: typed });
+  await sent.waitFor({ timeout: 15000 });
+  if (await sent.getByText("Direct message", { exact: true }).count()) throw new Error("a message typed in the main chat went to the direct conversation");
+  step(at);
+
   at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
   await rail.getByRole("button", { name: "Board" }).click();
   await page.locator(".v2-specs-new").click();
@@ -140,6 +222,74 @@ try {
   if (await spec.locator("textarea").count()) throw new Error("the spec's page has a box to write in");
   await page.reload();
   await page.locator(".v2-specs", { hasText: SAID }).waitFor({ timeout: 15000 });
+  step(at);
+
+  at = "a channel made in the classic look, with agents' messages and no orchestrator, opens on its chat";
+  await page.goto(`${BASE}?v2=0`);
+  await newChannel(page, OLD);
+  await writeBlock(page, BEFORE);
+  await page.goto(`${BASE}?v2=1`);
+  await page.locator(".v2").waitFor({ timeout: 15000 });
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  await letIn(OLD);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await letIn(OLD, OTHER);
+  await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
+  await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 15000 });
+  await page.locator(".compose textarea").fill(AFTER);
+  await page.keyboard.press("Enter");
+  await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
+  step(at);
+
+  at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";
+  await page.getByRole("button", { name: "Start orchestrator" }).click();
+  await page.getByRole("heading", { name: "Start this channel's orchestrator" }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Put away" }).click();
+  await page.reload();
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  if (await page.getByRole("button", { name: "Start orchestrator" }).count()) throw new Error("the card came back after it was put away");
+  await rail.getByRole("button", { name: "Add an agent" }).click();
+  await rail.getByRole("button", { name: "Start orchestrator" }).click();
+  await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Put away" }).click();
+  step(at);
+
+  at = "a start that never joined shows why, and Close clears it for good";
+  await page.evaluate(
+    (late) => {
+      const away = "kiwi:v2:start-away:";
+      const code = Object.keys(localStorage)
+        .find((key) => key.startsWith(away))
+        ?.slice(away.length);
+      if (!code) throw new Error("no channel has its card put away");
+      localStorage.removeItem(away + code);
+      localStorage.setItem("kiwi:v2:lead-starts", JSON.stringify({ [code]: [{ id: "late", at: late }] }));
+    },
+    Date.now() - 4 * 60_000,
+  );
+  await page.reload();
+  await page.locator(".v2-start-form .v2-new-failed").waitFor({ timeout: 15000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
+  await page.reload();
+  await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
+  step(at);
+
+  at = "agents' old messages stay once the channel has an orchestrator";
+  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead();
+  await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
   step(at);
 
   at = "Home lists the channel";

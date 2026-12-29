@@ -24,7 +24,9 @@ import { showMenu } from "~/kit/menu-open"
 import { ago, useNow } from "~/kit/time"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { seatRoot, shown } from "~/names"
-import { personGo } from "~/person-go"
+import { GENERAL, setStartCard } from "~/v2/first-ask"
+import { agentGo } from "~/v2/lead-place"
+import { wantsLead } from "~/v2/parts"
 import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
@@ -132,7 +134,7 @@ function AgentRow({
   const facts = [line.why, person.harness ? harnessName(person.harness) : undefined, person.model, person.machine].filter((f): f is string => !!f)
   const row = useRef<HTMLDivElement>(null)
   const peek = usePeek(row)
-  const target = personGo(channel, person.name)
+  const target = agentGo(channel, person.name)
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
@@ -147,7 +149,7 @@ function AgentRow({
         onClick={() => go(target)}
         onContextMenu={(e) =>
           showMenu(e, shown(person), (x) => [
-            unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],
+            unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, { kind: "dm", with: seatRoot(channel, person.name) }) }] : [],
             x.personItems({ channel, go }, person),
           ])
         }
@@ -195,7 +197,7 @@ export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts">)
   return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && endedWhy(channel, p.name, p.joined) === null))
 }
 
-export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean }) {
+export function AgentList({ channel, tray, canSpawn = true, onPick = (then) => then() }: { channel: Channel; tray?: boolean; canSpawn?: boolean; onPick?: (then: () => void) => void }) {
   const { app } = useApp()
   const agents = shownAgents(channel)
   const doing = useDoingNow(channel.code)
@@ -223,7 +225,7 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
   const shownStarting = starting.filter((s) => !hasJoined(s, hereNow, knownNow, now)).map((s) => ({ ...s, late: isLate(s, now) }))
   return (
     <>
-      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} onSpawn={spawn} />}
+      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} canSpawn={canSpawn} onSpawn={spawn} onPick={onPick} />}
       {agents.length === 0 && shownStarting.length === 0 ? (
         <p className="v2-rail-empty">{t("v2.agents.none")}</p>
       ) : (
@@ -271,11 +273,33 @@ export function spawnChips(facts: Channel["facts"]): { role: RoleName; harness: 
   })
 }
 
-function SpawnTray({ channel, starting, onSpawn }: { channel: Channel; starting: readonly Starting[]; onSpawn: (role: string, harness: SpawnHarness) => void }) {
+function SpawnTray({
+  channel,
+  starting,
+  canSpawn,
+  onSpawn,
+  onPick,
+}: {
+  channel: Channel
+  starting: readonly Starting[]
+  canSpawn: boolean
+  onSpawn: (role: string, harness: SpawnHarness) => void
+  onPick: (then: () => void) => void
+}) {
   const go = useGo()
+  const startLead = () => {
+    haptic("alignment")
+    setStartCard(channel.code, "form")
+    onPick(() => go({ to: "where", where: GENERAL }))
+  }
   return (
     <div className="v2-spawn" role="group" aria-label={t("v2.spawn.title")}>
-      {spawnChips(channel.facts).map(({ role, harness, model, effort }) => {
+      {wantsLead(channel) && (
+        <button type="button" className="v2-spawn-chip v2-spawn-lead" onClick={startLead}>
+          {t("v2.new.start")}
+        </button>
+      )}
+      {(canSpawn ? spawnChips(channel.facts) : []).map(({ role, harness, model, effort }) => {
         const count = starting.filter((s) => s.role === role).length
         return (
           <button
@@ -295,7 +319,7 @@ function SpawnTray({ channel, starting, onSpawn }: { channel: Channel; starting:
           </button>
         )
       })}
-      <button type="button" className="v2-spawn-chip is-quiet" onClick={() => go({ to: "modal", modal: { kind: "add-agent" } })}>
+      <button type="button" className="v2-spawn-chip is-quiet" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "add-agent" } }))}>
         {t("v2.spawn.more")}
       </button>
     </div>

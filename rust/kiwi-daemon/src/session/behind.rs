@@ -139,6 +139,11 @@ impl Behind {
         self.scans.clear();
     }
 
+    #[cfg(test)]
+    pub(super) fn scans(&self) -> usize {
+        self.scans.len()
+    }
+
     fn scan(&mut self, d: &Delivery) -> Option<&mut Scan> {
         self.scans
             .iter_mut()

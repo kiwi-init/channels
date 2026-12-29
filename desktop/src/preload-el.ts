@@ -2,9 +2,11 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 import type { KeysReply, KeysRequest } from "./bridge.ts";
 import { makeBridge, type Call, type CallArgs, type CallValue, type Push, type Pushes } from "./calls.ts";
-import { answered, BOOT, bootOf, CALL, DROPPED, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import { answered, BOOT, bootOf, CALL, CARRIED, DROPPED, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
 import type { KeysFrame } from "./keys-controller.ts";
 import { keysPort } from "./keys-page.ts";
+import { imagesIn } from "./old-page-images.ts";
+import { settingsIn } from "./old-page-in.ts";
 
 const boot = bootOf(ipcRenderer.sendSync(BOOT));
 
@@ -41,6 +43,10 @@ window.addEventListener(
 );
 
 if (boot && window.self === window.top) {
+  if (boot.carried) {
+    ipcRenderer.send(CARRIED, { settings: settingsIn(localStorage, boot.carried.settings) });
+    void imagesIn(indexedDB, boot.carried.images).then((images) => ipcRenderer.send(CARRIED, { images }));
+  }
   const channels = keysPort({
     session: boot.session,
     keys: async (req: KeysRequest) => answered<KeysReply>(await ipcRenderer.invoke(KEYS, req)),

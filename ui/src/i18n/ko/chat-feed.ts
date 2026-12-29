@@ -47,6 +47,7 @@ export default {
   "chat.message.edited": "편집됨",
   "chat.message.ask.lead": "{name} 님에게 묻기",
   "chat.message.edited.at": "{time}에 편집됨",
+  "chat.message.direct": "다이렉트 메시지",
   "chat.message.deleted": "삭제된 메시지입니다",
   "chat.message.not.sent": "보내지 못했습니다",
   "chat.message.not.sent.offline": "보내지 못했습니다: 연결이 없습니다",
