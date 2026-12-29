@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, readTogether, splitAsides } from "~/live/asides-from"
+import { asidesFrom, settleAsides } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
 let rooms = 0
+const none = () => ({})
 const newRoom = (): string => `asides-${++rooms}`
 
 beforeEach(() => {
@@ -21,9 +22,9 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, { main: 30 })
     expect(asidesFrom(room)).toBeUndefined()
-    splitAsides(room)
+    settleAsides(room, true, none)
     markSeenIn(room, { main: 50 })
-    splitAsides(room)
+    settleAsides(room, true, none)
     expect(asidesFrom(room)).toBe(30)
     expect(disk.get(`kiwi:asides-from:${room}`)).toBe("30")
   })
@@ -32,8 +33,8 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`task:${i}`, 1000 + i])))
     const seen = seenIn(room)
-    splitAsides(room)
-    splitAsides(room)
+    settleAsides(room, true, none)
+    settleAsides(room, true, none)
     expect(asidesFrom(room)).toBe(0)
     expect(seenIn(room)).toBe(seen)
   })
@@ -41,21 +42,19 @@ describe("from where another agent's posts count as unread in its own chat", () 
   test("before the first split none is set: it starts from what was read in the one chat", () => {
     const room = newRoom()
     markSeenIn(room, { main: 10 })
-    readTogether(room, 10)
+    settleAsides(room, false, none)
     expect(asidesFrom(room)).toBeUndefined()
     markSeenIn(room, { main: 20 })
-    splitAsides(room)
+    settleAsides(room, true, none)
     expect(asidesFrom(room)).toBe(20)
   })
 
-  test("back in one chat it moves up to what is read there, never down, and nothing is forgotten", () => {
+  test("what was read before the posts had marks of their own is taken over once", () => {
     const room = newRoom()
-    markSeenIn(room, { main: 20 })
-    splitAsides(room)
-    readTogether(room, 40)
-    readTogether(room, 30)
-    splitAsides(room)
-    expect(asidesFrom(room)).toBe(40)
-    expect(disk.get(`kiwi:asides-from:${room}`)).toBe("40")
+    disk.set(`kiwi:asides-from:${room}`, "10")
+    settleAsides(room, false, () => ({ "aside:win": 20 }))
+    settleAsides(room, true, () => ({ "aside:win": 90 }))
+    expect(seenIn(room)).toEqual({ "aside:win": 20 })
+    expect(asidesFrom(room)).toBe(10)
   })
 })

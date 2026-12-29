@@ -28,11 +28,16 @@ function ledIn(state: ChannelState, messages: readonly Wire[]): ReadonlySet<stri
 export function writtenAside(state: ChannelState, messages: readonly Wire[]): AsideOf {
   const led = ledIn(state, messages)
   const ruled = leadOnlyAt(state, messages)
-  return (m) => {
+  const known = new Map<number, string | undefined>()
+  const writer = (m: Wire): string | undefined => {
     if (m.kind === "event" || led.has(m.from) || ignored(state.trust.get(m.seq))) return undefined
     const from = state.members.get(m.from)
     if (!from || isPerson(from) || (state.placeOf.get(m.seq) ?? MAIN).kind !== "main" || shownRoomOf(state, m) !== GENERAL_ROOM) return undefined
     return ruled(m.seq) && !m.esc && !m.permission ? undefined : rootOf(m.from, state.members)
+  }
+  return (m) => {
+    if (!known.has(m.seq)) known.set(m.seq, writer(m))
+    return known.get(m.seq)
   }
 }
 

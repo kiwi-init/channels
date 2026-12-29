@@ -1,8 +1,9 @@
 import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
-import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
-import { dmPlace, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
+import { asideKey, TOGETHER_KEY } from "~/live/asides-from"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
@@ -13,6 +14,25 @@ export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me
   if (where.kind === "dm") return placeKey(dmPlace(rootOf(me, state.members), where.with))
   if (where.kind === "theirs") return placeKey(dmPlace(...where.between))
   return placeKey({ kind: "task", task: where.task })
+}
+
+export type Look = "split" | "together" | "loading"
+
+export function marksOf(state: ChannelState, where: Where, me: string, upTo: number, look: Look): Record<string, number> {
+  const here = { [seenKeyOf(state, where, me)]: upTo }
+  if (look === "together" && where.kind === "room" && where.room === GENERAL_ROOM) return { ...here, [TOGETHER_KEY]: upTo }
+  if (look !== "split" || where.kind !== "dm") return here
+  const other = state.members.get(where.with)
+  return other && !isPerson(other) ? { ...here, [asideKey(where.with)]: upTo } : here
+}
+
+export function directReadOf(state: ChannelState, me: string, seen: Readonly<Record<string, number>>): Record<string, number> {
+  const marks: Record<string, number> = {}
+  for (const m of state.members.values()) {
+    const read = isPerson(m) ? undefined : seen[placeKey(dmPlace(rootOf(me, state.members), m.name))]
+    if (read !== undefined) marks[asideKey(m.name)] = read
+  }
+  return marks
 }
 
 export function lastIn(messages: readonly Wire[], state: ChannelState, me: string, where: Where, asideOf?: AsideOf): number {

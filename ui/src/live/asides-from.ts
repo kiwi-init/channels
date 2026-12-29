@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from "react"
 import { roomSeenKey } from "@kiwi/app/rooms.ts"
-import { seenAt, seenIn } from "@kiwi/app/threads.ts"
+import { markSeenIn, seenAt, seenIn } from "@kiwi/app/threads.ts"
 import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
+
+export const TOGETHER_KEY = "asides"
+export const asideKey = (agent: string): string => `aside:${agent}`
 
 const keyOf = (room: string): string => `kiwi:asides-from:${room}`
 const known = new Map<string, number | undefined>()
@@ -32,13 +35,28 @@ function keep(room: string, from: number): void {
   for (const l of listeners) l()
 }
 
-export function splitAsides(room: string): void {
-  if (asidesFrom(room) === undefined) keep(room, seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM)))
+const ownKey = (room: string): string => `kiwi:asides-own:${room}`
+const own = new Set<string>()
+
+function firstOwn(room: string): boolean {
+  if (own.has(room)) return false
+  own.add(room)
+  try {
+    if (localStorage.getItem(ownKey(room)) !== null) return false
+    localStorage.setItem(ownKey(room), "1")
+  } catch {
+    // Without storage it lasts until the page reloads.
+  }
+  return true
 }
 
-export function readTogether(room: string, upTo: number): void {
-  const was = asidesFrom(room)
-  if (was !== undefined && upTo > was) keep(room, upTo)
+export function settleAsides(room: string, split: boolean, readBefore: () => Record<string, number>): void {
+  if (asidesFrom(room) !== undefined) {
+    if (firstOwn(room)) markSeenIn(room, readBefore())
+  } else if (split) {
+    firstOwn(room)
+    keep(room, seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM)))
+  }
 }
 
 export function useAsidesFrom(room: string): number | undefined {

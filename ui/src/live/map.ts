@@ -101,7 +101,8 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
-import { asideIn, writtenAside, type AsideOf } from "~/live/aside"
+import { asideIn, type AsideOf } from "~/live/aside"
+import { asideKey, TOGETHER_KEY } from "~/live/asides-from"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { seenAt } from "@kiwi/app/threads.ts"
@@ -298,17 +299,16 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-export function asideReadIn(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
-  const writer = writtenAside(state, messages)
-  const me = rootOf(seat, state.members)
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
+  const together = Math.max(asidesFrom, seenAt(seen, TOGETHER_KEY))
   return (m) => {
-    const agent = writer(m)
-    return agent === undefined ? undefined : Math.max(seenAt(seen, placeKey(dmPlace(me, agent))), asidesFrom)
+    const agent = m.seq > together ? writer(m) : undefined
+    return agent === undefined ? undefined : Math.max(together, seenAt(seen, asideKey(agent)))
   }
 }
 
 export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf, asideRead?: (m: Wire) => number | undefined): Room[] {
-  const skipped: number[] = []
+  const fresh: number[] = []
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
   for (const m of messages) {
@@ -317,10 +317,8 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
     if (room?.dm || room?.self || asideOf?.(m)) continue
-    if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) {
-      if (m.seq <= (asideRead?.(m) ?? Number.POSITIVE_INFINITY)) continue
-      skipped.push(m.seq)
-    }
+    if (m.seq <= (asideRead?.(m) ?? seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from))) continue
+    if (asideRead && id === GENERAL_ROOM) fresh.push(m.seq)
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
   }
@@ -332,7 +330,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     unread: unread.get(r.id) ?? 0,
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
-    ...(r.id === GENERAL_ROOM && skipped.length ? { skipped } : {}),
+    ...(asideRead && r.id === GENERAL_ROOM ? { fresh } : {}),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
   }))
 }
@@ -372,14 +370,15 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
+  const together = Math.max(asidesFrom, seenAt(seen, TOGETHER_KEY))
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     if (!other) continue
-    const mark = seenAt(seen, placeKey(dmPlace(me, other)))
+    const read = Math.max(together, seenAt(seen, asideKey(other)))
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
-    marks.set(other, mark)
-    asides.set(other, Math.max(mark, asidesFrom))
-    if (m.seq > Math.max(mark, asidesFrom)) unread.set(other, (unread.get(other) ?? 0) + 1)
+    marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
+    asides.set(other, read)
+    if (m.seq > read) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue

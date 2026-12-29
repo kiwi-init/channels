@@ -6,7 +6,7 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 
 import { asideIn } from "~/live/aside"
 import { directsOf, leftOutOf, messagesOf, roomsOf } from "~/live/map"
-import { lastIn, seenKeyOf } from "~/live/seen-place"
+import { lastIn, marksOf } from "~/live/seen-place"
 import { spotOf } from "~/live/pictures"
 import { leadChatKeeps } from "~/v2/parts"
 import { wordsRaw } from "~/words"
@@ -80,6 +80,7 @@ describe("what another agent posted where the orchestrator reads is in that agen
     expect(unread({ main: lead }, old)).toEqual([0, 1])
     const win = { kind: "dm", with: "win" } as const
     expect(lastIn(log, state, "jon", win, asideOf)).toBe(fresh)
-    expect(unread({ [seenKeyOf(state, win, "jon")]: fresh })).toEqual([1, 0])
+    expect(unread(marksOf(state, win, "jon", fresh, "split"))).toEqual([1, 0])
+    expect(unread(marksOf(state, win, "jon", fresh, "together"))).toEqual([1, 2])
   })
 })
