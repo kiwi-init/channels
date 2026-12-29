@@ -492,7 +492,7 @@ mod tests {
             ch.read(&mut wren).await;
             ch.read(&mut crow).await;
             let hidden = tail.is_some();
-            for ev in tail {
+            if let Some(ev) = tail {
                 later[0] = sealed(&ch, &ch.newer, 2, ev);
                 later[0]["e"] = json!(1);
             }
@@ -591,7 +591,7 @@ mod tests {
         ch.read(&mut wren).await;
         assert!(rests(&ch, &mut wren));
         assert!(held(&ch, &mut wren, Value::Null).await);
-        let leave = event(&ch, 4, json!({"op": "room.leave", "room": "r1"}));
+        let leave = event(&ch, 4, json!({"op": "room.leave", "id": "r1"}));
         ch.served.lock().unwrap().envs.push(leave);
         ch.asked("");
         assert!(held(&ch, &mut wren, signed(&ch, 0, hold(false))).await);
