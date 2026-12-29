@@ -411,7 +411,9 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
             ? await wakeKimi(seat, path.session, prompt)
             : path.via === "tmux-typing"
               ? await typeInto(seat, path.session, prompt).then((t) => ((retry = t.retry), t.why))
-              : await runWake(seat, wakeArgv(path.via, path.session, prompt));
+              : path.via === "claude-resume"
+                ? "only the Rust daemon resumes a sleeping Claude Code session"
+                : await runWake(seat, wakeArgv(path.via, path.session, prompt));
       if (!current(seat)) return;
       if (retry) {
         seat.clock?.rearm(attempts);

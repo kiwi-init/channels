@@ -2,6 +2,7 @@ use crate::seat_wake::Unread;
 use crate::wake_log::{self, WakeRow};
 use crate::wake_pane::Typed;
 use kiwi_core::wake::{WakeCommand, wake_argv};
+use kiwi_harness::Quiet;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::future::Future;
@@ -378,6 +379,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn home(&self) -> &Path;
     fn alias(&self) -> &str;
     fn agent(&self) -> &str;
+    fn env(&self) -> crate::hooks::procs::Env;
     fn now(&self) -> i64;
     fn take_ms(&self) -> i64;
     fn current(&self) -> bool;
@@ -386,7 +388,7 @@ pub(crate) trait World: Clone + Send + Sync + 'static {
     fn record(&self) -> impl Future<Output = Option<Value>> + Send;
     fn unread(&self) -> impl Future<Output = Option<Vec<Unread>>> + Send;
     fn exe(&self, cmd: &str) -> impl Future<Output = Result<String, String>> + Send;
-    fn run(&self, argv: Vec<String>) -> impl Future<Output = Ran> + Send;
+    fn run(&self, argv: Vec<String>, cwd: Option<PathBuf>) -> impl Future<Output = Ran> + Send;
     fn rollout(&self, thread: &str) -> impl Future<Output = Option<PathBuf>> + Send;
     fn last_turn(&self, rollout: &Path) -> impl Future<Output = LastTurn> + Send;
     fn window_restart(
@@ -628,7 +630,7 @@ pub(crate) async fn fire<W: World>(
         (Some(_), Err(why)) => Some(why),
         (Some(mut argv), Ok(exe)) => {
             argv[0] = exe;
-            ran_why(&w.run(argv).await)
+            ran_why(&w.run(argv, None).await)
         }
     };
     let at = w.now();
@@ -1064,7 +1066,7 @@ where
     }
 }
 
-async fn run_argv<S>(argv: Vec<String>, limit: Duration, spawn: S) -> Ran
+async fn run_argv<S>(argv: Vec<String>, cwd: Option<PathBuf>, limit: Duration, spawn: S) -> Ran
 where
     S: FnOnce(tokio::process::Command) -> std::io::Result<tokio::process::Child> + Send + 'static,
 {
@@ -1072,10 +1074,14 @@ where
         return Ran::NotStarted("no command".into());
     };
     let mut cmd = tokio::process::Command::new(exe);
+    cmd.quiet();
     cmd.args(rest)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     match finish(cmd, limit, spawn).await {
         Ended::Done(out) => Ran::Exited {
             code: exit_code(out.status),
@@ -1088,6 +1094,7 @@ where
 
 pub(crate) async fn probe(program: &str, args: &[&str], env: &[(&str, &str)]) -> Option<String> {
     let mut cmd = tokio::process::Command::new(program);
+    cmd.quiet();
     cmd.args(args)
         .envs(env.iter().copied())
         .stdin(std::process::Stdio::null())
@@ -1242,6 +1249,10 @@ impl World for Live {
         &self.agent
     }
 
+    fn env(&self) -> crate::hooks::procs::Env {
+        self.env.clone()
+    }
+
     fn now(&self) -> i64 {
         crate::store::now_ms()
     }
@@ -1281,8 +1292,8 @@ impl World for Live {
             .unwrap_or_else(|| Err(format!("Kiwi's look for {cmd} ended on an error")))
     }
 
-    async fn run(&self, argv: Vec<String>) -> Ran {
-        run_argv(argv, self.run_limit, spawn_child).await
+    async fn run(&self, argv: Vec<String>, cwd: Option<PathBuf>) -> Ran {
+        run_argv(argv, cwd, self.run_limit, spawn_child).await
     }
 
     async fn rollout(&self, thread: &str) -> Option<PathBuf> {
@@ -1547,6 +1558,8 @@ mod tests {
         exe: Result<String, String>,
         ran: Ran,
         runs: Vec<Vec<String>>,
+        dirs: Vec<PathBuf>,
+        env: crate::hooks::procs::Env,
         rollout: Option<PathBuf>,
         last: LastTurn,
         restart: Restart,
@@ -1585,6 +1598,8 @@ mod tests {
                         err: String::new(),
                     },
                     runs: vec![],
+                    dirs: vec![],
+                    env: std::env::vars().collect(),
                     rollout: Some(home.join("rollout.jsonl")),
                     last: LastTurn::Done { at: now - 60_000 },
                     restart: unknown("Kiwi doesn't know which window runs this Codex session"),
@@ -1655,6 +1670,9 @@ mod tests {
         fn agent(&self) -> &str {
             "claude"
         }
+        fn env(&self) -> crate::hooks::procs::Env {
+            self.get(|s| s.env.clone())
+        }
         fn now(&self) -> i64 {
             self.get(|s| s.now)
         }
@@ -1679,9 +1697,10 @@ mod tests {
         async fn exe(&self, _cmd: &str) -> Result<String, String> {
             self.get(|s| s.exe.clone())
         }
-        async fn run(&self, argv: Vec<String>) -> Ran {
+        async fn run(&self, argv: Vec<String>, cwd: Option<PathBuf>) -> Ran {
             let mut st = self.st.lock().unwrap();
             st.runs.push(argv);
+            st.dirs.extend(cwd);
             st.ran.clone()
         }
         async fn rollout(&self, _thread: &str) -> Option<PathBuf> {
@@ -2177,6 +2196,47 @@ mod tests {
         assert_eq!(fake.get(|s| s.runs.len()), 2);
     }
 
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sleeping_claude_session_is_resumed_once_in_its_own_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let bin = home.join("claude");
+        let lists = |pid: Option<u32>| {
+            let row =
+                json!({ "kind": "background", "sessionId": "bg-1", "cwd": "/work", "pid": pid });
+            std::fs::write(home.join("rows.json"), json!([row]).to_string()).unwrap();
+        };
+        lists(None);
+        std::fs::write(&bin, "#!/bin/sh\n/bin/cat \"${0%/*}/rows.json\"\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bind(
+            home,
+            json!({ "alias": "test", "as": "claude", "harness": "claude", "session": "bg-1" }),
+        );
+        let fake = Fake::new(home);
+        fake.set(|s| s.env = [("PATH".into(), home.to_string_lossy().into_owned())].into());
+        let books = Books::default();
+        assert!(crate::seat_wake::wake(&fake, &books, messages(&[7]), 0).await);
+        let exe = bin.to_string_lossy().into_owned();
+        let want = [exe.as_str(), "--resume", "bg-1", "--bg", &prompt()].map(str::to_owned);
+        assert_eq!(fake.get(|s| s.runs.clone()), vec![want.to_vec()]);
+        assert_eq!(fake.get(|s| s.dirs.clone()), vec![PathBuf::from("/work")]);
+        let logged = rows(home);
+        assert_eq!(
+            logged[0][1..],
+            ["test", "claude", "claude-resume", "1", "ok", "", "0"]
+        );
+        let twin = (fake.clone(), Books::default());
+        assert!(crate::seat_wake::wake(&twin.0, &twin.1, messages(&[7]), 0).await);
+        assert_eq!(fake.get(|s| s.runs.len()), 1, "its seat in another channel");
+        lists(Some(4242));
+        assert!(!crate::seat_wake::wake(&fake, &books, messages(&[8]), 0).await);
+        assert_eq!(fake.get(|s| s.runs.len()), 1);
+        assert_eq!(rows(home).len(), 2);
+    }
+
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_busy_pane_is_tried_again_until_it_takes_the_wake() {
         let dir = tempfile::tempdir().unwrap();
@@ -2307,11 +2367,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let live = live(dir.path(), WAKE_RUN);
         let ran = live
-            .run(vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "echo boom >&2; exit 4".into(),
-            ])
+            .run(
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    "echo boom >&2; exit 4".into(),
+                ],
+                None,
+            )
             .await;
         assert_eq!(
             ran,
@@ -2321,8 +2384,11 @@ mod tests {
             }
         );
         assert!(matches!(
-            live.run(vec![dir.path().join("none").to_string_lossy().into_owned()])
-                .await,
+            live.run(
+                vec![dir.path().join("none").to_string_lossy().into_owned()],
+                None
+            )
+            .await,
             Ran::NotStarted(_)
         ));
     }
@@ -2335,11 +2401,14 @@ mod tests {
         let limit = Duration::from_millis(300);
         let started = std::time::Instant::now();
         let ran = live(dir.path(), limit)
-            .run(vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                format!("echo $$ > {}; exec sleep 30", pid_file.display()),
-            ])
+            .run(
+                vec![
+                    "/bin/sh".into(),
+                    "-c".into(),
+                    format!("echo $$ > {}; exec sleep 30", pid_file.display()),
+                ],
+                None,
+            )
             .await;
         assert_eq!(ran, Ran::Late(limit));
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -2379,12 +2448,17 @@ mod tests {
         let started = std::time::Instant::now();
         let spawned = Arc::new(Mutex::new(None::<u32>));
         let seen = spawned.clone();
-        let ran = run_argv(vec!["/bin/sleep".into(), "30".into()], limit, move |cmd| {
-            std::thread::sleep(Duration::from_millis(1_500));
-            let child = spawn_child(cmd)?;
-            *seen.lock().unwrap() = child.id();
-            Ok(child)
-        })
+        let ran = run_argv(
+            vec!["/bin/sleep".into(), "30".into()],
+            None,
+            limit,
+            move |cmd| {
+                std::thread::sleep(Duration::from_millis(1_500));
+                let child = spawn_child(cmd)?;
+                *seen.lock().unwrap() = child.id();
+                Ok(child)
+            },
+        )
         .await;
         assert_eq!(ran, Ran::Late(limit));
         assert!(started.elapsed() < Duration::from_secs(1));

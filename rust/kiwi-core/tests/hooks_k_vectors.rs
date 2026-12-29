@@ -668,6 +668,7 @@ fn made_up_inputs_match_typescript() {
             harness_session: rec["harnessSession"].as_str().map(str::to_owned),
             served: rec["served"].as_bool().unwrap_or(false),
             held: rec["held"].as_bool().unwrap_or(false),
+            asleep: false,
             tmux_pane: rec["tmux"]["pane"].as_str().map(str::to_owned),
         });
         let ext = WakeExtensions {
