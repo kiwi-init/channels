@@ -29,6 +29,7 @@ function fromPs(pid: number): ProcInfo | null {
 }
 
 export function procInfo(pid: number): ProcInfo | null {
+  if (process.platform === "win32") return null;
   return process.platform === "linux" ? fromProc(pid) : fromPs(pid);
 }
 
@@ -62,6 +63,7 @@ function argsFromPs(pid: number): readonly string[] | null {
 }
 
 export function procArgs(pid: number): readonly string[] | null {
+  if (process.platform === "win32") return null;
   return process.platform === "linux" ? argsFromProc(pid) : argsFromPs(pid);
 }
 

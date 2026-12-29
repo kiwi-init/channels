@@ -41,7 +41,7 @@ export function versionIn(text: string): string | null {
 async function runVersion(path: string, PATH: string): Promise<string | null> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const child = Bun.spawn([path, "--version"], { env: { ...process.env, PATH }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([path, "--version"], { env: { ...process.env, PATH }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
     const text = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]).then(([out, err]) => `${out}\n${err}`.trim());
     const late = new Promise<null>((resolve) => {
       timer = setTimeout(() => {

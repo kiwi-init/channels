@@ -62,6 +62,7 @@ export function bootId(platform: NodeJS.Platform = process.platform): string | n
 }
 
 export function processStart(pid: number): string | null {
+  if (process.platform === "win32") return null;
   try {
     return existsSync("/proc/self/stat") ? linuxStart(pid) : psStart(pid);
   } catch {
