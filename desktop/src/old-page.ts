@@ -16,6 +16,7 @@ export interface OldPlace {
 
 export interface OldRead extends Carried {
   done: Part[];
+  late: boolean;
   problems: string[];
 }
 
@@ -27,6 +28,7 @@ const PARTITION = "default";
 const MARK = "old-page.json";
 const SCRATCH = "old-page";
 const DEEPEST = 8;
+const LATE_STARTS = 3;
 const OLDER_SETTINGS = `${ORIGIN_NAME}.localstorage`;
 const BUSY = new Set(["EBUSY", "EPERM", "EACCES", "ETXTBSY"]);
 
@@ -53,22 +55,29 @@ export function oldPlaces(identifier: string, channel: string, platform: NodeJS.
 
 export const oldPlaceAt = (dir: string): OldPlace => ({ engine: fs.existsSync(path.join(dir, "Local Storage")) ? "chromium" : "webkit", dir });
 
-export function partsLeft(dataDir: string): Part[] {
+function markIn(dataDir: string): { done: Part[]; late: number } {
   try {
     const mark: unknown = JSON.parse(fs.readFileSync(path.join(dataDir, MARK), "utf8"));
-    const done = mark && typeof mark === "object" && "done" in mark && Array.isArray(mark.done) ? mark.done : [];
-    return PARTS.filter((p) => !done.includes(p));
+    if (!mark || typeof mark !== "object") return { done: [], late: 0 };
+    const done = "done" in mark && Array.isArray(mark.done) ? mark.done : [];
+    return { done: PARTS.filter((p) => done.includes(p)), late: "late" in mark && typeof mark.late === "number" ? mark.late : 0 };
   } catch {
     // No mark yet, or one that doesn't read: nothing is known to have come over.
-    return [...PARTS];
+    return { done: [], late: 0 };
   }
 }
 
-export function markDone(dataDir: string, parts: readonly Part[]): void {
-  const left = partsLeft(dataDir);
-  const done = PARTS.filter((p) => !left.includes(p) || parts.includes(p));
+export function partsLeft(dataDir: string): Part[] {
+  const { done } = markIn(dataDir);
+  return PARTS.filter((p) => !done.includes(p));
+}
+
+export function markStart(dataDir: string, { done, late }: Pick<OldRead, "done" | "late">): void {
+  const was = markIn(dataDir);
+  const lateStarts = was.late + (late ? 1 : 0);
+  const now = PARTS.filter((p) => was.done.includes(p) || done.includes(p) || lateStarts >= LATE_STARTS);
   const file = path.join(dataDir, MARK);
-  fs.writeFileSync(`${file}.new`, `${JSON.stringify({ done })}\n`, { mode: 0o600 });
+  fs.writeFileSync(`${file}.new`, `${JSON.stringify({ done: now, ...(lateStarts ? { late: lateStarts } : {}) })}\n`, { mode: 0o600 });
   fs.renameSync(`${file}.new`, file);
 }
 
@@ -162,7 +171,7 @@ function imagesIn(db: Db): { rows: [string, unknown][]; unread: number } {
 }
 
 export function readWebkit(open: OpenFile, dir: string, scratch: string, parts: readonly Part[]): OldRead {
-  const read: OldRead = { settings: [], images: [], done: [], problems: [] };
+  const read: OldRead = { settings: [], images: [], done: [], late: false, problems: [] };
   const part = (name: Part, files: readonly string[], take: (db: Db) => void): void => {
     if (!parts.includes(name)) return;
     let busy = false;

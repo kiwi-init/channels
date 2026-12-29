@@ -42,7 +42,7 @@ import { catchMainErrors, logFile, logMainError, logMainLine } from "./main-log.
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
 import { carriedInOf, carriedLine } from "./old-page-carry.ts";
 import { readOldPage } from "./old-page-el.ts";
-import { markDone, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./old-page.ts";
+import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./old-page.ts";
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
@@ -135,7 +135,7 @@ function carriedOver(raw: unknown): void {
   oldPage = null;
   if (was.settings.length || was.images.length) logMainLine(carriedLine(got));
   session.defaultSession.flushStorageData();
-  markDone(dataDir, was.done);
+  markStart(dataDir, { late: was.late, done: got.images.refused ? was.done.filter((p) => p !== "images") : was.done });
 }
 
 function keepMenuEntry(): void {
