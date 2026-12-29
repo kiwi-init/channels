@@ -35,7 +35,7 @@ describe("which jobs CI runs (T5174)", () => {
 
   test("Mac jobs run only when named: no pull request, stamp PR or push waits for a Mac", () => {
     expect(picked(plan({ EVENT: "pull_request", TITLE: "kiwi 2026.12.0-rc.2" }))).toEqual(["static", "test-unit"]);
-    for (const job of ["desktop-mac", "cli-macos"]) expect(picked(plan({ EVENT: "push" }))).not.toContain(job);
+    for (const job of ["desktop-mac", "cli-macos", "update-keeps-mac"]) expect(picked(plan({ EVENT: "push" }))).not.toContain(job);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-mac,cli-macos" }))).toEqual(["desktop-mac", "cli-macos"]);
   });
 
@@ -44,7 +44,7 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros" }))).toEqual(["desktop-linux", "desktop-distros"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros", RELEASE: "2026.12.7" }))).toEqual(["desktop-distros"]);
     const push = plan({ EVENT: "push" });
-    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["desktop-mac", "cli-macos", "shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
+    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["desktop-mac", "cli-macos", "shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack", "update-keeps-mac"]);
     const unnamed = picked(plan({ EVENT: "workflow_dispatch", JOBS: "" }));
     expect(unnamed).not.toContain("desktop-distros");
     expect(unnamed).not.toContain("shots");

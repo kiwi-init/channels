@@ -657,7 +657,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-26, platform: mac, arch: arm64, released: "*-mac-arm64.zip" }
           - { os: ubuntu-24.04, platform: linux, arch: x64, released: "*-linux-x86_64.AppImage" }
           - { os: windows-2025, platform: win, arch: x64, released: "*-windows-x64-Setup.zip" }
     defaults:
@@ -710,11 +709,8 @@ jobs:
           else echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts; fi
 
       - name: Updating the released app loses no account, channel, setting or draft
-        env:
-          REHEARSAL: ${{ inputs.rehearsal }}
         run: |
-          any=(); [ "$REHEARSAL" != true ] || any=(--unsigned)
-          run=(bun desktop/scripts/update-keeps.ts "${any[@]}" old/${{ matrix.released }} new/${{ matrix.released }} released shots)
+          run=(bun desktop/scripts/update-keeps.ts old/${{ matrix.released }} new/${{ matrix.released }} released shots)
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash desktop/scripts/update-keeps/desk-linux.sh "${run[@]}"
           else

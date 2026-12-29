@@ -9,16 +9,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright-core";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
-import { keychainKey, readyMark, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
+import { keychainKey, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
 import { shellDataDir } from "../src/store-sealed.ts";
 import { signedLikeThisApp } from "../src/signer.ts";
 import { RELEASE_ID } from "./bundle-ids.ts";
 import desktopPackage from "../package.json" with { type: "json" };
 
-const USAGE = "usage: bun desktop/scripts/update-keeps.ts [--unsigned] <the released app's file> <the new app's file> <a checkout of the released version> <a folder for screenshots>";
-const args = process.argv.slice(2);
-const unsignedOk = args.includes("--unsigned");
-const [oldFile, newFile, released, shots] = args.filter((a) => a !== "--unsigned").map((f) => path.resolve(f));
+const USAGE = "usage: bun desktop/scripts/update-keeps.ts <the released app's file> <the new app's file> <a checkout of the released version> <a folder for screenshots>";
+const [oldFile, newFile, released, shots] = process.argv.slice(2).map((f) => path.resolve(f));
 if (!oldFile || !newFile || !released || !shots) throw new Error(USAGE);
 
 const NAME = "ana";
@@ -201,13 +199,6 @@ function mac(): Desk {
   const teamOf = (at: string): string | null => /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(must("codesign", ["-dv", at], "reading the signature"))?.[1] ?? null;
   const stage = path.join(tmp, "stage");
   const next = path.join(stage, "Channels.app");
-  const storeKey = randomBytes(32).toString("base64");
-  let unsigned = false;
-  let partitions = "";
-  const anyone = (service: string, account: string, secret: string): void => {
-    must("security", ["add-generic-password", "-A", "-s", service, "-a", account, "-w", secret, keychain], `keeping ${account}`);
-    must("security", ["set-generic-password-partition-list", "-S", partitions, "-s", service, "-a", account, "-k", "", keychain], `opening ${account} to the app`);
-  };
   return {
     hands: () => {
       const bin = path.join(tmp, "hands");
@@ -219,8 +210,7 @@ function mac(): Desk {
       must("ditto", ["-x", "-k", oldFile!, "/Applications"], "installing the released app");
       fs.mkdirSync(stage);
       must("ditto", ["-x", "-k", newFile!, stage], "unpacking the update");
-      unsigned = teamOf(next) === null;
-      if (unsigned && !unsignedOk) throw new Error("the new app isn't signed with a Developer ID, and only --unsigned lets that pass");
+      if (teamOf(next) === null) throw new Error("the new app isn't signed with a Developer ID, so macOS wouldn't let it read what the released app kept");
     },
     useRelay: async (relay) => {
       must("security", ["create-keychain", "-p", "", keychain], "making a keychain");
@@ -229,10 +219,9 @@ function mac(): Desk {
       must("security", ["list-keychains", "-d", "user", "-s", keychain], "using the keychain");
       must("security", ["default-keychain", "-d", "user", "-s", keychain], "using the keychain");
       const password = randomBytes(16).toString("base64");
-      const cdhash = /^CDHash=([0-9a-f]+)$/m.exec(must("codesign", ["-dvvv", next], "reading the new app's hash"))?.[1] ?? "";
-      partitions = `apple-tool:,teamid:${teamOf(app) ?? ""}${unsigned ? `,cdhash:${cdhash}` : ""}`;
-      anyone("kiwi-desktop Safe Storage", "kiwi-desktop Key", password);
-      if (unsigned) anyone(RELEASE_ID, "store-key", storeKey);
+      const item = ["-s", "kiwi-desktop Safe Storage", "-a", "kiwi-desktop Key"];
+      must("security", ["add-generic-password", "-A", ...item, "-w", password, keychain], "keeping the older store's key");
+      must("security", ["set-generic-password-partition-list", "-S", `apple-tool:,teamid:${teamOf(app) ?? ""}`, ...item, "-k", "", keychain], "opening the older store's key to the app");
       const { createCipheriv, pbkdf2Sync } = await import("node:crypto");
       const cipher = createCipheriv("aes-128-cbc", pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1"), Buffer.alloc(16, 0x20));
       const older = path.join(home, "Library", "Application Support", "kiwi-desktop");
@@ -243,14 +232,8 @@ function mac(): Desk {
     oldMain: (line) => /Channels\.app\/Contents\/MacOS\/bun .*main\.js/.test(line),
     update: async () => {
       await sameName();
-      if (unsigned) {
-        must("security", ["delete-generic-password", "-s", RELEASE_ID, "-a", "store-key-ready", keychain], "taking the ready mark back");
-        anyone(RELEASE_ID, "store-key-ready", readyMark(storeKey));
-        say("NOT CHECKED: this build has no Developer ID, so this run opened the store key to it, and can't tell if macOS would, or if the released app would take the update");
-      } else {
-        if (!(await signedLikeThisApp(app, next))) throw new Error("the released app would refuse the update: it isn't signed like the released app");
-        say("the released app's signature check takes the update");
-      }
+      if (!(await signedLikeThisApp(app, next))) throw new Error("the released app would refuse the update: it isn't signed like the released app");
+      say("the released app's signature check takes the update");
       const { swapScript } = await releasedModule<{ swapScript: (plan: Record<string, unknown>) => string }>("update-asset.ts");
       const script = path.join(stage, "swap.sh");
       const marker = path.join(tmp, "update-failed");

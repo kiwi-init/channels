@@ -148,13 +148,15 @@ already asks for:
 - **Fuses**: RunAsNode, NODE_OPTIONS and inspect arguments are off; asar integrity and only-from-asar are on.
 - **Environment**: test and dev builds read `KIWI_EL_*`; a release build ignores all of it.
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
-- **Updating from the released app** (`release-build.yml`, job `update-keeps`): `scripts/update-keeps.ts` installs the
-  last stable Electrobun app (`RELEASED_STABLE`) on Mac, Windows and Linux and makes an account, a channel, a message,
-  three settings and a draft with an image through the app's own window. It puts the new build in place with that
-  version's own install step (on Windows, the new installer), starts it twice, and fails if anything is missing.
-  Publishing waits for it. It doesn't cover the download, or the signature on `SHA256SUMS`. A rehearsal's Mac build has no Developer ID, so
-  there it runs with `--unsigned`: it opens the store key to the build itself and skips the released app's signature check.
-  It replaces the keychain, the app and its data and takes over the screen, so it runs only with `CI=true`, on a throwaway machine.
+- **Updating from the released app**: `scripts/update-keeps.ts` installs the last stable Electrobun app
+  (`RELEASED_STABLE` in `release-build.yml`) and makes an account, a channel, a message, three settings and a draft with
+  an image through the app's own window. It puts the new build in place with that version's own install step (on Windows,
+  the new installer), starts it twice, and fails if anything is missing. It doesn't cover the download, or the signature
+  on `SHA256SUMS`. It replaces the keychain, the app and its data and takes over the screen, so it runs only with
+  `CI=true`, on a throwaway machine.
+  - Linux and Windows: the job `update-keeps` in `release-build.yml`. Publishing waits for it.
+  - Mac: by hand, between two published versions, because only a signed app can read what the released one kept in the
+    keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.13-rc.2`. No release waits for it.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
 
