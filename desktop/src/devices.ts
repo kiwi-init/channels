@@ -267,7 +267,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     }
     let set: ListSet = { ...held(), links: ours };
     if (!kept.length) {
-      await client.publish(ours);
+      if ((await client.publish(ours)) === "branch") set = await followRelay(client, set, device);
     } else {
       if (!heard) {
         await readList(kept);

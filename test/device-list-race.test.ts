@@ -88,7 +88,7 @@ const laterList = async (a: App): Promise<DeviceLink[]> => {
 };
 
 const accountCall = async (name: string, by: Identity, links: DeviceLink[]) => {
-  const text = JSON.stringify({ links });
+  const text = JSON.stringify({ links, beside: true });
   const token = await signRequest(by, accountScope(`dev_${name}`), "PUT", "/v1/account", text);
   return fetch(`${server.url.origin}/v1/account`, { method: "PUT", headers: { "x-human-token": `dev:${name}`, authorization: `Bearer ${token}` }, body: text });
 };
@@ -111,6 +111,33 @@ test("a removal that lands beside the kept list ends up on the kept list, and no
   expect(racing.held.links.slice(0, theirs.length)).toEqual(theirs);
   expect(racing.held.branches).toEqual([]);
   expect(await racing.host.news()).toMatchObject({ links: racing.held.links });
+});
+
+test("a list with a removal, sent to an account another app fills first, stays beside the list that app sent", async () => {
+  const [one, two] = await twoDesktops("dev:filled");
+  const other = await box();
+  await one.host.addComputer(other);
+  await two.host.poll();
+  const base = one.held.links;
+  const read = await readDeviceList(base);
+  if (!read.ok) throw new Error(read.why);
+  const removal = await laterList({ ...one, held: { ...one.held, links: [...base, await nextLink(read.list, one.held.device!, { op: "revoke", device: other.pk })] } });
+  const theirs = await laterList(two);
+  expect(theirs.length).toBeLessThan(removal.length);
+  let first = true;
+  const meanwhile = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (first && init?.method === "PUT" && String(input).endsWith("/v1/account")) {
+      first = false;
+      expect((await accountCall("empty", two.held.device!, theirs)).status).toBe(204);
+    }
+    return fetch(input, init);
+  }) as typeof fetch;
+  const late = app("dev:empty", one.person, one.held.device, removal, meanwhile);
+  await late.host.list();
+  expect(first).toBe(false);
+  expect(late.held.links).toEqual(theirs);
+  expect(late.held.branches).toEqual([removal]);
+  expect(await late.host.news()).toMatchObject({ links: theirs, branches: [removal] });
 });
 
 test("two desktops that forget the same device at once both succeed", async () => {

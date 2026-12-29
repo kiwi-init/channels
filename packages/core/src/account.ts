@@ -67,7 +67,7 @@ export function accountClient(relay: string, token: () => Promise<string>, devic
       const { links, branches } = await read();
       return { links, branches: Array.isArray(branches) ? branches : [] };
     },
-    publish: async (links) => ((await call("PUT", "/v1/account", { links })).status === 202 ? "branch" : "kept"),
+    publish: async (links) => ((await call("PUT", "/v1/account", { links, beside: true })).status === 202 ? "branch" : "kept"),
     enrollment: async () => {
       const res = await call("GET", "/v1/account/ask", undefined, { missing: true });
       return res.status === 404 ? null : ((await res.json()) as Enrollment);

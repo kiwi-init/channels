@@ -1,9 +1,10 @@
 import { Database } from "bun:sqlite";
-import { expect, mock, test } from "bun:test";
+import { expect, mock, setSystemTime, test } from "bun:test";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { certUntil, nextLink, readDeviceList, rootLink, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
 import { accountScope } from "@kiwi/core/enroll.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
+import { FRESH_WAIT_MS } from "../src/relay/account.ts";
 import { machineScope, personScope } from "../src/relay/machine.ts";
 
 class DurableObjectStandIn {
@@ -88,11 +89,34 @@ test("the hosted relay keeps a removal beside the list, for the account and its 
   expect((await machine(box, "PUT", { links: base })).status).toBe(204);
   expect((await account(laptop, "PUT", { links: kept })).status).toBe(204);
   expect(await reach(laptop)).toEqual([200, 200]);
-  expect((await account(desk, "PUT", { links: removal })).status).toBe(202);
+  expect((await account(desk, "PUT", { links: removal, beside: true })).status).toBe(202);
   for (const again of [false, true]) {
     if (again) evict();
     expect(await (await account(desk, "GET")).json()).toMatchObject({ links: kept, branches: [removal] });
     expect(await reach(laptop)).toEqual([403, 403]);
     expect(await reach(desk)).toEqual([200, 200]);
+  }
+});
+
+test("a start-over that completes on the hosted relay clears the lists beside the kept one, also after a restart", async () => {
+  const { accounts, evict } = await hosted();
+  const [person, desk, laptop, next, tower] = (await Promise.all(["person", "desk", "laptop", "next", "tower"].map(id))) as [Identity, Identity, Identity, Identity, Identity];
+  const root = [await rootLink(person, { pk: desk.pk, xpk: desk.xpk!, label: "desk", os: "", as: "desktop" }, at)];
+  const base = await grow(root, desk, add(laptop, "desktop"));
+  const kept = await grow(base, laptop, { op: "renew", device: laptop.pk, until: certUntil(at) + 1 });
+  const removal = await grow(base, desk, { op: "revoke", device: laptop.pk });
+  const ask = async (by: Identity, method: string, path: string, body?: unknown) => accounts.get(accounts.idFromName("bea")).serve("bea", await request(by, accountScope("bea"), method, path, body));
+  expect((await ask(laptop, "PUT", "/v1/account", { links: kept })).status).toBe(204);
+  expect((await ask(desk, "PUT", "/v1/account", { links: removal, beside: true })).status).toBe(202);
+  const link = await rootLink(next, { pk: tower.pk, xpk: tower.xpk!, label: "tower", os: "", as: "desktop" });
+  expect((await ask(tower, "POST", "/v1/account/fresh", { links: [link] })).status).toBe(202);
+  expect(await (await ask(desk, "GET", "/v1/account")).json()).toMatchObject({ links: kept, branches: [removal] });
+  try {
+    setSystemTime(Date.now() + FRESH_WAIT_MS + 1000);
+    expect(await (await ask(tower, "GET", "/v1/account")).json()).toEqual({ user: "bea", links: [link] });
+    evict();
+    expect(await (await ask(tower, "GET", "/v1/account")).json()).toEqual({ user: "bea", links: [link] });
+  } finally {
+    setSystemTime();
   }
 });

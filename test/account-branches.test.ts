@@ -52,7 +52,7 @@ async function account(extra: number) {
     const token = await signRequest(by, accountScope(`dev_${name}`), method, path, text);
     return fetch(`${server.url.origin}${path}`, { method, headers: { "x-human-token": `dev:${name}`, authorization: `Bearer ${token}` }, ...(text ? { body: text } : {}) });
   };
-  const call = (by: Identity, links: DeviceLink[]) => route(by, "PUT", "/v1/account", { links });
+  const call = (by: Identity, links: DeviceLink[]) => route(by, "PUT", "/v1/account", { links, beside: true });
   const read = async () => (await (await fetch(`${server.url.origin}/v1/account`, { headers: { "x-human-token": `dev:${name}` } })).json()) as { links: DeviceLink[]; branches?: DeviceLink[][] };
   const kept = await grow(base, [laptop!, renew(laptop!)]);
   expect((await call(laptop!, kept)).status).toBe(204);
@@ -108,6 +108,31 @@ describe("a removal on a list that branches off", () => {
     expect(branches!.length).toBeLessThanOrEqual(16);
     expect(branches).toContainEqual(removal);
   });
+});
+
+test("an app that doesn't know about such lists is told its change isn't in, and its next refresh and try end on the kept list", async () => {
+  const { desk, laptop, base, kept, call, route, read } = await account(0);
+  let held = base;
+  const publish = async (links: DeviceLink[]) => {
+    const { status } = await route(desk, "PUT", "/v1/account", { links });
+    if (status < 300) held = links;
+    return status;
+  };
+  const refresh = async () => {
+    const { links } = await read();
+    if (links.length > held.length) held = links;
+  };
+  const removal = await grow(base, [desk, revoke(laptop)]);
+  expect(removal.length).toBe(kept.length);
+  expect([await publish(removal), await publish(removal)]).toEqual([409, 409]);
+  await refresh();
+  expect(held).toEqual(kept);
+  expect(await read()).toMatchObject({ links: kept, branches: [removal] });
+  expect((await call(laptop, await grow(kept, [laptop, renew(laptop, 5)]))).status).toBe(403);
+  const again = await grow(held, [desk, revoke(laptop)]);
+  expect(await publish(again)).toBe(204);
+  await refresh();
+  expect([held, (await read()).links]).toEqual([again, again]);
 });
 
 describe("what a removed device added after the lists parted", () => {

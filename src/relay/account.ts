@@ -110,7 +110,7 @@ const revokedOn = (links: readonly DeviceLink[]): Set<string> => new Set(links.f
 export const sameBranches = (a: readonly DeviceLink[][], b: readonly DeviceLink[][]): boolean =>
   a.length === b.length && a.every((l, i) => l.length === b[i]!.length && l.every((x, at) => x.sig === b[i]![at]!.sig));
 
-async function keepBranch(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[], branches: DeviceLink[][], given: DeviceLink[]): Promise<Response> {
+async function keepBranch(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[], branches: DeviceLink[][], given: DeviceLink[], knowsBeside: boolean): Promise<Response> {
   const held = branches.some((b) => continuesList(b, given));
   const next = held ? branches : addBranch(links, branches, given);
   if (!next) return refuse(given.length < links.length ? new Conflict({ message: "a newer device list is already kept" }) : new Conflict({ message: "that list doesn't extend the one kept" }));
@@ -121,7 +121,7 @@ async function keepBranch(store: AccountStore, user: string, list: DeviceList, l
   const before = new Set(removedIn([links, ...branches]));
   const cut = removedIn([links, ...next]).filter((pk) => named.has(pk) || !before.has(pk));
   if (cut.length) await store.revoke(cut);
-  return answer({ kept: "branch" }, 202);
+  return knowsBeside ? answer({ kept: "branch" }, 202) : refuse(new Conflict({ message: "that list doesn't extend the one kept" }));
 }
 
 const approver = (list: DeviceList | null, pk: string, now: number): Device | null => (list ? approvingDevice(list, pk, now) : null);
@@ -248,7 +248,8 @@ export async function onAccountHttp(
   }
 
   if (!onAsk && req.method === "PUT") {
-    const raw = parse(body)?.links;
+    const sent = parse(body);
+    const raw = sent?.links;
     if (!Array.isArray(raw)) return refuse(new BadRequest({ message: "an account takes {links}, the person's device list" }));
     const read = await readDeviceList(raw);
     if (!read.ok) return refuse(new BadRequest({ message: `that device list doesn't hold up: ${read.why}` }));
@@ -259,7 +260,7 @@ export async function onAccountHttp(
     if (list && next.person !== list.person) return refuse(new Conflict({ message: "this account belongs to another person key" }));
     if (list && !continuesList(raw, links)) {
       if (continuesList(links, raw)) return refuse(new Conflict({ message: "a newer device list is already kept" }));
-      return keepBranch(store, user, list, links as DeviceLink[], branches, raw as DeviceLink[]);
+      return keepBranch(store, user, list, links as DeviceLink[], branches, raw as DeviceLink[], sent?.beside === true);
     }
     if (raw.length === links.length) return done();
     if (!(await store.extend(user, links.length, raw.slice(links.length) as DeviceLink[]))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
