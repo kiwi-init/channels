@@ -833,7 +833,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hole_read_again_while_the_key_was_away_is_filled_when_it_is_back() {
+    async fn a_missing_start_read_while_the_key_was_away_is_filled_by_the_same_session() {
         let ch = Channel::new().await;
         ch.read(&mut ch.seat(&ch.access.id, true)).await;
         let gone = "DELETE FROM log WHERE seq < 3";
@@ -844,7 +844,6 @@ mod tests {
         assert_eq!(ch.saved(), [3]);
         ch.hide_keys(false);
         ch.read(&mut crow).await;
-        assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [0; 0]);
         assert_eq!(ch.saved(), [1, 2, 3]);
     }
 
@@ -871,6 +870,22 @@ mod tests {
         assert_eq!(ch.noted(), [(2, 1)]);
         assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [1, 2, 3]);
         assert_eq!(ch.saved(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_row_somebody_saved_past_is_put_in_its_place() {
+        let store = Store::memory().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let saved = || store.log_read(home.path(), "ROOM").unwrap();
+        let four = rows(&[1, 2, 3, 4]);
+        store.log_append("ROOM", &rows(&[1, 3])).unwrap();
+        store.log_append("ROOM", &four[1..]).unwrap();
+        assert_eq!(saved(), four);
+        let base = json!({ "n": 2 });
+        let trim = Change::Trim { base: &base };
+        assert!(store.log_change("ROOM", trim).unwrap());
+        store.log_append("ROOM", &four).unwrap();
+        assert_eq!(saved(), four[2..]);
     }
 
     #[test]

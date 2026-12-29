@@ -595,7 +595,20 @@ impl Store {
                 return Ok(false);
             }
             let last = last_saved(&tx, room)?;
-            let fresh = messages.iter().filter(|m| seq_of(m) > Some(last));
+            let past = |m: &&Value| seq_of(m) > Some(last);
+            let missing = match messages.iter().all(|m| past(&m)) {
+                true => BTreeSet::new(),
+                false => {
+                    let saved = Saved::read(&tx, room)?;
+                    let here: BTreeSet<i64> = saved.log.iter().filter_map(seq_of).collect();
+                    let n = saved.base.as_ref().map_or(0, base_n);
+                    let ours = messages.iter().filter_map(seq_of);
+                    ours.filter(|seq| *seq > n && !here.contains(seq)).collect()
+                }
+            };
+            let fresh = messages
+                .iter()
+                .filter(|m| past(m) || seq_of(m).is_some_and(|seq| missing.contains(&seq)));
             write_rows(&tx, room, fresh, OURS)?;
             tx.commit()?;
             Ok(true)

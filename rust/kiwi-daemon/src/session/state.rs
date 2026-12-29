@@ -95,6 +95,7 @@ pub struct Session {
     pub(super) unopened: Unopened,
     pub(super) history: u64,
     keys: Option<PathBuf>,
+    start_missing: bool,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -174,6 +175,7 @@ impl Session {
             behind: Behind::default(),
             unopened: Unopened::default(),
             history: 0,
+            start_missing: false,
         }
     }
 
@@ -397,6 +399,7 @@ impl Session {
             return;
         }
         self.saved = self.held;
+        self.start_missing = false;
         self.base = None;
         self.partial = false;
         self.behind.rebuilt();
@@ -425,6 +428,7 @@ impl Session {
                 self.behind.rebuilt();
                 self.outgrown = false;
                 self.saved = self.held;
+                self.start_missing = false;
                 self.log = Some(whole);
             } else {
                 self.held = before;
@@ -511,7 +515,6 @@ impl Session {
                     self.base = Some(self.open_rooms(&f));
                 }
             }
-            let noted = self.note_waiting(store);
             let mut next = log;
             if hole {
                 let mut by_seq: std::collections::BTreeMap<i64, Message> =
@@ -520,15 +523,7 @@ impl Session {
                     by_seq.insert(m.seq, m);
                 }
                 next = by_seq.into_values().collect();
-                let low = self.base.as_ref().map_or(0, |b| b.n);
-                let rows = self.shared_form(&next, low);
-                if noted
-                    && store
-                        .log_change(&room, Change::Merge { rows: &rows })
-                        .unwrap_or(false)
-                {
-                    self.saved = self.held;
-                }
+                self.start_missing = true;
             } else {
                 let top = last_seq(&next);
                 next.extend(fresh_msgs.into_iter().filter(|m| m.seq > top));
@@ -540,13 +535,22 @@ impl Session {
         if !self.note_waiting(store) {
             return Ok(log);
         }
-        let unsaved = self.shared_form(&log, self.saved);
-        if !unsaved.is_empty() {
-            if !store.log_append(&room, &unsaved).unwrap_or(false) {
+        let above = match self.start_missing {
+            true => self.base.as_ref().map_or(0, |b| b.n),
+            false => self.saved,
+        };
+        let rows = self.shared_form(&log, above);
+        if !rows.is_empty() {
+            let done = match self.start_missing {
+                true => store.log_change(&room, Change::Merge { rows: &rows }),
+                false => store.log_append(&room, &rows),
+            };
+            if !done.unwrap_or(false) {
                 return Ok(log);
             }
             self.saved = self.held;
         }
+        self.start_missing = false;
         self.keep_reopened(store, &log);
         Ok(log)
     }
