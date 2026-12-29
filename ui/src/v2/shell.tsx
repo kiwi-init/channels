@@ -48,7 +48,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, hasChat, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -59,6 +59,7 @@ const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const NoCoordinator = later(() => import("~/v2/new-project").then((m) => m.NoCoordinator))
+const StartCard = later(() => import("~/v2/new-project").then((m) => m.StartCard))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
@@ -799,6 +800,23 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   const said = useSaid(channel, lead, direct)
   useReadDirect(channel, direct)
+  if (seat.kind === "empty" && hasChat(channel))
+    return (
+      <Canvas>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          quiet
+          flat
+          deck={() => (
+            <Suspense fallback={null}>
+              <StartCard key={channel.code} channel={channel} />
+            </Suspense>
+          )}
+          placeholder={t("chat.conversation.message.place", { place: channel.title })}
+        />
+      </Canvas>
+    )
   if (seat.kind !== "filled")
     return (
       <Canvas>

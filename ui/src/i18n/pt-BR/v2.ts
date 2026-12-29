@@ -121,6 +121,8 @@ export default {
   "v2.new.start.title": "Iniciar o orquestrador deste canal",
   "v2.new.start.failed": "O orquestrador não iniciou: {why}",
   "v2.new.start": "Iniciar orquestrador",
+  "v2.start.card.note": "Inicie um para planejar o trabalho e responder aqui.",
+  "v2.start.card.away": "Dispensar",
   "v2.new.start.cancel": "Cancelar",
   "v2.message.coordinator.plain": "Diga ao seu orquestrador o que você quer",
   "v2.new.start.late": "ele não entrou depois de 3 minutos. O log em ~/.kiwi/agents/logs mostra o motivo.",

@@ -1,8 +1,8 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import { homeOf } from "~/home"
-import type { Channel, ChannelTile, HomeChannel, Person, Room, Spec, Task } from "~/model"
-import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, roomNews, roomsWithNews, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import type { Channel, ChannelTile, HomeChannel, Message, Person, Room, Spec, Task } from "~/model"
+import { answerKey, gripKey, hasChat, mainChatKeeps, menuAt, projectCards, roomNews, roomsWithNews, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -73,13 +73,25 @@ describe("the main chat is the user and the coordinator, nobody else", () => {
     { name: "win", kind: "agent" },
   ] as Person[]
 
-  test("agents other than the coordinator are kept out, people and notices stay", () => {
+  const general = { kind: "room", room: "general" } as const
+
+  test("what other agents posted before the rule stays, and only what they posted under it is kept out", () => {
     const keeps = mainChatKeeps({ lead: "atlas", people })
-    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map(keeps)).toEqual([true, true, false, true])
+    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map(keeps)).toEqual([true, true, true, true])
+    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map((m) => keeps({ ...m, aside: true }))).toEqual([true, true, false, true])
   })
 
   test("with no coordinator yet, everything shows", () => {
-    expect(mainChatKeeps({ people })({ from: "win" })).toBe(true)
+    expect(mainChatKeeps({ people })({ from: "win", aside: true })).toBe(true)
+  })
+
+  test("a channel has a chat once somebody writes in the main chat, or when its history starts before what is loaded", () => {
+    const said = (more: Partial<Message>) => [{ seq: 1, from: "win", where: general, ...more }] as Message[]
+    expect(hasChat({ messages: [] })).toBe(false)
+    expect(hasChat({ messages: said({ system: true }) })).toBe(false)
+    expect(hasChat({ messages: said({ where: { kind: "dm", with: "win" } }) })).toBe(false)
+    expect(hasChat({ messages: said({}) })).toBe(true)
+    expect(hasChat({ messages: [], partial: true })).toBe(true)
   })
 })
 

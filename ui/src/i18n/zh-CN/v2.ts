@@ -121,6 +121,8 @@ export default {
   "v2.new.start.title": "启动这个频道的编排者",
   "v2.new.start.failed": "编排者没有启动：{why}",
   "v2.new.start": "启动编排者",
+  "v2.start.card.note": "启动后，它会规划工作并在这里回复你。",
+  "v2.start.card.away": "收起",
   "v2.new.start.cancel": "取消",
   "v2.message.coordinator.plain": "告诉你的编排者你想要什么",
   "v2.new.start.late": "3 分钟后仍未加入。~/.kiwi/agents/logs 中的日志会显示原因。",

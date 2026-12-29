@@ -121,6 +121,8 @@ export default {
   "v2.new.start.title": "이 채널의 오케스트레이터 시작",
   "v2.new.start.failed": "오케스트레이터가 시작되지 않았습니다: {why}",
   "v2.new.start": "오케스트레이터 시작",
+  "v2.start.card.note": "시작하면 작업을 계획하고 여기에서 답합니다.",
+  "v2.start.card.away": "치우기",
   "v2.new.start.cancel": "취소",
   "v2.message.coordinator.plain": "오케스트레이터에게 원하는 것을 말하세요",
   "v2.new.start.late": "3분이 지나도 참여하지 않았습니다. ~/.kiwi/agents/logs의 로그에 이유가 있습니다.",
