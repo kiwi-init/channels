@@ -213,7 +213,7 @@ function focus(work: Work, state: ChannelState, me: string, mc: string): string 
     }
     case "planning": {
       const spec = state.specs.get(work.ask);
-      const plan = spec ? planningText(state, spec, mc) : `Spec #${work.ask} is approved and waiting for an agent: read it with \`${mc} spec show ${work.ask}\`.`;
+      const plan = spec ? planningText(state, spec, mc, state.lead === me) : `Spec #${work.ask} is approved and waiting for an agent: read it with \`${mc} spec show ${work.ask}\`.`;
       return `${plan}\n\nThis session is for planning it. It ends once the spec has tasks and you've taken one with \`${mc} task start T…\`: your task then gets a fresh session of its own. Answer messages for you as they come.`;
     }
     case "answering":

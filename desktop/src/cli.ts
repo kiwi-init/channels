@@ -69,10 +69,13 @@ function readSaid(stdout: string): Said | null {
 /** What a kiwi binary says it is, null when it won't run, or SLOW when it hasn't answered in time. */
 function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
+    if (quitting) return resolve(SLOW);
     const child = execFile(bin, ["--version"], { env: childEnv() }, (err, stdout) => {
       clearTimeout(late);
-      resolve(err ? null : readSaid(stdout));
+      working.delete(child);
+      resolve(quitting ? SLOW : err ? null : readSaid(stdout));
     });
+    working.add(child);
     const late = setTimeout(() => {
       resolve(SLOW);
       child.kill("SIGKILL");
@@ -301,6 +304,7 @@ async function checked(bundled: string, version: string, dest: string, bun: stri
     ))
   )
     return exe;
+  if (quitting) throw new Error(`the kiwi at ${exe} wasn't installed: Channels is quitting`);
   const fresh = !fs.existsSync(folder);
   const next = path.join(folder, `new-${process.pid}-${randomUUID()}-${path.basename(exe)}`);
   unfinished.add(next);

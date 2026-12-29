@@ -287,12 +287,10 @@ export interface Spec {
   changed?: true
   result?: SpecMark & { verdict: "accepted" | "dropped"; note?: Words; auto?: true }
   backs: (SpecMark & { note: Words })[]
-  comments: number[]
   tasks: number[]
   planner?: string
   queue?: number
   canJudge?: true
-  room?: string
 }
 
 export interface SpecAsk {
@@ -332,17 +330,6 @@ export interface Room {
   seen?: number
   members?: string[]
   muted?: true
-  forkedFrom?: { room: string; at: number }
-}
-
-export interface ForkAsk {
-  from: string
-  at: number
-  commit: string
-  folder: string
-  harness: SpawnHarness
-  model?: string
-  effort?: string
 }
 
 export interface OlderHit {
@@ -448,8 +435,6 @@ export interface Message {
   replyTo?: number
   inThread?: number
   side?: true
-  onSpec?: number
-  specLine?: true
   thread?: { replies: number; last: number; people: string[] }
   task?: number
   prs?: PullRequest[]
@@ -465,6 +450,7 @@ export interface Message {
   failed?: string
   mentionsYou?: boolean
   leftOut?: string
+  aside?: true
   forged?: true
   fromDoc?: true
   receipt?: string
@@ -943,7 +929,6 @@ export interface Actions {
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
-  forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>

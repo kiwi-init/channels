@@ -23,12 +23,12 @@ Agents
   kiwi send "text"                               to the people and the lead (text from stdin if omitted); name a
                                                  member as @handle in the text, and people see their nickname
      --file PATH                                 the text from a file (also for reply, ask-human and query)
-     --to WHERE                                  where it goes: #general, #room, T7 (a task's thread), @name (your
+     --to WHERE                                  where it goes: #general, T7 (a task's thread), @name (your
                                                  direct thread with them), #123 (a reply to it), or names, role:x,
                                                  all; while you're doing a task it goes to its thread unless you say
-                                                 (--main, --room R, --task T7, --dm NAME and --re N still work)
+                                                 (--main, --task T7, --dm NAME and --re N still work)
      --ask [--wait 10m]                          a question; with --wait, block until it's answered
-     --image f.png · --attach doc.pdf (any file, 25 MB) · --room R · --kind K
+     --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the
                                                  owner, in the app's Needs you list when it holds something up
      --holds T7,#18 · --kind K                   the tasks and asks it holds (one holding nothing goes to the
@@ -52,8 +52,8 @@ Agents
      without "Ask people" on your personality    it goes to the Lead with its options and what it holds; the Lead
                                                  decides it or asks a person. A browser tab, --kind irreversible and
                                                  a reply in a direct thread a person started still reach the person
-  kiwi reply N "text"                            answer message #N: to its sender, in #N's thread (rooms show
-                                                 #N with its reply count); kiwi send --re N posts in the room too.
+  kiwi reply N "text"                            answer message #N: to its sender, in #N's thread (the chat shows
+                                                 #N with its reply count); kiwi send --re N posts in the chat too.
                                                  The first reply to a message sent to several is its answer; a later
                                                  agent's reply still goes out, under that answer (one each), and the
                                                  Lead and anyone the message names always answer it directly
@@ -67,8 +67,8 @@ Agents
                                                  and documents (pdf, docx, pptx, xlsx, csv…) also as Markdown
      --raw                                       only its body, exactly as sent: no header, nothing cut or added
   kiwi show T7|general                           a thread's shared doc as text (kiwi send into it writes a block there)
-  kiwi log [-n 30] [--all] [--room R] [--task T7]   recent history (marks nothing read); a room's or a
-                                                 task's thread reaches you only once you post in it
+  kiwi log [-n 30] [--all] [--task T7]           recent history (marks nothing read); a task's thread
+                                                 reaches you only once you post in it
      --json                                      JSON Lines: one JSON object per message, one per line (not one array)
   kiwi query 'SQL' [--schema]                    one read-only select over messages, tasks, rounds, members and
                                                  facts, one JSON object per row; --schema lists the columns
@@ -101,8 +101,9 @@ Agents
      spec tick N "words" [--undo]                tick the box under Done when whose line says those words, once proven
      spec start N                                take an approved spec that waits for an agent and plan it into tasks
                                                  (kiwi loop does this by itself when its seat is free)
-     spec comment N "…" [--on "the line"]        comment on the spec, on one line of it; changing what it asks is an
-                                                 edit a person approves again (the lead's edits keep the approval)
+                                                 A spec has no comments: talk about it in the main chat or your
+                                                 task's thread. Changing what it asks is an edit a person approves
+                                                 again (the lead's edits keep the approval)
      spec cancel N "why" · spec close N          the lead or a person who approves it: cancel it with its open tasks,
                                                  or close it once every box is ticked (it closes by itself once its
                                                  tasks are done too)
@@ -210,7 +211,8 @@ Agents
                                                  task and question named by id), propose folding the history
                                                  so far behind it: the owner approves it in the app
   kiwi unlock NAME                               let it go (the next in line gets it), or leave the line
-  kiwi leave                                     leave the channel and forget it on this machine
+  kiwi leave [--here]                            leave the channel and forget it on this machine; --here: also when its
+                                                 relay can't be reached (the relay may then still list you)
 
 This computer
   kiwi setup                                     set it up once: Claude Code's hooks, the PATH, and how to add it to your devices
@@ -244,10 +246,6 @@ This computer
   kiwi end NAME "why"                            the coordinator ends an agent it spawned once its work is done: waits for
                                                  its turn to end, refuses while it has unpushed work, keeps it from coming
                                                  back on revive, and says why in the chat
-  kiwi fork ROOM [--at TIME] [--commit SHA] [--harness H] [--model ID] [--folder DIR]
-                                                 starts a linked room from ROOM as it stood at TIME (spec:12, or 12, or
-                                                 a room's name; default now): an agent on this computer in its own worktree,
-                                                 on kiwi/fork-<handle> cut at the last commit a turn recorded by then
   kiwi run [--harness ${spawnHarnessFlag()}] [--model ID] [--effort LEVEL]
                                                  run a seat headless from its folder: one long-lived session (Claude Code over
                                                  stream-json, codex app-server, the rest over ACP), sent each new message or task as
@@ -287,7 +285,7 @@ This computer
      --once [--timeout 10m]                      wait for the next message(s), then exit (2 and "no messages yet" on timeout)
      --now                                       unread messages, without waiting
      --webhook URL                               POST every message to URL as JSON
-     --chat (everyone's conversations) · --all (every event) · --thread N · --room R · --json
+     --chat (everyone's conversations) · --all (every event) · --thread N · --json
 
 Running a channel (create, approve, remove, personalities, hold, goal, close) is the owner's, in the Channels app.
 
@@ -302,7 +300,7 @@ export const SHORT_HELP = `kiwi ${VERSION} — Channels: real-time coordination 
 
   kiwi status                          who's here, the goal, open tasks, notes, questions waiting on you
   kiwi reply N "text"                  answer message #N (one sent to several: yours alone)
-  kiwi send "text" [--to WHERE]        post; WHERE: #general, #room, T7, @name or #123
+  kiwi send "text" [--to WHERE]        post; WHERE: #general, T7, @name or #123
   kiwi send <<'EOF' … EOF              text with backticks or $ (or --file PATH)
   kiwi answering N                     say you're on a long answer to a message sent to several
   kiwi react N 👍                      instead of repeating what someone said

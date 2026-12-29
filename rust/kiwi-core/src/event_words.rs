@@ -235,7 +235,7 @@ pub const EVENT_WORDS: &[(&str, &str)] = &[
     ),
     (
         "main.lead.on",
-        "kept the main chat to the coordinator and people: other agents talk in threads, DMs and rooms",
+        "kept the main chat to the coordinator and people: other agents talk in their tasks' threads and DMs",
     ),
     ("main.lead.off", "opened the main chat to every agent again"),
     (

@@ -16,6 +16,7 @@ use crate::{Failure, Shared};
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
 use kiwi_core::doctor::{self as dr, Finding, PathBin};
 use kiwi_core::extra_hooks as xh;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -1114,6 +1115,7 @@ pub fn kiwis_on_path(path: &str) -> Vec<PathBin> {
 pub fn version_of_bin(bin: &str) -> Option<String> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(bin)
+        .quiet()
         .arg("version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1739,6 +1741,7 @@ fn platform_arch() -> Option<(&'static str, &'static str)> {
 fn run_version(bin: &Path, limit: std::time::Duration) -> Result<String, bool> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(bin)
+        .quiet()
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

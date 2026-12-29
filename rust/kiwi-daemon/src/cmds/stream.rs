@@ -98,6 +98,7 @@ pub fn streams(c: &CmdParams) -> bool {
         || super::talk_stream::streams(c)
         || super::join::streams(c)
         || super::login::streams(c)
+        || super::people::streams(c)
         || super::review::streams(c)
         || super::runner::streams(c)
         || crate::loops::streams(c)
@@ -116,6 +117,9 @@ pub async fn cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Option<Out>
         return Some(r);
     }
     if let Some(r) = super::login::cmd(shared, f, c).await {
+        return Some(r);
+    }
+    if let Some(r) = super::people::stream_cmd(shared, f, c).await {
         return Some(r);
     }
     if let Some(r) = super::review::stream_cmd(shared, f, c).await {

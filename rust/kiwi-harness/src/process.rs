@@ -6,6 +6,7 @@
 //! is killed once more, so a grandchild that outlived it is not left behind. On Windows the tree is
 //! ended with `taskkill /T`.
 
+use crate::Quiet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -60,6 +61,7 @@ impl Proc {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, "nothing to run")
         })?;
         let mut cmd = Command::new(program);
+        cmd.quiet();
         cmd.args(args)
             .current_dir(dir)
             .stdin(std::process::Stdio::piped())
@@ -246,6 +248,7 @@ pub fn kill_group(pid: u32, sig: Sig) {
         return;
     }
     let mut cmd = std::process::Command::new("taskkill");
+    cmd.quiet();
     cmd.args(["/T", "/PID", &pid.to_string()]);
     if sig == Sig::Kill {
         cmd.arg("/F");

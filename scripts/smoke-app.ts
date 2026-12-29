@@ -236,6 +236,18 @@ try {
   if ((await mintedInvite()) === firstNonce) throw new Error("opening Add an agent again gave the same invite");
   step(at);
 
+  at = "the owner turns on Tasks only from approved specs, which a new channel leaves off";
+  await page.getByRole("button", { name: /: channel menu$/ }).click();
+  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
+  const gate = page.getByRole("dialog", { name: "Channel settings" });
+  await gate.getByRole("button", { name: "General", exact: true }).click();
+  const only = gate.getByRole("switch", { name: "Tasks only from approved specs" });
+  if ((await only.getAttribute("aria-checked")) !== "false") throw new Error("a new channel already asks for a spec for every task");
+  await only.click();
+  await gate.locator('[role="switch"][aria-checked="true"][aria-label="Tasks only from approved specs"]').waitFor({ timeout: 15000 });
+  await page.keyboard.press("Escape");
+  step(at);
+
   at = "the agent writes a spec, no task goes in before the person approves it, then the agent posts a message and a task";
   await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
   const asked = (await said("bot")).find((m) => m.body === "smoke test");

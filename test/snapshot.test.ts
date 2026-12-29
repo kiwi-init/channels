@@ -5,10 +5,9 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentSession, runAgent } from "../src/agent.ts";
-import { outgrownCache } from "../src/agent/state.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { saveIdentity } from "../src/config.ts";
-import { changeCache, readBase } from "../src/config/cache.ts";
+import { changeCache, outgrownCache, readBase } from "../src/config/cache.ts";
 
 const keepBase = (roomId: string, base: FoldBase) => changeCache(roomId, { kind: "keepBase", base });
 import * as Effect from "effect/Effect";
@@ -683,6 +682,7 @@ describe("a base folded under older fold rules is set aside wherever the log can
       rmSync(dir, { recursive: true, force: true });
       rmSync(home, { recursive: true, force: true });
     };
+    saveIdentity(s.owner, s.roomId);
     const olderBase = async (): Promise<FoldBase> => {
       const { messages } = await s.ownerCh.history(0);
       const kept: { base?: FoldBase } = {};

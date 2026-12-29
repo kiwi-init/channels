@@ -17,6 +17,7 @@ import {
   type Unread,
 } from "@kiwi/core/cache-row.ts";
 import { Channel, ChannelGone, RelayError, Relay, Unreachable, eachLive, fetchRelay, type Live, type PresenceFields } from "@kiwi/core/client.ts";
+import { mergeLists, type DeviceLink, type DeviceList, type ListSet } from "@kiwi/core/devices.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { heldPipe, type PipeIn } from "@kiwi/core/doc/held-pipe.ts";
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts";
@@ -80,6 +81,14 @@ export const isCall = (name: unknown): name is ChannelCallName => typeof name ==
 
 const field = (v: unknown, k: string): unknown => (v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined);
 
+const linksIn = (v: unknown): v is DeviceLink[] => Array.isArray(v) && v.length > 0 && v.every((l) => !!l && typeof l === "object");
+
+function listSetOf(v: unknown): ListSet[] {
+  const links = field(v, "links");
+  const branches = field(v, "branches");
+  return linksIn(links) ? [{ links, branches: Array.isArray(branches) ? branches.filter(linksIn) : [] }] : [];
+}
+
 function asOf(v: unknown): Partial<MemberInfo> | undefined {
   if (v === undefined || v === null) return undefined;
   if (typeof v !== "object" || Array.isArray(v)) throw new Error("bad request");
@@ -131,6 +140,7 @@ export class Keyring implements ChannelOps {
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
   private nextSub = 1;
+  private heard: { text: string; lists: Promise<Map<string, DeviceList>> } | null = null;
   private searching: { host: SearchHost; place: SearchPlace } | null | undefined;
 
   constructor(private readonly host: KeyHost) {}
@@ -177,10 +187,10 @@ export class Keyring implements ChannelOps {
     const who = person ? { person } : {};
     switch (op) {
       case "requests":
-        return [{ budget: this.host.budget, ...(field(args[0], "person") !== undefined ? { ...who, mine: this.host.mine() } : {}) }];
+        return [{ budget: this.host.budget, ...(field(args[0], "person") !== undefined ? { ...who, mine: this.host.mine(), lists: await this.listsIn(field(args[0], "lists")) } : {}) }];
       case "autoApprove":
         if (!person) throw new Error("make your person key first");
-        return [person, [...PRESETS, ...cleanPersonalities(args[1])], this.host.mine()];
+        return [person, [...PRESETS, ...cleanPersonalities(args[1])], this.host.mine(), await this.listsIn(args[3])];
       case "approve":
       case "checkRequest": {
         const id = field(args[0], "id");
@@ -206,6 +216,13 @@ export class Keyring implements ChannelOps {
       default:
         return [...args];
     }
+  }
+
+  private listsIn(given: unknown): Promise<Map<string, DeviceList>> {
+    const sets = given instanceof Map ? [...given.values()].flatMap((l) => listSetOf(field(l, "from"))) : [];
+    const text = JSON.stringify(sets);
+    if (this.heard?.text !== text) this.heard = { text, lists: mergeLists(sets) };
+    return this.heard.lists;
   }
 
   call<K extends ChannelCallName>(code: string, op: K, ...args: Parameters<ChannelCalls[K]>): Promise<CallResult<K>> {

@@ -55,7 +55,6 @@ import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
 import { keepDemoDocLines, withDemoDocLines } from "~/demo/doc-lines"
 import { muteKey } from "~/live/mute"
-import { specLineTest } from "~/specs/quote"
 import { wordsRaw, wrote } from "~/words"
 import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
@@ -319,6 +318,11 @@ const COMMANDS: Readonly<Record<string, Partial<Person>>> = {
 const withCommands = (c: Channel): Channel => ({ ...c, people: c.people.map((p) => ({ ...p, ...COMMANDS[p.name] })) })
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
 
+const withMarks = (c: Channel): Channel => {
+  const marked = withLead(withSpecs(c, false, true), LEAD_OFF)
+  return { ...marked, people: marked.people.map((p) => (p.name === "sumi" ? { ...p, activity: { state: "idle" as const, limit: "Kimi's weekly limit is used up until Monday 09:00." } } : p)) }
+}
+
 function withStoppedLead(c: Channel): Channel {
   const at = Date.now() - 6 * 60_000
   const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
@@ -338,6 +342,15 @@ function withStoppedLead(c: Channel): Channel {
       },
     ],
   }
+}
+
+function withoutLead(c: Channel, youOwn: boolean): Channel {
+  return { ...c, lead: undefined, youOwn, people: c.people.map((p) => (p.role === "lead" ? { ...p, role: undefined } : p)) }
+}
+
+function underTheRule<C extends Channel>(c: C): C {
+  const agents = new Set(c.people.filter((p) => p.kind === "agent" && p.name !== c.lead).map((p) => p.name))
+  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: true as const } : m)) }
 }
 
 function withLeftOut(c: Channel): Channel {
@@ -602,7 +615,12 @@ export type Scenario =
   | "lead-stopped"
   | "lead-busy"
   | "agent-session"
+  | "rail-marks"
   | "lead-session"
+  | "lead-rest"
+  | "no-lead"
+  | "no-lead-member"
+  | "no-rule"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -811,71 +829,73 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                       ? withCompact(DEMO_CHANNEL, scenario === "compacted")
                                       : scenario === "specs-behind"
                                         ? behindOf(withSpecs(DEMO_CHANNEL, false))
-                                        : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
-                                          ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
-                                          : scenario === "forgotten-computer"
-                                            ? {
-                                                ...DEMO_CHANNEL,
-                                                asks: [
-                                                  {
-                                                    kind: "join" as const,
-                                                    id: "join-dudu",
-                                                    at: Date.now() - 30 * 60_000,
-                                                    name: "dudu",
-                                                    who: "agent" as const,
-                                                    harness: "claude" as const,
-                                                    runs: "Claude Code · claude-opus-5-5",
-                                                    machine: "MacBook-Pro-de-Davi",
-                                                    sponsor: "harry",
-                                                    revoked: true as const,
-                                                    said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
-                                                    code: "604-218",
-                                                  },
-                                                  ...DEMO_CHANNEL.asks,
-                                                ],
-                                              }
-                                            : scenario === "invite-failed"
+                                        : scenario === "rail-marks"
+                                          ? withMarks(DEMO_CHANNEL)
+                                          : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
+                                            ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
+                                            : scenario === "forgotten-computer"
                                               ? {
                                                   ...DEMO_CHANNEL,
                                                   asks: [
                                                     {
                                                       kind: "join" as const,
-                                                      id: "join-quill",
-                                                      at: Date.now() - 5 * 60_000,
-                                                      name: "quill",
+                                                      id: "join-dudu",
+                                                      at: Date.now() - 30 * 60_000,
+                                                      name: "dudu",
                                                       who: "agent" as const,
                                                       harness: "claude" as const,
                                                       runs: "Claude Code · claude-opus-5-5",
-                                                      said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
-                                                      pin: { failed: true as const },
-                                                      code: "317-552",
+                                                      machine: "MacBook-Pro-de-Davi",
+                                                      sponsor: "harry",
+                                                      revoked: true as const,
+                                                      said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
+                                                      code: "604-218",
                                                     },
                                                     ...DEMO_CHANNEL.asks,
                                                   ],
                                                 }
-                                              : scenario === "review-reset"
-                                                ? withReviewReset(DEMO_CHANNEL)
-                                                : scenario === "checkpoints"
-                                                  ? withCheckpoints(DEMO_CHANNEL)
-                                                  : scenario === "task-wait"
-                                                    ? withTaskWait(DEMO_CHANNEL)
-                                                    : scenario === "task-held"
-                                                      ? withHeldStep(DEMO_CHANNEL)
-                                                      : scenario === "lead-duty"
-                                                        ? withLeadDuty(DEMO_CHANNEL)
-                                                        : scenario === "event-runs"
-                                                          ? withEventRuns(DEMO_CHANNEL)
-                                                          : scenario === "own-bubbles"
-                                                            ? withOwnBubbles(DEMO_CHANNEL)
-                                                            : scenario === "signs"
-                                                              ? withSigns(DEMO_CHANNEL)
-                                                              : scenario === "theirs"
-                                                                ? withTheirs(DEMO_CHANNEL)
-                                                                : scenario === "lead-off" || scenario === "lead-busy"
-                                                                  ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
-                                                                  : scenario === "lead-stopped"
-                                                                    ? withStoppedLead(DEMO_CHANNEL)
-                                                                    : DEMO_CHANNEL,
+                                              : scenario === "invite-failed"
+                                                ? {
+                                                    ...DEMO_CHANNEL,
+                                                    asks: [
+                                                      {
+                                                        kind: "join" as const,
+                                                        id: "join-quill",
+                                                        at: Date.now() - 5 * 60_000,
+                                                        name: "quill",
+                                                        who: "agent" as const,
+                                                        harness: "claude" as const,
+                                                        runs: "Claude Code · claude-opus-5-5",
+                                                        said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
+                                                        pin: { failed: true as const },
+                                                        code: "317-552",
+                                                      },
+                                                      ...DEMO_CHANNEL.asks,
+                                                    ],
+                                                  }
+                                                : scenario === "review-reset"
+                                                  ? withReviewReset(DEMO_CHANNEL)
+                                                  : scenario === "checkpoints"
+                                                    ? withCheckpoints(DEMO_CHANNEL)
+                                                    : scenario === "task-wait"
+                                                      ? withTaskWait(DEMO_CHANNEL)
+                                                      : scenario === "task-held"
+                                                        ? withHeldStep(DEMO_CHANNEL)
+                                                        : scenario === "lead-duty"
+                                                          ? withLeadDuty(DEMO_CHANNEL)
+                                                          : scenario === "event-runs"
+                                                            ? withEventRuns(DEMO_CHANNEL)
+                                                            : scenario === "own-bubbles"
+                                                              ? withOwnBubbles(DEMO_CHANNEL)
+                                                              : scenario === "signs"
+                                                                ? withSigns(DEMO_CHANNEL)
+                                                                : scenario === "theirs"
+                                                                  ? withTheirs(DEMO_CHANNEL)
+                                                                  : scenario === "lead-off" || scenario === "lead-busy"
+                                                                    ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
+                                                                    : scenario === "lead-stopped"
+                                                                      ? withStoppedLead(DEMO_CHANNEL)
+                                                                      : DEMO_CHANNEL,
       DEMO_EMPTY,
       scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,
@@ -887,10 +907,12 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "no-lead" || scenario === "no-lead-member") channels.set("kiwi", { ...withoutLead(DEMO_CHANNEL, scenario === "no-lead"), docs: demoDocs("kiwi") })
   if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
+  if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
@@ -1119,9 +1141,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           const root = opts?.inThread ?? (target ? (target.inThread ?? target.seq) : undefined)
           const replyTo = opts?.replyTo !== undefined && opts.replyTo !== root ? opts.replyTo : undefined
           const images = opts?.images?.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name }))
-          const spec = root === undefined ? undefined : c.specs?.find((x) => x.ask === root)
-          const asked = spec ? c.messages.find((m) => m.seq === spec.ask) : undefined
-          const line = spec && (replyTo !== undefined ? !!target?.specLine : specLineTest(wordsRaw(spec.text), asked ? wordsRaw(asked.text) : "")(text))
           const next = post(c, seq, {
             from: c.you,
             text: wrote(text),
@@ -1131,7 +1150,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             pending: true,
             canChange: true,
             ...(root !== undefined && opts?.side ? { side: true as const } : {}),
-            ...(spec ? (line ? { specLine: true as const } : { onSpec: spec.ask }) : {}),
             ...(images?.length ? { images } : {}),
             ...(opts?.block ? { block: opts.block.id } : {}),
           })
@@ -1368,7 +1386,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             editors: [c.you],
             stage: "draft",
             backs: [],
-            comments: [],
             tasks: [],
             canJudge: true,
           }
@@ -1515,9 +1532,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
-      agentsDoing: async () => (scenario === "agent-session" ? (await import("~/demo/session")).demoDoing() : scenario === "lead-session" ? (await import("~/demo/session")).leadDoing() : null),
-      agentSession: async (_code, ask) =>
-        scenario === "agent-session" ? (await import("~/demo/session")).demoSession(ask) : scenario === "lead-session" ? (await import("~/demo/session")).leadSession(ask) : null,
+      agentsDoing: async () => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoDoing() : scenario === "lead-session" ? demo.leadDoing() : scenario === "lead-rest" ? demo.restDoing() : null
+      },
+      agentSession: async (_code, ask) => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoSession(ask) : scenario === "lead-session" ? demo.leadSession(ask) : scenario === "lead-rest" ? demo.restSession(ask) : null
+      },
       stopAgent: (code, handle) => {
         if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
         edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))
@@ -1554,7 +1576,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         )
         return name || null
       },
-      forkRoom: async (_code, ask) => ask.from,
       setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: c.you, at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {

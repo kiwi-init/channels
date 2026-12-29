@@ -260,7 +260,7 @@ pub fn choose_thread(
     let dm = a.dm.filter(|d| !d.is_empty());
     let places = [a.task.is_some(), a.main, room.is_some(), dm.is_some()];
     if places.iter().filter(|p| **p).count() > 1 {
-        return Err("say one place: a task (--to T7), #general (--to '#general'), a room (--to '#room') or a direct thread (--to @name)".to_owned());
+        return Err("say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)".to_owned());
     }
     if let Some(dm) = dm {
         let work = work_of(state, me, dm, a.body.unwrap_or(""));
@@ -345,7 +345,7 @@ pub fn went_to(c: &ThreadChoice) -> String {
                     .and_then(|t| t.first())
                     .map_or("them", String::as_str);
             return format!(
-                " in {t}'s thread, for {who} (agents talk about the work inside its spec, not by DM)"
+                " in {t}'s thread, for {who} (agents talk about the work in its task's thread, not by DM)"
             );
         }
         if c.briefs.is_some() {
@@ -606,7 +606,7 @@ mod tests {
                 c.undm = true;
             })
         );
-        assert!(went_to(&c.unwrap()).contains("inside its spec"));
+        assert!(went_to(&c.unwrap()).contains("in its task's thread"));
     }
 
     #[test]

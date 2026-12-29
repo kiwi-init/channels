@@ -23,6 +23,7 @@ export interface StoreFile {
   personalities?: Personality[];
   device?: Identity;
   deviceLinks?: DeviceLink[];
+  deviceBranches?: DeviceLink[][];
   startedOver?: StartedOver;
   forgotten?: string[];
   enrolled?: PublicPerson;

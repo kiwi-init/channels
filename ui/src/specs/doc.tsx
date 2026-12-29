@@ -1,25 +1,21 @@
 import "~/i18n/en/specs"
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useState, type KeyboardEvent } from "react"
 
 import { useNames, useTaskIds } from "~/chat/conversation"
 import { Body } from "~/chat/body"
-import { jumpTo } from "~/chat/reply"
 import { type Words, wordsPlain, wordsRaw, wrote } from "~/words"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import type { Channel, Spec } from "~/model"
 import { useAct } from "~/nav"
 import { nickname } from "~/names"
-import { quoteIn } from "~/specs/quote"
-import { commentsOf, lineDiff, withoutBoxes } from "~/specs/read"
-import { CommentBox } from "~/specs/comment-box"
-import { openImage } from "~/specs/comment-item"
+import { lineDiff, withoutBoxes } from "~/specs/read"
+import { viewImage as openImage } from "~/chat/image-view"
 import { keysHint } from "~/kit/keys"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
 import { openMessage } from "~/live/open-message"
 
 const DIFF_CONTEXT = 1
-const BLOCKS = "p, li, h1, h2, h3, h4, h5, h6, td, th, pre"
 
 function shownText(spec: Spec): Words {
   const lines = wordsRaw(spec.text).split("\n")
@@ -32,15 +28,6 @@ function shownText(spec: Spec): Words {
           .trim()
       : wordsRaw(spec.text)
   return wrote(withoutBoxes(body))
-}
-
-function anchorOf(blocks: HTMLElement[], quote: string): HTMLElement | undefined {
-  const first = quote.split("\n")[0] ?? quote
-  for (const q of [quote, first]) {
-    const hits = blocks.filter((b) => quoteIn(b.textContent ?? "", q))
-    if (hits.length) return hits.sort((a, b) => (a.textContent?.length ?? 0) - (b.textContent?.length ?? 0))[0]
-  }
-  return undefined
 }
 
 export function SpecDoc({
@@ -58,41 +45,9 @@ export function SpecDoc({
 }) {
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
-  const comments = commentsOf(channel, spec).filter((c) => c.quote && c.re === undefined)
-  const doc = useRef<HTMLDivElement>(null)
-  const [pop, setPop] = useState<{ text: string; top: number } | null>(null)
-  const [draft, setDraft] = useState<{ quote: string } | null>(null)
   const [diff, setDiff] = useState(!!spec.changed)
-  const key = `${wordsRaw(spec.text)}\n${comments.map((c) => `${c.m.seq}:${c.quote ?? ""}`).join("\n")}`
-
-  useLayoutEffect(() => {
-    const el = doc.current
-    if (!el || editing) return
-    const blocks = [...el.querySelectorAll<HTMLElement>(BLOCKS)]
-    for (const b of blocks) delete b.dataset.anchor
-    for (const c of commentsOf(channel, spec)) {
-      if (!c.quote || c.re !== undefined) continue
-      const hit = anchorOf(blocks, c.quote ?? "")
-      if (hit) hit.dataset.anchor = hit.dataset.anchor ? `${hit.dataset.anchor} ${c.m.seq}` : String(c.m.seq)
-    }
-  }, [key, editing, diff, channel, spec])
 
   if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} />
-
-  const picked = () => {
-    const el = doc.current
-    const sel = window.getSelection()
-    const text = sel?.toString().trim() ?? ""
-    if (!el || !sel || !text || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) return setPop(null)
-    const rect = sel.getRangeAt(0).getBoundingClientRect()
-    setPop({ text: text.slice(0, 400), top: rect.top - el.getBoundingClientRect().top })
-  }
-
-  const toComment = (e: MouseEvent<HTMLDivElement>) => {
-    if (window.getSelection()?.toString().trim()) return
-    const seq = Number((e.target as HTMLElement).closest<HTMLElement>("[data-anchor]")?.dataset.anchor?.split(" ")[0])
-    if (seq) jumpTo(doc.current?.closest(".spec-page") ?? null, seq)
-  }
 
   return (
     <div className="spec-doc-wrap">
@@ -104,25 +59,9 @@ export function SpecDoc({
         </div>
       )}
       {diff && spec.approved && <SpecDiff before={wordsPlain(spec.approved.text, channel.nicknames)} after={wordsPlain(spec.text, channel.nicknames)} />}
-      <div ref={doc} className={cx("spec-doc", comments.length > 0 && "has-lines")} onMouseUp={picked} onKeyUp={picked} onClick={toComment}>
+      <div className="spec-doc">
         <Body text={shownText(spec)} seq={spec.ask} names={names} tasks={tasks} onImage={openImage} onMessage={(seq) => openMessage(channel.code, seq)} />
-        {pop && (
-          <button
-            type="button"
-            className="spec-pop"
-            style={{ top: Math.max(0, pop.top - 40) }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setDraft({ quote: pop.text })
-              setPop(null)
-              window.getSelection()?.removeAllRanges()
-            }}
-          >
-            {t("specs.doc.comment")}
-          </button>
-        )}
       </div>
-      {draft && <CommentBox channel={channel} spec={spec} quote={draft.quote} onDone={() => setDraft(null)} />}
     </div>
   )
 }

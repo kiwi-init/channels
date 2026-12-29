@@ -114,7 +114,7 @@ describe("Electron's bridge answers only the page's top frame (T59)", () => {
 
   test("boot needs a snapshot and a session id", () => {
     const session = "0123456789abcdef-0123";
-    expect(bootOf({ snapshot: { relayUrl: "x" }, session })).toEqual({ snapshot: { relayUrl: "x" } as never, session });
+    expect(bootOf({ snapshot: { relayUrl: "x" }, session })).toEqual({ snapshot: { relayUrl: "x" } as never, session, carried: null });
     expect(bootOf({ snapshot: {}, session: "short" })).toBeNull();
     expect(bootOf({ session })).toBeNull();
     expect(bootOf(null)).toBeNull();

@@ -59,11 +59,11 @@ describe("what the lead says to an agent about its task goes in the task's threa
   });
 });
 
-describe("agents talk about the work inside its spec, not by DM", () => {
+describe("agents talk about the work in its task's thread, not by DM", () => {
   test("an agent's DM to the lead goes to the task it's doing, addressed to the lead", () => {
     const c = chooseThread(b, "coder", { dm: "coordinator", body: "done with the slice" });
     expect(c).toEqual({ task: 37, to: ["coordinator"], undm: true });
-    expect(wentTo(c as Exclude<typeof c, string>)).toContain("inside its spec");
+    expect(wentTo(c as Exclude<typeof c, string>)).toContain("in its task's thread");
   });
 
   test("the lead's DM to an agent goes to that agent's task", () => {

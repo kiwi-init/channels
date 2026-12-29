@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { loadImages } from "../src/attach.ts";
 import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel, keepBlobsIn } from "@kiwi/core/client.ts";
-import { fileBlobs } from "../src/config.ts";
+import { fileBlobs, loadIdentity } from "../src/config.ts";
 import { seal } from "@kiwi/core/crypto.ts";
 import { generateIdentity, sign, type Identity } from "@kiwi/core/identity.ts";
 import { MAX_BLOB_BYTES, PROTOCOL_VERSION, type ImageAttachment } from "@kiwi/core/protocol.ts";
@@ -185,13 +185,14 @@ test("a cached image the relay no longer has is removed from the cache", async (
   expect(kept.has(gone)).toBe(false);
 });
 
-test("the local image cache keeps a channel under its cap and removes the least recently used first", () => {
+test("the local image cache keeps a channel under its cap and removes the least recently used first", async () => {
   const was = process.env.KIWI_HOME;
   const home = mkdtempSync(join(tmpdir(), "kiwi-blobs-"));
   process.env.KIWI_HOME = home;
   try {
     const blobs = fileBlobs(250);
     const room = "f".repeat(32);
+    await loadIdentity("ash", room);
     const [a, b, c] = ["a", "b", "c"].map((x) => x.repeat(64)) as [string, string, string];
     const path = (id: string) => join(home, "cache", `${room}.blobs`, id);
     blobs.set(room, a, new Uint8Array(100));

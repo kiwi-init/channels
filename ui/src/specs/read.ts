@@ -2,10 +2,9 @@ import "~/i18n/en/specs"
 import { doneWhen, type DoneWhen } from "@kiwi/core/state.ts"
 
 import { t } from "~/i18n/i18n"
-import type { Channel, Message, Person, Spec, Task } from "~/model"
+import type { Channel, Person, Spec, Task } from "~/model"
 import { memberOf } from "~/model"
 import { nickname } from "~/names"
-import { splitQuote } from "~/specs/quote"
 import { wordsPlain, wordsRaw } from "~/words"
 
 type Tone = "tone-quiet" | "tone-doing" | "tone-review" | "tone-decide" | "tone-live" | "tone-alert"
@@ -93,33 +92,6 @@ export function needsYou(spec: Spec): boolean {
   return !!spec.canJudge && !spec.result && ((spec.stage === "draft" && !!spec.ready) || spec.stage === "delivered" || (!!spec.changed && !!spec.ready))
 }
 
-export interface Comment {
-  m: Message
-  quote?: string
-  re?: number
-  excerpt?: string
-  text: string
-}
-
-type SpecThread = Pick<Spec, "ask" | "comments">
-
-function onSpecThread(channel: Pick<Channel, "specs">, spec: SpecThread): (m: Message) => boolean {
-  const mine = new Set(spec.comments)
-  const elsewhere = new Set((channel.specs ?? []).filter((s) => s.ask !== spec.ask).flatMap((s) => [s.ask, ...s.comments]))
-  return (m) => mine.has(m.seq) || (m.inThread === spec.ask && !elsewhere.has(m.seq))
-}
-
-export function commentsOf(channel: Pick<Channel, "messages" | "specs">, spec: SpecThread): Comment[] {
-  const on = onSpecThread(channel, spec)
-  const shown = channel.messages.filter((m) => on(m) && !m.system && !m.deleted).sort((a, b) => a.seq - b.seq)
-  const seqs = new Set(shown.map((m) => m.seq))
-  return shown.map((m) => {
-    const { quote, text } = splitQuote(wordsRaw(m.text))
-    if (m.replyTo !== undefined && seqs.has(m.replyTo)) return { m, re: m.replyTo, ...(quote ? { excerpt: quote } : {}), text }
-    return { m, ...(quote ? { quote } : {}), text }
-  })
-}
-
 export type DiffLine = { kind: "same" | "add" | "del"; text: string }
 
 const untick = (line: string): string => line.replace(/^(\s*[-*+]\s+)\[[xX]\]/, "$1[ ]").trimEnd()
@@ -167,15 +139,6 @@ export function alarmsOf(channel: Channel, spec: Spec, now = Date.now()): Alarm[
       out.push({ kind: "stuck", task: task.id, text: t("specs.read.alarm.stuck", { task: id, minutes: Math.round((now - task.updatedAt) / 60_000) }) })
   }
   return out
-}
-
-export function insideOf(channel: Pick<Channel, "messages" | "specs">, spec: Pick<Spec, "ask" | "tasks" | "comments">): Message[] {
-  const tasks = new Set(spec.tasks)
-  return channel.messages.filter((m) => m.where.kind === "task" && tasks.has(m.where.task)).sort((a, b) => a.at - b.at)
-}
-
-export function chatOf(channel: Pick<Channel, "messages" | "specs">, spec: Pick<Spec, "ask" | "tasks" | "comments">): Message[] {
-  return [...commentsOf(channel, spec).map((c) => c.m), ...insideOf(channel, spec)].sort((a, b) => a.seq - b.seq)
 }
 
 const DONE_HEAD = /^#{1,6}\s+done\b/i

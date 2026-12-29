@@ -3,14 +3,15 @@ import { useEffect, useRef, useState } from "react"
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import type { Draft } from "~/chat/composer"
+import { useReplying } from "~/chat/reply"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { isDown, stateIn, tickOf } from "~/agent-state"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { lineOf, tally, type StateLine } from "~/v2/lead-state"
-import { nowLine } from "~/v2/now-line"
+import { busySince, nowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { pulseWords } from "~/v2/pulse"
 import { useAnswering } from "~/live/answering"
@@ -29,7 +30,8 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
   const doing = useDoingNow(channel.code)?.get(lead.name)
   const state = stateIn(channel, lead)
-  const now = useNow((doing ? doing.working : state.kind === "working") ? 1000 : tickOf(lead))
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(lead, doing), busy, tickOf(lead))
   const line = nowLine(state, lead, doing, now)
   const tone = line.busy ? "working" : state.kind === "working" ? "listening" : lineOf(state).tone
   const name = shown(lead)
@@ -108,6 +110,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     latest.current = { options, pick }
   })
   const waiting = held !== null || busy
+  const replying = useReplying()
   const count = options.length
   useEffect(() => {
     if (waiting) return
@@ -121,7 +124,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [waiting, count])
-  const typed = draft.text.trim()
+  const typed = replying?.quoting ? "" : draft.text.trim()
   if (held)
     return (
       <div className="v2-decide is-held" role="status">

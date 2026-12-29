@@ -23,7 +23,7 @@ const listenCmd = (lead: boolean, mc: string) => `${mc} listen --now${lead ? "" 
 const unreadLine = (n: number, lead: boolean, mc: string) =>
   `${n === 1 ? "A message waits" : `${n} messages wait`} for you: read with \`${listenCmd(lead, mc)}\`. Answer only what asks something of you; react with 👍 (\`${mc} react N 👍\`) to one you've only noted, and never post an acknowledgement.`;
 
-function workText(work: Work, state: ChannelState, mc: string): string {
+function workText(work: Work, state: ChannelState, me: string, mc: string): string {
   switch (work.kind) {
     case "answering":
       return "";
@@ -42,7 +42,7 @@ function workText(work: Work, state: ChannelState, mc: string): string {
     }
     case "planning": {
       const spec = state.specs.get(work.ask);
-      return spec ? planningText(state, spec, mc) : `Spec #${work.ask} is approved and waits for a plan: read it with \`${mc} spec show ${work.ask}\`.`;
+      return spec ? planningText(state, spec, mc, state.lead === me) : `Spec #${work.ask} is approved and waits for a plan: read it with \`${mc} spec show ${work.ask}\`.`;
     }
   }
 }
@@ -65,7 +65,7 @@ export function nudge(seen: Seen, me: string, last: string | null, mc = "kiwi", 
   if (!work) return { key: null, text: null };
   const key = `${workName(work)}·${seen.latest ?? "-"}·${seen.forMe}`;
   if (key === last) return { key, text: null };
-  const parts = [workText(work, seen.state, mc), seen.forMe > 0 ? unreadLine(seen.forMe, seen.state.lead === me, mc) : ""].filter(Boolean);
+  const parts = [workText(work, seen.state, me, mc), seen.forMe > 0 ? unreadLine(seen.forMe, seen.state.lead === me, mc) : ""].filter(Boolean);
   return { key, text: parts.join("\n\n") };
 }
 
@@ -107,6 +107,15 @@ function schedulesLine(state: Pick<ChannelState, "facts" | "members" | "lead">, 
   ].join("\n");
 }
 
+const APPROVED_IS_GO = "The approval is the go-ahead: the moment it comes, split the spec into tasks and start agents on them, without asking anyone again.";
+
+function handsOut(state: Pick<ChannelState, "specsOnly">, mc: string): string {
+  const spec = `write a spec under the person's message (\`${mc} spec write N --file spec.md\`, then \`${mc} spec ready N\`) and wait for a person to approve it`;
+  return state.specsOnly === null
+    ? `Give a small, clear ask straight to an agent: file it (\`${mc} task add "…" --ask N --owner NAME\`), no spec needed. When an ask is big, unclear or hard to undo, ${spec}. ${APPROVED_IS_GO}`
+    : `This channel files tasks only from approved specs, so for each ask ${spec}. ${APPROVED_IS_GO}`;
+}
+
 // The brief an agent spawned for a role gets: what people said the role is for, and the folders it takes.
 export function roleBrief(state: Pick<ChannelState, "facts">, role: string | undefined): string {
   if (!role) return "";
@@ -121,8 +130,8 @@ export function briefText(state: ChannelState, me: string, alias: string, first:
   const parts = [
     `You're ${me} in the Kiwi Channels project "${alias}", running on this computer with no terminal attached. Read and send this channel's messages with the \`${mc}\` CLI in your shell: \`${listenCmd(lead, mc)}\` reads what's for you, \`${mc} send "…"\` and \`${mc} reply N "…"\` answer, and \`${mc} help\` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.`,
     lead
-      ? `You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: \`${mc} spawn --role coder\` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass \`--new\` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with \`${mc} end NAME "why"\`; \`${mc} status\` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (\`${mc} send --to T7 "@name …"\`), never by DM, and keep the main chat to what people need to read.`
-      : `Talk about your work inside its spec: \`${mc} send "…"\` while you're doing a task posts in that task's thread, which people read in the spec. Don't DM the orchestrator or other agents about the work.`,
+      ? `You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. ${handsOut(state, mc)} Start agents when the work needs hands: \`${mc} spawn --role coder\` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass \`--new\` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with \`${mc} end NAME "why"\`; \`${mc} status\` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (\`${mc} send --to T7 "@name …"\`), never by DM, and keep the main chat to what people need to read. A spec has no chat of its own: people ask for changes to it in the main chat, and you rewrite it and mark it ready again.`
+      : `Talk about your work in its task's thread: \`${mc} send "…"\` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people.`,
     lead ? rolesLine(state, mc) : roleBrief(state, role),
     lead ? schedulesLine(state, mc) : "",
     reentryText(state, me, now, undefined, mc) ?? "",

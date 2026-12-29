@@ -93,6 +93,7 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
         rest.extend_from_slice(&args[..lead]);
         return hook::run(&rest, alone);
     }
+    request::note_start();
     if matches!(
         args.first().map(String::as_str),
         Some("version" | "--version" | "-V")

@@ -5,7 +5,7 @@ import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
 import { parseHash } from "@kiwi/channel/hash.ts"
-import { loadMember, loadPending } from "@kiwi/channel/store.ts"
+import { allMembers, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
@@ -37,6 +37,8 @@ import type { Go } from "~/nav"
 import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
+
+const OPEN_LINK = "kiwi://open/"
 
 const STATE: Record<ChannelRow["state"], ChannelTile["state"]> = { member: "member", pending: "waiting", agents: "gone", elsewhere: "gone" }
 
@@ -178,8 +180,17 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
       void b
         .getDeepLink()
         .then((url) => {
-          const code = url ? joinCodeFromLink(url) : null
-          if (!url || !code) return
+          if (!url) return
+          if (url.trim().startsWith(OPEN_LINK))
+            return import("~/live/open-link").then((m) =>
+              m.openLinkHere(
+                url,
+                allMembers().map((x) => x.code),
+                (c) => take.current(c, true)
+              )
+            )
+          const code = joinCodeFromLink(url)
+          if (!code) return
           const seq = messageOfLink(url)
           if (seq) openFromNote(code, seq, (c) => take.current(c, true))
           else take.current(code)

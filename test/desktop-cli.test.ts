@@ -413,3 +413,49 @@ test.skipIf(process.platform === "win32")(
     expect(realpathSync(join(dir, "bin", "chn"))).toBe(realpathSync(exe));
   },
 );
+
+test.skipIf(process.platform === "win32").each([
+  ["the installed kiwi", 1],
+  ["the new kiwi, just before it goes into place", 2],
+])(
+  "quitting ends a kiwi that is still saying its version: %s",
+  async (_which, slowAt) => {
+    const dir = folder();
+    const bundle = join(dir, "kiwi.js");
+    const asked = join(dir, "asked");
+    const slow = `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(asked)}, process.pid + "\\n");
+if (readFileSync(${JSON.stringify(asked)}, "utf8").trim().split("\\n").length === ${slowAt}) Bun.sleepSync(30_000);
+console.log("kiwi 9.9.9");
+`;
+    writeFileSync(bundle, slow);
+    const bin = join(dir, "bin");
+    if (slowAt === 1) {
+      mkdirSync(bin);
+      writeFileSync(join(bin, "kiwi"), `#!${process.execPath}\n${slow}`, { mode: 0o755 });
+    }
+    const helper = join(dir, "helper.ts");
+    writeFileSync(
+      helper,
+      `import { existsSync, readFileSync } from "node:fs";
+import { keepCli, stopCliWork } from ${JSON.stringify(join(import.meta.dir, "../desktop/src/cli.ts"))};
+const asked = () => (existsSync(${JSON.stringify(asked)}) ? readFileSync(${JSON.stringify(asked)}, "utf8").trim().split("\\n") : []);
+const kept = keepCli(${JSON.stringify(bundle)}, "9.9.9", [], 60_000, process.execPath).then((k) => k.updated, () => "stopped");
+while (asked().length < ${slowAt}) await Bun.sleep(20);
+const alive = () => { try { return process.kill(Number(asked().at(-1)), 0); } catch { return false; } };
+const before = alive();
+stopCliWork();
+const by = Date.now() + 3_000;
+while (alive() && Date.now() < by) await Bun.sleep(20);
+console.log(JSON.stringify({ before, after: alive(), kept: await kept, asked: asked().length }));
+`,
+    );
+    const ran = spawnSync(process.execPath, [helper], { encoding: "utf8", timeout: 25_000, env: { ...process.env, KIWI_INSTALL: bin } });
+    expect({ status: ran.status, stderr: ran.stderr }).toEqual({ status: 0, stderr: "" });
+    expect(JSON.parse(ran.stdout)).toEqual({ before: true, after: false, kept: slowAt === 1 ? false : "stopped", asked: slowAt });
+    const versions = join(dir, "versions", "9.9.9");
+    expect(existsSync(versions) ? readdirSync(versions) : []).toEqual([]);
+    expect(existsSync(join(bin, "kiwi"))).toBe(slowAt === 1);
+  },
+  30_000,
+);

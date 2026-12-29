@@ -32,6 +32,9 @@ export function coordinatorSeat(channel: Pick<Channel, "lead" | "people" | "load
   return { kind: channel.loading || channel.rosterPending ? "opening" : "empty" }
 }
 
+export const wantsLead = (channel: Pick<Channel, "lead" | "people" | "loading" | "rosterPending" | "youOwn" | "starting">): boolean =>
+  !!channel.youOwn && channel.starting === undefined && coordinatorSeat(channel).kind === "empty"
+
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
@@ -51,11 +54,13 @@ export const answerKey = (e: Pick<KeyboardEvent, "code" | "altKey" | "metaKey" |
   return i >= 0 && i < options ? i : null
 }
 
-export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {
+export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system" | "aside">) => boolean) => {
   if (!channel.lead) return () => true
   const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
-  return (m) => !!m.system || !agents.has(m.from)
+  return (m) => !m.aside || !!m.system || !agents.has(m.from)
 }
+
+export const hasChat = (channel: Pick<Channel, "messages" | "partial">): boolean => !!channel.partial || channel.messages.some((m) => !m.system && isMainChat(m.where))
 
 export type LeadState = "working" | "deaf" | "stopped" | "off" | null
 
@@ -139,8 +144,10 @@ export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread
   return parts.join(", ")
 }
 
-export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
-  channel.rooms.filter((r) => r.id !== "general").sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.name.localeCompare(b.name))
+export const roomNews = (r: Pick<Room, "mentions" | "muted" | "unread">): number => (r.muted ? r.mentions : r.unread)
+
+export const roomsWithNews = (channel: Pick<Channel, "rooms">): Room[] =>
+  channel.rooms.filter((r) => r.id !== "general" && roomNews(r) > 0).sort((a, b) => roomNews(b) - roomNews(a) || a.name.localeCompare(b.name))
 
 export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
 

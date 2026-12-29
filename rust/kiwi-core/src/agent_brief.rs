@@ -93,7 +93,7 @@ pub struct Brief {
     pub member_rooms: Option<Vec<String>>,
 }
 
-const WHERE_RULE: &str = "Post where a person would in Slack or Teams: a room for what everyone there should see, a direct thread for one person, a task's or spec's thread for its work (progress, PRs, findings); in another room only for context agents there need, linking the message it answers (#123).";
+const WHERE_RULE: &str = "Post where it belongs: a task's thread for its work (progress, PRs, findings), a direct thread for one person, #general for what everyone should see. Specs have no chat of their own, and there are no side rooms to open.";
 
 /// The brief an agent reads when it gets in (and again from `kiwi prompt`).
 pub fn brief_text(b: &Brief) -> String {
@@ -137,7 +137,7 @@ pub fn brief_text(b: &Brief) -> String {
     });
     let rooms = b.member_rooms.as_deref().unwrap_or(&[]);
     parts.push(Some(format!(
-        "Post with `{}`: while you're doing a task it goes to that task's thread, among the agents working it; say where with `--to WHERE`: #general, #room, T7, @name (direct) or #123 (a reply). Answer with `{}`: a reply stays where its message is, a room's too. To a message sent to several, the first reply is the answer; a later one goes under it, and one under yours needs no answer (long answer first: `{}`). You're sent #general, threads of tasks you work on or posted in, rooms you posted in, and @mentions; read the rest with `{}`. {WHERE_RULE}{}{}",
+        "Post with `{}`: while you're doing a task it goes to that task's thread, among the agents working it; say where with `--to WHERE`: #general, T7, @name (direct) or #123 (a reply). Answer with `{}`: a reply stays where its message is. To a message sent to several, the first reply is the answer; a later one goes under it, and one under yours needs no answer (long answer first: `{}`). You're sent #general, threads of tasks you work on or posted in, and @mentions; read the rest with `{}`. {WHERE_RULE}{}{}",
         commands::send(mc),
         commands::reply(mc),
         commands::answering(mc),
@@ -228,17 +228,17 @@ mod tests {
     #[test]
     fn the_brief_keeps_an_answer_in_the_room_the_message_came_from() {
         let b = brief();
-        assert!(b.contains("a reply stays where its message is, a room's too"));
-        assert!(b.contains("in another room only for context agents there need"));
+        assert!(b.contains("a reply stays where its message is."));
+        assert!(b.contains("there are no side rooms to open"));
     }
 
     #[test]
     fn the_brief_says_where_to_post_as_a_person_would() {
         let b = brief();
-        assert!(b.contains("a room for what everyone there should see"));
+        assert!(b.contains("#general for what everyone should see"));
         assert!(b.contains("a direct thread for one person"));
-        assert!(b.contains("a task's or spec's thread for its work"));
-        assert!(b.contains("a reply stays where its message is, a room's too."));
+        assert!(b.contains("a task's thread for its work"));
+        assert!(b.contains("Specs have no chat of their own"));
         assert!(!b.contains("no threads"));
     }
 

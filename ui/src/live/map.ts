@@ -100,7 +100,7 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
-import { specLineTest } from "~/specs/quote"
+import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { seenAt } from "@kiwi/app/threads.ts"
 
@@ -296,51 +296,20 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-interface SpecMarks {
-  lines: ReadonlySet<number>
-  onLine: (ask: number, body: string) => boolean
-}
-
-function specMarksOf(state: ChannelState, messages: readonly Wire[]): SpecMarks {
-  const lines = new Set<number>()
-  const asked = new Map<number, string>()
-  const tests = new Map<number, (body: string) => boolean>()
-  const bodyOf = (m: Wire): string => state.edits.get(m.seq)?.body ?? m.body
-  const onLine = (ask: number, body: string): boolean => {
-    const spec = state.specs.get(ask)
-    if (!spec) return false
-    const test = tests.get(ask) ?? specLineTest(spec.text, asked.get(ask))
-    tests.set(ask, test)
-    return test(body)
-  }
-  if (!state.specs.size) return { lines, onLine }
-  for (const m of messages) {
-    if (m.kind === "event") continue
-    if (state.specs.has(m.seq)) asked.set(m.seq, bodyOf(m))
-    const root = state.threadOf.get(m.seq)
-    if (root === undefined || root === m.seq || !state.specs.has(root)) continue
-    const to = m.re?.[0]
-    if (to !== undefined && to !== root ? lines.has(to) : onLine(root, bodyOf(m))) lines.add(m.seq)
-  }
-  return { lines, onLine }
-}
-
 export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number): Room[] {
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
-  const { lines } = specMarksOf(state, messages)
   for (const m of messages) {
     if (m.kind === "event" || m.from === me || ignored(state.trust.get(m.seq))) continue
     if ((state.placeOf.get(m.seq) ?? MAIN).kind !== "main") continue
-    if (lines.has(m.seq)) continue
-    const id = roomOfMessage(state, m)
+    const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
     if (room?.dm || room?.self) continue
     if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) continue
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
   }
-  const rooms = [...state.rooms.values()].filter((r) => !r.dm && !r.self && sentTo(r, me, state.members))
+  const rooms = [...state.rooms.values()].filter((r) => !r.dm && !r.self && r.spec === undefined && sentTo(r, me, state.members))
   const list = rooms.some((r) => r.id === GENERAL_ROOM) ? rooms : [{ id: GENERAL_ROOM, name: GENERAL_ROOM }, ...rooms]
   return list.map((r) => ({
     id: r.id,
@@ -349,7 +318,6 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
-    ...("forkedFrom" in r && r.forkedFrom ? { forkedFrom: { room: r.forkedFrom.room, at: r.forkedFrom.at } } : {}),
   }))
 }
 
@@ -572,14 +540,7 @@ function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   if (place.kind === "task") return { kind: "task", task: place.task }
   if (place.kind === "dm") return place.with.includes(me) ? { kind: "dm", with: place.with[0] === me ? place.with[1] : place.with[0] } : { kind: "theirs", between: place.with }
   const other = dmRoomWith(state, seat, m)
-  return other ? { kind: "dm", with: other } : { kind: "room", room: roomOfMessage(state, m) }
-}
-
-function pendingSpecMark(state: ChannelState, marks: SpecMarks, p: Pick<Pending, "inThread" | "replyTo" | "text">): Pick<Message, "onSpec" | "specLine"> {
-  const root = p.inThread ?? (p.replyTo === undefined ? undefined : (state.threadOf.get(p.replyTo) ?? p.replyTo))
-  if (root === undefined || !state.specs.has(root)) return {}
-  const line = p.replyTo !== undefined && p.replyTo !== root ? marks.lines.has(p.replyTo) : marks.onLine(root, p.text)
-  return line ? { specLine: true } : { onSpec: root }
+  return other ? { kind: "dm", with: other } : { kind: "room", room: shownRoomOf(state, m) }
 }
 
 interface Thread {
@@ -597,7 +558,7 @@ interface KeptRow {
   froms: string
   thread: Thread | undefined
   ask: string | undefined
-  line: boolean
+  aside: boolean
 }
 
 type Seats = ChannelState["members"]
@@ -647,6 +608,12 @@ function eventRow(state: ChannelState, m: Wire, me: string): Message {
   }
 }
 
+function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: number) => boolean {
+  const turns = messages.flatMap((m) => (m.ev?.op === "main.lead.set" && !ignored(state.trust.get(m.seq)) && !state.rejected.has(m.seq) ? [{ seq: m.seq, on: m.ev.on }] : []))
+  const before = turns[0] ? !turns[0].on : state.mainLeadOnly
+  return (seq) => turns.findLast((turn) => turn.seq < seq)?.on ?? before
+}
+
 export function messagesOf(
   state: ChannelState,
   messages: readonly Wire[],
@@ -678,7 +645,7 @@ export function messagesOf(
     if (!t.people.includes(m.from)) t.people.push(m.from)
     threads.set(root, t)
   }
-  const marks = specMarksOf(state, messages)
+  const ruled = leadOnlyAt(state, messages)
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
@@ -690,7 +657,7 @@ export function messagesOf(
     const froms = !event && m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
     const thread = event ? undefined : threads.get(m.seq)
     const ask = event ? undefined : askOf.get(m.seq)
-    const line = !event && marks.lines.has(m.seq)
+    const aside = !event && (!!m.esc || !!m.permission) && ruled(m.seq)
     const was = cache.rows.get(m.seq)
     if (
       was &&
@@ -700,19 +667,19 @@ export function messagesOf(
       was.froms === froms &&
       sameThread(was.thread, thread) &&
       was.ask === ask &&
-      was.line === line &&
+      was.aside === aside &&
       unchanged(state, was.reads)
     ) {
       out.push(was.row)
       continue
     }
     const reads: Reads = []
-    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, line)
+    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, aside)
     const kept = was && shownSame(built, was.row) ? was.row : built
-    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, line })
+    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside })
     out.push(kept)
   }
-  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, line: boolean): Message {
+  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, aside: boolean): Message {
     const gone = seen.deleted.has(m.seq)
     const changed = seen.edits.get(m.seq)
     const text = gone ? "" : (changed?.body ?? m.body)
@@ -734,7 +701,6 @@ export function messagesOf(
       ...(said ? { said } : {}),
       ...(root !== undefined ? { inThread: root } : {}),
       ...(root !== undefined && m.side ? { side: true as const } : {}),
-      ...(line ? { specLine: true as const } : root !== undefined && seen.specs.has(root) ? { onSpec: root } : {}),
       ...(quoted !== undefined && quoted !== root && !quotedEvent ? { replyTo: quoted } : {}),
       ...(thread ? { thread } : {}),
       ...(m.kind === "done" && m.task !== undefined && !seen.rejected.has(m.seq) ? { task: m.task, done: true } : {}),
@@ -743,6 +709,7 @@ export function messagesOf(
       ...(!gone && m.files?.length ? { files: m.files } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(ask ? { ask } : {}),
+      ...(aside ? { aside: true as const } : {}),
       ...(mentionsYou(m, me) ? { mentionsYou: true } : {}),
       ...(m.block ? { block: m.block.id } : {}),
       ...(m.lean ? { partial: true as const } : {}),
@@ -759,7 +726,6 @@ export function messagesOf(
       ...(p.failed !== undefined ? { failed: p.failed } : { pending: true }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
-      ...pendingSpecMark(state, marks, p),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
       ...(p.images?.length ? { images: p.images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       ...(p.block ? { block: p.block.id } : {}),

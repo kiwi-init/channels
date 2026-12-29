@@ -208,7 +208,6 @@ const spec = (s: Partial<Spec> & Pick<Spec, "ask" | "title" | "words" | "by" | "
   edits: 1,
   editors: ["atlas"],
   backs: [],
-  comments: [],
   tasks: [],
   ...s,
 })
@@ -290,7 +289,6 @@ const comment = (seq: number, from: string, at: number, text: string, ask: numbe
   text: wrote(text),
   where: general,
   inThread: ask,
-  ...(text.startsWith(">") ? { specLine: true as const } : { onSpec: ask }),
 })
 
 const MESSAGES: Message[] = [

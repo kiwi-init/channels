@@ -26,7 +26,7 @@ pub struct Supervised {
     turns: Turns,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
-    reads: crate::joined_activity::Reads,
+    pub(crate) ways: crate::seat_wake::Ways,
     env: crate::joined_activity::Env,
 }
 
@@ -401,13 +401,14 @@ impl Supervised {
         };
         tokio::spawn(keep_sessions(
             home.clone(),
-            store,
+            store.clone(),
             events,
             active.clone(),
             ended.clone(),
             runners.clone(),
             turns.clone(),
         ));
+        let ways = crate::seat_wake::Ways::new(store);
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
@@ -418,7 +419,7 @@ impl Supervised {
             runners,
             turns,
             codex: Default::default(),
-            reads: Default::default(),
+            ways,
             env: std::env::vars().collect(),
         }
     }
@@ -490,6 +491,47 @@ impl Supervised {
     }
 }
 
+impl Supervised {
+    pub(crate) fn wake_joined(&self, channel: String, agent: String) {
+        let (runners, home) = (self.runners.clone(), self.home.clone());
+        let (books, ways) = (self.codex.clone(), self.ways.clone());
+        let since = ways.clock();
+        tokio::spawn(async move {
+            let open = ways
+                .open_or_wait(&runners, &home, &channel, &agent, since)
+                .await;
+            if !open {
+                return;
+            }
+            let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
+            else {
+                ways.waits(&home, &channel, &agent, since).await;
+                return;
+            };
+            if unread.is_empty() {
+                ways.settled(&channel, &agent, since);
+                return;
+            }
+            let woke = {
+                let env = std::env::vars().collect();
+                let live = crate::codex_queue::Live::new(
+                    &home,
+                    &channel,
+                    &agent,
+                    runners,
+                    env,
+                    crate::codex_queue::WAKE_RUN,
+                )
+                .began(since);
+                crate::seat_wake::wake(&live, &books, unread, 0).await
+            };
+            if !woke {
+                ways.waits(&home, &channel, &agent, since).await;
+            }
+        });
+    }
+}
+
 impl Harness for Supervised {
     fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
         self.lookup_in(ask, HarnessPath::here())
@@ -502,27 +544,7 @@ impl Harness for Supervised {
             if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
                 && tokio::runtime::Handle::try_current().is_ok()
             {
-                let (runners, home) = (self.runners.clone(), self.home.clone());
-                let books = self.codex.clone();
-                tokio::spawn(async move {
-                    let Some(unread) =
-                        crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
-                    else {
-                        return;
-                    };
-                    if !unread.is_empty() {
-                        let env = std::env::vars().collect();
-                        let live = crate::codex_queue::Live::new(
-                            &home,
-                            &ask.channel,
-                            &ask.agent,
-                            runners,
-                            env,
-                            crate::codex_queue::WAKE_RUN,
-                        );
-                        crate::seat_wake::wake(&live, &books, unread, 0).await;
-                    }
-                });
+                self.wake_joined(ask.channel, ask.agent);
             }
             return Ok(());
         }
@@ -572,6 +594,7 @@ impl Harness for Supervised {
 
     fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
         self.park(channel, agent);
+        self.ways.forget(channel, agent);
         append_agent_log(
             &self.home,
             agent,
@@ -604,17 +627,28 @@ impl Harness for Supervised {
     }
 
     fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {
-        self.runners
+        let reach = self
+            .runners
             .shared()
             .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        crate::agent::JoinedReach {
+            late: self.ways.late(&self.home, channel, agent),
+            ..reach
+        }
     }
 
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
         self.runners
             .shared()
             .map(|shared| {
-                crate::seat_wake::joined_activity(&shared, &self.reads, &self.env, channel, agent)
+                crate::seat_wake::joined_activity(
+                    &shared,
+                    &self.ways.reads,
+                    &self.env,
+                    channel,
+                    agent,
+                )
             })
             .unwrap_or_default()
     }

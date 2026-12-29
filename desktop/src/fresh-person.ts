@@ -15,4 +15,5 @@ export function takeLinked(s: StoreFile, grant: EnrollGrant, device: Identity): 
   s.device = device;
   s.enrolled = grant.person;
   s.deviceLinks = grant.links;
+  s.deviceBranches = undefined;
 }

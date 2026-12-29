@@ -29,7 +29,6 @@ const makeSpec = (ask: number, more: Partial<Spec> = {}): Spec => ({
   stage: "draft",
   ready: { by: "atlas", at: NOW, v: 10 },
   backs: [],
-  comments: [],
   tasks: [],
   canJudge: true,
   ...more,

@@ -5,6 +5,7 @@
 
 use crate::hooks::procs::Env;
 use kiwi_core::wire::Card;
+use kiwi_harness::Quiet;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -62,6 +63,7 @@ fn arch_name() -> String {
 
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(cmd)
+        .quiet()
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

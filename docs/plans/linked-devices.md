@@ -251,16 +251,38 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
   - A desktop with no person key that sees itself revoked deletes its device key, its list, and the
     channels it joined. Channels it created stay, because their owner key exists nowhere else.
   - A desktop holding the person key is told and stops signing links, but keeps its keys.
+  - It counts removals by the daemon's rules below, from the list it keeps and the branches it
+    heard, from the relay or a channel. Only a removal wipes it or cuts members. A paused or held
+    device isn't let in on its own, gets no channel book and no delegation, and signs no links.
+  - When the relay's list branches off the app's own, the app follows the one that's at least as long
+    and lists it, and keeps the other as a branch if it removes something. Settings shows the devices
+    of the followed list, so forgetting one there settles its removal.
+  - An owner's app judges a device claim with the claim's own list and every list it heard together, so
+    a longer list in a claim doesn't outweigh a removal.
 - In the `kiwi` daemon (T1007): when its seats read a `devices` event of this computer's person, a
   longer list replaces the one in `machine.json`. If the list revokes this computer, it drops
   `machine.device`, so its agents stop carrying a device claim. It keeps its seat keys: owners cut
   those. The daemon keeps no GitHub sign-in after `kiwi login`, so channel logs are its only source.
+  - A list that branches off the kept one doesn't replace it, but a removal in it counts, whichever
+    list came first. The daemon keeps the branches that remove something beside its list and works
+    out each device's standing from all of them, so a restart changes nothing.
+  - It keeps 16 branches at most, and 4 for each device that signs their removals. A signer added on
+    a branch counts as the device that added it, and only the person key's own removals have no such
+    limit. Past 16, the branch of the most recently added device makes room.
+  - A removal pauses its device instead when the one that signed it, or the one that added that
+    signer after the lists parted, is removed on another list. A paused computer makes no device
+    claim until it is unpaired and paired again.
+  - Devices that a removed or paused one added or approved after the lists parted are held, whichever
+    list came first: they don't speak for the person, and a held computer makes no device claim. That
+    ends when the kept list itself removes the one that added them, signed by a device that isn't
+    removed, paused or held. A device can't settle its own removal.
 - On phones (T1007, `ios/engine`, shared by iOS and Android): the same, from the channels the phone
   reads. A list that revokes the phone stops the engine, and the app wipes its vault (the device key,
   the links, the person and the channels it joined) and says on the sign-in screen which device
   removed it. The phone also gets the list with its channel book from the relay, when it opens and
-  every 25 seconds while it's open. From either source it takes only a list that continues the one it
-  holds. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
+  every 25 seconds while it's open. From either source it follows only a list that continues the one it
+  holds, and counts removals on any other by the daemon's rules. It reads no channel book from a
+  removed, paused or held device, and while it is paused or held itself it asks to join nothing. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
 
 **Expiry.**
 
