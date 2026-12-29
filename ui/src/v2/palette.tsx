@@ -1,3 +1,4 @@
+import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import "~/i18n/en/shell-later"
 
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
@@ -57,7 +58,7 @@ interface PaletteItem {
   icon?: Parameters<typeof Icon>[0]["name"]
   lead?: ReactNode
   acts?: PaletteAct[]
-  decides?: Pick<Live, "on">
+  decides?: { on: OnScreen | undefined }
   run: () => void
 }
 
@@ -329,8 +330,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
           },
         }
       : null
-  const { displayed, watch } = useDisplayed()
-  const live = useSettled(new Map(shownItems.flatMap((item) => (item.decides ? [[item.key, item.decides.on] as const] : []))), "unseen", displayed)
+  const { displayed, missed, watch } = useDisplayed()
+  const live = useSettled(new Map(shownItems.flatMap((item) => (item.decides ? [[item.key, item.decides.on] as const] : []))), "unseen", { displayed, missed })
   const rows = search ? [...shownItems, search] : shownItems
   const needs = shownItems.filter((item) => item.group === "needs").length
   const at = rows.length ? Math.min(Math.max(pick, 0), rows.length - 1) : 0

@@ -2,7 +2,7 @@ import { sameOnScreen, type OnScreen } from "@kiwi/channel/task-actions.ts"
 
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import type { Actions, Channel, Task } from "~/model"
+import type { Actions, Channel, Seen, Task } from "~/model"
 import { refusedWords } from "~/tasks/round-words"
 import { wrote } from "~/words"
 
@@ -77,7 +77,8 @@ export function numberedDemo(edit: (change: (c: Channel) => Channel) => void): N
     setTimeout(() => announce(t("live.run.failed", { what: t("live.actions.not.changed"), why: t("live.decide.refused") }), "error"))
     return true
   }
-  const same = (id: number, on: OnScreen | undefined): boolean => {
+  const same = (id: number, seen: Seen): boolean => {
+    const on = seen === "unseen" ? undefined : seen
     const shown = shownAt(now)
     if (id !== TASK || sameOnScreen(shown, on)) return true
     const who = { task: `T${id}`, name: "pixel", step: STEPS[now.step - 1] ?? "" }

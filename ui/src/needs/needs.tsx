@@ -44,12 +44,11 @@ export function NeedsYou({ channel, tactile = false }: { channel: Channel; tacti
   const now = useNow(TASK_TICK_MS)
   const built = useMemo(() => needsText(channel, go, tag, now, tactile), [channel, go, tag, now, tactile])
   const look = useMemo(() => ({ stranger: strangerOf(channel) }), [channel])
-  const { displayed, watch } = useDisplayed()
-  const { on, press } = useSettled(
-    new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))),
-    "unseen",
-    displayed
-  )
+  const { displayed, missed, watch } = useDisplayed()
+  const { on, press } = useSettled(new Map(channel.asks.flatMap((a) => (a.kind === "review" ? [[String(a.task), channel.tasks.find((k) => k.id === a.task)?.onScreen] as const] : []))), "unseen", {
+    displayed,
+    missed,
+  })
   const looks = useMemo(() => ({ on, press, watch }), [on, press, watch])
   return (
     <PageFrame kind="needs">

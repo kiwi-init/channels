@@ -87,7 +87,7 @@ test("a refusal that arrives late never brings back an older state", async () =>
 test("a row that is scrolled out keeps what it showed, and a change made meanwhile needs its own moment", async () => {
   let live: ReturnType<typeof useSettled> | undefined
   const Probe = (p: { now: OnScreen; displayed: string[] }) => {
-    live = useSettled(new Map([["t", p.now]]), "unseen", new Set(p.displayed))
+    live = useSettled(new Map([["t", p.now]]), "unseen", { displayed: new Set(p.displayed), missed: new Set() })
     return null
   }
   const root = createRoot(container() as unknown as HTMLElement)
@@ -106,6 +106,47 @@ test("a row that is scrolled out keeps what it showed, and a change made meanwhi
   expect(live?.on("t")).toEqual(ONE)
   await passes(1)
   expect(live?.on("t")).toEqual(TWO)
+  await act(async () => root.unmount())
+})
+
+test("a row that is out of sight on opening is unseen until it was in view for a moment", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { displayed: string[]; missed: string[] }) => {
+    live = useSettled(
+      new Map([
+        ["top", ONE],
+        ["below", ONE],
+      ]),
+      "unseen",
+      { displayed: new Set(p.displayed), missed: new Set(p.missed) }
+    )
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (displayed: string[], missed: string[]) => act(async () => root.render(<Probe displayed={displayed} missed={missed} />))
+  await render([], [])
+  await render(["top"], ["below"])
+  expect([live?.on("top"), live?.on("below")]).toEqual([ONE, "unseen"])
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS * 5))
+  expect(live?.on("below")).toBe("unseen")
+  await render(["top", "below"], [])
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS - 1))
+  expect(live?.on("below")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(1))
+  expect(live?.on("below")).toEqual(ONE)
+  await act(async () => root.unmount())
+})
+
+test("with numbering off nothing is ever unseen", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { keys: string[] }) => {
+    live = useSettled(new Map(p.keys.map((key) => [key, undefined])), "unseen", { displayed: new Set(), missed: new Set(p.keys) })
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  await act(async () => root.render(<Probe keys={["a"]} />))
+  await act(async () => root.render(<Probe keys={["a", "b"]} />))
+  expect([live?.on("a"), live?.on("b")]).toEqual([undefined, undefined])
   await act(async () => root.unmount())
 })
 
@@ -166,7 +207,7 @@ test("a new row in a list counts after a moment, what was there at the start at 
   const view = await mounted({ t: ONE }, "unseen")
   expect(view.on("t")).toEqual(ONE)
   await view.render({ t: ONE, u: TWO })
-  expect(view.on("u")).toBeUndefined()
+  expect(view.on("u")).toBe("unseen")
   await view.passes(SETTLE_MS)
   expect(view.on("u")).toEqual(TWO)
   await view.close()
@@ -175,7 +216,7 @@ test("a new row in a list counts after a moment, what was there at the start at 
 test("a screen that opens in a hidden window has shown nothing yet", async () => {
   await show("hidden")
   const view = await mounted({ t: ONE })
-  expect(view.on("t")).toBeUndefined()
+  expect(view.on("t")).toBe("unseen")
   await view.render({ v: ONE })
   await show("visible")
   expect(await view.press("v", ONE)).toBe(false)

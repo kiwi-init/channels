@@ -9,7 +9,7 @@ import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { tasksFrom } from "~/live/map"
 import { publish } from "~/live/store"
-import type { Actions, Task } from "~/model"
+import type { Actions, Seen, Task } from "~/model"
 import { reasonKey, reasonNow, setReason } from "~/tasks/drafts"
 
 const roster: Roster = [
@@ -88,7 +88,7 @@ function sentAgain(): void {
   show()
 }
 
-type Decision = { name: string; press: (a: Actions, on: Task["onScreen"]) => boolean; went: () => boolean }
+type Decision = { name: string; press: (a: Actions, on: Seen) => boolean; went: () => boolean }
 const DECISIONS: Decision[] = [
   { name: "approve", press: (a, on) => a.approveTask("c1", TASK, true, on), went: () => task()?.state === "done" },
   { name: "send back", press: (a, on) => a.approveTask("c1", TASK, false, on, "tests"), went: () => task()?.rounds.at(-1)?.result.kind === "rejected" },
@@ -191,6 +191,25 @@ describe("a person's decision counts for what their screen showed", () => {
     expect(said.map((s) => s.text)).toEqual([expect.stringContaining("it was sent, but the channel refused it. T2 lands by its step (deploy): approve it, or close it with a reason")])
     expect(said[0]?.text).not.toContain("press again")
   })
+
+  for (const d of DECISIONS)
+    test(`${d.name}: a press on something not seen yet sends nothing and says so, also when the task is gone by then`, async () => {
+      start(true, "review")
+      const length = log.length
+      expect(d.press(makeActions(), "unseen")).toBe(false)
+      expect(log).toHaveLength(length)
+      expect(said.at(-1)?.text).toContain("nothing was sent. T2 has only just appeared here.")
+      const { numbered } = now()
+      const held = task()
+      if (!held || numbered === null) throw new Error("no numbered task")
+      post("jow", { op: "task.delete", task: TASK, seen: seenBy(numbered, held), round: 1, at: FIRST })
+      show()
+      for (const on of ["unseen", undefined] as const) {
+        expect(d.press(makeActions(), on)).toBe(false)
+        expect(said.at(-1)?.text).toContain("nothing was sent. T2 isn't here any more.")
+      }
+      expect(log).toHaveLength(length + 1)
+    })
 
   test("a screen that carries nothing is refused while numbering is on", () => {
     start(true, "doing")
