@@ -220,7 +220,8 @@ impl Session {
     fn took(&mut self, messages: &[Message], head: i64) {
         let letter = self.reader.letters.range(..=head).next_back();
         let letter = letter.map_or(0, |(seq, _)| *seq);
-        self.held = self.held.max(last_seq(messages)).max(letter);
+        let closed = self.unopened.read_to(head);
+        self.held = self.held.max(last_seq(messages)).max(letter).max(closed);
     }
 
     fn shared_form(&self, log: &[Message], above: i64) -> Vec<Value> {
@@ -335,7 +336,7 @@ impl Session {
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
-        self.unopened.add(&page.unopened);
+        self.unopened.add(&page.unopened, self.access.epoch);
         out
     }
 
@@ -406,7 +407,7 @@ impl Session {
                 self.refused = true;
             }
         }
-        self.read_again(now).await;
+        self.read_again(store, now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let letter = self.reader.letters.range(floor + 1..).next();
@@ -418,7 +419,9 @@ impl Session {
             .chain(letter.map(|(seq, _)| *seq))
             .min();
         let held_to = self.held;
-        let holed = first.is_some_and(|f| f > floor + 1);
+        let passed = self.unopened.passed_from(floor, held_to);
+        let start = first.into_iter().chain(passed).min();
+        let holed = start.is_some_and(|f| f > floor + 1);
         // state.ts `current`: the room's head says the log already holds everything. Only
         // then is the log trusted without a /messages read; otherwise every command reads
         // history, and the relay answers "too many history reads" at 120 a minute. The
@@ -458,7 +461,7 @@ impl Session {
                 .or(fetched.as_ref())
                 .map(|b| b.n)
                 .unwrap_or(0);
-            let hole = first.is_some_and(|f| f > floor + 1);
+            let hole = start.is_some_and(|f| f > floor + 1);
             let from = if hole { floor } else { held_to.max(floor) };
             let page = match whole {
                 Some((w, head)) if from == 0 => (w, None, head),
@@ -484,6 +487,7 @@ impl Session {
                     self.base = Some(self.open_rooms(&f));
                 }
             }
+            let noted = self.note_waiting(store);
             let mut next = log;
             if hole {
                 let mut by_seq: std::collections::BTreeMap<i64, Message> =
@@ -494,8 +498,10 @@ impl Session {
                 next = by_seq.into_values().collect();
                 let low = self.base.as_ref().map_or(0, |b| b.n);
                 let rows = self.shared_form(&next, low);
-                let _ = store.log_change(&room, Change::Merge { rows: &rows });
-                self.saved = self.held;
+                if noted {
+                    let _ = store.log_change(&room, Change::Merge { rows: &rows });
+                    self.saved = self.held;
+                }
             } else {
                 let top = last_seq(&next);
                 next.extend(fresh_msgs.into_iter().filter(|m| m.seq > top));
@@ -504,7 +510,10 @@ impl Session {
             self.fetched = true;
         }
         let log = self.log.clone().unwrap_or_default();
-        self.keep_unopened(store, &log);
+        if !self.note_waiting(store) {
+            return Ok(log);
+        }
+        self.keep_reopened(store, &log);
         let unsaved = self.shared_form(&log, self.saved);
         if !unsaved.is_empty() {
             let _ = store.log_append(&room, &unsaved);
@@ -1538,6 +1547,29 @@ pub(crate) mod tests {
             outside,
             dir: tempfile::tempdir().unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_letter_another_agent_here_recovered_is_opened_by_its_member() {
+        use kiwi_proto::crypto::{new_channel_key, open, seal};
+        let mut r = private_room(1, 1).await;
+        let newer = new_channel_key();
+        let part = |k: &str| r.envs[2][k].as_str().unwrap();
+        let letter = open(&r.key, "ROOM", part("iv"), part("ct")).unwrap();
+        let s = seal(&newer, "ROOM", &letter, false).unwrap();
+        r.envs[2] = json!({"seq": 3, "ts": 1003, "e": 1, "iv": s.iv, "ct": s.ct});
+        r.serve(1, Value::Null).await;
+        let store = r.store("kiwi.db");
+        let read = |view: &View| view.messages.iter().any(|m| m.body == LETTER);
+
+        let mut wren = r.session(&r.inside);
+        assert!(!read(&wren.state(&store, 50_000).await.unwrap()));
+        let mut finch = r.session(&r.outside);
+        finch.access.keys.insert("1".into(), json!(newer));
+        finch.access.epoch = 1;
+        assert!(!read(&finch.state(&store, 50_000).await.unwrap()));
+        r.server.abort();
+        assert!(read(&wren.state(&store, 50_000).await.unwrap()));
     }
 
     fn private_text_in(view: &View, me: &str) -> Vec<String> {

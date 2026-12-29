@@ -334,7 +334,7 @@ async fn take(a: &mut Access, envelopes: &[Value], since: &mut i64, page: &mut P
             Err(true) => page.malformed.push(at),
             Err(false) => {
                 let e = env.get("e").and_then(Value::as_i64).unwrap_or(0);
-                if e > a.epoch && a.key(e).is_none() {
+                if a.key(e).is_none() {
                     page.unopened.push((at, e));
                 }
             }

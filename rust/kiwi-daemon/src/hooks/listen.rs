@@ -183,10 +183,9 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
         let seq = lines
             .next()
             .and_then(|l| l.trim().parse::<i64>().ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(0);
+            .filter(|n| *n >= 0);
         let handed: Option<Handed> = lines.next().and_then(|l| serde_json::from_str(l).ok());
-        if let Some(handed) = handed.filter(|_| seq > 0)
+        if let (Some(seq), Some(handed)) = (seq, handed)
             && let Some(s) = shared.session(&seat.alias, &seat.agent)
         {
             let mut s = s.lock().await;
@@ -194,8 +193,10 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
                 let _ = std::fs::remove_file(&file);
                 continue;
             }
-            note_delivered(&shared.home, &seat.alias, &seat.agent, &session, seq);
-            s.commit_delivered(&shared.store, seq).await;
+            if seq > 0 {
+                note_delivered(&shared.home, &seat.alias, &seat.agent, &session, seq);
+                s.commit_delivered(&shared.store, seq).await;
+            }
             s.landed(&shared.store, &handed);
         }
         let docs: Vec<String> = lines
@@ -215,7 +216,7 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
                     unread: 0,
                     result: "failed",
                     why: Some(&refused_why(*tries, error)),
-                    cursor: seq,
+                    cursor: seq.unwrap_or(0),
                 },
             );
         }
@@ -946,6 +947,36 @@ mod tests {
             assert_eq!(cursor(), Some(at));
         }
         assert!(!has_news(&shared, &plan, &[&seat_plan()]).await);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn a_handoff_that_leaves_the_cursor_at_the_start_still_notes_what_was_shown() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(2, |seq| ("ash", format!("@wren look {seq}"))).await;
+        let (home, d) = ch.daemon().await;
+        let h = home.path();
+        let shared = d.shared.clone();
+        let plan = plan_for_test(h, None);
+        let hand = |member: &str| {
+            let landed = token();
+            let file = pending_file(h, "main", "wren", "s1", &landed);
+            let _ = std::fs::create_dir_all(file.parent().unwrap());
+            let handed = serde_json::json!({ "member": member, "seen": [2], "gone": null });
+            std::fs::write(&file, format!("0\n{handed}")).unwrap();
+            Acked {
+                landed: Some(landed),
+                refused: None,
+            }
+        };
+        let seen = || shared.store.seen_read(h, "main", "wren").unwrap();
+        let before = shared.store.cursor_read(h, "main", "wren").unwrap();
+        settle(&shared, &plan, &hand("someone-before"), "pi-extension").await;
+        assert!(seen().is_empty());
+        settle(&shared, &plan, &hand(&ch.wren.pk), "pi-extension").await;
+        assert!(seen().contains(&2));
+        assert_eq!(shared.store.cursor_read(h, "main", "wren").unwrap(), before);
         shared.stop();
         d.wait().await;
     }

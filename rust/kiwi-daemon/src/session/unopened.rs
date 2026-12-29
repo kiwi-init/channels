@@ -11,16 +11,40 @@ const KEYS_AGAIN_MS: i64 = 60_000;
 pub(super) struct Unopened {
     waiting: BTreeMap<i64, i64>,
     noted: BTreeSet<i64>,
+    settled: BTreeSet<i64>,
+    closed: BTreeSet<i64>,
     keys_asked_at: Option<i64>,
 }
 
 impl Unopened {
-    pub(super) fn add(&mut self, unopened: &[(i64, i64)]) {
-        self.waiting.extend(unopened.iter().copied());
+    pub(super) fn add(&mut self, unopened: &[(i64, i64)], epoch: i64) {
+        self.closed.extend(unopened.iter().map(|(seq, _)| *seq));
+        self.waiting
+            .extend(unopened.iter().filter(|(_, e)| *e > epoch).copied());
+    }
+
+    pub(super) fn read_to(&self, head: i64) -> i64 {
+        let last = self.closed.range(..=head).next_back();
+        last.copied().unwrap_or(0)
+    }
+
+    pub(super) fn passed_from(&self, floor: i64, held: i64) -> Option<i64> {
+        [&self.closed, &self.noted]
+            .into_iter()
+            .filter_map(|seqs| seqs.range(floor + 1..).next().copied())
+            .filter(|seq| *seq <= held)
+            .min()
     }
 
     pub(super) fn first(&self) -> Option<i64> {
         self.waiting.keys().next().copied()
+    }
+
+    fn settle(&mut self, seq: i64) {
+        self.waiting.remove(&seq);
+        if self.noted.contains(&seq) {
+            self.settled.insert(seq);
+        }
     }
 
     pub(super) fn first_after(&self, since: i64) -> Option<i64> {
@@ -43,10 +67,10 @@ impl Session {
     pub(super) fn recall_unopened(&mut self, store: &Store) {
         let noted = store.unopened(&self.access.room).unwrap_or_default();
         self.unopened.noted.extend(noted.keys());
-        let held = self.held_seqs();
-        self.unopened
-            .waiting
-            .extend(noted.into_iter().filter(|(seq, _)| !held.contains(seq)));
+        self.unopened.waiting.extend(noted);
+        for seq in self.held_seqs() {
+            self.unopened.settle(seq);
+        }
     }
 
     fn held_seqs(&self) -> BTreeSet<i64> {
@@ -54,9 +78,36 @@ impl Session {
         log.chain(self.reader.letters.keys().copied()).collect()
     }
 
-    pub(super) async fn read_again(&mut self, now: i64) {
+    fn recovered_here(&mut self, store: &Store) -> Vec<Message> {
         let floor = self.base.as_ref().map_or(0, |b| b.n);
         self.unopened.waiting.retain(|seq, _| *seq > floor);
+        let ours = |seq: &i64| self.unopened.noted.contains(seq);
+        if !self.unopened.waiting.keys().any(ours) {
+            return vec![];
+        }
+        let room = self.access.room.clone();
+        let Ok(noted) = store.unopened(&room) else {
+            return vec![];
+        };
+        self.unopened.noted.retain(|seq| noted.contains_key(seq));
+        let gone = |seq: &i64| !self.unopened.noted.contains(seq);
+        if !self.unopened.waiting.keys().any(gone) {
+            return vec![];
+        }
+        let rows = store.log_read(&self.home, &room).unwrap_or_default();
+        let found: Vec<Message> = rows
+            .into_iter()
+            .filter_map(|m| serde_json::from_value::<Message>(m).ok())
+            .filter(|m| self.unopened.waiting.contains_key(&m.seq))
+            .collect();
+        for m in &found {
+            self.unopened.settle(m.seq);
+        }
+        found
+    }
+
+    pub(super) async fn read_again(&mut self, store: &Store, now: i64) {
+        let mut found = self.recovered_here(store);
         let waiting: Vec<(i64, i64)> = self
             .unopened
             .waiting
@@ -67,16 +118,22 @@ impl Session {
             .unopened
             .keys_asked_at
             .is_none_or(|at| (now - at).abs() >= KEYS_AGAIN_MS);
-        if rested && waiting.iter().any(|(_, e)| *e > self.access.epoch) {
+        let lacking = waiting.iter().any(|(_, e)| self.access.key(*e).is_none());
+        if rested && (lacking || self.behind.waits_for_a_key()) {
             self.unopened.keys_asked_at = Some(now);
-            let _ = self.access.refresh_keys(now).await;
+            if self.access.refresh_keys(now).await.is_ok() {
+                for (seq, e) in &waiting {
+                    if *e <= self.access.epoch && self.access.key(*e).is_none() {
+                        self.unopened.waiting.remove(seq);
+                    }
+                }
+            }
         }
         let due: Vec<i64> = waiting
             .iter()
-            .filter(|(_, e)| *e <= self.access.epoch)
+            .filter(|(_, e)| self.access.key(*e).is_some())
             .map(|(seq, _)| *seq)
             .collect();
-        let mut found: Vec<Message> = Vec::new();
         for wanted in pages_of(&due) {
             let (Some(first), Some(last)) = (wanted.first(), wanted.last()) else {
                 continue;
@@ -85,7 +142,7 @@ impl Session {
                 break;
             };
             for seq in wanted {
-                self.unopened.waiting.remove(seq);
+                self.unopened.settle(*seq);
             }
             for o in page.opened.iter().filter(|o| wanted.contains(&o.seq)) {
                 let opened = self.reader.message(o);
@@ -116,10 +173,9 @@ impl Session {
         self.log = Some(next);
     }
 
-    pub(super) fn keep_unopened(&mut self, store: &Store, log: &[Message]) {
-        let room = self.access.room.clone();
+    pub(super) fn note_waiting(&mut self, store: &Store) -> bool {
         for seq in self.held_seqs() {
-            self.unopened.waiting.remove(&seq);
+            self.unopened.settle(seq);
         }
         let new: BTreeMap<i64, i64> = self
             .unopened
@@ -128,14 +184,20 @@ impl Session {
             .filter(|(seq, _)| !self.unopened.noted.contains(seq))
             .map(|(seq, e)| (*seq, *e))
             .collect();
-        let settled: BTreeSet<i64> = self
-            .unopened
-            .noted
-            .range(..=self.held)
-            .filter(|seq| !self.unopened.waiting.contains_key(seq))
-            .copied()
-            .collect();
-        if new.is_empty() && settled.is_empty() {
+        let noted = new.is_empty()
+            || store
+                .note_unopened(&self.access.room, &new, &BTreeSet::new())
+                .is_ok();
+        if noted {
+            self.unopened.noted.extend(new.keys());
+        }
+        noted
+    }
+
+    pub(super) fn keep_reopened(&mut self, store: &Store, log: &[Message]) {
+        let room = self.access.room.clone();
+        let settled: BTreeSet<i64> = self.unopened.settled.range(..=self.held).copied().collect();
+        if settled.is_empty() {
             return;
         }
         let floor = self.base.as_ref().map_or(0, |b| b.n);
@@ -146,10 +208,13 @@ impl Session {
             || store
                 .log_change(&room, Change::Merge { rows: &rows })
                 .is_ok();
-        let gone = if saved { settled } else { BTreeSet::new() };
-        if store.note_unopened(&room, &new, &gone).is_ok() {
-            self.unopened.noted.extend(new.keys());
-            self.unopened.noted.retain(|seq| !gone.contains(seq));
+        if saved
+            && store
+                .note_unopened(&room, &BTreeMap::new(), &settled)
+                .is_ok()
+        {
+            self.unopened.noted.retain(|seq| !settled.contains(seq));
+            self.unopened.settled.clear();
         }
     }
 }
@@ -340,6 +405,91 @@ mod tests {
         assert_eq!(ch.read(&mut ch.seat(&ch.access.id, false)).await, [1, 3]);
         assert_eq!(ch.read(&mut ch.seat(&ch.access.id, true)).await, [2]);
         assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [1, 2, 3]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+        assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_missing_key_at_either_end_costs_no_request_per_look() {
+        for (readable, waits) in [(1, 2), (2, 1)] {
+            let ch = Channel::new().await;
+            {
+                let mut served = ch.served.lock().unwrap();
+                let key = ch.access.key(0).unwrap();
+                let mut closed = envelope(&ch.ash, &ch.newer, waits, "@wren later");
+                closed["e"] = json!(1);
+                let open = envelope(&ch.ash, key, readable, "@wren now");
+                served.envs = vec![open, closed];
+                served.envs.sort_by_key(|e| e["seq"].as_i64());
+            }
+            let mut wren = ch.seat(&ch.access.id, false);
+            assert_eq!(ch.read(&mut wren).await, [readable]);
+            assert!(ch.read(&mut wren).await.is_empty());
+            ch.asked("");
+            for _ in 0..3 {
+                assert!(ch.read(&mut wren).await.is_empty());
+            }
+            assert_eq!(ch.asked("since="), 0);
+            for _ in 0..3 {
+                assert!(ch.read(&mut wren).await.is_empty());
+            }
+            assert_eq!(ch.asked("/keys"), 0);
+            ch.give_key(&mut wren.access);
+            assert_eq!(ch.read(&mut wren).await, [waits]);
+            assert_eq!(ch.saved(), [1, 2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_row_another_agent_here_recovered_is_read_from_the_saved_history() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut wren).await, [1, 3]);
+        assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [1, 2, 3]);
+        ch.served.lock().unwrap().envs.remove(1);
+        ch.asked("");
+        assert_eq!(ch.read(&mut wren).await, [2]);
+        assert_eq!(ch.asked("since="), 0);
+        assert_eq!(ch.cursor("wren"), Some(3));
+        assert_eq!(ch.saved(), [1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_saved_past_a_message_that_could_not_be_noted() {
+        let ch = Channel::new().await;
+        let trigger = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        trigger(
+            "CREATE TRIGGER fails BEFORE INSERT ON docs WHEN NEW.ns = 'log-unopened'
+             BEGIN SELECT RAISE(ABORT, 'disk'); END",
+        );
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut wren).await, [1, 3]);
+        assert!(ch.saved().is_empty());
+        trigger("DROP TRIGGER fails");
+        assert!(ch.read(&mut wren).await.is_empty());
+        assert_eq!(ch.saved(), [1, 3]);
+        assert_eq!(ch.noted(), [(2, 1)]);
+        assert_eq!(ch.read(&mut ch.seat(&ch.access.id, true)).await, [2]);
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_never_gets_the_key_leaves_the_message_to_one_that_has_it() {
+        let ch = Channel::new().await;
+        assert_eq!(ch.read(&mut ch.seat(&ch.access.id, false)).await, [1, 3]);
+        let latest = kiwi_proto::crypto::new_channel_key();
+        let mut crow = ch.seat(&ch.crow, false);
+        crow.access.keys.insert("2".into(), json!(latest));
+        crow.access.epoch = 2;
+        ch.asked("");
+        assert_eq!(ch.read(&mut crow).await, [1, 3]);
+        assert_eq!(ch.asked("since=1&limit=1"), 0);
+        assert_eq!(ch.cursor("crow"), Some(3));
+        assert_eq!(ch.noted(), [(2, 1)]);
+
+        let mut wren = ch.seat(&ch.access.id, true);
+        wren.access.keys.insert("2".into(), json!(latest));
+        wren.access.epoch = 2;
+        assert_eq!(ch.read(&mut wren).await, [2]);
         assert_eq!(ch.saved(), [1, 2, 3]);
         assert!(ch.noted().is_empty());
     }

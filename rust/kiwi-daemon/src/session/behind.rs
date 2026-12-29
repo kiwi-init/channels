@@ -6,7 +6,7 @@ use kiwi_core::ChannelState;
 use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants};
 use kiwi_core::wire::{Message, ignored};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore};
@@ -44,6 +44,7 @@ struct Scan {
     to: i64,
     held: Option<i64>,
     found: Vec<Message>,
+    waits: BTreeMap<i64, i64>,
     gone: Option<Range>,
     running: Option<(u64, JoinHandle<()>)>,
     looked: Instant,
@@ -75,6 +76,7 @@ pub struct Handed {
 
 struct Piece {
     opened: Vec<Opened>,
+    waits: Vec<(i64, i64)>,
     gone: Option<Range>,
     to: i64,
 }
@@ -103,6 +105,7 @@ impl Scan {
             to: since,
             held: None,
             found: vec![],
+            waits: BTreeMap::new(),
             gone: None,
             running: None,
             looked: Instant::now(),
@@ -132,6 +135,10 @@ impl Behind {
                 .max(read_to)
                 .max(dropped.unwrap_or(0)),
         );
+    }
+
+    pub(super) fn waits_for_a_key(&self) -> bool {
+        self.scans.iter().any(|(_, scan)| !scan.waits.is_empty())
     }
 
     pub(super) fn rebuilt(&mut self) {
@@ -164,15 +171,12 @@ async fn piece(a: &mut Access, ask: Ask) -> Result<Option<Piece>, Refusal> {
     let Ask { to, end, chunk } = ask;
     let upto = end.min(to + chunk);
     let page = history::range(a, to, upto, crate::store::now_ms()).await?;
-    let waits = page.unopened.first().map(|(seq, _)| *seq);
-    if waits == Some(to + 1) {
-        return Ok(None);
-    }
     if page.through > to {
-        let to = waits.map_or(page.through, |seq| page.through.min(seq - 1));
+        let to = page.through;
         let opened = page.opened.into_iter().filter(|o| o.seq <= to).collect();
         return Ok(Some(Piece {
             opened,
+            waits: page.unopened,
             gone: None,
             to,
         }));
@@ -184,6 +188,7 @@ async fn piece(a: &mut Access, ask: Ask) -> Result<Option<Piece>, Refusal> {
             let last = end.min(q - 1);
             Piece {
                 opened: vec![],
+                waits: vec![],
                 gone: Some((to + 1, last)),
                 to: last,
             }
@@ -286,10 +291,13 @@ impl Session {
             return Older::default();
         }
         let me = self.me().to_string();
-        let holds = self
-            .behind
-            .scan(d)
-            .is_some_and(|scan| scan.still_holds(state, &me, since));
+        let access = &self.access;
+        let holds = self.behind.scan(d).is_some_and(|scan| {
+            scan.waits
+                .retain(|_, e| *e > access.epoch || access.key(*e).is_some());
+            scan.still_holds(state, &me, since)
+                && scan.waits.values().all(|e| access.key(*e).is_none())
+        });
         if !holds {
             self.behind.put(d, Scan::new(state, &me, since));
         }
@@ -306,7 +314,12 @@ impl Session {
         let open = scan.to < end;
         let older = Older {
             messages: scan.found.clone(),
-            held: scan.held.or(open.then_some(scan.to + 1)),
+            held: scan
+                .held
+                .or(open.then_some(scan.to + 1))
+                .into_iter()
+                .chain(scan.waits.keys().next().copied())
+                .min(),
             gone: scan.gone,
             open,
         };
@@ -388,6 +401,8 @@ impl Session {
                 scan.held = Some(m.seq);
             }
         }
+        scan.waits
+            .extend(got.waits.into_iter().filter(|(seq, _)| *seq <= to));
         scan.to = to;
         scan.gone = got.gone;
         scan.standing = standing(state, &me, to);
@@ -735,26 +750,56 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn an_older_message_that_waits_for_its_key_is_not_read_past() {
-        let ch = Channel::chatter(850, &[11, 12]).await;
+    async fn an_older_message_that_waits_for_its_key_holds_the_cursor_and_nothing_else() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
         ch.trimmed().await;
         let newer = kiwi_proto::crypto::new_channel_key();
         let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
         waits["e"] = json!(1);
-        let opens = std::mem::replace(&mut ch.kept.lock().unwrap().envs[11], waits);
+        ch.kept.lock().unwrap().envs[11] = waits;
         let wren = ch.seat(&ch.wren);
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
-        assert_eq!(seqs(&u), [11]);
+        assert_eq!(seqs(&u), [11, 13]);
         ch.take(&wren, &u, None).await;
         assert_eq!(ch.cursor(), 11);
-        tokio::time::sleep(FIRST_PAUSE * 4).await;
-        let u = ch.look(&wren, &for_me()).await;
-        assert!(u.messages.is_empty() && u.open);
-        ch.take(&wren, &u, None).await;
-        assert_eq!(ch.cursor(), 11);
-        ch.kept.lock().unwrap().envs[11] = opens;
-        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        let u = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        assert!(!wren.lock().await.behind.scans.iter().any(|(_, s)| s.runs()));
+
+        let after = ch.seat(&ch.wren);
+        let u = ch.once(&after, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        {
+            let mut s = after.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.once(&after, &for_me(), |u| u.has_news()).await;
         assert_eq!(seqs(&u), [12]);
+        ch.take(&after, &u, None).await;
+        let u = ch.once(&after, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        ch.take(&after, &u, None).await;
+        assert!(ch.cursor() >= 13);
+    }
+
+    #[tokio::test]
+    async fn an_older_message_whose_key_this_agent_never_gets_is_let_go() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        wren.lock().await.access.epoch = 2;
+        let u = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        ch.take(&wren, &u, None).await;
+        assert!(ch.cursor() >= 13);
     }
 
     #[tokio::test]
