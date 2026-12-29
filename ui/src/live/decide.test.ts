@@ -180,6 +180,17 @@ describe("a person's decision counts for what their screen showed", () => {
     expect(said[0]?.text).toBe(`Not approved: nothing was sent. T2 is now in round 2 at ${SECOND.slice(0, 9)}. Check it and press again.`)
   })
 
+  test("a refusal for another reason says that reason, and not to press again", async () => {
+    post("jow", { op: "numbered.set", on: true })
+    post("owl", { op: "task.add", title: "Work", owner: "win", steps: [{ words: "deploy", by: "jow" }] })
+    show()
+    expect(makeActions().finishTask("c1", TASK, screen().onScreen)).toBe(true)
+    await settle()
+    expect(task()?.state).toBe("todo")
+    expect(said.map((s) => s.text)).toEqual([expect.stringContaining("it was sent, but the channel refused it. T2 lands by its step (deploy): approve it, or close it with a reason")])
+    expect(said[0]?.text).not.toContain("press again")
+  })
+
   test("a screen that carries nothing is refused while numbering is on", () => {
     start(true, "doing")
     const length = log.length

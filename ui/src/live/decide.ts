@@ -9,10 +9,11 @@ import { attempt } from "~/live/run"
 import { openedRun, whenLandedOrClosed, type Run } from "~/live/store"
 import { refusedWords } from "~/tasks/round-words"
 
-function whyNot(how: "unsent" | "refused", run: Run, id: number, on: OnScreen | undefined): string {
+function whyNot(how: "unsent" | "refused", run: Run, id: number, on: OnScreen | undefined, reason = ""): string {
   const task = run.state.tasks.get(id)
   const now = task && onScreen(run.state.numbered, task)
   if (!now) return t("live.run.no.task", { id: taskId(id) })
+  if (reason && sameOnScreen(now, on)) return `${t("live.decide.refused")} ${reason}`
   const step = now.step === undefined ? undefined : stepById(task, now.step)
   const name = task.owner ? memberName(run.state.members.get(task.owner), task.owner) : t("live.decide.nobody")
   return refusedWords(how, { task: taskId(id), name, step: step?.words || (now.step ?? "") }, now, on)
@@ -40,5 +41,6 @@ export async function unlessRefused(code: string, id: number, on: OnScreen | und
   if (!on) return
   await whenLandedOrClosed(code, seq, waits.land)
   const run = openedRun(code)
-  if (run?.state.rejected.has(seq)) throw new Error(whyNot("refused", run, id, on))
+  const reason = run?.state.rejected.get(seq)
+  if (run && reason !== undefined) throw new Error(whyNot("refused", run, id, on, reason))
 }
