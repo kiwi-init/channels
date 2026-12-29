@@ -32,6 +32,9 @@ export function coordinatorSeat(channel: Pick<Channel, "lead" | "people" | "load
   return { kind: channel.loading || channel.rosterPending ? "opening" : "empty" }
 }
 
+export const wantsLead = (channel: Pick<Channel, "lead" | "people" | "loading" | "rosterPending" | "youOwn" | "starting">): boolean =>
+  !!channel.youOwn && channel.starting === undefined && coordinatorSeat(channel).kind === "empty"
+
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))

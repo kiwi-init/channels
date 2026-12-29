@@ -245,14 +245,21 @@ try {
   await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
   step(at);
 
-  at = "Start orchestrator opens its form over the chat, and the card can be put away for good";
+  at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";
   await page.getByRole("button", { name: "Start orchestrator" }).click();
   await page.getByRole("heading", { name: "Start this channel's orchestrator" }).waitFor({ timeout: 5000 });
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
   await page.getByRole("button", { name: "Put away" }).click();
   await page.reload();
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
   if (await page.getByRole("button", { name: "Start orchestrator" }).count()) throw new Error("the card came back after it was put away");
+  await rail.getByRole("button", { name: "Add an agent" }).click();
+  await rail.getByRole("button", { name: "Start orchestrator" }).click();
+  await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
   step(at);
 
   at = "agents' old messages stay once the channel has an orchestrator";

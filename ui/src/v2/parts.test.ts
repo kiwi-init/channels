@@ -2,7 +2,23 @@ import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import { homeOf } from "~/home"
 import type { Channel, ChannelTile, HomeChannel, Message, Person, Room, Spec, Task } from "~/model"
-import { answerKey, gripKey, hasChat, mainChatKeeps, menuAt, projectCards, roomNews, roomsWithNews, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import {
+  answerKey,
+  gripKey,
+  hasChat,
+  mainChatKeeps,
+  menuAt,
+  projectCards,
+  roomNews,
+  roomsWithNews,
+  sideLabel,
+  specGroupsOf,
+  specHarnesses,
+  stateOf,
+  threadsOf,
+  wantsLead,
+  windowTitle,
+} from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -93,6 +109,15 @@ describe("the main chat is the user and the coordinator, nobody else", () => {
     expect(hasChat({ messages: said({}) })).toBe(true)
     expect(hasChat({ messages: [], partial: true })).toBe(true)
   })
+})
+
+test("the Agents menu offers an orchestrator to the owner alone, and only while there is none", () => {
+  const base = { youOwn: true, people: [] as Person[] }
+  expect(wantsLead(base)).toBe(true)
+  expect(wantsLead({ ...base, youOwn: false })).toBe(false)
+  expect(wantsLead({ ...base, starting: 1 })).toBe(false)
+  expect(wantsLead({ ...base, rosterPending: true })).toBe(false)
+  expect(wantsLead({ ...base, lead: "atlas", people: [{ name: "atlas", kind: "agent" } as Person] })).toBe(false)
 })
 
 const spec = (ask: number, more: Partial<Spec> = {}): Spec => ({

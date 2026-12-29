@@ -18,7 +18,7 @@ import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
-import { firstAsks, holdFirstAsk, mark, starts } from "~/v2/first-ask"
+import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
@@ -356,7 +356,7 @@ function StartForm({ channel, why, onClose }: { channel: Channel; why: string | 
     >
       <div className="v2-new-head">
         <h1>{t("v2.new.start.title")}</h1>
-        {onClose && <PutAway onClick={onClose} />}
+        {onClose && <CloseButton label={t("v2.new.close")} onClick={onClose} />}
       </div>
       {why !== undefined && <p className="v2-new-failed">{t("v2.new.start.failed", { why })}</p>}
       {asked && <QueuedAsk code={channel.code} text={asked} />}
@@ -374,53 +374,42 @@ function StartForm({ channel, why, onClose }: { channel: Channel; why: string | 
   )
 }
 
-function PutAway({ onClick }: { onClick: () => void }) {
+function CloseButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" className="v2-glyph-btn" aria-label={t("v2.start.card.away")} title={t("v2.start.card.away")} onClick={onClick}>
+    <button type="button" className="v2-glyph-btn" aria-label={label} title={label} onClick={onClick}>
       <Icon name="close" size={15} />
     </button>
   )
 }
 
-const awayKey = (code: string): string => `kiwi:v2:start-away:${code}`
-
-function wasAway(code: string): boolean {
-  try {
-    return localStorage.getItem(awayKey(code)) !== null
-  } catch {
-    // Storage can be off: the card shows again each time the channel opens.
-    return false
-  }
-}
-
 export function StartCard({ channel }: { channel: Channel }) {
   const { waiting, at, why } = useStart(channel)
-  const [away, setAway] = useState(() => wasAway(channel.code))
-  const [open, setOpen] = useState(false)
+  const state = useStartCard(channel.code)
   if (waiting)
     return (
       <div className="v2-deck">
         <StartingPulse channel={channel} at={at} />
       </div>
     )
-  if (!channel.youOwn || (away && why === undefined)) return null
-  const putAway = () => {
+  if (!channel.youOwn) return null
+  const show = (next: StartCardState) => {
     haptic("alignment")
-    setAway(true)
-    setOpen(false)
-    if (why !== undefined) mark(channel.code, null)
-    try {
-      localStorage.setItem(awayKey(channel.code), "1")
-    } catch {
-      // Storage can be off: the card stays away until the channel opens again.
-    }
+    setStartCard(channel.code, next)
   }
-  if (open || why !== undefined)
+  if (state === "form" || why !== undefined)
     return (
       <div className="v2-deck">
-        <StartForm channel={channel} why={why} onClose={putAway} />
+        <StartForm
+          channel={channel}
+          why={why}
+          onClose={() => {
+            mark(channel.code, null)
+            show("card")
+          }}
+        />
       </div>
     )
+  if (state === "away") return null
   return (
     <div className="v2-deck">
       <section className="v2-start-card" aria-label={t("v2.channel.no.coordinator")}>
@@ -428,17 +417,10 @@ export function StartCard({ channel }: { channel: Channel }) {
           <strong>{t("v2.channel.no.coordinator")}</strong>
           <span>{t("v2.start.card.note")}</span>
         </p>
-        <button
-          type="button"
-          className="v2-new-go"
-          onClick={() => {
-            haptic("alignment")
-            setOpen(true)
-          }}
-        >
+        <button type="button" className="v2-new-go" onClick={() => show("form")}>
           {t("v2.new.start")}
         </button>
-        <PutAway onClick={putAway} />
+        <CloseButton label={t("v2.start.card.away")} onClick={() => show("away")} />
       </section>
     </div>
   )

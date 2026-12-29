@@ -6,6 +6,7 @@ import { renderToReadableStream } from "react-dom/server"
 import { t } from "~/i18n/i18n"
 import type { Channel, Message, Person } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
+import { mark, setStartCard } from "~/v2/first-ask"
 import { coordinatorSeat } from "~/v2/parts"
 import { wordsRaw, wrote } from "~/words"
 
@@ -105,6 +106,21 @@ describe("a channel with messages opens on its chat, with or without a coordinat
     expect(html).toContain("<textarea")
     expect(html).toContain("v2-start-card")
     expect(html).not.toContain(PROMPT)
+  })
+
+  test("the form shows over the chat, an away card shows nothing, and a failed start brings the form back", async () => {
+    const c = channel({ ...old, code: "cards" })
+    setStartCard(c.code, "form")
+    expect(await drawn(c)).toContain(PROMPT)
+    setStartCard(c.code, "away")
+    const away = await drawn(c)
+    expect(away).toContain("the old plan")
+    expect(away).not.toContain("v2-start")
+    mark(c.code, { kind: "failed", why: "no folder" })
+    expect(await drawn(c)).toContain("no folder")
+    mark(c.code, null)
+    setStartCard(c.code, "card")
+    expect(await drawn(c)).toContain("v2-start-card")
   })
 
   test("another member reads the chat and can write, with no card", async () => {
