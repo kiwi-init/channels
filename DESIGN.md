@@ -886,10 +886,21 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
   window's radius less 8 so the corners nest (`--r-card-v2`). It has an ink-8%
   edge and a 7% shadow, radius 6 and y 1 (`--shadow-card`).
 - The **column** (threads and agents) lies on the frame beside the card: 232px,
-  120 at least and 440 at most, resized on a **grip**. The grip is a 4px pill in
+  200 at least (more with larger text, so names, states and times stay
+  readable) and 440 at most, resized on a **grip**. The grip is a 4px pill in
   the middle of the edge, 28 long at rest and 40 under the pointer, faint then
   muted, and the whole edge takes the pointer. Arrow keys move it 8px, a double
-  click resets it to 232, and the width is kept.
+  click resets it to 232, and the size is kept.
+- Dragged 40px under its narrowest, the column **snaps to icons** (`v2/column.ts`,
+  `v2/rail-icons.tsx`): 48px, one `--ctl` button per place, agent and person, no
+  headings. Dragging out, a double click or Arrow Left brings back the last width;
+  Enter goes back and forth, Home goes to icons. The panel button hides either.
+  Every icon shows its name and state beside it on hover and on focus. An icon
+  carries one mark, told apart by shape as well as colour, and it stands still: a
+  bare number is a total, a filled one waits for you, is unread or has failed, an
+  open ring works, `!` is in trouble and a bar is off. Trouble comes before a
+  number, a number before the rest. A person's online dot stays. Over the page, in
+  a narrow window, the column is always full.
 - **Popovers and menus** are filled with the ground, arrow included. No glass.
 
 **Motion.**
