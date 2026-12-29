@@ -113,7 +113,7 @@ export const sameBranches = (a: readonly DeviceLink[][], b: readonly DeviceLink[
 async function keepBranch(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[], branches: DeviceLink[][], given: DeviceLink[]): Promise<Response> {
   const held = branches.some((b) => continuesList(b, given));
   const next = held ? branches : addBranch(links, branches, given);
-  if (!next) return refuse(new Conflict({ message: given.length < links.length ? "a newer device list is already kept" : "that list doesn't extend the one kept" }));
+  if (!next) return refuse(given.length < links.length ? new Conflict({ message: "a newer device list is already kept" }) : new Conflict({ message: "that list doesn't extend the one kept" }));
   if (!held && !(await store.setBranches(user, next, branches))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
   await tellPerson(store, user, list, links);
   if (!held && given.some((l) => l.pk === list.person && !links.some((k) => k.sig === l.sig))) await dropFresh(store, user);
