@@ -36,6 +36,7 @@ interface LastFold {
 }
 const UNREAD_KEPT = 800;
 const KEYS_AGAIN_MS = 60_000;
+export const WAITS_BEHIND = 4_000;
 
 const PRIVATE_KEPT = "Some older private messages could not be loaded. They are still on this computer, set aside.";
 const PRIVATE_GONE = "Some older private messages could not be loaded: this channel's history here is partial.";
@@ -157,6 +158,7 @@ export class SessionState {
   });
 
   protected readonly noteWaiting = Effect.fn("AgentSession.noteWaiting")({ self: this }, function* (this: SessionState) {
+    for (const seq of [...this.ch.unopened.keys()]) if (this.held - seq > WAITS_BEHIND) this.settle(seq);
     const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
     if (!waiting.length) return;
     yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, []);

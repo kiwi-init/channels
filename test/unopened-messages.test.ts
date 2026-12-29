@@ -14,6 +14,7 @@ import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { readCache, writeCursor } from "../src/config.ts";
 import { changeCache, noteUnopened, readUnopened } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
+import { WAITS_BEHIND } from "../src/agent/state.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
@@ -277,6 +278,24 @@ test("a waiting message the relay no longer has is let go after one question", a
   await first.read();
   expect(first.asked).toEqual([two - 1]);
   expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a message whose key never comes stops holding the saved history back after a fixed number of later ones", async () => {
+  const last = await s.ownerCh.send("one");
+  await reader(wren).read();
+  const [row] = readCache(s.roomId).filter((m) => m.seq === last);
+  if (!row) throw new Error("the message was not saved");
+  const saw = async (head: number) => {
+    const late = reader(wren);
+    late.keys(false);
+    changeCache(s.roomId, { kind: "replay", head, messages: [{ ...row, seq: head }] });
+    noteUnopened(s.roomId, [[last, 9]], []);
+    (late.session.ch.fx as { history: ChannelFx["history"] }).history = () => Effect.succeed({ head, messages: [], first: null, through: head, whole: false });
+    await runAgent(late.session.sync(null));
+    return { waits: [...late.session.ch.unopened.keys()], noted: readUnopened(s.roomId), trims: changeCache(s.roomId, { kind: "trim", base: { n: last } as FoldBase }) };
+  };
+  expect(await saw(last + WAITS_BEHIND)).toEqual({ waits: [last], noted: [[last, 9]], trims: false });
+  expect(await saw(last + WAITS_BEHIND + 1)).toEqual({ waits: [], noted: [], trims: true });
 });
 
 test("the saved history is not trimmed past a message that still waits for its key", async () => {
