@@ -45,6 +45,5 @@ terminal through it.
 
 The Linux builds of the channels binary (rust/channels) allocate memory with mimalloc
 (https://github.com/microsoft/mimalloc), Copyright (c) 2018-2025 Microsoft Corporation,
-Daan Leijen, licensed under the MIT License, through the Rust crates mimalloc and
-libmimalloc-sys, Copyright 2019 Octavian Oncescu, licensed under the MIT License. A copy of
-its license is in licenses/mimalloc-LICENSE.
+Daan Leijen, licensed under the MIT License, through its Rust crates mimalloc and
+libmimalloc-sys. A copy of its license is in licenses/mimalloc-LICENSE.
