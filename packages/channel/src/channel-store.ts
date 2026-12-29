@@ -474,7 +474,7 @@ export class ChannelStore {
   private onGone(err: unknown): boolean {
     noteSignInGone(err);
     if (!(err instanceof ChannelGone)) return false;
-    if (err.why === "removed" || !keptWhenLost(this.code)) void forgetChannel(this.code);
+    if (!keptWhenLost(this.code, err.why)) void forgetChannel(this.code);
     this.gone.value = err.why;
     return true;
   }

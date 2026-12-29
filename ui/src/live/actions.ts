@@ -3,8 +3,9 @@ import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { bringBack, canSetAside, forgetChannel, forgetPending, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { bringBack, canSetAside, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
 import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
@@ -61,26 +62,28 @@ async function dropped(code: string): Promise<void> {
   forgetTyped(code)
 }
 
-const relayLost = (code: string): Promise<boolean> =>
+const relayHas = (code: string): Promise<RelayHas | null> =>
   ops()
     .relayHas(code)
-    .then(
-      (has) => !has,
-      () => false
-    )
+    .catch(() => null)
 
 async function ended(code: string, what: string, end: () => Promise<void>): Promise<Ended> {
   leavingOnPurpose(code)
   try {
     await end().catch(async (err: unknown) => {
-      if (!(err instanceof ChannelGone)) throw err
+      if (!(err instanceof ChannelGone) || keptWhenLost(code, err.why)) throw err
       await dropped(code)
     })
     return "done"
   } catch (err) {
-    // The channel stays: either the caller offers to set it aside, or the announcement says why it couldn't end.
+    // The relay may have ended it and only its answer got lost. If not, the channel stays: the caller offers to set it aside, or the announcement says why it couldn't end.
+    const has = loadMember(code) ? await relayHas(code) : null
+    if (has === "no") {
+      await dropped(code)
+      return "done"
+    }
     staying(code)
-    if (canSetAside() && loadMember(code) && (await relayLost(code))) return "away"
+    if (has === "away" && canSetAside()) return "away"
     announce(t("live.run.failed", { what, why: say(err) }), "error")
     return "failed"
   }

@@ -1,8 +1,9 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { ChannelGone } from "@kiwi/core/client/relay-errors.ts";
 import { encodeJoinCode, newRoomId, ownerFingerprint } from "@kiwi/core/crypto.ts";
 import { generateIdentity } from "@kiwi/core/identity.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView, ChannelOps } from "../../../desktop/src/bridge.ts";
 
 const disk = new Map<string, string>();
@@ -22,7 +23,8 @@ afterAll(() => {
 const { readLocal, writeLocal } = await import("@kiwi/secrets/local-store.ts");
 const { ChannelLink } = await import("./channel-ops.ts");
 const { ChannelStore } = await import("./channel-store.ts");
-const { loadMember } = await import("./store.ts");
+const { keptWhenLost, loadMember } = await import("./store.ts");
+const secrets = await import("@kiwi/secrets/secrets.ts");
 
 beforeEach(() => void writeLocal({ channels: [], aside: [] }));
 
@@ -70,6 +72,19 @@ describe("a channel the relay no longer has", () => {
   test("stays with its key on the owner's app, which never asked for that", async () => {
     const h = await hold(true);
     expect(await hears("closed", h)).toEqual([h.code]);
+  });
+
+  test("stays on the owner's app too when a server says they were removed, even after a wish to delete: nobody can remove the owner", async () => {
+    const h = await hold(true, true);
+    expect(await hears("removed", h)).toEqual([h.code]);
+  });
+
+  test("stays on an owner's app that can't set channels aside", async () => {
+    const h = await hold(true);
+    const shown = secrets.secrets();
+    const older = spyOn(secrets, "secrets").mockReturnValue(omit(shown, "aside"));
+    expect(keptWhenLost(h.code, "closed")).toBe(true);
+    older.mockRestore();
   });
 
   test("goes by itself on a member's app, as when the owner deletes it", async () => {

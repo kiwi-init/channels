@@ -1,7 +1,7 @@
 import { useState } from "react"
 
 import { t } from "~/i18n/i18n"
-import { hostOf } from "~/kit/host-of"
+import { relayName } from "~/kit/host-of"
 import type { AsideChannel } from "~/model"
 import { useApp } from "~/nav"
 
@@ -22,7 +22,7 @@ export function AsideList({ aside }: { aside: readonly AsideChannel[] }) {
         {aside.map((c) => (
           <li key={c.code}>
             <span className="v2-aside-name">{c.title}</span>
-            <span className="v2-aside-relay">{t(c.here ? "v2.aside.relay" : "v2.aside.elsewhere", { relay: hostOf(c.relay) })}</span>
+            <span className="v2-aside-relay">{t(c.here ? "v2.aside.relay" : "v2.aside.elsewhere", { relay: relayName(c.relay) })}</span>
             {c.here && (
               <button type="button" className="v2-link-other" disabled={busy === c.code} aria-label={t("v2.aside.back.named", { name: c.title })} onClick={() => void back(c.code)}>
                 {t("v2.aside.back")}

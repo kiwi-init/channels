@@ -80,6 +80,7 @@ export default {
   "live.actions.delete.failed": "Couldn't delete it",
   "live.actions.aside.failed": "Couldn't set it aside",
   "live.actions.back.failed": "Couldn't bring it back",
+  "live.relay.unreadable": "an unreadable address",
   "live.actions.name.not.saved": "Name not saved",
   "live.actions.github.not.linked": "GitHub not linked",
   "live.actions.github.not.signed.in": "Not signed in with GitHub",

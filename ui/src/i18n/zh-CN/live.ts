@@ -80,6 +80,7 @@ export default {
   "live.actions.delete.failed": "无法删除",
   "live.actions.aside.failed": "无法搁置",
   "live.actions.back.failed": "无法恢复",
+  "live.relay.unreadable": "未知地址",
   "live.actions.name.not.saved": "名字未保存",
   "live.actions.github.not.linked": "GitHub 未关联",
   "live.actions.github.not.signed.in": "未用 GitHub 登录",

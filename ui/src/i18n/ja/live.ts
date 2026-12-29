@@ -80,6 +80,7 @@ export default {
   "live.actions.delete.failed": "削除できませんでした",
   "live.actions.aside.failed": "保管できませんでした",
   "live.actions.back.failed": "元に戻せませんでした",
+  "live.relay.unreadable": "不明なアドレス",
   "live.actions.name.not.saved": "名前を保存できませんでした",
   "live.actions.github.not.linked": "GitHub と連携できませんでした",
   "live.actions.github.not.signed.in": "GitHub でサインインできませんでした",

@@ -29,7 +29,7 @@ import { acts, card, code, esc, field, fine, join, link, main, note, row, say, S
 import { useAppCan } from "~/live/app-can"
 import { isMuted } from "~/live/mute"
 import { announce, copyText } from "~/kit/toasts"
-import { hostOf } from "~/kit/host-of"
+import { relayName } from "~/kit/host-of"
 import { HeldStrip, useHeld } from "~/kit/held"
 
 const TABS: readonly (readonly [ChannelTab, Key])[] = [
@@ -607,7 +607,7 @@ export function End({ channel, open, aside, onClose, onEnded }: { channel: Chann
       <Confirm
         open={open}
         title={t("modals.channel.settings.away.title", { title: channel.title })}
-        sub={t(own ? "modals.channel.settings.away.sub" : "modals.channel.settings.away.leave.sub", { relay: hostOf(app.account?.relay ?? "") })}
+        sub={t(own ? "modals.channel.settings.away.sub" : "modals.channel.settings.away.leave.sub", { relay: relayName(app.account?.relay) })}
         action={t("modals.channel.settings.away.aside")}
         calm
         ready={!busy}

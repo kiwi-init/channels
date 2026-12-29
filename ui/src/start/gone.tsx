@@ -2,7 +2,7 @@ import "~/i18n/en/shell-later"
 import "~/styles/start.css"
 import { useState } from "react"
 
-import { hostOf } from "~/kit/host-of"
+import { relayName } from "~/kit/host-of"
 import type { GoneChannel } from "~/model"
 import { useApp } from "~/nav"
 import { t } from "~/i18n/i18n"
@@ -28,7 +28,7 @@ export function Gone({ gone, aside }: { gone: GoneChannel; aside?: boolean }) {
       <div className="start-welcome start-home">
         <h1 className="start-title">{t(title, { name: gone.title })}</h1>
         {lost ? (
-          <p className="start-sub">{t(keeps ? "start.gone.lost.keep" : "start.gone.lost.sub", { relay: hostOf(app.account?.relay ?? "") })}</p>
+          <p className="start-sub">{t(keeps ? "start.gone.lost.keep" : "start.gone.lost.sub", { relay: relayName(app.account?.relay) })}</p>
         ) : (
           gone.why === "closed" && <p className="start-sub">{t("start.gone.nothing.left")}</p>
         )}

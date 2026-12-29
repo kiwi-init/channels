@@ -176,13 +176,15 @@ export type FollowEvent =
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };
 
+export type RelayHas = "yes" | "no" | "away";
+
 export interface ChannelOps {
   call<K extends ChannelCallName>(code: string, op: K, ...args: Parameters<ChannelCalls[K]>): Promise<CallResult<K>>;
   create(name: string, token: string | null, me: { name: string } | null): Promise<ChannelView>;
   requestJoin(code: string, name: string): Promise<ChannelView>;
   joinStatus(code: string): Promise<JoinCheck>;
   forget(code: string): Promise<void>;
-  relayHas(code: string): Promise<boolean>;
+  relayHas(code: string): Promise<RelayHas>;
   setAside(code: string): Promise<boolean>;
   bringBack(code: string): Promise<void>;
   presence(code: string, p: PresenceFields): Promise<void>;

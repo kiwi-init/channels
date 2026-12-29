@@ -606,7 +606,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
 
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
-    markGone({ code, title, why: gone, ...(gone === "closed" && keptWhenLost(code) ? { lost: true as const } : {}) })
+    markGone({ code, title, why: gone, ...(keptWhenLost(code, gone) ? { lost: true as const } : {}) })
     closeOpened(code)
   }, [code, channel, run, gone, title])
   useLayoutEffect(() => () => closeOpened(code), [code])

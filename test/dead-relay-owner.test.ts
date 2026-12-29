@@ -13,6 +13,7 @@ import { useHost } from "../desktop/src/host.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { answerKeys, type KeysAnswer } from "../desktop/src/keys-host.ts";
 import { acceptSeat, channelAccess, movedRelay, putAside, takeBack, withAccess, withClosing } from "../desktop/src/seats.ts";
+import { asideSeats } from "../desktop/src/public-channel.ts";
 import { listedChannels, openStore, snapshot, store, type StoreFile } from "../desktop/src/store.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
@@ -43,7 +44,7 @@ afterAll(() => {
 
 async function app(name: string) {
   const person = await generateIdentity(name);
-  const held = { channels: [] as ChannelIdentityView[], aside: [] as ChannelIdentityView[], at: relay };
+  const held = { channels: [] as ChannelIdentityView[], aside: [] as unknown, at: relay };
   const host: KeyHost = {
     relay: () => held.at,
     seats: () => held.channels,
@@ -75,14 +76,18 @@ const seatIn = (list: ChannelIdentityView[], code: string) => list.find((c) => c
 describe("does the relay still have the channel", () => {
   test("a relay that answers for it does", async () => {
     const { keys, code } = await owner();
-    expect(await keys().relayHas(code)).toBe(true);
+    expect(await keys().relayHas(code)).toBe("yes");
   });
 
   test("no answer, a web page and a relay that doesn't know the channel all mean it doesn't", async () => {
     const { held, keys, code } = await owner();
-    for (const at of [NOWHERE, page.url!.origin, empty.url.origin]) {
+    for (const [at, has] of [
+      [NOWHERE, "away"],
+      [page.url!.origin, "away"],
+      [empty.url.origin, "no"],
+    ] as const) {
       held.at = at;
-      expect([at, await keys().relayHas(code)]).toEqual([at, false]);
+      expect([at, await keys().relayHas(code)]).toEqual([at, has]);
     }
   });
 
@@ -96,7 +101,7 @@ describe("does the relay still have the channel", () => {
     await keys().callRaw(code, "approve", [ask]);
     expect((await bo.keys().joinStatus(code)).status).toBe("in");
     await keys().callRaw(code, "remove", [ask.pk]);
-    expect(await bo.keys().relayHas(code)).toBe(true);
+    expect(await bo.keys().relayHas(code)).toBe("yes");
     expect(await bo.keys().setAside(code)).toBe(false);
     expect(seatIn(bo.held.channels, code)).toBeDefined();
   });
@@ -140,6 +145,40 @@ describe("setting a channel aside", () => {
   });
 });
 
+describe("a second list that is damaged", () => {
+  const broken = [null, 7, { code: "mc2-torn" }, { label: "no key", pk: "pk", code: "mc2-torn" }];
+
+  test("keeps what it can't read as it is, and the rest still works", async () => {
+    const { held, keys, code } = await owner();
+    held.aside = broken;
+    held.at = NOWHERE;
+    expect(await keys().setAside(code)).toBe(true);
+    expect(held.aside).toEqual([...broken, expect.objectContaining({ code })]);
+    await expect(keys().bringBack("mc2-torn")).rejects.toThrow("isn't set aside");
+    await keys().bringBack(code);
+    expect(held.aside).toEqual(broken);
+    expect(seatIn(held.channels, code)).toBeDefined();
+  });
+
+  test("is still kept when it isn't a list at all", async () => {
+    const { held, keys, code } = await owner();
+    held.aside = { torn: true };
+    held.at = NOWHERE;
+    expect(asideSeats(held.aside)).toEqual([]);
+    expect(await keys().setAside(code)).toBe(true);
+    expect(held.aside).toEqual([{ torn: true }, expect.objectContaining({ code })]);
+  });
+});
+
+test("another server that says the owner isn't a member doesn't have the channel: it can be set aside", async () => {
+  const { held, keys, code } = await owner();
+  const other = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json({ error: "not a member" }, { status: 403 }) });
+  held.at = other.url!.origin;
+  expect(await keys().relayHas(code)).toBe("away");
+  expect(await keys().setAside(code)).toBe(true);
+  other.stop(true);
+});
+
 describe("the owner's wish to delete", () => {
   test("is noted before the relay is asked, so a deletion whose answer got lost is still known", async () => {
     const { held, keys, code } = await owner();
@@ -157,7 +196,7 @@ describe("the owner's wish to delete", () => {
     lossy.stop(true);
     held.at = relay;
     expect(seatIn(held.channels, code)?.closing).toBe(true);
-    expect(await keys().relayHas(code)).toBe(false);
+    expect(await keys().relayHas(code)).toBe("no");
     expect(seatIn(held.channels, code)?.closing).toBe(true);
   });
 
@@ -170,7 +209,7 @@ describe("the owner's wish to delete", () => {
       held.at = relay;
     };
     await mark();
-    expect(await keys().relayHas(code)).toBe(true);
+    expect(await keys().relayHas(code)).toBe("yes");
     expect(seatIn(held.channels, code)?.closing).toBeUndefined();
     await mark();
     const opened = Promise.withResolvers<void>();
@@ -182,12 +221,21 @@ describe("the owner's wish to delete", () => {
     expect(seatIn(held.channels, code)?.closing).toBeUndefined();
   });
 
+  test("is dropped when the app hears that the relay is away, so a delete that failed never takes the key later", async () => {
+    const { held, keys, code } = await owner();
+    held.at = NOWHERE;
+    await expect(keys().callRaw(code, "close", [])).rejects.toThrow();
+    expect(await keys().relayHas(code)).toBe("away");
+    expect(seatIn(held.channels, code)?.closing).toBeUndefined();
+  });
+
   test("goes when the channel is set aside instead", async () => {
     const { held, keys, code } = await owner();
     held.at = NOWHERE;
     await expect(keys().callRaw(code, "close", [])).rejects.toThrow();
     expect(await keys().setAside(code)).toBe(true);
-    expect(held.aside[0]?.closing).toBeUndefined();
+    expect(asideSeats(held.aside)).toMatchObject([{ code }]);
+    expect(asideSeats(held.aside)[0]?.closing).toBeUndefined();
   });
 });
 
@@ -201,7 +249,7 @@ test("a page that answers a delete or a leave is not the relay saying it's done"
     if (body === "{}") await expect(ch.leave()).rejects.toThrow("didn't come from the relay");
     portal.stop(true);
   }
-  expect(await keys().relayHas(code)).toBe(true);
+  expect(await keys().relayHas(code)).toBe("yes");
 });
 
 describe("the app's store", () => {

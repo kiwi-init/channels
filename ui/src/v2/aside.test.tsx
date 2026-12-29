@@ -81,6 +81,12 @@ describe("the channels set aside", () => {
     expect(html).toContain(t("v2.aside.elsewhere", { relay: "notes.example.org" }))
   })
 
+  test("an address that can't be read is never shown as it is", () => {
+    const html = draw(<AsideList aside={[{ code: "a", title: "away", relay: "https://me:secret@ not a host", here: false }]} />)
+    expect(html).toContain(t("live.relay.unreadable"))
+    expect(html).not.toContain("secret")
+  })
+
   test("nothing set aside shows nothing", () => {
     expect(draw(<AsideList aside={[]} />)).toBe("")
   })

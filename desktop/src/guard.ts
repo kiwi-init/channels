@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ChannelIdentityView, ComputerView, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
+import { asideSeats } from "./public-channel.ts";
 import { publicChannel } from "./seats.ts";
 
 export { acceptSeat, mergeChannels, mergePublicChannels, migrateEntries, movedRelay, putAside, takeBack, withAccess, withClosing } from "./seats.ts";
@@ -74,7 +75,7 @@ export interface StoredKeys {
   relayUrl: string;
   person: PersonView | null;
   channels: ChannelIdentityView[];
-  aside?: ChannelIdentityView[];
+  aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
   pending: PendingItem[];
@@ -87,7 +88,7 @@ export function snapshotOf(s: StoredKeys): StoreSnapshot {
     relayUrl: s.relayUrl,
     person: publicPerson(s.person) ?? s.enrolled ?? null,
     channels: s.channels.map(publicChannel),
-    aside: (s.aside ?? []).map(publicChannel),
+    aside: asideSeats(s.aside).map(publicChannel),
     computers: s.computers,
     phones: (s.phones ?? []).map((p) => ({ label: p.label, at: p.at, ...(p.channels ? { channels: p.channels } : {}) })),
     pending: s.pending,

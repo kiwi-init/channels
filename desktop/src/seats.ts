@@ -1,7 +1,7 @@
 import { decodeJoinCode, keepSeen, type ChannelAccess, type Seen } from "@kiwi/core/crypto.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import type { ChannelIdentityView } from "./bridge.ts";
-import { publicAccess } from "./public-channel.ts";
+import { asideEntries, asideSeats, publicAccess, wellFormedEntry } from "./public-channel.ts";
 
 export { publicChannel } from "./public-channel.ts";
 
@@ -101,16 +101,17 @@ export function withAccess(stored: ChannelIdentityView[], code: string, pk: stri
 
 export interface HeldSeats {
   channels: ChannelIdentityView[];
-  aside: ChannelIdentityView[];
+  aside: unknown;
 }
 
 export function putAside({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
+  const before = new Set<unknown>(asideSeats(aside).filter((c) => c.code === code));
   const seat = channels.find((c) => c.code === code && c.access);
   if (!seat) throw new Error("this app isn't in that channel");
   const open = omit(seat, "closing");
   return {
     channels: channels.filter((c) => c !== seat),
-    aside: [...aside.filter((c) => seatOf(c) !== seatOf(seat)), { ...open, relay: seat.relay ?? relay }],
+    aside: [...asideEntries(aside).filter((c) => !before.has(c)), { ...open, relay: seat.relay ?? relay }],
   };
 }
 
@@ -123,24 +124,10 @@ export function withClosing(stored: ChannelIdentityView[], code: string, on: boo
 }
 
 export function takeBack({ channels, aside }: HeldSeats, code: string, relay: string): HeldSeats {
-  const seat = aside.find((c) => c.code === code);
+  const seat = asideSeats(aside).find((c) => c.code === code);
   if (!seat) throw new Error("that channel isn't set aside in this app");
   const { relay: at, ...here } = seat;
-  return { channels: acceptSeat(channels, at === relay ? here : seat), aside: aside.filter((c) => c !== seat) };
-}
-
-function wellFormedEntry(v: unknown): v is ChannelIdentityView {
-  if (!v || typeof v !== "object") return false;
-  const c = v as Record<string, unknown>;
-  if (!str(c.label) || !str(c.pk) || !str(c.sk) || !str(c.code)) return false;
-  for (const k of ["xpk", "xsk", "roomId", "idName", "name", "requestId"]) if (c[k] !== undefined && !str(c[k])) return false;
-  if (c.at !== undefined && typeof c.at !== "number") return false;
-  if (c.access !== undefined) {
-    if (!publicAccess(c.access)) return false;
-    const keys = (c.access as { keys?: unknown }).keys;
-    if (!keys || typeof keys !== "object" || Object.values(keys).some((k) => !str(k))) return false;
-  } else if (!str(c.requestId)) return false;
-  return true;
+  return { channels: acceptSeat(channels, at === relay ? here : seat), aside: asideEntries(aside).filter((c) => c !== seat) };
 }
 
 function cleanEntry(e: ChannelIdentityView): ChannelIdentityView | null {

@@ -19,6 +19,7 @@ import type {
   KeysReply,
   OlderRows,
   WireError,
+  RelayHas,
 } from "../../../desktop/src/bridge.ts";
 import type { IndexHit, Searched } from "../../../desktop/src/search-types.ts";
 import { fromWire, toWire } from "../../../desktop/src/wire.ts";
@@ -128,7 +129,7 @@ export function remoteOps(port: KeysPort): ChannelOps {
     requestJoin: (code, name) => ask({ op: "requestJoin", code, name }) as Promise<ChannelView>,
     joinStatus: (code) => ask({ op: "joinStatus", code }) as Promise<JoinCheck>,
     forget: async (code) => void (await ask({ op: "forget", code })),
-    relayHas: (code) => ask({ op: "relayHas", code }) as Promise<boolean>,
+    relayHas: (code) => ask({ op: "relayHas", code }) as Promise<RelayHas>,
     setAside: (code) => ask({ op: "setAside", code }) as Promise<boolean>,
     bringBack: async (code) => void (await ask({ op: "bringBack", code })),
     presence: async (code, p) => void (await ask({ op: "presence", code, p: toWire(p) })),

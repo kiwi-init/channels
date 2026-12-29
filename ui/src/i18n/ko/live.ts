@@ -80,6 +80,7 @@ export default {
   "live.actions.delete.failed": "삭제하지 못했습니다",
   "live.actions.aside.failed": "보관하지 못했습니다",
   "live.actions.back.failed": "되돌리지 못했습니다",
+  "live.relay.unreadable": "알 수 없는 주소",
   "live.actions.name.not.saved": "이름을 저장하지 못했습니다",
   "live.actions.github.not.linked": "GitHub를 연결하지 못했습니다",
   "live.actions.github.not.signed.in": "GitHub로 로그인하지 못했습니다",

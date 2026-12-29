@@ -93,9 +93,9 @@ export function allMembers(): StoredMember[] {
 
 export const canSetAside = (): boolean => secrets().aside !== undefined;
 
-export function keptWhenLost(code: string): boolean {
+export function keptWhenLost(code: string, why: "closed" | "removed"): boolean {
   const c = entries().find((x) => x.code === code && x.access);
-  return canSetAside() && !!c && c.access?.ownerPk === c.pk && !c.closing;
+  return !!c && c.access?.ownerPk === c.pk && !(c.closing && why === "closed");
 }
 
 export const isAside = (code: string): boolean => !!secrets().aside?.some((c) => c.code === code);

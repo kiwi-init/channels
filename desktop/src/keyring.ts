@@ -46,6 +46,7 @@ import {
   type JoinCheck,
   type HistoryAround,
   type HistorySearch,
+  type RelayHas,
   type OlderRows,
   type WireError,
 } from "./bridge.ts";
@@ -75,7 +76,11 @@ export interface KeyHost {
 
 const RELAY_HAS_MS = 10_000;
 
-const stillHas = (e: MemberRefusal): boolean => (e instanceof ChannelGone ? e.why === "removed" : e instanceof RelayError && e.tagged);
+const hasIt = (e: MemberRefusal, own: boolean): RelayHas => {
+  if (!(e instanceof ChannelGone)) return e instanceof RelayError && e.tagged ? "yes" : "away";
+  if (e.why === "closed") return "no";
+  return own ? "away" : "yes";
+};
 
 const runtime = ManagedRuntime.make(Layer.succeed(Relay, fetchRelay));
 
@@ -313,16 +318,16 @@ export class Keyring implements ChannelOps {
     await this.host.forget(code);
   }
 
-  async relayHas(code: string): Promise<boolean> {
-    const asked = this.channel(code).fx.head();
+  async relayHas(code: string): Promise<RelayHas> {
+    const ch = this.channel(code);
     const has = await runtime.runPromise(
-      asked.pipe(
+      ch.fx.head().pipe(
         Effect.timeoutOrElse({ duration: RELAY_HAS_MS, orElse: () => Effect.fail(new Unreachable({ cause: new Error(`no answer in ${RELAY_HAS_MS / 1000}s`) })) }),
-        Effect.as(true),
-        Effect.catch((e) => Effect.succeed(stillHas(e))),
+        Effect.as<RelayHas>("yes"),
+        Effect.catch((e) => Effect.succeed(hasIt(e, ch.identity.pk === ch.access.ownerPk))),
       ),
     );
-    if (has) await this.stillOpen(code);
+    if (has !== "no") await this.stillOpen(code);
     return has;
   }
 
@@ -332,7 +337,7 @@ export class Keyring implements ChannelOps {
 
   async setAside(code: string): Promise<boolean> {
     if (!this.host.aside) throw new Error("this app can't set a channel aside");
-    if (await this.relayHas(code)) return false;
+    if ((await this.relayHas(code)) === "yes") return false;
     await this.host.aside.put(code);
     this.letGo(code);
     return true;

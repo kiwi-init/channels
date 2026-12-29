@@ -519,7 +519,7 @@ export function AboutPage() {
       />
       <Confirm
         open={moving !== null}
-        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") })}
+        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") ?? moving ?? "" })}
         sub={t("settings.sections.relay.change.sub")}
         action={t("settings.sections.relay.change.yes")}
         onClose={() => setMoving(null)}

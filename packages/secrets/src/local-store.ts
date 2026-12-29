@@ -5,7 +5,7 @@ import type { ChannelIdentityView, ComputerView, PendingItem, PersonView } from 
 export interface Local {
   person: PersonView | null;
   channels: ChannelIdentityView[];
-  aside: ChannelIdentityView[];
+  aside: unknown;
   computers: ComputerView[];
   pending: PendingItem[];
   personalities: Personality[];
@@ -33,7 +33,7 @@ export function readLocal(): Local {
   return {
     person: v?.person ?? null,
     channels: v?.channels ?? [],
-    aside: v?.aside ?? [],
+    aside: v?.aside,
     computers: v?.computers ?? [],
     pending: v?.pending ?? [],
     personalities: Array.isArray(v?.personalities) ? v.personalities : [],

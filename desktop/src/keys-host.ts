@@ -30,7 +30,7 @@ function saveSeat(s: StoreFile, entry: ChannelIdentityView, approvedRequest: str
   if (room && s.forgotten) s.forgotten = s.forgotten.filter((x) => x !== room);
 }
 
-const held = (s: StoreFile) => ({ channels: s.channels, aside: s.aside ?? [] });
+const held = (s: StoreFile) => ({ channels: s.channels, aside: s.aside });
 
 export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void {
   const fail = (e: unknown) => done({ error: e instanceof Error ? e.message : String(e) });
