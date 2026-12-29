@@ -139,7 +139,7 @@ export const messageCommands: Record<string, Command> = {
         const re = replyNumbers(opt.re, where.re);
         if (typeof re === "string") return yield* die(re);
         for (const n of re) {
-          const said = ignored(state.trust.get(n)) ? null : yield* s.message(n, messages);
+          const said = ignored(state.trust.get(n)) ? null : yield* s.message(n, messages, state);
           if (!said) return yield* die(`${notShown(n)}; nothing was sent`);
         }
         const room = opt.room ?? where.room;
