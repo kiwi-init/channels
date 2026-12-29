@@ -387,15 +387,14 @@ function ColumnGrip({
       }}
       onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
-        if (onFold && e.key === "Enter") {
-          e.preventDefault()
-          document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus()
-          return onFold()
-        }
-        const width = onFold ? gripKey(e.key, size.width, limits) : null
-        const to = onFold ? (typeof width === "number" ? { icons: false, width } : null) : columnKey(e.key, size, limits)
-        if (!to) return
+        const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
+        if (next === null) return
         e.preventDefault()
+        if (next === "fold") {
+          document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus()
+          return onFold?.()
+        }
+        const to = typeof next === "number" ? { icons: false, width: next } : next
         if (to.icons !== size.icons || to.width !== size.width) onKeep(to)
       }}
     />
