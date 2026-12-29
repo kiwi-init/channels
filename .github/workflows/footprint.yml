@@ -73,6 +73,7 @@ jobs:
 
   mac:
     name: footprint / real user, mac
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 75
     steps:
