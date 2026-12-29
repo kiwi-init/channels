@@ -5,7 +5,6 @@ import type { Run } from "~/live/store"
 export const roomOnly = (room: string | undefined): Pick<SendOptions, "room"> => (room === undefined || room === GENERAL_ROOM ? {} : { room })
 
 export async function sendAnswer(run: Run, m: Wire, body: string, opts: Omit<SendOptions, "room">): Promise<number> {
-  const room = run.state.placeOf.has(m.seq) ? run.state.roomOf.get(m.seq) : undefined
-  const at = room === undefined ? await (await import("~/live/where-is")).answerAt(run, m) : roomOnly(room)
-  return run.send(body, { re: [m.seq], ...opts, ...at })
+  const { answerAt } = await import("~/live/where-is")
+  return run.send(body, { to: [m.from], re: [m.seq], ...opts, ...(await answerAt(run, m)) })
 }

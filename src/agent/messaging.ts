@@ -1,4 +1,4 @@
-import type { Frozen, Lease, Place, Task } from "@kiwi/core/state.ts";
+import type { Frozen, Lease, Task } from "@kiwi/core/state.ts";
 import { leadsNow } from "@kiwi/core/duty.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { personaAnswers } from "@kiwi/core/personality.ts";
@@ -57,9 +57,11 @@ import {
   type ChannelState,
   handedToLead,
   leadHoldsFor,
+  placeKey,
 } from "@kiwi/core/state.ts";
 import type { BlockMedia } from "@kiwi/core/doc/blocks.ts";
-import { threadRoute } from "@kiwi/core/state/where-is.ts";
+import { partnerIn, threadRoute, type Whereabouts } from "@kiwi/core/state/where-is.ts";
+import { rootOf } from "@kiwi/core/room-rules.ts";
 import { addressed, blockMedia, docPlaceOf, docPlaceOfMessage, dropBlock, editBlock, goesToGeneral, readDoc, writeBlock, type DocPlace } from "./docs.ts";
 import { SessionListen } from "./listen.ts";
 import { EVERYONE, Look, oneLook, type Agent } from "./shared.ts";
@@ -105,6 +107,7 @@ interface Sent {
 }
 
 interface Placed extends Sent {
+  to: string[] | undefined;
   general: boolean;
 }
 
@@ -126,9 +129,20 @@ export class SessionMessaging extends SessionListen {
     return [...out];
   });
 
-  private inPlace(place: Frozen<Place>, to: readonly string[] | undefined, state: ChannelState) {
-    const route = threadRoute(state, this.me, place, to);
+  inPlace(at: Whereabouts, to: readonly string[] | undefined, state: ChannelState) {
+    const route = threadRoute(state, this.me, at, to);
     return "refused" in route ? Effect.fail(new Rejected(route.refused)) : Effect.succeed(route);
+  }
+
+  private personOpened(at: Whereabouts, partner: string, messages: readonly Message[], state: ChannelState) {
+    return Effect.gen({ self: this }, function* () {
+      const { first, whole } = directThreadStart(state, at.start, at.place);
+      const by = whole ? state.members.get((yield* this.message(first, messages))?.from ?? "") : undefined;
+      if (by) return isPerson(by);
+      return yield* new Rejected(
+        `this can't tell any more who started the direct thread with @${partner}, so it can't tell whether the question goes to @${partner} or to the Lead: nothing was sent (write to @${partner} with kiwi send --to @${partner} "…", or ask without --re)`,
+      );
+    });
   }
 
   readonly send = Effect.fn("AgentSession.send")(
@@ -143,7 +157,7 @@ export class SessionMessaging extends SessionListen {
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
       const inThread = !!opts.re?.length;
-      const thread = parent && !parent.kept ? yield* this.inPlace(parent.place, to, state) : {};
+      const thread = parent ? yield* this.inPlace(parent, to, state) : {};
       const sending = { ...opts, to, room, ...(inThread ? { task: undefined, dm: undefined, ...thread } : {}) };
       const seq = yield* this.ch.fx.send(body, { ...sending, wake: wakeList(state, this.me, sending) });
       return seq;
@@ -154,7 +168,13 @@ export class SessionMessaging extends SessionListen {
   readonly sendToDoc = Effect.fn("AgentSession.sendToDoc")(
     { self: this },
     function* (this: SessionMessaging, text: string, at: DocPlace, opts: SendOptions = {}) {
-      yield* this.mayI({ kind: "msg", to: yield* this.resolveTo(opts.to) });
+      const to = yield* this.resolveTo(opts.to);
+      yield* this.mayI({ kind: "msg", to });
+      const answers = opts.re?.[0];
+      if (answers !== undefined) {
+        const { messages, state } = yield* this.state();
+        yield* this.inPlace(yield* this.whereIs(answers, messages, state), to, state);
+      }
       const body = opts.re?.length ? text : addressed(text, opts.to);
       const id = yield* this.postedBlock(body, at, opts.imgs, opts.files);
       return yield* this.send(body, { ...opts, block: { th: at.th, id } }).pipe(Effect.tapError(() => this.unwrite(at, id)));
@@ -287,7 +307,7 @@ export class SessionMessaging extends SessionListen {
       const to = orig.from === this.me ? orig.to : [orig.from];
       yield* this.mayI({ kind, to });
       const parent = yield* this.whereIs(seq, messages, state);
-      const thread = parent.kept ? {} : yield* this.inPlace(parent.place, to, state);
+      const thread = yield* this.inPlace(parent, to, state);
       const at = intoDoc && kind === "msg" ? docPlaceOf(state, { parent }) : null;
       const block = at ? { th: at.th, id: yield* this.postedBlock(body, at, imgs, extra.files) } : undefined;
       const replying = { to, kind, re: [seq], side: true, imgs, room: parent.room, ...thread, ...extra, ...(block ? { block } : {}) };
@@ -306,7 +326,8 @@ export class SessionMessaging extends SessionListen {
               const held = holds ? (yield* this.ch.fx.page(holds - 1, 1).pipe(Effect.orElseSucceed((): Message[] => []))).find((m) => m.seq === holds) : undefined;
               const answers = (m: Message) => m.kind !== "event" && !!m.re?.includes(seq);
               const first = held && held.from !== this.me ? (messages.find((m) => m.from === held.from && answers(m)) ?? (answers(held) ? held : undefined)) : undefined;
-              if (!first) return { seq: yield* post(seq, false) };
+              const under = first && (yield* this.whereIs(first.seq, [...messages, first], state).pipe(Effect.orElseSucceed(() => undefined)));
+              if (!first || !under?.agrees || under.room !== parent.room || placeKey(under.place) !== placeKey(parent.place)) return { seq: yield* post(seq, false) };
               const mine = messages.find((m) => m.from === this.me && m.re?.includes(first.seq));
               if (mine) return yield* new Rejected(`you already added #${mine.seq} under ${first.from}'s answer to #${seq}: carry on there with kiwi reply ${mine.seq} "…"`);
               return { seq: yield* post(first.seq, false), under: { answer: first.seq, by: first.from } };
@@ -314,7 +335,7 @@ export class SessionMessaging extends SessionListen {
         ),
       );
       const sent = yield* placed.pipe(Effect.tapError(() => (at && block ? this.unwrite(at, block.id) : Effect.void)));
-      const done: Placed = { ...sent, general: goesToGeneral({ parent }) };
+      const done: Placed = { ...sent, to: replying.to, general: goesToGeneral({ parent }) };
       return done;
     },
     oneLook,
@@ -422,10 +443,15 @@ export class SessionMessaging extends SessionListen {
       const me = state.members.get(this.me);
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
-      if (re !== undefined && !(yield* this.message(re, messages))) return yield* new Rejected(`no message #${re}`);
+      const asked = re === undefined ? undefined : yield* this.message(re, messages);
+      if (asked === null) return yield* new Rejected(`no message #${re}`);
       const parent = re === undefined ? undefined : yield* this.whereIs(re, messages, state);
-      const to = escalationTargets(state, this.me);
-      if (!to.length) return yield* new Rejected("there's no person in this channel to escalate to");
+      const people = escalationTargets(state, this.me);
+      if (!people.length) return yield* new Rejected("there's no person in this channel to escalate to");
+      const partner = parent && partnerIn(state, this.me, parent.place);
+      const seats = people.filter((name) => rootOf(name, state.members) === partner);
+      if (parent && (!parent.agrees || (parent.place.kind === "dm" && partner === undefined))) yield* this.inPlace(parent, undefined, state);
+      const to = partner === undefined ? people : [seats.find((name) => name === asked?.from) ?? seats[0] ?? people[0]!];
       if (ask.choices && handoff) return yield* new Rejected("a browser handoff has its own Done and Couldn't answers; leave out the options");
       const unknown = ask.holds?.find((id) => !state.tasks.has(id) && !state.askHeads.has(id));
       if (unknown !== undefined) return yield* new Rejected(`${unknown} is neither a task nor a person's message here: --holds names tasks like T7 and asks like #18`);
@@ -437,9 +463,8 @@ export class SessionMessaging extends SessionListen {
         }
       }
       const lead = handoff || ask.permission || ask.decision === "irreversible" ? null : leadForAsk(state, this.me);
-      const start = lead === null || !parent ? null : directThreadStart(state, parent.start, parent.place);
-      const opener = start === null ? undefined : state.members.get((yield* this.message(start, messages))?.from ?? "");
-      if (lead !== null && !(opener && isPerson(opener))) {
+      const withPerson = partner !== undefined && isPerson(state.members.get(partner) ?? {});
+      if (lead !== null && !(parent && withPerson && (yield* this.personOpened(parent, partner, messages, state)))) {
         const holds = ask.holds?.map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
         const handed = yield* this.send(
           handedOver(this.me, body, {
@@ -449,7 +474,12 @@ export class SessionMessaging extends SessionListen {
             ...(ask.area ? { area: ask.area } : {}),
             ...(ask.step ? { step: ask.step } : {}),
           }),
-          { to: [lead], kind: "blocking", ...(ask.task !== undefined ? { task: ask.task } : {}), ...(re !== undefined ? { re: [re] } : {}) },
+          {
+            to: [lead],
+            kind: "blocking",
+            ...(ask.task !== undefined ? { task: ask.task } : {}),
+            ...(partner !== undefined && partner !== lead ? { dm: true } : re !== undefined ? { re: [re] } : {}),
+          },
         );
         yield* this.confirm(handed);
         return { seq: handed, to: [lead], also: [], lead };
@@ -467,7 +497,7 @@ export class SessionMessaging extends SessionListen {
         ...(ask.step ? { step: ask.step } : {}),
         ...(ask.id ? { id: ask.id } : {}),
         ...(ask.permission ? { permission: ask.permission } : {}),
-        ...(re !== undefined ? { re: [re] } : {}),
+        ...(partner !== undefined && !seats.length ? { dm: true } : re !== undefined ? { re: [re] } : {}),
       });
       yield* this.confirm(seq);
       return {

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 
+import type { Actions, SendExtras, Where } from "~/model"
+
 export function useLookup<T>(subject: string) {
   const [busy, setBusy] = useState(false)
   const going = useRef<symbol | null>(null)
@@ -26,4 +28,23 @@ export function useLookup<T>(subject: string) {
     })
   }
   return { busy, look, cancel }
+}
+
+export function useCommentSend(subject: string, code: string, actions: Pick<Actions, "placeOf" | "send">) {
+  const { busy: looking, look, cancel } = useLookup<Where>(subject)
+  const [sending, setSending] = useState(false)
+  const send = (ask: number, comment: { text: string; extras: SendExtras }, queued: () => void) => {
+    if (sending) return
+    look(
+      () => actions.placeOf(code, comment.extras.replyTo ?? ask),
+      (where) => {
+        setSending(true)
+        void actions.send(code, where, comment.text, { ...comment.extras, keptInBox: true }).then((ok) => {
+          setSending(false)
+          if (ok) queued()
+        })
+      }
+    )
+  }
+  return { busy: looking || sending, send, cancel: looking ? cancel : undefined }
 }

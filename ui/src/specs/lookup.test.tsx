@@ -5,8 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import { useAttach } from "~/chat/attach"
 import { AttachedFiles } from "~/chat/attached"
-import type { Upload } from "~/model"
-import { useLookup } from "~/specs/lookup"
+import type { Actions, Upload, Where } from "~/model"
+import { useCommentSend, useLookup } from "~/specs/lookup"
 
 const container = () => ({
   nodeType: 1,
@@ -115,5 +115,51 @@ describe("a comment that waits for the place of its spec", () => {
     const files: Upload[] = [{ name: "a.png", mime: "image/png", data: "" }]
     const html = (locked: boolean) => renderToStaticMarkup(<AttachedFiles files={files} onRemove={() => {}} locked={locked} />)
     expect([html(true), html(false)].map((h) => h.includes("disabled"))).toEqual([true, false])
+  })
+})
+
+describe("a comment leaves its box only once it is queued", () => {
+  const design: Where = { kind: "room", room: "design" }
+  const comment = { text: "words", extras: { inThread: 9, images: [{ name: "a.png", mime: "image/png", data: "" }] } }
+
+  async function boxed(place: Where | null) {
+    const asked: number[] = []
+    const sent: unknown[] = []
+    let queued = 0
+    let end: (ok: boolean) => void = () => {}
+    const actions: Pick<Actions, "placeOf" | "send"> = {
+      placeOf: async (_, seq) => (asked.push(seq), place),
+      send: (_, where, text, opts) => (sent.push([where, text, opts?.keptInBox]), new Promise((ok) => void (end = ok))),
+    }
+    let now: ReturnType<typeof useCommentSend>
+    function Probe() {
+      now = useCommentSend("spec 9", "c", actions)
+      return null
+    }
+    const root = createRoot(container() as unknown as HTMLElement)
+    await act(async () => root.render(<Probe />))
+    const send = (more = {}) => act(async () => now.send(9, { ...comment, extras: { ...comment.extras, ...more } }, () => void queued++))
+    return { asked, sent, send, now: () => now, queued: () => queued, end: (ok: boolean) => act(async () => end(ok)), unmount: () => act(async () => root.unmount()) }
+  }
+
+  test("it stays while it is on its way, and after a refusal it can be sent again", async () => {
+    const p = await boxed(design)
+    await p.send()
+    await p.send()
+    expect([p.sent, p.queued(), p.now().busy, p.now().cancel]).toEqual([[[design, "words", true]], 0, true, undefined])
+    await p.end(false)
+    expect([p.queued(), p.now().busy]).toEqual([0, false])
+    await p.send()
+    await p.end(true)
+    expect([p.sent.length, p.queued(), p.now().busy]).toEqual([2, 1, false])
+    await p.unmount()
+  })
+
+  test("nothing is sent and it stays when there is no place to send it to, and a reply asks for the place of its own message", async () => {
+    const p = await boxed(null)
+    await p.send()
+    await p.send({ replyTo: 12 })
+    expect([p.asked, p.sent, p.queued()]).toEqual([[9, 12], [], 0])
+    await p.unmount()
   })
 })

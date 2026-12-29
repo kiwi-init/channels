@@ -12,16 +12,12 @@ import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import type { Channel, Message, SendExtras, Spec, Upload, Where } from "~/model"
+import type { Channel, Message, SendExtras, Spec, Upload } from "~/model"
 import { nickname } from "~/names"
 import { useAct } from "~/nav"
-import { useLookup } from "~/specs/lookup"
+import { useCommentSend } from "~/specs/lookup"
 import { splitQuote } from "~/specs/quote"
 import { wordsRaw } from "~/words"
-
-function whereOf(channel: Channel, ask: number): Where | undefined {
-  return channel.messages.find((m) => m.seq === ask)?.where
-}
 
 function quoted(quote: string, text: string): string {
   return `${quote
@@ -75,7 +71,7 @@ export function CommentBox({
   const { actions, toast } = useAct()
   const [text, setText] = useState("")
   const [files, setFiles] = useState<Upload[]>([])
-  const { busy, look, cancel } = useLookup<Where>(`${channel.code}:${spec.ask}:${quote ?? ""}:${reply?.to.seq ?? ""}`)
+  const { busy, send: sendComment, cancel } = useCommentSend(`${channel.code}:${spec.ask}:${quote ?? ""}:${reply?.to.seq ?? ""}`, channel.code, actions)
   const box = useRef<HTMLTextAreaElement>(null)
   const field = useRef<HTMLDivElement>(null)
   const zone = useRef<HTMLDivElement>(null)
@@ -102,16 +98,9 @@ export function CommentBox({
   const ready = !reading && !busy && !!commentOf(spec.ask, text, files)
   const send = () => {
     const comment = reading || busy ? null : commentOf(spec.ask, s.sent(text.trim()), files, quote, reply)
-    if (!comment) return
-    const where = whereOf(channel, spec.ask)
-    if (where) return deliver(where, comment)
-    look(
-      () => actions.placeOf(channel.code, spec.ask),
-      (found) => deliver(found, comment)
-    )
+    if (comment) sendComment(spec.ask, comment, () => queued(comment))
   }
-  const deliver = (where: Where, comment: NonNullable<ReturnType<typeof commentOf>>) => {
-    actions.send(channel.code, where, comment.text, comment.extras)
+  const queued = (comment: NonNullable<ReturnType<typeof commentOf>>) => {
     s.forget()
     setText("")
     s.moved(0)

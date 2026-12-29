@@ -98,7 +98,6 @@ const {
   loadUpPlan,
   upPlanNow,
   computerNow,
-  computerSettings,
   loadComputer,
   setContextLine,
   setHooks,
@@ -106,6 +105,7 @@ const {
   setSeatLauncher,
   canSetLauncher,
 } = await import("~/live/computer")
+const { computerSettings } = await import("~/live/computer-settings")
 const { backCard } = await import("~/shell/back-card")
 const { backRow } = await import("~/settings/back-row")
 const { acts } = await import("~/settings/sheet")

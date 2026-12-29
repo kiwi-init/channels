@@ -12,6 +12,7 @@ import type { Channel } from "~/model"
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } },
   { name: "lead", pk: "pk-lead", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
+  { name: "wren", pk: "pk-wren", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
 ]
 
 const wire = (seq: number, from: string, more: Partial<Wire>): Wire => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ts: seq * 1000, kind: "msg", body: "", ...more }) as Wire
@@ -162,6 +163,7 @@ describe("a second click while the first is on its way sends nothing more", () =
     open([wire(20, "lead", { ...question, sig: "s", permission }), wire(21, "jow", { body: "A: yes", re: [20], to: ["lead"] })])
     actions.overrule("c", "20", "B: no")
     actions.overrule("c", "20", "B: no")
+    await new Promise((r) => setTimeout(r, 10))
     expect(sent.map((s) => s.body)).toEqual(["B: no"])
     open([wire(30, "lead", { ...question, sig: "s", permission })])
     actions.answerPermission("c", "30", true)
@@ -198,5 +200,39 @@ describe("the place of a spec's request that isn't loaded", () => {
     open([wire(20, "jow", {})])
     expect(await actions.placeOf("c", 9)).toBeNull()
     expect(said[0]).toContain(t("live.rare.place.unknown"))
+  })
+})
+
+describe("a message is answered where it really is, kept or not", () => {
+  const theirs = { dm: true, to: ["wren"], esc: undefined } as const
+
+  test.each([
+    ["recent", [wire(20, "lead", { ...question, ...theirs })], []],
+    ["older than the places the app keeps", [wire(30, "jow", {})], [wire(20, "lead", { ...question, ...theirs })]],
+  ])("a %s message between two others takes no answer and has no place for a comment", async (_, kept, back) => {
+    open(kept, back)
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent).toEqual([])
+    expect(said[0]).toContain(t("live.channel.theirs"))
+    expect(await actions.placeOf("c", 20)).toBeNull()
+  })
+
+  test("a recent direct question is answered to its sender only", async () => {
+    open([wire(20, "lead", { ...question, dm: true })])
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ dm: true, to: ["lead"], re: [20] }])
+  })
+
+  test("a loaded message whose place is gone is looked up, and a reply from another place is refused", async () => {
+    const { staysIn } = await import("~/live/where-is")
+    const { openedRun } = await import("~/live/store")
+    open([wire(30, "jow", {})], [wire(20, "lead", { dm: true, to: ["jow"] }), wire(21, "lead", { room: "design" })])
+    const run = openedRun("c")!
+    expect(await actions.placeOf("c", 20)).toEqual({ kind: "dm", with: "lead" })
+    await staysIn(run, 20, { kind: "dm", with: "lead" })
+    await staysIn(run, 21, { kind: "room", room: "design" })
+    for (const seq of [20, 21]) await expect(staysIn(run, seq, { kind: "room", room: "general" })).rejects.toThrow(t("live.rare.place.unknown"))
   })
 })

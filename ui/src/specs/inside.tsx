@@ -42,10 +42,10 @@ export function Inside({ channel, spec }: { channel: Channel; spec: Spec }) {
   const boxes = boxesOf(spec)
   const counted = tasks.filter((task) => !task.cancelled)
   const done = counted.filter((task) => task.status === "done").length
-  const ask = () => {
+  const ask = async () => {
     const lead = channel.lead && channel.lead !== channel.you ? channel.lead : null
-    const where = channel.messages.find((m) => m.seq === spec.ask)?.where ?? { kind: "room" as const, room: "general" }
-    actions.send(channel.code, where, `${lead ? `@${lead} ` : ""}${SENT.specWhereNow}`, { inThread: spec.ask })
+    const where = await actions.placeOf(channel.code, spec.ask)
+    if (where) await actions.send(channel.code, where, `${lead ? `@${lead} ` : ""}${SENT.specWhereNow}`, { inThread: spec.ask })
   }
   return (
     <div className="spec-inside">

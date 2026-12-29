@@ -1,7 +1,4 @@
-import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
-import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
-import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } from "@kiwi/channel/store.ts"
+import { loadMember } from "@kiwi/channel/store.ts"
 import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { savePersonalities } from "@kiwi/app/personalities.ts"
@@ -10,18 +7,15 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
 import { appCan } from "~/live/app-can"
-import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
+import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
-import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
-import { sendAnswer } from "~/live/answer"
-import { answerOnce, overruleOnce } from "~/live/answering"
-import { attempt, event, memberOf, need, owner, say } from "~/live/run"
+import { openedRun } from "~/live/store"
+import { attempt, event, need, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
 const manage = () => import("~/live/manage")
@@ -49,10 +43,6 @@ function link(code: string): ChannelLink {
   const m = loadMember(code)
   if (!m) throw new Error(t("live.run.not.in.channel"))
   return linkOf(m)
-}
-
-async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
-  for (const { body, opts } of all) await run.send(body, opts)
 }
 
 export function makeActions(): Actions {
@@ -131,53 +121,21 @@ export function makeActions(): Actions {
       }),
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
-    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
-    answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), () =>
-        answerOnce(code, id, async () => {
-          const run = need(code)
-          const m = run.messages.find((x) => x.seq === Number(id))
-          if (!m) throw new Error(t("live.actions.question.gone"))
-          return sendAnswer(run, m, text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
-        })
-      ),
-    overrule: (code, id, text) =>
-      attempt(t("live.actions.not.sent"), () =>
-        overruleOnce(code, id, async () => {
-          const run = need(code)
-          const m = run.messages.find((x) => x.seq === Number(id))
-          if (!m) throw new Error(t("live.actions.question.gone"))
-          const handed = handedAskOf(m, (seq) => run.messages.find((x) => x.seq === seq))
-          return sendAnswer(run, m, text, { to: handed ? [m.from, handed.from] : [m.from], kind: "msg" })
-        })
-      ),
-    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
+    answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerPermission(code, id, allow)),
+    answerQuestion: (code, id, text) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerQuestion(code, id, text)),
+    overrule: (code, id, text) => attempt(t("live.actions.not.sent"), async () => (await rare()).overrule(code, id, text)),
+    answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), async () => (await rare()).answerStep(code, id, reply)),
     answerJoin: (code, id, yes, choice) => attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), async () => (await manage()).answerJoin(code, id, yes, choice)),
     endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
     approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
-    addTask: (code, ask, title) =>
-      attempt(t("live.actions.task.not.added"), async () => {
-        const run = need(code)
-        const clean = title.trim().slice(0, TASK_TITLE_MAX_LENGTH)
-        if (!clean) throw new Error(t("live.run.task.needs.title"))
-        const why = taskSpecRefusal(run.state, { re: ask })
-        if (why) throw new Error(why)
-        await run.send(`task: ${clean}`, { kind: "event", ev: { op: "task.add", title: clean }, re: [ask] })
-      }),
+    addTask: (code, ask, title) => attempt(t("live.actions.task.not.added"), async () => (await rare()).addTask(code, ask, title)),
     setSpecsOnly: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setSpecsOnly(code, on)),
     setTaskStatus: (code, id, status) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).setTaskStatus(code, id, status)),
     cancelTask: (code, id, why) => attempt(t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why)),
     closeTask: (code, id, why) => attempt(t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why)),
     editTask: (code, id, change) => attempt(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
     deleteTask: (code, id) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id)),
-    assignTask: (code, id, to, why) =>
-      attempt(t("live.actions.not.assigned"), async () => {
-        const run = need(code)
-        const task = run.state.tasks.get(id)
-        if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-        memberOf(run, to)
-        await sends(run, assignTask(task, to, why.trim() || (task.owner ? `was ${task.owner}'s` : "nobody had it")))
-      }),
+    assignTask: (code, id, to, why) => attempt(t("live.actions.not.assigned"), async () => (await rare()).assignTask(code, id, to, why)),
     setReviewer: (code, id, reviewer) => attempt(t("live.actions.reviewer.not.changed"), async () => (await rare()).setReviewer(code, id, reviewer)),
     nameGoal: (code, ask, name) => attempt(t("live.actions.goal.not.named"), async () => (await rare()).nameGoal(code, ask, name)),
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
@@ -214,24 +172,10 @@ export function makeActions(): Actions {
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
     renameRoom: (code, id, typed) => attempt(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
-    setIcon: (code, file) =>
-      attempt(t("live.actions.icon.not.changed"), async () => {
-        const run = owner(code)
-        await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
-      }),
+    setIcon: (code, file) => attempt(t("live.actions.icon.not.changed"), async () => (await manage()).setIcon(code, file)),
     exportHistory: async (code, kind) => (await manage()).exportHistory(code, kind),
-    clearFact: (code, key) =>
-      attempt(t("live.actions.note.not.cleared"), async () => {
-        await event(need(code), `cleared ${key}`, { op: "fact.del", key })
-        announce(t("live.actions.cleared", { key }))
-      }),
-    renameChannel: (code, title) =>
-      attempt(t("live.actions.not.renamed"), async () => {
-        const name = title.trim().slice(0, 80)
-        if (!name) throw new Error(t("live.actions.channel.needs.name"))
-        await link(code).setTitle(name)
-        if (loadMember(code)) await renameChannel(code, name)
-      }),
+    clearFact: (code, key) => attempt(t("live.actions.note.not.cleared"), async () => (await manage()).clearFact(code, key)),
+    renameChannel: (code, title) => attempt(t("live.actions.not.renamed"), async () => (await manage()).renameChannel(link(code), code, title)),
     setGoal: (code, goal) => attempt(t("live.actions.goal.not.set"), async () => (await manage()).setGoal(code, goal)),
     setHold: (code, on, note) => attempt(t(on ? "live.actions.not.paused" : "live.actions.not.resumed"), async () => (await manage()).setHold(code, on, note)),
     askCompact: (code) => attempt(t("live.actions.not.asked"), async () => (await rare()).askCompact(code)),
@@ -248,25 +192,8 @@ export function makeActions(): Actions {
       if (!loadMember(code)) throw new Error(t("live.run.not.in.channel"))
       return `${relayUrl()}/#${code}`
     },
-    leaveChannel: (code) =>
-      attempt(t("live.actions.leave.failed"), async () => {
-        leavingOnPurpose(code)
-        if (loadPending(code) && !loadMember(code)) {
-          closeOpened(code)
-          return forgetPending(code)
-        }
-        await link(code).leave()
-        closeOpened(code)
-        await forgetChannel(code)
-      }),
-    closeChannel: (code) =>
-      attempt(t("live.actions.delete.failed"), async () => {
-        const run = owner(code)
-        leavingOnPurpose(code)
-        await run.ch.close()
-        closeOpened(code)
-        await forgetChannel(code)
-      }),
+    leaveChannel: (code) => attempt(t("live.actions.leave.failed"), async () => (await manage()).leaveChannel(() => link(code), code)),
+    closeChannel: (code) => attempt(t("live.actions.delete.failed"), async () => (await manage()).closeChannel(code)),
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
@@ -298,18 +225,8 @@ export function makeActions(): Actions {
     applyUi: () => attempt(t("live.actions.new.look.failed"), async () => (await account()).applyUi()),
     dismissMoved: () => attempt(t("live.actions.note.away.failed"), async () => (await account()).dismissMoved()),
     signOut: () => attempt(t("live.actions.sign.out.failed"), async () => (await account()).signOut()),
-    setNewMembers: (code, can) =>
-      attempt(t("live.actions.not.changed"), async () => {
-        const m = loadMember(code)
-        if (!m) throw new Error(t("live.run.not.in.channel"))
-        setNewMemberScopes(m.access.roomId, can)
-      }),
-    setNewPowers: (code, powers) =>
-      attempt(t("live.actions.not.changed"), async () => {
-        const m = loadMember(code)
-        if (!m) throw new Error(t("live.run.not.in.channel"))
-        setNewMemberPowers(m.access.roomId, powers)
-      }),
+    setNewMembers: (code, can) => attempt(t("live.actions.not.changed"), async () => (await manage()).setNewMembers(code, can)),
+    setNewPowers: (code, powers) => attempt(t("live.actions.not.changed"), async () => (await manage()).setNewPowers(code, powers)),
     enrollAnswer: (id) => attempt(t("live.actions.device.answer.failed"), async () => (await account()).enrollAnswer(id)),
     enrollConfirm: async (id, digits) => (await account()).enrollConfirm(id, digits),
     enrollDeny: (id) => attempt(t("live.actions.device.deny.failed"), async () => (await account()).enrollDeny(id)),
@@ -333,7 +250,7 @@ export function makeActions(): Actions {
     backChoices,
     bringPickedBack,
     setLauncher: setSeatLauncher,
-    computerSettings,
+    computerSettings: async (id) => (await import("~/live/computer-settings")).computerSettings(id),
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
     setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
   }

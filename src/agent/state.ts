@@ -434,7 +434,7 @@ export class SessionState {
     let step = walk.next();
     while (!step.done) step = walk.next(yield* this.message(step.value, messages));
     if (step.value) return step.value;
-    return yield* new Rejected(`#${seq} can't be opened here, so this can't tell which room it is in: nothing was sent`);
+    return yield* new Rejected(`#${seq} can't be opened here, or answers one that can't, so this can't tell which conversation it is in: nothing was sent`);
   });
 
   readonly authorOf = Effect.fn("AgentSession.authorOf")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {

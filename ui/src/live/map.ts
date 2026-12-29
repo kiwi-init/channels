@@ -38,6 +38,7 @@ import {
   MAIN,
   mayNameGoal,
   outsideRepos,
+  ownPlace,
   placeKey,
   prChecks,
   prKey,
@@ -530,7 +531,7 @@ export interface Pictures {
 
 function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   const me = rootOf(seat, state.members)
-  const place = state.placeOf.get(m.seq) ?? MAIN
+  const place = state.placeOf.get(m.seq) ?? ownPlace(state, m)
   if (place.kind === "task") return { kind: "task", task: place.task }
   if (place.kind === "dm") return place.with.includes(me) ? { kind: "dm", with: place.with[0] === me ? place.with[1] : place.with[0] } : { kind: "theirs", between: place.with }
   const other = dmRoomWith(state, seat, m)

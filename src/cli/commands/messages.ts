@@ -36,7 +36,7 @@ import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } 
 import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, longForGeneral, parseTaskId, taskId, wentTo, type ChannelState } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
-import { parseWhere } from "../where.ts";
+import { parseWhere, replyNumbers } from "../where.ts";
 import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
@@ -105,29 +105,29 @@ export const messageCommands: Record<string, Command> = {
         if (opt.escalate) return yield* die("send --escalate is now kiwi ask-human: nothing was sent");
         if (opt.handoff !== undefined) return yield* die("--handoff goes with kiwi ask-human: nothing was sent");
         if (opt.option !== undefined) return yield* die("--option goes with kiwi ask-human");
+        const where = parseWhere(opt.to);
+        if (typeof where === "string") return yield* die(where);
+        const re = replyNumbers(opt.re, where.re);
+        if (typeof re === "string") return yield* die(re);
         const s = yield* session();
         const body = yield* text(1);
         if (!body.trim()) return yield* die("empty message");
         if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use --to @NAME alone)");
-        const where = parseWhere(opt.to);
-        if (typeof where === "string") return yield* die(where);
         const { messages, state } = yield* s.state();
         const named = opt.task === undefined ? where.task : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
         const dm = opt.dm ?? where.dm;
-        const reArgs = [...(list(opt.re) ?? []), ...(where.re ?? []).map(String)];
         const room = opt.room ?? where.room;
         const chosen = chooseThread(state, s.me, {
           ...(named !== undefined ? { task: named } : {}),
           main: opt.main || where.main,
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
-          reply: reArgs.length > 0,
+          reply: re.length > 0,
         });
         if (typeof chosen === "string") return yield* die(chosen);
-        const to = chosen.to ?? where.to;
+        const given = chosen.to ?? where.to;
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
-        const re = reArgs.map((x) => Number(x.replace(/^#/, ""))).filter((n) => n > 0);
         const asked = chosen.room ? findRoom(state, chosen.room) : null;
         const parent = re.length ? yield* s.whereIs(re[0]!, messages, state) : undefined;
         const parentRoom = parent?.room;
@@ -135,6 +135,7 @@ export const messageCommands: Record<string, Command> = {
           return yield* die(
             `#${re[0]} is in #${findRoom(state, parentRoom)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
           );
+        const to = (parent && (yield* s.inPlace(parent, yield* s.resolveTo(given, state), state)).to) ?? given;
         const imgs = yield* images;
         const files = yield* attachments(s);
         const asking = opt.ask || !!opt.wait;
@@ -207,7 +208,7 @@ export const messageCommands: Record<string, Command> = {
         const author = yield* s.authorOf(seq, messages, state);
         const offDuty = offDutyHint(state, [...(author && author !== s.me ? [author] : []), ...mentionsOf(body)]);
         const notes = [placed.general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
-        const waits = orig ? yield* waitingOn(s, state, messages, { seq: placed.seq, body, to: orig.from === s.me ? orig.to : [orig.from], task: orig.task, re: seq }) : [];
+        const waits = orig ? yield* waitingOn(s, state, messages, { seq: placed.seq, body, to: placed.to, task: orig.task, re: seq }) : [];
         for (const n of [...notes, ...waits]) out(n);
       }),
     ),
@@ -366,6 +367,10 @@ export const messageCommands: Record<string, Command> = {
     Effect.gen(function* () {
       const gone = checkFlagsGone(opt);
       if (gone) return yield* die(gone);
+      const answers = opt.re === undefined ? [] : replyNumbers(opt.re);
+      if (typeof answers === "string") return yield* die(answers);
+      if (answers.length > 1) return yield* die("ask-human --re takes one message number: nothing was sent");
+      const re = answers[0];
       const s = yield* session();
       if (opt.close !== undefined) {
         const ask = Number(opt.close.replace(/^#/, "")) || (yield* die('usage: kiwi ask-human --close N "why": closes your ask #N once you have its answer some other way'));
@@ -382,7 +387,6 @@ export const messageCommands: Record<string, Command> = {
         return yield* die(
           'usage: kiwi ask-human [--holds T7,#18] [--kind taste] [--option "A: …" --option "B: …"] [--task T7] [--re N] "the decision you need"; for a person to act: --step --holds T7 --why "…" --needs-person "…" (--do "…" | --run "…" | --link URL) "the step"',
         );
-      const re = opt.re === undefined ? undefined : Number(opt.re.replace(/^#/, "")) || (yield* die("--re takes a message number"));
       const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
       const held = list(opt.holds?.join(","))?.map((h) => [h, parseTaskId(h)] as const);
       const bad = held?.find(([, id]) => id === null);

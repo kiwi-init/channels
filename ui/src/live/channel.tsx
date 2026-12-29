@@ -380,6 +380,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       setPending((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
       try {
         const seq = await inTurn(async () => {
+          if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
           const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
           return send(
             body,
@@ -411,7 +412,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
           throw err
         }
         setPending((list) => list.filter((p) => p.key !== key))
-        if (opts.block) {
+        if (opts.block || opts.keptInBox) {
           announce(t("live.channel.not.sent", { why }), "error")
           throw err
         }

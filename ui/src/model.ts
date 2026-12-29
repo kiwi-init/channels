@@ -817,6 +817,7 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  keptInBox?: true
 }
 
 export interface Folder {
