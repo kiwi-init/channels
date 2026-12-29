@@ -273,7 +273,7 @@ interface SpecMark {
 export interface Spec {
   ask: number
   title: Words
-  words: Words
+  words: Words | null
   by: string
   at: number
   text: Words
@@ -302,7 +302,7 @@ export interface SpecAsk {
 }
 
 type TaskGroupHead =
-  | { kind: "ask"; id: number; by: string; words: string; goal?: string; mayName: boolean }
+  | { kind: "ask"; id: number; by: string; words: string | null; goal?: string; mayName: boolean }
   | { kind: "unfiled" }
   | { kind: "next"; name?: string }
   | { kind: "release"; tag: string; at: number }
@@ -504,7 +504,7 @@ export interface QuestionAsk {
   irreversible?: true
   options: Words[]
   holds: number[]
-  heads?: readonly ({ readonly id: number; readonly by: string; readonly words: string } | undefined)[]
+  heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
   typed?: { text: Words; by: string; at: number; seq: number }

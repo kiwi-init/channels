@@ -67,7 +67,7 @@ async function told(who: { id: Identity; ch: Channel }, task: number) {
   const now = Date.now();
   const words = taskWords(state, t, me, known);
   return {
-    show: formatTask(state, t, now, known, { me, mc: "kiwi" }),
+    show: formatTask(state, t, now, known, me),
     json: JSON.stringify({ ...t, words }),
     started: requestLines(words, state, me, now, "kiwi").join("\n"),
     start: reentryText(state, me, now, REENTRY_MAX, "kiwi", heard) ?? "",

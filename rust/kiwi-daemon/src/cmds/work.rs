@@ -612,7 +612,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 arg(c, "owner")
             };
             let check = format!("{REVIEW_CHECK}/{room}");
-            let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            let lines = format_tasks(
+                &view.state,
+                &check,
+                flag(c, "all"),
+                owner,
+                now_ms(),
+                Some(&me),
+            );
             seat.lock()
                 .await
                 .read_board(&shared.store, &view.state, &lines)
@@ -642,7 +649,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         arg(c, "owner")
     };
     let check = format!("{REVIEW_CHECK}/{room}");
-    let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    let text = format_tasks(
+        &view.state,
+        &check,
+        flag(c, "all"),
+        owner,
+        now_ms(),
+        Some(&me),
+    );
     seat.lock()
         .await
         .read_board(&shared.store, &view.state, &text)

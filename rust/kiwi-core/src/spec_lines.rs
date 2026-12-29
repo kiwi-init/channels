@@ -1,6 +1,7 @@
 //! Port of packages/core/src/spec-lines.ts: specs in words.
 
 use crate::membership::inline_text;
+use crate::state::asks::ask_words;
 use crate::state::specs::{
     Reaches, SpecStage, changed_since_approval, done_when, free_agents, hears_about_spec,
     spec_planner, spec_queue, spec_stage, spec_tasks, spec_title_of, unanswered_comments,
@@ -221,13 +222,21 @@ pub fn format_specs(state: &ChannelState, all: bool, reaches: Option<Reaches>) -
         .join("\n")
 }
 
-pub fn format_spec(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
+pub fn format_spec(
+    state: &ChannelState,
+    spec: &Spec,
+    reaches: Option<Reaches>,
+    me: Option<&str>,
+) -> String {
     let head = state.ask_heads.get(&spec.ask);
     let tasks = spec_tasks(&state.tasks, spec.ask);
     let stage = spec_stage_text(state, spec, reaches);
     let mut lines: Vec<Option<String>> = vec![
         Some(format!("#{} · {}", spec.ask, stage)),
-        head.map(|h| format!("asked by {}: “{}”", h.by, inline_text(&h.words, 200))),
+        head.map(|h| match ask_words(state, h, me) {
+            Some(words) => format!("asked by {}: “{}”", h.by, inline_text(words, 200)),
+            None => format!("asked by {}", h.by),
+        }),
         Some(format!(
             "version {} by {}{}",
             spec.v,

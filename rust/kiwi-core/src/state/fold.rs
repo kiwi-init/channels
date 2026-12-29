@@ -19,7 +19,9 @@ use crate::personality::carried_persona;
 use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
-use crate::state::asks::{AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over};
+use crate::state::asks::{
+    AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over, with_room,
+};
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
 use crate::state::checks::{
@@ -1200,6 +1202,7 @@ impl Cursor {
                 .iter()
                 .map(|(seq, p)| (*seq, p.iter().cloned().collect()))
                 .collect();
+            c.room_of = f.room_of.iter().cloned().collect();
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -1209,7 +1212,7 @@ impl Cursor {
                     if c.deleted.contains_key(&h.id) {
                         h.words = DELETED.to_owned();
                     }
-                    (h.id, h)
+                    (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
                 .collect();
             c.specs = f
@@ -1310,7 +1313,6 @@ impl Cursor {
             }
         }
         if let Some(f) = &from {
-            c.room_of = f.room_of.iter().cloned().collect();
             c.place_of = f.place_of.iter().cloned().collect();
             c.charter = f.charter.clone();
             c.compact = f.compact.clone();
@@ -2388,8 +2390,10 @@ impl Cursor {
             self.thread_of.insert(m.seq, root);
             note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
             if member_person {
-                self.ask_heads
-                    .insert(m.seq, ask_head_of(m.seq, &m.from, &m.body, at));
+                self.ask_heads.insert(
+                    m.seq,
+                    ask_head_of(m.seq, &m.from, &m.body, at, self.room_of.get(&m.seq)),
+                );
             }
             let people = self.thread_people.entry(root).or_default();
             people.insert(m.from.clone());
