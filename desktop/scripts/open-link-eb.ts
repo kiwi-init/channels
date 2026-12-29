@@ -59,7 +59,7 @@ try {
   await firstChannel(d, 2);
   const code = await until("the open channel's code", 10_000, () => d.evaluate(() => localStorage.getItem("mc.last"), null, 2_000));
   const tag = await openTag(decodeJoinCode(code).roomId);
-  const seqs = await d.evaluate(() => [...document.querySelectorAll<HTMLElement>(".main [data-seq]")].map((m) => Number(m.dataset.seq)).filter((n) => n > 0), null, 2_000);
+  const seqs = await d.evaluate(() => [...document.querySelectorAll<HTMLElement>(".main [data-seq]")].map((m) => Number(m.dataset.seq)).filter((n) => Number.isInteger(n) && n > 0), null, 2_000);
   const first = Math.min(...seqs);
   if (!Number.isFinite(first)) throw new Error("the conversation shows no message with a number");
   console.log(`a channel with messages ${seqs.join(", ")}; its links name it by a tag, not by its room or its code: ${openLink(tag, { ask: first })}`);
