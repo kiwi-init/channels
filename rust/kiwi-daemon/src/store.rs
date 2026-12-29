@@ -218,6 +218,13 @@ impl Store {
         })
     }
 
+    pub fn drop_doc(&self, ns: &str, key: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute("DELETE FROM docs WHERE ns = ?1 AND key = ?2", [ns, key])
+                .map(|_| ())
+        })
+    }
+
     pub fn doc_keys(&self, ns: &str) -> Result<Vec<String>> {
         self.with(|db| {
             let mut st = db.prepare("SELECT key FROM docs WHERE ns = ?1 ORDER BY key")?;

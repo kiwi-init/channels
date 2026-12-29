@@ -143,28 +143,79 @@ fn has_way_with(read: &ReadConfig, alias: &str, agent: &str, env: impl FnOnce() 
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
 
-#[derive(Clone, Default)]
+type Seat = (String, String);
+
+const WAITING: &str = "waiting-wakes";
+
+#[derive(Default)]
+struct Waiting {
+    now: HashSet<Seat>,
+    saved: HashSet<Seat>,
+}
+
+#[derive(Clone)]
 pub(crate) struct Ways {
     pub reads: Arc<Reads>,
-    waiting: Arc<Mutex<HashSet<(String, String)>>>,
+    waiting: Arc<Mutex<Waiting>>,
+    store: crate::store::Store,
 }
 
 impl Ways {
+    pub(crate) fn new(store: crate::store::Store) -> Ways {
+        let saved: HashSet<Seat> = store
+            .doc_keys(WAITING)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|key| serde_json::from_str(key).ok())
+            .collect();
+        Ways {
+            reads: Arc::default(),
+            waiting: Arc::new(Mutex::new(Waiting {
+                now: saved.clone(),
+                saved,
+            })),
+            store,
+        }
+    }
+
     pub(crate) fn waits(&self, alias: &str, agent: &str) {
-        if let Ok(mut waiting) = self.waiting.lock() {
-            waiting.insert((alias.to_owned(), agent.to_owned()));
+        let seat = (alias.to_owned(), agent.to_owned());
+        if let Ok(mut w) = self.waiting.lock() {
+            if !w.saved.contains(&seat)
+                && self
+                    .store
+                    .put_doc(WAITING, &json!(seat).to_string(), &json!(true))
+                    .is_ok()
+            {
+                w.saved.insert(seat.clone());
+            }
+            w.now.insert(seat);
         }
     }
 
     fn waited(&self, alias: &str, agent: &str) -> bool {
         self.waiting
             .lock()
-            .is_ok_and(|mut w| w.remove(&(alias.to_owned(), agent.to_owned())))
+            .is_ok_and(|mut w| w.now.remove(&(alias.to_owned(), agent.to_owned())))
+    }
+
+    pub(crate) fn settled(&self, alias: &str, agent: &str) {
+        let seat = (alias.to_owned(), agent.to_owned());
+        if let Ok(mut w) = self.waiting.lock()
+            && !w.now.contains(&seat)
+            && w.saved.contains(&seat)
+            && self
+                .store
+                .drop_doc(WAITING, &json!(seat).to_string())
+                .is_ok()
+        {
+            w.saved.remove(&seat);
+        }
     }
 
     pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
         let seat = (alias.to_owned(), agent.to_owned());
-        self.waiting.lock().is_ok_and(|w| w.contains(&seat))
+        self.waiting.lock().is_ok_and(|w| w.now.contains(&seat))
             && self
                 .reads
                 .config(home)
@@ -777,6 +828,11 @@ mod tests {
                 },
             });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
+            Seats::on(home, config).await
+        }
+
+        async fn on(home: tempfile::TempDir, config: Value) -> Seats {
+            let h = home.path();
             let daemon = crate::Daemon::start(h, crate::Plugins::default())
                 .await
                 .unwrap();
@@ -848,6 +904,21 @@ mod tests {
             self.daemon.shared.stop();
             self.daemon.wait().await;
         }
+
+        async fn restarted(self) -> Seats {
+            let agents = std::mem::take(&mut *self.daemon.shared.agents.lock().unwrap());
+            agents.values().for_each(|h| {
+                h.tell(crate::agent::Ctl::Stop);
+            });
+            drop(agents);
+            self.daemon.shared.stop();
+            self.daemon.wait().await;
+            Seats::on(self.home, self.config).await
+        }
+
+        fn saved(&self) -> Vec<String> {
+            self.daemon.shared.store.doc_keys(WAITING).unwrap()
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -916,7 +987,7 @@ mod tests {
         async fn waits(&self, agent: &str) {
             let seat = ("main".to_owned(), agent.to_owned());
             soon("the message was never kept for later", || {
-                self.sup.ways.waiting.lock().unwrap().contains(&seat)
+                self.sup.ways.waiting.lock().unwrap().now.contains(&seat)
             })
             .await;
         }
@@ -1004,6 +1075,49 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_way_that_comes_after_a_restart_wakes_once() {
+        let (url, posts) = webhook().await;
+        let seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        seats.message_for("gone");
+        seats.waits("gone").await;
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
+
+        let mut seats = seats.restarted().await;
+        seats.beacon("gone");
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
+        assert!(posts.lock().unwrap().is_empty());
+        assert!(seats.opened().is_empty(), "a restart opened a channel");
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        assert!(seats.saved().is_empty());
+
+        let seats = seats.restarted().await;
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_with_nothing_unread_is_not_woken_after_a_restart() {
+        let (url, posts) = webhook().await;
+        let seats = Seats::with(&["hello", "for nobody"]).await;
+        seats.reads_to("gone", 2);
+        seats.message_for("gone");
+        seats.waits("gone").await;
+        let mut seats = seats.restarted().await;
+        seats.gets_a_way("gone", &url);
+        seats.beacon("gone");
+        soon("the seat is still kept for later", || {
+            seats.saved().is_empty()
+        })
+        .await;
+        assert!(posts.lock().unwrap().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn hooks_are_no_late_way() {
         let mut seats = Seats::start().await;
         seats.message_for("wayless");
@@ -1069,7 +1183,7 @@ mod tests {
             home.path(),
             json!({ "alias": "main", "as": "wren", "at": 1 }),
         );
-        let ways = Ways::default();
+        let ways = Ways::new(crate::store::Store::memory().unwrap());
         let looks = (0..30).map(|_| {
             let (ways, home) = (ways.clone(), home.path().to_path_buf());
             tokio::spawn(async move { ways.open(&home, "main", "wren").await })

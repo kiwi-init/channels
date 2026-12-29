@@ -401,13 +401,14 @@ impl Supervised {
         };
         tokio::spawn(keep_sessions(
             home.clone(),
-            store,
+            store.clone(),
             events,
             active.clone(),
             ended.clone(),
             runners.clone(),
             turns.clone(),
         ));
+        let ways = crate::seat_wake::Ways::new(store);
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
@@ -418,7 +419,7 @@ impl Supervised {
             runners,
             turns,
             codex: Default::default(),
-            ways: Default::default(),
+            ways,
             env: std::env::vars().collect(),
         }
     }
@@ -502,7 +503,7 @@ impl Supervised {
             else {
                 return;
             };
-            if !unread.is_empty() {
+            let settled = unread.is_empty() || {
                 let env = std::env::vars().collect();
                 let live = crate::codex_queue::Live::new(
                     &home,
@@ -512,9 +513,12 @@ impl Supervised {
                     env,
                     crate::codex_queue::WAKE_RUN,
                 );
-                if !crate::seat_wake::wake(&live, &books, unread, 0).await {
-                    ways.waits(&channel, &agent);
-                }
+                crate::seat_wake::wake(&live, &books, unread, 0).await
+            };
+            if settled {
+                ways.settled(&channel, &agent);
+            } else {
+                ways.waits(&channel, &agent);
             }
         });
     }
