@@ -41,19 +41,15 @@ const pushes: Push[] = [];
 
 useHost(fakeHost().host);
 
-const PHONE_PAUSES = new Map([
-  [1_500, 50],
-  [5_000, 250],
-]);
 const timers = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
 const shorter =
-  <R>(real: (run: () => void, ms?: number) => R) =>
-  (run: () => void, ms = 0): R =>
-    real(run, PHONE_PAUSES.get(ms) ?? ms);
+  <R>(real: (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => R, pause: number, to: number) =>
+  (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]): R =>
+    real(run, ms === pause ? to : ms, ...args);
 
 beforeAll(async () => {
-  globalThis.setTimeout = shorter(timers.setTimeout) as typeof setTimeout;
-  globalThis.setInterval = shorter(timers.setInterval) as typeof setInterval;
+  globalThis.setTimeout = shorter(timers.setTimeout, 1_500, 50) as typeof setTimeout;
+  globalThis.setInterval = shorter(timers.setInterval, 5_000, 250) as typeof setInterval;
   const entry = "../ios/engine/main.ts";
   await import(entry);
   engine = (globalThis as unknown as { kiwi: Engine }).kiwi;
