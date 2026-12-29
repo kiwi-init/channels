@@ -22,21 +22,21 @@ export function asidesFrom(room: string): number | undefined {
   return known.get(room)
 }
 
-function keep(room: string, from: number | undefined): void {
+function keep(room: string, from: number): void {
   known.set(room, from)
   try {
-    if (from === undefined) localStorage.removeItem(keyOf(room))
-    else localStorage.setItem(keyOf(room), String(from))
+    localStorage.setItem(keyOf(room), String(from))
   } catch {
     // Without storage the value lasts until the page reloads.
   }
   for (const l of listeners) l()
 }
 
-export function settleAsides(room: string, apart: boolean): void {
+export function settleAsides(room: string, split: boolean): void {
   const was = asidesFrom(room)
-  if (apart && was === undefined) keep(room, seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM)))
-  if (!apart && was !== undefined) keep(room, undefined)
+  if (split === (was !== undefined)) return
+  const read = seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM))
+  if (was === undefined || read > was) keep(room, read)
 }
 
 export function useAsidesFrom(room: string): number | undefined {

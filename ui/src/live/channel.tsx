@@ -244,6 +244,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     ),
     idOf
   )
+  const split = apart && !!state.lead
   const asidesAt = useAsidesFrom(roomId) ?? Number.POSITIVE_INFINITY
   const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt), [state, messages, me, seen, asideOf, asidesAt]))
   const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
@@ -642,8 +643,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (!firstVisit.current) settleAsides(roomId, apart)
-  }, [apart, messages, roomId])
+    if (!firstVisit.current && (split || caughtUp)) settleAsides(roomId, split)
+  }, [split, caughtUp, messages, seen, roomId])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))

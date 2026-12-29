@@ -10,7 +10,7 @@ const newRoom = (): string => `asides-${++rooms}`
 
 beforeEach(() => {
   disk = new Map()
-  const storage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) }
+  const storage = { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v) }
   Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: storage })
 })
 
@@ -38,17 +38,25 @@ describe("from where another agent's posts count as unread in its own chat", () 
     expect(seenIn(room)).toBe(seen)
   })
 
-  test("the classic look sets none and forgets an old one, so the next split starts from what was read there", () => {
+  test("while everything is in one chat, in the classic look or without an orchestrator, none is set: the first split starts from what was read there", () => {
     const room = newRoom()
     markSeenIn(room, { main: 10 })
     settleAsides(room, false)
     expect(asidesFrom(room)).toBeUndefined()
     markSeenIn(room, { main: 20 })
+    settleAsides(room, false)
     settleAsides(room, true)
     expect(asidesFrom(room)).toBe(20)
+  })
+
+  test("back in one chat, what is read there counts as read after the next split, and nothing is forgotten", () => {
+    const room = newRoom()
+    markSeenIn(room, { main: 20 })
+    settleAsides(room, true)
     settleAsides(room, false)
-    expect(asidesFrom(room)).toBeUndefined()
+    expect(asidesFrom(room)).toBe(20)
     markSeenIn(room, { main: 40 })
+    settleAsides(room, false)
     settleAsides(room, true)
     expect(asidesFrom(room)).toBe(40)
   })
