@@ -601,7 +601,7 @@ async fn old_hook_files_go_on_the_clock_but_not_a_listening_sessions() {
 async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
-    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let mut d = Daemon::start(h, Plugins::default()).await.unwrap();
     let dir = h.join("hook-state");
     std::fs::create_dir_all(&dir).unwrap();
     for n in 0..3 {
@@ -623,20 +623,27 @@ async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
     });
     is_held.recv().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let holders = Arc::strong_count(&d._lock);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(601)).await;
     tokio::time::resume();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while Arc::strong_count(&d._lock) == holders {
+        while !hooks::prune::AT_A_FILE
+            .lock()
+            .unwrap()
+            .contains(&d.shared.home)
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
+    let clock = d.clock.take().unwrap();
     d.shared.stop();
     d.wait().await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(Duration::from_secs(10), clock)
+        .await
+        .unwrap()
+        .unwrap();
     let lock = paths::daemon_lock(h);
     assert!(lock.exists(), "the clean-up still runs");
     go.send(()).unwrap();

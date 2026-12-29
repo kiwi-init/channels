@@ -2,9 +2,10 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
+use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, SAID, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
 use crate::runner_live::{Carry, LostTrack, Start, Try, Wanted};
+use crate::said::book::New;
 use crate::store::Store;
 use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
@@ -26,7 +27,7 @@ pub struct Supervised {
     turns: Turns,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
-    reads: crate::joined_activity::Reads,
+    pub(crate) ways: crate::seat_wake::Ways,
     env: crate::joined_activity::Env,
 }
 
@@ -214,10 +215,10 @@ impl Turns {
             return Look::Done;
         };
         let headless = ask.as_ref().is_none_or(|ask| ask.headless);
-        let now = loop {
+        let mut now = loop {
             let now = self.runners.wanted(channel, agent).await;
             if headless && why == Start::Messages {
-                match now.as_ref().map(|w| w.unread) {
+                match now.as_ref().filter(|w| !w.offline).map(|w| w.unread) {
                     None => return Look::Failed,
                     Some(0) => return Look::Done,
                     Some(_) => {}
@@ -237,6 +238,18 @@ impl Turns {
                 return Look::Done;
             }
             self.active.lock().unwrap().insert(id.to_string());
+        }
+        let gave = match headless {
+            true if why != Start::First => self.give(id, ask.as_ref(), now.as_mut()).await,
+            _ => false,
+        };
+        let more = now.as_ref().is_some_and(|w| w.unread > 0 || w.docs > 0);
+        let news = matches!(why, Start::Messages | Start::Again(_) | Start::Retry(_));
+        if why == Start::Said || (gave && news && !more && !self.runners.holds(id)) {
+            return Look::Done;
+        }
+        if news && !gave && why == Start::Messages && now.as_ref().is_some_and(|w| w.unread == 0) {
+            return Look::Done;
         }
         let carry = self.runners.carry(id);
         let standing = ask
@@ -290,6 +303,233 @@ impl Turns {
             None => self.sup.deliver(id, text),
         }
         Look::Done
+    }
+}
+
+const BRIEF_WAIT: Duration = Duration::from_secs(3);
+
+impl Turns {
+    async fn give(&self, id: &str, ask: Option<&WakeAsk>, now: Option<&mut Wanted>) -> bool {
+        let (Some((channel, agent)), Some(shared)) = (split(id), self.runners.shared()) else {
+            return false;
+        };
+        let store = &shared.store;
+        let room = shared.access(channel, agent).map(|a| a.room);
+        let room = room.unwrap_or_default();
+        let mut heard = Vec::new();
+        if let Some(now) = now {
+            let mut read = Vec::new();
+            for l in std::mem::take(&mut now.people) {
+                let new = New {
+                    room: &room,
+                    by: &l.by,
+                    channel,
+                    agent,
+                    payload: &l.payload,
+                };
+                match store.said_heard(&new, l.seq) {
+                    Ok(n) => heard.extend(n),
+                    Err(_) => continue,
+                }
+                read.push(l.seq);
+            }
+            if store.seen_mark(&self.home, channel, agent, &read).is_ok() {
+                now.unread = now.unread.saturating_sub(read.len());
+            }
+            if now.unread == 0
+                && let Some(last) = read.last().copied()
+                && let Some(seat) = shared.session(channel, agent)
+            {
+                tokio::spawn(async move { seat.lock().await.mark_read(last).await });
+            }
+        }
+        let mut rows = store
+            .said_in(channel, agent, &["waiting", "lost", "given"])
+            .unwrap_or_default();
+        rows.retain(|s| s.state != "given" || heard.contains(&s.n));
+        if rows.is_empty() {
+            return false;
+        }
+        if let Some(ask) = ask {
+            self.runners
+                .delivered(id, &ask.harness, ask.model.as_deref(), &ask.dir);
+            self.tell_brief(id, channel, agent, ask).await;
+        } else {
+            self.runners.renudged(id);
+        }
+        let rights = crate::said::rights(&shared, channel, agent).await;
+        let mut gave = false;
+        for s in rows {
+            if s.state != "given" {
+                if let Err(why) = rights.allow(&s) {
+                    let _ = store.said_set(s.n, &s.state, "failed", Some(&why));
+                    continue;
+                }
+                if !store.said_take(s.n).unwrap_or(false) {
+                    continue;
+                }
+            }
+            let said = match crate::said::given(store, &s) {
+                Ok(said) => said,
+                Err(why) => {
+                    let _ = store.said_set(s.n, "given", "failed", Some(&why));
+                    continue;
+                }
+            };
+            let had = s.state == "lost" && self.was_told(&shared, id, &said.text, &s).await;
+            let said = match had {
+                true => crate::said::go_on(&said.text).as_str().into(),
+                false => said,
+            };
+            let harness = self.runners.provider(id);
+            crate::agent_session::tape_prompt(&self.home, id, &harness, &said.text);
+            self.sup.say(id, said, s.n.to_string());
+            gave = true;
+        }
+        shared.said.ring();
+        gave
+    }
+
+    async fn was_told(
+        &self,
+        shared: &crate::Shared,
+        id: &str,
+        words: &str,
+        s: &crate::said::book::Said,
+    ) -> bool {
+        let Some(h) = shared.agent(&s.channel, &s.agent) else {
+            return false;
+        };
+        let kept = shared.store.agents().unwrap_or_default();
+        let kept = kept
+            .into_iter()
+            .find(|r| r.channel == s.channel && r.agent == s.agent)
+            .and_then(|r| r.session);
+        let seat = crate::agent_session::Seat {
+            id: id.to_owned(),
+            harness: h.spec.harness.clone(),
+            session: self.runners.session(id).or(kept),
+            dir: h.spec.dir.to_string_lossy().into_owned(),
+        };
+        let (home, words, since) = (self.home.clone(), words.to_owned(), s.given.unwrap_or(s.at));
+        crate::codex_queue::off_thread(move || {
+            let env = std::env::vars().collect();
+            crate::agent_session::was_told(&home, &env, &seat, &words, since)
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn tell_brief(&self, id: &str, channel: &str, agent: &str, ask: &WakeAsk) {
+        if ask.session.is_some() || self.runners.is_briefed(id) {
+            return;
+        }
+        let saved = ask.brief.clone();
+        let fresh = self.runners.instructions(channel, agent, saved.clone());
+        let brief = match tokio::time::timeout(BRIEF_WAIT, fresh).await {
+            Ok(brief) => brief,
+            Err(_) => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        };
+        if let Some(brief) = brief.filter(|b| !b.text.is_empty()) {
+            self.runners.briefed(id);
+            self.sup.brief(id, brief.text, brief.if_briefed);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Closing {
+    ids: Vec<i64>,
+    text: Vec<String>,
+    tools: bool,
+}
+
+#[derive(Default)]
+struct Closings(HashMap<String, Closing>);
+
+impl Closings {
+    fn hear(&mut self, runners: &crate::runner_live::Runners, e: &SupEvent) {
+        let Some(shared) = runners.shared() else {
+            return;
+        };
+        let store = &shared.store;
+        match e {
+            SupEvent::Answering { agent, ids } => {
+                let mine = self.0.entry(agent.clone()).or_default();
+                mine.ids = ids.iter().filter_map(|n| n.parse().ok()).collect();
+            }
+            SupEvent::Agent { agent, event } => match event {
+                AgentEvent::Text { text } => {
+                    let mine = self.0.entry(agent.clone()).or_default();
+                    mine.text.push(text.trim().to_owned());
+                }
+                AgentEvent::Tool { .. } => {
+                    let mine = self.0.entry(agent.clone()).or_default();
+                    mine.text.clear();
+                    mine.tools = true;
+                }
+                AgentEvent::TurnEnd {
+                    ok, result, error, ..
+                } => {
+                    let mine = self.0.remove(agent).unwrap_or_default();
+                    let Some((channel, name)) = split(agent) else {
+                        return;
+                    };
+                    let mut text = mine.text;
+                    text.retain(|t| !t.is_empty());
+                    let text = match text.is_empty() {
+                        true => result.clone().unwrap_or_default(),
+                        false => text.join("\n\n"),
+                    };
+                    let limit = !mine.tools
+                        && crate::turn_reason::limit_in_answer(Some(&text), crate::store::now_ms())
+                            .is_some();
+                    if *ok && !limit {
+                        let id = crate::session::send::uuid();
+                        let done = store.said_answer(channel, name, &mine.ids, &text, &id);
+                        if let Err(e) = done {
+                            crate::log(format!("{agent}: couldn't save its answer: {e}"));
+                        }
+                    } else {
+                        let _ = store.said_no_posts(channel, name);
+                        let cut = crate::runner_live::interrupted(error.as_deref());
+                        let to = if cut { "failed" } else { "lost" };
+                        let why = error.as_deref().or(limit.then_some(text.as_str()));
+                        for n in mine.ids {
+                            let _ = store.said_set(n, "given", to, why);
+                        }
+                    }
+                    shared.said.ring();
+                }
+                _ => {}
+            },
+            SupEvent::Failed {
+                agent,
+                error,
+                given_again: false,
+            } => self.drop_all(&shared, agent, "failed", error),
+            SupEvent::Stuck { agent, .. } => {
+                self.drop_all(&shared, agent, "failed", "its harness stopped answering");
+            }
+            SupEvent::Ended { agent } => {
+                self.drop_all(&shared, agent, "lost", "its session ended");
+            }
+            _ => {}
+        }
+    }
+
+    fn drop_all(&mut self, shared: &crate::Shared, id: &str, to: &str, why: &str) {
+        self.0.remove(id);
+        if let Some((channel, agent)) = split(id) {
+            let _ = shared
+                .store
+                .said_move(channel, agent, &["given"], to, Some(why));
+            let _ = shared.store.said_no_posts(channel, agent);
+            shared.said.ring();
+        }
     }
 }
 
@@ -401,13 +641,14 @@ impl Supervised {
         };
         tokio::spawn(keep_sessions(
             home.clone(),
-            store,
+            store.clone(),
             events,
             active.clone(),
             ended.clone(),
             runners.clone(),
             turns.clone(),
         ));
+        let ways = crate::seat_wake::Ways::new(store);
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
@@ -418,7 +659,7 @@ impl Supervised {
             runners,
             turns,
             codex: Default::default(),
-            reads: Default::default(),
+            ways,
             env: std::env::vars().collect(),
         }
     }
@@ -490,6 +731,47 @@ impl Supervised {
     }
 }
 
+impl Supervised {
+    pub(crate) fn wake_joined(&self, channel: String, agent: String) {
+        let (runners, home) = (self.runners.clone(), self.home.clone());
+        let (books, ways) = (self.codex.clone(), self.ways.clone());
+        let since = ways.clock();
+        tokio::spawn(async move {
+            let open = ways
+                .open_or_wait(&runners, &home, &channel, &agent, since)
+                .await;
+            if !open {
+                return;
+            }
+            let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
+            else {
+                ways.waits(&home, &channel, &agent, since).await;
+                return;
+            };
+            if unread.is_empty() {
+                ways.settled(&channel, &agent, since);
+                return;
+            }
+            let woke = {
+                let env = std::env::vars().collect();
+                let live = crate::codex_queue::Live::new(
+                    &home,
+                    &channel,
+                    &agent,
+                    runners,
+                    env,
+                    crate::codex_queue::WAKE_RUN,
+                )
+                .began(since);
+                crate::seat_wake::wake(&live, &books, unread, 0).await
+            };
+            if !woke {
+                ways.waits(&home, &channel, &agent, since).await;
+            }
+        });
+    }
+}
+
 impl Harness for Supervised {
     fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
         self.lookup_in(ask, HarnessPath::here())
@@ -502,27 +784,7 @@ impl Harness for Supervised {
             if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
                 && tokio::runtime::Handle::try_current().is_ok()
             {
-                let (runners, home) = (self.runners.clone(), self.home.clone());
-                let books = self.codex.clone();
-                tokio::spawn(async move {
-                    let Some(unread) =
-                        crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
-                    else {
-                        return;
-                    };
-                    if !unread.is_empty() {
-                        let env = std::env::vars().collect();
-                        let live = crate::codex_queue::Live::new(
-                            &home,
-                            &ask.channel,
-                            &ask.agent,
-                            runners,
-                            env,
-                            crate::codex_queue::WAKE_RUN,
-                        );
-                        crate::seat_wake::wake(&live, &books, unread, 0).await;
-                    }
-                });
+                self.wake_joined(ask.channel, ask.agent);
             }
             return Ok(());
         }
@@ -547,6 +809,7 @@ impl Harness for Supervised {
         let why = match ask.why.as_str() {
             UNREAD_MESSAGES => Start::Messages,
             DOC_LINE => Start::Doc,
+            SAID => Start::Said,
             _ if first && ask.standing.is_some() => Start::First,
             due => Start::Due(due.to_string()),
         };
@@ -566,12 +829,23 @@ impl Harness for Supervised {
         }
     }
 
+    fn unheard(&self, channel: &str, agent: &str, why: &str) {
+        if let Some(shared) = self.runners.shared() {
+            let open = ["waiting", "lost", "given"];
+            let _ = shared
+                .store
+                .said_move(channel, agent, &open, "failed", Some(why));
+            shared.said.ring();
+        }
+    }
+
     fn mid_turn(&self, channel: &str, agent: &str) -> bool {
         self.runners.busy(&agent_id(channel, agent))
     }
 
     fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
         self.park(channel, agent);
+        self.ways.forget(channel, agent);
         append_agent_log(
             &self.home,
             agent,
@@ -604,17 +878,28 @@ impl Harness for Supervised {
     }
 
     fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {
-        self.runners
+        let reach = self
+            .runners
             .shared()
             .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        crate::agent::JoinedReach {
+            late: self.ways.late(&self.home, channel, agent),
+            ..reach
+        }
     }
 
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
         self.runners
             .shared()
             .map(|shared| {
-                crate::seat_wake::joined_activity(&shared, &self.reads, &self.env, channel, agent)
+                crate::seat_wake::joined_activity(
+                    &shared,
+                    &self.ways.reads,
+                    &self.env,
+                    channel,
+                    agent,
+                )
             })
             .unwrap_or_default()
     }
@@ -647,7 +932,9 @@ async fn keep_sessions(
     turns: Turns,
 ) {
     let mut tapes = crate::agent_session::Tapes::new(&home);
+    let mut closings = Closings::default();
     while let Some(e) = events.recv().await {
+        closings.hear(&runners, &e);
         match &e {
             SupEvent::Spawned { agent, .. } => runners.began(agent),
             SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),

@@ -109,6 +109,9 @@ async fn take(home: PathBuf, lists: Vec<Vec<Value>>) -> Result<(), String> {
                 Taken::Split => crate::log(
                     "this computer got a device list that does not continue the one it has, and kept its own",
                 ),
+                Taken::Heard => crate::log(
+                    "this computer's device list: took a removal from a list that does not continue its own",
+                ),
                 Taken::Nothing => {}
             }
             Ok(())

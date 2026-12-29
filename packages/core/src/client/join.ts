@@ -1,3 +1,4 @@
+import { cutText, whole } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import { decodeJoinCode, encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint, seal, sealTo, type ChannelAccess } from "../crypto.ts";
 import { delegateStatement, delegationLive, readDelegation } from "../delegation.ts";
@@ -97,7 +98,7 @@ export const joinFx = {
       ...(!isOwner && !canPost(scopesOf(info)) ? { post: false } : {}),
     });
     const members = yield* Effect.promise(async () => [await enroll(owner, ownerInfo, true), ...(await Promise.all(agents.map((a) => enroll(a, a.info, false))))]);
-    const sealedTitle = title ? yield* Effect.promise(async () => seal(key, roomId, await sign(owner, { what: "channel-title", room: roomId, name: title.slice(0, 80), at: Date.now() }))) : undefined;
+    const sealedTitle = title ? yield* Effect.promise(async () => seal(key, roomId, await sign(owner, { what: "channel-title", room: roomId, name: cutText(title, 80), at: Date.now() }))) : undefined;
     yield* callRelay(relay, roomId, "/create", {
       method: "POST",
       identity: owner,
@@ -112,7 +113,8 @@ export const joinFx = {
     const { roomId, ownerFp, info: room } = yield* pinnedInfo(relay, code);
     if (!id.xpk) return yield* new MissingKey("identity has no exchange key");
     const xpk = id.xpk;
-    const sealed = JSON.stringify({ ...info, ...claims });
+    const { computer: vouched, device, ...unsigned } = claims ?? {};
+    const sealed = JSON.stringify({ ...whole({ ...info, ...unsigned }), computer: vouched, device });
     const box = yield* Effect.promise(() => sealTo(room.ownerXpk, sealed, requestInfo(roomId)));
     const commit = yield* Effect.promise(async () => commitTo(roomId, id.pk, await joinNonce(id, roomId)));
     const body = yield* Effect.promise(() => sign(id, { room: roomId, xpk, box, ts: Date.now(), commit }));

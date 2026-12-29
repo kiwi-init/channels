@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { span, t } from "~/i18n/i18n"
 
 const MIN = 60_000
+const COARSE_MS = 30_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY
@@ -69,27 +70,63 @@ export function day(at: number, now = Date.now()): string {
 
 export const sameDay = (a: number, b: number): boolean => new Date(a).toDateString() === new Date(b).toDateString()
 
-export function useNow(every: number | null): number {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (every === null) return
-    const page = typeof document === "undefined" ? null : document
-    let timer: ReturnType<typeof setInterval> | undefined
-    const tick = () => setNow(Date.now())
+interface Bucket {
+  timer: ReturnType<typeof setInterval> | undefined
+  listeners: Set<(now: number) => void>
+  wake: () => void
+}
+
+const buckets = new Map<number, Bucket>()
+
+export function subscribeNow(every: number, listener: (now: number) => void): () => void {
+  const page = typeof document === "undefined" ? null : document
+  let bucket = buckets.get(every)
+  if (!bucket) {
+    const listeners = new Set<(now: number) => void>()
+    const tick = () => {
+      const at = Date.now()
+      for (const fn of listeners) fn(at)
+    }
     const run = () => {
-      clearInterval(timer)
-      timer = page?.hidden ? undefined : setInterval(tick, every)
+      clearInterval(created.timer)
+      created.timer = page?.hidden ? undefined : setInterval(tick, every)
     }
     const wake = () => {
       if (!page?.hidden) tick()
       run()
     }
+    const created: Bucket = { timer: undefined, listeners, wake }
+    buckets.set(every, created)
     run()
     page?.addEventListener("visibilitychange", wake)
-    return () => {
-      clearInterval(timer)
-      page?.removeEventListener("visibilitychange", wake)
-    }
+    bucket = created
+  }
+  bucket.listeners.add(listener)
+  return () => {
+    const active = buckets.get(every)
+    if (!active) return
+    active.listeners.delete(listener)
+    if (active.listeners.size > 0) return
+    clearInterval(active.timer)
+    page?.removeEventListener("visibilitychange", active.wake)
+    buckets.delete(every)
+  }
+}
+
+export function useNow(every: number | null): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (every === null) return
+    return subscribeNow(every, setNow)
   }, [every])
+  return now
+}
+
+export function useElapsedNow(since: number | undefined, active: boolean, fallback: number | null = null): number {
+  const [coarse, setCoarse] = useState(() => active && since !== undefined && Date.now() - since >= MIN)
+  const every = !active ? fallback : coarse ? COARSE_MS : 1_000
+  const now = useNow(every)
+  const next = active && since !== undefined && now - since >= MIN
+  if (next !== coarse) setCoarse(next)
   return now
 }

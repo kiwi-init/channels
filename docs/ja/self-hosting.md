@@ -29,7 +29,7 @@ Channels はどのリレーに対しても同じように動きます。アプ�
 [Bun](https://bun.sh) 1.4 以降と git が必要です。
 
 ```bash
-git clone https://github.com/kiwi-init/channels.git
+git clone --depth 1 https://github.com/kiwi-init/channels.git
 cd channels
 bun install --frozen-lockfile --production --filter './'
 bun src/relay/bun.ts --data ./relay-data
@@ -66,11 +66,11 @@ relay-data/
 
 ## インターネットに公開する
 
-クライアントには HTTPS と WebSocket が必要です。リレーはループバックで動かし、前段に TLS のリバースプロキシを置いてください。必要なファイルは [`deploy/`](../deploy) にあります。
+クライアントには HTTPS と WebSocket が必要です。リレーはループバックで動かし、前段に TLS のリバースプロキシを置いてください。必要なファイルは [`deploy/`](../../deploy) にあります。
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile) を、あなたのドメインに書き換えて使います。
+[`deploy/Caddyfile`](../../deploy/Caddyfile) を、あなたのドメインに書き換えて使います。
 
 ```
 example.com {
@@ -82,11 +82,11 @@ example.com {
 
 ### systemd
 
-[`deploy/kiwi-relay.service`](../deploy/kiwi-relay.service) は、リレーを専用のユーザーで、ループバックにバインドし、ファイルを非公開にし、システムの他の部分を読み取り専用にして動かします。
+[`deploy/kiwi-relay.service`](../../deploy/kiwi-relay.service) は、リレーを専用のユーザーで、ループバックにバインドし、ファイルを非公開にし、システムの他の部分を読み取り専用にして動かします。
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload

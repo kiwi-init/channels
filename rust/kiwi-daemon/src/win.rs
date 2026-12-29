@@ -6,7 +6,9 @@ use windows_sys::Win32::Foundation::{
     GetLastError, HANDLE, STILL_ACTIVE,
 };
 use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::SystemInformation::{
+    GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessId, GetProcessTimes, OpenProcess,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -72,6 +74,20 @@ pub fn started(pid: u32) -> Option<u64> {
         unsafe { GetProcessTimes(p.0, &mut created, &mut exited, &mut kernel, &mut user) } != 0;
     let at = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
     (read && at != 0).then_some(at)
+}
+
+/// Between 1601, where a FILETIME starts, and 1970, in its 100 ns steps.
+const UNIX_EPOCH: u64 = 116_444_736_000_000_000;
+
+/// When a process started, Unix ms.
+pub fn created(pid: u32) -> Option<i64> {
+    i64::try_from(started(pid)?.checked_sub(UNIX_EPOCH)? / 10_000).ok()
+}
+
+/// When this computer started, Unix ms.
+pub fn booted() -> Option<i64> {
+    let up = i64::try_from(unsafe { GetTickCount64() }).ok()?;
+    Some(crate::store::now_ms() - up)
 }
 
 pub fn memory() -> Option<u64> {
@@ -143,6 +159,49 @@ mod tests {
         assert_eq!(alive(child.id()), Alive::Gone);
         assert_eq!(started(child.id()), None);
         assert_eq!(start_by_powershell(child.id()), None);
+    }
+
+    #[test]
+    fn this_process_started_after_the_computer_and_before_now() {
+        let me = created(std::process::id()).unwrap();
+        assert!(booted().unwrap() < me && me <= crate::store::now_ms());
+        assert_eq!(created(0), None);
+    }
+
+    #[test]
+    fn what_a_daemon_without_a_console_starts_has_a_console_and_no_window() {
+        use kiwi_harness::Quiet;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Console::{GetConsoleCP, GetConsoleWindow};
+        use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+        const PART: &str = "WINDOW_TEST_PART";
+        let again = |part: &str| {
+            let name = std::thread::current().name().unwrap().to_owned();
+            let mut c = Command::new(std::env::current_exe().unwrap());
+            c.args([name.as_str(), "--exact", "--nocapture"])
+                .env(PART, part)
+                .stdin(Stdio::null());
+            c
+        };
+        let console = || unsafe { GetConsoleCP() } != 0;
+        let out = match std::env::var(PART).as_deref() {
+            Ok("agent") => {
+                let window = !unsafe { GetConsoleWindow() }.is_null();
+                println!("agent: console {} window {window}", console());
+                return;
+            }
+            Ok(_) => {
+                println!("daemon: console {}", console());
+                again("agent").quiet().output()
+            }
+            Err(_) => again("daemon").creation_flags(DETACHED_PROCESS).output(),
+        };
+        let out = String::from_utf8_lossy(&out.unwrap().stdout).into_owned();
+        println!("{out}");
+        if std::env::var_os(PART).is_none() {
+            assert!(out.contains("daemon: console false"), "{out}");
+            assert!(out.contains("agent: console true window false"), "{out}");
+        }
     }
 
     #[test]

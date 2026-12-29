@@ -4,10 +4,13 @@ import "~/styles/v2.css"
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
+import { Detour } from "~/chat/local-note"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
 import { channelOf, keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
+import { columnAt, columnKey, dragColumn, fitColumn, keepColumn, shownWidth, storedColumn, type ColumnLimits, type ColumnSize } from "~/v2/column"
+import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
 import { haptic } from "~/kit/haptic"
@@ -16,9 +19,9 @@ import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
-import type { Channel, Message, Person, Task } from "~/model"
+import type { Channel, Message, Person, Task, Where } from "~/model"
 import { openAsks } from "~/needs/open"
-import { type Nav, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { type Nav, sameWhere, useActions, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -31,7 +34,10 @@ import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { LeadSession } from "~/v2/lead-rows"
+import { leadDirect, placeIn } from "~/v2/lead-place"
+import type { Said } from "~/v2/session-rows"
 import { useDoingNow } from "~/live/doing-now"
+import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
@@ -43,7 +49,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, hasChat, isMainChat, letInStep, mainChatKeeps, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -54,6 +60,7 @@ const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
 const SettingsSheet = later(() => import("~/v2/settings").then((m) => m.SettingsSheet))
 const NewProjectSheet = later(() => import("~/v2/new-project").then((m) => m.NewProjectSheet))
 const NoCoordinator = later(() => import("~/v2/new-project").then((m) => m.NoCoordinator))
+const StartCard = later(() => import("~/v2/new-project").then((m) => m.StartCard))
 const JoinSheet = later(() => import("~/v2/join").then((m) => m.JoinSheet))
 const Page = later(() => import("~/panes/page").then((m) => m.Page))
 const PanelView = later(() => import("~/shell/panel-view").then((m) => m.PanelView))
@@ -71,20 +78,20 @@ const BASE_TITLE = "Channels"
 const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
-const COLUMN_KEY = "kiwi:v2:column"
-const COLUMN = { start: 232, min: 120, max: 440, step: 8, panel: 360, fold: 56 }
+const PANEL_MIN = 360
 
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
   const go = useGo()
   const find = useFind(app.channel?.code ?? null, nav.visit)
-  const wide = useWide()
+  const { wide, px } = useRoom()
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
   const setRailOpen = (open: boolean) => setAsked({ wide, open })
-  const [column, setColumn] = useState(storedColumn)
+  const [kept, setKept] = useState(storedColumn)
+  const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump)
+  useWantedJump(channel ?? null, find.jump, find.setJump, (where) => placeIn(channel, where))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isMainChat(nav.where)
@@ -101,7 +108,18 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const panel = live && !!nav.panel
   const rail = live && (railOpen || panel)
   const offline = useLate(!!channel && channel.connection !== "live", 1000)
-  const width = panel ? Math.max(column, COLUMN.panel) : column
+  const limits = useMemo(() => {
+    const at = columnAt(px)
+    return panel ? { ...at, min: PANEL_MIN } : at
+  }, [px, panel])
+  const size = dragged ?? { icons: kept.icons && wide && !panel, width: fitColumn(kept.width, limits) }
+  const icons = size.icons
+  const width = shownWidth(size, limits)
+  const setColumn = (to: ColumnSize) => {
+    const next = panel ? { ...to, icons: kept.icons } : to
+    setKept(next)
+    keepColumn(next)
+  }
   const floating = document.documentElement.dataset["wm"] === "floating"
   const side = useSide(wide)
   const closeSide = useCallback(() => side.set(false), [side])
@@ -129,7 +147,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             crumb={crumb}
             task={thread}
             railOpen={rail}
-            agentsShown={rail && !panel}
+            agentsShown={rail && !panel && !icons}
             toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
             needsOpen={needsOpen}
             toggleNeeds={toggleNeeds}
@@ -193,10 +211,19 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
                   {rail && wide && (
-                    <ColumnGrip width={width} floor={panel ? COLUMN.panel : COLUMN.min} onWidth={setColumn} onFold={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(false))} />
+                    <ColumnGrip
+                      key={panel ? "details" : "list"}
+                      size={size}
+                      limits={limits}
+                      onLive={setDragged}
+                      onKeep={setColumn}
+                      onFold={panel ? () => go({ to: "panel", panel: null }) : undefined}
+                    />
                   )}
                   {panel ? (
                     <PanelColumn channel={channel} over={!wide} />
+                  ) : rail && icons ? (
+                    <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   ) : (
                     rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   )}
@@ -298,82 +325,79 @@ function Plate({ children }: { children: ReactNode }) {
   )
 }
 
-const clampColumn = (w: number): number => Math.round(Math.min(COLUMN.max, Math.max(COLUMN.min, w)))
-
-function storedColumn(): number {
-  try {
-    const kept = Number(localStorage.getItem(COLUMN_KEY))
-    return kept ? clampColumn(kept) : COLUMN.start
-  } catch {
-    // Storage can be off: the panel starts at its usual width.
-    return COLUMN.start
-  }
-}
-
-function keepColumn(width: number): void {
-  try {
-    localStorage.setItem(COLUMN_KEY, String(width))
-  } catch {
-    // Storage can be off: the new width holds until the app closes.
-  }
-}
-
-function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: number; onWidth: (w: number) => void; onFold: () => void }) {
-  const [held, setHeld] = useState<{ x: number; width: number; folding: boolean; body: HTMLElement | null } | null>(null)
-  const show = (body: HTMLElement | null, w: number) => body?.style.setProperty("--rail-w", `${Math.max(w, floor)}px`)
-  const keep = (w: number) => {
-    const next = clampColumn(w)
-    onWidth(next)
-    keepColumn(next)
-    return next
-  }
+function ColumnGrip({
+  size,
+  limits,
+  onLive,
+  onKeep,
+  onFold,
+}: {
+  size: ColumnSize
+  limits: ColumnLimits
+  onLive: (size: ColumnSize | null) => void
+  onKeep: (size: ColumnSize) => void
+  onFold?: (() => void) | undefined
+}) {
+  const [held, setHeld] = useState<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const show = (body: HTMLElement | null, to: ColumnSize) => body?.style.setProperty("--rail-w", `${shownWidth(to, limits)}px`)
+  const drawn = (to: ColumnSize): ColumnSize => (onFold && to.icons ? { icons: false, width: limits.min } : to)
+  useEffect(() => () => onLive(null), [onLive])
+  const narrowest = onFold ? limits.min : limits.icons
   return (
     <div
-      className={cx("v2-grip", held && "is-held", held?.folding && "is-folding")}
+      className={cx("v2-grip", held && "is-held", onFold && held?.icons && "is-folding")}
       role="separator"
       aria-orientation="vertical"
       aria-controls={RAIL_ID}
       aria-label={t("v2.panel.resize")}
-      aria-valuemin={floor}
-      aria-valuemax={COLUMN.max}
-      aria-valuenow={width}
+      aria-valuemin={narrowest}
+      aria-valuemax={limits.max}
+      aria-valuenow={shownWidth(size, limits)}
+      aria-valuetext={size.icons ? t("v2.icons.only") : undefined}
       tabIndex={0}
       onPointerDown={(e) => {
         holdStill(e)
-        setHeld({ x: e.clientX, width, folding: false, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
+        setHeld({ x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
       }}
       onPointerMove={(e) => {
         if (!held) return
-        const wanted = held.width + held.x - e.clientX
-        const folding = wanted < COLUMN.min - COLUMN.fold
-        if (folding !== held.folding) {
+        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        if (to.icons !== held.icons) {
           haptic("alignment")
-          setHeld({ ...held, folding })
+          setHeld({ ...held, icons: to.icons })
+          if (!onFold) onLive(to)
         }
-        show(held.body, clampColumn(wanted))
+        show(held.body, drawn(to))
       }}
       onPointerUp={(e) => {
-        if (held?.folding) {
-          const back = storedColumn()
-          onWidth(back)
-          show(held.body, back)
-          onFold()
-        } else if (held) show(held.body, keep(held.width + held.x - e.clientX))
+        if (!held) return
         setHeld(null)
+        onLive(null)
+        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        if (onFold && to.icons) {
+          show(held.body, held.from)
+          return onFold()
+        }
+        show(held.body, to)
+        if (to !== held.from) onKeep(to)
       }}
       onPointerCancel={() => {
-        if (held) show(held.body, held.width)
+        if (!held) return
+        show(held.body, held.from)
+        onLive(null)
         setHeld(null)
       }}
-      onDoubleClick={() => keep(COLUMN.start)}
+      onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
-        const next = gripKey(e.key, width, { ...COLUMN, min: floor })
+        const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
         if (next === null) return
         e.preventDefault()
-        if (next === width) return
-        if (next !== "fold") return void keep(next)
-        document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus()
-        onFold()
+        if (next === "fold") {
+          document.querySelector<HTMLElement>(`.v2-bar [aria-controls="${RAIL_ID}"]`)?.focus()
+          return onFold?.()
+        }
+        const to = typeof next === "number" ? { icons: false, width: next } : next
+        if (to.icons !== size.icons || to.width !== size.width) onKeep(to)
       }}
     />
   )
@@ -382,12 +406,16 @@ function ColumnGrip({ width, floor, onWidth, onFold }: { width: number; floor: n
 const rootPx = (): number => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
 const textScale = (): string => document.documentElement.style.getPropertyValue("--text-scale")
 
-function useWide(): boolean {
+function useRoom(): { wide: boolean; px: number } {
+  const [root, setRoot] = useState(rootPx)
   const [wide, setWide] = useState(() => window.innerWidth >= WIDE_REM * rootPx())
   useEffect(() => {
     let px = rootPx()
     let scale = textScale()
-    const check = () => setWide(window.innerWidth >= WIDE_REM * px)
+    const check = () => {
+      setRoot(px)
+      setWide(window.innerWidth >= WIDE_REM * px)
+    }
     const sized = new MutationObserver(() => {
       if (textScale() === scale) return
       scale = textScale()
@@ -402,7 +430,7 @@ function useWide(): boolean {
       window.removeEventListener("resize", check)
     }
   }, [])
-  return wide
+  return { wide, px: root }
 }
 
 function BarButton({ icon, label, active, controls, onClick }: { icon: Parameters<typeof Icon>[0]["name"]; label: string; active?: boolean; controls?: string; onClick: () => void }) {
@@ -557,6 +585,7 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
   const agents = shownAgents(channel)
   const canStart = useAppCan("kiwi.startAgent")
   const spawnHere = !!channel.youOwn && canStart && (!!bridge() || import.meta.env.DEV)
+  const menuHere = spawnHere || wantsLead(channel)
   const [tray, setTray] = useState(false)
   return (
     <aside className="v2-rail" id={RAIL_ID} ref={root} aria-label={t("v2.panel")}>
@@ -594,17 +623,17 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
           {(channel.youOwn || channel.youTrusted) && (
             <button
               type="button"
-              className={cx("v2-rail-act is-icon v2-spawn-toggle", spawnHere && tray && "is-active")}
+              className={cx("v2-rail-act is-icon v2-spawn-toggle", menuHere && tray && "is-active")}
               aria-label={t("shell.sidebar.add.agent")}
               title={t("shell.sidebar.add.agent")}
-              {...(spawnHere ? { "aria-expanded": tray } : {})}
-              onClick={() => (spawnHere ? setTray((was) => !was) : leave(() => go({ to: "modal", modal: { kind: "add-agent" } })))}
+              {...(menuHere ? { "aria-expanded": tray } : {})}
+              onClick={() => (menuHere ? setTray((was) => !was) : leave(() => go({ to: "modal", modal: { kind: "add-agent" } })))}
             >
               <Icon name="plus" size={12} />
             </button>
           )}
         </div>
-        <AgentList channel={channel} tray={spawnHere && tray} />
+        <AgentList channel={channel} tray={menuHere && tray} canSpawn={spawnHere} onPick={leave} />
       </section>
       <PeopleSection channel={channel} listed={new Set(agents.map((p) => seatRoot(channel, p.name)))} onPick={leave} />
     </aside>
@@ -727,6 +756,34 @@ function Canvas({ children }: { children: ReactNode }) {
   )
 }
 
+function useTimes(channel: Channel, direct: Where | null, by: (name: string) => boolean): readonly number[] {
+  const key = useMemo(
+    () => channel.messages.flatMap((m) => (by(m.from) && !m.system && !m.leftOut && (isMainChat(m.where) || (direct && sameWhere(m.where, direct))) ? [m.at] : [])).join(","),
+    [channel.messages, direct, by]
+  )
+  return useMemo(() => (key ? key.split(",").map(Number) : []), [key])
+}
+
+function useSaid(channel: Channel, lead: string | null, direct: Where | null): Said {
+  const people = channel.people
+  const byLead = useCallback((name: string) => name === lead, [lead])
+  const byPerson = useCallback((name: string) => people.some((p) => p.name === name && p.kind === "human"), [people])
+  const posts = useTimes(channel, direct, byLead)
+  const asks = useTimes(channel, direct, byPerson)
+  return useMemo(() => ({ posts, asks }), [posts, asks])
+}
+
+function useReadDirect(channel: Channel, direct: Where | null) {
+  const { markRead } = useActions()
+  const seen = useShown()
+  const unread = direct?.kind === "dm" ? (channel.directs.find((d) => d.with === direct.with)?.unread ?? 0) : 0
+  const code = channel.code
+  const due = seen && !channel.loading && unread > 0
+  useEffect(() => {
+    if (due && direct) markRead(code, direct)
+  }, [due, unread, direct, markRead, code])
+}
+
 export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const { app } = useApp()
   const remove = app.actions.deleteMessage
@@ -741,6 +798,27 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
     const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
     return (m: Message) => m.seq === jumped || keeps(m)
   }, [channel.lead, channel.people, jumped])
+  const lead = seat.kind === "filled" ? seat.who.name : null
+  const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
+  const said = useSaid(channel, lead, direct)
+  useReadDirect(channel, direct)
+  if (seat.kind === "empty" && hasChat(channel))
+    return (
+      <Canvas>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          quiet
+          flat
+          deck={() => (
+            <Suspense fallback={null}>
+              <StartCard key={channel.code} channel={channel} />
+            </Suspense>
+          )}
+          placeholder={t("chat.conversation.message.place", { place: channel.title })}
+        />
+      </Canvas>
+    )
   if (seat.kind !== "filled")
     return (
       <Canvas>
@@ -750,15 +828,21 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const name = shown(seat.who)
   return (
     <Canvas>
-      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name}>
+      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name} said={said}>
         <Conversation
           channel={channel}
           jump={jump}
           keep={keep}
+          also={direct}
           quiet
           flat
           gap={LeadGap}
-          deck={(draft) => <Deck channel={channel} draft={draft} />}
+          deck={(draft) => (
+            <>
+              <Detour channel={channel} />
+              <Deck channel={channel} draft={draft} />
+            </>
+          )}
           placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
         />
       </LeadSession>

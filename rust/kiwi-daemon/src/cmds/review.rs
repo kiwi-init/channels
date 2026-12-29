@@ -31,6 +31,7 @@ use kiwi_core::state::types::{Member, RoundResult, StepProgress, Task};
 use kiwi_core::steps::{parse_span, span_text, step_by_id, well_formed_step_id};
 use kiwi_core::task_show::step_lines;
 use kiwi_core::wire::{SpecVerdict, TaskState, Verdict};
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -815,6 +816,7 @@ fn parse_pinned(c: &CmdParams, sub: &str) -> Result<Pinned, Failure> {
 fn branch_areas(task: i64, prefix: Option<&str>, cwd: &Path) -> Option<Vec<String>> {
     let git = |args: &[&str]| -> Option<String> {
         let out = StdCommand::new("git")
+            .quiet()
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -1078,6 +1080,7 @@ fn is_full_sha(s: &str) -> bool {
 
 fn git_in(cwd: &Path, args: &[&str]) -> (bool, String) {
     match StdCommand::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -1743,6 +1746,7 @@ async fn run_gate_command(
     f: &Frames,
 ) -> GateRun {
     let mut cmd = TokioCommand::new("sh");
+    cmd.quiet();
     cmd.args(["-c", command])
         .current_dir(cwd)
         .stdin(Stdio::null())

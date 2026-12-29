@@ -2,7 +2,7 @@
 
 use crate::kind::HarnessKind;
 use crate::protocol::{Answered, Harness, Out, clip, obj, parse, s, tool_summary};
-use crate::spec::{AgentEvent, Capabilities, SessionSpec, TurnUsage};
+use crate::spec::{AgentEvent, Capabilities, Said, SessionSpec, TurnUsage};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 
@@ -80,8 +80,17 @@ pub fn argv(spec: &SessionSpec) -> Vec<String> {
     a
 }
 
-pub fn user_line(text: &str, id: &str) -> String {
-    json!({ "type": "user", "uuid": id, "message": { "role": "user", "content": text } })
+pub fn user_line(said: &Said, id: &str) -> String {
+    let content = if said.images.is_empty() {
+        json!(said.text)
+    } else {
+        let images = said.images.iter().map(|i| {
+            json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime, "data": i.data } })
+        });
+        let text = (!said.text.is_empty()).then(|| json!({ "type": "text", "text": said.text }));
+        Value::Array(images.chain(text).collect())
+    };
+    json!({ "type": "user", "uuid": id, "message": { "role": "user", "content": content } })
         .to_string()
 }
 
@@ -226,7 +235,7 @@ pub fn events(line: &str) -> Vec<AgentEvent> {
 }
 
 pub struct Claude {
-    brief: String,
+    brief: Said,
     session: Option<String>,
     open: VecDeque<String>,
     names_answered: bool,
@@ -238,7 +247,7 @@ pub struct Claude {
 impl Claude {
     pub fn new(spec: &SessionSpec) -> Self {
         Claude {
-            brief: spec.brief.clone(),
+            brief: spec.first(),
             session: spec.resume.clone(),
             open: VecDeque::new(),
             names_answered: false,
@@ -248,9 +257,9 @@ impl Claude {
         }
     }
 
-    fn say(&mut self, text: &str, out: &mut Out) {
+    fn tell(&mut self, said: &Said, out: &mut Out) {
         let id = new_id();
-        out.write(user_line(text, &id));
+        out.write(user_line(said, &id));
         self.open.push_back(id);
     }
 
@@ -328,10 +337,13 @@ impl Harness for Claude {
     }
     fn start(&mut self, out: &mut Out) {
         let brief = std::mem::take(&mut self.brief);
-        self.say(&brief, out);
+        self.tell(&brief, out);
     }
     fn send(&mut self, text: &str, out: &mut Out) {
-        self.say(text, out);
+        self.tell(&text.into(), out);
+    }
+    fn say(&mut self, said: &Said, out: &mut Out) {
+        self.tell(said, out);
     }
     /// Claude Code in headless mode can't interrupt a turn: stop the session and resume it.
     fn interrupt(&mut self, _out: &mut Out) -> bool {
@@ -526,9 +538,28 @@ mod tests {
     }
 
     #[test]
+    fn a_message_with_an_image_carries_both() {
+        let said = Said {
+            text: "what is this?".into(),
+            images: vec![crate::spec::Image {
+                mime: "image/png".into(),
+                data: "AAAA".into(),
+            }],
+        };
+        let row: Value = serde_json::from_str(&user_line(&said, "u-1")).unwrap();
+        assert_eq!(
+            row["message"]["content"],
+            json!([
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } },
+                { "type": "text", "text": "what is this?" }
+            ])
+        );
+    }
+
+    #[test]
     fn a_user_message_is_one_json_line() {
         assert_eq!(
-            serde_json::from_str::<Value>(&user_line("hi", "u-1")).unwrap(),
+            serde_json::from_str::<Value>(&user_line(&"hi".into(), "u-1")).unwrap(),
             json!({ "type": "user", "uuid": "u-1", "message": { "role": "user", "content": "hi" } })
         );
     }

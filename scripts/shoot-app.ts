@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 
 import { reactionsOn, settleRequests, stopFetchOnLeave } from "./settle-requests.ts";
+import { missingStyles, sheetsIn } from "./missing-styles.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const args = process.argv.slice(2);
@@ -40,6 +41,7 @@ const size = (flag("--size") ?? "1440x900").split("x").map(Number);
 const only = flag("--only")?.split(",").filter(Boolean);
 const textScale = flag("--text-scale");
 const v2 = args.includes("--v2") ? (args.splice(args.indexOf("--v2"), 1), true) : false;
+const sheets = dist && v2 ? sheetsIn(dist) : [];
 const forced = args.includes("--forced-colors") ? (args.splice(args.indexOf("--forced-colors"), 1), true) : false;
 const [shard = 1, shards = 1] = (flag("--shard") ?? "1/1").split("/").map(Number);
 if (!(shards >= 1 && shard >= 1 && shard <= shards)) throw new Error("--shard is i/n, with 1 <= i <= n");
@@ -154,6 +156,7 @@ try {
       const file = join(out, `${at}.png`);
       await page.screenshot({ path: file, animations: "disabled" });
       console.log(file);
+      for (const missing of await missingStyles(page, sheets)) errors.push(`${at}: ${missing}`);
     }
     await leave();
     await reactions.settled();

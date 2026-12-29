@@ -45,6 +45,31 @@ CREATE TABLE IF NOT EXISTS seen (
   channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
   PRIMARY KEY (channel, agent, seq)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said (
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  room TEXT NOT NULL, by_pk TEXT NOT NULL, id TEXT NOT NULL,
+  channel TEXT NOT NULL, agent TEXT NOT NULL,
+  payload TEXT NOT NULL, at INTEGER NOT NULL,
+  state TEXT NOT NULL, why TEXT, given INTEGER, reply TEXT,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER,
+  UNIQUE (room, by_pk, id)
+);
+CREATE TABLE IF NOT EXISTS said_images (
+  n INTEGER NOT NULL, blob TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (n, blob)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said_replies (
+  id TEXT PRIMARY KEY, room TEXT NOT NULL, channel TEXT NOT NULL, agent TEXT NOT NULL,
+  body TEXT NOT NULL, at INTEGER NOT NULL,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS said_posts (
+  channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  id TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (channel, agent, seq)
+) WITHOUT ROWID;
 "#;
 
 /// Files a TypeScript kiwi keeps under its home, relative to it. Each is copied
@@ -114,6 +139,7 @@ pub struct ImportReport {
 #[derive(Clone)]
 pub struct Store {
     db: Arc<Mutex<Connection>>,
+    pub(crate) waits: Arc<Mutex<crate::waits::Waits>>,
     pub path: PathBuf,
     pub(crate) reads: Arc<crate::session::shown::Reads>,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
@@ -176,6 +202,7 @@ impl Store {
         }
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: path.to_owned(),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -188,6 +215,7 @@ impl Store {
         add_form(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: PathBuf::from(":memory:"),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -241,6 +269,13 @@ impl Store {
         self.with(|db| match self.has_left(room) {
             true => Ok(()),
             false => write_doc(db, ns, key, value),
+        })
+    }
+
+    pub fn drop_doc(&self, ns: &str, key: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute("DELETE FROM docs WHERE ns = ?1 AND key = ?2", [ns, key])
+                .map(|_| ())
         })
     }
 

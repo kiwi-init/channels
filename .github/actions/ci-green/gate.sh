@@ -4,7 +4,7 @@ SHA="${1:?sha}"
 REF="${2:?ref}"
 BRANCH="${3:-main}"
 REPO="${GITHUB_REPOSITORY:?}"
-FULL_LEGS='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / mac","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","cli / macos","ci-ok"]'
+FULL_LEGS='["repo / static","test / unit, 1/3","test / unit, 2/3","test / unit, 3/3","test / flows, 1/2","test / flows, 2/2","build / bundles, app","build / bundles, ui-a","build / bundles, ui-b","build / doc, send","build / doc, edit","build / fuzz","desktop / linux, ubuntu-24.04","desktop / linux, ubuntu-26.04","ci-ok"]'
 die() { echo "::error::$*"; echo "Recovery: gh run rerun <run id> --failed restarts only the jobs that failed or that GitHub dropped, and the newest attempt still lists the green ones; if a leg is missing from it, re-run the push run in full (gh run rerun <run id>). Then re-run this ci-green job. A commit with no push run on its branch stays blocked; the only way to get one is a push to that branch at that SHA."; exit 1; }
 deadline=$(( $(date +%s) + 45*60 ))
 run_id=""

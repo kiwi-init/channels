@@ -12,6 +12,7 @@ mod blocked_config;
 mod builtin;
 pub use builtin::{Launch, Tree, end_agent, launch};
 mod admitter;
+mod claude_bg;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
@@ -45,6 +46,7 @@ pub mod rekey;
 mod rekey_tests;
 pub mod relay;
 pub mod runner_live;
+pub mod said;
 mod seat_turns;
 pub mod seat_wake;
 pub mod session;
@@ -52,6 +54,7 @@ pub mod sock;
 pub mod store;
 pub mod supervised;
 mod turn_reason;
+mod waits;
 pub mod wake_log;
 mod wake_pane;
 #[cfg(windows)]
@@ -143,6 +146,7 @@ pub struct Shared {
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) device_marks: device_lists::Marks,
+    pub(crate) said: said::State,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -211,6 +215,10 @@ impl Shared {
                 .or_insert(s)
                 .clone(),
         )
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        *self.stop_tx.borrow()
     }
 
     pub fn stop(&self) {
@@ -465,6 +473,8 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
+    #[cfg(all(test, unix))]
+    clock: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) fn log(line: impl AsRef<str>) {
@@ -563,8 +573,10 @@ impl Daemon {
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
             device_marks: device_lists::Marks::default(),
+            said: said::State::default(),
             stop_tx,
         });
+        shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
@@ -590,14 +602,17 @@ impl Daemon {
         }
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
-        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
+        tokio::spawn(said::tend(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,
             sock,
             stopped,
             _lock: lock,
+            #[cfg(all(test, unix))]
+            clock: Some(_clock),
         })
     }
 

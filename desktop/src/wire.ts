@@ -5,15 +5,19 @@ const isPlain = (v: object): boolean => {
   return proto === Object.prototype || proto === null;
 };
 
-export function toWire(v: unknown): Wire {
+const DEEPEST = 200;
+
+export function toWire(v: unknown, depth = 0): Wire {
   if (v === null || v === undefined) return null;
   if (typeof v === "boolean" || typeof v === "number" || typeof v === "string") return v;
-  if (Array.isArray(v)) return v.map(toWire);
-  if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [toWire(k), toWire(x)]) };
-  if (v instanceof Set) return { $set: [...v].map(toWire) };
+  if (depth > DEEPEST) return null;
+  const within = (x: unknown) => toWire(x, depth + 1);
+  if (Array.isArray(v)) return v.map(within);
+  if (v instanceof Map) return { $map: [...v.entries()].map(([k, x]) => [within(k), within(x)]) };
+  if (v instanceof Set) return { $set: [...v].map(within) };
   if (typeof v === "object" && isPlain(v)) {
     const out: { [k: string]: Wire } = {};
-    for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k === "$map" || k === "$set" || k.startsWith("$$") ? `$$${k}` : k] = toWire(x);
+    for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k === "$map" || k === "$set" || k.startsWith("$$") ? `$$${k}` : k] = within(x);
     return out;
   }
   return null;

@@ -157,6 +157,15 @@ impl Session {
         let signed = self.access.id.sign(&payload).ok_or_else(|| {
             SendError::Rejected("this seat's key can't sign; nothing was sent".into())
         })?;
+        self.send_signed(store, signed, post).await
+    }
+
+    pub(crate) async fn send_signed(
+        &mut self,
+        store: &Store,
+        signed: Map<String, Value>,
+        post: &Post,
+    ) -> Result<i64, SendError> {
         let cid = post.cid.clone().unwrap_or_else(|| random_b64(16));
         let mut rate_left = RATE_RETRIES;
         let stored = loop {
@@ -321,7 +330,7 @@ impl Session {
         }
     }
 
-    pub(super) fn refusal(&self, view: &View, seq: i64) -> Option<String> {
+    pub(crate) fn refusal(&self, view: &View, seq: i64) -> Option<String> {
         let malformed = || {
             self.reader.malformed.contains(&seq).then(|| format!(
                 "#{seq} was not accepted: every member's app drops it as malformed, so nothing changed"

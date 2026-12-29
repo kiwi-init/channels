@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { keepAnswersIn } from "@kiwi/core/client.ts";
+import type { Noted } from "../src/config/cache.ts";
 import { oneLook, openSession, runAgent, type Agent, type AgentSession } from "../src/agent.ts";
 import { appendCache, Cache, Keystore, readCache } from "../src/config.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
@@ -99,9 +100,12 @@ const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<
     load: (roomId: string) =>
       Effect.sync(() => {
         reads++;
-        return { log: readCache(roomId), base: null, aside: false };
+        return { log: readCache(roomId), base: null, aside: false, unopened: [], mark: "" };
       }),
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
+    clearOutgrown: () => Effect.succeed(null),
+    unopened: () => Effect.succeed([]),
+    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: () => Effect.succeed(true),
   };
   const was = process.env.KIWI_HOME;
@@ -160,7 +164,7 @@ describe("one fetch of the log per agent command", () => {
     const written: number[] = [];
     const flaky = {
       aside: () => Effect.succeed(false),
-      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false })),
+      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false, unopened: [], mark: "" })),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {
           if (failNext) {
@@ -168,8 +172,11 @@ describe("one fetch of the log per agent command", () => {
             throw new Error("disk full");
           }
           written.push(...messages.map((m) => m.seq));
-          appendCache(roomId, messages);
+          return appendCache(roomId, messages);
         }),
+      clearOutgrown: () => Effect.succeed(null),
+      unopened: () => Effect.succeed([]),
+      noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
       change: () => Effect.succeed(true),
     };
     const was = process.env.KIWI_HOME;

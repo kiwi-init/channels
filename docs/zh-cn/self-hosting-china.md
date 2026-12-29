@@ -37,7 +37,7 @@ order: 32
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -61,7 +61,7 @@ docker run -d --name kiwi-relay --restart unless-stopped \
 
 ## 用 Caddy 提供 TLS
 
-客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放上 Caddy。[`deploy/Caddyfile`](../deploy/Caddyfile)，填上你的域名：
+客户端需要 HTTPS 和 WebSocket。让中继运行在回环地址上，并在前面放上 Caddy。[`deploy/Caddyfile`](../../deploy/Caddyfile)，填上你的域名：
 
 ```
 example.com {

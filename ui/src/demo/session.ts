@@ -1,6 +1,7 @@
 import type { AgentDoing, SessionAnswer, SessionAsk, SessionRow, StepDoes, ToolStep } from "@kiwi/core/agent-session.ts"
 
-const START = Date.now() - 6 * 60_000
+const NOW = Date.now()
+const START = NOW - 6 * 60_000
 const s = (n: number): number => START + n * 1000
 
 const tool = (n: number, does: StepDoes, more: Partial<ToolStep>): ToolStep => ({ id: `t${n}`, at: s(n), kind: "tool", does, tool: does, state: "done", ended: s(n + 1), opens: true, ...more })
@@ -34,7 +35,7 @@ export function demoDoing(): AgentDoing[] {
   const idle = (agent: string, n: number): AgentDoing => ({ agent, working: false, step: { id: agent, at: s(n), kind: "text" } })
   return [
     { agent: "win", working: true, step: last },
-    { agent: "pixel", working: true, step: { id: "h", at: Date.now() - 4_000, kind: "thought" } },
+    { agent: "pixel", working: true, step: { id: "h", at: NOW - 4_000, kind: "thought" } },
     { agent: "orbit", working: true, step: { ...tool(300, "read", { about: "crates/relay/src/limits.rs", state: "running" }) } },
     idle("sumi", -720),
   ]
@@ -59,7 +60,6 @@ export function demoSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
   return { hosted: true, working: true, rows: ROWS, more: false, seen: "1" }
 }
 
-const NOW = Date.now()
 const ago = (sec: number, does: StepDoes, more: Partial<ToolStep>): ToolStep => ({
   id: `l${sec}`,
   at: NOW - sec * 1000,
@@ -88,6 +88,22 @@ const LEAD_ROWS: SessionRow[] = [
 ]
 
 export const leadDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: true, step: LEAD_NOW }]
+
+const REST_ROWS: SessionRow[] = [
+  { id: "rp", at: NOW - 41_000, kind: "prompt", text: "A message waits for you: read with `kiwi listen --now --for-me`." },
+  ago(40, "run", { about: "kiwi listen --now --for-me" }),
+  ago(38, "read", { about: "docs/plan.md" }),
+  ago(32, "run", { about: "kiwi reply 128" }),
+  { id: "rq", at: NOW - 28_000, kind: "prompt", text: "A message waits for you: read with `kiwi listen --now --for-me`." },
+  { id: "rx", at: NOW - 26_000, kind: "text", text: "I told jow in the main chat that step 3 runs once at the end." },
+]
+
+export const restDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: false, step: { id: "rx", at: NOW - 26_000, kind: "text" } }]
+
+export function restSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
+  if (ask.agent !== "atlas" || ask.row) return demoSession(ask)
+  return { hosted: true, working: false, rows: REST_ROWS, more: false, seen: "r" }
+}
 
 export function leadSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
   if (ask.agent !== "atlas" || ask.row) return demoSession(ask)

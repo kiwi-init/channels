@@ -24,6 +24,7 @@ export interface Run {
   hold?: (where: Where, text: string, opts: SendExtras) => () => void
   retry: (key: number) => Promise<number>
   discard: (key: number) => void
+  takeBack: (id: string) => Promise<void>
   refreshRequests: () => Promise<void>
   refreshRoster: () => Promise<void>
   foldFrom: (messages: Wire[], base: FoldBase | null) => ChannelState

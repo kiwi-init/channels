@@ -3,6 +3,7 @@
 // owns that name there. Runs in Bun and in the browser (WebCrypto only).
 
 import { b64url, freshKeyPair, fromB64url } from "./crypto.ts";
+import { holdsHalf, wholeCopy } from "./whole-text.ts";
 
 export interface Identity {
   name: string;
@@ -68,9 +69,11 @@ export function canonical(value: unknown): string {
 export async function sign<T extends object>(id: Identity, obj: T): Promise<T & { pk: string; sig: string }> {
   let key = signingKeys.get(id.sk);
   if (!key) signingKeys.set(id.sk, (key = crypto.subtle.importKey("pkcs8", fromB64url(id.sk), ALG, false, ["sign"])));
-  const unsigned = { ...obj, pk: id.pk, sig: undefined };
-  const sig = await crypto.subtle.sign(ALG, await key, new TextEncoder().encode(canonical(unsigned)));
-  return { ...obj, pk: id.pk, sig: b64url(new Uint8Array(sig)) };
+  const textOf = (o: T): string => canonical({ ...o, pk: id.pk, sig: undefined });
+  const given = textOf(obj);
+  const whole = holdsHalf(given) ? wholeCopy(obj) : obj;
+  const sig = await crypto.subtle.sign(ALG, await key, new TextEncoder().encode(whole === obj ? given : textOf(whole)));
+  return { ...whole, pk: id.pk, sig: b64url(new Uint8Array(sig)) };
 }
 
 const verifyKeys = new Map<string, Promise<CryptoKey>>();

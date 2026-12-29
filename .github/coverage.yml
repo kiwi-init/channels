@@ -6,7 +6,7 @@ areas:
   ui:
     paths:
       - ui/
-    skip: [cli-macos]
+    skip: []
   desktop:
     paths:
       - desktop/
