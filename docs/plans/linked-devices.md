@@ -147,8 +147,8 @@ takeover gets one pending ask at most. Approving it needs your app in your hand 
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /v1/account` | the session | `{user, links}`: the account's device list, empty at first |
-| `PUT /v1/account` `{links}` | the person key or an app that approves | binds the account to the list's person, then only accepts lists that extend it |
+| `GET /v1/account` | the session | `{user, links}`: the account's device list, empty at first, and `branches` when lists are kept beside it |
+| `PUT /v1/account` `{links, beside?}` | the person key or an app that approves | binds the account to the list's person, then a list that extends it becomes the kept one (204), one that removes a device beside it is kept next to it (202 with `beside: true`, else 409), and any other is refused (409) |
 | `POST /v1/account/ask` `{ask}` | the new device | the `EnrollAsk`; one per account for 10 minutes, 5 a minute |
 | `GET /v1/account/ask` | the asking device, an app that approves | the ask with its answer and reveal |
 | `PUT /v1/account/ask/<id>/answer` `{device, dxpk, nonce}` | an app that approves | once, with the app's own listed keys |
@@ -160,6 +160,21 @@ takeover gets one pending ask at most. Approving it needs your app in your hand 
 
 A key revoked in a published list is refused on every account route, can't ask again, and loses its
 computer inbox at once (`/v1/machine/<key>` answers 403 and its socket closes).
+
+**Lists beside the kept one.** Two apps can change the list at the same moment, so a removal can land
+on a list that doesn't continue the kept one. The relay keeps up to 16 such lists next to it, by the
+same rules as the daemons (`addBranch`, `standingsIn` and `heldIn` in `packages/core/src/devices.ts`),
+and never replaces the kept list with one. A device that all the lists together count as removed is
+refused like any removed device, on the person's computers too. One that is paused, or that waits on
+another device, can't change the list, answer an ask or reach the computers, but its inbox stays,
+because a revoked key can't be brought back. The person key is never refused. The person's apps post each of these lists in
+their channels, in the `branches` field of a `devices` event whose `links` is still the kept list, so
+an app or daemon that doesn't know the field reads the event as before. A start-over clears them.
+
+An app that knows about these lists sends `beside: true` in its PUT. Released apps read any 2xx as "my list
+is the kept one", so without that field the relay stores the list and still answers 409, as it did before:
+the app says that the change failed, reads the kept list at its next refresh, and trying again puts the
+removal on it.
 
 A computer can also register its inbox with the device list instead of a `MachineCert`
 (`PUT /v1/machine/<key>` `{links}`), when that list has it as a current computer. The person key, or

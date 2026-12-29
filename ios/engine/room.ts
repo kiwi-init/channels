@@ -509,7 +509,9 @@ export class Room {
         void this.refreshRequests();
         return;
       case "Message":
-        if (ev.message.sigOk && ev.message.kind === "event" && ev.message.ev?.op === "devices") this.hooks.devices(ev.message.ev.links);
+        if (ev.message.sigOk && ev.message.kind === "event" && ev.message.ev?.op === "devices") {
+          for (const links of [ev.message.ev.links, ...(ev.message.ev.branches ?? [])]) this.hooks.devices(links);
+        }
         this.messages = merged(this.messages, [ev.message]);
         this.took(ev.message.seq, ev.row);
         this.head = Math.max(this.head, ev.message.seq);
