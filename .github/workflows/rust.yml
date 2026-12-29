@@ -26,11 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: mac, os: macos-latest }
-          - { name: windows, os: windows-2025 }
-    runs-on: ${{ matrix.os }}
+        name: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux", "mac", "windows"]' || '["linux", "windows"]') }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","mac":"macos-latest","windows":"windows-2025"}')[matrix.name] }}
     timeout-minutes: 60
     defaults:
       run:
@@ -57,10 +54,25 @@ jobs:
           ls -l "$f"
           echo "channels binary: $(wc -c < "$f") bytes" >> "$GITHUB_STEP_SUMMARY"
 
+  linux-arm64:
+    name: rust / linux arm64, built as a release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/rust-cli
+        with:
+          target: aarch64-unknown-linux-musl
+      - name: it builds and starts
+        working-directory: rust
+        run: |
+          cargo zigbuild --release --locked -p channels --target aarch64-unknown-linux-musl
+          ./target/aarch64-unknown-linux-musl/release/channels --version
+
   rust-ok:
     name: rust-ok
     if: always()
-    needs: [check]
+    needs: [check, linux-arm64]
     runs-on: ubuntu-latest
     steps:
-      - run: '[ "${{ needs.check.result }}" = success ]'
+      - run: '[ "${{ needs.check.result }}" = success ] && [ "${{ needs.linux-arm64.result }}" = success ]'

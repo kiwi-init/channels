@@ -15,7 +15,7 @@ import { coversSealed, publicBoard, verifiedPublic } from "@kiwi/core/public-bas
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { publicView } from "@kiwi/core/room-rules.ts";
 import { parentAuthor } from "@kiwi/core/duty.ts";
-import { findRoom, fold, nextExpiry, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
+import { findRoom, fold, nextExpiry, noRoom, rosterOf, type ChannelState, type FoldBase, type GuardFloor, type Roster, type RoomsFloor } from "@kiwi/core/state.ts";
 import { asKept, LAST_MARK_MS, lastSeq, Look, orNone, type Agent, type Delivery } from "./shared.ts";
 import { narrows, wants } from "./wants.ts";
 
@@ -604,7 +604,7 @@ export class SessionState {
     if (!nameOrId) return GENERAL_ROOM;
     const s = state ?? (yield* this.state()).state;
     const room = findRoom(s, nameOrId);
-    if (!room) return yield* new Rejected(`no room ${nameOrId}: kiwi rooms lists them`);
+    if (!room) return yield* new Rejected(noRoom(s, nameOrId));
     return room.id;
   });
 

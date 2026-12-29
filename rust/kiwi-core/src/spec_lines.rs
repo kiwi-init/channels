@@ -3,7 +3,7 @@
 use crate::membership::inline_text;
 use crate::state::specs::{
     Reaches, SpecStage, changed_since_approval, done_when, free_agents, hears_about_spec,
-    spec_planner, spec_queue, spec_stage, spec_tasks, spec_title, unanswered_comments,
+    spec_planner, spec_queue, spec_stage, spec_tasks, spec_title_of, unanswered_comments,
 };
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Spec, Task};
@@ -148,14 +148,19 @@ fn done_line(spec: &Spec) -> String {
     }
 }
 
+pub(crate) fn quoted_title(spec: &Spec) -> String {
+    spec_title_of(&spec.text)
+        .map(|t| format!(" “{}”", inline_text(&t, 120)))
+        .unwrap_or_default()
+}
+
 pub fn spec_line(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
     format!(
-        "#{} {} · {}{}",
+        "#{}{} · {}{}",
         spec.ask,
-        inline_text(
-            &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
-            80
-        ),
+        spec_title_of(&spec.text)
+            .map(|t| format!(" {}", inline_text(&t, 80)))
+            .unwrap_or_default(),
         spec_stage_text(state, spec, reaches),
         done_line(spec)
     )
@@ -275,17 +280,14 @@ pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str, lead: bool) ->
         None => "Nobody has started it yet.".to_owned(),
     };
     let ask = spec.ask;
-    let title = inline_text(
-        &spec_title(spec.ask, &spec.text, state.ask_heads.get(&ask)),
-        120,
-    );
+    let title = quoted_title(spec);
     let split = format!(
         "Read it with `{mc} spec show {ask}`. Split what's left into tasks filed under it (`{mc} task add \"…\" --ask {ask}`), each small enough for one session"
     );
     if lead {
         return [
             format!(
-                "Spec #{ask} “{title}” is approved, and that is the go-ahead: start it now, without asking anyone again. {why}"
+                "Spec #{ask}{title} is approved, and that is the go-ahead: start it now, without asking anyone again. {why}"
             ),
             format!(
                 "{split}. Then get agents on every task that can start: give it to a free one (`{mc} task assign T… NAME \"what to know\"`), or start one for it (`{mc} spawn --role coder`)."
@@ -298,7 +300,7 @@ pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str, lead: bool) ->
     }
     [
         format!(
-            "Spec #{ask} “{title}” is approved and you're free, so it's yours to start. {why}"
+            "Spec #{ask}{title} is approved and you're free, so it's yours to start. {why}"
         ),
         format!(
             "{split}, take the first with `{mc} task start T…`, and leave the rest open: free agents take them by themselves."

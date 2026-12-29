@@ -110,7 +110,7 @@ describe("the UI channel ships only what main's full CI passed (T904)", () => {
       expect(cond).toContain(part);
   });
 
-  test("the ci run it waits for holds the Mac jobs, and ci-ok fails without them", async () => {
+  test("the Mac jobs stay in ci to start by hand, and ci-ok covers them when they are picked", async () => {
     const ci = Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text()) as { jobs: Record<string, { needs?: string | string[]; "runs-on"?: string }> };
     for (const job of ["desktop-mac", "cli-macos"]) {
       expect(ci.jobs[job]?.["runs-on"]).toBe("macos-latest");

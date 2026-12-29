@@ -17,7 +17,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
           : undefined
       return {
         ask: s.ask,
-        title: wrote(specTitle(s, head)),
+        title: wrote(specTitle(s)),
         words: wrote(head?.words ?? ""),
         by: head?.by ?? s.started.by,
         at: head?.at ?? s.started.at,

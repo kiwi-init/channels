@@ -10,7 +10,6 @@ use kiwi_core::ChannelState;
 use kiwi_core::checks::CheckArtifact;
 use kiwi_core::js;
 use kiwi_core::prs::pr_of_task;
-use kiwi_core::serde_util::OMap;
 use kiwi_core::state::asks::{
     Anchors, AskLookup, Handed, ask_groups, ask_of_message, ask_refusal, decided_on_work,
     direct_thread_start, handed_to, held_by, lead_for_ask, lead_holds_for, open_asks_on_work,
@@ -31,10 +30,10 @@ use kiwi_core::state::places::{
     place_from_key, place_key, summarize, tasks_awaiting_people, thread_members, went_to,
 };
 use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
-use kiwi_core::state::rooms::{find_room, room_name, spec_room};
+use kiwi_core::state::rooms::{find_room, no_room, room_name};
 use kiwi_core::state::specs::{
     changed_since_approval, closes_on_its_own, done_when, free_agents, on_spec, spec_queue,
-    spec_stage, spec_title, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
+    spec_stage, spec_title_of, task_spec_refusal, tick_done_when, unanswered_comments,
 };
 use kiwi_core::state::tasks::{
     FromWho, LandingChange, VerdictEv, landing_refusal, landing_reopens, open_round, parse_task_id,
@@ -42,7 +41,7 @@ use kiwi_core::state::tasks::{
     verdict_refusal,
 };
 use kiwi_core::state::types::{
-    AskHead, MemberKind, Place, Room, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
+    MemberKind, Place, Spec, SpecApproved, SpecMark, StepSpec, StepWaitSpec, Task,
 };
 use kiwi_core::steps::StepEdit;
 use kiwi_core::task_snapshot::{SnapshotFacts, snapshot_lines, well_formed_snapshot};
@@ -187,17 +186,6 @@ fn titles_and_ids() {
     d.done();
 }
 
-fn dummy_head(words: Option<&str>, goal: Option<&str>) -> AskHead {
-    AskHead {
-        id: 1,
-        by: "x".into(),
-        words: words.unwrap_or("").into(),
-        at: 0,
-        goal: goal.map(Into::into),
-        goal_by: None,
-    }
-}
-
 fn approved_spec(text: &str, approved: &str) -> Spec {
     Spec {
         ask: 1,
@@ -243,21 +231,10 @@ fn spec_text_rules() {
     let texts: Vec<&str> = specs.iter().map(|x| s(&x["text"])).collect();
     for (i, x) in specs.iter().enumerate() {
         let text = s(&x["text"]);
-        let ask = 100 + i as i64;
         d.eq(
             &format!("specTitleOf #{i}"),
             json!(spec_title_of(text)),
             &x["title"],
-        );
-        let head = match i % 3 {
-            0 => None,
-            1 => Some(dummy_head(Some(&format!("words {i}")), None)),
-            _ => Some(dummy_head(Some("w"), Some(&format!("goal {i}")))),
-        };
-        d.eq(
-            &format!("specTitle #{i}"),
-            json!(spec_title(ask, text, head.as_ref())),
-            &x["titled"],
         );
         d.eq(&format!("doneWhen #{i}"), j(done_when(text)), &x["done"]);
         for t in x["ticks"].as_array().unwrap() {
@@ -281,31 +258,6 @@ fn spec_text_rules() {
             &format!("changedSinceApproval #{i}"),
             json!(changed),
             &x["changed"],
-        );
-        let head = (i % 2 == 1).then(|| dummy_head(Some("the words"), None));
-        let room = spec_room(&OMap::new(), ask, text, head.as_ref(), "jo", 5);
-        d.eq(&format!("specRoom #{i}"), j(&room), &x["room"]);
-        let mut rooms = OMap::new();
-        let plain = spec_room(&OMap::new(), ask, text, None, "jo", 5);
-        rooms.insert(
-            "r".to_owned(),
-            Room {
-                id: "r".into(),
-                name: plain.name,
-                created_by: Some("x".into()),
-                at: 1,
-                posters: None,
-                members: None,
-                dm: false,
-                self_: false,
-                spec: None,
-                forked_from: None,
-            },
-        );
-        d.eq(
-            &format!("specRoom taken #{i}"),
-            j(spec_room(&rooms, ask, text, None, "jo", 5)),
-            &x["roomTaken"],
         );
     }
     d.done();
@@ -1276,6 +1228,21 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                     find_room(st, &format!(" #{} ", r.name.to_uppercase())).map(|x| &x.id),
                     find_room(st, &r.id).map(|x| &x.id)
                 ]))
+                .collect::<Vec<_>>()
+        ),
+    );
+    eq(
+        "noRoom",
+        json!(
+            st.specs
+                .values()
+                .flat_map(|s| {
+                    let title = spec_title_of(&s.text).unwrap_or_default();
+                    [
+                        no_room(st, &title),
+                        no_room(st, &format!(" #SPEC-{} ", s.ask)),
+                    ]
+                })
                 .collect::<Vec<_>>()
         ),
     );

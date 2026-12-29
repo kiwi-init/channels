@@ -677,7 +677,7 @@ mod tests {
                     .unwrap(),
                 id: wren,
             };
-            let seat = Session::new("ch", home.path().to_path_buf(), access);
+            let seat = Session::without_key_file("ch", home.path().to_path_buf(), access);
             let seat = Arc::new(tokio::sync::Mutex::new(seat));
             let at = ("ch".to_string(), "wren".to_string());
             d.shared.sessions.lock().unwrap().insert(at, seat.clone());
