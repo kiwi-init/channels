@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"; import fs from "node:fs"; import path from "node:path"; import os from "node:os"
+import { spawn, spawnSync } from "node:child_process"; import fs from "node:fs"; import path from "node:path"; import os from "node:os"
 import { DatabaseSync } from "node:sqlite"
 import { buildEl, DEV_BUILD } from "../desktop/scripts/el.ts"
 import { oldPlaces } from "../desktop/src/old-page.ts"
@@ -15,10 +15,7 @@ const SEED = `(async()=>{localStorage.setItem('kiwi:drafts',JSON.stringify({a:'o
 const place = oldPlaces("com.kiwiinit.channels", "stable")[0]!
 if (process.argv[2] === "seed") { console.log("seeded:", await (await cdp(9222, "views://internal"))(SEED)); await wait(3000); process.exit(0) }
 console.log("place", place, fs.existsSync(place.dir))
-if (fs.existsSync(place.dir)) for (const f of (fs.readdirSync(place.dir, { recursive: true }) as string[]).filter((f) => /local ?storage|indexeddb|origin$/i.test(f)).slice(0, 40)) {
-  console.log("  ", f)
-  if (f.endsWith("localstorage.sqlite3")) { const d = new DatabaseSync(path.join(place.dir, f)); console.log("   keys:", d.prepare("select key, typeof(value) t, length(value) n from ItemTable").all().map((r: any) => `${r.key} ${r.t} ${r.n}`).join(", ")); d.close() }
-}
+if (!win) console.log(spawnSync("find", [place.dir, "-printf", "%y %P %l\\n"], { encoding: "utf8" }).stdout)
 const ui = fs.mkdtempSync(path.join(os.tmpdir(), "ui-")); fs.writeFileSync(path.join(ui, "index.html"), '<!doctype html><title>t</title><script src="./p.js"></script>')
 fs.writeFileSync(path.join(ui, "p.js"), `window.early = Object.fromEntries(Object.entries(localStorage))
 window.imgs = new Promise((ok, no) => { const r = indexedDB.open("kiwi-drafts", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onerror = () => no(r.error); r.onsuccess = () => { const s = r.result.transaction("files").objectStore("files"); const k = s.getAllKeys(), v = s.getAll(); v.onsuccess = () => ok(k.result.map((x, i) => [x, v.result[i].at, v.result[i].files.map((f) => f.name + " " + f.data.length)])) } })`)
