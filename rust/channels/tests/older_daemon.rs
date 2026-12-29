@@ -92,10 +92,12 @@ impl Fake {
                             r["ok"] = true.into();
                         }
                         let stops = r["ok"] == true && (verb == "stop" || r["stopping"] == true);
-                        let _ = w.write_all(format!("{r}\n").as_bytes());
                         if stops {
                             stopped.store(true, Ordering::SeqCst);
                             drop(files.lock().unwrap().take());
+                        }
+                        let _ = w.write_all(format!("{r}\n").as_bytes());
+                        if stops {
                             let _ = UnixStream::connect(&sock);
                             return;
                         }
