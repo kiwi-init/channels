@@ -90,22 +90,37 @@ impl Store {
         })
     }
 
+    pub(crate) fn keep_wait(&self, alias: &str, agent: &str, since: u64) {
+        let seat = seat_of(alias, agent);
+        self.waiting(|seats, clock| {
+            if clock.removed_since(&seat, since) || seats.get(&seat).is_some_and(|w| w.saved) {
+                return;
+            }
+            let wait = Wait {
+                mark: clock.tick(),
+                due: false,
+                saved: self.put_doc(NOTES, &key_of(&seat), &json!(true)).is_ok(),
+            };
+            seats.insert(seat, wait);
+        })
+    }
+
     pub(crate) fn wait_due(&self, alias: &str, agent: &str) -> bool {
         self.waiting(|seats, _| seats.get(&seat_of(alias, agent)).is_some_and(|w| w.due))
     }
 
-    pub(crate) fn take_wait(&self, alias: &str, agent: &str) -> Option<u64> {
+    pub(crate) fn take_wait(&self, alias: &str, agent: &str) -> bool {
         self.waiting(|seats, _| {
-            let wait = seats.get_mut(&seat_of(alias, agent))?;
-            wait.due = false;
-            Some(wait.mark)
+            seats
+                .get_mut(&seat_of(alias, agent))
+                .is_some_and(|w| std::mem::take(&mut w.due))
         })
     }
 
-    pub(crate) fn wait_over(&self, alias: &str, agent: &str, mark: Option<u64>) {
+    pub(crate) fn wait_over(&self, alias: &str, agent: &str, read_at: u64) {
         let seat = seat_of(alias, agent);
         self.waiting(|seats, _| {
-            if seats.get(&seat).is_some_and(|w| Some(w.mark) == mark)
+            if seats.get(&seat).is_some_and(|w| w.mark <= read_at)
                 && self.drop_doc(NOTES, &key_of(&seat)).is_ok()
             {
                 seats.remove(&seat);
@@ -144,9 +159,11 @@ mod tests {
         let at = dir.path().join("kiwi.db");
         let store = Store::open(&at).unwrap();
         store.note_wait("main", "gone", store.wait_clock());
-        let first = store.take_wait("main", "gone");
+        let first = store.wait_clock();
+        assert!(store.take_wait("main", "gone"));
         store.note_wait("main", "gone", store.wait_clock());
-        let second = store.take_wait("main", "gone");
+        let second = store.wait_clock();
+        assert!(store.take_wait("main", "gone"));
         store.wait_over("main", "gone", first);
         assert_eq!(stored(&at), [r#"["main","gone"]"#]);
         assert!(Store::open(&at).unwrap().wait_due("main", "gone"));
@@ -157,10 +174,29 @@ mod tests {
     #[test]
     fn a_wake_without_a_note_leaves_one_that_came_meanwhile() {
         let store = Store::memory().unwrap();
-        let none = store.take_wait("main", "gone");
+        let none = store.wait_clock();
+        assert!(!store.take_wait("main", "gone"));
         store.note_wait("main", "gone", store.wait_clock());
         store.wait_over("main", "gone", none);
         assert!(store.wait_due("main", "gone"));
+    }
+
+    #[test]
+    fn a_kept_wake_is_due_only_after_a_restart_and_never_for_a_removed_seat() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("kiwi.db");
+        let store = Store::open(&at).unwrap();
+        let since = store.wait_clock();
+        store.keep_wait("main", "wren", since);
+        assert!(!store.wait_due("main", "wren"));
+        assert!(Store::open(&at).unwrap().wait_due("main", "wren"));
+        store.wait_over("main", "wren", since);
+        assert_eq!(stored(&at), [r#"["main","wren"]"#]);
+        store.wait_over("main", "wren", store.wait_clock());
+        assert!(stored(&at).is_empty());
+        store.drop_waits("main", Some("gone"));
+        store.keep_wait("main", "gone", since);
+        assert!(stored(&at).is_empty());
     }
 
     #[test]

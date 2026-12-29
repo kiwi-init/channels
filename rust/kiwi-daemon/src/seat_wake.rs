@@ -10,6 +10,7 @@ use crate::hooks::config::Config;
 use crate::hooks::procs::Env;
 use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
+use crate::wake_pane::{Typed, untyped};
 use kiwi_core::wake::{
     WakeCommand, WakeHarness, WakePath, WakeRecord, WakeVia, wake_argv, wake_key, wake_path,
     wake_prompt, wake_words,
@@ -94,8 +95,17 @@ async fn post(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<(u16,
     }
 }
 
+fn passes(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500..=599)
+}
+
+pub(crate) fn retry_after(tries: u32) -> Duration {
+    let minutes = 1u64 << tries.saturating_sub(1).min(5);
+    Duration::from_secs(60 * minutes.min(30))
+}
+
 /// kimi-server.ts promptKimi.
-async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Option<String> {
+async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Typed {
     let url = format!(
         "{origin}/api/v1/sessions/{}/prompts",
         crate::hooks::marks::encode_uri_component(session)
@@ -103,36 +113,35 @@ async fn prompt_kimi(origin: &str, token: &str, session: &str, text: &str) -> Op
     let auth = format!("Bearer {token}");
     let body = json!({ "content": [{ "type": "text", "text": text }] });
     match post(&url, &[("authorization", auth.as_str())], &body).await {
-        Ok((status, b)) if (200..300).contains(&status) && b.get("code") == Some(&json!(0)) => None,
-        Ok((status, b)) => Some(format!(
-            "Kimi's server answered {status}{}",
-            b.get("msg")
-                .and_then(Value::as_str)
-                .map(|m| format!(": {}", kiwi_core::js::slice_to(m, 160)))
-                .unwrap_or_default()
-        )),
-        Err(why) => Some(format!("Kimi's server unreachable: {why}")),
+        Ok((status, b)) if (200..300).contains(&status) && b.get("code") == Some(&json!(0)) => {
+            Ok(())
+        }
+        Ok((status, b)) => untyped(
+            format!(
+                "Kimi's server answered {status}{}",
+                b.get("msg")
+                    .and_then(Value::as_str)
+                    .map(|m| format!(": {}", kiwi_core::js::slice_to(m, 160)))
+                    .unwrap_or_default()
+            ),
+            passes(status),
+        ),
+        Err(why) => untyped(format!("Kimi's server unreachable: {why}"), true),
     }
 }
 
 /// wake.ts postWake.
-async fn post_wake(
-    hook: &Value,
-    alias: &str,
-    agent: &str,
-    unread: usize,
-    prompt: &str,
-) -> Option<String> {
+async fn post_wake(hook: &Value, alias: &str, agent: &str, unread: usize, prompt: &str) -> Typed {
     let Some(url) = hook.get("url").and_then(Value::as_str) else {
-        return Some("no webhook set".into());
+        return untyped("no webhook set", false);
     };
     let auth = hook.get("authorization").and_then(Value::as_str);
     let headers: Vec<(&str, &str)> = auth.map(|a| vec![("authorization", a)]).unwrap_or_default();
     let body = json!({ "channel": alias, "agent": agent, "unread": unread, "prompt": prompt });
     match post(url, &headers, &body).await {
-        Ok((status, _)) if (200..300).contains(&status) => None,
-        Ok((status, _)) => Some(format!("webhook answered {status}")),
-        Err(why) => Some(format!("webhook unreachable: {why}")),
+        Ok((status, _)) if (200..300).contains(&status) => Ok(()),
+        Ok((status, _)) => untyped(format!("webhook answered {status}"), passes(status)),
+        Err(why) => untyped(format!("webhook unreachable: {why}"), true),
     }
 }
 
@@ -147,11 +156,6 @@ fn has_way_with(read: &ReadConfig, alias: &str, agent: &str, env: impl FnOnce() 
 pub(crate) struct Ways {
     pub reads: Arc<Reads>,
     store: crate::store::Store,
-}
-
-pub(crate) enum Way {
-    Open(Option<u64>),
-    Shut,
 }
 
 impl Ways {
@@ -175,8 +179,8 @@ impl Ways {
         }
     }
 
-    pub(crate) fn settled(&self, alias: &str, agent: &str, mark: Option<u64>) {
-        self.store.wait_over(alias, agent, mark);
+    pub(crate) fn settled(&self, alias: &str, agent: &str, read_at: u64) {
+        self.store.wait_over(alias, agent, read_at);
     }
 
     pub(crate) fn forget(&self, alias: &str, agent: &str) {
@@ -189,7 +193,7 @@ impl Ways {
                 .reads
                 .config(home)
                 .is_some_and(|read| has_way_with(&read, alias, agent, daemon_env))
-            && self.store.take_wait(alias, agent).is_some()
+            && self.store.take_wait(alias, agent)
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
@@ -211,9 +215,10 @@ impl Ways {
         alias: &str,
         agent: &str,
         since: u64,
-    ) -> Way {
+    ) -> bool {
         if self.open(home, alias, agent).await {
-            return Way::Open(self.store.take_wait(alias, agent));
+            self.store.take_wait(alias, agent);
+            return true;
         }
         self.waits(home, alias, agent, since).await;
         let looked = tokio::time::Instant::now();
@@ -226,7 +231,7 @@ impl Ways {
         {
             h.tell(crate::agent::Ctl::Announce);
         }
-        Way::Shut
+        false
     }
 }
 
@@ -309,34 +314,75 @@ fn back_since(record: &Value, ended: i64, procs: &dyn crate::hooks::procs::Procs
 /// Wake a joined seat (no harness the daemon runs) that has `unread` new lines, when its
 /// record names a way this port knows. Returns whether it tried.
 pub(crate) async fn wake<W: World>(w: &W, books: &Books, unread: Vec<Unread>, cursor: i64) -> bool {
-    let mut flight = None;
-    let mut unread = unread;
+    let (mut flight, mut tries) = (None, 0);
+    let (mut unread, mut read_at) = (unread, w.since());
     loop {
-        let mut wait = match attempt(w, books, &mut flight, unread, cursor).await {
+        let tried = attempt(w, books, &mut flight, unread, cursor).await;
+        if !matches!(tried, Attempt::Failed) {
+            tries = 0;
+        }
+        let mut wait = match tried {
             Attempt::NoWay => return false,
-            Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => return true,
+            Attempt::Joined => return true,
+            Attempt::Done if flight.as_ref().is_none_or(Flight::lands) => {
+                over(w, read_at);
+                return true;
+            }
             Attempt::Done => WAKE_GAP,
             Attempt::Later(wait) => wait,
+            Attempt::Failed => {
+                if let Some(store) = w.store() {
+                    store.keep_wait(w.alias(), w.agent(), w.since());
+                }
+                tries += 1;
+                let nudged = async {
+                    match &flight {
+                        Some(f) => f.nudged().await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = tokio::time::sleep(retry_after(tries)) => {}
+                    () = nudged => {}
+                }
+                Duration::ZERO
+            }
         };
         unread = loop {
             tokio::time::sleep(wait).await;
             if !w.current() {
                 return true;
             }
-            match w.unread().await {
+            let now = w.store().map_or(0, |s| s.wait_clock());
+            let left = w.unread().await;
+            if left.is_some() {
+                read_at = now;
+            }
+            match left {
                 None => wait = WAKE_GAP,
                 Some(left) if !left.is_empty() => break left,
-                Some(_) if flight.as_ref().is_none_or(Flight::lands) => return true,
+                Some(_) if flight.as_ref().is_none_or(Flight::lands) => {
+                    over(w, read_at);
+                    return true;
+                }
                 Some(_) => wait = WAKE_DELAY,
             }
         };
     }
 }
 
+fn over<W: World>(w: &W, read_at: u64) {
+    if let Some(store) = w.store() {
+        store.wait_over(w.alias(), w.agent(), read_at);
+    }
+}
+
 enum Attempt {
     NoWay,
     Done,
+    Joined,
     Later(Duration),
+    Failed,
 }
 
 async fn attempt<W: World>(
@@ -347,6 +393,13 @@ async fn attempt<W: World>(
     cursor: i64,
 ) -> Attempt {
     let (home, alias, agent) = (w.home(), w.alias(), w.agent());
+    let key = key_of(w);
+    if flight.is_none() {
+        *flight = books.take_off(&key);
+    }
+    if flight.is_none() {
+        return Attempt::Joined;
+    }
     let count = unread.len();
     let env = daemon_env();
     let prepared = {
@@ -392,21 +445,22 @@ async fn attempt<W: World>(
         Ok(Some(true)) => return Attempt::NoWay,
         Ok(None) | Err(_) => {
             row(WakeVia::from(via).as_str(), "skipped", Some(HOLDER_UNKNOWN));
-            return Attempt::Done;
+            return Attempt::Failed;
         }
     }
     let prompt = wake_prompt(alias, agent);
-    let (word, why) = match via {
+    let (word, tried) = match via {
         WakeCommand::CodexQueue => {
+            *flight = None;
             crate::codex_queue::fire(w, books, &session, &prompt, unread).await;
             return Attempt::Done;
         }
         WakeCommand::KimiServer => {
-            let why = match kimi {
+            let tried = match kimi {
                 Some(k) => prompt_kimi(&k.origin, &k.token, &session, &prompt).await,
-                None => Some("Kimi's server for this session is gone".into()),
+                None => untyped("Kimi's server for this session is gone", false),
             };
-            ("kimi-server", why)
+            ("kimi-server", tried)
         }
         WakeCommand::Webhook => (
             "webhook",
@@ -420,40 +474,40 @@ async fn attempt<W: World>(
             .await,
         ),
         WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => {
-            let key = key_of(w);
-            if flight.is_none() {
-                *flight = books.take_off(&key);
-            }
-            if flight.is_none() {
-                return Attempt::Done;
-            }
             let word = WakeVia::from(via).as_str();
             let to = format!("{word} {session}");
             if books.waits_to_be_read(&key, &to, &unread, w.now()) {
                 return Attempt::Later(WAKE_GAP);
             }
-            let why = if via == WakeCommand::TmuxTyping {
+            let tried = if via == WakeCommand::TmuxTyping {
                 match w.type_in(&record, &prompt).await {
                     Err(e) if e.retry => return Attempt::Later(TYPE_RETRY),
-                    typed => typed.err().map(|e| e.why),
+                    typed => typed,
                 }
             } else {
-                run_command(w, via, &session, &prompt).await
+                match run_command(w, via, &session, &prompt).await {
+                    None => Ok(()),
+                    Some(why) => untyped(why, false),
+                }
             };
             if !w.current() {
                 return Attempt::Done;
             }
-            if why.is_none() {
+            if tried.is_ok() {
                 books.handed(&key, to, unread, w.now());
             }
-            (word, why)
+            (word, tried)
         }
     };
-    row(
-        word,
-        if why.is_none() { "ok" } else { "failed" },
-        why.as_deref(),
-    );
+    match tried {
+        Ok(()) => row(word, "ok", None),
+        Err(e) => {
+            row(word, "failed", Some(&e.why));
+            if e.retry {
+                return Attempt::Failed;
+            }
+        }
+    }
     Attempt::Done
 }
 

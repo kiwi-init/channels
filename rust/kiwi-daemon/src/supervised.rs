@@ -497,17 +497,21 @@ impl Supervised {
         let (books, ways) = (self.codex.clone(), self.ways.clone());
         let since = ways.clock();
         tokio::spawn(async move {
-            let way = ways
+            let open = ways
                 .open_or_wait(&runners, &home, &channel, &agent, since)
                 .await;
-            let crate::seat_wake::Way::Open(mark) = way else {
+            if !open {
                 return;
-            };
+            }
             let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
             else {
                 return;
             };
-            let settled = unread.is_empty() || {
+            if unread.is_empty() {
+                ways.settled(&channel, &agent, since);
+                return;
+            }
+            let woke = {
                 let env = std::env::vars().collect();
                 let live = crate::codex_queue::Live::new(
                     &home,
@@ -516,12 +520,11 @@ impl Supervised {
                     runners,
                     env,
                     crate::codex_queue::WAKE_RUN,
-                );
+                )
+                .began(since);
                 crate::seat_wake::wake(&live, &books, unread, 0).await
             };
-            if settled {
-                ways.settled(&channel, &agent, mark);
-            } else {
+            if !woke {
                 ways.waits(&home, &channel, &agent, since).await;
             }
         });
