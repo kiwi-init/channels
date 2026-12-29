@@ -298,10 +298,12 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
+const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
+
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
   return (m) => {
     const agent = writer(m)
-    return agent === undefined ? undefined : seenAt(seen, asideKey(agent), asidesFrom)
+    return agent === undefined ? undefined : asideSeenAt(seen, agent, asidesFrom, together)
   }
 }
 
@@ -344,7 +346,7 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
@@ -371,7 +373,7 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
   for (const m of asideOf ? messages : []) {
     const other = asideOf?.(m)
     if (!other) continue
-    const read = seenAt(seen, asideKey(other), asidesFrom)
+    const read = asideSeenAt(seen, other, asidesFrom, together)
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
     asides.set(other, read)

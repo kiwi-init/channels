@@ -280,6 +280,13 @@ test("a new device tells the others nothing about agents' posts it never showed,
   expect(ch.win()?.unread).toBe(0)
 })
 
+test("reading the one chat where only its newest part is loaded says nothing to other devices about an agent's older post", async () => {
+  markSeenIn("split-tail", { main: 10, "aside:win": 10 })
+  const ch = await opened("split-tail", { messages: [said(8000, "jow"), said(9000, "owl")], lead: null })
+  await ch.show(general)
+  expect(seenIn("split-tail")).toMatchObject({ main: 9000, "aside:win": 10 })
+})
+
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {
   const ch = await withUnread("split-menu")
   await ch.now({ messages: ch.log, lead: null }, null)

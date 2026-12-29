@@ -19,7 +19,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { keepsApart, writtenAside } from "~/live/aside"
-import { readTogether, splitAsides, useAsidesFrom } from "~/live/asides-from"
+import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
@@ -239,9 +239,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [apart] = useState(keepsApart)
   const split = apart && !!state.lead
   const asidesAt = useAsidesFrom(roomId)
+  const together = useTogetherAt(roomId)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
   const asideOf = split ? writer : undefined
-  const asideRead = useMemo(() => (split || !writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt)), [split, writer, asidesAt, seen])
+  const asideRead = useMemo(() => (split || !writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [split, writer, asidesAt, together, seen])
   const rooms = useKept(
     useMemo(
       () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
@@ -249,7 +250,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     ),
     idOf
   )
-  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt ?? Number.POSITIVE_INFINITY), [state, messages, me, seen, asideOf, asidesAt]))
+  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt ?? Number.POSITIVE_INFINITY, together), [state, messages, me, seen, asideOf, asidesAt, together]))
   const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const tasks = useMemo(
     () =>
