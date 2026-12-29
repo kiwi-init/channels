@@ -66,7 +66,7 @@ import {
   type MachineStore,
   type PersonMachine,
 } from "./machine.ts";
-import { bookMoved, bookPerson, onBookHttp, signedBookRequest, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
+import { bookMoved, bookPerson, onBookHttp, signedBookRequest, vouchingAccount, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
 import {
   ACCOUNT_ASKS_PER_MINUTE,
   accountUser,
@@ -592,7 +592,7 @@ export class MachineInbox extends DurableObject<Env> {
         if (links) sql.exec("INSERT OR REPLACE INTO links (k, links) VALUES (1, ?)", JSON.stringify(links));
         else sql.exec("DELETE FROM links");
       },
-      branches: async (person) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).toldLists(),
+      vouched: async (person) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).vouchedLists(),
       pending: async (_mpk, since) => (sql.exec("SELECT COUNT(*) AS n FROM boxes WHERE at >= ?", since).toArray()[0] as { n: number }).n,
       boxes: async (_mpk, since) => sql.exec("SELECT id, box, at FROM boxes WHERE at >= ? ORDER BY at", since).toArray() as unknown as MachineBox[],
       addBox: async (_mpk, b) => {
@@ -681,8 +681,8 @@ export class PersonMachines extends DurableObject<Env> {
     return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
   }
 
-  async toldLists(): Promise<DeviceLink[][]> {
-    const rows = this.ctx.storage.sql.exec("SELECT links FROM told_lists ORDER BY account, n").toArray() as { links: string }[];
+  async vouchedLists(): Promise<DeviceLink[][]> {
+    const rows = this.ctx.storage.sql.exec("SELECT links FROM told_lists WHERE account = ? ORDER BY n", vouchingAccount(this.claims())).toArray() as { links: string }[];
     return rows.map((r) => JSON.parse(r.links) as DeviceLink[]);
   }
 
@@ -690,6 +690,10 @@ export class PersonMachines extends DurableObject<Env> {
     const { sql } = this.ctx.storage;
     this.ctx.storage.transactionSync(() => {
       sql.exec("DELETE FROM told_lists WHERE account = ?", account);
+      const accounts = this.claims().map((c) => c.account);
+      for (const row of sql.exec("SELECT DISTINCT account FROM told_lists").toArray() as { account: string }[])
+        if (!accounts.includes(row.account)) sql.exec("DELETE FROM told_lists WHERE account = ?", row.account);
+      if (!accounts.includes(account)) return;
       lists.forEach((links, n) => sql.exec("INSERT INTO told_lists (account, n, links) VALUES (?, ?, ?)", account, n, JSON.stringify(links)));
     });
   }
@@ -745,7 +749,7 @@ export class PersonMachines extends DurableObject<Env> {
       const store = {
         machines: async (person: string) => (await this.listed(person)).map((l) => l.machine),
         lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [l.links] : [])),
-        branches: () => this.toldLists(),
+        vouched: () => this.vouchedLists(),
       };
       return (await onBookHttp(req, this.books())) ?? (await onPersonHttp(req, store)) ?? withCors(errorResponse(new NotFound({ message: "not found" })));
     } catch (err) {

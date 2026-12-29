@@ -543,7 +543,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       await followRelay(client, { ...set, links }, device);
       throw new Beside("your device list changed meanwhile: try again");
     }
-    save({ ...set, links });
+    save(adoptList(set, links, device.pk));
     return { links, list };
   };
 
@@ -663,9 +663,12 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       const { client, device } = await signedIn();
       if (target === device.pk) throw new Error("forget this app from another of your devices");
       const revoke = () => extend(client, device, { op: "revoke", device: target });
+      const gone = async (err: unknown) => {
+        if (!(await readList(deps.links())).revoked.includes(target)) throw err;
+      };
       await revoke().catch(async (err: unknown) => {
-        if (!(err instanceof Beside)) throw err;
-        await revoke();
+        if (err instanceof Beside) await revoke().catch(gone);
+        else await gone(err);
       });
     },
 

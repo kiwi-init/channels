@@ -40,7 +40,7 @@ export interface MachineStore {
   unbind(mpk: string): Promise<void>;
   links(mpk: string): Promise<unknown[] | null>;
   keepLinks(mpk: string, links: unknown[] | null): Promise<void>;
-  branches(person: string): Promise<DeviceLink[][]>;
+  vouched(person: string): Promise<DeviceLink[][]>;
   pending(mpk: string, since: number): Promise<number>;
   boxes(mpk: string, since: number): Promise<MachineBox[]>;
   addBox(mpk: string, b: MachineBox): Promise<void>;
@@ -62,7 +62,7 @@ export interface PersonMachine {
 export interface PersonMachinesStore {
   machines(person: string): Promise<PersonMachine[]>;
   lists(person: string): Promise<DeviceLink[][]>;
-  branches(person: string): Promise<DeviceLink[][]>;
+  vouched(person: string): Promise<DeviceLink[][]>;
 }
 
 export type MachineOutcome = Response | { upgrade: string } | null;
@@ -109,12 +109,18 @@ async function keptList(store: MachineStore, mpk: string, person: string): Promi
   return list?.person === person ? list : null;
 }
 
+async function decidingList(list: DeviceList, vouched: readonly DeviceLink[][]): Promise<DeviceList> {
+  const [links, ...branches] = vouched;
+  const own = links ? await listOf(links) : null;
+  return links && own?.person === list.person ? honouredList(own, links, branches) : list;
+}
+
 async function speaksForMachine(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
   const bound = await store.binding(mpk);
   if (!bound) return false;
   const list = await keptList(store, mpk, bound.person);
   if (!list) return signer === bound.person;
-  return speaksForPerson(honouredList(list, (await store.links(mpk)) as DeviceLink[], await store.branches(bound.person)), signer, now);
+  return speaksForPerson(await decidingList(list, await store.vouched(bound.person)), signer, now);
 }
 
 export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
@@ -198,7 +204,7 @@ export async function onMachineHttp(
   if (await store.revoked(mpk)) return refuse(new Forbidden({ message: "this computer was removed from its person's devices" }));
   const bound = await store.binding(mpk);
   const isMachine = signer === mpk;
-  const isPerson = await speaksForMachine(store, mpk, signer, now);
+  const isPerson = !isMachine && (await speaksForMachine(store, mpk, signer, now));
   const writes = (req.method === "PUT" || req.method === "POST") && opts.perAddress && !(await opts.perAddress());
   if (writes) return refuse(new TooMany({ message: "too many machine requests from this address; try again in a few minutes" }));
 
@@ -259,10 +265,8 @@ export async function signedPersonRequest(req: Request, now: number): Promise<{ 
 }
 
 async function honouredOf(store: PersonMachinesStore, person: string): Promise<DeviceList | null> {
-  const told = await store.lists(person);
-  const list = (await newestLists(told)).get(person);
-  const links = told.find((l) => l.length === list?.version);
-  return list && links ? honouredList(list, links, await store.branches(person)) : null;
+  const list = (await newestLists(await store.lists(person))).get(person);
+  return list ? decidingList(list, await store.vouched(person)) : null;
 }
 
 export async function onPersonHttp(req: Request, store: PersonMachinesStore, opts: { now?: () => number } = {}): Promise<Response | null> {

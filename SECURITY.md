@@ -689,9 +689,10 @@ removal arrives on a list that doesn't continue the kept one, the relay keeps th
 withhold a list but not make one, and learns nothing of a new kind from them. Your apps pass these
 lists on inside your channels, encrypted like any message, so your computers don't ask the relay
 for them. They stay as long as the device list itself, and starting over
-deletes both. The relay's record of a person's computers also holds a copy of each account's
-lists, so a removed device can't reach those computers either. That copy stays with the person
-key's record.
+deletes both. The relay's record of a person's computers also holds a copy
+of the lists of the account that vouches for that person key, the one the channel book trusts, so a
+removed device can't reach those computers either and no other account has a say. That copy stays
+with the person key's record.
 
 The kl1 link code and `kiwi pair` are gone. A phone linked with a kl1 code before then still
 holds copies of the person key and its channels' keys; see below.

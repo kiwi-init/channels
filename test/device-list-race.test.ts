@@ -98,7 +98,7 @@ const revoked = async (links: DeviceLink[]) => {
   return read.ok ? read.list.revoked : [];
 };
 
-test("a removal that lands beside the kept list is passed on, and the list the app keeps gets it too", async () => {
+test("a removal that lands beside the kept list ends up on the kept list, and nothing is left to send", async () => {
   const [one, two] = await twoDesktops("dev:beside");
   const theirs = await laterList(two);
   const meanwhile = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -109,8 +109,18 @@ test("a removal that lands beside the kept list is passed on, and the list the a
   await racing.host.forget(two.held.device!.pk);
   expect(await revoked(racing.held.links)).toEqual([two.held.device!.pk]);
   expect(racing.held.links.slice(0, theirs.length)).toEqual(theirs);
-  const news = await racing.host.news();
-  expect(await Promise.all((news!.branches ?? []).map(revoked))).toEqual([[two.held.device!.pk]]);
+  expect(racing.held.branches).toEqual([]);
+  expect(await racing.host.news()).toMatchObject({ links: racing.held.links });
+});
+
+test("two desktops that forget the same device at once both succeed", async () => {
+  const [one, two] = await twoDesktops("dev:both");
+  const other = await box();
+  await one.host.addComputer(other);
+  await two.host.poll();
+  await Promise.all([one.host.forget(other.pk), two.host.forget(other.pk)]);
+  await two.host.forget(other.pk);
+  expect(await Promise.all([one, two].map((a) => revoked(a.held.links)))).toEqual([[other.pk], [other.pk]]);
 });
 
 test("an app learns from the relay about a removal beside the kept list, of another device and of itself", async () => {

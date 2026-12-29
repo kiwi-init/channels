@@ -183,7 +183,7 @@ test("a device removed on a branch no longer reaches the person's computers", as
 });
 
 test("that holds for a computer that registers later, and no other account can undo it", async () => {
-  const { desk, laptop, base, kept, call } = await account(0);
+  const { person, desk, laptop, base, kept, call } = await account(0);
   expect((await call(desk, await grow(base, [desk, revoke(laptop)]))).status).toBe(202);
   const box = await id("box");
   const listed = await grow(kept, [desk, computer(box)]);
@@ -194,12 +194,14 @@ test("that holds for a computer that registers later, and no other account can u
 
   const settled = await grow(listed, [desk, revoke(laptop)]);
   expect((await call(desk, settled)).status).toBe(204);
-  const longer = await grow(listed, [laptop, renew(laptop, 3)], [laptop, renew(laptop, 4)], [laptop, renew(laptop, 5)]);
+  const longer = await grow(listed, [laptop, revoke(desk)], [laptop, renew(laptop, 4)], [laptop, renew(laptop, 5)]);
   const text = JSON.stringify({ links: longer });
   const own = `elsewhere${++users}`;
   const token = await signRequest(laptop, accountScope(`dev_${own}`), "PUT", "/v1/account", text);
   const elsewhere = await fetch(`${server.url.origin}/v1/account`, { method: "PUT", headers: { "x-human-token": `dev:${own}`, authorization: `Bearer ${token}` }, body: text });
   expect(elsewhere.status).toBe(204);
+  const machines = async (by: Identity) => (await signed(by, personScope(person.pk), "GET", `/v1/person/${person.pk}/machines`)).status;
+  expect([await machines(laptop), await machines(desk)]).toEqual([403, 200]);
   expect([await ask(laptop), await ask(desk)]).toEqual([403, 200]);
 });
 
