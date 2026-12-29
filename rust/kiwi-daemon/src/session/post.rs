@@ -133,7 +133,6 @@ pub struct Placed {
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
 pub const HANDOFF_MAX_SECONDS: i64 = 3600;
 
-/// messaging.ts NOT_DIRECT_ASK.
 pub const NOT_DIRECT_ASK: &str = "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
 
 /// What an escalation asks besides its text (messaging.ts escalate's `ask`, `handoff`).
@@ -147,7 +146,6 @@ pub struct EscalateAsk {
     pub step: Option<kiwi_core::wire::Step>,
     pub id: Option<String>,
     pub permission: Option<serde_json::Value>,
-    /// Whom `--dm` named: an escalation is never direct, so it is refused.
     pub direct: Option<String>,
     /// A browser handoff (`{url, vendor, expiresAt, …}`).
     pub handoff: Option<serde_json::Value>,

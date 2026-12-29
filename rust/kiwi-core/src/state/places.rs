@@ -411,7 +411,6 @@ pub fn went_to(c: &ThreadChoice) -> String {
     String::new()
 }
 
-/// `placeName`: where message `seq` is, as a line says it; `None` when it isn't known here.
 fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
     Some(match state.place_of.get(&seq)? {
         Place::Task { task } => format!("in {}'s thread", task_id(*task)),
@@ -439,7 +438,6 @@ fn place_name(state: &ChannelState, me: &str, seq: i64) -> Option<String> {
     })
 }
 
-/// `repliedAt`: where a reply to `seq` went, always the place of the message it answers.
 pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
     match place_name(state, me, seq) {
         Some(place) => format!(" {place}"),
@@ -447,7 +445,6 @@ pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
     }
 }
 
-/// A message about to go out, as far as its place depends on it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Outgoing<'a> {
     pub to: Option<&'a [String]>,
@@ -457,7 +454,6 @@ pub struct Outgoing<'a> {
     pub dm: bool,
 }
 
-/// `notDirect`: why `m` wouldn't go to the direct thread with `name`, or `None` when it would.
 pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
     if name == me || !state.members.get(name).is_some_and(|x| x.active) {
         return Some("a direct message goes to exactly one other member: --to @name".to_owned());

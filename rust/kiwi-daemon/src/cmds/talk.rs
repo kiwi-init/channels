@@ -623,8 +623,6 @@ struct Where {
     to: Vec<String>,
 }
 
-/// where.ts blankPlace: a place named with nothing in it. `arg` drops an empty value, so
-/// these are read as they came.
 fn blank_place(c: &CmdParams) -> Option<String> {
     for k in ["to", "dm", "task", "room"] {
         let Some(raw) = c.args.get(k).and_then(Value::as_str) else {
@@ -704,7 +702,6 @@ fn parse_where(raw: Option<&str>) -> Result<Where, String> {
     Ok(w)
 }
 
-/// where.ts replyNumbers: every number in `--re`, or a refusal for the first that isn't one.
 fn reply_numbers(raw: &str) -> Result<Vec<i64>, Failure> {
     raw.split(',')
         .map(str::trim)
