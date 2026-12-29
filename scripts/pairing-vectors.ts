@@ -260,6 +260,19 @@ await take(heardLost, await grow(lostRenews, lost, { op: "renew", device: lost.p
 const lostCutsDesk = await grow(withSpare, lost, { op: "revoke", device: desk.pk });
 await take(await take(holding(deskRemovesLost), lostCutsDesk), await grow(deskRemovesLost, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 }));
 
+const extras = await Promise.all(Array.from({ length: 17 }, (_, i) => id(`extra ${i}`)));
+let crowded = withSpare;
+for (const x of extras) crowded = await grow(crowded, lost, addBody(x, "desktop", true));
+const crowdedKept = await grow(crowded, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 });
+const cuts = (signer: Identity, targets: Identity[]) => Promise.all(targets.map((x) => grow(crowded, signer, { op: "revoke", device: x.pk })));
+const lostFull = { device: { person: named(person), links: crowdedKept, branches: await cuts(lost, extras.slice(0, 4)) } };
+await take(lostFull, (await cuts(lost, extras.slice(4, 5)))[0]!);
+await take(lostFull, await grow(crowded, desk, { op: "revoke", device: lost.pk }));
+await take(lostFull, (await cuts(person, extras.slice(4, 5)))[0]!);
+const allFull = { device: { person: named(person), links: crowdedKept, branches: (await Promise.all(extras.slice(0, 16).map((x, i) => cuts(x, [extras[i + 1]!])))).flat() } };
+await take(allFull, await grow(crowded, desk, { op: "revoke", device: lost.pk }));
+await take(allFull, await grow(crowded, extras[16]!, { op: "revoke", device: extras[0]!.pk }));
+
 await adopt({ cert, person: named(person), removedBy: person.pk }, { links, person: named(person) });
 await adopt(heardLost, { links: deskRemovesLost, person: named(person) });
 await adopt(heardLost, { links: lostAddsHelper, person: named(person) });

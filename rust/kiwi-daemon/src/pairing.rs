@@ -1,5 +1,6 @@
 use crate::devices::{
-    Standing, continues_list, is_newer_list, listed_computer, read_device_list, standing_in,
+    Standing, add_branch, continues_list, is_newer_list, listed_computer, read_device_list,
+    standing_in,
 };
 use kiwi_proto::Identity;
 use kiwi_proto::json::canonical;
@@ -11,7 +12,6 @@ use std::time::Duration;
 pub const DEFAULT_RELAY: &str = "https://channels.kiwiinit.com";
 const LABEL_MAX: usize = 64;
 const NAME_MAX: usize = 80;
-const BRANCHES_MAX: usize = 16;
 const REMOVED: &str =
     "this computer was removed from those devices: run kiwi unpair here, then pair it again";
 const FORGET_TIMEOUT: Duration = Duration::from_secs(15);
@@ -626,24 +626,10 @@ fn named_in(links: &[Value]) -> impl Iterator<Item = &str> {
 }
 
 fn with_branch(device: &Machine, links: &[Value], me: &str) -> Option<Machine> {
-    let kept = branches_of(device);
-    if kept.iter().any(|b| continues_list(b, links)) {
-        return None;
-    }
-    let branches: Vec<&[Value]> = kept
-        .into_iter()
-        .filter(|b| !continues_list(links, b))
-        .chain([links])
-        .collect();
-    if branches.len() > BRANCHES_MAX {
-        return None;
-    }
+    let branches = add_branch(held_links(device), &branches_of(device), links, me)?;
     let mut next = device.clone();
     next.insert("branches".into(), json!(branches));
-    named_in(held_links(device))
-        .chain([me])
-        .any(|pk| standing_in(&lists_of(&next), pk) > standing_in(&lists_of(device), pk))
-        .then_some(next)
+    Some(next)
 }
 
 fn waits(next: &Machine, from: usize) -> bool {

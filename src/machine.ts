@@ -7,7 +7,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { home, writePrivate } from "./config.ts";
 import { canonical, generateIdentity, type Identity } from "@kiwi/core/identity.ts";
-import { claimDevice, continuesList, listedComputer, readDeviceList, standingIn, vouchKeep, type DeviceClaim, type DeviceLink, type DeviceList, type Standing } from "@kiwi/core/devices.ts";
+import { addBranch, claimDevice, continuesList, listedComputer, readDeviceList, standingIn, vouchKeep, type DeviceClaim, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import type { DeviceKeep } from "@kiwi/core/protocol.ts";
 import { claimComputer, type ComputerClaim, type MachineCert } from "@kiwi/core/person.ts";
 
@@ -27,8 +27,6 @@ export interface MachineFile {
   device?: EnrolledDevice;
   removedBy?: string;
 }
-
-const BRANCHES_MAX = 16;
 
 const path = () => join(home(), "machine.json");
 const backup = () => `${path()}.bak`;
@@ -123,17 +121,9 @@ export function takeDeviceList(links: unknown): Promise<TakenList> {
 
 const forkOf = (links: readonly DeviceLink[], kept: readonly DeviceLink[]): string => links.find((l, i) => canonical(l) !== canonical(kept[i]))?.sig ?? "";
 
-const STANDINGS: readonly Standing[] = [null, "paused", "removed"];
-
-const rank = (lists: readonly (readonly DeviceLink[])[], pk: string): number => STANDINGS.indexOf(standingIn(lists, pk));
-
 function withBranch(d: EnrolledDevice, links: DeviceLink[], me: string): EnrolledDevice {
-  const branches = d.branches ?? [];
-  if (branches.some((b) => continuesList(b, links))) return d;
-  const next = { ...d, branches: [...branches.filter((b) => !continuesList(links, b)), links] };
-  const known = new Set([me, ...d.links.map((l) => l.device)]);
-  const says = [...known].some((pk) => rank(listsOf(next), pk) > rank(listsOf(d), pk));
-  return says && next.branches.length <= BRANCHES_MAX ? next : d;
+  const branches = addBranch(d.links, d.branches ?? [], links, me);
+  return branches ? { ...d, branches } : d;
 }
 
 const waits = (next: EnrolledDevice, from: number): boolean =>

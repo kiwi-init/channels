@@ -161,3 +161,59 @@ describe("a removal signed by a device that was itself removed", () => {
     expect(standingIn([list, base], box.pk)).toBe("removed");
   });
 });
+
+describe("one device's branches", () => {
+  const known = async (n: number): Promise<{ list: DeviceLink[]; targets: Identity[] }> => {
+    const targets = await Promise.all(Array.from({ length: n }, (_, i) => id(`target ${i}`)));
+    return { list: await grow(base, ...targets.map((x): [Identity, DeviceLinkBody] => [laptop, add(x, "desktop")])), targets };
+  };
+
+  test("never keep out the owner's removal of it", async () => {
+    const { list, targets } = await known(20);
+    hold(await grow(list, [desk, renew(box)]));
+    for (const x of targets) await takeDeviceList(await grow(list, [laptop, revoke(x)]));
+    expect(device()!.branches).toHaveLength(4);
+    await takeDeviceList(await grow(list, [desk, revoke(laptop)]));
+    expect(await speaks(laptop)).toBe(false);
+    expect(await speaks(desk)).toBe(true);
+  });
+
+  test("nor with approvers it added, listed or not", async () => {
+    const { list, targets } = await known(20);
+    hold(await grow(list, [desk, renew(box)]));
+    for (const [i, x] of targets.entries()) await takeDeviceList(await grow(list, [x, revoke(targets[(i + 1) % targets.length]!)]));
+    expect(device()!.branches).toHaveLength(16);
+    const unlisted = await id("unlisted");
+    for (const x of targets) await takeDeviceList(await grow(list, [laptop, add(unlisted, "desktop")], [unlisted, revoke(x)]));
+    expect(device()!.branches).toHaveLength(16);
+    await takeDeviceList(await grow(list, [desk, revoke(laptop)]));
+    expect(device()!.branches).toHaveLength(16);
+    expect(await speaks(laptop)).toBe(false);
+  });
+
+  test("nor on top of a branch the owner signed", async () => {
+    const { list, targets } = await known(20);
+    hold(await grow(list, [desk, renew(box)]));
+    const renewed = await grow(list, [desk, renew(desk)]);
+    for (const x of targets) await takeDeviceList(await grow(renewed, [laptop, revoke(x)]));
+    expect(device()!.branches).toHaveLength(4);
+    await takeDeviceList(await grow(list, [desk, revoke(laptop)]));
+    expect(await speaks(laptop)).toBe(false);
+  });
+
+  test("don't limit the person key", async () => {
+    const { list, targets } = await known(6);
+    hold(await grow(list, [desk, renew(box)]));
+    for (const x of targets) await takeDeviceList(await grow(list, [person, revoke(x)]));
+    expect(device()!.branches).toHaveLength(6);
+    for (const x of targets) expect(await speaks(x)).toBe(false);
+  });
+
+  test("don't count when they remove nothing new", async () => {
+    const { list, targets } = await known(2);
+    hold(await grow(list, [desk, renew(box)]));
+    await takeDeviceList(await grow(list, [laptop, revoke(targets[0]!)]));
+    await takeDeviceList(await grow(list, [laptop, renew(laptop)], [laptop, revoke(targets[0]!)]));
+    expect(device()!.branches).toHaveLength(1);
+  });
+});

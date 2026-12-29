@@ -248,6 +248,47 @@ export function standingIn(lists: readonly (readonly DeviceLink[])[], pk: string
   return removals.every(Boolean) ? "paused" : "removed";
 }
 
+const BRANCHES_MAX = 16;
+const BRANCHES_PER_DEVICE = 4;
+const BY_PERSON = -1;
+
+const STANDINGS: readonly Standing[] = [null, "paused", "removed"];
+
+const rank = (lists: readonly (readonly DeviceLink[])[], pk: string): number => STANDINGS.indexOf(standingIn(lists, pk));
+
+const addedAt = (list: readonly DeviceLink[], pk: string): number => list.findIndex((l) => l.op === "add" && l.device === pk);
+
+function removersIn(kept: readonly DeviceLink[], before: readonly DeviceLink[][], branch: readonly DeviceLink[], me: string | null): number[] {
+  const shared = sharedLength(kept, branch);
+  const was = [kept, ...before];
+  const signers = branch
+    .slice(shared)
+    .filter((l) => l.op === "revoke" && (l.device === me || addedAt(kept, l.device) >= 0) && rank([...was, branch], l.device) > rank(was, l.device))
+    .map((l) => {
+      if (l.pk === l.person) return BY_PERSON;
+      const at = addedAt(kept, answersFor(branch, l.pk, shared));
+      return at < 0 ? kept.length : at;
+    });
+  return [...new Set(signers)].sort((a, b) => a - b);
+}
+
+function chargedTo(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], me: string | null): (number | null)[] {
+  return branches.reduce<(number | null)[]>((charged, b, i) => {
+    const free = removersIn(kept, branches.slice(0, i), b, me).find((s) => s === BY_PERSON || charged.filter((c) => c === s).length < BRANCHES_PER_DEVICE);
+    return [...charged, free ?? null];
+  }, []);
+}
+
+export function addBranch(kept: readonly DeviceLink[], branches: readonly DeviceLink[][], links: DeviceLink[], me: string | null = null): DeviceLink[][] | null {
+  if (branches.some((b) => continuesList(b, links))) return null;
+  const next = [...branches.filter((b) => !continuesList(links, b)), links];
+  const ages = chargedTo(kept, next, me).map((c) => c ?? Infinity);
+  if (ages.at(-1) === Infinity) return null;
+  if (next.length <= BRANCHES_MAX) return next;
+  const out = ages.lastIndexOf(Math.max(...ages));
+  return out === next.length - 1 ? null : next.filter((_, i) => i !== out);
+}
+
 export function listedComputer(list: DeviceList, pk: string, now = Date.now()): Device | null {
   const d = currentDevice(list, pk, now);
   return d && d.as === "computer" ? d : null;

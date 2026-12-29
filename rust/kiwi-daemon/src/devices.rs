@@ -438,3 +438,93 @@ pub fn standing_in(lists: &[&[Value]], pk: &str) -> Standing {
         .max()
         .unwrap_or(Standing::Listed)
 }
+
+const BRANCHES_MAX: usize = 16;
+const BRANCHES_PER_DEVICE: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Remover {
+    Person,
+    Device(usize),
+    Spent,
+}
+
+fn added_at(list: &[Value], pk: &str) -> Option<usize> {
+    list.iter()
+        .position(|l| says(l, "op") == Some("add") && says(l, "device") == Some(pk))
+}
+
+fn removers_in(kept: &[Value], before: &[&[Value]], branch: &[Value], me: &str) -> Vec<Remover> {
+    let shared = shared_length(kept, branch);
+    let was: Vec<&[Value]> = std::iter::once(kept)
+        .chain(before.iter().copied())
+        .collect();
+    let with: Vec<&[Value]> = was.iter().copied().chain([branch]).collect();
+    let mut signers: Vec<Remover> = branch[shared..]
+        .iter()
+        .filter(|l| says(l, "op") == Some("revoke"))
+        .filter(|l| {
+            says(l, "device").is_some_and(|pk| {
+                (pk == me || added_at(kept, pk).is_some())
+                    && standing_in(&with, pk) > standing_in(&was, pk)
+            })
+        })
+        .filter_map(|l| {
+            let pk = says(l, "pk")?;
+            if says(l, "person") == Some(pk) {
+                return Some(Remover::Person);
+            }
+            let at = added_at(kept, answers_for(branch, pk, shared));
+            Some(Remover::Device(at.unwrap_or(kept.len())))
+        })
+        .collect();
+    signers.sort_unstable();
+    signers.dedup();
+    signers
+}
+
+fn charged_to(kept: &[Value], branches: &[&[Value]], me: &str) -> Vec<Remover> {
+    branches
+        .iter()
+        .enumerate()
+        .fold(Vec::new(), |mut charged, (i, b)| {
+            let free = removers_in(kept, &branches[..i], b, me)
+                .into_iter()
+                .find(|s| {
+                    *s == Remover::Person
+                        || charged.iter().filter(|c| *c == s).count() < BRANCHES_PER_DEVICE
+                });
+            charged.push(free.unwrap_or(Remover::Spent));
+            charged
+        })
+}
+
+pub fn add_branch<'a>(
+    kept: &[Value],
+    branches: &[&'a [Value]],
+    links: &'a [Value],
+    me: &str,
+) -> Option<Vec<&'a [Value]>> {
+    if branches.iter().any(|b| continues_list(b, links)) {
+        return None;
+    }
+    let mut next: Vec<&[Value]> = branches
+        .iter()
+        .copied()
+        .filter(|b| !continues_list(links, b))
+        .chain([links])
+        .collect();
+    let ages = charged_to(kept, &next, me);
+    if ages.last() == Some(&Remover::Spent) {
+        return None;
+    }
+    if next.len() > BRANCHES_MAX {
+        let newest = ages.iter().max()?;
+        let out = ages.iter().rposition(|a| a == newest)?;
+        if out == next.len() - 1 {
+            return None;
+        }
+        next.remove(out);
+    }
+    Some(next)
+}

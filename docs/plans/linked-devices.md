@@ -256,8 +256,11 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
   `machine.device`, so its agents stop carrying a device claim. It keeps its seat keys: owners cut
   those. The daemon keeps no GitHub sign-in after `kiwi login`, so channel logs are its only source.
   - A list that branches off the kept one doesn't replace it, but a removal in it counts, whichever
-    list came first. The daemon keeps the branches that remove something (16 at most) beside its list
-    and works out each device's standing from all of them, so a restart changes nothing.
+    list came first. The daemon keeps the branches that remove something beside its list and works
+    out each device's standing from all of them, so a restart changes nothing.
+  - It keeps 16 branches at most, and 4 for each device that signs their removals. A signer added on
+    a branch counts as the device that added it, and only the person key's own removals have no such
+    limit. Past 16, the branch of the most recently added device makes room.
   - A removal pauses its device instead when the one that signed it, or the one that added that
     signer after the lists parted, is removed on another list. A paused computer makes no device
     claim until it is unpaired and paired again.
