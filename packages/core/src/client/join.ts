@@ -113,7 +113,8 @@ export const joinFx = {
     const { roomId, ownerFp, info: room } = yield* pinnedInfo(relay, code);
     if (!id.xpk) return yield* new MissingKey("identity has no exchange key");
     const xpk = id.xpk;
-    const sealed = JSON.stringify({ ...whole(info), ...claims });
+    const { computer: vouched, device, ...unsigned } = claims ?? {};
+    const sealed = JSON.stringify({ ...whole({ ...info, ...unsigned }), computer: vouched, device });
     const box = yield* Effect.promise(() => sealTo(room.ownerXpk, sealed, requestInfo(roomId)));
     const commit = yield* Effect.promise(async () => commitTo(roomId, id.pk, await joinNonce(id, roomId)));
     const body = yield* Effect.promise(() => sign(id, { room: roomId, xpk, box, ts: Date.now(), commit }));

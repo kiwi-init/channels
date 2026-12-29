@@ -42,8 +42,10 @@ test("two options that only half a character told apart are refused before anyth
 
 test("a request to join carries no half a character", async () => {
   const id = await generateIdentity("robin");
-  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name: "robin", display: "a\ud83d…" });
-  expect((await s.ownerCh.requests()).find((r) => r.id === requestId)?.display).toBe("a\ufffd…");
+  const { requestId } = await Channel.requestJoin(s.relay, s.code, id, { name: "robin", display: "a\ud83d…" }, { card: { note: "b\ud83d" } });
+  const request = (await s.ownerCh.requests()).find((r) => r.id === requestId);
+  expect(request?.display).toBe("a\ufffd…");
+  expect(request?.card?.note).toBe("b\ufffd");
 });
 
 test("a spec written again with the same half a character sends nothing", async () => {
