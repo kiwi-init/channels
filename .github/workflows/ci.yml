@@ -1066,16 +1066,18 @@ jobs:
     if: fromJSON(needs.plan.outputs.run)['update-keeps-mac']
     runs-on: macos-26
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE: ${{ inputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - id: versions
         name: The released app and the published version it updates to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
         run: |
-          [ -n "$RELEASE" ] || { echo "::error::release names no version: the published one to update to, like 2026.12.13-rc.2"; exit 1; }
+          [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::release must name the published version to update to, like 2026.12.13-rc.2"; exit 1; }
           stable=$(sed -n 's/^  RELEASED_STABLE: //p' .github/workflows/release-build.yml)
           [ -n "$stable" ] || { echo "::error::release-build.yml has no RELEASED_STABLE"; exit 1; }
           echo "stable=$stable" >> "$GITHUB_OUTPUT"
@@ -1088,6 +1090,7 @@ jobs:
         with:
           ref: ${{ steps.versions.outputs.stable }}
           path: released
+          persist-credentials: false
       - name: Neither app updates itself from GitHub during the test
         run: echo "127.0.0.1 github.com" | sudo tee -a /etc/hosts
       - name: Updating the released app loses no account, channel, setting or draft

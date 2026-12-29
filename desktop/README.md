@@ -150,10 +150,11 @@ already asks for:
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
 - **Updating from the released app**: `scripts/update-keeps.ts` installs the last stable Electrobun app
   (`RELEASED_STABLE` in `release-build.yml`) and makes an account, a channel, a message, three settings and a draft with
-  an image through the app's own window. It puts the new build in place with that version's own install step (on Windows,
-  the new installer), starts it twice, and fails if anything is missing. It doesn't cover the download, or the signature
-  on `SHA256SUMS`. It replaces the keychain, the app and its data and takes over the screen, so it runs only with
-  `CI=true`, on a throwaway machine.
+  a picture through the app's own window. It puts the new build in place with that version's own install step (on
+  Windows, the new installer), starts it twice, fails if anything is missing, and sends the draft. It doesn't cover the
+  search for an update, the download, or the signature on `SHA256SUMS`. It replaces the keychain, the app and its data
+  and takes over the screen, so it runs only on a machine GitHub made for one run, where Channels has never been. It
+  knows the released files by their checksums (`RELEASED_SHA256`), which change together with `RELEASED_STABLE`.
   - Linux and Windows: the job `update-keeps` in `release-build.yml`. Publishing waits for it.
   - Mac: by hand, between two published versions, because only a signed app can read what the released one kept in the
     keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.13-rc.2`. No release waits for it.

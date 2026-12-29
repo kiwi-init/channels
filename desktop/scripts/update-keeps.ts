@@ -1,24 +1,31 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { chromium, type Page } from "playwright-core";
+import { chromium, type Locator, type Page } from "playwright-core";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
+import { legacyDirs, LEGACY_NAMES } from "../src/legacy-store.ts";
 import { keychainKey, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
 import { shellDataDir } from "../src/store-sealed.ts";
 import { signedLikeThisApp } from "../src/signer.ts";
 import { RELEASE_ID } from "./bundle-ids.ts";
+import { blocksOff, madePicture } from "./update-keeps/picture.ts";
 import desktopPackage from "../package.json" with { type: "json" };
 
 const USAGE = "usage: bun desktop/scripts/update-keeps.ts <the released app's file> <the new app's file> <a checkout of the released version> <a folder for screenshots>";
 const [oldFile, newFile, released, shots] = process.argv.slice(2).map((f) => path.resolve(f));
 if (!oldFile || !newFile || !released || !shots) throw new Error(USAGE);
 
+const RELEASED_SHA256: Record<string, string> = {
+  "Channels-2026.12.12-linux-x86_64.AppImage": "cc50aac5df1ec20e1d656fb00c53122d5ac0280e32d94385d0d562edc8d89fbd",
+  "Channels-2026.12.12-mac-arm64.zip": "215c8029f6a75c3420241db87a4d5ed13753b08c4a78247890420c317ac36031",
+  "Channels-2026.12.12-windows-x64-Setup.zip": "5b71e42d49c14f1f7b335b070faa3f5b2e28bc3bb37528911661ad0452d6ab64",
+};
 const NAME = "ana";
 const CHANNEL = "garden";
 const SAID = "water the tulips";
@@ -27,14 +34,36 @@ const STARTS = [
   { name: "3-first-start", port: 9333, look: [] },
   { name: "4-second-start", port: 9334, look: ["--v2"] },
 ];
-const PICTURE = fileURLToPath(new URL("../build/icons/256x256.png", import.meta.url));
-const PICTURE_WIDTH = 256;
 const CHOSEN = ["Dark", "Lato", "Large"];
 
 const version = desktopPackage.version;
 const home = os.homedir();
 const dataDir = shellDataDir(RELEASE_ID, "stable");
+
+if (process.env["CI"] !== "true" || process.env["GITHUB_ACTIONS"] !== "true" || process.env["RUNNER_ENVIRONMENT"] !== "github-hosted")
+  throw new Error("this replaces the keychain, the app and its data, so it runs only on a machine GitHub made for one run");
+
+const localAppData = process.env["LOCALAPPDATA"] ?? path.join(home, "AppData", "Local");
+
+function installPlace(): string {
+  if (process.platform === "darwin") return "/Applications/Channels.app";
+  if (process.platform === "win32") return path.join(localAppData, "Programs", "Channels");
+  return path.join(home, "Applications", "Channels.AppImage");
+}
+
+const installed = installPlace();
+const already = [installed, path.dirname(dataDir), path.join(home, ".kiwi"), path.join(home, ".channels"), ...legacyDirs(process.platform).map((d) => d.dir)].filter((p) => fs.existsSync(p));
+const items = [...["Channels", RELEASE_ID].map((service) => ({ service, name: "store-key" })), ...LEGACY_NAMES.map((name) => ({ service: `${name} Safe Storage`, name: `${name} Key` }))];
+for (const item of items) if (await Bun.secrets.get(item)) already.push(`the keychain item ${item.service}`);
+if (already.length) throw new Error(`Channels has been on this machine, and this never touches a person's own data: ${already.join(", ")}`);
+
+const sum = createHash("sha256").update(fs.readFileSync(oldFile)).digest("hex");
+if (sum !== RELEASED_SHA256[path.basename(oldFile)]) throw new Error(`${path.basename(oldFile)} isn't a released file this script knows by its checksum: its sha256 is ${sum}`);
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "update-keeps-"));
+const picture = madePicture();
+const pictureFile = path.join(tmp, "picture.png");
+fs.writeFileSync(pictureFile, picture.png);
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const say = (line: string) => console.log(`update-keeps: ${line}`);
 
@@ -164,7 +193,7 @@ async function sameName(appImage?: string): Promise<void> {
 }
 
 function linux(): Desk {
-  const image = path.join(home, "Applications", "Channels.AppImage");
+  const image = installed;
   const sandbox = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
   return {
     hands: () => ["/usr/bin/python3", helper("hands-linux.py")],
@@ -194,7 +223,7 @@ function linux(): Desk {
 }
 
 function mac(): Desk {
-  const app = "/Applications/Channels.app";
+  const app = installed;
   const keychain = path.join(tmp, "update-keeps.keychain-db");
   const teamOf = (at: string): string | null => /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(must("codesign", ["-dv", at], "reading the signature"))?.[1] ?? null;
   const stage = path.join(tmp, "stage");
@@ -206,7 +235,6 @@ function mac(): Desk {
       return [bin];
     },
     install: async () => {
-      if (fs.existsSync(app)) throw new Error(`${app} is already here: this runs only on a machine without Channels`);
       must("ditto", ["-x", "-k", oldFile!, "/Applications"], "installing the released app");
       fs.mkdirSync(stage);
       must("ditto", ["-x", "-k", newFile!, stage], "unpacking the update");
@@ -248,9 +276,8 @@ function mac(): Desk {
 }
 
 function windows(): Desk {
-  const local = process.env["LOCALAPPDATA"] ?? path.join(home, "AppData", "Local");
-  const old = path.join(local, RELEASE_ID, "stable", "app", "bin", "launcher.exe");
-  const next = path.join(local, "Programs", "Channels", "Channels.exe");
+  const old = path.join(localAppData, RELEASE_ID, "stable", "app", "bin", "launcher.exe");
+  const next = path.join(installed, "Channels.exe");
   const setup = (zip: string, name: string): string => {
     const dir = path.join(tmp, name);
     must("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${dir}'`], `unpacking ${path.basename(zip)}`);
@@ -317,7 +344,7 @@ async function liveInTheOldApp(hands: Hands): Promise<string> {
   await hands.shot("1-released-settings");
   await hands.press("button", new RegExp(`^${CHANNEL}$`));
   await hands.write(/^Message$/, DRAFT);
-  await hands.ask({ do: "copy", file: PICTURE });
+  await hands.ask({ do: "copy", file: pictureFile });
   await later(500);
   await hands.ask({ do: "key", key: "paste" });
   await hands.find("button", /^Remove /);
@@ -348,6 +375,9 @@ async function newPage(port: number): Promise<Page> {
 
 const openChannel = (page: Page): Promise<void> => page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: CHANNEL }).first().click({ timeout: 10_000 });
 
+const showsThePicture = (img: Locator): Promise<true> =>
+  until("the picture shown never had the colours of the one that was pasted", 10_000, async () => ((await blocksOff(img, picture, 10_000)) === 0 ? true : null));
+
 async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   const gone: string[] = [];
   const check = async (what: string, look: () => Promise<unknown>): Promise<void> => {
@@ -364,15 +394,15 @@ async function lost(page: Page, key: string, shot: string): Promise<string[]> {
   await check("the channel", () => openChannel(page));
   await check("the message in it", () => page.getByRole("main").getByText(SAID, { exact: true }).first().waitFor(ms));
   await check("the draft's text", () => until("the composer never held the draft", ms.timeout, async () => ((await box.inputValue(ms)) === DRAFT ? true : null)));
-  await check("the draft's image", async () => {
-    const width = await page
-      .locator("li")
-      .filter({ has: page.getByRole("button", { name: /^Remove / }) })
-      .locator("img")
-      .first()
-      .evaluate((img) => (img as HTMLImageElement).decode().then(() => (img as HTMLImageElement).naturalWidth), undefined, ms);
-    if (width !== PICTURE_WIDTH) throw new Error(`it is ${width} pixels wide, not ${PICTURE_WIDTH}`);
-  });
+  await check("the draft's image", () =>
+    showsThePicture(
+      page
+        .locator("li")
+        .filter({ has: page.getByRole("button", { name: /^Remove / }) })
+        .locator("img")
+        .first(),
+    ),
+  );
   await page.screenshot({ path: path.join(shots!, `${shot}-channel.png`) });
   await page.getByRole("button", { name: "Settings", exact: true }).first().click(ms);
   await check("the account's name", () => page.getByRole("listitem").filter({ hasText: /^Name/ }).getByText(NAME, { exact: true }).waitFor(ms));
@@ -388,7 +418,9 @@ async function lost(page: Page, key: string, shot: string): Promise<string[]> {
 async function sendsTheDraft(page: Page): Promise<void> {
   await openChannel(page);
   await page.getByRole("button", { name: "Send", exact: true }).click({ timeout: 10_000 });
-  await page.getByRole("main").getByText(DRAFT, { exact: true }).first().waitFor({ timeout: 15_000 });
+  const sent = page.getByRole("main").locator("article:not(.is-pending):not(.is-failed)").filter({ hasText: DRAFT }).first();
+  await sent.waitFor({ timeout: 15_000 });
+  await showsThePicture(sent.locator("img").first());
   await until("the composer never emptied after the draft was sent", 10_000, async () => ((await page.getByRole("textbox", { name: "Message", exact: true }).inputValue()) === "" ? true : null));
 }
 
@@ -397,8 +429,6 @@ function logs(): void {
   for (const f of [path.join(tmp, "apps.log"), path.join(dataDir, "main.log"), main]) if (fs.existsSync(f)) console.log(`--- ${f}\n${fs.readFileSync(f, "utf8").split("\n").slice(-40).join("\n")}`);
 }
 
-if (process.env["CI"] !== "true") throw new Error("this replaces the keychain, the app and its data, so it runs only on a throwaway machine: set CI=true to say this is one");
-if (fs.existsSync(dataDir)) throw new Error(`${dataDir} is already here: this runs only on a machine without Channels, so it never touches a person's own data`);
 fs.mkdirSync(shots, { recursive: true });
 const desk = process.platform === "darwin" ? mac() : process.platform === "win32" ? windows() : linux();
 const relayData = path.join(tmp, "relay");
@@ -423,7 +453,7 @@ try {
     if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${name})`);
     if (name === STARTS.at(-1)?.name) {
       await sendsTheDraft(page);
-      say("the draft that came over was sent with the account that came over");
+      say("the draft that came over was sent, picture included, with the account that came over");
     }
     await close(desk.newMain, "the new app");
   }
