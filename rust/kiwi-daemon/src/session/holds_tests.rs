@@ -149,7 +149,7 @@ impl World {
         };
         Seat {
             world: self,
-            session: Session::new("ch", self.dir.path().to_path_buf(), access),
+            session: Session::without_key_file("ch", self.dir.path().to_path_buf(), access),
             name: session.into(),
         }
     }

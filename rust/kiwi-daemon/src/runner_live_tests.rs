@@ -267,7 +267,7 @@ impl Channel {
             keys: json!({ "0": self.key }).as_object().cloned().unwrap(),
             id: id.clone(),
         };
-        Session::new("ch", home.to_path_buf(), access)
+        Session::without_key_file("ch", home.to_path_buf(), access)
     }
 }
 
