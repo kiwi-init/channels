@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { nativeMenuAllowed, selectedOnPage } from "~/kit/native-menu"
+import { nativeMenuAllowed, selectedOnPage, selectionAtPress } from "~/kit/native-menu"
 
 const el = (inField: boolean) => ({ closest: (selector: string) => (inField && selector.includes("textarea") ? {} : null) })
 
@@ -35,5 +35,22 @@ describe("the browser's own right-click menu (#1002)", () => {
 
   test("the menu key, which presses nowhere, takes what is selected", () => {
     expect(selectedOnPage(selection(false, "some words"))).toBe("some words")
+  })
+
+  test("the menu key forgets an earlier press, and takes what is selected now", () => {
+    const heard: Partial<Record<string, (e: MouseEvent) => void>> = {}
+    let now = selection(true, "")
+    const selected = selectionAtPress({ getSelection: () => now as unknown as Selection, addEventListener: (type, fn) => void (heard[type] = fn) })
+    const press = (button: number) => heard.mousedown?.({ button, clientX: 150, clientY: 60 } as MouseEvent)
+    press(2)
+    now = selection(false, "new words")
+    expect(selected()).toBe("")
+    heard.keydown?.({} as MouseEvent)
+    expect(selected()).toBe("new words")
+    press(2)
+    now = selection(true, "")
+    expect(selected()).toBe("new words")
+    press(0)
+    expect(selected()).toBe("")
   })
 })
