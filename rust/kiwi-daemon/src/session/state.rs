@@ -8,6 +8,7 @@ use super::cache::Change;
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
+use super::unopened::Unopened;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
@@ -106,9 +107,9 @@ pub struct Session {
     pub home: PathBuf,
     pub access: Access,
     pub reader: Reader,
-    log: Option<Vec<Message>>,
+    pub(super) log: Option<Vec<Message>>,
     saved: i64,
-    held: i64,
+    pub(super) held: i64,
     owed: i64,
     pub(crate) base: Option<Arc<FoldBase>>,
     partial: bool,
@@ -141,6 +142,10 @@ pub struct Session {
     changes_at: Option<u64>,
     pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
+    pub(super) unopened: Unopened,
+    pub(super) history: u64,
+    keys: Option<PathBuf>,
+    start_missing: bool,
     kept: Option<Kept>,
 }
 
@@ -187,6 +192,7 @@ impl Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
         Session {
             alias: alias.to_string(),
+            keys: Some(home.clone()),
             home,
             access,
             reader,
@@ -218,8 +224,18 @@ impl Session {
             head: None,
             changes_at: None,
             behind: Behind::default(),
+            unopened: Unopened::default(),
+            history: 0,
+            start_missing: false,
             kept: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_key_file(alias: &str, home: PathBuf, access: Access) -> Session {
+        let mut session = Session::new(alias, home, access);
+        session.keys = None;
+        session
     }
 
     pub fn me(&self) -> &str {
@@ -276,10 +292,15 @@ impl Session {
     fn took(&mut self, messages: &[Message], head: i64) {
         let letter = self.reader.letters.range(..=head).next_back();
         let letter = letter.map_or(0, |(seq, _)| *seq);
-        self.held = self.held.max(last_seq(messages)).max(letter);
+        let closed = self.unopened.read_to(head);
+        self.held = self.held.max(last_seq(messages)).max(letter).max(closed);
     }
 
     fn shared_form(&self, log: &[Message], above: i64) -> Vec<Value> {
+        to_values(&self.shared_rows(log, above))
+    }
+
+    pub(super) fn shared_rows(&self, log: &[Message], above: i64) -> Vec<Message> {
         let start = log.partition_point(|m| m.seq <= above);
         let mut out = public_view(&log[start..]);
         out.extend(
@@ -290,7 +311,7 @@ impl Session {
                 .map(|(_, m)| m.clone()),
         );
         out.sort_by_key(|m| m.seq);
-        to_values(&out)
+        out
     }
 
     fn covers_sealed(&self) -> bool {
@@ -307,7 +328,7 @@ impl Session {
         }
     }
 
-    fn cached(&mut self, store: &Store) -> Result<(), Refusal> {
+    pub(super) fn cached(&mut self, store: &Store) -> Result<(), Refusal> {
         if self.log.is_some() {
             return Ok(());
         }
@@ -316,6 +337,8 @@ impl Session {
             self.log = Some(Vec::new());
             return Ok(());
         };
+        self.history = loaded.history;
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
@@ -327,7 +350,10 @@ impl Session {
             .base
             .and_then(|b| kiwi_core::base_wire::base_from_wire(&b));
         self.outgrown = outgrown_cache(&cached, base.as_ref());
-        if self.outgrown && store.log_change(&room, Change::Clear).unwrap_or(false) {
+        if self.outgrown
+            && let Ok(Some(history)) = store.log_clear(&room)
+        {
+            self.history = history;
             self.outgrown = false;
             self.log = Some(Vec::new());
             return Ok(());
@@ -340,16 +366,21 @@ impl Session {
                 .map(one_copy);
             self.partial |= self.covers_sealed();
         }
-        let mut settled: Vec<Message> = Vec::with_capacity(cached.len());
-        for m in cached {
+        self.log = Some(self.open_rows(cached));
+        self.recall_unopened(loaded.unopened);
+        Ok(())
+    }
+
+    pub(super) fn open_rows(&mut self, rows: Vec<Message>) -> Vec<Message> {
+        let mut settled: Vec<Message> = Vec::with_capacity(rows.len());
+        for m in rows {
             if !m.op().is_some_and(|op| op.starts_with("room.")) {
                 settled.push(m);
             } else if let Some(m) = self.reader.unseal(m) {
                 settled.push(self.reader.settle(&m));
             }
         }
-        self.log = Some(settled);
-        Ok(())
+        settled
     }
 
     /// history.ts openRooms: a base's rooms learned, and its private rooms opened for us.
@@ -383,6 +414,7 @@ impl Session {
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
+        self.unopened.add(&page.unopened, self.access.epoch);
         out
     }
 
@@ -421,6 +453,7 @@ impl Session {
             return;
         }
         self.saved = self.held;
+        self.start_missing = false;
         self.base = None;
         self.partial = false;
         self.behind.rebuilt();
@@ -432,6 +465,7 @@ impl Session {
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
         self.cached(store)?;
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.replay_private(store, now).await;
         let room = self.room();
         if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
@@ -448,12 +482,14 @@ impl Session {
                 self.behind.rebuilt();
                 self.outgrown = false;
                 self.saved = self.held;
+                self.start_missing = false;
                 self.log = Some(whole);
             } else {
                 self.held = before;
                 self.refused = true;
             }
         }
+        self.read_again(store, now).await;
         let log = self.log.clone().unwrap_or_default();
         let floor = self.base.as_ref().map(|b| b.n).unwrap_or(0);
         let letter = self.reader.letters.range(floor + 1..).next();
@@ -465,7 +501,9 @@ impl Session {
             .chain(letter.map(|(seq, _)| *seq))
             .min();
         let held_to = self.held;
-        let holed = first.is_some_and(|f| f > floor + 1);
+        let passed = self.unopened.passed_from(floor, held_to);
+        let start = first.into_iter().chain(passed).min();
+        let holed = start.is_some_and(|f| f > floor + 1);
         // state.ts `current`: the room's head says the log already holds everything. Only
         // then is the log trusted without a /messages read; otherwise every command reads
         // history, and the relay answers "too many history reads" at 120 a minute. The
@@ -505,7 +543,7 @@ impl Session {
                 .or(fetched.as_ref())
                 .map(|b| b.n)
                 .unwrap_or(0);
-            let hole = first.is_some_and(|f| f > floor + 1);
+            let hole = start.is_some_and(|f| f > floor + 1);
             let from = if hole { floor } else { held_to.max(floor) };
             let page = match whole {
                 Some((w, head)) if from == 0 => (w, None, head),
@@ -539,10 +577,7 @@ impl Session {
                     by_seq.insert(m.seq, m);
                 }
                 next = by_seq.into_values().collect();
-                let low = self.base.as_ref().map_or(0, |b| b.n);
-                let rows = self.shared_form(&next, low);
-                let _ = store.log_change(&room, Change::Merge { rows: &rows });
-                self.saved = self.held;
+                self.start_missing = true;
             } else {
                 let top = last_seq(&next);
                 next.extend(fresh_msgs.into_iter().filter(|m| m.seq > top));
@@ -551,11 +586,26 @@ impl Session {
             self.fetched = true;
         }
         let log = self.log.clone().unwrap_or_default();
-        let unsaved = self.shared_form(&log, self.saved);
-        if !unsaved.is_empty() {
-            let _ = store.log_append(&room, &unsaved);
+        if !self.note_waiting(store) {
+            return Ok(log);
+        }
+        let above = match self.start_missing {
+            true => self.base.as_ref().map_or(0, |b| b.n),
+            false => self.saved,
+        };
+        let rows = self.shared_form(&log, above);
+        if !rows.is_empty() {
+            let done = match self.start_missing {
+                true => store.log_change(&room, Change::Merge { rows: &rows }),
+                false => store.log_append(&room, &rows),
+            };
+            if !done.unwrap_or(false) {
+                return Ok(log);
+            }
             self.saved = self.held;
         }
+        self.start_missing = false;
+        self.keep_reopened(store, &log);
         Ok(log)
     }
 
@@ -731,7 +781,8 @@ impl Session {
                 .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
         {
             self.healed = true;
-            let _ = store.log_change(&self.room(), Change::DropBase);
+            let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
+            let _ = ours.log_change(&self.room(), Change::DropBase);
             self.base = None;
             self.behind.rebuilt();
             self.look_again();
@@ -788,6 +839,7 @@ impl Session {
             .map(|m| m.seq)
             .into_iter()
             .chain(self.reader.letters.keys().next().copied())
+            .chain(self.unopened.holds_trim(self.held))
             .min()
             .unwrap_or(i64::MAX);
         let cut = (above.len() - CACHE_KEEP).min(above.partition_point(|m| m.seq < sealed_at));
@@ -815,6 +867,7 @@ impl Session {
         }
         let base = kiwi_core::base_wire::to_wire(&older);
         store
+            .written_by(&self.access.id, self.history, self.keys.as_deref())
             .log_change(&self.room(), Change::Trim { base: &base })
             .ok()
             .filter(|done| *done)?;
@@ -834,8 +887,10 @@ impl Session {
             .cloned()
             .collect();
         let (dropped, kept) = unread.split_at(unread.len().saturating_sub(UNREAD_KEPT));
-        self.behind
-            .trimmed(since, read_to, dropped.last().map(|m| m.seq));
+        let dropped = dropped.last().map(|m| m.seq);
+        let dropped = dropped.max(self.unopened.trimmed(older.n));
+        let kept = &kept[kept.partition_point(|m| Some(m.seq) <= dropped)..];
+        self.behind.trimmed(since, read_to, dropped);
         let mut next: Vec<Message> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
         self.base = Some(one_copy(older));
@@ -899,7 +954,11 @@ impl Session {
             messages: unread,
             state,
             since,
-            held: held_below.into_iter().chain(held).min(),
+            held: held_below
+                .into_iter()
+                .chain(held)
+                .chain(self.unopened.first_after(since))
+                .min(),
             gone,
             open,
             delivery: d.clone(),
@@ -985,7 +1044,7 @@ impl Session {
     }
 }
 
-fn to_values(ms: &[Message]) -> Vec<Value> {
+pub(super) fn to_values(ms: &[Message]) -> Vec<Value> {
     ms.iter()
         .filter_map(|m| serde_json::to_value(m).ok())
         .collect()
@@ -1175,13 +1234,13 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: id.clone(),
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access.clone());
         let log = s.sync(&store, 5_000).await.unwrap();
         assert_eq!(log.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(store.log_last("ROOM").unwrap(), 3);
 
         // A second session starts from the cache, and the relay has nothing newer.
-        let mut again = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut again = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let log = again.sync(&store, 5_000).await.unwrap();
         assert_eq!(log.len(), 3);
         let state = again.fold(&log, &Roster::default(), 5_000);
@@ -1294,7 +1353,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 1).unwrap();
         let d = kiwi_core::agent_state::Delivery::default();
         let u = s.unread(&store, 5_000, &d).await.unwrap();
@@ -1353,7 +1412,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let got = s
             .await_replies(&store, 1, 1, std::time::Duration::from_secs(3))
             .await
@@ -1410,7 +1469,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
         assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), (1, false));
         server.abort();
@@ -1433,7 +1492,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access.clone());
         s.state(&store, 5_000).await.unwrap();
         let state = s.react(&store, 1, Some("👍")).await.unwrap();
         assert!(serde_json::to_string(&state).unwrap().contains("👍"));
@@ -1450,7 +1509,7 @@ pub(crate) mod tests {
         // Another session reads it from the relay.
         let other_dir = tempfile::tempdir().unwrap();
         let other_store = Store::memory().unwrap();
-        let mut other = Session::new("ch", other_dir.path().to_path_buf(), access);
+        let mut other = Session::without_key_file("ch", other_dir.path().to_path_buf(), access);
         let view = other.state(&other_store, 6_000).await.unwrap();
         assert!(
             serde_json::to_string(&view.state.facts)
@@ -1498,7 +1557,7 @@ pub(crate) mod tests {
                 keys: json!({"0": self.key}).as_object().cloned().unwrap(),
                 id: id.clone(),
             };
-            Session::new("ch", self.dir.path().to_path_buf(), access)
+            Session::without_key_file("ch", self.dir.path().to_path_buf(), access)
         }
 
         async fn look(&self, id: &kiwi_proto::Identity, store: &Store) -> View {
@@ -1701,6 +1760,29 @@ pub(crate) mod tests {
             outside,
             dir: tempfile::tempdir().unwrap(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_letter_another_agent_here_recovered_is_opened_by_its_member() {
+        use kiwi_proto::crypto::{new_channel_key, open, seal};
+        let mut r = private_room(1, 1).await;
+        let newer = new_channel_key();
+        let part = |k: &str| r.envs[2][k].as_str().unwrap();
+        let letter = open(&r.key, "ROOM", part("iv"), part("ct")).unwrap();
+        let s = seal(&newer, "ROOM", &letter, false).unwrap();
+        r.envs[2] = json!({"seq": 3, "ts": 1003, "e": 1, "iv": s.iv, "ct": s.ct});
+        r.serve(1, Value::Null).await;
+        let store = r.store("kiwi.db");
+        let read = |view: &View| view.messages.iter().any(|m| m.body == LETTER);
+
+        let mut wren = r.session(&r.inside);
+        assert!(!read(&wren.state(&store, 50_000).await.unwrap()));
+        let mut finch = r.session(&r.outside);
+        finch.access.keys.insert("1".into(), json!(newer));
+        finch.access.epoch = 1;
+        assert!(!read(&finch.state(&store, 50_000).await.unwrap()));
+        r.server.abort();
+        assert!(read(&wren.state(&store, 50_000).await.unwrap()));
     }
 
     fn private_text_in(view: &View, me: &str) -> Vec<String> {
@@ -2408,19 +2490,17 @@ pub(crate) mod tests {
         let newer = kiwi_core::base_wire::to_wire(&r.base(false, 8).await);
         let public = public_view(&view.messages[..1]);
         let public = to_values(&public);
-        let changes: Vec<(&str, Change)> = vec![
-            (
-                "replay",
-                Change::Replay {
-                    head: 1,
-                    rows: &public,
-                },
-            ),
-            ("merge", Change::Merge { rows: &public }),
-            ("trim", Change::Trim { base: &newer }),
-            ("keep base", Change::KeepBase { base: &newer }),
-            ("drop base", Change::DropBase),
-            ("clear", Change::Clear),
+        let replay = Change::Replay {
+            head: 1,
+            rows: &public,
+        };
+        let changes: Vec<(&str, Option<Change>)> = vec![
+            ("replay", Some(replay)),
+            ("merge", Some(Change::Merge { rows: &public })),
+            ("trim", Some(Change::Trim { base: &newer })),
+            ("keep base", Some(Change::KeepBase { base: &newer })),
+            ("drop base", Some(Change::DropBase)),
+            ("clear", None),
         ];
         for (name, change) in changes {
             for with_base in [false, true] {
@@ -2430,7 +2510,10 @@ pub(crate) mod tests {
                 store
                     .older_version_wrote("ROOM", &rows, with_base.then_some(&private))
                     .unwrap();
-                store.log_change("ROOM", change).unwrap();
+                match change {
+                    Some(change) => assert!(store.log_change("ROOM", change).is_ok()),
+                    None => assert!(store.log_clear("ROOM").unwrap().is_none()),
+                }
                 store.log_append("ROOM", &rows).unwrap();
                 let left = store.log_load(r.dir.path(), "ROOM").unwrap();
                 assert!(left.aside, "{name}");
@@ -2498,8 +2581,7 @@ pub(crate) mod tests {
         assert_eq!(store.log_last("OTHER").unwrap(), 1);
         let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
         assert!(aside.contains(PRIVATE_ASK));
-        std::fs::create_dir_all(&seats).unwrap();
-        std::fs::write(seats.join("wren.json"), json!({"name": "wren"}).to_string()).unwrap();
+        super::super::join::save_identity(&home, "ROOM", &r.inside).unwrap();
         r.serve(1, Value::Null).await;
         reads_it(&r.look(&r.inside, &store).await);
         assert!(!store.log_aside("ROOM").unwrap());
