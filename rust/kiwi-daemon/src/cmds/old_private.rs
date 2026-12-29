@@ -11,9 +11,24 @@ const HOW: &str = "kiwi doctor --old-private --delete";
 const NOT_AN_AGENT: &str = "an agent can't delete old private messages: ask the person to run kiwi doctor --old-private --delete";
 const WHY: &str =
     "Kiwi can't be sure that the relay still has all of these, so this may be the only copy.";
-const UNFINISHED: &str = "Old private messages were deleted, but cleaning up after them isn't finished: their text may still be in Kiwi's files on this computer. Kiwi tries again when it starts, and each time you run kiwi doctor --old-private.";
+const UNFINISHED: &str = "Cleaning up after deleted private messages isn't finished: their text may still be in Kiwi's files on this computer. Kiwi goes on by itself while its daemon runs, and each time you run kiwi doctor --old-private.";
 const CHANGED: &str = "nothing was deleted: the set-aside messages changed since they were listed, so look again first";
 const BY_ITSELF: &str = "In a channel you are still in, Kiwi removes them by itself once it has loaded all of them again.";
+
+const BUSY: &str = "a cleanup is already running, so nothing was deleted: try again in a moment";
+const LEFT: &str = "deleted the old private messages that were listed. Others are set aside on this computer now: to see them, kiwi doctor --old-private";
+
+fn shown(c: &CmdParams) -> Option<&str> {
+    c.args.get("shown").and_then(Value::as_str)
+}
+
+pub fn confirmed(c: &CmdParams) -> bool {
+    c.args.get("delete").and_then(Value::as_bool) == Some(true) && shown(c).is_some()
+}
+
+fn refused(text: &str, why: &str) -> Out {
+    Ok(json!({ "text": text, "data": { "deleted": false, why: true }, "exit": 1 }))
+}
 
 pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool) -> Out {
     let said = |k: &str| c.args.get(k).and_then(Value::as_bool) == Some(true);
@@ -30,24 +45,27 @@ pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool) -> Out 
         }
         return done(listed(&copies, &names, asking), shown);
     }
-    let Some(shown) = c.args.get("shown").and_then(Value::as_str) else {
+    let Some(shown) = shown(c) else {
         return Err(fail(format!(
             "a person has to confirm this: run {HOW} in a terminal, or open Settings, Agents in the Channels app"
         )));
     };
     match store.delete_copies(home, shown) {
-        Ok(Gone::Deleted { finished: true }) => done(
-            "deleted: no old private messages are set aside on this computer any more",
-            json!({ "deleted": true, "finished": true }),
-        ),
-        Ok(Gone::Deleted { finished: false }) => {
-            done(UNFINISHED, json!({ "deleted": true, "finished": false }))
+        Ok(Gone::Deleted { finished, left }) => {
+            let mut said = vec![match left {
+                true => LEFT,
+                false => "deleted: no old private messages are set aside on this computer any more",
+            }];
+            if !finished {
+                said.push(UNFINISHED);
+            }
+            done(
+                said.join("\n"),
+                json!({ "deleted": true, "finished": finished, "left": left }),
+            )
         }
-        Ok(Gone::Changed) => Ok(json!({
-            "text": CHANGED,
-            "data": { "deleted": false, "changed": true },
-            "exit": 1,
-        })),
+        Ok(Gone::Changed) => refused(CHANGED, "changed"),
+        Ok(Gone::Busy) => refused(BUSY, "busy"),
         Err(e) => Err(fail(format!("nothing was deleted: {e}"))),
     }
 }
@@ -108,9 +126,10 @@ fn row(r: &SetAside, names: &BTreeMap<String, String>, zone: &TimeZone) -> Strin
 
 fn listed(copies: &Copies, names: &BTreeMap<String, String>, asking: bool) -> String {
     if copies.rooms.is_empty() {
+        let none = "no old private messages are set aside on this computer";
         return match copies.unfinished {
-            true => UNFINISHED.into(),
-            false => "no old private messages are set aside on this computer".into(),
+            true => format!("{none}\n{UNFINISHED}"),
+            false => none.into(),
         };
     }
     let zone = TimeZone::system();
@@ -246,7 +265,10 @@ mod tests {
         let said = k
             .run(json!({"oldPrivate": true, "delete": true, "shown": mark}))
             .unwrap();
-        assert_eq!(said["data"], json!({"deleted": true, "finished": true}));
+        assert_eq!(
+            said["data"],
+            json!({"deleted": true, "finished": true, "left": false})
+        );
         assert!(k.list()["data"]["copies"].as_array().unwrap().is_empty());
         assert!(!k.aside_file().exists() && !k.on_disk());
         assert!(!k.store.log_aside("R1").unwrap());
@@ -364,7 +386,10 @@ mod tests {
         let taken = k.home.path().join("cache/deleting-R2.jsonl.aside");
         std::fs::create_dir(&taken).unwrap();
         let said = k.run(args).unwrap();
-        assert_eq!(said["data"], json!({"deleted": true, "finished": false}));
+        assert_eq!(
+            said["data"],
+            json!({"deleted": true, "finished": false, "left": true})
+        );
         assert!(said["text"].as_str().unwrap().contains("isn't finished"));
         assert_eq!(k.list()["data"]["unfinished"], true);
 
@@ -394,7 +419,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             k.run(args).unwrap()["data"],
-            json!({"deleted": true, "finished": false})
+            json!({"deleted": true, "finished": false, "left": false})
         );
         reader.execute_batch("COMMIT").unwrap();
         assert_eq!(k.list()["data"]["unfinished"], false);
@@ -407,8 +432,14 @@ mod tests {
         let args = yes(&k);
         let taken = k.home.path().join("cache/deleting-R2.jsonl.aside");
         std::fs::write(&taken, "other words").unwrap();
-        k.run(args).unwrap();
+        let said = k.run(args).unwrap();
+        assert_eq!(
+            said["data"],
+            json!({"deleted": true, "finished": true, "left": true})
+        );
+        assert!(!said["text"].as_str().unwrap().contains("no old private"));
         assert_eq!(cached(&k), ["R2.jsonl.aside.1"]);
+        assert_eq!(k.list()["data"]["copies"].as_array().unwrap().len(), 1);
         let put_back = k.home.path().join("cache/R2.jsonl.aside.1");
         assert_eq!(std::fs::read_to_string(put_back).unwrap(), "other words");
     }
@@ -436,6 +467,160 @@ mod tests {
         assert_eq!(cached(&k), own);
         assert!(!k.store.log_load(k.home.path(), "R2").unwrap().aside);
         assert_eq!(cached(&k), own);
+    }
+
+    #[test]
+    fn an_unreadable_note_deletes_nothing_and_hides_nothing() {
+        let k = Kept::with_copies();
+        k.store
+            .with(|db| {
+                db.execute_batch(
+                    "INSERT INTO docs (ns, key, value, updated) VALUES ('log-aside-going', 'files', '[[', 1)",
+                )
+            })
+            .unwrap();
+        let taken = k.home.path().join("cache/deleting-R5.jsonl.aside");
+        std::fs::write(&taken, "nobody listed me").unwrap();
+        let list = k.list();
+        assert_eq!(list["data"]["unfinished"], true);
+        assert_eq!(list["data"]["copies"].as_array().unwrap().len(), 3);
+        assert_eq!(cached(&k), ["R2.jsonl.aside", "R5.jsonl.aside"]);
+        assert!(!k.store.log_load(k.home.path(), "R5").unwrap().aside);
+        assert_eq!(cached(&k), ["R2.jsonl.aside", "R5.jsonl.aside"]);
+        k.run(yes(&k)).unwrap();
+        assert!(cached(&k).is_empty() && !k.on_disk());
+        assert_eq!(k.list()["data"]["unfinished"], false);
+    }
+
+    fn ask_alone(home: &Path, args: Value) -> Out {
+        let c = CmdParams {
+            path: vec!["doctor".into()],
+            args: args.as_object().cloned().unwrap(),
+            ..CmdParams::default()
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(super::super::tools::old_private(home, None, &c))
+    }
+
+    fn delete_alone(home: &Path) -> Out {
+        let list = ask_alone(home, json!({"oldPrivate": true}))?;
+        let mark = &list["data"]["mark"];
+        ask_alone(
+            home,
+            json!({"oldPrivate": true, "delete": true, "shown": mark}),
+        )
+    }
+
+    #[test]
+    fn the_other_process() {
+        if let Some(home) = std::env::var_os("CLEANUP_CHILD") {
+            let home = Path::new(&home);
+            let said = delete_alone(home).unwrap();
+            std::fs::write(home.join("said"), said["data"].to_string()).unwrap();
+        }
+    }
+
+    fn other_process(home: &Path, env: &str, step: &str) -> std::process::Child {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["cmds::old_private::tests::the_other_process", "--exact"])
+            .env("CLEANUP_CHILD", home)
+            .env(env, step)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    const STEPS: [&str; 6] = [
+        "noted",
+        "taken",
+        "removed",
+        "compacted",
+        "emptied",
+        "cleared",
+    ];
+
+    #[test]
+    fn a_process_that_stops_after_any_step_leaves_a_job_that_can_be_finished() {
+        for step in STEPS {
+            for files_only in [false, true] {
+                let mut k = Kept::with_copies();
+                let home = k.home.path().to_path_buf();
+                if files_only {
+                    k.store = Store::memory().unwrap();
+                    for f in ["kiwi.db", "kiwi.db-wal", "kiwi.db-shm"] {
+                        let _ = std::fs::remove_file(home.join(f));
+                    }
+                }
+                let what = format!("{step}, files only: {files_only}");
+                let first = other_process(&home, "CLEANUP_STOP_AFTER", step).wait();
+                assert_eq!(first.unwrap().code(), Some(7), "{what}");
+                other_process(&home, "CLEANUP_STOP_AFTER", step)
+                    .wait()
+                    .unwrap();
+                k.store = Store::open(&home.join("kiwi.db")).unwrap();
+                assert!(k.store.finish_deleting(&home).unwrap(), "{what}");
+                let list = k.list();
+                assert_eq!(list["data"]["unfinished"], false, "{what}");
+                assert!(
+                    list["data"]["copies"].as_array().unwrap().is_empty(),
+                    "{what}"
+                );
+                assert!(cached(&k).is_empty() && !k.on_disk(), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_processes_never_clean_up_at_once() {
+        for step in STEPS {
+            let k = Kept::with_copies();
+            let home = k.home.path();
+            let args = yes(&k);
+            let mut other = other_process(home, "CLEANUP_PAUSE_AFTER", step);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !home.join("paused").exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let new = home.join("cache/R9.jsonl.aside");
+            std::fs::write(&new, "came in between").unwrap();
+            assert_eq!(
+                k.run(args).unwrap()["data"],
+                json!({"deleted": false, "busy": true}),
+                "{step}"
+            );
+            let listed = k.list();
+            assert!(!listed["data"]["copies"].as_array().unwrap().is_empty());
+            std::fs::write(home.join("go"), "").unwrap();
+            assert!(other.wait().unwrap().success(), "{step}");
+            let said: Value =
+                serde_json::from_slice(&std::fs::read(home.join("said")).unwrap()).unwrap();
+            assert_eq!(
+                said,
+                json!({"deleted": true, "finished": true, "left": true}),
+                "{step}"
+            );
+            assert_eq!(cached(&k), ["R9.jsonl.aside"], "{step}");
+            assert!(!k.on_disk(), "{step}");
+            assert_eq!(k.list()["data"]["unfinished"], false, "{step}");
+        }
+    }
+
+    #[test]
+    fn without_a_store_on_disk_nothing_is_deleted() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("R2.jsonl.aside"), "only copy").unwrap();
+        let list = ask_alone(home.path(), json!({"oldPrivate": true})).unwrap();
+        assert!(!home.path().join("kiwi.db").exists());
+        std::fs::create_dir(home.path().join("kiwi.db-wal")).unwrap();
+        std::fs::create_dir(home.path().join("kiwi.db")).unwrap();
+        let mark = &list["data"]["mark"];
+        let args = json!({"oldPrivate": true, "delete": true, "shown": mark});
+        assert!(ask_alone(home.path(), args).is_err());
+        assert!(cache.join("R2.jsonl.aside").exists());
     }
 
     #[test]

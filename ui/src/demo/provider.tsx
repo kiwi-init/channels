@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
@@ -173,6 +173,7 @@ const COMPUTER: ThisComputer = {
 const OLD_PRIVATE: OldPrivate = {
   kind: "listed",
   mark: "demo",
+  unfinished: false,
   copies: [
     { channel: "kiwi", messages: 12, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
     { channel: null, messages: 1, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 3, 12) },
@@ -676,6 +677,7 @@ export type Scenario =
   | "list-notes"
   | "link-stuck"
   | "start-blocked"
+  | "old-private-unlisted"
   | "start-waiting"
   | "start-asked"
   | "start-asked-lapsed"
@@ -1077,6 +1079,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
   const [left, setLeft] = useState(open)
+  const aside = useRef<OldPrivate>(scenario === "old-private-unlisted" ? { kind: "unlisted" } : OLD_PRIVATE)
   if (left !== open) {
     setLeft(open)
     if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
@@ -1738,8 +1741,11 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             400
           )
         ),
-      oldPrivate: () => Promise.resolve(OLD_PRIVATE),
-      deleteOldPrivate: () => Promise.resolve("deleted"),
+      oldPrivate: () => Promise.resolve(aside.current),
+      deleteOldPrivate: () => {
+        aside.current = { kind: "listed", mark: "demo", copies: [], unfinished: false }
+        return Promise.resolve("deleted")
+      },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {
         setComputer((c) => ({ ...c, run: { at: "working" } }))

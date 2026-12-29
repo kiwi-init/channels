@@ -204,6 +204,7 @@ export const SHOTS: Record<string, Shot> = {
   "rail-folder-open": { ...kiwi(), prefs: { folders: [{ id: "side", name: "side projects", codes: ["interlinked", "landing", "ops"], open: true }] } },
   "settings-agents": kiwi({ page: "settings", section: "agents" }),
   "settings-old-private": kiwi({ page: "settings", section: "agents" }),
+  "settings-old-private-unlisted": { scenario: "old-private-unlisted", channel: "kiwi", nav: { page: "settings", section: "agents" } },
   "settings-computers": kiwi({ page: "settings", section: "computers" }),
   "settings-link-phone": kiwi({ page: "settings", section: "computers" }),
   "settings-add-computer": kiwi({ page: "settings", section: "computers" }),

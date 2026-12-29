@@ -1278,19 +1278,20 @@ fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
     dr::hooks(claude_dir_exists, unreadable, installed, config_off)
 }
 
-async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Out {
+pub(super) async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Out {
     let store = running.map(|shared| shared.store.clone());
     let (home, c) = (home.to_path_buf(), c.clone());
     tokio::task::spawn_blocking(move || {
         let path = crate::paths::store_path(&home);
+        let by_agent = super::join::by_agent(&c);
+        let deletes = !by_agent && super::old_private::confirmed(&c);
         let store = match store {
             Some(store) => store,
-            None if path.exists() => {
-                crate::store::Store::open(&path).map_err(|e| fail(e.to_string()))?
-            }
+            None if path.exists() || deletes => crate::store::Store::open(&path)
+                .map_err(|e| fail(format!("can't open {}: {e}", path.display())))?,
             None => crate::store::Store::memory().map_err(|e| fail(e.to_string()))?,
         };
-        super::old_private::answer(&home, &store, &c, super::join::by_agent(&c))
+        super::old_private::answer(&home, &store, &c, by_agent)
     })
     .await
     .map_err(|e| fail(format!("doctor --old-private: {e}")))?

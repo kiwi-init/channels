@@ -31,9 +31,9 @@ export interface OldPrivateCopy {
   last: number | null;
 }
 
-export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[] } | { kind: "unlisted" };
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; unfinished: boolean } | { kind: "unlisted" };
 
-export type OldPrivateGone = "deleted" | "clearing" | "changed" | "unknown";
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown";
 
 export type DoctorFinding = { ok: true; what: string } | { ok: false; what: string; how: string };
 

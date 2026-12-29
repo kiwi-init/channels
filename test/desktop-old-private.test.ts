@@ -7,10 +7,12 @@ test("Settings reads the old private messages kiwi doctor lists, and anything el
   const garden = { channel: "garden", messages: 2, first: 1_760_000_000_000, last: 1_762_000_000_000 };
   const left = { channel: null, messages: 0, first: null, last: null };
   const said = (copies: unknown[]) => JSON.stringify({ mark: MARK, copies });
-  expect(readOldPrivate(said([garden, left]))).toEqual({ kind: "listed", mark: MARK, copies: [garden, left] });
+  expect(readOldPrivate(said([garden, left]))).toEqual({ kind: "listed", mark: MARK, copies: [garden, left], unfinished: false });
   const many = Array.from({ length: 201 }, () => garden);
-  expect(readOldPrivate(said(many))).toEqual({ kind: "listed", mark: MARK, copies: many });
-  for (const odd of [{ channel: "x" }, null, { ...garden, messages: -1 }]) expect(readOldPrivate(said([garden, odd]))).toEqual({ kind: "unlisted" });
+  expect(readOldPrivate(said(many))).toEqual({ kind: "listed", mark: MARK, copies: many, unfinished: false });
+  for (const odd of [{ channel: "x" }, null, { ...garden, messages: -1 }, { ...garden, last: 9_000_000_000_000_000 }, { ...garden, first: "2025" }, { ...garden, channel: 7 }])
+    expect(readOldPrivate(said([garden, odd]))).toEqual({ kind: "unlisted" });
+  expect(readOldPrivate(JSON.stringify({ mark: MARK, copies: [], unfinished: true }))).toEqual({ kind: "listed", mark: MARK, copies: [], unfinished: true });
   expect(readOldPrivate(JSON.stringify({ findings: [] }))).toBeNull();
   expect(readOldPrivate("ok   version  0.27.3")).toBeNull();
 });
@@ -22,5 +24,6 @@ test("Settings deletes only what it showed, and says only what kiwi told it", ()
   expect(gone({ deleted: true, finished: true })).toBe("deleted");
   expect(gone({ deleted: true, finished: false })).toBe("clearing");
   expect(gone({ deleted: false, changed: true })).toBe("changed");
+  expect(gone({ deleted: false, busy: true })).toBe("busy");
   expect([gone({ ok: false, error: "didn't answer in time" }), gone({ findings: [] }), readOldPrivateGone("")]).toEqual(["unknown", "unknown", "unknown"]);
 });

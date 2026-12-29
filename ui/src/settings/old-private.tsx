@@ -13,11 +13,14 @@ import { useApp } from "~/nav"
 import { row, say, type Acts } from "~/settings/sheet"
 
 export interface OldPrivateHere {
-  held: OldPrivate | null
+  held: Held
   asking: boolean
   ask: (on: boolean) => void
   remove: () => void
+  look: () => void
 }
+
+type Held = { kind: "none" } | { kind: "working" } | { kind: "stale" } | OldPrivate
 
 const ASKING = new URLSearchParams(location.search).get("shot") === "settings-old-private"
 
@@ -25,6 +28,7 @@ const SAYS: Record<OldPrivateGone, Key> = {
   deleted: "settings.agents.old.private.gone",
   clearing: "settings.agents.old.private.clearing",
   changed: "settings.agents.old.private.changed",
+  busy: "settings.agents.old.private.busy",
   unknown: "settings.agents.old.private.unknown",
 }
 
@@ -40,13 +44,13 @@ function oldPrivateLine(copy: OldPrivateCopy): string {
 
 export function useOldPrivate(): OldPrivateHere {
   const { app } = useApp()
-  const [held, setHeld] = useState<OldPrivate | null>(null)
+  const [held, setHeld] = useState<Held>({ kind: "none" })
   const [asking, ask] = useState(ASKING)
   const { oldPrivate, deleteOldPrivate } = app.actions
   useEffect(() => {
     let live = true
     oldPrivate().then(
-      (got) => live && setHeld(got),
+      (got) => live && setHeld(got ?? { kind: "none" }),
       () => {
         // the row only shows when there is something to delete; kiwi doctor says why it can't look
       }
@@ -55,40 +59,55 @@ export function useOldPrivate(): OldPrivateHere {
       live = false
     }
   }, [oldPrivate])
-  const remove = () => {
-    if (held?.kind !== "listed") return
-    ask(false)
-    haptic("levelChange")
-    deleteOldPrivate(held.mark)
-      .catch((err: unknown): OldPrivateGone => {
-        console.error("deleteOldPrivate", err)
-        return "unknown"
-      })
-      .then(async (gone) => {
-        const done = gone === "deleted" || gone === "clearing"
-        announce(t(SAYS[gone]), done ? "info" : "error")
-        if (done) return setHeld(null)
-        const now = await oldPrivate()
-        if (now) setHeld(now)
-      })
-      .catch((err: unknown) => console.error("oldPrivate", err))
+  const load = async () => {
+    const now = await oldPrivate().catch((err: unknown) => {
+      console.error("oldPrivate", err)
+      return null
+    })
+    setHeld(now ?? { kind: "stale" })
   }
-  return { held, asking, ask, remove }
+  const remove = async () => {
+    if (held.kind !== "listed") return
+    ask(false)
+    setHeld({ kind: "working" })
+    haptic("levelChange")
+    const gone = await deleteOldPrivate(held.mark).catch((err: unknown): OldPrivateGone => {
+      console.error("deleteOldPrivate", err)
+      return "unknown"
+    })
+    announce(t(SAYS[gone]), gone === "deleted" || gone === "clearing" ? "info" : "error")
+    await load()
+  }
+  return { held, asking, ask, remove: () => void remove(), look: () => void load() }
 }
 
-export function oldPrivateRow({ held, ask }: OldPrivateHere, a: Acts): string {
-  if (held?.kind === "unlisted") return row({ label: t("settings.agents.old.private"), hint: say("settings.agents.old.private.unlisted", {}, { command: "kiwi doctor --old-private" }) })
-  if (!held?.copies.length) return ""
-  const count = oldPrivateCount(held.copies)
-  return row({
-    label: t("settings.agents.old.private"),
-    hint: count ? say("settings.agents.old.private.hint", { count }) : say("settings.agents.old.private.hint.summary"),
-    line: a.act(t("settings.agents.old.private.delete"), () => ask(true)),
-  })
+export function oldPrivateRow({ held, ask, look }: OldPrivateHere, a: Acts): string {
+  const label = t("settings.agents.old.private")
+  switch (held.kind) {
+    case "none":
+      return ""
+    case "working":
+      return row({ label, hint: say("settings.agents.old.private.working") })
+    case "stale":
+      return row({ label, hint: say("settings.agents.old.private.stale"), line: a.act(t("settings.agents.check.again"), look) })
+    case "unlisted":
+      return row({ label, hint: say("settings.agents.old.private.unlisted", {}, { command: "kiwi doctor --old-private" }) })
+    case "listed": {
+      const rest = held.unfinished ? say("settings.agents.old.private.clearing") : ""
+      if (!held.copies.length) return rest && row({ label, hint: rest })
+      const count = oldPrivateCount(held.copies)
+      const hint = count ? say("settings.agents.old.private.hint", { count }) : say("settings.agents.old.private.hint.summary")
+      return row({ label, hint: [hint, rest].filter(Boolean).join(" "), line: a.act(t("settings.agents.old.private.delete"), () => ask(true)) })
+    }
+    default: {
+      const never: never = held
+      return never
+    }
+  }
 }
 
 export function OldPrivateConfirm({ old }: { old: OldPrivateHere }) {
-  if (old.held?.kind !== "listed" || !old.held.copies.length) return null
+  if (old.held.kind !== "listed" || !old.held.copies.length) return null
   return (
     <Confirm
       open={old.asking}
