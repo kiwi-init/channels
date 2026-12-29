@@ -1,5 +1,6 @@
 use super::cache::Change;
 use super::history::{self, PAGE_LIMIT};
+use super::rows;
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::wire::Message;
@@ -210,7 +211,7 @@ impl Session {
     }
 
     fn put_back(&mut self, found: Vec<Message>) {
-        let log = self.log.take().unwrap_or_default();
+        let log = rows::messages(&self.log.take().unwrap_or_default());
         let mut rows: BTreeMap<i64, Message> = self
             .shared_rows(&log, 0)
             .into_iter()
@@ -225,7 +226,7 @@ impl Session {
         let mut next = self.open_rows(rows);
         next.extend(others);
         next.sort_by_key(|m| m.seq);
-        self.log = Some(next);
+        self.log = Some(rows::rows(next));
     }
 
     pub(super) fn note_waiting(&mut self, store: &Store) -> bool {

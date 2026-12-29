@@ -780,6 +780,18 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn two_agents_in_a_channel_hold_each_message_once() {
+        let ch = Channel::chatter(5, &[]).await;
+        let (wren, crow) = (ch.seat(&ch.wren), ch.seat(&ch.crow));
+        for seat in [&wren, &crow] {
+            seat.lock().await.state(&ch.store, 5_000).await.unwrap();
+        }
+        let (wren, crow) = (wren.lock().await, crow.lock().await);
+        let pairs = wren.log.iter().flatten().zip(crow.log.iter().flatten());
+        assert_eq!(pairs.filter(|(a, b)| Arc::ptr_eq(a, b)).count(), 5);
+    }
+
+    #[tokio::test]
     async fn unread_messages_another_agent_trimmed_keep_a_session_awake() {
         let ch = Channel::chatter(700, &[11]).await;
         let wren = ch.seat(&ch.wren);
