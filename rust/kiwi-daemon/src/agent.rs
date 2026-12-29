@@ -218,6 +218,7 @@ pub enum Ctl {
     Brief(kiwi_core::brief::Briefing),
     /// Someone wrote to the agent in a shared doc (a doc wake was queued).
     DocWake,
+    Older,
     /// Someone read the inbox.
     Read,
     /// Ask everyone listening in the room to say they're here.
@@ -244,6 +245,7 @@ pub struct AgentHandle {
     pub docs: broadcast::Sender<Value>,
     /// The members heard here, by key: their last signed beacon and when it came (ms).
     pub heard: Arc<Mutex<BTreeMap<String, (Value, i64)>>>,
+    pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
     /// Turns true when the agent's task ends.
@@ -258,6 +260,11 @@ pub struct AgentHandle {
 impl AgentHandle {
     pub fn tell(&self, c: Ctl) -> bool {
         self.ctl.send(c).is_ok()
+    }
+
+    pub fn older_ready(&self) {
+        let _ = self.older.send(());
+        self.tell(Ctl::Older);
     }
 
     /// Messages after `cursor`, oldest first.
@@ -334,6 +341,7 @@ fn begin(
     let (feed, _) = broadcast::channel(256);
     let (docs, _) = broadcast::channel(1024);
     let (presence, _) = broadcast::channel(64);
+    let (older, _) = broadcast::channel(4);
     let (done_tx, done) = watch::channel(false);
     let since = Arc::new(AtomicU64::new(spec.initial_since));
     let reach = reach_of(&spec.harness, false, false);
@@ -348,6 +356,7 @@ fn begin(
         feed,
         docs,
         heard: Default::default(),
+        older,
         presence,
         done,
         ctl: ctl_tx,
@@ -600,6 +609,9 @@ async fn run(
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
                     pending.doc.get_or_insert(due.max(gap));
+                }
+                Some(Ctl::Older) => {
+                    pending.messages(message_wake(&h.spec, last_wake));
                 }
                 Some(Ctl::Read) => {
                     let mut s = h.state.lock().unwrap();
@@ -964,6 +976,27 @@ mod tests {
         fn dial(&self, _: &SeatKey, _: u64) -> Result<crate::relay::Dial, String> {
             Err("offline".into())
         }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn older_messages_that_arrived_wake_like_a_new_one() {
+        let rec = Arc::new(Rec(Mutex::new(vec![])));
+        let spec = AgentSpec {
+            channel: "main".into(),
+            agent: "wren".into(),
+            harness: "none".into(),
+            dir: "/w".into(),
+            ..Default::default()
+        };
+        let h = start(spec, &RelayHub::default(), Arc::new(Nil), rec.clone());
+        let mut listener = h.older.subscribe();
+        h.older_ready();
+        listener.recv().await.unwrap();
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        let woken = rec.0.lock().unwrap().clone();
+        assert_eq!(woken.len(), 1);
+        assert_eq!(woken[0].why, UNREAD_MESSAGES);
+        h.tell(Ctl::Stop);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

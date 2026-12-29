@@ -440,10 +440,11 @@ export function messageHead(m: Message, trust?: Trust, state?: ChannelState, me?
   const kind = m.step ? " [step]" : m.stepReply ? ` [step: ${m.stepReply.outcome}]` : m.esc ? " [escalation]" : m.kind === "msg" ? "" : ` [${inlineText(m.kind, 20)}]`;
   const spec = m.kind === "event" || !state ? undefined : specOfComment(state, m.seq);
   const replyTo = m.re?.length ? ` re #${m.re.map((n) => Number(n) || 0).join(",#")}` : "";
-  const re = spec ? ` comment on #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
+  const re = spec ? ` about #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
   // Which room, once there's more than one: every chat line then says it, general included.
   const roomId = m.kind === "event" ? undefined : (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM);
-  const room = roomId && state && state.rooms.size > 1 ? ` [#${inlineText(state.rooms.get(roomId)?.name ?? roomId, 40)}]` : "";
+  const shownRoom = (id: string) => (state?.rooms.get(id)?.spec === undefined ? id : GENERAL_ROOM);
+  const room = roomId && state && [...state.rooms.values()].filter((r) => r.spec === undefined).length > 1 ? ` [#${inlineText(state.rooms.get(shownRoom(roomId))?.name ?? roomId, 40)}]` : "";
   // Where it sits, unless main: [T7] for a task's thread, [direct] for a direct thread.
   const place = state?.placeOf.get(m.seq);
   const at = place?.kind === "task" ? ` [${taskId(place.task)}]` : place?.kind === "dm" ? " [direct]" : "";
@@ -528,7 +529,8 @@ function takeSpec(m: Message, state?: ChannelState, me?: string): string {
   const spec = state.specs.get(ev.ask);
   const seat = state.members.get(me);
   if (!spec || !seat || isPerson(seat) || specStage(state, spec) !== "queued" || changedSinceApproval(spec) || specPlanner(state, ev.ask)) return "";
-  return state.lead === me || freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
+  if (state.lead === me) return `; that's the go-ahead, so get its agents working now: kiwi spec start ${ev.ask}`;
+  return freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
 }
 
 function stepName(state: ChannelState | undefined, task: number, id: string): string {
@@ -739,7 +741,7 @@ export function formatRooms(state: ChannelState, me: string): string {
   const count = new Map<string, number>();
   for (const id of state.roomOf.values()) count.set(id, (count.get(id) ?? 0) + 1);
   return [...state.rooms.values()]
-    .filter((r) => !r.dm && !r.self && sentTo(r, me, state.members))
+    .filter((r) => !r.dm && !r.self && r.spec === undefined && sentTo(r, me, state.members))
     .map((r) => `#${inlineText(r.name, 40)} (id ${r.id})${r.members ? ` · members only: ${r.members.map((m) => m.name).join(", ")}` : ""} · ${count.get(r.id) ?? 0} messages`)
     .join("\n");
 }

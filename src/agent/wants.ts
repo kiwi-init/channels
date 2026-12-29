@@ -2,7 +2,7 @@ import type { Frozen } from "@kiwi/core/state.ts";
 import { personaAnswers } from "@kiwi/core/personality.ts";
 import { isDirectedAt, isForAgent } from "@kiwi/core/client.ts";
 import { GENERAL_ROOM, ignored, type Message } from "@kiwi/core/protocol.ts";
-import { changedAfterApproval, freeAgents, isPerson, leadAnswerOf, onSpec, openRound, specOfComment, threadMembers, type ChannelState, type Task } from "@kiwi/core/state.ts";
+import { changedAfterApproval, freeAgents, hearsAboutSpec, isPerson, leadAnswerOf, onSpec, openRound, specOfComment, threadMembers, type ChannelState, type Task } from "@kiwi/core/state.ts";
 import type { Delivery } from "./shared.ts";
 
 import { mentionsOf } from "@kiwi/core/changes.ts";
@@ -45,7 +45,7 @@ function specNews(me: string, m: Message, state: ChannelState): boolean {
 
 function specComment(me: string, m: Message, state: ChannelState): boolean {
   const spec = m.kind === "event" ? undefined : specOfComment(state, m.seq);
-  return !!spec && onSpec(state, spec.ask).has(me);
+  return !!spec && hearsAboutSpec(state, spec.ask, me);
 }
 
 export function wants(me: string, m: Message, state: ChannelState | null, d: Delivery = {}): boolean {

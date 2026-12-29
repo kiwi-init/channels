@@ -60,6 +60,7 @@ export {
   changedSinceApproval,
   doneWhen,
   changedAfterApproval,
+  hearsAboutSpec,
   freeAgents,
   type Reaches,
   judgesSpec,

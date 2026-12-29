@@ -17,6 +17,14 @@ struct ChannelList: View {
                 .padding(.vertical, 6)
                 .flatRow()
             }
+            if model.twoLists {
+                Text("This iPhone found two different lists of your devices and can't tell which one is right. Sign out under You, then sign in again.")
+                    .font(.subheadline)
+                    .foregroundStyle(Tone.alert)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+                    .flatRow()
+            }
             ForEach(model.channels, id: \.code) { room in
                 Section {
                     ChannelRows(room: room)

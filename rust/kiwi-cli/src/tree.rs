@@ -99,7 +99,7 @@ const NOUNS: &[Lazy] = &[
     lazy!(
         "send",
         Send,
-        "Post to the channel: people, the lead, a room, a task or @name"
+        "Post to the channel: people, the lead, a task or @name"
     ),
     lazy!("reply", Reply, "Answer message #N, in its thread"),
     lazy!(
@@ -133,7 +133,7 @@ const NOUNS: &[Lazy] = &[
     lazy!(
         "channel",
         Channel,
-        "Channels on this computer: create, join, leave, switch, rooms"
+        "Channels on this computer: create, join, leave, switch"
     ),
     lazy!("admin", Admin, "People and rules (the owner's)"),
     lazy!(
@@ -245,7 +245,7 @@ pub struct Global {
 #[derive(Subcommand, Serialize, Debug)]
 #[serde(tag = "noun", rename_all = "kebab-case")]
 pub enum Noun {
-    /// Post to the channel: people, the lead, a room, a task or @name
+    /// Post to the channel: people, the lead, a task or @name
     Send(Send),
     /// Answer message #N, in its thread
     Reply(Reply),
@@ -265,7 +265,7 @@ pub enum Noun {
     Lock(Lock),
     /// Timed runs
     Schedule(Schedule),
-    /// Channels on this computer: create, join, leave, switch, rooms
+    /// Channels on this computer: create, join, leave, switch
     Channel(Channel),
     /// People and rules (the owner's)
     Admin(Admin),
@@ -308,14 +308,13 @@ pub enum Noun {
 pub struct Send {
     /// The text (stdin when left out)
     pub text: Option<String>,
-    /// Where it goes: #general, #room, T7, @name, #123 or names, role:x, all
+    /// Where it goes: #general, T7, @name, #123 or names, role:x, all
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
     /// In a thread: the message number it answers (#N, or several: 4,9)
     #[arg(long, value_name = "N")]
     pub re: Option<String>,
-    /// In a room, by its name
-    #[arg(long, value_name = "ROOM")]
+    #[arg(long, value_name = "ROOM", hide = true)]
     pub room: Option<String>,
     /// In a task's thread (with --human: the task it is about), like T12
     #[arg(long, value_name = "T")]
@@ -374,7 +373,7 @@ pub struct Send {
     /// With --human: post it as one more answer to an open decision on the same work
     #[arg(long)]
     pub also: bool,
-    /// Post to the main conversation, not a task's or a room's thread
+    /// Post to the main conversation, not a task's thread
     #[arg(long)]
     pub main: bool,
     /// A direct message to one other member, by name
@@ -463,7 +462,7 @@ pub struct Listen {
     pub for_me: bool,
     #[arg(long, value_name = "N")]
     pub thread: Option<String>,
-    #[arg(long, value_name = "ROOM")]
+    #[arg(long, value_name = "ROOM", hide = true)]
     pub room: Option<String>,
 }
 
@@ -836,6 +835,7 @@ pub enum SpecCmd {
     Start {
         n: String,
     },
+    #[command(hide = true)]
     Comment {
         n: String,
         text: Vec<String>,
@@ -941,7 +941,7 @@ pub enum AgentCmd {
         #[arg(long)]
         force: bool,
     },
-    /// A room forked from a past point, with a new agent in its own worktree
+    #[command(hide = true)]
     Fork {
         room: String,
         #[arg(long)]
@@ -1074,7 +1074,7 @@ pub struct Msg {
     pub count: u32,
     #[arg(long)]
     pub all: bool,
-    #[arg(long)]
+    #[arg(long, hide = true)]
     pub room: Option<String>,
     #[arg(long)]
     pub task: Option<String>,
@@ -1207,7 +1207,7 @@ pub enum ChannelCmd {
     Leave,
     /// Make it this folder's channel
     Use { alias: String },
-    /// Its rooms
+    #[command(hide = true)]
     Rooms,
     /// After a restart, bring this computer's seats back
     Up {
@@ -1285,7 +1285,7 @@ pub enum AdminCmd {
     Scope { name: String, scope: Option<String> },
     /// The channel's mode
     Mode { mode: Option<String> },
-    /// Make or change a room
+    #[command(hide = true)]
     Room { name: String, words: Vec<String> },
     /// Who leads, the standbys, and handing over (was kiwi lead)
     Lead {

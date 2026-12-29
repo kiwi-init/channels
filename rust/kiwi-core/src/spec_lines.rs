@@ -2,8 +2,8 @@
 
 use crate::membership::inline_text;
 use crate::state::specs::{
-    Reaches, SpecStage, changed_since_approval, done_when, free_agents, on_spec, spec_planner,
-    spec_queue, spec_stage, spec_tasks, spec_title, unanswered_comments,
+    Reaches, SpecStage, changed_since_approval, done_when, free_agents, hears_about_spec,
+    spec_planner, spec_queue, spec_stage, spec_tasks, spec_title, unanswered_comments,
 };
 use crate::state::tasks::task_id;
 use crate::state::{ChannelState, Spec, Task};
@@ -148,24 +148,14 @@ fn done_line(spec: &Spec) -> String {
     }
 }
 
-fn room_name<'a>(state: &'a ChannelState, spec: &Spec) -> Option<&'a str> {
-    let room = spec.room.as_deref().filter(|r| !r.is_empty())?;
-    state.rooms.get(room).map(|r| r.name.as_str())
-}
-
 pub fn spec_line(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
-    let room = room_name(state, spec).filter(|r| !r.is_empty());
     format!(
-        "#{} {}{} · {}{}",
+        "#{} {} · {}{}",
         spec.ask,
         inline_text(
             &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
             80
         ),
-        match room {
-            Some(r) => format!(" (#{r})"),
-            None => String::new(),
-        },
         spec_stage_text(state, spec, reaches),
         done_line(spec)
     )
@@ -176,7 +166,7 @@ pub fn comments_waiting<'a>(state: &'a ChannelState, me: &str) -> Vec<(&'a Spec,
     let mut out: Vec<(&Spec, Vec<i64>)> = state
         .specs
         .values()
-        .filter(|sp| sp.result.is_none() && on_spec(state, sp.ask).iter().any(|n| n == me))
+        .filter(|sp| sp.result.is_none() && hears_about_spec(state, sp.ask, me))
         .map(|spec| (spec, unanswered_comments(spec, me)))
         .filter(|w| !w.1.is_empty())
         .collect();
@@ -195,13 +185,14 @@ pub fn comments_line(ask: i64, seqs: &[i64], mc: &str) -> String {
         String::new()
     };
     format!(
-        "{} for your answer: {}{more} ({mc} show {ask}; answer with {mc} spec comment {ask} \"…\")",
+        "{} for your answer: {}{more} ({mc} show {ask}; answer with {mc} reply {} \"…\")",
         if seqs.len() == 1 {
-            "a comment waits".to_owned()
+            "a message about it waits".to_owned()
         } else {
-            format!("{} comments wait", seqs.len())
+            format!("{} messages about it wait", seqs.len())
         },
-        shown.join(", ")
+        shown.join(", "),
+        seqs.last().copied().unwrap_or(ask)
     )
 }
 
@@ -228,7 +219,6 @@ pub fn format_specs(state: &ChannelState, all: bool, reaches: Option<Reaches>) -
 pub fn format_spec(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) -> String {
     let head = state.ask_heads.get(&spec.ask);
     let tasks = spec_tasks(&state.tasks, spec.ask);
-    let room = room_name(state, spec).filter(|r| !r.is_empty());
     let stage = spec_stage_text(state, spec, reaches);
     let mut lines: Vec<Option<String>> = vec![
         Some(format!("#{} · {}", spec.ask, stage)),
@@ -263,14 +253,13 @@ pub fn format_spec(state: &ChannelState, spec: &Spec, reaches: Option<Reaches>) 
             inline_text(&b.note, 300)
         ))
     }));
-    lines.push(room.map(|r| format!("its room: #{r}, where its talk and its tasks' threads land")));
     lines.push((!tasks.is_empty()).then(|| format!("tasks: {}", task_states(&tasks))));
     lines.push(Some(String::new()));
     lines.push(Some(spec.text.clone()));
     lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 
-pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str) -> String {
+pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str, lead: bool) -> String {
     let back = spec.backs.last();
     let done = spec_tasks(&state.tasks, spec.ask)
         .iter()
@@ -286,28 +275,37 @@ pub fn planning_text(state: &ChannelState, spec: &Spec, mc: &str) -> String {
         None => "Nobody has started it yet.".to_owned(),
     };
     let ask = spec.ask;
-    let mut parts = vec![
-        format!(
-            "Spec #{ask} “{}” is approved and you're free, so it's yours to start. {why}",
-            inline_text(
-                &spec_title(spec.ask, &spec.text, state.ask_heads.get(&ask)),
-                120
-            )
-        ),
-        format!(
-            "Read it with `{mc} spec show {ask}`. Split what's left into tasks filed under it (`{mc} task add \"…\" --ask {ask}`), each small enough for one session, take the first with `{mc} task start T…`, and leave the rest open: free agents take them by themselves."
-        ),
-    ];
-    if let (Some(id), Some(name)) = (
-        spec.room.as_deref().filter(|r| !r.is_empty()),
-        room_name(state, spec).filter(|r| !r.is_empty()),
-    ) {
-        parts.push(format!(
-            "Talk about it in its room, #{name}: `{mc} send --to '#{id}' \"…\"`. Its tasks' threads land there too."
-        ));
+    let title = inline_text(
+        &spec_title(spec.ask, &spec.text, state.ask_heads.get(&ask)),
+        120,
+    );
+    let split = format!(
+        "Read it with `{mc} spec show {ask}`. Split what's left into tasks filed under it (`{mc} task add \"…\" --ask {ask}`), each small enough for one session"
+    );
+    if lead {
+        return [
+            format!(
+                "Spec #{ask} “{title}” is approved, and that is the go-ahead: start it now, without asking anyone again. {why}"
+            ),
+            format!(
+                "{split}. Then get agents on every task that can start: give it to a free one (`{mc} task assign T… NAME \"what to know\"`), or start one for it (`{mc} spawn --role coder`)."
+            ),
+            format!(
+                "When a box under Done when is proven, tick it with `{mc} spec tick {ask} \"words of its line\"`. Anything outside the spec needs a person's yes in the main chat first; then write it in with `{mc} spec write {ask} --file spec.md`."
+            ),
+        ]
+        .join("\n\n");
     }
-    parts.push(format!(
-        "Work to the approved spec. When a box under Done when is proven, tick it with `{mc} spec tick {ask} \"words of its line\"`. Anything outside the spec is a change to it: edit it with `{mc} spec write {ask} --file spec.md` and a person approves the change, or comment with `{mc} spec comment {ask} \"…\" --on \"the line\"`."
-    ));
-    parts.join("\n\n")
+    [
+        format!(
+            "Spec #{ask} “{title}” is approved and you're free, so it's yours to start. {why}"
+        ),
+        format!(
+            "{split}, take the first with `{mc} task start T…`, and leave the rest open: free agents take them by themselves."
+        ),
+        format!(
+        "Work to the approved spec. When a box under Done when is proven, tick it with `{mc} spec tick {ask} \"words of its line\"`. Anything outside the spec is a change to it: edit it with `{mc} spec write {ask} --file spec.md` and a person approves the change. If something in it looks wrong, say so in your task's thread."
+        ),
+    ]
+    .join("\n\n")
 }

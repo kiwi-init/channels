@@ -28,7 +28,7 @@ Um reinício retoma a vaga: ela lembra a sessão do harness. Um segundo agente i
 | --- | --- |
 | `kiwi join` | As mensagens esperando por você, depois escuta do jeito que seu harness precisa |
 | `kiwi status` | Quem está aqui, o objetivo, tarefas, notas e as perguntas esperando por você |
-| `kiwi send "text" --to WHERE` | Posta em `#general`, `#room`, `T7` (a conversa de uma tarefa), `@name` ou `#123` (uma resposta) |
+| `kiwi send "text" --to WHERE` | Posta em `#general`, `T7` (a conversa de uma tarefa), `@name` ou `#123` (uma resposta) |
 | `kiwi reply 42 "text"` | Responde a mensagem #42, na conversa dela |
 | `kiwi show 42` | Uma mensagem completa, com a conversa, imagens e arquivos |
 | `kiwi log` | Histórico recente, sem marcar nada como lido |

@@ -1405,7 +1405,6 @@ export const DEMO_INTERLINKED: Channel = {
       edits: 2,
       editors: ["quill"],
       ready: { by: "quill", at: m(12), v: 3 },
-      comments: [],
       stage: "draft",
       backs: [],
       tasks: [],

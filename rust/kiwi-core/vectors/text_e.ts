@@ -101,7 +101,7 @@ for (const i of picked) {
     ask: s.ask,
     line: [specLine(state, s), specLine(state, s, short)],
     full: formatSpec(state, s, short),
-    planning: planningText(state, s, "mc"),
+    planning: [planningText(state, s, "mc"), planningText(state, s, "mc", true)],
   }));
 
   const msgs = c.messages.slice(-40);

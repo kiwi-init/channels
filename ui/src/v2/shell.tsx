@@ -16,11 +16,11 @@ import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
-import type { Channel, Person, Task } from "~/model"
+import type { Channel, Message, Person, Task } from "~/model"
 import { openAsks } from "~/needs/open"
 import { type Nav, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
-import { EndsShown, Title } from "~/kit/title"
+import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
@@ -43,7 +43,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -545,12 +545,9 @@ function TopBar({
 }
 
 function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel: Channel; over: boolean; close: () => void; needsOpen: boolean; toggleNeeds: () => void }) {
-  const open = useOpenToType()
   const go = useGo()
   const nav = useNav()
   const asks = openAsks(channel).length
-  const specRooms = new Set((channel.specs ?? []).flatMap((s) => (s.room ? [s.room] : [])))
-  const rooms = roomsOf(channel).filter((r) => !specRooms.has(r.id) && !specRooms.has(r.name))
   const leave = (then: () => void) => {
     if (over) close()
     then()
@@ -582,28 +579,6 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
         <GithubRow channel={channel} onPick={leave} />
       </div>
       <SpecsSection channel={channel} onPick={() => leave(() => {})} />
-      {rooms.length > 0 && (
-        <section className="v2-rail-section">
-          <div className="v2-rail-head">
-            <h2>{t("v2.rooms")}</h2>
-          </div>
-          <div className="v2-rail-list">
-            {rooms.map((room) => {
-              const on = nav.tab === "chat" && nav.where.kind === "room" && nav.where.room === room.id
-              return (
-                <button key={room.id} type="button" className={cx("v2-rail-row", on && "is-current")} onClick={() => leave(() => open(channel.code, { kind: "room", room: room.id }))}>
-                  <span className="v2-rail-hash" aria-hidden="true">
-                    #
-                  </span>
-                  <EndsShown className="v2-rail-name" value={room.name} />
-                  {room.mentions + room.unread > 0 && <span className={cx("v2-rail-count num", room.mentions > 0 && "is-needs")}>{room.mentions || room.unread}</span>}
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.agents")}</h2>
@@ -761,7 +736,11 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
-  const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
+  const jumped = jump?.m.seq
+  const keep = useMemo(() => {
+    const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
+    return (m: Message) => m.seq === jumped || keeps(m)
+  }, [channel.lead, channel.people, jumped])
   if (seat.kind !== "filled")
     return (
       <Canvas>

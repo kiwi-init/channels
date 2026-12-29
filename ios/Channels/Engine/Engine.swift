@@ -24,6 +24,7 @@ enum Push {
     case gone(String)
     case log(String)
     case removed(String)
+    case twoLists(Bool)
     case kept(String, Data)
 }
 
@@ -161,6 +162,8 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             Task { await fetchForEngine(id, url, body) }
         case "removed":
             onPush(.removed(object["by"] as? String ?? spoken("another device")))
+        case "twoLists":
+            onPush(.twoLists(object["on"] as? Bool ?? false))
         case "kept":
             guard let code = object["code"] as? String, let sealed = object["sealed"], let blob = try? JSONSerialization.data(withJSONObject: sealed) else {
                 return dropped("a kept push without a code or sealed view")

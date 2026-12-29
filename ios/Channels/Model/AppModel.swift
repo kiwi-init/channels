@@ -52,6 +52,7 @@ final class AppModel {
     var enrolled = false
     var joining = 0
     var unsaved: String?
+    var twoLists = false
     private let push = PushTags()
     private let live = LiveAgents()
     private let github = GitHubSheet()
@@ -211,6 +212,7 @@ final class AppModel {
             let codes = (object["seats"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
             try await engine.ask(["op": "start", "saved": object, "kept": Kept.load(codes)])
             phase = .ready
+            Task { await tellFront() }
             PushDelegate.onToken = { [weak self] token in Task { await self?.registerPush(token) } }
             PushDelegate.onTap = { [weak self] tag in self?.openPush(tag) }
             Task { await PushTags.ask() }
@@ -278,6 +280,8 @@ final class AppModel {
             Kept.save(code, sealed)
         case .log:
             return
+        case .twoLists(let on):
+            twoLists = on
         case .removed(let by):
             unlink()
             linking = .failed(spoken("This iPhone was removed from your devices by \(by), so it deleted its keys and channels. Sign in to add it again."))
@@ -506,8 +510,18 @@ final class AppModel {
         }
     }
 
+    private func tellFront() async {
+        guard phase == .ready, !demo else { return }
+        do {
+            try await engine.ask(["op": "front", "on": front])
+        } catch {
+            Trouble.note("front", error)
+        }
+    }
+
     func cameToFront() {
         front = true
+        Task { await tellFront() }
         pulledMarks = []
         for (code, room) in rooms where room.connection == .live { pullOnce(code) }
     }
@@ -519,6 +533,7 @@ final class AppModel {
             MainActor.assumeIsolated { self?.endLeaving() }
         }
         Task {
+            await tellFront()
             await syncMarks(write: true)
             endLeaving()
         }

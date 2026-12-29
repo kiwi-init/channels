@@ -242,11 +242,11 @@ export class Keyring implements ChannelOps {
     }
   }
 
-  async requestJoin(code: string, name: string): Promise<ChannelView> {
+  async requestJoin(code: string, name: string, key?: Identity, beforeSend?: () => void): Promise<ChannelView> {
     const prior = this.host.seats().find((c) => c.code === code && !c.access && !c.imported);
-    const identity = prior && (prior.idName ?? prior.label) === name ? identityOf(prior) : await generateIdentity(name);
+    const identity = prior && (prior.idName ?? prior.label) === name ? identityOf(prior) : (key ?? (await generateIdentity(name)));
     const claim = await this.host.prove(code, identity.pk);
-    const r = await Channel.requestJoin(this.host.relay(), code, identity, { name }, claim ?? undefined);
+    const r = await Channel.requestJoin(this.host.relay(), code, identity, { name }, claim ?? undefined, beforeSend);
     const entry: ChannelIdentityView = { label: identity.name, idName: identity.name, ...keysOf(identity), code, requestId: r.requestId };
     await this.host.save(entry);
     return publicChannel(entry);

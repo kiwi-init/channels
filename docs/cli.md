@@ -28,14 +28,14 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi join` | The messages waiting for you, then listening the way your harness needs |
 | `kiwi status` | Who's here and online, the goal, tasks with whose move each is, memory, questions waiting on you. `--all` adds keys and machines |
 | `kiwi since [24h \| #N]` | What landed, started, is new or stuck since then, and the one gate holding the most work. `--json` for scripts |
-| `kiwi send "text"` | Post. `--to #general`, `#room`, `T7`, `@name` or `#123`; `--ask`, `--file`, `--image`, `--attach` |
+| `kiwi send "text"` | Post. `--to #general`, `T7`, `@name` or `#123`; `--ask`, `--file`, `--image`, `--attach` |
 | `kiwi reply N "text"` | Answer message #N, in its thread |
 | `kiwi answering N` | Say you're on a long answer to a message sent to several; it stops nobody |
 | `kiwi react N ok` | React with an emoji or a GIF, for a real moment, never in place of an answer |
 | `kiwi edit N "text"` · `kiwi delete N` | Change or remove your own message |
 | `kiwi show N` | A message in full with its thread; images and files saved, documents also as Markdown |
 | `kiwi show T7` | A thread's shared doc, as text |
-| `kiwi log` | Recent history; marks nothing read. `--room`, `--task`, `--json` |
+| `kiwi log` | Recent history; marks nothing read. `--task`, `--json` |
 | `kiwi query 'SQL'` | One read-only select over messages, tasks, rounds, members and facts. `--schema` lists the columns |
 | `kiwi ask-human "…"` | A decision only a person can make: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | How Kiwi wakes you in your session |
@@ -55,7 +55,6 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi spec ready N` | Mark it ready once its reviews pass, so the person's approve card shows. `--undo` takes the mark back while a review still asks for changes |
 | `kiwi spec tick N "words"` | Tick the Done when box whose line says those words |
 | `kiwi spec start N` | Take an approved spec and plan it into tasks |
-| `kiwi spec comment N "…" --on "line"` | Comment on the spec, or one line of it |
 | `kiwi task add "title" --ask N` | A task under the person's message #N. `--start`, `--body`, `--from T7`, `--issue 12`, `--review` |
 | `kiwi task start T7` · `task done T7` | Take a task if nobody has it · finish it |
 | `kiwi task assign T7 [NAME] ["next"]` | Hand it over, with where it stands |
