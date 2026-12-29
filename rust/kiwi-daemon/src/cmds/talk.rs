@@ -697,11 +697,30 @@ fn parse_where(raw: Option<&str>) -> Result<Where, String> {
         && !w.to.is_empty()
     {
         return Err(format!(
-            "@{name} is a direct thread with them alone; leave out {}",
+            "@{name} is one direct thread; leave out {}",
             w.to.join(", ")
         ));
     }
     Ok(w)
+}
+
+/// where.ts replyNumbers: every number in `--re`, or a refusal for the first that isn't one.
+fn reply_numbers(raw: &str) -> Result<Vec<i64>, Failure> {
+    raw.split(',')
+        .map(str::trim)
+        .map(|w| {
+            let digits = w.strip_prefix('#').unwrap_or(w);
+            Some(digits)
+                .filter(|d| d.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|d| d.parse::<i64>().ok())
+                .filter(|n| (1..1_000_000_000_000_000).contains(n))
+                .ok_or_else(|| {
+                    fail(format!(
+                        "--re takes message numbers, like 4 or 4,9, and \"{w}\" isn't one: nothing was sent"
+                    ))
+                })
+        })
+        .collect()
 }
 
 /// The `to`, `room`, `re`, `task`, `dm` and `kind` a send or reply carries.
@@ -712,14 +731,10 @@ fn send_opts(c: &CmdParams) -> Result<SendOptions, Failure> {
             .filter(|n| !n.is_empty())
             .collect::<Vec<_>>()
     });
-    let re = arg(c, "re")
-        .map(|r| {
-            r.split(',')
-                .filter_map(|n| n.trim().trim_start_matches('#').parse::<i64>().ok())
-                .filter(|n| *n > 0)
-                .collect::<Vec<_>>()
-        })
-        .filter(|v| !v.is_empty());
+    let re = match c.args.get("re").and_then(Value::as_str) {
+        None => None,
+        Some(raw) => Some(reply_numbers(raw)?),
+    };
     let task = match arg(c, "task") {
         None => None,
         Some(t) => Some(
@@ -779,7 +794,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let raw_to = arg(c, "to");
     if arg(c, "dm").is_some() && raw_to.is_some() {
         return Err(fail(
-            "--dm NAME already says where it goes; leave out --to (or use --to @name alone)",
+            "--dm NAME already says where it goes; leave out --to (or use only --to @name)",
         ));
     }
     let parsed = parse_where(raw_to).map_err(fail)?;
@@ -787,6 +802,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         && opts.task.is_none()
     {
         opts.task = Some(task);
+    }
+    for n in &parsed.re {
+        reply_numbers(&n.to_string())?;
     }
     if !parsed.re.is_empty() {
         opts.re = Some(
@@ -835,6 +853,19 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .state(&shared.store, now_ms())
             .await
             .map_err(|e| fail(e.text()))?;
+        for re in opts.re.iter().flatten() {
+            let known = !kiwi_core::wire::ignored(view.state.trust.get(re).copied())
+                && s.message(*re, &view.messages, &view.state)
+                    .await
+                    .map_err(|e| fail(crate::session::send::SendError::from(e).text()))?
+                    .is_some();
+            if !known {
+                return Err(fail(format!(
+                    "{}; nothing was sent",
+                    crate::session::not_shown::not_shown(*re)
+                )));
+            }
+        }
         if let Some(re) = opts.re.as_ref().and_then(|r| r.first().copied())
             && let Some(asked) = opts
                 .room
@@ -872,7 +903,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         if let Some(name) = &opts.direct {
             let out = Outgoing {
                 to: thread.to.as_deref(),
-                re: first_re,
+                re: opts.re.as_deref().unwrap_or(&[]),
                 room: thread.room.as_deref(),
                 task: thread.task,
                 dm: thread.dm,

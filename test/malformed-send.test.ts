@@ -75,12 +75,12 @@ test("what was asked to be direct never goes out anywhere else, whatever its oth
   const task = await ev(owner.ownerCh, { op: "task.add", title: "open work", owner: "dev" });
   const aside = await run(dev.send("between us", { to: ["jon"], dm: true, direct: "jon" }));
   const before = await head();
-  const alone = "wouldn't go to jon alone";
+  const elsewhere = "wouldn't go to your direct thread with jon";
   const refusals: [string, () => Promise<unknown>][] = [
-    [alone, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon" }))],
-    [alone, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, task }))],
-    [alone, () => run(dev.send("KEEPSAFE", { to: ["*"], direct: "jon" }))],
-    [alone, () => run(dev.send("KEEPSAFE", { direct: "jon" }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon" }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, task }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["*"], direct: "jon" }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { direct: "jon" }))],
     [`#${task} is`, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, re: [task] }))],
     ["can't go with --dm", () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, esc: true, kind: "blocking" }))],
     ["can't go with --dm", () => run(dev.escalate("KEEPSAFE", undefined, undefined, { direct: "jon" }))],

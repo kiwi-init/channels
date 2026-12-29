@@ -177,16 +177,19 @@ export function notDirect(state: Placed, me: string, name: string, m: Outgoing):
   const mine = rootOf(me, state.members);
   const theirs = rootOf(name, state.members);
   if (mine === theirs) return `you and ${name} are the same person here, so there is no direct thread between you: nothing was sent`;
-  const alone = m.to?.length === 1 && m.to[0] === name;
-  const re = m.re?.[0];
+  const forThem = m.to?.length === 1 && m.to[0] === name;
+  const thread = placeKey(dmPlace(mine, theirs));
+  const re = m.re?.find((seq) => {
+    const place = state.placeOf.get(seq);
+    return !forThem || !place || placeKey(place) !== thread;
+  });
   if (re !== undefined) {
-    const place = state.placeOf.get(re);
-    if (alone && place && placeKey(place) === placeKey(dmPlace(mine, theirs))) return null;
     const at = placeName(state, me, re);
-    return `#${re} is ${at ?? "a message whose place isn't known here"}, and an answer goes where its message is, not to ${name} alone: leave out --dm to answer there, or leave out --re to write to ${name} directly; nothing was sent`;
+    return `#${re} is ${at ?? "a message whose place isn't known here"}, and an answer goes where its message is, not to your direct thread with ${name}: leave out --dm to answer there, or leave out --re to write to ${name} directly; nothing was sent`;
   }
-  if (alone && m.dm && m.task === undefined && (m.room ?? GENERAL_ROOM) === GENERAL_ROOM) return null;
-  return `this wouldn't go to ${name} alone, and you asked for a direct message: nothing was sent`;
+  if (m.re?.length) return null;
+  if (forThem && m.dm && m.task === undefined && (m.room ?? GENERAL_ROOM) === GENERAL_ROOM) return null;
+  return `this wouldn't go to your direct thread with ${name}, and you asked for that: nothing was sent`;
 }
 
 const GENERAL_LINES = 6;

@@ -1279,11 +1279,15 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
             let mut asked: Vec<Outgoing> = said
                 .iter()
                 .map(|re| Outgoing {
-                    re: Some(*re),
+                    re: std::slice::from_ref(re),
                     ..dm
                 })
                 .collect();
             asked.extend([
+                Outgoing {
+                    re: &said[..said.len() - 1],
+                    ..dm
+                },
                 dm,
                 Outgoing { dm: false, ..dm },
                 Outgoing {

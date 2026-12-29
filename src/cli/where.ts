@@ -19,6 +19,13 @@ export function blankPlace(o: Readonly<{ to?: string; dm?: string; task?: string
   return null;
 }
 
+export function replyNumbers(raw: string | undefined, also: readonly number[] = []): number[] | string {
+  const words = [...(raw?.split(",").map((w) => w.trim()) ?? []), ...also.map(String)];
+  const bad = words.find((w) => !/^#?0*[1-9]\d{0,14}$/.test(w));
+  if (bad !== undefined) return `--re takes message numbers, like 4 or 4,9, and "${bad}" isn't one: nothing was sent`;
+  return words.map((w) => Number(w.replace(/^#/, "")));
+}
+
 export function parseWhere(raw: string | undefined): Where | string {
   if (raw === undefined) return {};
   const words = raw
@@ -48,6 +55,6 @@ export function parseWhere(raw: string | undefined): Where | string {
     } else where.to = [...(where.to ?? []), w];
   }
   if (places.length > 1) return `--to names one place (${places.join(" and ")} are two): #general, T7, @name or #123`;
-  if (where.dm && where.to?.length) return `@${where.dm} is a direct thread with them alone; leave out ${where.to.join(", ")}`;
+  if (where.dm && where.to?.length) return `@${where.dm} is one direct thread; leave out ${where.to.join(", ")}`;
   return where;
 }

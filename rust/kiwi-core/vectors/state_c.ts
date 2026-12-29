@@ -327,6 +327,7 @@ function directFacts(s: ChannelState) {
   const direct = names.slice(0, 2).flatMap((me) =>
     names.slice(0, 2).flatMap((name) => [
       ...[...said, 987654].map((re) => notDirect(s, me, name, { to: [name], re: [re], dm: true })),
+      notDirect(s, me, name, { to: [name], re: said, dm: true }),
       notDirect(s, me, name, { to: [name], dm: true }),
       notDirect(s, me, name, { to: [name] }),
       notDirect(s, me, name, { to: [name], dm: true, task: 5 }),

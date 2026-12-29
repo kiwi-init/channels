@@ -376,7 +376,7 @@ pub struct Send {
     /// Post to the main conversation, not a task's thread
     #[arg(long)]
     pub main: bool,
-    /// A direct message to one other member, by name; it never goes to a task's thread (--to @name can)
+    /// A message for one other member, by name, kept out of the main conversation and the tasks' threads (--to @name can go to one). It is not secret: other members can read it in the log
     #[arg(long, value_name = "NAME")]
     pub dm: Option<String>,
     /// With --human: a browser link a person finishes, https with no user name or password

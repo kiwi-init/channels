@@ -134,7 +134,7 @@ pub struct Placed {
 pub const HANDOFF_MAX_SECONDS: i64 = 3600;
 
 /// messaging.ts NOT_DIRECT_ASK.
-pub const NOT_DIRECT_ASK: &str = "a question to a person is open to the channel, so it can't go with --dm: leave out --dm to ask it there, or write to one member with kiwi send --dm NAME; nothing was sent";
+pub const NOT_DIRECT_ASK: &str = "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
 
 /// What an escalation asks besides its text (messaging.ts escalate's `ask`, `handoff`).
 #[derive(Debug, Clone, Default)]
@@ -313,7 +313,7 @@ impl Session {
             } else {
                 let out = Outgoing {
                     to: to.as_deref(),
-                    re: first_re,
+                    re: opts.re.as_deref().unwrap_or(&[]),
                     room: named_room,
                     task: opts.task,
                     dm: opts.dm,

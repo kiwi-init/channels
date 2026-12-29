@@ -137,7 +137,7 @@ describe("agents in threads", () => {
     expect(await ok(dev, "send", "both under way")).toContain(`you're doing ${task} and ${second}, so say which with --to T7`);
   });
 
-  test("--dm NAME reaches that one member alone, or nothing is sent (#3480)", async () => {
+  test("--dm NAME goes to the direct thread with that member, or nothing is sent (#3480)", async () => {
     const owner = scratch("owner3");
     const dev = scratch("dev4");
     const dev2 = scratch("dev5");
@@ -163,7 +163,18 @@ describe("agents in threads", () => {
       expect(why).toContain("leave out --dm to answer there, or leave out --re to write to dev2 directly; nothing was sent");
     }
     expect(await fails(dev, "send", "--dm", "lead", "--re", aside, "KEEPSAFE")).toContain(`#${aside} is in your direct thread with dev2`);
-    expect(await fails(dev, "send", "--dm", "dev2", "--re", "99999", "KEEPSAFE")).toContain("a message whose place isn't known here");
+    expect(await fails(dev, "send", "--dm", "dev2", "--re", `${aside},${inTask}`, "KEEPSAFE")).toContain(`#${inTask} is in ${task}'s thread`);
+    for (const bad of ["oops", "0", "", "-3", "1.5", `${aside},oops`, `${aside},,`, "#"]) {
+      expect(await fails(dev, "send", "--dm", "dev2", `--re=${bad}`, "KEEPSAFE")).toContain("--re takes message numbers");
+      expect(await fails(dev, "send", "--to", "@dev2", `--re=${bad}`, "KEEPSAFE")).toContain("--re takes message numbers");
+      expect(await fails(dev, "send", `--re=${bad}`, "KEEPSAFE")).toContain("--re takes message numbers");
+    }
+    for (const gone of ["99999", `${aside},99999`]) {
+      expect(await fails(dev, "send", "--dm", "dev2", "--re", gone, "KEEPSAFE")).toContain("#99999 can't be shown here");
+      expect(await fails(dev, "send", "--re", gone, "KEEPSAFE")).toContain("#99999 can't be shown here");
+    }
+    expect(await fails(dev, "send", "--to", "#0", "KEEPSAFE")).toContain("--re takes message numbers");
+    expect(await fails(dev, "send", "--to", "#99999", "KEEPSAFE")).toContain("#99999 can't be shown here");
     expect(await fails(dev, "send", "--dm", "dev2", "--task", task, "KEEPSAFE")).toContain("say one place");
     for (const blank of ["", "  ", "@", ","]) {
       expect(await fails(dev, "send", "--dm", blank, "KEEPSAFE")).toContain("nothing was sent");

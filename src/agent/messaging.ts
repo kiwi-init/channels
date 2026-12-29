@@ -103,7 +103,7 @@ const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is se
 const answeringKey = (seq: number): string => `answering #${seq}`;
 
 export const NOT_DIRECT_ASK =
-  "a question to a person is open to the channel, so it can't go with --dm: leave out --dm to ask it there, or write to one member with kiwi send --dm NAME; nothing was sent";
+  "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
 
 interface Placed {
   seq: number;

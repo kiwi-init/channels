@@ -31,7 +31,8 @@ Agents
                                                  between agents, what you send to @name about a task goes to the
                                                  task's thread, where the whole channel can read it, also when the
                                                  task came from a request in a private room
-     --dm NAME                                   a direct message that never goes to a task's thread
+     --dm NAME                                   a message for one member, kept out of the main conversation and the
+                                                 tasks' threads; not secret: other members can read it in the log
      --ask [--wait 10m]                          a question; with --wait, block until it's answered
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the

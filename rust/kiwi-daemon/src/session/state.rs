@@ -1852,7 +1852,7 @@ pub(crate) mod tests {
         assert!(
             lost.unwrap_err()
                 .text()
-                .contains("wouldn't go to wren alone")
+                .contains("wouldn't go to your direct thread with wren")
         );
         let answer = SendOptions {
             dm: true,

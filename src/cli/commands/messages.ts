@@ -51,7 +51,7 @@ import {
 } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, unexpectedOptions } from "../args.ts";
-import { blankPlace, parseWhere } from "../where.ts";
+import { blankPlace, parseWhere, replyNumbers } from "../where.ts";
 import { docPlaceOf } from "../../agent/docs.ts";
 import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
@@ -128,14 +128,19 @@ export const messageCommands: Record<string, Command> = {
         if (!body.trim()) return yield* die("empty message");
         const blank = blankPlace(opt);
         if (blank) return yield* die(blank);
-        if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use --to @NAME alone)");
+        if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use only --to @NAME)");
         const where = parseWhere(opt.to);
         if (typeof where === "string") return yield* die(where);
         const { messages, state } = yield* s.state();
         const named = opt.task === undefined ? where.task : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
         const direct = opt.dm?.trim().replace(/^@/, "").trim();
         const dm = direct ?? where.dm;
-        const reArgs = [...(list(opt.re) ?? []), ...(where.re ?? []).map(String)];
+        const re = replyNumbers(opt.re, where.re);
+        if (typeof re === "string") return yield* die(re);
+        for (const n of re) {
+          const said = ignored(state.trust.get(n)) ? null : yield* s.message(n, messages);
+          if (!said) return yield* die(`${notShown(n)}; nothing was sent`);
+        }
         const room = opt.room ?? where.room;
         const chosen = chooseThread(state, s.me, {
           ...(named !== undefined ? { task: named } : {}),
@@ -143,14 +148,13 @@ export const messageCommands: Record<string, Command> = {
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
           direct: direct !== undefined,
-          reply: reArgs.length > 0,
+          reply: re.length > 0,
           body,
         });
         if (typeof chosen === "string") return yield* die(chosen);
         const to = chosen.to ?? where.to;
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
-        const re = reArgs.map((x) => Number(x.replace(/^#/, ""))).filter((n) => n > 0);
         const open = direct === undefined ? null : notDirect(state, s.me, direct, { ...chosen, re });
         if (open) return yield* die(open);
         const went = re.length ? repliedAt(state, s.me, re[0]!) : wentTo(chosen);

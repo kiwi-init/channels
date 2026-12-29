@@ -451,13 +451,13 @@ pub fn replied_at(state: &ChannelState, me: &str, seq: i64) -> String {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Outgoing<'a> {
     pub to: Option<&'a [String]>,
-    pub re: Option<i64>,
+    pub re: &'a [i64],
     pub room: Option<&'a str>,
     pub task: Option<i64>,
     pub dm: bool,
 }
 
-/// `notDirect`: why `m` wouldn't reach `name` alone, or `None` when it would.
+/// `notDirect`: why `m` wouldn't go to the direct thread with `name`, or `None` when it would.
 pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> Option<String> {
     if name == me || !state.members.get(name).is_some_and(|x| x.active) {
         return Some("a direct message goes to exactly one other member: --to @name".to_owned());
@@ -469,27 +469,26 @@ pub fn not_direct(state: &ChannelState, me: &str, name: &str, m: &Outgoing) -> O
             "you and {name} are the same person here, so there is no direct thread between you: nothing was sent"
         ));
     }
-    let alone = matches!(m.to, Some([one]) if one == name);
-    if let Some(re) = m.re {
-        if alone
-            && state
-                .place_of
-                .get(&re)
-                .is_some_and(|p| *p == dm_place(&mine, &theirs))
-        {
-            return None;
-        }
-        let at = place_name(state, me, re)
+    let for_them = matches!(m.to, Some([one]) if one == name);
+    let thread = dm_place(&mine, &theirs);
+    let elsewhere =
+        m.re.iter()
+            .find(|seq| !for_them || state.place_of.get(*seq) != Some(&thread));
+    if let Some(re) = elsewhere {
+        let at = place_name(state, me, *re)
             .unwrap_or_else(|| "a message whose place isn't known here".to_owned());
         return Some(format!(
-            "#{re} is {at}, and an answer goes where its message is, not to {name} alone: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"
+            "#{re} is {at}, and an answer goes where its message is, not to your direct thread with {name}: leave out --dm to answer there, or leave out --re to write to {name} directly; nothing was sent"
         ));
     }
-    if alone && m.dm && m.task.is_none() && m.room.unwrap_or(GENERAL_ROOM) == GENERAL_ROOM {
+    if !m.re.is_empty() {
+        return None;
+    }
+    if for_them && m.dm && m.task.is_none() && m.room.unwrap_or(GENERAL_ROOM) == GENERAL_ROOM {
         return None;
     }
     Some(format!(
-        "this wouldn't go to {name} alone, and you asked for a direct message: nothing was sent"
+        "this wouldn't go to your direct thread with {name}, and you asked for that: nothing was sent"
     ))
 }
 
