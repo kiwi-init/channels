@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
@@ -142,7 +143,10 @@ export interface LoadedCache {
   base: FoldBase | null;
   aside: boolean;
   unopened: Unopened;
+  mark: HistoryMark;
 }
+
+export type HistoryMark = string | null;
 
 export const WAITS_BEHIND = 4_000;
 
@@ -183,9 +187,22 @@ function locked<T>(roomId: string, fn: (path: string) => T): T {
   return withLock(`${path}.lock`, () => fn(path));
 }
 
-function writing<T>(roomId: string, left: T, fn: (path: string) => T): T {
+const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+function markHere(roomId: string, path: string): HistoryMark {
+  if (!seatHere(roomId)) return null;
+  const kept = readText(`${path}.mark`);
+  if (kept) return kept;
+  const made = randomUUID();
+  writePrivate(`${path}.mark`, made);
+  return made;
+}
+
+const mayWrite = (roomId: string, path: string, mark?: HistoryMark): boolean => seatHere(roomId) && (mark === undefined || (mark !== null && mark === readText(`${path}.mark`)));
+
+function writing<T>(roomId: string, mark: HistoryMark | undefined, left: T, fn: (path: string) => T): T {
   return locked(roomId, (path) => {
-    if (!seatHere(roomId)) return left;
+    if (!mayWrite(roomId, path, mark)) return left;
     const trusted = ours(path);
     const done = fn(path);
     if (trusted) writePrivate(`${path}.form`, written(path));
@@ -205,32 +222,36 @@ function moveAside(path: string, which: readonly ("" | ".base")[]): void {
   if (which.includes("")) rmSync(`${path}.seq`, { force: true });
 }
 
+function removeSaved(path: string): void {
+  for (const end of ["", ".seq", ".base", ".form", ".unopened", ".mark"]) rmSync(path + end, { force: true });
+}
+
 export function loadCache(roomId: string): LoadedCache {
   const path = cachePath(roomId);
-  if (!existsSync(path) && !existsSync(`${path}.base`)) return { log: [], base: null, aside: cacheAside(roomId), unopened: readUnopened(roomId) ?? [] };
+  if (!seatHere(roomId) && !existsSync(path) && !existsSync(`${path}.base`)) return { log: [], base: null, aside: cacheAside(roomId), unopened: readUnopened(roomId) ?? [], mark: null };
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
       moveAside(path, ["", ".base"]);
       rmSync(`${path}.form`, { force: true });
-      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [] };
+      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [], mark: markHere(roomId, path) };
     }
     const unopened = unopenedAt(path);
     if (unopened) {
       const past = coveredBy(now.base, unopened.keys());
       if (past.length) putWaiting(path, unopened, past);
-      return { ...now, aside: cacheAside(roomId), unopened: [...unopened] };
+      return { ...now, aside: cacheAside(roomId), unopened: [...unopened], mark: markHere(roomId, path) };
     }
     if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
-    for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
-    return { log: [], base: null, aside: cacheAside(roomId), unopened: [] };
+    removeSaved(path);
+    return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark: markHere(roomId, path) };
   });
 }
 
 export const cacheAside = (roomId: string): boolean => asideFiles(roomId).length > 0;
 
-export function changeCache(roomId: string, change: CacheChange): boolean {
-  return writing(roomId, false, (path) => {
+export function changeCache(roomId: string, change: CacheChange, mark?: HistoryMark): boolean {
+  return writing(roomId, mark, false, (path) => {
     const log = parseLog(readText(path)).messages;
     const base = baseAt(`${path}.base`);
     const aside = asideFiles(roomId);
@@ -314,9 +335,9 @@ function putWaiting(path: string, kept: Map<number, number>, gone: readonly numb
   else rmSync(`${path}.unopened`, { force: true });
 }
 
-export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): Noted {
+export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[], mark?: HistoryMark): Noted {
   return locked(roomId, (path) => {
-    if (!seatHere(roomId)) return { kind: "noted", covered: [] };
+    if (!mayWrite(roomId, path, mark)) return { kind: "noted", covered: [] };
     const kept = unopenedAt(path);
     if (!kept) return { kind: "damaged" };
     const covered = coveredBy(
@@ -334,7 +355,7 @@ export function forgetCache(roomId: string): boolean {
   return locked(roomId, (path) => {
     const [log, base] = [parseLog(readText(path)).messages, baseAt(`${path}.base`)];
     if (readable(log, base) || (holdsPrivate(log, base) && !ours(path))) moveAside(path, ["", ".base"]);
-    for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
+    removeSaved(path);
     return asideFiles(roomId).length > 0;
   });
 }
@@ -354,8 +375,6 @@ function covers(head: number, messages: readonly Message[], saved: readonly { ba
   });
 }
 
-const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
-
 function parseLog(text: string): { messages: Message[]; lines: number } {
   const bySeq = new Map<number, Message>();
   let lines = 0;
@@ -374,13 +393,13 @@ function parseLog(text: string): { messages: Message[]; lines: number } {
 
 export function readCache(roomId: string): Message[] {
   const { messages, lines } = parseLog(readText(cachePath(roomId)));
-  if (lines > messages.length) writing(roomId, undefined, (path) => writeLog(path, parseLog(readText(path)).messages));
+  if (lines > messages.length) writing(roomId, undefined, undefined, (path) => writeLog(path, parseLog(readText(path)).messages));
   return messages;
 }
 
-export function appendCache(roomId: string, messages: Message[]): void {
+export function appendCache(roomId: string, messages: Message[], mark?: HistoryMark): void {
   if (!messages.length) return;
-  writing(roomId, undefined, (path) => {
+  writing(roomId, mark, undefined, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const fresh = messages.filter((m) => m.seq > last);
     if (!fresh.length) return;

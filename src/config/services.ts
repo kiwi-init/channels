@@ -18,6 +18,7 @@ import {
   type Noted,
   readUnopened,
   type CacheChange,
+  type HistoryMark,
   type LoadedCache,
   type Unopened,
 } from "./cache.ts";
@@ -55,10 +56,10 @@ export class Cache extends Context.Service<
   {
     readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
-    readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
+    readonly append: (roomId: string, messages: Message[], mark: HistoryMark) => Effect.Effect<void>;
+    readonly change: (roomId: string, change: CacheChange, mark: HistoryMark) => Effect.Effect<boolean>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[]) => Effect.Effect<Noted>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], mark: HistoryMark) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -97,10 +98,10 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
   Layer.succeed(Cache, {
     load: (roomId) => Effect.sync(() => loadCache(roomId)),
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
-    append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
-    change: (roomId, change) => Effect.sync(() => changeCache(roomId, change)),
+    append: (roomId, messages, mark) => Effect.sync(() => appendCache(roomId, messages, mark)),
+    change: (roomId, change, mark) => Effect.sync(() => changeCache(roomId, change, mark)),
     unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
-    noteUnopened: (roomId, add, gone) => Effect.sync(() => noteUnopened(roomId, add, gone)),
+    noteUnopened: (roomId, add, gone, mark) => Effect.sync(() => noteUnopened(roomId, add, gone, mark)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),

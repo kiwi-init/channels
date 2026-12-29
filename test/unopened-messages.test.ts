@@ -11,8 +11,8 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
-import { forgetIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
-import { changeCache, forgetCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { appendCache, Cache, forgetIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
+import { changeCache, forgetCache, loadCache, noteUnopened, readBase, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -433,6 +433,85 @@ test("a noted message ahead of the saved history leaves no hole before it", asyn
   expect(saved()).toEqual(["one", "two", "three"]);
   expect(readUnopened(s.roomId)).toEqual([]);
 });
+
+test("a session writes nothing any more once its channel was wiped, also when the channel is joined again", async () => {
+  await s.ownerCh.send("one");
+  const old = reader(wren);
+  await old.read();
+  const late = reader(wren);
+  const { fx } = late.session.ch as unknown as { fx: { -readonly [K in keyof ChannelFx]: ChannelFx[K] } };
+  const { history } = fx;
+  const gate = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  forgetCache(s.roomId);
+  fx.history = (since) => Effect.tap(history(since), () => (asked.resolve(), Effect.promise(() => gate.promise)));
+  const reading = late.read();
+  await asked.promise;
+  const { mark } = loadCache(s.roomId);
+
+  await s.ownerCh.send("two");
+  old.keys(false);
+  await newKey();
+  await s.ownerCh.send("three");
+  forgetIdentity(wren.id.name, s.roomId);
+  forgetCache(s.roomId);
+  await old.read();
+  saveIdentity(finch.id, s.roomId);
+  await old.read();
+  gate.resolve();
+  await reading;
+  Object.assign(old.session.ch.access.keys, s.ownerCh.access.keys);
+  expect(await old.read()).toContain("three");
+  const nothing = () => {
+    expect(readCache(s.roomId)).toEqual([]);
+    expect(readUnopened(s.roomId)).toEqual([]);
+    expect(readBase(s.roomId)).toBeNull();
+  };
+  nothing();
+  const row = (await runAgent(old.session.state())).messages;
+  appendCache(s.roomId, row, mark);
+  expect(changeCache(s.roomId, { kind: "keepBase", base: { n: 1 } as FoldBase }, mark)).toBe(false);
+  expect(changeCache(s.roomId, { kind: "merge", messages: row }, mark)).toBe(false);
+  noteUnopened(s.roomId, [[1, 9]], [], mark);
+  nothing();
+
+  expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
+  expect(saved()).toEqual(["one", "two", "three"]);
+});
+
+for (const step of [1, 2, 3, 4])
+  test(`a stop before step ${step} of the saving loses nothing and leaves no hole`, async () => {
+    const stopping = (left: number) => {
+      const writes = <A>(write: Effect.Effect<A>): Effect.Effect<A> => Effect.suspend(() => (--left > 0 ? write : Effect.die(new Error("stopped"))));
+      return Effect.updateService(Cache, (cache) => ({
+        ...cache,
+        append: (...a: Parameters<typeof cache.append>) => writes(cache.append(...a)),
+        change: (...a: Parameters<typeof cache.change>) => writes(cache.change(...a)),
+        noteUnopened: (...a: Parameters<typeof cache.noteUnopened>) => writes(cache.noteUnopened(...a)),
+      }));
+    };
+    const whole = async (bodiesNow: string[]) => {
+      expect(await reader(finch).read()).toEqual(bodiesNow);
+      expect(saved()).toEqual(bodiesNow);
+      const seqs = readCache(s.roomId).map((m) => m.seq);
+      expect(seqs).toEqual(Array.from({ length: seqs.length }, (_, i) => i + 1));
+      expect(readUnopened(s.roomId)).toEqual([]);
+    };
+    await s.ownerCh.send("one");
+    const late = reader(wren);
+    late.keys(false);
+    await late.read();
+    await newKey();
+    await s.ownerCh.send("two");
+    await runAgent(stopping(step)(late.session.state())).catch(() => null);
+    await whole(["one", "two"]);
+
+    await s.ownerCh.send("three");
+    const four = await s.ownerCh.send("four");
+    noteUnopened(s.roomId, [[four, 1]], []);
+    await runAgent(stopping(step)(reader(wren).session.state())).catch(() => null);
+    await whole(["one", "two", "three", "four"]);
+  });
 
 test("an agent still running notes nothing for a channel that was left on this computer", () => {
   noteUnopened(s.roomId, [[1, 9]], []);

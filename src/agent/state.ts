@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Channel, downWhy, OfflineReads, relayDown, type Info, type MemberRow, type Refused, type Relay } from "@kiwi/core/client.ts";
 import { Cache, Cursor, docsDir, loadConfig, type ChannelConfig } from "../config.ts";
-import { WAITS_BEHIND } from "../config/cache.ts";
+import { WAITS_BEHIND, type HistoryMark } from "../config/cache.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -82,6 +82,7 @@ export class SessionState {
   private readonly noted = new Set<number>();
   private readonly settled = new Set<number>();
   private keysAskedAt = -Infinity;
+  private mark: HistoryMark = null;
   readonly opened: number;
   readonly retryMs: number = KEYS_AGAIN_MS;
 
@@ -154,14 +155,14 @@ export class SessionState {
   protected readonly keepHeard = Effect.fn("AgentSession.keepHeard")({ self: this }, function* (this: SessionState, m: Message) {
     if (!(yield* this.noteWaiting())) return;
     const unsaved = this.sharedForm([m], this.saved, m.seq);
-    yield* (yield* Cache).append(this.cfg.roomId, unsaved);
+    yield* (yield* Cache).append(this.cfg.roomId, unsaved, this.mark);
     this.saved = Math.max(this.saved, lastSeq(unsaved));
   });
 
   protected readonly noteWaiting = Effect.fn("AgentSession.noteWaiting")({ self: this }, function* (this: SessionState) {
     const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
     if (!waiting.length) return true;
-    const done = yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, []);
+    const done = yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, [], this.mark);
     if (done.kind === "damaged") return false;
     for (const [seq] of waiting) this.noted.add(seq);
     for (const seq of done.covered) for (const waits of [this.ch.unopened, this.noted]) waits.delete(seq);
@@ -181,8 +182,8 @@ export class SessionState {
     if (!settled.length) return;
     const cache = yield* Cache;
     const reopened = settled.flatMap((seq) => rows.get(seq) ?? []).filter((m) => m.seq > (this.base?.n ?? 0));
-    if (reopened.length) yield* cache.change(this.cfg.roomId, { kind: "merge", messages: reopened });
-    yield* cache.noteUnopened(this.cfg.roomId, [], settled);
+    if (reopened.length) yield* cache.change(this.cfg.roomId, { kind: "merge", messages: reopened }, this.mark);
+    yield* cache.noteUnopened(this.cfg.roomId, [], settled, this.mark);
     for (const seq of settled) {
       this.noted.delete(seq);
       this.settled.delete(seq);
@@ -259,7 +260,7 @@ export class SessionState {
     if (!page) return;
     const cache = yield* Cache;
     const reach = this.pageEnd(page);
-    if (!(yield* cache.change(this.cfg.roomId, { kind: "replay", head: page.head, messages: this.sharedForm(page.messages, 0, reach) }))) {
+    if (!(yield* cache.change(this.cfg.roomId, { kind: "replay", head: page.head, messages: this.sharedForm(page.messages, 0, reach) }, this.mark))) {
       this.aside = yield* cache.aside(this.cfg.roomId);
       return;
     }
@@ -274,9 +275,10 @@ export class SessionState {
   readonly sync = Effect.fn("AgentSession.sync")({ self: this }, function* (this: SessionState, peeked?: DaemonPeek | null) {
     const cache = yield* Cache;
     if (!this.log) {
-      const { log: cached, base, aside, unopened } = yield* cache.load(this.cfg.roomId);
+      const { log: cached, base, aside, unopened, mark } = yield* cache.load(this.cfg.roomId);
+      this.mark ??= mark;
       const outgrown = outgrownCache(cached, base);
-      if (outgrown && (yield* cache.change(this.cfg.roomId, { kind: "clear" }))) this.log ??= [];
+      if (outgrown && (yield* cache.change(this.cfg.roomId, { kind: "clear" }, this.mark))) this.log ??= [];
       else {
         this.outgrown = outgrown;
         this.saved = Math.max(this.saved, lastSeq(cached));
@@ -302,7 +304,7 @@ export class SessionState {
     const replaced = stale && !this.refused ? yield* this.wholeLog() : null;
     if (replaced) {
       const upto = Math.max(this.held, this.pageEnd(replaced));
-      this.refused = !(yield* cache.change(this.cfg.roomId, { kind: "replay", head: replaced.head, messages: this.sharedForm(replaced.messages, 0, upto) }));
+      this.refused = !(yield* cache.change(this.cfg.roomId, { kind: "replay", head: replaced.head, messages: this.sharedForm(replaced.messages, 0, upto) }, this.mark));
       if (!this.refused) {
         this.base = null;
         this.outgrown = false;
@@ -340,9 +342,9 @@ export class SessionState {
         if (gap) {
           this.partial = true;
           this.base = null;
-          yield* cache.change(this.cfg.roomId, { kind: "dropBase" });
+          yield* cache.change(this.cfg.roomId, { kind: "dropBase" }, this.mark);
         } else if (fetched) {
-          yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched });
+          yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched }, this.mark);
           this.base ??= yield* this.ch.fx.openRooms(fetched);
           this.partial ||= coversSealed(fetched);
         }
@@ -351,7 +353,7 @@ export class SessionState {
           for (const m of page.messages) bySeq.set(m.seq, m);
           this.log = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
           if (yield* this.noteWaiting()) {
-            yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) });
+            yield* cache.change(this.cfg.roomId, { kind: "merge", messages: this.sharedForm(this.log, this.base?.n ?? 0) }, this.mark);
             this.saved = this.held;
           }
         } else {
@@ -365,7 +367,7 @@ export class SessionState {
     if (!(yield* this.noteWaiting())) return log;
     const unsaved = this.sharedForm(log, this.saved);
     if (unsaved.length) {
-      yield* cache.append(this.cfg.roomId, unsaved);
+      yield* cache.append(this.cfg.roomId, unsaved, this.mark);
       this.saved = Math.max(this.saved, lastSeq(unsaved));
     }
     yield* this.keepReopened(log);
@@ -379,7 +381,7 @@ export class SessionState {
     let messages = synced;
     if (this.base && !this.healed && poisoned(this.base, roster)) {
       this.healed = true;
-      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropBase" });
+      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropBase" }, this.mark);
       this.base = null;
       messages = yield* this.sync(seen);
     }
@@ -462,7 +464,7 @@ export class SessionState {
         };
         let older = trimmed();
         if (older && strangers(older.rejected, since) && !fresh) older = (yield* refresh) ? trimmed() : undefined;
-        if (older && (yield* (yield* Cache).change(this.cfg.roomId, { kind: "trim", base: older }))) yield* this.keepTail(older);
+        if (older && (yield* (yield* Cache).change(this.cfg.roomId, { kind: "trim", base: older }, this.mark))) yield* this.keepTail(older);
       }
       return state;
     });
