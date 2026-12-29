@@ -162,6 +162,7 @@ pub struct Loaded {
     pub log: Vec<Value>,
     pub base: Option<Value>,
     pub aside: bool,
+    pub unopened: BTreeMap<i64, i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -361,11 +362,13 @@ impl Store {
             if distrusted {
                 delete_saved(&tx, room)?;
             }
+            let unopened = read_unopened(&tx, room)?;
             tx.commit()?;
             Ok(Loaded {
                 aside: !saved.copies.is_empty(),
                 log: saved.log,
                 base: saved.base,
+                unopened,
             })
         })?;
         if moves {
@@ -569,11 +572,22 @@ impl Store {
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
         let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let noted = read(".unopened").map(|t| serde_json::from_str::<Vec<(i64, i64)>>(&t));
+        let (log, base, noted) = match noted.transpose() {
+            Ok(noted) => (log, base, noted.unwrap_or_default()),
+            Err(_) if holds_private(&log, base.as_ref()) => (log, base, vec![]),
+            Err(_) => (vec![], None, vec![]),
+        };
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let last = last_saved(&tx, room)?;
             let fresh = log.iter().filter(|m| seq_of(m) > Some(last));
             write_rows(&tx, room, fresh, OTHERS)?;
+            if !noted.is_empty() {
+                let mut waiting = read_unopened(&tx, room)?;
+                waiting.extend(noted);
+                write_unopened(&tx, room, &waiting)?;
+            }
             if let Some(b) = &base {
                 tx.execute(
                     "INSERT OR IGNORE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?4)",

@@ -1003,6 +1003,7 @@ pub(crate) mod tests {
         s.behind.put(&for_me(), Scan::new(&u.state, "wren", 10));
         let late = Piece {
             opened: vec![],
+            waits: vec![],
             gone: None,
             to: 500,
         };

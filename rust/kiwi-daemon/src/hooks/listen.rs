@@ -970,6 +970,7 @@ mod tests {
                 refused: None,
             }
         };
+        shared.store.cursor_write(h, "main", "wren", 0).unwrap();
         let seen = || shared.store.seen_read(h, "main", "wren").unwrap();
         let before = shared.store.cursor_read(h, "main", "wren").unwrap();
         settle(&shared, &plan, &hand("someone-before"), "pi-extension").await;

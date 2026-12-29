@@ -289,7 +289,7 @@ impl Session {
             self.partial |= self.covers_sealed();
         }
         self.log = Some(self.open_rows(cached));
-        self.recall_unopened(store);
+        self.recall_unopened(loaded.unopened);
         Ok(())
     }
 

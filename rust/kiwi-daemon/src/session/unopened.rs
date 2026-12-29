@@ -6,6 +6,7 @@ use kiwi_core::wire::Message;
 use std::collections::{BTreeMap, BTreeSet};
 
 const KEYS_AGAIN_MS: i64 = 60_000;
+const WAITS_BEHIND: i64 = 4_000;
 
 #[derive(Default)]
 pub(super) struct Unopened {
@@ -47,6 +48,13 @@ impl Unopened {
         }
     }
 
+    fn let_go_before(&mut self, floor: i64) {
+        let gone: Vec<i64> = self.waiting.range(..floor).map(|(seq, _)| *seq).collect();
+        for seq in gone {
+            self.settle(seq);
+        }
+    }
+
     pub(super) fn first_after(&self, since: i64) -> Option<i64> {
         self.waiting.range(since + 1..).next().map(|(seq, _)| *seq)
     }
@@ -64,8 +72,7 @@ fn pages_of(due: &[i64]) -> Vec<&[i64]> {
 }
 
 impl Session {
-    pub(super) fn recall_unopened(&mut self, store: &Store) {
-        let noted = store.unopened(&self.access.room).unwrap_or_default();
+    pub(super) fn recall_unopened(&mut self, noted: BTreeMap<i64, i64>) {
         self.unopened.noted.extend(noted.keys());
         self.unopened.waiting.extend(noted);
         for seq in self.held_seqs() {
@@ -94,7 +101,10 @@ impl Session {
         if !self.unopened.waiting.keys().any(gone) {
             return vec![];
         }
-        let rows = store.log_read(&self.home, &room).unwrap_or_default();
+        let rows = store
+            .log_load(&self.home, &room)
+            .map(|l| l.log)
+            .unwrap_or_default();
         let found: Vec<Message> = rows
             .into_iter()
             .filter_map(|m| serde_json::from_value::<Message>(m).ok())
@@ -177,6 +187,7 @@ impl Session {
         for seq in self.held_seqs() {
             self.unopened.settle(seq);
         }
+        self.unopened.let_go_before(self.held - WAITS_BEHIND);
         let new: BTreeMap<i64, i64> = self
             .unopened
             .waiting
@@ -559,6 +570,52 @@ mod tests {
             .note_unopened("ROOM", &BTreeMap::new(), &[2].into())
             .unwrap();
         assert!(trim(2));
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_key_never_comes_stops_holding_the_saved_history_back() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        ch.read(&mut wren).await;
+        let base = json!({ "n": 2 });
+        let mut trims_with = |later: i64| {
+            wren.held = 2 + later;
+            assert!(wren.note_waiting(&ch.store));
+            wren.keep_reopened(&ch.store, &[]);
+            let trim = Change::Trim { base: &base };
+            (ch.noted(), ch.store.log_change("ROOM", trim).unwrap())
+        };
+        assert_eq!(trims_with(WAITS_BEHIND), (vec![(2, 1)], false));
+        assert_eq!(trims_with(WAITS_BEHIND + 1), (vec![], true));
+    }
+
+    #[tokio::test]
+    async fn the_note_of_the_client_before_this_daemon_is_taken_over() {
+        for (note, saved) in [("[[2,1]]", vec![1, 3]), ("[[\"", vec![])] {
+            let ch = Channel::new().await;
+            ch.read(&mut ch.seat(&ch.access.id, false)).await;
+            let rows = ch.store.log_read(ch.dir.path(), "ROOM").unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let cache = home.path().join("cache");
+            std::fs::create_dir_all(&cache).unwrap();
+            let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+            std::fs::write(cache.join("ROOM.jsonl"), lines.join("\n") + "\n").unwrap();
+            std::fs::write(cache.join("ROOM.jsonl.unopened"), note).unwrap();
+            let store = Store::open(&home.path().join("kiwi.db")).unwrap();
+            let loaded = store.log_load(home.path(), "ROOM").unwrap();
+            let seqs: Vec<i64> = loaded
+                .log
+                .iter()
+                .filter_map(|m| m["seq"].as_i64())
+                .collect();
+            assert_eq!(seqs, saved);
+            let waits = if saved.is_empty() {
+                vec![]
+            } else {
+                vec![(2, 1)]
+            };
+            assert_eq!(loaded.unopened.into_iter().collect::<Vec<_>>(), waits);
+        }
     }
 
     #[test]
