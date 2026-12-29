@@ -26,7 +26,7 @@ import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
-import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
@@ -52,6 +52,8 @@ import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
+import { checkSpelling, showTextMenu } from "./text-menu-el.ts";
+import { textMenuLang, type TextMenuLang } from "./text-menu.ts";
 import { ASK_AGAIN_URL } from "./keyring-wait.ts";
 import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -249,6 +251,7 @@ interface Page {
 let page: Page | null = null;
 let hideOnClose = mac;
 let hadWindow = false;
+let shownLang: TextMenuLang = "en";
 
 const ours = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => !!page && e.sender === page.wc && fromOurPage(e.senderFrame, isPageUrl);
 
@@ -276,6 +279,12 @@ function listen(): void {
   });
   ipcMain.on(DROPPED, (e, paths: unknown) => {
     if (ours(e)) setDropped(droppedPaths(paths, MAX_DROPPED));
+  });
+  ipcMain.on(LANGUAGE, (e, raw: unknown) => {
+    const lang = textMenuLang(raw);
+    if (!ours(e) || !lang || lang === shownLang) return;
+    shownLang = lang;
+    checkSpelling(lang);
   });
   toPage = (frame) => {
     if (page && frame.session === page.current && !page.wc.isDestroyed()) page.wc.send(KEYS_PUSH, frame);
@@ -348,6 +357,7 @@ function createWindow(): BrowserWindow {
     reload: load,
   });
   followPower(wc);
+  showTextMenu(win, () => shownLang);
   if (!mac)
     wc.on("before-input-event", (e, input) => {
       const a = keyShortcut(input);
@@ -427,6 +437,7 @@ else {
     else keys.start();
     await openOldPage();
     listen();
+    checkSpelling(shownLang);
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged && process.platform === "linux") keepMenuEntry();

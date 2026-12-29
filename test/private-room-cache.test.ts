@@ -441,9 +441,9 @@ test("looking at an old private message doesn't stop the saved history from bein
   expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBeGreaterThan(stray);
   await s.ownerCh.send("latest");
   const session = readBy(inside);
-  const { messages } = await runAgent(session.state());
+  const { messages, state } = await runAgent(session.state());
   expect(seqs(messages)).not.toContain(stray);
-  expect(await runAgent(session.message(stray, messages))).toBeNull();
+  expect(await runAgent(session.message(stray, messages, state))).toBeNull();
   const before = loadCache(s.roomId).base!.n;
   await chatter(850);
   await runAgent(session.state());
@@ -474,9 +474,9 @@ test("a private message below the relay's snapshot is shown to its member only",
     [outside, false],
   ] as const) {
     const session = readBy(seat);
-    const { messages: held } = await runAgent(session.state());
+    const { messages: held, state } = await runAgent(session.state());
     expect(seqs(held)).not.toContain(letter);
-    expect((await runAgent(session.message(letter, held)))?.body === LETTER).toBe(seen);
+    expect((await runAgent(session.message(letter, held, state)))?.body === LETTER).toBe(seen);
   }
   expect(filesOnDisk()).not.toContain(LETTER);
   rmSync(pruned, { recursive: true, force: true });

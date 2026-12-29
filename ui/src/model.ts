@@ -351,6 +351,7 @@ export interface Direct {
   unread: number
   last: number
   seen?: number
+  asideSeen?: number
   membersOnly?: true
   doc?: string
 }
@@ -461,7 +462,7 @@ export interface Message {
   failed?: string
   mentionsYou?: boolean
   leftOut?: string
-  aside?: true
+  aside?: string
   forged?: true
   fromDoc?: true
   receipt?: string

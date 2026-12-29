@@ -698,7 +698,7 @@
   margin: 16px 0 0 calc(var(--av) + 16px);
 }
 
-.v2-session-row.is-lead > .msg-text {
+.v2-session-row.is-work > .msg-text {
   --ink: var(--ink-2);
 }
 
@@ -715,8 +715,7 @@
 .v2-step-line,
 .v2-session-now,
 .v2-step-more,
-.v2-session-note,
-.v2-session-empty {
+.v2-session-note {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -813,9 +812,8 @@ button.v2-step-line:hover,
   white-space: pre-wrap;
 }
 
-.v2-session > .v2-step-more,
-.v2-session-now,
-.v2-session-empty {
+.v2-step-more.is-earlier,
+.v2-session-now {
   margin-inline-start: calc(var(--av) + 16px);
 }
 

@@ -1942,7 +1942,7 @@ pub(crate) mod tests {
 
     fn private_text_in(view: &View, me: &str) -> Vec<String> {
         let state = &view.state;
-        let restart = kiwi_core::reentry::reentry_text(state, me, 50_000, 4_000, "kiwi");
+        let restart = kiwi_core::reentry::reentry_text(state, me, 50_000, 4_000, "kiwi", None);
         let places = [
             ("log", json!(view.messages)),
             ("ask_heads", json!(state.ask_heads)),

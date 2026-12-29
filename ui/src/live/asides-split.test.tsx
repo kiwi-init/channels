@@ -1,0 +1,168 @@
+import "~/i18n/en/v2"
+
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test"
+import { act } from "react"
+import { createRoot, type Root } from "react-dom/client"
+
+import type * as members from "@kiwi/channel/store.ts"
+import * as channels from "@kiwi/channel/use-channel.ts"
+import { markSeenIn } from "@kiwi/app/threads.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { fold, type Roster } from "@kiwi/core/state.ts"
+import { OpenMember } from "~/live/channel"
+import { openedChannel } from "~/live/store"
+import type { Where } from "~/model"
+
+const NOW = 1_800_000_000_000
+const general: Where = { kind: "room", room: "general" }
+const roster: Roster = [
+  { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" },
+  { name: "owl", pk: "pk-owl", owner: false, at: 0, active: true, kind: "agent" },
+  { name: "win", pk: "pk-win", owner: false, at: 0, active: true, kind: "agent" },
+]
+const said = (seq: number, from = "win"): Wire => ({ v: 1, id: `w${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body: `said ${seq}`, ts: NOW + seq, rts: NOW + seq }) as Wire
+
+interface Now {
+  messages: Wire[]
+  lead: string | null
+  caughtUp?: boolean
+}
+
+function handleOf({ messages, lead, caughtUp = true }: Now): channels.ChannelHandle {
+  const none = async () => {}
+  const state = { ...fold(messages, roster, NOW), lead }
+  return {
+    ch: { syncMarks: () => new Promise(() => {}) },
+    connection: "live",
+    gone: null,
+    messages,
+    reach: [],
+    roster,
+    rosterIn: true,
+    state,
+    online: new Map(),
+    asleep: [],
+    answered: true,
+    isOwner: false,
+    requests: [],
+    send: async () => 0,
+    refreshRequests: none,
+    refreshRoster: none,
+    head: messages.at(-1)?.seq ?? 0,
+    marks: new Map(),
+    pkOf: (name: string) => `pk-${name}`,
+    foldFrom: () => state,
+    snapshotTooBig: false,
+    github: null,
+    ready: true,
+    caughtUp,
+    older: {},
+    docLines: {},
+    keepDocLines: () => {},
+  } as unknown as channels.ChannelHandle
+}
+
+const container = () => ({
+  nodeType: 1,
+  tagName: "DIV",
+  nodeName: "DIV",
+  namespaceURI: "http://www.w3.org/1999/xhtml",
+  addEventListener() {},
+  removeEventListener() {},
+  ownerDocument: { addEventListener() {}, removeEventListener() {}, defaultView: { HTMLIFrameElement: class {}, document: { activeElement: null } } },
+})
+
+const GLOBALS = ["window", "document", "localStorage", "location", "IS_REACT_ACT_ENVIRONMENT"] as const
+const saved = GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+const kept = new Map<string, string>()
+const set = (name: (typeof GLOBALS)[number], value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+let root: Root | null = null
+let spy: { mockRestore: () => void } | null = null
+
+beforeAll(() => {
+  set("localStorage", {
+    length: 0,
+    key: () => null,
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => void kept.set(k, v),
+    removeItem: (k: string) => void kept.delete(k),
+  })
+  set("window", globalThis)
+  set("document", { hidden: false, documentElement: { dataset: {} }, addEventListener() {}, removeEventListener() {} })
+  set("location", { search: "?v2=1" })
+  set("IS_REACT_ACT_ENVIRONMENT", true)
+})
+
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  spy?.mockRestore()
+  root = null
+})
+
+afterAll(() => {
+  for (const [name, was] of saved) {
+    if (was) Object.defineProperty(globalThis, name, was)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+})
+
+async function opened(room: string, first: Now) {
+  const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: room }, at: 0 } as unknown as members.StoredMember
+  let handle = handleOf(first)
+  spy = spyOn(channels, "useChannel").mockImplementation(() => handle)
+  root = createRoot(container() as unknown as HTMLElement)
+  const show = (where: Where | null) => act(async () => root?.render(<OpenMember member={member} view={{ where, task: null, thread: null }} />))
+  await show(null)
+  return {
+    show,
+    now: async (next: Now, where: Where | null) => {
+      handle = handleOf(next)
+      await show(where)
+    },
+    win: () => openedChannel("kiwi")?.directs.find((d) => d.with === "win"),
+  }
+}
+
+test("what was read together before the channel had an orchestrator isn't new in the agent's chat afterwards", async () => {
+  markSeenIn("split-first", { main: 10 })
+  const read = [said(10), said(20)]
+  const ch = await opened("split-first", { messages: read, lead: null })
+  expect(ch.win()).toBeUndefined()
+  await ch.show(general)
+  await ch.now({ messages: read, lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 0, asideSeen: 20 })
+  await ch.now({ messages: [...read, said(30)], lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 20 })
+})
+
+async function withUnread(room: string) {
+  markSeenIn(room, { main: 10 })
+  const log = [said(10), said(20), said(30, "owl")]
+  const ch = await opened(room, { messages: log, lead: "owl" })
+  await ch.show(general)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+  return { ...ch, log }
+}
+
+test("a moment without an orchestrator while the channel loads doesn't mark an agent's post as read", async () => {
+  const ch = await withUnread("split-loads")
+  await ch.now({ messages: ch.log, lead: null, caughtUp: false }, general)
+  await ch.now({ messages: ch.log, lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("an agent's post stays unread when the orchestrator leaves and nobody opens the one chat", async () => {
+  const ch = await withUnread("split-elsewhere")
+  await ch.show(null)
+  await ch.now({ messages: ch.log, lead: null }, null)
+  await ch.now({ messages: ch.log, lead: null }, { kind: "dm", with: "owl" })
+  await ch.now({ messages: ch.log, lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("an agent's post is read once the one chat was open without an orchestrator, also when nothing new came", async () => {
+  const ch = await withUnread("split-together")
+  await ch.now({ messages: ch.log, lead: null }, general)
+  await ch.now({ messages: ch.log, lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 0, asideSeen: 30 })
+})

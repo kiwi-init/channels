@@ -1229,9 +1229,12 @@ async fn a_first_brief_that_is_never_answered_is_given_again_with_the_role_as_it
         s.watcher.session.look_again();
         let view = s.watcher.session.state(&s.watcher.store, now).await;
         let state = view.unwrap().state;
-        let role = Some("security");
-        let brief =
-            kiwi_core::brief::briefing(&state, "wren", "ch", Some("THE WORK"), 1, "kiwi", role);
+        let given = kiwi_core::brief::Given {
+            first: Some("THE WORK"),
+            role: Some("security"),
+            messages: None,
+        };
+        let brief = kiwi_core::brief::briefing(&state, "wren", "ch", 1, "kiwi", given);
         assert_eq!(brief.text.matches(ROLE).count(), 1);
         s.ask.why = brief.text;
         s.ask.standing = Some(brief.standing);

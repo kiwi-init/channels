@@ -997,8 +997,13 @@ pub(crate) mod tests {
             assert!(!ch.rests(&wren).await, "{damaged}");
         }
         assert!(seqs(&ch.look(&wren, &Delivery::default()).await).contains(&600));
-        table("UPDATE log SET msg = (SELECT msg FROM was) WHERE seq = 600");
+        table(
+            r#"UPDATE log SET msg = (SELECT replace(msg, 'said', '\ud83d said') FROM was) WHERE seq = 600"#,
+        );
         assert!(ch.rests_in_the_end(&wren).await);
+        let u = ch.look(&wren, &Delivery::default()).await;
+        let half = u.messages.iter().find(|m| m.seq == 600);
+        assert_eq!(half.unwrap().body, "\u{fffd} said 600");
     }
 
     #[tokio::test]

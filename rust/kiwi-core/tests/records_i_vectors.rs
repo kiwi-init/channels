@@ -14,6 +14,7 @@ use kiwi_core::member_record::{
 use kiwi_core::settings::{guard, rooms};
 use kiwi_core::snapshot::{open_snapshot, read_snapshot, well_formed_snapshot};
 use kiwi_core::state::types::FoldBase;
+use kiwi_proto::halves::Sent;
 use kiwi_proto::identity::verify;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -103,7 +104,7 @@ fn member_records_read_as_typescript_reads_them() {
     let mut delegated = 0;
     for (i, c) in list("records").iter().enumerate() {
         let s = |k: &str| c[k].as_str().unwrap();
-        let got = read_record(s("raw"), s("room"), s("pk"), s("ownerPk"), verify);
+        let got = read_record(s("raw"), s("room"), s("pk"), s("ownerPk"), Sent::verify);
         let want = c["out"]
             .get("member")
             .and_then(as_rust::<RecordMember>)

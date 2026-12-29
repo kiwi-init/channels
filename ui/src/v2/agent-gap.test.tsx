@@ -5,11 +5,11 @@ import { renderToReadableStream } from "react-dom/server"
 import type { SessionRow } from "@kiwi/core/agent-session.ts"
 
 import { ActContext, AppContext, startNav, type Act, type Ctx } from "~/nav"
-import { LeadGap } from "~/v2/lead-gap"
-import { LeadRowsContext } from "~/v2/lead-rows"
+import { AgentGap } from "~/v2/agent-gap"
+import { AgentRowsContext, type AgentRows } from "~/v2/agent-rows"
 import { placeRows } from "~/v2/session-rows"
 
-const ECHO = "I replied to your sup in the main chat"
+const ECHO = "I replied to your sup"
 const rows: SessionRow[] = [
   { id: "p", at: 2, kind: "prompt", text: "A message waits" },
   { id: "t", at: 3, kind: "tool", does: "run", tool: "Bash", state: "done", about: "kiwi reply 1" },
@@ -26,14 +26,16 @@ const html = async (node: ReactNode): Promise<string> => {
   return (await new Response(stream).text()).replaceAll("<!-- -->", "")
 }
 
-const gap = (posts: number[], from: number, to: number | null) =>
+const base = { code: "c", agent: "atlas", name: "Atlas", ready: true, working: false, names: new Map(), tasks: new Set<number>(), more: false, reach: () => {}, earlier: () => {} }
+
+const gap = (posts: number[], from: number, to: number | null, more: Partial<AgentRows> = {}) =>
   html(
-    <LeadRowsContext value={{ code: "c", agent: "atlas", name: "Atlas", rows: placeRows(rows, { posts, asks: [] }, false), working: false, reach: () => {} }}>
-      <LeadGap after="jow" from={from} to={to} />
-    </LeadRowsContext>
+    <AgentRowsContext value={{ ...base, rows: placeRows(rows, { posts, asks: [] }, false), ...more }}>
+      <AgentGap after="jow" from={from} to={to} empty={<i>nothing yet</i>} />
+    </AgentRowsContext>
   )
 
-describe("what the main chat draws for the orchestrator", () => {
+describe("what an agent's chat draws between messages", () => {
   test("a reply shows with a closed fold before it, and nothing after it", async () => {
     const before = await gap([5], 1, 5)
     expect(before).toContain("Atlas · 1 step")
@@ -44,5 +46,17 @@ describe("what the main chat draws for the orchestrator", () => {
 
   test("a turn that posted nothing shows its text", async () => {
     expect(await gap([], 1, null)).toContain(ECHO)
+  })
+
+  test("a chat with no messages shows the whole session, and its opening words only when there is none", async () => {
+    expect(await gap([], 0, null)).not.toContain("nothing yet")
+    expect(await gap([], 0, null, { rows: [] })).toContain("nothing yet")
+    expect(await gap([], 0, null, { rows: [], ready: false })).toBe("")
+  })
+
+  test("a session read in part offers the rest where it is cut", async () => {
+    expect(await gap([], 0, null, { more: true })).toContain("Show earlier")
+    expect(await gap([5], 5, null, { more: true })).not.toContain("Show earlier")
+    expect(await gap([5], 0, 1, { more: true })).not.toContain("Show earlier")
   })
 })

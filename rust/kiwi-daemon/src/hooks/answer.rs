@@ -4,7 +4,7 @@
 
 use super::marks::{Marks, context_used};
 use crate::doc_wakes::DocWakes;
-use crate::session::state::Session;
+use crate::session::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::agent_brief::{Brief, brief_text};
 use kiwi_core::agent_state::Delivery;
@@ -251,7 +251,7 @@ pub async fn start(
     budget: i64,
     now: i64,
 ) -> Option<String> {
-    let state = s.state(store, now).await.ok()?.state;
+    let View { messages, state } = s.state(store, now).await.ok()?;
     let agent = f.agent;
     let seat = state.members.get(agent);
     let persona_now = seat.and_then(|m| m.persona.clone());
@@ -285,12 +285,28 @@ pub async fn start(
         None => brief,
     };
     let budgets = text::start_budgets(&s.alias, budget, len(&brief));
+    let said = match budgets.reentry > 0 {
+        true => s.start_messages(&messages, &state).await,
+        false => messages,
+    };
     let reentry = match f.fresh {
-        Some(_) if budgets.reentry > 0 => {
-            kiwi_core::reentry::reentry_text(&state, agent, now, budgets.reentry as usize, f.mc)
-        }
+        Some(_) if budgets.reentry > 0 => kiwi_core::reentry::reentry_text(
+            &state,
+            agent,
+            now,
+            budgets.reentry as usize,
+            f.mc,
+            Some(&said),
+        ),
         None if budgets.reentry > 0 && state.lead.as_deref() == Some(agent) => {
-            kiwi_core::reentry::resumed_text(&state, agent, now, budgets.reentry as usize, f.mc)
+            kiwi_core::reentry::resumed_text(
+                &state,
+                agent,
+                now,
+                budgets.reentry as usize,
+                f.mc,
+                Some(&said),
+            )
         }
         _ => None,
     };

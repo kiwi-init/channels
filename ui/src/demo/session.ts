@@ -95,7 +95,7 @@ const REST_ROWS: SessionRow[] = [
   ago(38, "read", { about: "docs/plan.md" }),
   ago(32, "run", { about: "kiwi reply 128" }),
   { id: "rq", at: NOW - 28_000, kind: "prompt", text: "A message waits for you: read with `kiwi listen --now --for-me`." },
-  { id: "rx", at: NOW - 26_000, kind: "text", text: "I told jow in the main chat that step 3 runs once at the end." },
+  { id: "rx", at: NOW - 26_000, kind: "text", text: "I told jow that step 3 runs once at the end." },
 ]
 
 export const restDoing = (): AgentDoing[] => [...demoDoing(), { agent: "atlas", working: false, step: { id: "rx", at: NOW - 26_000, kind: "text" } }]

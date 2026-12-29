@@ -47,7 +47,6 @@ export default {
   "chat.message.edited": "已编辑",
   "chat.message.ask.lead": "问 {name}",
   "chat.message.edited.at": "编辑于 {time}",
-  "chat.message.direct": "私信",
   "chat.local.waiting": "尚未到达频道",
   "chat.local.refused": "无法复制到频道",
   "chat.local.unknown": "可能已在频道中；没有重新发送",

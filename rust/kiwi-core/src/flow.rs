@@ -166,10 +166,9 @@ fn gate_name(g: &str) -> bool {
 }
 
 /// `parseRules`: the owner's note read as rules, or why it can't be. JSON the parser here
-/// refuses but JavaScript reads (a number past `f64`, a lone surrogate escape) is
-/// "isn't JSON" here.
+/// refuses but JavaScript reads (a number past `f64`) is "isn't JSON" here.
 pub fn parse_rules(text: &str) -> Result<FlowRules, String> {
-    let Ok(raw) = serde_json::from_str::<Value>(text) else {
+    let Some(raw) = kiwi_proto::halves::parse(text) else {
         // Not JSON: the owner's note is read as rules only when it parses.
         return Err("the flow note isn't JSON".to_owned());
     };
@@ -691,6 +690,7 @@ mod tests {
             parse_rules("mode: on"),
             Err("the flow note isn't JSON".into())
         );
+        assert!(parse_rules(r#"{"mode":"dry","about":"a\ud83d"}"#).is_ok());
         assert_eq!(
             parse_rules(r#"{"mode":"fast"}"#),
             Err(r#"mode is "off", "dry" or "on""#.into())

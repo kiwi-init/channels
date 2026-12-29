@@ -4,19 +4,20 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
 import "~/styles/search.css"
 import { useNames, useTaskIds } from "~/chat/conversation"
 import { MessageRow } from "~/chat/message"
-import type { Older } from "~/chat/search-box"
+import type { Older, Places } from "~/chat/search-box"
 import { whereLabel } from "~/chat/search-hits"
 import { paintHits } from "~/chat/search-paint"
 import { t } from "~/i18n/i18n"
 import { Loading } from "~/kit/bits"
 import { day, sameDay } from "~/kit/time"
-import type { Channel, Message, OlderHit } from "~/model"
+import type { Channel, Message, OlderHit, Where } from "~/model"
 import { useActions } from "~/nav"
 import { wrote } from "~/words"
 
 const asMessage = (o: OlderHit): Message => ({ seq: o.seq, from: o.from, at: o.at, text: wrote(o.text), where: o.where })
 
-export function OlderView({ channel, older, onBack }: { channel: Channel; older: Older; onBack: () => void }) {
+export function OlderView({ channel, older, places, onBack }: { channel: Channel; older: Older; places?: Places; onBack: () => void }) {
+  const label = (where: Where) => places?.name(where) ?? whereLabel(channel, where)
   const actions = useActions()
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
@@ -66,7 +67,7 @@ export function OlderView({ channel, older, onBack }: { channel: Channel; older:
                     <span>{day(o.at)}</span>
                   </p>
                 )}
-                {(i === 0 || whereLabel(channel, rows[i - 1]!.where) !== whereLabel(channel, o.where)) && <p className="older-where">{whereLabel(channel, o.where)}</p>}
+                {(i === 0 || label(rows[i - 1]!.where) !== label(o.where)) && <p className="older-where">{label(o.where)}</p>}
                 <MessageRow channel={channel} m={asMessage(o)} compact={i > 0 && rows[i - 1]?.from === o.from && sameDay(rows[i - 1]!.at, o.at)} names={names} tasks={tasks} older />
               </Fragment>
             ))

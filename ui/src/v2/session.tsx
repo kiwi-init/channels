@@ -1,30 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import type { AgentDoing, StepBody, StepState } from "@kiwi/core/agent-session.ts"
 
 import { stateIn, tickOf } from "~/agent-state"
-import { Body } from "~/chat/body"
-import { Composer } from "~/chat/composer"
-import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
-import { EditHere } from "~/chat/editing"
-import { MessageRow } from "~/chat/message"
-import { jumpTo, ReplyContext, type Quoting, type Replying } from "~/chat/reply"
-import { useStick } from "~/chat/stick"
 import { t } from "~/i18n/i18n"
 import type { Key } from "~/i18n/en"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { day, sameDay, useElapsedNow } from "~/kit/time"
-import { openMessage } from "~/live/open-message"
-import type { Channel, Person, Where } from "~/model"
-import { nickname, shown } from "~/names"
-import { sameWhere, useActions } from "~/nav"
+import { useElapsedNow } from "~/kit/time"
+import type { Channel, Person } from "~/model"
+import { useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { STEP_ICONS } from "~/v2/agent-peek"
 import { busySince, nowLine, stepWords } from "~/v2/now-line"
-import { blocksOf, SHOWN_STEPS, type Step } from "~/v2/session-rows"
+import { SHOWN_STEPS, type Step } from "~/v2/session-rows"
 import { Spin } from "~/v2/spin"
-import { PAGE, useSession } from "~/v2/use-session"
-import { wrote } from "~/words"
 
 const LONG_MS = 2_000
 
@@ -140,7 +129,7 @@ export function Told({ text }: { text: string }) {
   )
 }
 
-function Now({ channel, person, doing }: { channel: Channel; person: Person; doing: AgentDoing | undefined }) {
+export function Now({ channel, person, doing }: { channel: Channel; person: Person; doing: AgentDoing | undefined }) {
   const state = stateIn(channel, person)
   const background = person.activity?.command?.kind === "waits"
   const busy = doing ? doing.working : state.kind === "working"
@@ -153,115 +142,6 @@ function Now({ channel, person, doing }: { channel: Channel; person: Person; doi
       {line.busy && <Spin />}
       <span className="v2-step-words">{line.text}</span>
       {line.at && <span className="v2-step-end num">{tally(now - line.at)}</span>}
-    </p>
-  )
-}
-
-const noImage = () => {}
-
-export function AgentSession({ channel, where, person, doing }: { channel: Channel; where: Where; person: Person; doing: AgentDoing | undefined }) {
-  const [limit, setLimit] = useState(PAGE)
-  const read = useSession(channel.code, person.name, limit)
-  const working = doing?.working ?? false
-  const names = useNames(channel)
-  const tasks = useTaskIds(channel)
-  const [quoting, setQuoting] = useState<Quoting | null>(null)
-  const replying = useMemo((): Replying => ({ quoting, set: setQuoting }), [quoting])
-  const messages = useMemo(() => channel.messages.filter((m) => sameWhere(m.where, where) && !m.leftOut), [channel.messages, where])
-  const blocks = useMemo(() => (read ? blocksOf(read.rows, messages, read.more) : []), [read, messages])
-  const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
-  const { scroller, content, spacer, stuck, remember, settle, toBottom, prepended } = useStick()
-  const [far, setFar] = useState(false)
-  const onMessage = useCallback((seq: number) => void (jumpTo(content.current, seq) || openMessage(channel.code, seq)), [content, channel.code])
-  const mine = messages.findLast((m) => m.from === channel.you)?.seq
-  const last = blocks.at(-1)
-  const running = working && last?.kind === "steps" && last.steps.some((s) => s.kind === "tool" && s.state === "running")
-  const ready = !!read
-  useLayoutEffect(() => {
-    if (ready) toBottom(false)
-  }, [ready, mine, toBottom])
-  const shownLimit = read?.limit
-  const top = useRef(shownLimit)
-  useLayoutEffect(() => {
-    if (top.current !== undefined && top.current !== shownLimit) prepended()
-    top.current = shownLimit
-    settle()
-  }, [shownLimit, blocks, prepended, settle])
-  const onScroll = () => {
-    remember()
-    const box = scroller.current
-    if (box) setFar(!stuck.current && box.scrollHeight - box.scrollTop - box.clientHeight > box.clientHeight / 2)
-  }
-  return (
-    <ReplyContext.Provider value={replying}>
-      <EditHere.Provider value="main">
-        <div className="feed-wrap">
-          <div className="feed" ref={scroller} onScroll={onScroll}>
-            <div className="feed-list v2-session" ref={content}>
-              {read?.more && (
-                <button type="button" className="v2-step-more" onClick={() => setLimit((n) => n + PAGE * 2)}>
-                  {t("v2.step.earlier")}
-                </button>
-              )}
-              {read && blocks.length === 0 && <p className="v2-session-empty">{t("v2.step.empty")}</p>}
-              {blocks.map((b, i) => {
-                const prev = blocks[i - 1]
-                const newDay = !sameDay(prev?.at ?? 0, b.at) && b.at > 0
-                const seq = Math.floor(b.at)
-                if (b.kind === "message") {
-                  const pair = prev?.kind === "message" ? [prev.m, b.m] : [b.m]
-                  return [
-                    newDay && <Day key={`d:${b.key}`} at={b.at} />,
-                    <MessageRow
-                      key={b.key}
-                      channel={channel}
-                      m={b.m}
-                      compact={compactAt(pair, pair.length - 1)}
-                      names={names}
-                      tasks={tasks}
-                      quote={quoteOf(pair, pair.length - 1, bySeq)}
-                      onQuote={onMessage}
-                    />,
-                  ]
-                }
-                return [
-                  newDay && <Day key={`d:${b.key}`} at={b.at} />,
-                  <div key={b.key} className={cx("v2-session-row", (b.kind === "steps" || b.row.kind === "prompt") && "is-steps")} data-seq={seq}>
-                    {b.kind === "steps" ? (
-                      <Steps code={channel.code} agent={person.name} steps={b.steps} working={working} />
-                    ) : b.row.kind === "compacted" ? (
-                      <p className="v2-session-note">{t("v2.step.compacted")}</p>
-                    ) : b.row.kind === "failed" ? (
-                      <p className="v2-session-note is-needs">{b.row.text}</p>
-                    ) : b.row.kind === "prompt" ? (
-                      <Told text={b.row.text} />
-                    ) : (
-                      <Body text={wrote(b.row.text)} seq={0} names={names} tasks={tasks} onImage={noImage} onMessage={onMessage} />
-                    )}
-                  </div>,
-                ]
-              })}
-              {read && !running && <Now channel={channel} person={person} doing={doing} />}
-            </div>
-            <div className="feed-room" ref={spacer} aria-hidden="true" />
-          </div>
-          {far && (
-            <button type="button" className="feed-jump" onClick={() => toBottom(true)}>
-              {t("chat.conversation.jump.latest")}
-              <span aria-hidden="true"> ↓</span>
-            </button>
-          )}
-        </div>
-        <Composer channel={channel} where={where} placeholder={t("v2.step.message", { name: shown(person) || nickname(channel, person.name) })} doc={null} />
-      </EditHere.Provider>
-    </ReplyContext.Provider>
-  )
-}
-
-function Day({ at }: { at: number }) {
-  return (
-    <p className="day">
-      <span>{day(at)}</span>
     </p>
   )
 }

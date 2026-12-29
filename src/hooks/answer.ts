@@ -556,7 +556,7 @@ export const answer = Effect.fn("Hooks.answer")(function* (event: string, input:
     const fresh = freshAt(input, Date.now());
     if (fresh !== null) yield* Effect.ignoreCause(s.markFresh(detectWhere(input.cwd ?? process.cwd()), fresh));
     yield* Effect.ignoreCause(s.refreshSession(who));
-    const { state } = yield* s.state();
+    const { state, messages } = yield* s.state();
     forgetDeparted(b.alias, state.members.values());
     const seat = state.members.get(b.as);
     const local = loadConfig();
@@ -578,7 +578,7 @@ export const answer = Effect.fn("Hooks.answer")(function* (event: string, input:
     const missing = s.missingPrivate();
     const brief = missing ? `${said}\n${missing}` : said;
     const budgets = startBudgets(b.alias, budget, brief.length);
-    const reentry = fresh === null || budgets.reentry === 0 ? null : reentryText(state, b.as, Date.now(), budgets.reentry, mc);
+    const reentry = fresh === null || budgets.reentry === 0 ? null : reentryText(state, b.as, Date.now(), budgets.reentry, mc, yield* s.startMessages(messages, state));
     const unreadMax = budgets.unread(reentry?.length ?? 0);
     const unread = unreadMax > 0 ? yield* unreadText(s, mc, unreadMax) : { text: "", shown: Effect.void };
     const additionalContext = startContext(b.alias, brief, reentry, unread.text);

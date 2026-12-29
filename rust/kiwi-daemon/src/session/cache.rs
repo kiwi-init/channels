@@ -6,6 +6,7 @@ use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
 use kiwi_core::wire::Message;
+use kiwi_proto::halves;
 use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,9 +37,7 @@ fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
 
 fn files_hold_private(files: &BTreeMap<String, String>) -> bool {
     let log = files.get("").map(|t| parse_log(t)).unwrap_or_default();
-    let base = files
-        .get(".base")
-        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+    let base = files.get(".base").and_then(|t| halves::parse(t));
     holds_private(&log, base.as_ref())
 }
 
@@ -49,7 +48,7 @@ fn base_n(b: &Value) -> i64 {
 fn parse_log(text: &str) -> Vec<Value> {
     let by_seq: BTreeMap<i64, Value> = text
         .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(halves::parse)
         .filter_map(|m| seq_of(&m).map(|s| (s, m)))
         .collect();
     by_seq.into_values().collect()
@@ -213,10 +212,14 @@ fn saved_texts(db: &Connection, room: &str) -> Result<Vec<(i64, String)>> {
         .collect()
 }
 
+fn saved_row(text: &str) -> Option<Value> {
+    halves::parse(text)
+}
+
 fn reads_back(seq: i64, text: &str) -> bool {
-    serde_json::from_str::<Value>(text)
-        .and_then(serde_json::from_value::<Message>)
-        .is_ok_and(|m| m.seq == seq)
+    saved_row(text)
+        .and_then(|m| serde_json::from_value::<Message>(m).ok())
+        .is_some_and(|m| m.seq == seq)
 }
 
 fn write_rows<'a>(
@@ -316,7 +319,7 @@ impl Saved {
             let mut rows = st.query(params![room])?;
             while let Some(r) = rows.next()? {
                 ours &= r.get::<_, i64>(1)? == OURS;
-                if let Ok(m) = serde_json::from_str::<Value>(&r.get::<_, String>(0)?) {
+                if let Some(m) = saved_row(&r.get::<_, String>(0)?) {
                     ours &= m.get("sealed").is_none();
                     log.push(m);
                 }
@@ -739,7 +742,7 @@ impl Store {
             std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl{end}"))).ok()
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
-        let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let base = read(".base").and_then(|t| halves::parse(&t));
         let note = home.join("cache").join(format!("{room}.jsonl.unopened"));
         let noted = match std::fs::read(note) {
             Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),
