@@ -252,7 +252,8 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
     channels it joined. Channels it created stay, because their owner key exists nowhere else.
   - A desktop holding the person key is told and stops signing links, but keeps its keys.
   - It counts removals by the daemon's rules below, from the list it keeps and the branches it
-    heard, from the relay or a channel. Only a removal wipes it or cuts members. A paused or held
+    heard from the relay. Lists posted in a channel count for who an owner's app cuts and lets in.
+    If those can't be read, nobody is let in on their own until they can. Only a removal wipes it or cuts members. A paused or held
     device isn't let in on its own, gets no channel book and no delegation, and signs no links.
   - When the relay's list branches off the app's own, the app follows the one that's at least as long
     and lists it, and keeps the other as a branch if it removes something. Settings shows the devices

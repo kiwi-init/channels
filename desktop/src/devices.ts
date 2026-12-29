@@ -481,7 +481,8 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     if (!list.devices.some((d) => d.device === device.pk && d.approve)) throw new Error("this app can't change your devices any more");
     const links = [...set.links, await nextLink(list, device, body, now())];
     await client.publish(links);
-    save({ ...set, links });
+    const since = held();
+    if (!removed) save([since.links, ...since.branches].reduce((next, l) => joinList(next, l, device.pk), { ...set, links }));
     return { links, list };
   };
 

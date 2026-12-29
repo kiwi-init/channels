@@ -24,14 +24,14 @@ async function tend(code: string, person: string | undefined): Promise<void> {
   const m = loadMember(code);
   if (!m || m.identity.pk !== m.access.ownerPk) return;
   const ch = linkOf(m);
-  const { lists } = await tendLists(code, await ownLists(), ch).catch(() => ({ lists: undefined }));
+  const { lists } = await tendLists(code, await ownLists(), ch);
   if (!person) return;
-  if (lists) await tendDelegates(code, person, ownComputers(person, secrets().computers, lists.get(person)), ch).catch(() => null);
+  await tendDelegates(code, person, ownComputers(person, secrets().computers, lists.get(person)), ch).catch(() => null);
   const [{ PRESETS }, { cleanPersonalities }] = await Promise.all([import("@kiwi/core/presets.ts"), import("@kiwi/core/personalities.ts")]);
   const personalities = [...PRESETS, ...cleanPersonalities(secrets().personalities)];
   const api = {
     autoApprove: (p: string) => ch.autoApprove(p, personalities, null, lists),
-    requests: (o: { person: string }) => ch.requests({ ...o, ...(lists ? { lists } : {}) }),
+    requests: (o: { person: string }) => ch.requests({ ...o, lists }),
   };
   await tendOwned(person, api);
 }
