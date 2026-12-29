@@ -6,8 +6,8 @@ import { publicPerson } from "../guard.ts";
 import { publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
 import { freshPerson, takeLinked } from "../fresh-person.ts";
-import { signInToken } from "../signin.ts";
-import { mutate, store, upsertComputer } from "../store.ts";
+import { relayConfig, signInToken } from "../signin.ts";
+import { listedChannels, mutate, store, upsertComputer } from "../store.ts";
 
 const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 
@@ -26,7 +26,16 @@ export function storeDeviceHost(): DeviceHost {
     saveDevice: (d) => mutate((s) => (s.device = d)),
     links: () => store.deviceLinks ?? [],
     saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
-    channels: () => store.channels.flatMap((c) => (c.code ? [{ label: c.label, code: c.code }] : [])),
+    channels: () => listedChannels(store),
+    forgotten: () => store.forgotten ?? [],
+    login: () => store.github?.login ?? store.signin?.access.replace(/^dev:/, "") ?? "",
+    started: () => store.startedOver ?? null,
+    saveStarted: (started) => mutate((s) => (s.startedOver = started ?? undefined)),
+    reachable: () =>
+      relayConfig(store.relayUrl).then(
+        () => true,
+        () => false,
+      ),
     computer: upsertComputer,
     label,
     os: osName,
@@ -56,6 +65,8 @@ export function devicesCalls(
   | "forgetDevice"
   | "renewDevice"
   | "deviceNews"
+  | "startOver"
+  | "cancelStartOver"
   | "keepAgents"
 > {
   const enrollee = createEnrollee({
@@ -79,6 +90,8 @@ export function devicesCalls(
     forgetDevice: (id: string) => host.forget(id),
     renewDevice: (id: string) => host.renew(id),
     deviceNews: () => host.news(),
+    startOver: () => host.startOver(),
+    cancelStartOver: (id: string) => host.cancelStartOver(id),
     keepAgents: (code: string, agents: { pk: string; from: string }[]) => daemonKeep(decodeJoinCode(code).roomId, agents),
   };
 }

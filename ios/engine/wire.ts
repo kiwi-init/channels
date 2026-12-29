@@ -1,4 +1,5 @@
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import type { Identity } from "@kiwi/core/identity.ts";
 import type { Step, StepReply } from "@kiwi/core/protocol.ts";
 import type { ChannelIdentityView, PersonView, PublicPerson } from "../../desktop/src/bridge.ts";
 
@@ -8,7 +9,10 @@ export interface Saved {
   seats: ChannelIdentityView[];
   device?: EnrolledPhone | null;
   hidden?: HiddenSeat[];
+  joins?: BookJoin[];
 }
+
+export type BookJoin = { kind: "sent"; room: string; key: Identity } | { kind: "refused"; room: string };
 
 export interface HiddenSeat {
   at: number;
@@ -49,6 +53,7 @@ export type Ask =
   | { op: "open"; code: string; place: string }
   | { op: "marks"; code: string; marks: Record<string, number>; write: boolean }
   | { op: "nudge" }
+  | { op: "front"; on: boolean }
   | { op: "push"; token: string; sandbox: boolean }
   | { op: "signOut"; relay: string }
   | { op: "liveToken"; start?: string; update?: string; room?: string; sandbox: boolean }
@@ -71,6 +76,7 @@ export type Push =
   | { type: "gone"; code: string }
   | { type: "log"; line: string }
   | { type: "removed"; by: string }
+  | { type: "twoLists"; on: boolean }
   | { type: "kept"; code: string; sealed: unknown }
   | { type: "fetch"; id: number; url: string; body: string };
 

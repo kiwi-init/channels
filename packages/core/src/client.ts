@@ -236,8 +236,9 @@ export class Channel {
     info: MemberInfo,
     /** The claims sealed into the request: an agent's computer claim, a person's person claim. */
     claims?: JoinClaims,
+    beforeSend?: () => void,
   ): Promise<{ roomId: string; requestId: string; ownerPk: string; computer: string | null }> {
-    return run(Channel.fx.requestJoin(relay, code, id, info, claims));
+    return run(Channel.fx.requestJoin(relay, code, id, info, claims, beforeSend));
   }
 
   /** Check a join request. Once approved, returns this member's access. */

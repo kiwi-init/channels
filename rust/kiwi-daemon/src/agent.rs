@@ -140,6 +140,10 @@ pub trait Harness: Send + Sync + 'static {
     fn mid_turn(&self, _channel: &str, _agent: &str) -> bool {
         false
     }
+    /// The harness session a hosted agent works in, once its harness said so.
+    fn hosted_session(&self, _channel: &str, _agent: &str) -> Option<String> {
+        None
+    }
     fn ended_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
         None
     }

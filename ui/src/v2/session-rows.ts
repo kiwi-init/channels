@@ -1,0 +1,59 @@
+import type { SaidRow, SessionRow, ToolStep } from "@kiwi/core/agent-session.ts"
+
+import type { Message } from "~/model"
+import { aboutMessages } from "~/v2/now-line"
+
+export type Step = ToolStep | (SaidRow & { kind: "thought" })
+
+export type Block =
+  | { kind: "steps"; key: string; at: number; steps: Step[] }
+  | { kind: "message"; key: string; at: number; m: Message }
+  | { kind: "row"; key: string; at: number; row: Exclude<SessionRow, ToolStep> }
+
+export const SHOWN_STEPS = 6
+
+export function keepRows(was: readonly SessionRow[], next: SessionRow[]): SessionRow[] {
+  const before = new Map(was.map((r) => [r.id, r]))
+  return next.map((r) => {
+    const old = before.get(r.id)
+    return old && JSON.stringify(old) === JSON.stringify(r) ? old : r
+  })
+}
+
+const isStep = (r: SessionRow): r is Step => r.kind === "tool" || r.kind === "thought"
+
+export function blocksOf(rows: readonly SessionRow[], messages: readonly Message[], more: boolean): Block[] {
+  const from = more ? (rows[0]?.at ?? 0) : 0
+  const said = messages.filter((m) => m.at >= from)
+  const out: Block[] = []
+  let next = 0
+  const before = (at: number) => {
+    for (; next < said.length && said[next]!.at <= at; next++) out.push({ kind: "message", key: `m:${said[next]!.seq}`, at: said[next]!.at, m: said[next]! })
+  }
+  for (const row of rows) {
+    before(row.at)
+    const last = out.at(-1)
+    if (!isStep(row)) out.push({ kind: "row", key: row.id, at: row.at, row })
+    else if (last?.kind === "steps") last.steps.push(row)
+    else out.push({ kind: "steps", key: row.id, at: row.at, steps: [row] })
+  }
+  before(Number.POSITIVE_INFINITY)
+  return out
+}
+
+const plumbing = (r: SessionRow): boolean => r.kind === "prompt" || r.kind === "compacted" || (r.kind === "tool" && aboutMessages(r))
+
+export function workBetween(rows: readonly SessionRow[], from: number, to: number | null, working: boolean): SessionRow[] {
+  const last = rows.at(-1)
+  const running = working && last?.kind === "tool" && last.state === "running" ? last : null
+  return rows.filter((r) => (r === running ? to === null : r.at > from && (to === null || r.at <= to)) && !plumbing(r))
+}
+
+const PEEKED = 4
+
+export function lastRows(rows: readonly SessionRow[]): (ToolStep | SaidRow)[] {
+  return rows
+    .filter((r): r is ToolStep | SaidRow => r.kind === "tool" || r.kind === "text")
+    .slice(-PEEKED)
+    .map((r) => (r.kind === "tool" ? r : { ...r, text: (r.text.trim().split(/\n\s*\n/)[0] ?? "").replace(/[*`#]/g, "").replace(/\s+/g, " ").trim() }))
+}

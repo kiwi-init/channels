@@ -59,6 +59,7 @@ export default {
   "shell.sidebar.needs.person": "precisa de uma pessoa",
   "shell.updates.sign.in.ask": "{name} quer entrar como você",
   "shell.updates.review": "Revisar",
+  "shell.updates.start.ask": "{device} pediu para recomeçar com a sua conta do GitHub",
   "shell.updates.moved": "O Channels foi movido para {path}",
   "shell.updates.moved.old.copy": "A cópia antiga pode ser apagada:",
   "shell.updates.moved.delete.copy": "Você pode apagar a cópia que baixou.",

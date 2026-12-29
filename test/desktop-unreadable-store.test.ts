@@ -6,7 +6,8 @@ import { pageWithCsp } from "../desktop/src/eb-page.ts";
 import { useHost } from "../desktop/src/host.ts";
 import { ASK_AGAIN_URL } from "../desktop/src/keyring-wait.ts";
 import { openStore, unreadableStore } from "../desktop/src/store.ts";
-import { unreadablePage, type Unreadable } from "../desktop/src/unreadable-store.ts";
+import { confirmFor, unreadablePage, wayOf, type Unreadable } from "../desktop/src/unreadable-store.ts";
+import { wayTaker } from "../desktop/src/store-ways.ts";
 import { fakeHost } from "./fake-host.ts";
 
 useHost(fakeHost({ paths: { logs: mkdtempSync(join(tmpdir(), "kiwi-unreadable-")) } }).host);
@@ -56,4 +57,51 @@ test("an unreadable store names its reason, its own advice and its file; a reada
   expect(unreadableStore()).toEqual({ why: "an error with no message", advice: "Unlock your keychain, then quit and reopen Channels.", file: "/data/kiwi-store.bin" });
   openStore(vault(() => ({ ok: true, file: null, resave: false })));
   expect(unreadableStore()).toBeNull();
+});
+
+test("a deleted store's page offers each way there is, and says the keys are missing", () => {
+  const hrefs = (u: Unreadable): string[] => [...unreadablePage(INDEX, u).matchAll(/<a class="choice" href="([^"]+)"/g)].map((m) => wayOf(m[1] ?? "") ?? m[1] ?? "");
+  const all = { ...CANT, ways: { previous: Date.UTC(2026, 11, 27, 14), legacy: "/old/kiwi-store.bin" } };
+  expect(hrefs(all)).toEqual(["previous", "legacy", ASK_AGAIN_URL, "fresh"]);
+  expect(hrefs({ ...CANT, ways: { previous: null, legacy: null } })).toEqual([ASK_AGAIN_URL, "fresh"]);
+  expect(hrefs({ ...CANT, ways: { previous: null, legacy: "/old/kiwi-store.bin" } })).toEqual([ASK_AGAIN_URL, "legacy", "fresh"]);
+  const page = unreadablePage(INDEX, all);
+  expect(page).toContain("Your saved keys are missing");
+  expect(page).not.toContain("still on this computer");
+  expect(page).toContain("Dec 27, 2026");
+  expect(page).not.toContain("<script");
+});
+
+test("starting over and importing ask first; restoring your own copy doesn't", () => {
+  expect(confirmFor("previous", null)).toBeNull();
+  expect(confirmFor("fresh", null)?.go).toBe("Start over");
+  expect(confirmFor("legacy", "/old/kiwi-store.bin")?.detail).toContain("/old/kiwi-store.bin");
+  expect(wayOf("views://internal/index.html")).toBeNull();
+});
+
+test("a choice for a deleted store runs once the person confirms, and never while another is open", async () => {
+  const took: string[] = [];
+  let answer: number = 0;
+  let failed: string | null = null;
+  let done = 0;
+  const asked: string[] = [];
+  const ways = { previous: 1, legacy: null, take: async (way: string) => (took.push(way), failed) };
+  const take = wayTaker(
+    () => ways,
+    async (box) => (asked.push(box.message), answer),
+  );
+  await take("fresh", () => done++);
+  expect({ took, done }).toEqual({ took: [], done: 0 });
+  answer = 1;
+  await Promise.all([take("fresh", () => done++), take("previous", () => done++)]);
+  expect({ took, done }).toEqual({ took: ["fresh"], done: 1 });
+  failed = "the disk is full";
+  await take("previous", () => done++);
+  expect({ took, done }).toEqual({ took: ["fresh", "previous"], done: 1 });
+  expect(asked.at(-1)).toBe("Channels couldn't do that");
+  await wayTaker(
+    () => null,
+    async () => 1,
+  )("fresh", () => done++);
+  expect(done).toBe(1);
 });

@@ -39,6 +39,7 @@ export interface HistoryFx {
   getNote(id: string): Effect.Effect<{ box: string; version: number } | null, MemberRefusal, Relay>;
   putNote(id: string, box: string, prev: number | null): Effect.Effect<{ conflict: false; version: number } | { conflict: true; box: string | null; version: number | null }, MemberRefusal, Relay>;
   decrypt(env: Envelope): Effect.Effect<Message | null, never, Relay>;
+  decryptToShow(env: Envelope): Effect.Effect<Message | null, never, Relay>;
   unseal(m: Message): Effect.Effect<Message | null>;
   settle(m: Message): Effect.Effect<Message>;
   openRooms(base: FoldBase): Effect.Effect<FoldBase>;
@@ -84,15 +85,13 @@ export class ChannelHistory {
     }),
 
     decrypt: Effect.fn("Channel.decrypt")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
-      if (!Number.isSafeInteger(env.seq) || env.seq < 1 || !Number.isFinite(env.ts)) return null;
-      const key = yield* this.keyFor(env.e ?? 0);
-      if (!key) return null;
-      const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
-      if (!wellFormed(p)) {
-        if (p !== null) this.ch.malformed.add(env.seq);
-        return null;
-      }
-      return yield* this.ch.fx.unseal(received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined));
+      const m = yield* this.received(env);
+      return m && (yield* this.ch.fx.unseal(m));
+    }),
+
+    decryptToShow: Effect.fn("Channel.decryptToShow")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
+      const m = yield* this.received(env);
+      return m && (yield* this.openLetter(m));
     }),
 
     openRooms: Effect.fn("Channel.openRooms")({ self: this }, function* (this: ChannelHistory, base: FoldBase) {
@@ -108,29 +107,8 @@ export class ChannelHistory {
     }),
 
     unseal: Effect.fn("Channel.unseal")({ self: this }, function* (this: ChannelHistory, m: Message) {
-      const ev = m.ev;
-      if (ev?.op !== "room.msg") return m;
-      this.ch.letters?.set(m.seq, m);
-      const key = this.ch.opensRooms ? this.ch.roomKeys.get(`${ev.room}/${ev.n}`) : undefined;
-      if (!key) {
-        this.ch.hidden.add(m.seq);
-        return null;
-      }
-      const inner = yield* Effect.promise(async () => (await rooms()).openLetter(this.ch.roomId, ev, key));
-      if (!wellFormed(inner)) {
-        this.ch.malformed.add(m.seq);
-        return null;
-      }
-      if (inner.from !== m.from) {
-        this.ch.malformed.add(m.seq);
-        return null;
-      }
-      const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
-      if (opened.pk !== m.pk) {
-        this.ch.malformed.add(m.seq);
-        return null;
-      }
-      return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
+      if (m.ev?.op === "room.msg") this.ch.letters?.set(m.seq, m);
+      return yield* this.openLetter(m);
     }),
 
     history: Effect.fn("Channel.history")({ self: this }, function* (this: ChannelHistory, since: number) {
@@ -191,10 +169,48 @@ export class ChannelHistory {
 
     page: Effect.fn("Channel.page")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {
       const page = yield* this.ch.request<{ head: number; messages: Envelope[] }>("/messages", {}, { since, limit });
-      const decrypted = yield* Effect.forEach(yield* listIn(page.messages, "GET /messages"), (e) => this.ch.fx.decrypt(e), { concurrency: "unbounded" });
+      const asked = (yield* listIn(page.messages, "GET /messages")).filter((e) => e.seq > since && e.seq <= since + limit);
+      const decrypted = yield* Effect.forEach(asked, (e) => this.ch.fx.decryptToShow(e), { concurrency: "unbounded" });
       return decrypted.filter((m): m is Message => !!m);
     }),
   };
+
+  private readonly received = Effect.fn("Channel.received")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
+    if (!Number.isSafeInteger(env.seq) || env.seq < 1 || !Number.isFinite(env.ts)) return null;
+    const key = yield* this.keyFor(env.e ?? 0);
+    if (!key) return null;
+    const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
+    if (!wellFormed(p)) {
+      if (p !== null) this.ch.malformed.add(env.seq);
+      return null;
+    }
+    return received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined);
+  });
+
+  private readonly openLetter = Effect.fn("Channel.openLetter")({ self: this }, function* (this: ChannelHistory, m: Message) {
+    const ev = m.ev;
+    if (ev?.op !== "room.msg") return m;
+    const key = this.ch.opensRooms ? this.ch.roomKeys.get(`${ev.room}/${ev.n}`) : undefined;
+    if (!key) {
+      this.ch.hidden.add(m.seq);
+      return null;
+    }
+    const inner = yield* Effect.promise(async () => (await rooms()).openLetter(this.ch.roomId, ev, key));
+    if (!wellFormed(inner)) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    if (inner.from !== m.from) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
+    if (opened.pk !== m.pk) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
+  });
 
   keyFor(e: number): Effect.Effect<string | undefined, never, Relay> {
     return Effect.gen({ self: this }, function* () {

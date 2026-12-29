@@ -117,6 +117,21 @@ export async function renewDevice(...ids: string[]): Promise<void> {
   postDevicesNow()
 }
 
+export async function startOver(): Promise<void> {
+  const b = bridge()
+  if (!b?.startOver) throw new Error(t("live.account.start.needs.update"))
+  await b.startOver()
+  postDevicesNow()
+}
+
+export async function cancelStartOver(id: string): Promise<void> {
+  const b = bridge()
+  if (!b?.cancelStartOver) throw new Error(t("live.account.start.needs.update"))
+  await b.cancelStartOver(id)
+  postDevicesNow()
+  announce(t("live.account.start.cancelled"))
+}
+
 const enrolling = () => {
   const b = bridge()
   if (!b?.enrollPoll) throw new Error(t("live.account.approve.needs.update"))
@@ -202,6 +217,7 @@ export async function unlinkGithub(): Promise<void> {
   await stopGithub()
   const s = await b.githubUnlink()
   github.set(s.account ? { login: s.account.login } : null)
+  if (s.signIn || githubGate.get() === "signed-in") githubGate.set(s.account ? "signed-in" : "needed")
 }
 
 export async function dismissMoved(): Promise<void> {

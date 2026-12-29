@@ -258,6 +258,14 @@ export function makeActions(): Actions {
         const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)
         announce(t(done.started ? "live.actions.agent.switched" : "live.actions.agent.switching", { name: handle, harness: harnessName(done.harness) }))
       }),
+    agentsDoing: async (code) => {
+      const b = bridge()
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId) : null
+    },
+    agentSession: async (code, ask) => {
+      const b = bridge()
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId }) : null
+    },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
@@ -365,6 +373,8 @@ export function makeActions(): Actions {
     enrollDeny: (id) => attempt(t("live.actions.device.deny.failed"), async () => (await account()).enrollDeny(id)),
     forgetDevice: (ids, keep) => attempt(t("live.actions.device.forget.failed"), async () => (await account()).forgetDevice(ids, keep)),
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
+    startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
+    cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
     enrollBegin: () =>
       attempt(t("live.actions.enroll.failed"), async () =>
         (await account()).enrollBegin(

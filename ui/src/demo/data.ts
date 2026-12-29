@@ -28,6 +28,7 @@ export const DEMO_ACCOUNT: Account = {
   name: "jow",
   handle: "ojowwalker77",
   github: { login: "ojowwalker77" },
+  githubSignIn: "no",
   version: "2026.10.6-livewire.5",
   key: "kM3x9Q2a",
   relay: "https://channels.kiwiinit.com",

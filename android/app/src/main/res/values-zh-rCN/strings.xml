@@ -222,4 +222,5 @@
     <string name="only_owner_lets_in">只有频道所有者能允许其加入。</string>
     <string name="join_code">验证码</string>
     <string name="lock_turned_off">关闭</string>
+    <string name="two_lists">这部手机发现了两份不同的设备列表，无法判断哪一份正确。请在“你”中退出登录，然后重新登录。</string>
 </resources>

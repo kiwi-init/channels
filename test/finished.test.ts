@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { endedNow, finishedAgents, isEnded } from "@kiwi/core/finished.ts";
+import { endWords, finishedAgents, isEnded } from "@kiwi/core/finished.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 
 const member = (name: string, more: Record<string, unknown> = {}) => [name, { name, kind: "agent", active: true, owner: false, ...more }] as const;
@@ -28,22 +28,17 @@ describe("T705: which spawned agents have finished", () => {
     expect(finishedAgents(s, ["owl"])).toEqual([]);
   });
 
-  test("an ended agent stays ended until it takes a turn begun after the end, or joins again", () => {
-    const turn = (at: number, session = "s1") => ({ at, session });
-    expect(endedNow({ at: 100 }, [])).toBe(true);
-    expect(endedNow({ at: 100 }, [turn(90)])).toBe(true);
-    expect(endedNow({ at: 100 }, [turn(90), turn(120)])).toBe(true);
-    expect(endedNow({ at: 100 }, [turn(120)])).toBe(true);
-    expect(endedNow({ at: 100 }, [turn(90), turn(120, "s2")])).toBe(false);
-    expect(endedNow({ at: 100 }, [turn(90), turn(120), turn(130)])).toBe(false);
-    expect(endedNow({ at: 100 }, [], 110)).toBe(false);
-    expect(endedNow(undefined, [turn(50)])).toBe(false);
-  });
-
   test("an agent is ended while its note is there and it hasn't joined again since", () => {
     const s = (joined: number) => ({ members: new Map([member("fox", { joined })]), facts: new Map([["ended.fox", { ts: 100 }]]) }) as unknown as Parameters<typeof isEnded>[0];
     expect(isEnded(s(50), "fox")).toBe(true);
     expect(isEnded(s(110), "fox")).toBe(false);
     expect(isEnded(s(50), "owl")).toBe(false);
+  });
+
+  test("a stopped agent reads as stopped, an ended one with its reason, and neither once it joined again", () => {
+    const s = (value: string, joined = 50) => ({ members: new Map([member("fox", { joined })]), facts: new Map([["ended.fox", { ts: 100, value }]]) }) as unknown as Parameters<typeof endWords>[0];
+    expect(endWords(s("stopped"), "fox")).toBe("stopped");
+    expect(endWords(s("T3 is\ndone"), "fox")).toBe("ended: T3 is done");
+    expect(endWords(s("stopped", 110), "fox")).toBeNull();
   });
 });

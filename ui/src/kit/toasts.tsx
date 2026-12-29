@@ -5,8 +5,7 @@ import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
-
-export type Tone = "info" | "error"
+import type { Tone } from "~/kit/tone"
 
 export interface ToastAction {
   label: string

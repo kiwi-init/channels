@@ -6,6 +6,7 @@
 //! Owner: the daemon thread. Contract: see rust/README.md.
 
 pub mod agent;
+mod agent_session;
 #[cfg(all(test, unix))]
 mod blocked_config;
 mod builtin;
@@ -44,6 +45,7 @@ pub mod rekey;
 mod rekey_tests;
 pub mod relay;
 pub mod runner_live;
+mod seat_turns;
 pub mod seat_wake;
 pub mod session;
 pub mod sock;
@@ -139,6 +141,7 @@ pub struct Shared {
     /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
+    pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) device_marks: device_lists::Marks,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
@@ -551,6 +554,7 @@ impl Daemon {
             started_ms: store::now_ms(),
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
+            turns: seat_turns::SeatTurns::default(),
             device_marks: device_lists::Marks::default(),
             stop_tx,
         });

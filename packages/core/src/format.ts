@@ -34,6 +34,7 @@ import {
   type ReviewRound,
   type Task,
 } from "./state.ts";
+import { endWords } from "./finished.ts";
 import { evidenceOf, prLines, refText, stageOf, stageText } from "./stage.ts";
 import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf, type Reaches } from "./state/specs.ts";
 import { commentsLine, commentsWaiting, specLine } from "./spec-lines.ts";
@@ -789,6 +790,8 @@ export function leadLine(state: ChannelState, me: string): string | null {
   if (lead === me && away) return `you are the lead on duty, standing in for ${away}: ${LEAD_DUTIES}`;
   if (lead === me) return `you are the lead: ${LEAD_DUTIES}`;
   const home = away ? `lead on duty: ${lead} (the channel's own lead, ${away}, is off duty)` : `lead: ${lead}`;
+  const end = endWords(state, lead);
+  if (end) return `${home} · ${end}. No lead is running until a person starts it again`;
   return `${home}, who keeps the board. Talk to people directly; mention ${lead} for anything nobody owns`;
 }
 
@@ -892,7 +895,8 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     const m = state.members.get(name);
     const on = online.get(name);
     const local = localSeatNotes?.get(name);
-    const where = on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
+    const end = endWords(state, name);
+    const where = end ? end : on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
     const role = m?.persona ? `${inlineText(m.persona.name, 40)} (${ROLE_LABEL[m.persona.role]})` : "";
     const key = all && m?.pk ? ` · key ${m.pk.slice(0, 8)}` : "";
     const kind =
@@ -906,7 +910,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     // How busy they are, so work goes to whoever's free (people only when they hold tasks).
     const load = memberLoad(state, name);
     const waiting = waitingText(agentOf.get(name) ?? { name, state: "idle" });
-    const loadParts = [...(showsLoad(m, load) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
+    const loadParts = [...(showsLoad(m, load) && !(end && load.level === "free" && !load.waiting.length) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
     if (loadParts.length) out.push(`      ${loadParts.join(" · ")}`);
     const reset = resetLine(state, name);
     if (reset) out.push(`      ${reset}`);

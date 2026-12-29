@@ -141,10 +141,20 @@ export const devices = (() => {
   }
 })()
 
-function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere"> {
+function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere" | "listUnsent" | "startOver"> {
   if (!news) return {}
   const older = news.revokes.filter((r) => r.older).map((r) => ({ label: r.label, by: r.by, at: r.at }))
-  return { ...(older.length ? { forgotten: older } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
+  return {
+    ...(older.length ? { forgotten: older } : {}),
+    ...(news.unsent ? { listUnsent: news.unsent } : {}),
+    ...(news.start ? { startOver: news.start } : {}),
+    ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}),
+  }
+}
+
+export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Account, "githubSignIn"> {
+  if (gate === "unknown") return {}
+  return { githubSignIn: gate === "off" ? "no" : "yes" }
 }
 
 export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
@@ -372,7 +382,7 @@ export function useAccount(): Account | null {
       name: person.name,
       handle: handleFor(person.name),
       ...(linked ? { github: linked } : {}),
-      ...(gate === "signed-in" ? { githubSignIn: true } : {}),
+      ...takesSignIn(gate),
       computers: [...computers.map((c) => computerOf(c, online, agents)), ...phones.map(phoneOf)],
       version,
       ...(update && stuck
