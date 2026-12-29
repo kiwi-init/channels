@@ -87,6 +87,10 @@ describe.skipIf(process.platform === "win32")("quitting an AppImage that was unp
     expect(await quit([{ pid: 190, parent: 1, exe: "/media/usb/Unpacked-Test.AppImage", args: ["x"] }])).toBe(false);
   });
 
+  test("keeps it for a start of the version an update has just replaced", async () => {
+    expect(await quit([{ pid: 190, parent: 1, exe: `${IMAGE} (deleted)`, args: ["x"] }])).toBe(false);
+  });
+
   test("keeps it for another person's start or app, whose program can't be read", async () => {
     expect(await quit([{ pid: 190, parent: 1, args: ["./Unpacked-Test.AppImage", "--appimage-extract-and-run"] }])).toBe(false);
     expect(await quit([{ pid: 200, parent: 1, args: [`/tmp/${COPY}/channels`, "--no-sandbox"] }])).toBe(false);
@@ -97,6 +101,12 @@ describe.skipIf(process.platform === "win32")("quitting an AppImage that was unp
     expect(await quit([{ pid: 103, parent: ME, exe: helper, args: [helper, "daemon"] }])).toBe(false);
     expect(await quit([{ pid: 103, parent: ME, args: [helper, "daemon"] }])).toBe(false);
     expect(await quit([{ pid: 103, parent: ME, exe, args: [exe] }])).toBe(false);
+    expect(await quit([{ pid: 103, parent: ME, args: [`${exe}-helper`, "--type=worker"] }])).toBe(false);
+    expect(await quit([{ pid: 103, parent: ME, args: [exe, "--no--type=worker"] }])).toBe(false);
+  });
+
+  test("keeps it for a page whose parent has gone, so nobody can say whose it is", async () => {
+    expect(await quit([{ pid: 104, parent: 999, args: [exe, "--type=renderer"] }])).toBe(false);
   });
 
   test("keeps it when the person asked the runtime to", async () => {

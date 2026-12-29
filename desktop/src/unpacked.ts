@@ -41,17 +41,25 @@ function programOf(at: string): string | null {
   }
 }
 
+async function parentOf(proc: string, pid: number): Promise<number> {
+  const stat = await fs.promises.readFile(path.join(proc, String(pid), "stat"), "utf8");
+  return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+}
+
 async function descends(proc: string, pid: number, from: number): Promise<boolean> {
-  const seen = new Set<number>();
-  let at = pid;
+  const seen = new Set([pid]);
+  let at = await parentOf(proc, pid);
   while (at > 0 && !seen.has(at)) {
     if (at === from) return true;
     seen.add(at);
-    const stat = await fs.promises.readFile(path.join(proc, String(at), "stat"), "utf8");
-    at = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    at = await parentOf(proc, at).catch(() => 0);
   }
   return false;
 }
+
+const REPLACED = / \(deleted\)$/;
+
+const electronChild = (args: string, exe: string): boolean => args.startsWith(exe) && /^[\0 ](?:.*[\0 ])?--type=/s.test(args.slice(exe.length));
 
 async function uses(proc: string, pid: number, copy: Copy): Promise<boolean> {
   try {
@@ -61,11 +69,11 @@ async function uses(proc: string, pid: number, copy: Copy): Promise<boolean> {
     const said = exe === null ? await args() : exe;
     if (said.includes(`/${path.basename(copy.dir)}/`)) {
       const line = exe === null ? said : exe === copy.exe ? await args() : "";
-      const ownChild = line.startsWith(copy.exe) && line.includes("--type=") && (await descends(proc, pid, copy.pid));
+      const ownChild = electronChild(line, copy.exe) && (await descends(proc, pid, copy.pid));
       return !ownChild;
     }
     const image = path.basename(copy.image);
-    const starting = exe === null ? said.includes(image) : path.basename(exe) === image;
+    const starting = exe === null ? said.includes(image) : path.basename(exe.replace(REPLACED, "")) === image;
     return starting && !(await descends(proc, copy.pid, pid));
   } catch (e) {
     // A process that ended while it was read uses nothing; one that can't be read could use anything.
