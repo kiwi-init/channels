@@ -32,11 +32,13 @@ function keep(room: string, from: number): void {
   for (const l of listeners) l()
 }
 
-export function settleAsides(room: string, split: boolean): void {
+export function splitAsides(room: string): void {
+  if (asidesFrom(room) === undefined) keep(room, seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM)))
+}
+
+export function readTogether(room: string, upTo: number): void {
   const was = asidesFrom(room)
-  if (split === (was !== undefined)) return
-  const read = seenAt(seenIn(room), roomSeenKey(GENERAL_ROOM))
-  if (was === undefined || read > was) keep(room, read)
+  if (was !== undefined && upTo > was) keep(room, upTo)
 }
 
 export function useAsidesFrom(room: string): number | undefined {

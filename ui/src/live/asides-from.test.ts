@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, settleAsides } from "~/live/asides-from"
+import { asidesFrom, readTogether, splitAsides } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
@@ -21,9 +21,9 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, { main: 30 })
     expect(asidesFrom(room)).toBeUndefined()
-    settleAsides(room, true)
+    splitAsides(room)
     markSeenIn(room, { main: 50 })
-    settleAsides(room, true)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(30)
     expect(disk.get(`kiwi:asides-from:${room}`)).toBe("30")
   })
@@ -32,32 +32,30 @@ describe("from where another agent's posts count as unread in its own chat", () 
     const room = newRoom()
     markSeenIn(room, Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`task:${i}`, 1000 + i])))
     const seen = seenIn(room)
-    settleAsides(room, true)
-    settleAsides(room, true)
+    splitAsides(room)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(0)
     expect(seenIn(room)).toBe(seen)
   })
 
-  test("while everything is in one chat, in the classic look or without an orchestrator, none is set: the first split starts from what was read there", () => {
+  test("before the first split none is set: it starts from what was read in the one chat", () => {
     const room = newRoom()
     markSeenIn(room, { main: 10 })
-    settleAsides(room, false)
+    readTogether(room, 10)
     expect(asidesFrom(room)).toBeUndefined()
     markSeenIn(room, { main: 20 })
-    settleAsides(room, false)
-    settleAsides(room, true)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(20)
   })
 
-  test("back in one chat, what is read there counts as read after the next split, and nothing is forgotten", () => {
+  test("back in one chat it moves up to what is read there, never down, and nothing is forgotten", () => {
     const room = newRoom()
     markSeenIn(room, { main: 20 })
-    settleAsides(room, true)
-    settleAsides(room, false)
-    expect(asidesFrom(room)).toBe(20)
-    markSeenIn(room, { main: 40 })
-    settleAsides(room, false)
-    settleAsides(room, true)
+    splitAsides(room)
+    readTogether(room, 40)
+    readTogether(room, 30)
+    splitAsides(room)
     expect(asidesFrom(room)).toBe(40)
+    expect(disk.get(`kiwi:asides-from:${room}`)).toBe("40")
   })
 })

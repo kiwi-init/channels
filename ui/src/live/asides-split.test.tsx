@@ -135,13 +135,34 @@ test("what was read together before the channel had an orchestrator isn't new in
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 20 })
 })
 
-test("a moment without an orchestrator while the channel loads doesn't mark an agent's post as read", async () => {
-  markSeenIn("split-loads", { main: 10 })
+async function withUnread(room: string) {
+  markSeenIn(room, { main: 10 })
   const log = [said(10), said(20), said(30, "owl")]
-  const ch = await opened("split-loads", { messages: log, lead: "owl" })
+  const ch = await opened(room, { messages: log, lead: "owl" })
   await ch.show(general)
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
-  await ch.now({ messages: log, lead: null, caughtUp: false }, null)
-  await ch.now({ messages: log, lead: "owl" }, null)
+  return { ...ch, log }
+}
+
+test("a moment without an orchestrator while the channel loads doesn't mark an agent's post as read", async () => {
+  const ch = await withUnread("split-loads")
+  await ch.now({ messages: ch.log, lead: null, caughtUp: false }, general)
+  await ch.now({ messages: ch.log, lead: "owl" }, general)
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("an agent's post stays unread when the orchestrator leaves and nobody opens the one chat", async () => {
+  const ch = await withUnread("split-elsewhere")
+  await ch.show(null)
+  await ch.now({ messages: ch.log, lead: null }, null)
+  await ch.now({ messages: ch.log, lead: null }, { kind: "dm", with: "owl" })
+  await ch.now({ messages: ch.log, lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("an agent's post is read once the one chat was open without an orchestrator, also when nothing new came", async () => {
+  const ch = await withUnread("split-together")
+  await ch.now({ messages: ch.log, lead: null }, general)
+  await ch.now({ messages: ch.log, lead: "owl" }, general)
+  expect(ch.win()).toMatchObject({ unread: 0, asideSeen: 30 })
 })
