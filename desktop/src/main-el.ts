@@ -40,7 +40,7 @@ import { answerKeys } from "./keys-host.ts";
 import type { FromWorker } from "./keys-shim.ts";
 import { catchMainErrors, logFile, logMainError, logMainLine } from "./main-log.ts";
 import { linuxTrayHost, makeTray, setMenu } from "./menus-el.ts";
-import { carriedInOf, carriedLine } from "./old-page-carry.ts";
+import { carriedLine, carriedPartOf } from "./old-page-carry.ts";
 import { readOldPage } from "./old-page-el.ts";
 import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./old-page.ts";
 import { openInBrowser } from "./open.ts";
@@ -130,12 +130,14 @@ async function openOldPage(): Promise<void> {
 
 function carriedOver(raw: unknown): void {
   const was = oldPage;
-  const got = carriedInOf(raw);
+  const got = carriedPartOf(raw);
   if (!was || !got) return;
-  oldPage = null;
-  if (was.settings.length || was.images.length) logMainLine(carriedLine(got));
+  const part = "settings" in got ? "settings" : "images";
+  const refused = "images" in got && got.images.refused > 0;
+  if (was[part].length) logMainLine(carriedLine(got));
+  oldPage = part === "settings" ? { ...was, settings: [] } : null;
   session.defaultSession.flushStorageData();
-  markStart(dataDir, { late: was.late, done: got.images.refused ? was.done.filter((p) => p !== "images") : was.done });
+  markStart(dataDir, { done: refused ? [] : was.done.filter((p) => p === part), again: part === "images" && (was.late || refused) });
 }
 
 function keepMenuEntry(): void {

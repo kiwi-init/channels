@@ -28,7 +28,7 @@ const PARTITION = "default";
 const MARK = "old-page.json";
 const SCRATCH = "old-page";
 const DEEPEST = 8;
-const LATE_STARTS = 3;
+const MOST_TRIES = 3;
 const OLDER_SETTINGS = `${ORIGIN_NAME}.localstorage`;
 const BUSY = new Set(["EBUSY", "EPERM", "EACCES", "ETXTBSY"]);
 
@@ -55,15 +55,15 @@ export function oldPlaces(identifier: string, channel: string, platform: NodeJS.
 
 export const oldPlaceAt = (dir: string): OldPlace => ({ engine: fs.existsSync(path.join(dir, "Local Storage")) ? "chromium" : "webkit", dir });
 
-function markIn(dataDir: string): { done: Part[]; late: number } {
+function markIn(dataDir: string): { done: Part[]; tries: number } {
   try {
     const mark: unknown = JSON.parse(fs.readFileSync(path.join(dataDir, MARK), "utf8"));
-    if (!mark || typeof mark !== "object") return { done: [], late: 0 };
+    if (!mark || typeof mark !== "object") return { done: [], tries: 0 };
     const done = "done" in mark && Array.isArray(mark.done) ? mark.done : [];
-    return { done: PARTS.filter((p) => done.includes(p)), late: "late" in mark && typeof mark.late === "number" ? mark.late : 0 };
+    return { done: PARTS.filter((p) => done.includes(p)), tries: "tries" in mark && typeof mark.tries === "number" ? mark.tries : 0 };
   } catch {
     // No mark yet, or one that doesn't read: nothing is known to have come over.
-    return { done: [], late: 0 };
+    return { done: [], tries: 0 };
   }
 }
 
@@ -72,12 +72,12 @@ export function partsLeft(dataDir: string): Part[] {
   return PARTS.filter((p) => !done.includes(p));
 }
 
-export function markStart(dataDir: string, { done, late }: Pick<OldRead, "done" | "late">): void {
+export function markStart(dataDir: string, { done, again }: { done: readonly Part[]; again: boolean }): void {
   const was = markIn(dataDir);
-  const lateStarts = was.late + (late ? 1 : 0);
-  const now = PARTS.filter((p) => was.done.includes(p) || done.includes(p) || lateStarts >= LATE_STARTS);
+  const tries = was.tries + (again ? 1 : 0);
+  const now = PARTS.filter((p) => was.done.includes(p) || done.includes(p) || tries >= MOST_TRIES);
   const file = path.join(dataDir, MARK);
-  fs.writeFileSync(`${file}.new`, `${JSON.stringify({ done: now, ...(lateStarts ? { late: lateStarts } : {}) })}\n`, { mode: 0o600 });
+  fs.writeFileSync(`${file}.new`, `${JSON.stringify({ done: now, ...(tries ? { tries } : {}) })}\n`, { mode: 0o600 });
   fs.renameSync(`${file}.new`, file);
 }
 
@@ -135,11 +135,13 @@ function onCopy<T>(open: OpenFile, file: string, scratch: string, read: (db: Db)
   }
 }
 
+const textOf = (value: Uint8Array | string): string => (typeof value === "string" ? value : Buffer.from(value).toString("utf16le"));
+
 const settingsIn = (db: Db): [string, string][] =>
   db
     .prepare("SELECT key, value FROM ItemTable")
     .all<{ key: string; value: Uint8Array | string }>()
-    .map(({ key, value }) => [key, typeof value === "string" ? value : Buffer.from(value).toString("utf16le")]);
+    .map(({ key, value }) => [key, textOf(value)]);
 
 const KEY_HEAD = 6;
 const STRING_KEY = 0x60;
@@ -150,8 +152,8 @@ function keyText(raw: Uint8Array): string | null {
 }
 
 function imagesIn(db: Db): { rows: [string, unknown][]; unread: number } {
-  const named = db.prepare("SELECT CAST(value AS BLOB) AS value FROM IDBDatabaseInfo WHERE key = 'DatabaseName'").get<{ value: Uint8Array }>();
-  if (!named || Buffer.from(named.value).toString("utf16le") !== IMAGES.db) return { rows: [], unread: 0 };
+  const named = db.prepare("SELECT value FROM IDBDatabaseInfo WHERE key = 'DatabaseName'").get<{ value: Uint8Array | string }>();
+  if (!named || textOf(named.value) !== IMAGES.db) return { rows: [], unread: 0 };
   const kept = db
     .prepare("SELECT CAST(r.key AS BLOB) AS key, CAST(r.value AS BLOB) AS value FROM Records r JOIN ObjectStoreInfo s ON s.id = r.objectStoreID WHERE s.name = ?")
     .all<{ key: Uint8Array; value: Uint8Array }>(IMAGES.store);

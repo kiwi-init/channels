@@ -44,8 +44,8 @@ window.addEventListener(
 
 if (boot && window.self === window.top) {
   if (boot.carried) {
-    const settings = settingsIn(localStorage, boot.carried.settings);
-    void imagesIn(indexedDB, boot.carried.images).then((images) => ipcRenderer.send(CARRIED, { settings, images }));
+    ipcRenderer.send(CARRIED, { settings: settingsIn(localStorage, boot.carried.settings) });
+    void imagesIn(indexedDB, boot.carried.images).then((images) => ipcRenderer.send(CARRIED, { images }));
   }
   const channels = keysPort({
     session: boot.session,
