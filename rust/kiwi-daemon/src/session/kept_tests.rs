@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 
 const SENT: i64 = 850;
 const REQUEST: i64 = 10;
-const COMMENT: i64 = 13;
+const UNLISTED: i64 = 13;
+const UNDER_UNLISTED: i64 = 14;
+const COMMENT: i64 = 113;
 const TO_WREN: i64 = 1;
 const TO_ASH: i64 = 2;
 const TASK: i64 = 3;
@@ -21,7 +23,7 @@ const PLAIN: i64 = 5;
 const IN_DESIGN: i64 = 7;
 const ROOMLESS: i64 = 8;
 const UNDER_DIRECT: i64 = SENT - 1;
-const IN_SPEC: i64 = 14;
+const IN_SPEC: i64 = 114;
 const WRONG: &str = "an answer could land in the wrong place";
 
 struct Channel {
@@ -74,8 +76,8 @@ async fn channel() -> Channel {
                     &ash,
                     event(json!({"op": "spec.approve", "ask": REQUEST, "v": 11})),
                 ),
-                COMMENT => (&ash, json!({"re": [REQUEST]})),
-                IN_SPEC => (&ash, json!({"re": [REQUEST]})),
+                UNDER_UNLISTED => (&ash, json!({"re": [UNLISTED]})),
+                UNLISTED..=IN_SPEC => (&ash, json!({"re": [REQUEST]})),
                 UNDER_DIRECT => (&ash, json!({"re": [TO_WREN]})),
                 _ => (&ash, json!({})),
             };
@@ -233,7 +235,19 @@ async fn a_named_room_has_to_be_the_one_the_message_is_in() {
 async fn an_answer_reaches_the_room_of_a_spec_or_is_not_sent() {
     let mut c = channel().await;
     let words = "would land in #general, not in #a-list";
-    for old in [REQUEST, COMMENT] {
+    let view = c.session.state(&c.store, 6_000).await.unwrap();
+    let listed: Vec<i64> = view.state.specs[&REQUEST]
+        .comments
+        .iter()
+        .flatten()
+        .map(|c| c.seq)
+        .collect();
+    let kept = |seq: i64| listed.contains(&seq);
+    assert_eq!(
+        [UNLISTED, UNDER_UNLISTED, COMMENT].map(kept),
+        [false, false, true]
+    );
+    for old in [REQUEST, COMMENT, UNLISTED, UNDER_UNLISTED] {
         let refused = c.plain(&[old]).await.unwrap_err();
         assert!(refused.contains(words), "{refused}");
         let store = &c.store;

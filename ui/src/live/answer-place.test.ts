@@ -311,3 +311,25 @@ test("the old request of a spec takes no answer once its place is gone", async (
   await expect(answerAt(gone, specs[0]!)).rejects.toThrow(words)
   await expect(staysIn(gone, 3, { kind: "room", room: "general" })).rejects.toThrow(words)
 })
+
+test("a comment the spec no longer lists takes no answer once its place is gone", async () => {
+  const comment = wire(6, "lead", { re: [3] })
+  const under = wire(7, "lead", { re: [6] })
+  const more = Array.from({ length: 100 }, (_, i) => wire(10 + i, "lead", { re: [3] }))
+  open([
+    wire(3, "jow", { body: "a list, please" }),
+    wire(4, "lead", { kind: "event", ev: { op: "spec.set", ask: 3, text: "# A list\n\n## Done when\n- [ ] it is there" } }),
+    wire(5, "jow", { kind: "event", ev: { op: "spec.approve", ask: 3, v: 4 } }),
+    comment,
+    under,
+    ...more,
+  ])
+  const run = openedRun("c")!
+  expect(await answerAt(run, comment)).toEqual({ re: [6] })
+  const gone = { ...run, state: { ...run.state, placeOf: new Map(), roomOf: new Map(), threadOf: new Map() } }
+  const words = t("live.rare.place.unknown")
+  for (const m of [comment, under]) {
+    await expect(answerAt(gone, m)).rejects.toThrow(words)
+    await expect(staysIn(gone, m.seq, { kind: "room", room: "general" })).rejects.toThrow(words)
+  }
+})

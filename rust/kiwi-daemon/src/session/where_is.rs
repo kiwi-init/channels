@@ -43,10 +43,15 @@ fn real(state: &ChannelState, place: Place) -> Place {
     }
 }
 
+fn spec_room(state: &ChannelState, ask: i64) -> Option<&String> {
+    state.specs.get(&ask)?.room.as_ref()
+}
+
 fn found(
     state: &ChannelState,
     seq: i64,
     start: i64,
+    asked: Option<&String>,
     room: Option<String>,
     top: Place,
 ) -> Whereabouts {
@@ -62,16 +67,18 @@ fn found(
         Some(room) if room != GENERAL_ROOM => Some(room),
         room => at_room.cloned().or(room),
     };
-    let of_spec = said
-        .as_deref()
-        .is_none_or(|r| r == GENERAL_ROOM)
+    let in_general = said.as_deref().is_none_or(|r| r == GENERAL_ROOM);
+    let of_spec = in_general
         .then(|| {
             let here: OMap<i64, Place> = [(seq, place.clone())].into_iter().collect();
             spec_room_of(&here, &state.tasks, &state.specs, Some(seq), None)
         })
         .flatten();
+    let above = (in_general && at_room.is_none() && place == Place::Main)
+        .then(|| asked.or_else(|| spec_room(state, start)).cloned())
+        .flatten();
     let known = said.is_some();
-    let lands = of_spec.or(said);
+    let lands = of_spec.or(above).or(said);
     Whereabouts {
         room: lands.clone().filter(|_| known),
         lands,
@@ -211,7 +218,9 @@ impl Session {
         state: &ChannelState,
     ) -> Result<Whereabouts, SendError> {
         let mut up = seq;
+        let mut asked = None;
         for _ in 0..THREAD_STEPS {
+            asked = asked.or_else(|| spec_room(state, up));
             let place = state.place_of.get(&up);
             let root = state.thread_of.get(&up).copied();
             if let (Some(place), Some(root)) = (place, root)
@@ -219,7 +228,7 @@ impl Session {
             {
                 let room = state.room_of.get(&up).or_else(|| state.room_of.get(&root));
                 if room.is_some() || *place != Place::Main {
-                    return Ok(found(state, seq, root, room.cloned(), place.clone()));
+                    return Ok(found(state, seq, root, asked, room.cloned(), place.clone()));
                 }
             }
             if let Some(root) = root.filter(|r| *r < up) {
@@ -234,7 +243,7 @@ impl Session {
             }
             if let Some(room) = m.room.as_ref().filter(|r| *r != GENERAL_ROOM) {
                 let place = place.cloned().unwrap_or(MAIN);
-                return Ok(found(state, seq, up, Some(room.clone()), place));
+                return Ok(found(state, seq, up, asked, Some(room.clone()), place));
             }
             let Some(parent) = place_parent(&m) else {
                 let room = state
@@ -244,7 +253,7 @@ impl Session {
                     .or_else(|| (m.kind != "event").then(|| GENERAL_ROOM.to_owned()));
                 let own = || own_place(&state.tasks, &state.members, &m);
                 let place = place.cloned().unwrap_or_else(own);
-                return Ok(found(state, seq, up, room, place));
+                return Ok(found(state, seq, up, asked, room, place));
             };
             up = parent;
         }

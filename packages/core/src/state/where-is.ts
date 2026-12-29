@@ -37,6 +37,7 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
   const at = state.placeOf.get(seq);
   const atRoom = state.roomOf.get(seq);
   const real = (place: Frozen<Place>) => realPlace(state, place);
+  let asked: string | undefined;
   const found = (start: number, room: string | undefined, top: Frozen<Place>): Whereabouts => {
     const place = real(top);
     const samePlace = at === undefined || placeKey(real(at)) === placeKey(place);
@@ -44,11 +45,13 @@ export function* whereabouts(state: Known, seq: number): Generator<number, Where
     const sameRoom = atRoom === undefined || room === undefined || wire(atRoom) === wire(room);
     const said = room === GENERAL_ROOM ? (atRoom ?? room) : (room ?? atRoom);
     const ofSpec = (said ?? GENERAL_ROOM) === GENERAL_ROOM ? specRoomOf({ tasks: state.tasks, specs: state.specs, placeOf: new Map([[seq, place]]) }, seq, undefined) : undefined;
-    const lands = ofSpec ?? said;
+    const above = atRoom === undefined && place.kind === "main" && (said ?? GENERAL_ROOM) === GENERAL_ROOM ? (asked ?? state.specs.get(start)?.room) : undefined;
+    const lands = ofSpec ?? above ?? said;
     return { room: said === undefined ? undefined : lands, lands, place, start, kept: at !== undefined, agrees: samePlace && sameRoom };
   };
   let up = seq;
   for (let step = 0; step < THREAD_STEPS; step++) {
+    asked ??= state.specs.get(up)?.room;
     const place = state.placeOf.get(up);
     const root = state.threadOf.get(up);
     if (place && root !== undefined && state.threadOf.get(root) === root) {

@@ -294,6 +294,25 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
     expect(uploads).toBe(0);
   });
 
+  test("a comment the spec no longer lists takes no answer either, once its place is gone", async () => {
+    const curlew = await seat("curlew");
+    const { ask, room } = await approved();
+    const comment = await s.ownerCh.send("flat ones only", { re: [ask] });
+    const under = await s.ownerCh.send("and round ones?", { re: [comment] });
+    for (let i = 0; i < 100; i++) await s.ownerCh.send(`more ${i}`, { re: [ask] });
+    await run(curlew.send("while it is kept", { re: [comment] }));
+    expect(await landed()).toEqual({ re: [comment], room });
+    const end = await s.ownerCh.send("something else");
+    await savedAt(curlew, end, end);
+    for (const seq of [comment, under]) {
+      const words = `an answer to #${seq} would land in #general, not in #a-list`;
+      await refused(curlew.send("ok", { re: [seq] }), words);
+      await refused(curlew.replyPlaced(seq, "ok"), words);
+      await refused(curlew.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq] }), words);
+      await refused(curlew.escalate("ok?", seq), words);
+    }
+  });
+
   test("an edit and a delete of a message in a spec's room go out in general, as the room is on the wire", async () => {
     const smew = await seat("smew");
     const { ask, room } = await approved();
