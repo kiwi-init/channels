@@ -157,7 +157,7 @@ mod tests {
             id: wren,
         };
         Seat {
-            s: Session::new("ch", home.path().to_path_buf(), access),
+            s: Session::without_key_file("ch", home.path().to_path_buf(), access),
             store: Store::memory().unwrap(),
             refuses,
             _home: home,
