@@ -1,4 +1,4 @@
-import { cutText } from "@kiwi/core/whole-text.ts"
+import { cutText, wholeText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
 import { ANYONE, approveTask as approving, cancelTask as cancelling, changeReviewer, closeLanding, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
@@ -64,9 +64,9 @@ export async function editTask(code: string, id: number, change: { title?: strin
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  const title = cutText(change.title?.trim() ?? "", TASK_TITLE_MAX_LENGTH)
+  const title = wholeText(cutText(change.title?.trim() ?? "", TASK_TITLE_MAX_LENGTH))
   if (change.title !== undefined && !title) throw new Error(t("live.run.task.needs.title"))
-  const detail = change.detail?.trim()
+  const detail = change.detail === undefined ? undefined : wholeText(change.detail.trim())
   if (detail && detail.length > TASK_BODY_MAX_LENGTH) throw new Error(t("live.rare.body.too.long", { max: String(TASK_BODY_MAX_LENGTH) }))
   const renamed = title && title !== task.title ? { title } : {}
   const rewritten = detail !== undefined && detail !== (task.detail ?? "") ? { detail } : {}
@@ -116,7 +116,7 @@ export async function newSpec(code: string, words: string, text: string): Promis
 
 export async function writeSpec(code: string, ask: number, text: string): Promise<void> {
   const run = need(code)
-  const clean = text.trim()
+  const clean = wholeText(text.trim())
   if (!clean) throw new Error(t("live.rare.spec.empty"))
   if (clean.length > MAX_SPEC) throw new Error(t("live.rare.spec.too.long", { max: String(MAX_SPEC) }))
   if (run.state.specs.get(ask)?.text.trim() === clean) return

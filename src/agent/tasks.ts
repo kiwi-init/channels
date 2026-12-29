@@ -1,4 +1,4 @@
-import { cutText } from "@kiwi/core/whole-text.ts";
+import { cutText, wholeText } from "@kiwi/core/whole-text.ts";
 import type { Frozen } from "@kiwi/core/state.ts";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
@@ -527,7 +527,7 @@ export class SessionTasks extends SessionMessaging {
   readonly writeSpec = Effect.fn("AgentSession.writeSpec")(
     { self: this },
     function* (this: SessionTasks, ask: number, text: string, v?: number) {
-      const body = text.trim();
+      const body = wholeText(text.trim());
       if (!body) return yield* new Rejected("a spec needs words: what it's for, when it's done, what's in and out");
       if (body.length > MAX_SPEC) return yield* new Rejected(`the spec is ${body.length} characters, the most a spec takes is ${MAX_SPEC}: link the rest`);
       const { state } = yield* this.state();

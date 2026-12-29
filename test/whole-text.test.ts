@@ -42,6 +42,14 @@ test("whole text is signed as it is, also when it only spells out an escape", as
   }
 });
 
+const named = (fields: Record<string, number>) => fields;
+
+test("of two field names that become the same, the later one stays", async () => {
+  const id = await generateIdentity("wren");
+  expect((await sign(id, { ev: named({ "\ud800": 1, "\ufffd": 2 }) })).ev).toEqual({ "\ufffd": 2 });
+  expect((await sign(id, { ev: named({ "\ufffd": 2, "\ud800": 1 }) })).ev).toEqual({ "\ufffd": 1 });
+});
+
 test("a cut never goes through a character", () => {
   expect([0, 1, 2, 3, 4, 5, 9].map((n) => cutText("ab😀c", n))).toEqual(["", "a", "ab", "ab", "ab😀", "ab😀c", "ab😀c"]);
   expect(cutText("ab😀", 3)).toBe("ab");
