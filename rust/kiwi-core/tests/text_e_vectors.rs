@@ -500,7 +500,7 @@ fn check_case(case: &Value, folds: &[Value], c: &mut Check) {
         );
         c.eq(
             || at(&format!("formatSpec #{}", s.ask)),
-            json!(format_spec(&state, s, Some(&short))),
+            json!(format_spec(&state, s, Some(&short), Some(lead))),
             &want["full"],
         );
         c.eq(

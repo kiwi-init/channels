@@ -4,6 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::js;
 use crate::personality::asks_people;
+use crate::room_rules::sent_here;
 use crate::serde_util::OMap;
 use crate::state::people::{answers_ask, is_person};
 use crate::state::places::place_key;
@@ -38,12 +39,8 @@ pub fn with_room(
     head
 }
 
-pub fn ask_words<'a>(state: &ChannelState, head: &'a AskHead) -> Option<&'a str> {
-    let room = head.room.as_ref()?;
-    state
-        .rooms
-        .contains_key(room)
-        .then_some(head.words.as_str())
+pub fn ask_words<'a>(state: &ChannelState, head: &'a AskHead, me: Option<&str>) -> Option<&'a str> {
+    sent_here(state, head.room.as_deref()?, me?).then_some(head.words.as_str())
 }
 
 /// What `askOfMessage` and `fileTask` look things up in: `Pick<ChannelState, "askHeads" |

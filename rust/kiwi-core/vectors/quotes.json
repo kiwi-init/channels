@@ -79,6 +79,7 @@
      }
     }
    ],
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”",
    "asked": "asked by jow: “Rename the export button”"
   },
@@ -351,6 +352,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”",
    "asked": "asked by jow: “Rename the export button”"
   },
@@ -450,6 +452,7 @@
      }
     }
    ],
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”",
    "asked": "asked by jow: “Rename the export button”"
   },
@@ -786,6 +789,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”",
    "asked": "asked by jow: “Rename the export button”"
   },
@@ -908,6 +912,7 @@
      "proven": true
     }
    ],
+   "me": "atlas",
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   },
@@ -1268,6 +1273,1681 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
+   "line": "#2 jow: (words not shown)",
+   "asked": "asked by jow"
+  },
+  {
+   "name": "asked in a room, for the one who left it",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "from": "jow",
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.seal",
+      "id": "r-side",
+      "n": 1,
+      "keys": [],
+      "meta": {
+       "iv": "",
+       "ct": ""
+      }
+     },
+     "opened": {
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "atlas",
+        "pk": "pk-atlas"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "from": "jow",
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "kind": "msg",
+     "body": "Rename the export button",
+     "room": "r-side",
+     "sealed": {
+      "room": "r-side",
+      "n": 1
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "task.add",
+      "title": "Do it"
+     },
+     "re": [
+      2
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000005,
+     "rts": 1800000000005,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.leave",
+      "id": "r-side"
+     }
+    }
+   ],
+   "me": "atlas",
+   "line": "#2 jow: (words not shown)",
+   "asked": "asked by jow"
+  },
+  {
+   "name": "asked in a room somebody left, for one who stayed",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "from": "jow",
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000001,
+     "rts": 1800000000001,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.seal",
+      "id": "r-side",
+      "n": 1,
+      "keys": [],
+      "meta": {
+       "iv": "",
+       "ct": ""
+      }
+     },
+     "opened": {
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "atlas",
+        "pk": "pk-atlas"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "from": "jow",
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "kind": "msg",
+     "body": "Rename the export button",
+     "room": "r-side",
+     "sealed": {
+      "room": "r-side",
+      "n": 1
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "task.add",
+      "title": "Do it"
+     },
+     "re": [
+      2
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000005,
+     "rts": 1800000000005,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.leave",
+      "id": "r-side"
+     }
+    }
+   ],
+   "me": "win",
+   "line": "#2 jow: “Rename the export button”",
+   "asked": "asked by jow: “Rename the export button”"
+  },
+  {
+   "name": "asked in a room, trimmed, for the one who then left it",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m9001",
+     "seq": 9001,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000009001,
+     "rts": 1800000009001,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.leave",
+      "id": "r-side"
+     }
+    }
+   ],
+   "base": {
+    "n": 9000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000002,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000004,
+      "messages": 2,
+      "ops": {
+       "pk-atlas": 0
+      }
+     },
+     {
+      "name": "win",
+      "lastSeen": 1800000009000,
+      "messages": 1,
+      "ops": {
+       "pk-win": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-win",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 3,
+      "title": "Do it",
+      "state": "todo",
+      "createdBy": "atlas",
+      "createdAt": 1800000000003,
+      "createdRts": 1800000000003,
+      "updatedAt": 1800000000003,
+      "notes": [],
+      "workedBy": [],
+      "rounds": [],
+      "source": 2,
+      "clock": {
+       "key": "@lead|assign",
+       "seq": 3,
+       "at": 1800000000003
+      },
+      "ask": 2
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      9000,
+      "win"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow",
+      "win"
+     ],
+     "runs": [
+      2,
+      1,
+      0,
+      8998,
+      1,
+      1
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      9000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000001,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000002,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1800000000003,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1800000000004,
+      1
+     ],
+     [
+      "m9000",
+      9000,
+      1800000009000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas",
+     "pk-win"
+    ],
+    "sentFloors": [],
+    "hw": 1800000009000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      3,
+      4
+     ],
+     [
+      {
+       "kind": "task",
+       "task": 3
+      },
+      1,
+      3
+     ]
+    ],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 2,
+      "by": "jow",
+      "words": "Rename the export button",
+      "at": 1800000000002,
+      "room": "r-side"
+     }
+    ],
+    "specs": [
+     {
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed",
+      "v": 4,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 4,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": []
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      9000,
+      9000
+     ]
+    ],
+    "threadPeople": [
+     [
+      9000,
+      [
+       "win"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "r-side",
+      "createdBy": "jow",
+      "at": 1800000000001,
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "atlas",
+        "pk": "pk-atlas"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ],
+      "posters": [
+       "jow"
+      ]
+     }
+    ],
+    "secret": [
+     [
+      "r-side",
+      {
+       "n": 1,
+       "seals": [
+        {
+         "id": "r-side",
+         "n": 1,
+         "keys": [],
+         "meta": {
+          "iv": "",
+          "ct": ""
+         }
+        }
+       ],
+       "meta": {
+        "name": "side",
+        "members": [
+         {
+          "name": "jow",
+          "pk": "pk-jow"
+         },
+         {
+          "name": "atlas",
+          "pk": "pk-atlas"
+         },
+         {
+          "name": "win",
+          "pk": "pk-win"
+         }
+        ]
+       }
+      }
+     ]
+    ],
+    "roomOf": [
+     [
+      9000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      9000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   },
+   "me": "atlas",
+   "line": "#2 jow: (words not shown)",
+   "asked": "asked by jow"
+  },
+  {
+   "name": "asked in a room, trimmed, somebody left, for one who stayed",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m9001",
+     "seq": 9001,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000009001,
+     "rts": 1800000009001,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "room.leave",
+      "id": "r-side"
+     }
+    }
+   ],
+   "base": {
+    "n": 9000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000002,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000004,
+      "messages": 2,
+      "ops": {
+       "pk-atlas": 0
+      }
+     },
+     {
+      "name": "win",
+      "lastSeen": 1800000009000,
+      "messages": 1,
+      "ops": {
+       "pk-win": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-win",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 3,
+      "title": "Do it",
+      "state": "todo",
+      "createdBy": "atlas",
+      "createdAt": 1800000000003,
+      "createdRts": 1800000000003,
+      "updatedAt": 1800000000003,
+      "notes": [],
+      "workedBy": [],
+      "rounds": [],
+      "source": 2,
+      "clock": {
+       "key": "@lead|assign",
+       "seq": 3,
+       "at": 1800000000003
+      },
+      "ask": 2
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      9000,
+      "win"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow",
+      "win"
+     ],
+     "runs": [
+      2,
+      1,
+      0,
+      8998,
+      1,
+      1
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      9000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000001,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000002,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1800000000003,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1800000000004,
+      1
+     ],
+     [
+      "m9000",
+      9000,
+      1800000009000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas",
+     "pk-win"
+    ],
+    "sentFloors": [],
+    "hw": 1800000009000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      3,
+      4
+     ],
+     [
+      {
+       "kind": "task",
+       "task": 3
+      },
+      1,
+      3
+     ]
+    ],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 2,
+      "by": "jow",
+      "words": "Rename the export button",
+      "at": 1800000000002,
+      "room": "r-side"
+     }
+    ],
+    "specs": [
+     {
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed",
+      "v": 4,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 4,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": []
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      9000,
+      9000
+     ]
+    ],
+    "threadPeople": [
+     [
+      9000,
+      [
+       "win"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "r-side",
+      "createdBy": "jow",
+      "at": 1800000000001,
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "atlas",
+        "pk": "pk-atlas"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ],
+      "posters": [
+       "jow"
+      ]
+     }
+    ],
+    "secret": [
+     [
+      "r-side",
+      {
+       "n": 1,
+       "seals": [
+        {
+         "id": "r-side",
+         "n": 1,
+         "keys": [],
+         "meta": {
+          "iv": "",
+          "ct": ""
+         }
+        }
+       ],
+       "meta": {
+        "name": "side",
+        "members": [
+         {
+          "name": "jow",
+          "pk": "pk-jow"
+         },
+         {
+          "name": "atlas",
+          "pk": "pk-atlas"
+         },
+         {
+          "name": "win",
+          "pk": "pk-win"
+         }
+        ]
+       }
+      }
+     ]
+    ],
+    "roomOf": [
+     [
+      9000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      9000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   },
+   "me": "win",
+   "line": "#2 jow: “Rename the export button”",
+   "asked": "asked by jow: “Rename the export button”"
+  },
+  {
+   "name": "asked in a room, for the one who left it before the trim",
+   "messages": [],
+   "base": {
+    "n": 9000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000002,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000005,
+      "messages": 3,
+      "ops": {
+       "pk-atlas": 0
+      }
+     },
+     {
+      "name": "win",
+      "lastSeen": 1800000009000,
+      "messages": 1,
+      "ops": {
+       "pk-win": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-win",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 3,
+      "title": "Do it",
+      "state": "todo",
+      "createdBy": "atlas",
+      "createdAt": 1800000000003,
+      "createdRts": 1800000000003,
+      "updatedAt": 1800000000003,
+      "notes": [],
+      "workedBy": [],
+      "rounds": [],
+      "source": 2,
+      "clock": {
+       "key": "@lead|assign",
+       "seq": 3,
+       "at": 1800000000003
+      },
+      "ask": 2
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      9000,
+      "win"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow",
+      "win"
+     ],
+     "runs": [
+      2,
+      1,
+      0,
+      8998,
+      1,
+      1
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      9000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000001,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000002,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1800000000003,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1800000000004,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1800000000005,
+      1
+     ],
+     [
+      "m9000",
+      9000,
+      1800000009000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas",
+     "pk-win"
+    ],
+    "sentFloors": [],
+    "hw": 1800000009000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      4,
+      5
+     ],
+     [
+      {
+       "kind": "task",
+       "task": 3
+      },
+      1,
+      3
+     ]
+    ],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 2,
+      "by": "jow",
+      "words": "Rename the export button",
+      "at": 1800000000002,
+      "room": "r-side"
+     }
+    ],
+    "specs": [
+     {
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed",
+      "v": 4,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 4,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": []
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      9000,
+      9000
+     ]
+    ],
+    "threadPeople": [
+     [
+      9000,
+      [
+       "win"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "r-side",
+      "createdBy": "jow",
+      "at": 1800000000001,
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ],
+      "posters": [
+       "jow"
+      ]
+     }
+    ],
+    "secret": [
+     [
+      "r-side",
+      {
+       "n": 1,
+       "seals": [
+        {
+         "id": "r-side",
+         "n": 1,
+         "keys": [],
+         "meta": {
+          "iv": "",
+          "ct": ""
+         }
+        }
+       ],
+       "meta": {
+        "name": "side",
+        "members": [
+         {
+          "name": "jow",
+          "pk": "pk-jow"
+         },
+         {
+          "name": "atlas",
+          "pk": "pk-atlas"
+         },
+         {
+          "name": "win",
+          "pk": "pk-win"
+         }
+        ]
+       }
+      }
+     ]
+    ],
+    "roomOf": [
+     [
+      9000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      9000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   },
+   "me": "atlas",
+   "line": "#2 jow: (words not shown)",
+   "asked": "asked by jow"
+  },
+  {
+   "name": "asked in a room somebody left before the trim, for one who stayed",
+   "messages": [],
+   "base": {
+    "n": 9000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1800000000002,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 0
+      }
+     },
+     {
+      "name": "atlas",
+      "lastSeen": 1800000000005,
+      "messages": 3,
+      "ops": {
+       "pk-atlas": 0
+      }
+     },
+     {
+      "name": "win",
+      "lastSeen": 1800000009000,
+      "messages": 1,
+      "ops": {
+       "pk-win": 0
+      }
+     }
+    ],
+    "lead": null,
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-atlas",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-win",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 3,
+      "title": "Do it",
+      "state": "todo",
+      "createdBy": "atlas",
+      "createdAt": 1800000000003,
+      "createdRts": 1800000000003,
+      "updatedAt": 1800000000003,
+      "notes": [],
+      "workedBy": [],
+      "rounds": [],
+      "source": 2,
+      "clock": {
+       "key": "@lead|assign",
+       "seq": 3,
+       "at": 1800000000003
+      },
+      "ask": 2
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      9000,
+      "win"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "jow",
+      "win"
+     ],
+     "runs": [
+      2,
+      1,
+      0,
+      8998,
+      1,
+      1
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      9000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1800000000001,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1800000000002,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1800000000003,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1800000000004,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1800000000005,
+      1
+     ],
+     [
+      "m9000",
+      9000,
+      1800000009000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-atlas",
+     "pk-win"
+    ],
+    "sentFloors": [],
+    "hw": 1800000009000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      4,
+      5
+     ],
+     [
+      {
+       "kind": "task",
+       "task": 3
+      },
+      1,
+      3
+     ]
+    ],
+    "asks": [],
+    "askHeads": [
+     {
+      "id": 2,
+      "by": "jow",
+      "words": "Rename the export button",
+      "at": 1800000000002,
+      "room": "r-side"
+     }
+    ],
+    "specs": [
+     {
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed",
+      "v": 4,
+      "by": "atlas",
+      "at": 1800000000004,
+      "started": {
+       "seq": 4,
+       "by": "atlas",
+       "at": 1800000000004
+      },
+      "edits": 1,
+      "editors": [
+       "atlas"
+      ],
+      "backs": []
+     }
+    ],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      9000,
+      9000
+     ]
+    ],
+    "threadPeople": [
+     [
+      9000,
+      [
+       "win"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "r-side",
+      "createdBy": "jow",
+      "at": 1800000000001,
+      "name": "side",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "win",
+        "pk": "pk-win"
+       }
+      ],
+      "posters": [
+       "jow"
+      ]
+     }
+    ],
+    "secret": [
+     [
+      "r-side",
+      {
+       "n": 1,
+       "seals": [
+        {
+         "id": "r-side",
+         "n": 1,
+         "keys": [],
+         "meta": {
+          "iv": "",
+          "ct": ""
+         }
+        }
+       ],
+       "meta": {
+        "name": "side",
+        "members": [
+         {
+          "name": "jow",
+          "pk": "pk-jow"
+         },
+         {
+          "name": "atlas",
+          "pk": "pk-atlas"
+         },
+         {
+          "name": "win",
+          "pk": "pk-win"
+         }
+        ]
+       }
+      }
+     ]
+    ],
+    "roomOf": [
+     [
+      9000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      9000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   },
+   "me": "win",
+   "line": "#2 jow: “Rename the export button”",
+   "asked": "asked by jow: “Rename the export button”"
+  },
+  {
+   "name": "asked in #general, a text for nobody in particular",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "from": "jow",
+     "pk": "pk-jow",
+     "sigOk": true,
+     "ts": 1800000000002,
+     "rts": 1800000000002,
+     "kind": "msg",
+     "body": "Rename the export button"
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000003,
+     "rts": 1800000000003,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "task.add",
+      "title": "Do it"
+     },
+     "re": [
+      2
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "from": "atlas",
+     "pk": "pk-atlas",
+     "sigOk": true,
+     "ts": 1800000000004,
+     "rts": 1800000000004,
+     "kind": "event",
+     "body": "",
+     "ev": {
+      "op": "spec.set",
+      "ask": 2,
+      "text": "# Button names\n\n- [ ] it is renamed"
+     }
+    }
+   ],
+   "me": null,
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   },
@@ -1539,6 +3219,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   },
@@ -1810,6 +3491,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”",
    "asked": "asked by jow: “Rename the export button”"
   },
@@ -2169,6 +3851,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   },
@@ -2394,6 +4077,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: “Rename the export button”"
   },
   {
@@ -2665,6 +4349,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   },
@@ -3025,6 +4710,7 @@
     "folded": 37,
     "rules": 36
    },
+   "me": "atlas",
    "line": "#2 jow: (words not shown)",
    "asked": "asked by jow"
   }

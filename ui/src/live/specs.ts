@@ -9,7 +9,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
     .sort((a, b) => a.ask - b.ask)
     .map((s): Spec => {
       const head = state.askHeads.get(s.ask)
-      const words = head ? askWords(state, head) : null
+      const words = head ? askWords(state, head, me) : null
       const place = queue.indexOf(s.ask) + 1
       const planner = specPlanner(state, s.ask)
       const result =

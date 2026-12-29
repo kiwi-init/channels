@@ -170,8 +170,8 @@ describe("text from a members-only room stays with its members", () => {
       { ...ev(4, "win", { op: "task.add", title: "Write it" }), re: [2] },
       wire(5, "win", { kind: "blocking", body: "Announce it now?", to: ["atlas"], holds: [2] }),
     ]
-    const quotes = (wires: Wire[]) => {
-      const channel = channelOf(wires, "atlas")
+    const quotes = (wires: Wire[], me = "atlas") => {
+      const channel = channelOf(wires, me)
       return {
         spec: channel.specs?.map((s) => s.words),
         groups: channel.taskGroups.flatMap((g) => (g.head.kind === "ask" ? [g.head.words] : [])),
@@ -180,6 +180,10 @@ describe("text from a members-only room stays with its members", () => {
     }
     expect(quotes(log)).toEqual({ spec: [wrote(SECRET)], groups: [SECRET], held: [SECRET] })
     expect(quotes([...log, removed])).toEqual({ spec: [null], groups: [null], held: [null] })
+    const left = ev(9, "atlas", { op: "room.leave", id: ID })
+    expect(quotes([...log, left])).toEqual({ spec: [null], groups: [null], held: [null] })
+    expect(quotes([...log, left], "jow")).toEqual({ spec: [wrote(SECRET)], groups: [SECRET], held: [] })
+    expect(shows([...log, left], "atlas")).not.toContain(SECRET)
     expect(shows([...log, removed], "atlas")).not.toContain(SECRET)
   })
 

@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { asksPeople } from "../personality.ts";
 import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
+import { sentHere } from "../room-rules.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
@@ -29,8 +30,8 @@ export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, stri
   return room === undefined ? head : { ...head, room };
 }
 
-export function askWords(state: Pick<ChannelState, "rooms">, head: Frozen<AskHead>): string | null {
-  return head.room !== undefined && state.rooms.has(head.room) ? head.words : null;
+export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): string | null {
+  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? head.words : null;
 }
 
 export function askOfMessage(look: Lookup, seq: number): number | undefined {

@@ -90,9 +90,9 @@ export function formatSpecs(state: ChannelState, all = false, reaches?: Reaches)
   return list.map((s) => specLine(state, s, reaches)).join("\n");
 }
 
-export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
+export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches, me?: string): string {
   const head = state.askHeads.get(spec.ask);
-  const words = head ? askWords(state, head) : null;
+  const words = head ? askWords(state, head, me) : null;
   const tasks = specTasks(state, spec.ask);
   const lines = [
     `#${spec.ask} · ${specStageText(state, spec, reaches)}`,

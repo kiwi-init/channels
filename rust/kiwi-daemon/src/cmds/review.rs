@@ -254,8 +254,14 @@ async fn spec_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         ))
     })?;
     let online = online_for(shared, &seat).await?;
+    let me = seat.lock().await.me().to_string();
     done(
-        format_spec(&state, spec, reaches_of(&online).as_ref().map(|r| r as _)),
+        format_spec(
+            &state,
+            spec,
+            reaches_of(&online).as_ref().map(|r| r as _),
+            Some(&me),
+        ),
         Value::Null,
     )
 }

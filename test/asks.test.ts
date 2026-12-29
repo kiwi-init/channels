@@ -93,7 +93,7 @@ describe("tasks are filed under the ask they serve", () => {
       [13, [13]],
       [null, [12, 14]],
     ]);
-    expect(formatTasks(s, "kiwi/review/test").split("\n")).toEqual([
+    expect(formatTasks(s, "kiwi/review/test", { me: "jow" }).split("\n")).toEqual([
       "#1 jow: “UI ideas so we can keep up”",
       "  T6    planned   compare the two · move: jow to give it an owner",
       "  T8    planned   trim the board · move: jow to give it an owner",

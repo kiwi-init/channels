@@ -87,7 +87,8 @@ describe("the words of a deleted message leave the state", () => {
     c.ev("jon", { op: "msg.delete", seq: c.ask });
     const s = everyWay(c.log);
     expect(s.askHeads.get(c.ask)).toEqual({ id: c.ask, by: "jon", words: "[deleted]", at: 1, room: "general", goal: "The shed", goalBy: "jon" });
-    expect(askLine(s, s.askHeads.get(c.ask) ?? null)).not.toContain("4711");
+    expect(askLine(s, s.askHeads.get(c.ask) ?? null, "jon")).toContain("[deleted]");
+    expect(askLine(s, s.askHeads.get(c.ask) ?? null, "jon")).not.toContain("4711");
     expect(s.tasks.get(c.task)).toEqual(before.tasks.get(c.task)!);
   });
 
