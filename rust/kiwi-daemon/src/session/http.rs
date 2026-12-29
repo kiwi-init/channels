@@ -53,16 +53,17 @@ impl Url {
             let r = u.strip_prefix("http://")?;
             (false, r)
         };
-        let (auth, target) = match rest.find('/') {
-            Some(i) => (&rest[..i], &rest[i..]),
-            None => (rest, "/"),
-        };
+        let (auth, target) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+        let slash = if target.starts_with('/') { "" } else { "/" };
         if auth.contains('@') || auth.is_empty() {
             return None;
         }
         let (host, port) = if let Some(h) = auth.strip_prefix('[') {
             let end = h.find(']')?;
-            let port = h[end + 1..].strip_prefix(':').map(str::parse::<u16>);
+            let port = match &h[end + 1..] {
+                "" => None,
+                after => Some(after.strip_prefix(':')?.parse::<u16>()),
+            };
             (h[..end].to_string(), port)
         } else {
             match auth.rsplit_once(':') {
@@ -71,8 +72,8 @@ impl Url {
             }
         };
         let port = match port {
+            Some(Ok(0) | Err(_)) => return None,
             Some(Ok(p)) => p,
-            Some(Err(_)) => return None,
             None if tls => 443,
             None => 80,
         };
@@ -80,7 +81,7 @@ impl Url {
             tls,
             host,
             port,
-            target: target.to_string(),
+            target: format!("{slash}{target}"),
         })
     }
 
@@ -366,6 +367,11 @@ mod tests {
         let u = Url::parse("http://127.0.0.1:8787").unwrap();
         assert_eq!((u.port, u.target.as_str()), (8787, "/"));
         assert_eq!(u.origin(), "http://127.0.0.1:8787");
+        let u = Url::parse("https://example.test?x=1/2").unwrap();
+        assert_eq!(
+            (u.host.as_str(), u.target.as_str()),
+            ("example.test", "/?x=1/2")
+        );
         assert!(Url::parse("ftp://x").is_none());
         assert!(Url::parse("http://user@x/").is_none());
     }
@@ -375,7 +381,9 @@ mod tests {
         for url in [
             "https://example.test/routine?x=1",
             "https://example.test:8443",
+            "https://example.test?x=1",
             "https://[::1]:9/x",
+            "https://[::1]/x",
             "http://127.0.0.1:9/wake",
         ] {
             assert!(callable(url), "{url}");
@@ -385,7 +393,9 @@ mod tests {
             "https:///routine",
             "https://me@example.test/",
             "https://example.test:port/",
-            "https://example.test?x=1",
+            "https://example.test:0/",
+            "https://[::1]8443/",
+            "https://[::1]:0/",
             "https://exam ple.test/",
             "https://example.test/a b",
             "ftp://example.test/",
