@@ -158,6 +158,10 @@
   }
 }
 
+:root:not([data-ui="v2"]) {
+  --pane-gap: 6px;
+}
+
 .content:has(> .panes) {
   background: none;
 }
