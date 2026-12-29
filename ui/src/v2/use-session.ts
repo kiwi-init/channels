@@ -22,29 +22,34 @@ export function useSession(code: string, agent: string, limit: number, on = true
     let live = true
     let seen: string | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
+    let asks = 0
     const look = async () => {
       clearTimeout(timer)
+      if (!live || document.hidden) return
+      const mine = ++asks
       let wait = REST_MS
-      if (!document.hidden) {
-        try {
-          const got = await ask(code, { agent, limit, ...(seen ? { seen } : {}) })
-          if (!live) return
-          if (got?.hosted && got.working) wait = LIVE_MS
-          if (got?.hosted && "rows" in got) {
-            seen = got.seen ?? undefined
-            setRead((was) => ({ rows: keepRows(was?.rows ?? [], got.rows), more: got.more, limit }))
-          } else if (!got?.hosted) setRead((was) => was ?? { rows: [], more: false, limit })
-        } catch {
-          // The daemon is restarting or busy: what was read stays, and the next look asks again.
-          if (!live) return
-          setRead((was) => was ?? { rows: [], more: false, limit })
-        }
+      try {
+        const got = await ask(code, { agent, limit, ...(seen ? { seen } : {}) })
+        if (!live || mine !== asks) return
+        if (got?.hosted && got.working) wait = LIVE_MS
+        if (got?.hosted && "rows" in got) {
+          seen = got.seen ?? undefined
+          setRead((was) => {
+            const rows = keepRows(was?.rows ?? [], got.rows)
+            if (was && was.more === got.more && was.limit === limit && rows.length === was.rows.length && rows.every((r, i) => r === was.rows[i])) return was
+            return { rows, more: got.more, limit }
+          })
+        } else if (!got?.hosted) setRead((was) => was ?? { rows: [], more: false, limit })
+      } catch {
+        // The daemon is restarting or busy: what was read stays, and the next look asks again.
+        if (!live || mine !== asks) return
+        setRead((was) => was ?? { rows: [], more: false, limit })
       }
-      clearTimeout(timer)
-      timer = setTimeout(look, wait)
+      if (!document.hidden) timer = setTimeout(look, wait)
     }
     const back = () => {
-      if (!document.hidden) void look()
+      if (document.hidden) clearTimeout(timer)
+      else void look()
     }
     void look()
     document.addEventListener("visibilitychange", back)

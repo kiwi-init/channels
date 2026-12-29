@@ -911,6 +911,10 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
   0.16s ease-out replaces both springs.
 - Reduce Motion or Settings › Reduce animations makes everything immediate.
 - A pressed button gives to 0.97 (`--press`).
+- A working agent or step turns one shared mark (`Spin`): 60° every 250ms, all
+  in step, for as long as the work lasts and never while the window is hidden.
+  Use it instead of a CSS animation, which costs far more. Marks in the icon
+  column stay still.
 
 **Checks:** `ui/src/styles/v2-tokens.test.ts` and `ui/src/v2/shell-style.test.ts`.
 Shoot v2 in light, in dark, and with Increase contrast on (`contrast: "more"` in

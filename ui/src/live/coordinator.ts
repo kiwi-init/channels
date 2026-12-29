@@ -1,3 +1,4 @@
+import { deniedComputer } from "@kiwi/app/forgotten-computers.ts"
 import type { AgentStart, AgentStarted, AgentStopped, AgentSwitched } from "@kiwi/core/agent-start.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
@@ -70,7 +71,7 @@ export function leadKey(run: Pick<Run, "roster" | "state">): string | null {
 
 export function spawnedByLead(r: JoinRequest, lead: string | null): boolean {
   if (!lead || r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== lead || r.invite.invite.persona) return false
-  return !r.computer?.revoked && !r.computer?.forgotten
+  return !r.computer?.revoked && !r.computer?.forgotten && !(r.computer && deniedComputer(r.computer.person, r.computer.pk))
 }
 
 const admitting = new Set<string>()
