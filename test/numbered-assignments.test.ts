@@ -399,6 +399,7 @@ const KINDS: Kind[] = [
   { name: "a new title by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, title: "Renamed" }) },
   { name: "a new owner by the lead", from: "owl", ev: (id) => ({ op: "task.update", task: id, owner: "ann" }) },
   { name: "a review the lead asks for", from: "owl", ev: (id) => ({ op: "task.update", task: id, state: "review", at: HEAD }) },
+  { name: "a message the lead links", from: "owl", ev: (id) => ({ op: "task.update", task: id, link: id }) },
   { name: "a first", from: "rev", ev: (id) => ({ op: "task.first", task: id }) },
   { name: "a delete by the lead", from: "owl", ev: (id) => ({ op: "task.delete", task: id }) },
 ];
