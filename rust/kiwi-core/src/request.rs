@@ -130,31 +130,27 @@ pub fn directs(state: &ChannelState, me: &str, by: &str) -> bool {
 }
 
 fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &str) -> PersonWords {
-    let said = messages.get(&seq);
-    let by = said.map(|m| &m.from).or_else(|| state.chat_by.get(&seq));
-    let author = by.and_then(|b| state.members.get(b));
+    let hidden = ignored(state.trust.get(&seq).copied());
+    let Some(said) = messages.get(&seq).filter(|_| !hidden) else {
+        return PersonWords::Closed { seq };
+    };
+    let author = state.members.get(&said.from);
     let agent = author.is_some_and(|m| !is_person(m));
-    let others = agent || said.is_some_and(|m| m.kind == "event");
-    if let Some(by) =
-        by.filter(|_| what == LATER && others && !ignored(state.trust.get(&seq).copied()))
-    {
+    if what == LATER && (agent || said.kind == "event") {
         return PersonWords::Other {
             seq,
-            by: by.clone(),
+            by: said.from.clone(),
         };
     }
     if what == LATER && author.is_none() {
         return PersonWords::Closed { seq };
     }
-    if let Some(by) = by.filter(|_| state.deleted.contains_key(&seq)) {
+    if state.deleted.contains_key(&seq) {
         return PersonWords::Deleted {
             seq,
-            by: by.clone(),
+            by: said.from.clone(),
         };
     }
-    let Some(said) = said.filter(|_| !ignored(state.trust.get(&seq).copied())) else {
-        return PersonWords::Closed { seq };
-    };
     let edit = state.edits.get(&seq);
     PersonWords::Said {
         seq,
@@ -206,6 +202,13 @@ pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]
     }
 }
 
+fn is_linked(state: &ChannelState, seq: i64) -> bool {
+    state
+        .tasks
+        .values()
+        .any(|t| t.links.iter().flatten().any(|link| *link == seq))
+}
+
 pub struct Reader<'a> {
     pub state: &'a ChannelState,
     pub me: &'a str,
@@ -220,10 +223,14 @@ impl Reader<'_> {
 
     fn head(&self, w: &PersonWords, task: &str, what: &str) -> String {
         match w {
-            PersonWords::Closed { seq } => format!(
-                "  {task}{what}#{seq} can't be opened here ({} show {seq} says why)",
-                self.mc
-            ),
+            PersonWords::Closed { seq } => {
+                let linked = what == LATER && is_linked(self.state, *seq);
+                let what = if linked { "linked " } else { what };
+                format!(
+                    "  {task}{what}#{seq} can't be opened here ({} show {seq} says why)",
+                    self.mc
+                )
+            }
             PersonWords::Deleted { seq, by } => {
                 format!("  {task}{what}#{seq} by {} was deleted", self.name(by))
             }

@@ -72,13 +72,11 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
 
 function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number, what: What): PersonWords {
   const said = messages.get(seq);
-  const by = said?.from ?? state.chatBy.get(seq);
-  const author = state.members.get(by ?? "");
-  const others = said?.kind === "event" || (!!author && !isPerson(author));
-  if (what === LATER && by !== undefined && others && !ignored(state.trust.get(seq))) return { kind: "other", seq, by };
-  if (what === LATER && !author) return { kind: "closed", seq };
-  if (state.deleted.has(seq) && by !== undefined) return { kind: "deleted", seq, by };
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
+  const author = state.members.get(said.from);
+  if (what === LATER && (said.kind === "event" || (author && !isPerson(author)))) return { kind: "other", seq, by: said.from };
+  if (what === LATER && !author) return { kind: "closed", seq };
+  if (state.deleted.has(seq)) return { kind: "deleted", seq, by: said.from };
   const edit = state.edits.get(seq);
   return {
     kind: "said",
@@ -102,10 +100,12 @@ export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, mess
   };
 }
 
+const isLinked = (state: ChannelState, seq: number): boolean => [...state.tasks.values()].some((t) => t.links?.includes(seq));
+
 function headOf(w: PersonWords, what: What, task: string, state: ChannelState, me: string, now: number, mc: string): string {
   switch (w.kind) {
     case "closed":
-      return `${task}${what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
+      return `${task}${what === LATER && isLinked(state, w.seq) ? "linked " : what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
     case "other":
       return `${task}linked #${w.seq} by ${who(inlineText(w.by, 40), state, me)} isn't a person's message (${mc} show ${w.seq})`;
     case "deleted":

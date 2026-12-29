@@ -1,6 +1,7 @@
 use std::io::Read;
 
 use kiwi_core::ChannelState;
+use kiwi_core::public_base::public_board;
 use kiwi_core::reentry::reentry_text;
 use kiwi_core::request::{
     Reader, handed_message, in_thread, linked_line, linked_seqs, request_lines, start_seqs,
@@ -124,6 +125,30 @@ fn check_aged(aged: &Value, roster: &Value, c: &mut Check) {
     c.eq("aged words".into(), json!(words), &aged["words"]);
 }
 
+fn check_unopened(v: &Value, c: &mut Check) {
+    let messages: Vec<Message> = serde_json::from_value(v["aged"]["messages"].clone()).unwrap();
+    let roster: Roster = serde_json::from_value(v["roster"].clone()).unwrap();
+    let now = v["aged"]["now"].as_i64().unwrap();
+    let mut base = None;
+    let mut keep = |b| base = Some(b);
+    fold_with_base(&messages, &roster, now, None, None, None, Some(&mut keep));
+    let board = public_board(&base.unwrap());
+    let mut last = messages.last().unwrap().clone();
+    last.seq += 1;
+    last.id = "m9001".into();
+    let state = fold_with_base(&[last], &roster, now, None, None, Some(&board), None);
+    assert!(state.chat_by.values().any(|by| by == "bob"));
+    let words: Vec<_> = state
+        .tasks
+        .values()
+        .map(|t| {
+            let words = task_words(&state, t, "ann", &[]);
+            request_lines(&words, &state, "ann", now, "mc")
+        })
+        .collect();
+    c.eq("unopened words".into(), json!(words), &v["unopened"]);
+}
+
 fn check_links(one: &Value, c: &mut Check) {
     let state: ChannelState = serde_json::from_value(one["state"].clone()).unwrap();
     let messages: Vec<Message> = serde_json::from_value(one["messages"].clone()).unwrap();
@@ -182,6 +207,7 @@ fn peoples_words_match_typescript() {
         count: 0,
     };
     check_aged(&v["aged"], &v["roster"], &mut c);
+    check_unopened(&v, &mut c);
     let own = v["own"].as_array().unwrap();
     assert_eq!(own.len(), 4);
     for one in own {

@@ -162,3 +162,25 @@ test("a private correction is read by the agent that can open it, and by nobody 
   expect([wake, ...after].filter((r) => /blue pot|party planning/.test(r.out + r.err))).toEqual([]);
   expect((await kiwi("wren", "task", "show", `T${task}`)).out).toContain(PRIVATE);
 });
+
+test("a linked message that can't be opened says neither who wrote it nor that it was deleted", async () => {
+  const wren = ids[1]!;
+  const theirs = new Channel(owner.access, owner.relay, wren);
+  const room = new OldRoom(owner, owner.access.roomId);
+  await room.seal("party planning", [pick(me), pick(wren), pick(ids[0])]);
+  const letter = await room.letter(wren, PRIVATE, theirs);
+  const gone = await room.letter(me, PRIVATE);
+  await room.change(me, { op: "msg.delete", seq: gone });
+  const task = await owner.send("", { ev: { op: "task.add", title: "Feed the cat", owner: "finch" } });
+  await Promise.all(SEATS.map((name) => kiwi(name, "listen", "--now")));
+  await Promise.all([letter, gone].map((link) => owner.send("", { to: ["finch"], ev: { op: "task.update", task, link } })));
+
+  const outside = [await kiwi("finch", "listen", "--now", "--for-me"), await kiwi("finch", "task", "show", `T${task}`)];
+  for (const { out } of outside) {
+    for (const seq of [letter, gone]) expect(out).toContain(`linked #${seq} can't be opened here`);
+    expect(out).not.toMatch(/by wren|deleted|blue pot|party planning/);
+  }
+  const inside = (await kiwi("lead", "task", "show", `T${task}`)).out;
+  expect(inside).toContain(`linked #${letter} by wren isn't a person's message`);
+  expect(inside).toMatch(new RegExp(`#${gone} by jon.* was deleted`));
+});

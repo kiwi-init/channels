@@ -3,6 +3,7 @@ import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
 import { handedMessage, inThread, linkedLine, linkedSeqs, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
 import type { ChannelState, FoldBase, Roster } from "../../../packages/core/src/state.ts";
+import { publicBoard } from "../../../packages/core/src/public-base.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
 type Case = { test: string; messages: Message[]; roster: Roster; now: number; roomsFloor: never; guardFloor: never };
@@ -167,6 +168,12 @@ fold(structuredClone(agedLog), roster, NOW, undefined, undefined, undefined, (b)
 if (base?.edits.length !== 0) throw new Error(`the base keeps ${base?.edits.length} edits`);
 const resumed = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, base);
 const aged = { messages: agedLog, edits: base.edits, now: NOW, words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", agedLog), resumed, "ann", NOW, "mc")) };
-const text = json({ maxes: MAXES, roster, aged, own, recorded });
+const board = publicBoard(base);
+const outside = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, board);
+const kept = [...outside.tasks.values()].flatMap((t) => [...(t.ask !== undefined ? [t.ask] : []), ...(t.links ?? [])]).filter((seq) => outside.chatBy.has(seq));
+if (!kept.some((seq) => outside.chatBy.get(seq) === "bob") || !kept.some((seq) => outside.deleted.has(seq))) throw new Error("the board keeps no author to hide");
+const unopened = [...outside.tasks.values()].map((t) => requestLines(taskWords(outside, t, "ann", []), outside, "ann", NOW, "mc"));
+if (unopened.flat().some((line) => line.includes(" by "))) throw new Error(unopened.flat().join("\n"));
+const text = json({ maxes: MAXES, roster, aged, unopened, own, recorded });
 await Bun.write(new URL("request_q.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(text), { level: 9 }));
 console.log(`${recorded.length} recorded cases, ${text.length} bytes`);
