@@ -37,7 +37,7 @@ const KEEP_MS = 30_000;
 let kept: { exe: string; at: number; list: BgSession[] } | null = null;
 
 async function listBg(exe: string): Promise<BgSession[]> {
-  const child = Bun.spawn([exe, "agents", "--json", "--all"], { env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([exe, "agents", "--json", "--all"], { env: { ...process.env }, stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
   const timer = setTimeout(() => child.kill("SIGKILL"), LIST_MS);
   try {
     const [text, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
