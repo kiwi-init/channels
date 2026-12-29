@@ -43,11 +43,11 @@ beforeAll(async () => {
 });
 
 describe("an approved spec becomes a room", () => {
-  test("approving a spec opens its room, named for it and bound to it both ways", async () => {
+  test("approving a spec opens its room, called by its number and bound to it both ways", async () => {
     const s = fold(await signedLog([say("ana", "can we get the labels out as a spreadsheet?"), write("lead", 1, SPEC), approve("ana", 1, 2)]), roster, T0);
     const room = s.specs.get(1)?.room;
     expect(room).toBe("spec:1");
-    expect(s.rooms.get("spec:1")).toMatchObject({ id: "spec:1", name: "export-annotations-as-csv", createdBy: "ana", spec: 1 });
+    expect(s.rooms.get("spec:1")).toMatchObject({ id: "spec:1", name: "spec-1", createdBy: "ana", spec: 1 });
   });
 
   test("a spec that isn't approved has no room, and approving it again after a change keeps the one it has", async () => {
@@ -96,15 +96,6 @@ describe("an approved spec becomes a room", () => {
     expect(roomOf(s, 8)).toBe("ops");
   });
 
-  test("a room already called the spec's name gets the spec's number on it", async () => {
-    const s = fold(
-      await signedLog([ev("jow", { op: "room.create", id: "csv", name: "export-annotations-as-csv" }), say("ana", "labels out?"), write("lead", 2, SPEC), approve("ana", 2, 3)]),
-      roster,
-      T0,
-    );
-    expect(s.rooms.get("spec:2")?.name).toBe("export-annotations-as-csv-2");
-  });
-
   test("a word in the spec's room reaches the agents on the spec, not every agent", async () => {
     const log = await signedLog([
       say("ana", "labels out?"),
@@ -123,7 +114,8 @@ describe("an approved spec becomes a room", () => {
     const s = fold(log, roster, T0);
     expect(wireRoom(s, "spec:1")).toEqual({ spec: 1 });
     expect(wireRoom(s, GENERAL_ROOM)).toEqual({ room: GENERAL_ROOM });
-    expect(findRoom(s, "export-annotations-as-csv")?.id).toBe("spec:1");
+    expect(findRoom(s, "spec:1")?.id).toBe("spec:1");
+    expect(findRoom(s, "spec-1")).toBeNull();
     expect(log.some((m) => m.room !== undefined)).toBe(false);
     expect(s.rejected.size).toBe(0);
   });
@@ -131,9 +123,9 @@ describe("an approved spec becomes a room", () => {
   test("kiwi specs, spec show, rooms and the planning brief say nothing of the spec's room: agents are told specs have no chat", async () => {
     const s = fold(await signedLog([say("ana", "labels out?"), write("lead", 1, SPEC), approve("ana", 1, 2)]), roster, T0);
     const spec = s.specs.get(1)!;
-    expect(s.rooms.get("spec:1")?.name).toBe("export-annotations-as-csv");
+    expect(s.rooms.get("spec:1")?.name).toBe("spec-1");
     for (const text of [formatSpecs(s), formatSpec(s, spec), formatRooms(s, "dev"), planningText(s, spec), planningText(s, spec, "kiwi", true)]) {
-      expect(text).not.toContain("#export-annotations-as-csv");
+      expect(text).not.toContain("#spec-1");
       expect(text).not.toContain("spec:1");
       expect(text).not.toContain("spec comment");
     }

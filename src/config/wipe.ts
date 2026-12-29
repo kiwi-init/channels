@@ -1,10 +1,10 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { blobDir, docsDir, forgetCache } from "./cache.ts";
+import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
 import { dropSeats, loadConfig, updateConfig, type ChannelConfig } from "./file.ts";
-import { forgetIdentity, identitiesIn, identityDir } from "./identities.ts";
-import { home, safe } from "./paths.ts";
+import { forgetIdentity, identityDir, keysIn } from "./identities.ts";
+import { home } from "./paths.ts";
 
 export const PRIVATE_LEFT = "Some older private messages from this channel are still on this computer, set aside.";
 
@@ -21,9 +21,7 @@ export function wipeChannel(alias: string): boolean {
     rmSync(identityDir(c.roomId), { recursive: true, force: true });
     kept = forgetCache(c.roomId);
     rmSync(join(home(), "downloads", c.roomId), { recursive: true, force: true });
-    rmSync(join(home(), "answers", safe(c.roomId)), { recursive: true, force: true });
-    rmSync(join(home(), "records", `${safe(c.roomId)}.json`), { force: true });
-    rmSync(blobDir(c.roomId), { recursive: true, force: true });
+    forgetFetched(c.roomId);
     rmSync(docsDir(c.roomId), { recursive: true, force: true });
   }
   rmSync(cursorDir(alias), { recursive: true, force: true });
@@ -37,10 +35,11 @@ export function forgetMember(alias: string, name: string): boolean {
   rmSync(cursorPath(alias, name), { force: true });
   rmSync(seenPath(alias, name), { force: true });
   rmSync(docsDir(c.roomId, name), { recursive: true, force: true });
-  const left = identitiesIn(c.roomId).filter((n) => n !== c.owner && n !== c.person);
-  const ownerHere = !!c.owner && identitiesIn(c.roomId).includes(c.owner);
-  const personHere = !!c.person && identitiesIn(c.roomId).includes(c.person);
-  if (!left.length && !ownerHere && !personHere) return wipeChannel(alias);
+  const { names, unread } = keysIn(c.roomId);
+  const left = names.filter((n) => n !== c.owner && n !== c.person);
+  const ownerHere = !!c.owner && names.includes(c.owner);
+  const personHere = !!c.person && names.includes(c.person);
+  if (!left.length && !ownerHere && !personHere && !unread.length) return wipeChannel(alias);
   updateConfig((cfg) => {
     dropSeats(cfg, (b) => b.alias === alias && b.as === name);
     const ch = cfg.channels[alias];

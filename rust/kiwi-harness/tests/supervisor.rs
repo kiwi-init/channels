@@ -1523,3 +1523,34 @@ async fn an_interactive_harness_in_a_tmux_pane_is_typed_to_and_its_turn_end_seen
         .arg("kill-server")
         .status();
 }
+
+#[tokio::test]
+async fn a_turn_says_which_messages_of_people_it_answered() {
+    let mut w = World::new("answering", knobs());
+    for kind in [HarnessKind::Claude, HarnessKind::Codex] {
+        let agent = format!("{kind:?}");
+        w.add(kind, &agent, None);
+        w.sup.say(agent.as_str(), "hello".into(), "m-1");
+        let said = w
+            .until("an answering", |e| matches!(e, SupEvent::Answering { .. }))
+            .await;
+        let ids = vec!["m-1".to_owned()];
+        assert_eq!(
+            said,
+            SupEvent::Answering {
+                agent: agent.clone(),
+                ids
+            }
+        );
+        w.answer(&agent).await;
+        w.sup.deliver(agent.as_str(), "a schedule");
+        w.answer(&agent).await;
+        let named = w
+            .seen
+            .iter()
+            .filter(|e| matches!(e, SupEvent::Answering { agent: a, .. } if *a == agent))
+            .count();
+        assert_eq!(named, 1, "a turn nobody started names no message");
+    }
+    w.sup.shutdown().await;
+}

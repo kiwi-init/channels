@@ -20,7 +20,7 @@ export interface WordSeqs {
   under: number[];
 }
 
-export type PersonWords =
+type PersonWords =
   | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true; aged?: true }
   | { kind: "other"; seq: number; by: string }
   | { kind: "deleted"; seq: number; by: string }
@@ -52,7 +52,7 @@ export function wordSeqs(state: ChannelState, t: Frozen<Task>): WordSeqs {
   return { ...(request !== undefined ? { request } : {}), later: [...later].sort((a, b) => a - b), under: under.sort((a, b) => a - b) };
 }
 
-export function directs(state: ChannelState, me: string, by: string): boolean {
+function directs(state: ChannelState, me: string, by: string): boolean {
   const root = rootOf(by, state.members);
   return !!state.members.get(root)?.owner || humanOf(state, me) === root || fullyTrusted(state.members.get(by));
 }

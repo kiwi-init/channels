@@ -4,7 +4,7 @@
 //! retries, and keeps what was sent in the session's log.
 
 use super::relay_api::{Call, Refusal};
-use super::state::Session;
+use super::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use serde_json::{Map, Value, json};
@@ -157,6 +157,15 @@ impl Session {
         let signed = self.access.id.sign(&payload).ok_or_else(|| {
             SendError::Rejected("this seat's key can't sign; nothing was sent".into())
         })?;
+        self.send_signed(store, signed, post).await
+    }
+
+    pub(crate) async fn send_signed(
+        &mut self,
+        store: &Store,
+        signed: Map<String, Value>,
+        post: &Post,
+    ) -> Result<i64, SendError> {
         let cid = post.cid.clone().unwrap_or_else(|| random_b64(16));
         let mut rate_left = RATE_RETRIES;
         let stored = loop {
@@ -302,22 +311,32 @@ impl Session {
         re: Option<i64>,
         post: &Post,
     ) -> Result<i64, SendError> {
+        let ev = Box::pin(self.numbered(store, ev)).await?;
+        let gives = matches!(self.numbering, Some(Some(_))) && super::holds::gives_a_task(&ev);
         let payload = event_payload(self.me(), ev, body, to, re, crate::store::now_ms());
-        self.send(store, payload, post).await
+        let seq = self.send(store, payload, post).await?;
+        if gives {
+            self.moved_it(store, seq).await;
+        }
+        Ok(seq)
     }
 
     /// messaging.ts confirm: the state once `seq` is folded, or why it wasn't accepted.
     pub async fn confirm(&mut self, store: &Store, seq: i64) -> Result<ChannelState, SendError> {
         let view = self.state(store, crate::store::now_ms()).await?;
-        if let Some(why) = view.state.rejected.get(&seq) {
-            return Err(SendError::Rejected(why.clone()));
+        match self.refusal(&view, seq) {
+            Some(why) => Err(SendError::Rejected(why)),
+            None => Ok(view.state),
         }
-        if self.reader.malformed.contains(&seq) {
-            return Err(SendError::Rejected(format!(
+    }
+
+    pub(crate) fn refusal(&self, view: &View, seq: i64) -> Option<String> {
+        let malformed = || {
+            self.reader.malformed.contains(&seq).then(|| format!(
                 "#{seq} was not accepted: every member's app drops it as malformed, so nothing changed"
-            )));
-        }
-        Ok(view.state)
+            ))
+        };
+        view.state.rejected.get(&seq).cloned().or_else(malformed)
     }
 
     /// messaging.ts react: one emoji (or a GIF key) on message `seq`, or None to take

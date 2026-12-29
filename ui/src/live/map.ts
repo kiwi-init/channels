@@ -36,6 +36,7 @@ import {
   isPerson,
   landerOf,
   MAIN,
+  askWords,
   mayNameGoal,
   outsideRepos,
   placeKey,
@@ -522,6 +523,7 @@ export interface Pending {
   seq?: number
   failed?: string
   resend?: true
+  direct?: true
   images?: Upload[]
   lostImages?: true
   id?: string
@@ -558,6 +560,7 @@ interface KeptRow {
   froms: string
   thread: Thread | undefined
   ask: string | undefined
+  aside: boolean
 }
 
 type Seats = ChannelState["members"]
@@ -607,6 +610,12 @@ function eventRow(state: ChannelState, m: Wire, me: string): Message {
   }
 }
 
+function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: number) => boolean {
+  const turns = messages.flatMap((m) => (m.ev?.op === "main.lead.set" && !ignored(state.trust.get(m.seq)) && !state.rejected.has(m.seq) ? [{ seq: m.seq, on: m.ev.on }] : []))
+  const before = turns[0] ? !turns[0].on : state.mainLeadOnly
+  return (seq) => turns.findLast((turn) => turn.seq < seq)?.on ?? before
+}
+
 export function messagesOf(
   state: ChannelState,
   messages: readonly Wire[],
@@ -638,6 +647,7 @@ export function messagesOf(
     if (!t.people.includes(m.from)) t.people.push(m.from)
     threads.set(root, t)
   }
+  const ruled = leadOnlyAt(state, messages)
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
@@ -649,18 +659,29 @@ export function messagesOf(
     const froms = !event && m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
     const thread = event ? undefined : threads.get(m.seq)
     const ask = event ? undefined : askOf.get(m.seq)
+    const aside = !event && (!!m.esc || !!m.permission) && ruled(m.seq)
     const was = cache.rows.get(m.seq)
-    if (was && was.wire === m && was.root === root && was.quotedEvent === quotedEvent && was.froms === froms && sameThread(was.thread, thread) && was.ask === ask && unchanged(state, was.reads)) {
+    if (
+      was &&
+      was.wire === m &&
+      was.root === root &&
+      was.quotedEvent === quotedEvent &&
+      was.froms === froms &&
+      sameThread(was.thread, thread) &&
+      was.ask === ask &&
+      was.aside === aside &&
+      unchanged(state, was.reads)
+    ) {
       out.push(was.row)
       continue
     }
     const reads: Reads = []
-    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask)
+    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, aside)
     const kept = was && shownSame(built, was.row) ? was.row : built
-    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask })
+    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside })
     out.push(kept)
   }
-  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined): Message {
+  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, aside: boolean): Message {
     const gone = seen.deleted.has(m.seq)
     const changed = seen.edits.get(m.seq)
     const text = gone ? "" : (changed?.body ?? m.body)
@@ -690,6 +711,7 @@ export function messagesOf(
       ...(!gone && m.files?.length ? { files: m.files } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(ask ? { ask } : {}),
+      ...(aside ? { aside: true as const } : {}),
       ...(mentionsYou(m, me) ? { mentionsYou: true } : {}),
       ...(m.block ? { block: m.block.id } : {}),
       ...(m.lean ? { partial: true as const } : {}),
@@ -999,7 +1021,7 @@ export function groupsOf(state: ChannelState, me: string, now = Date.now()): Tas
           key: g.key,
           tasks,
           head: h.ask
-            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: h.ask.words.trim(), ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
+            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: askWords(state, h.ask, me)?.trim() ?? null, ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
             : { kind: "unfiled" },
         }
       case "next":
@@ -1159,7 +1181,10 @@ export function asksOf(
       ...(m.decision === "irreversible" ? { irreversible: true as const } : {}),
       options: (m.choices ?? []).map(wrote),
       holds,
-      heads: holds.map((id) => state.askHeads.get(id)),
+      heads: holds.flatMap((id) => {
+        const head = state.askHeads.get(id)
+        return head ? [{ id, by: head.by, words: askWords(state, head, me) }] : []
+      }),
       ...(m.step ? { step: m.step } : {}),
       ...(m.handoff ? { handoff: { url: m.handoff.url, label: handoffLabel(m.handoff), expiresAt: m.handoff.expiresAt } } : {}),
       ...(task !== undefined ? { task } : {}),

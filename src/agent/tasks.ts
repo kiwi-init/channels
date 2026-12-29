@@ -1,3 +1,4 @@
+import { cutText, wholeText } from "@kiwi/core/whole-text.ts";
 import type { Frozen } from "@kiwi/core/state.ts";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
@@ -71,7 +72,7 @@ function titleRefusal(title: string): string | null {
 function shortTitle(title: string): string {
   const flat = title.replace(/\s+/g, " ").trim();
   if (flat.length <= TASK_TITLE_LIMIT) return flat;
-  const cut = flat.slice(0, TASK_TITLE_LIMIT - 1);
+  const cut = cutText(flat, TASK_TITLE_LIMIT - 1);
   const word = cut.lastIndexOf(" ");
   return `${(word > TASK_TITLE_LIMIT / 2 ? cut.slice(0, word) : cut).trimEnd()}…`;
 }
@@ -195,7 +196,7 @@ export class SessionTasks extends SessionMessaging {
       const full = opts.title?.trim() || found.title.trim() || name;
       const title = opts.title?.trim() ? full : shortTitle(full);
       const cut = title !== full.replace(/\s+/g, " ").trim();
-      const detail = opts.detail ?? [cut ? full : "", found.body.trim(), found.url].filter(Boolean).join("\n\n").slice(0, TASK_BODY_MAX_LENGTH);
+      const detail = opts.detail ?? cutText([cut ? full : "", found.body.trim(), found.url].filter(Boolean).join("\n\n"), TASK_BODY_MAX_LENGTH);
       const id = yield* this.taskAdd(title, { ...opts, detail, issue });
       return { id, title, issue: name };
     },
@@ -511,7 +512,7 @@ export class SessionTasks extends SessionMessaging {
       const me = state.members.get(this.me);
       if (me && !isPerson(me) && !leadsNow(state, this.me)) return yield* new Rejected(`only a person or the lead deletes ${taskId(id)}`);
       const notify = [...new Set([t.owner, t.createdBy].filter((n): n is string => !!n && n !== this.me))];
-      const reason = why?.trim().slice(0, 500);
+      const reason = cutText(why?.trim() ?? "", 500);
       const seq = yield* this.event({ op: "task.delete", task: id, ...(reason ? { why: reason } : {}) }, `deleted ${taskId(id)}`, notify.length ? notify : undefined);
       return yield* this.confirm(seq);
     },
@@ -525,7 +526,7 @@ export class SessionTasks extends SessionMessaging {
       const spec = state.specs.get(ask);
       if (!spec) return yield* new Rejected(`#${ask} has no spec`);
       if (how !== "delete" && spec.result) return yield* new Rejected(`#${ask}'s spec is already ${spec.result.verdict}`);
-      const note = why?.trim().slice(0, MAX_SPEC_NOTE);
+      const note = cutText(why?.trim() ?? "", MAX_SPEC_NOTE);
       const owners = specTasks(state, ask)
         .filter((t) => t.state !== "done" && !t.archived)
         .flatMap((t) => (t.owner && t.owner !== this.me ? [t.owner] : []));
@@ -544,7 +545,7 @@ export class SessionTasks extends SessionMessaging {
   readonly writeSpec = Effect.fn("AgentSession.writeSpec")(
     { self: this },
     function* (this: SessionTasks, ask: number, text: string, v?: number) {
-      const body = text.trim();
+      const body = wholeText(text.trim());
       if (!body) return yield* new Rejected("a spec needs words: what it's for, when it's done, what's in and out");
       if (body.length > MAX_SPEC) return yield* new Rejected(`the spec is ${body.length} characters, the most a spec takes is ${MAX_SPEC}: link the rest`);
       const { state } = yield* this.state();

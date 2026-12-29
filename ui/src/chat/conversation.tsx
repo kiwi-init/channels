@@ -1,4 +1,4 @@
-import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
 import { Composer, type Draft } from "~/chat/composer"
@@ -163,17 +163,27 @@ function keepFrom(box: HTMLElement, rows: HTMLElement, list: readonly Message[],
   return row && from !== undefined && from > start ? { from, row, tall: row.getBoundingClientRect().top - head } : null
 }
 
-function firstUnreadIn(channel: Channel, where: Where, flat: boolean): number | undefined {
-  const seen = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
-  if (seen === undefined) return undefined
-  return channel.messages.find((m) => m.seq > seen && sameWhere(m.where, where) && m.from !== channel.you && !m.system && !m.leftOut && (flat || m.inThread === undefined))?.seq
+const seenOf = (channel: Channel, where: Where): number | undefined =>
+  where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
+
+export const shows = (where: Where, also: Where | null, m: Message): boolean => sameWhere(m.where, where) || (!!also && sameWhere(m.where, also))
+
+function unreadIn(channel: Channel, where: Where, also: Where | null): (m: Message) => boolean {
+  const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
+  const aside = (also && seenOf(channel, also)) ?? Number.POSITIVE_INFINITY
+  return (m) => shows(where, also, m) && m.seq > (sameWhere(m.where, where) ? here : aside) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
-function reachFor(channel: Channel, where: Where, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
+function firstUnreadIn(channel: Channel, where: Where, also: Where | null, flat: boolean): number | undefined {
+  const unread = unreadIn(channel, where, also)
+  return channel.messages.find((m) => unread(m) && (flat || m.inThread === undefined))?.seq
+}
+
+function reachFor(channel: Channel, where: Where, also: Where | null, spot: Spot | null, jumping: boolean, flat: boolean): number | null {
   const since = channel.since
   if (since === undefined || jumping || channel.loading) return null
   if (spot) return spot.seq < since ? spot.seq : null
-  const unread = firstUnreadIn(channel, where, flat)
+  const unread = firstUnreadIn(channel, where, also, flat)
   return unread !== undefined && unread < since ? unread : null
 }
 
@@ -182,6 +192,7 @@ export function Conversation({
   jump,
   placeholder,
   keep,
+  also = null,
   quiet,
   flat = false,
   deck,
@@ -191,6 +202,7 @@ export function Conversation({
   jump: Jump | null
   placeholder?: string
   keep?: (m: Message) => boolean
+  also?: Where | null
   quiet?: boolean
   flat?: boolean
   deck?: (draft: Draft) => ReactNode
@@ -201,8 +213,8 @@ export function Conversation({
   const where: Where = nav.where
   const key = spotKey(channel.code, where)
   const spot = nav.restore !== undefined ? nav.restore : spotAt(key)
-  const here = jump && sameWhere(jump.m.where, where) ? jump : null
-  const target = reachFor(channel, where, spot, !!here, flat)
+  const here = jump && shows(where, also, jump.m) ? jump : null
+  const target = reachFor(channel, where, also, spot, !!here, flat)
   const visit = `${key}\n${nav.visit}`
   const [reached, setReached] = useState<string | null>(null)
   const earlierTo = actions.earlierTo
@@ -223,7 +235,7 @@ export function Conversation({
   const waiting = target !== null && reached !== visit
   const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(() => {
     const m = channel.messages.find((x) => x.seq === replyWaiting(code))
-    return m ? { key, quoting: replyTo(m) } : null
+    return m && !(also && sameWhere(m.where, also)) ? { key, quoting: replyTo(m) } : null
   })
   useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
@@ -254,7 +266,18 @@ export function Conversation({
               <div className="feed" />
             </div>
           ) : (
-            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} gap={gap} />
+            <Feed
+              key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`}
+              channel={channel}
+              where={where}
+              spot={spot}
+              jump={here}
+              doc={doc}
+              keep={keep}
+              also={also}
+              quiet={quiet}
+              gap={gap}
+            />
           )}
           {where.kind === "theirs" ? (
             <ReadOnly channel={channel} between={where.between} />
@@ -274,6 +297,7 @@ function Feed({
   jump,
   doc,
   keep,
+  also,
   quiet,
   gap: Gap,
 }: {
@@ -283,6 +307,7 @@ function Feed({
   jump: Jump | null
   doc: string | null
   keep?: ((m: Message) => boolean) | undefined
+  also: Where | null
   quiet?: boolean | undefined
   gap?: Gap | undefined
 }) {
@@ -296,9 +321,9 @@ function Feed({
     const fromDoc = doc ? (feeds.get(`${channel.code}\n${doc}`) ?? kept) : EMPTY_FEED
     const feed = withLeftOut(
       channel.messages
-        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (!keep || keep(m)))
+        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && shows(where, also, m) && inFeed(m, !!doc) && (!keep || keep(m)))
         .map((m) => (m.block === undefined ? withDocMedia(m, undefined) : withDocMedia(m, fromDoc.media.get(m.block), fromDoc.typed.has(m.block)))),
-      (channel.leftOut ?? []).filter((m) => sameWhere(m.where, where))
+      (channel.leftOut ?? []).filter((m) => shows(where, also, m))
     )
     if (!doc) return feed
     const posted = postedBlocks(channel.messages)
@@ -307,10 +332,10 @@ function Feed({
       fromDoc.lines.filter((l) => !posted.has(l.id)),
       where
     )
-  }, [channel.messages, channel.leftOut, channel.code, where, doc, feeds, kept, since, keep])
+  }, [channel.messages, channel.leftOut, channel.code, where, also, doc, feeds, kept, since, keep])
   const olderHere = useMemo(
-    () => since !== undefined && channel.messages.some((m) => m.seq > 0 && m.seq < since && sameWhere(m.where, where) && inFeed(m, !!doc)),
-    [channel.messages, since, where, doc]
+    () => since !== undefined && channel.messages.some((m) => m.seq > 0 && m.seq < since && shows(where, also, m) && inFeed(m, !!doc)),
+    [channel.messages, since, where, also, doc]
   )
   const { talk: all, runs } = useMemo(() => splitUpdates(raw), [raw])
   const task = where.kind === "task" ? where.task : null
@@ -328,8 +353,9 @@ function Feed({
   const proposal = general ? channel.proposal : undefined
   const through = compact?.through
   const [earlier, setEarlier] = useState(false)
-  const unfolded = useMemo(() => (through === undefined || earlier ? all : all.filter((m) => m.seq > through)), [all, through, earlier])
-  const chatter = useMemo(() => (where.kind === "room" ? chatterRuns(channel, unfolded) : new Map<number, ChatterRun>()), [channel, unfolded, where.kind])
+  const unfolded = useMemo(() => (through === undefined || earlier ? all : all.filter((m) => m.seq < 0 || m.seq > through)), [all, through, earlier])
+  const flat = use(FlatFeed)
+  const chatter = useMemo(() => (where.kind === "room" && !flat ? chatterRuns(channel, unfolded) : new Map<number, ChatterRun>()), [channel, unfolded, where.kind, flat])
   const [shownChatter, setShownChatter] = useState<ReadonlySet<number>>(() => new Set())
   const toggleChatter = useCallback(
     (run: ChatterRun) =>
@@ -356,9 +382,7 @@ function Feed({
   const [far, setFar] = useState(false)
 
   const [unread] = useState(() => {
-    const seen = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.seen : where.kind === "dm" ? channel.directs.find((d) => d.with === where.with)?.seen : undefined
-    if (seen === undefined) return null
-    const fresh = list.filter((m) => m.seq > seen && m.from !== channel.you && !m.system && !m.leftOut)
+    const fresh = list.filter(unreadIn(channel, where, also))
     const first = fresh[0]
     return first && first !== list[0] ? { seq: first.seq, count: fresh.length } : null
   })
@@ -476,10 +500,10 @@ function Feed({
   const quote = useCallback(
     (seq: number, excerpt: string) => {
       const m = list.find((x) => x.seq === seq)
-      if (!m) return
+      if (!m || (also && sameWhere(m.where, also))) return
       replying?.set(replyTo(m, excerpt))
     },
-    [list, replying]
+    [list, replying, also]
   )
 
   useEffect(() => {
@@ -775,6 +799,8 @@ function Feed({
                   const talk = chatter.get(m.seq)
                   const talkShown = talkOpen(talk)
                   const prev = list[i - 1]
+                  const direct = !!also && sameWhere(m.where, also)
+                  const crosses = !!also && !!prev && sameWhere(prev.where, also) !== direct
                   const afterFold = !!prev && !talkOpen(chatter.get(prev.seq))
                   return (
                     <Fragment key={keys[i]}>
@@ -815,7 +841,8 @@ function Feed({
                           <MessageRow
                             channel={channel}
                             m={m}
-                            compact={m.seq !== mark && m.seq !== foldAt && !afterFold && compactAt(list, i)}
+                            compact={m.seq !== mark && m.seq !== foldAt && !afterFold && !crosses && compactAt(list, i)}
+                            direct={direct}
                             names={names}
                             tasks={tasks}
                             quote={quoteOf(list, i, bySeq)}

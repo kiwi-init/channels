@@ -13,7 +13,7 @@ import { COMMIT_RE } from "@kiwi/core/agent-start.ts";
 import { agentsRoot, removeWorktree, underAgents } from "../../headless/worktrees.ts";
 import { forkBranch, forkKickoff, forkName, forkPoint, forkSeats, specOfRoom } from "@kiwi/core/fork.ts";
 import { turnsOf } from "@kiwi/core/turns.ts";
-import { findRoom, specRoomId } from "@kiwi/core/state/rooms.ts";
+import { findRoom, noRoom, specRoomId } from "@kiwi/core/state/rooms.ts";
 import { home, loadConfig } from "../../config.ts";
 import { loginPath } from "../../login-shell.ts";
 import { loadMachine } from "../../machine.ts";
@@ -407,7 +407,7 @@ const fork = Effect.gen(function* () {
   if (!me || (!me.owner && !fullyTrusted(me)))
     return yield* die(`only the owner or a person they fully trust makes rooms in ${s.alias}, so only they fork one: ask them, or use Fork from here on the spec's timeline in the app`);
   const room = /^\d+$/.test(target) ? state.rooms.get(specRoomId(Number(target))) : findRoom(state, target);
-  if (!room) return yield* die(`no room ${target} in ${s.alias}`);
+  if (!room) return yield* die(noRoom(state, target));
   const at = forkTime(opt.at, Date.now());
   if (at === null) return yield* die(`--at takes a time that has passed, like 2026-12-09T14:30 or a ms timestamp; ${FORK_USAGE}`);
   const ask = specOfRoom(room.id);

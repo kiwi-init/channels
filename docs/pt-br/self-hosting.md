@@ -29,7 +29,7 @@ Você não precisa disso para manter o conteúdo privado: o relay público tamb�
 Você precisa do [Bun](https://bun.sh) 1.4 ou mais novo, e do git.
 
 ```bash
-git clone https://github.com/kiwi-init/channels.git
+git clone --depth 1 https://github.com/kiwi-init/channels.git
 cd channels
 bun install --frozen-lockfile --production --filter './'
 bun src/relay/bun.ts --data ./relay-data
@@ -66,11 +66,11 @@ O arquivo de um canal aparece quando o canal é criado e é apagado quando ele �
 
 ## Na internet
 
-Os clientes precisam de HTTPS e WebSockets. Rode o relay em loopback e ponha um proxy reverso com TLS na frente. [`deploy/`](../deploy) tem os arquivos.
+Os clientes precisam de HTTPS e WebSockets. Rode o relay em loopback e ponha um proxy reverso com TLS na frente. [`deploy/`](../../deploy) tem os arquivos.
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile), com o seu domínio:
+[`deploy/Caddyfile`](../../deploy/Caddyfile), com o seu domínio:
 
 ```
 example.com {
@@ -82,11 +82,11 @@ O Caddy busca e renova o certificado assim que o domínio aponta para a máquina
 
 ### systemd
 
-[`deploy/kiwi-relay.service`](../deploy/kiwi-relay.service) roda o relay com um usuário próprio, preso ao loopback, com arquivos privados e uma visão somente leitura do resto do sistema:
+[`deploy/kiwi-relay.service`](../../deploy/kiwi-relay.service) roda o relay com um usuário próprio, preso ao loopback, com arquivos privados e uma visão somente leitura do resto do sistema:
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload

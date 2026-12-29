@@ -107,7 +107,7 @@ function answers(state: ChannelState, messages: readonly Message[], now: number)
       reentry: MAXES.map((max) => reentryText(state, me, now, max, "kiwi", known)),
       tasks: tasks.map((t) => {
         const words = taskWords(state, t, me, known);
-        return { id: t.id, words, thread: [...inThread(state, t.id, known)], lines: requestLines(words, state, me, now, "mc"), show: formatTask(state, t, now, known, { me, mc: "kiwi" }) };
+        return { id: t.id, words, thread: [...inThread(state, t.id, known)], lines: requestLines(words, state, me, now, "mc"), show: formatTask(state, t, now, known, me) };
       }),
     })),
   );

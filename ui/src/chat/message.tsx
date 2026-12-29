@@ -36,6 +36,7 @@ import { Wait } from "~/kit/wait"
 
 const Annotator = lazy(() => import("~/chat/annotator"))
 const Gifs = lazy(() => import("~/chat/gif-picker"))
+const LocalNote = lazy(() => import("~/chat/local-note").then((m) => ({ default: m.LocalNote })))
 const Changes = lazy(() => import("~/chat/changes"))
 const PermissionCard = lazy(() => import("~/chat/permission-card"))
 const QuestionCard = lazy(() => import("~/chat/question-card"))
@@ -208,6 +209,7 @@ interface RowProps {
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
   replyNext?: boolean
+  direct?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
@@ -226,7 +228,8 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
     a.inThread !== b.inThread ||
     a.quote !== b.quote ||
     a.onQuote !== b.onQuote ||
-    a.replyNext !== b.replyNext
+    a.replyNext !== b.replyNext ||
+    a.direct !== b.direct
   )
     return false
   const x = a.channel
@@ -242,7 +245,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext, direct }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -254,7 +257,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     },
     [onQuote, channel.code]
   )
-  const quoting = !!replying && m.where.kind !== "theirs"
+  const quoting = !!replying && m.where.kind !== "theirs" && !direct
   const who = memberOf(channel, m.from)
   const at = useContext(EditHere)
   const editing = useEditing(channel.code, m.seq, at)
@@ -280,7 +283,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     )
 
   const onMenu = (e: MouseEvent<HTMLElement>) => {
-    if (m.pending || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
+    if (m.pending || m.local || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
     const target = e.target
     const reply = replying && quoting ? () => replying.set(replyTo(m)) : null
     showMenu(e, t("chat.message.menu"), (x) => x.messageGroups({ channel, go }, m, target, { openImage, reply, thread: threaded ? openThread : null, at }))
@@ -323,6 +326,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             >
               {nickname(channel, m.from)}
             </button>
+            {direct && <span className="msg-said">{t("chat.message.direct")}</span>}
             {m.said && <span className={cx("msg-said", `is-${m.said.tone}`)}>{m.said.text}</span>}
             <time className="msg-time" dateTime={new Date(m.at).toISOString()}>
               {clock(m.at)}
@@ -361,6 +365,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
+        {m.local && (
+          <Suspense fallback={null}>
+            <LocalNote key={m.local.copy.state} channel={channel} at={m.at} local={m.local} />
+          </Suspense>
+        )}
         {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
         {spec && !inThread && (
           <Suspense fallback={<Wait />}>
@@ -416,13 +425,14 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
       )}
       {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && !leaving && (
         <div className="msg-tools" role="toolbar" aria-label={t("chat.message.actions")}>
-          {m.where.kind !== "theirs" &&
+          {!m.local &&
+            m.where.kind !== "theirs" &&
             QUICK.map((e) => (
               <button key={e} type="button" className="msg-tool" aria-label={t("chat.message.react", { emoji: e })} onClick={() => actions.react(channel.code, m.seq, e)}>
                 {e}
               </button>
             ))}
-          {m.where.kind !== "theirs" && !older && (
+          {!m.local && m.where.kind !== "theirs" && !older && (
             <Suspense fallback={null}>
               <Gifs channel={channel} m={m} />
             </Suspense>
@@ -455,7 +465,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             face={who}
             at={m.at}
             onSend={
-              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs"
+              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs" || direct
                 ? undefined
                 : (note, upload) => actions.send(channel.code, m.where, note || upload.name, { replyTo: m.seq, ...(m.inThread !== undefined ? { inThread: m.inThread } : {}), images: [upload] })
             }

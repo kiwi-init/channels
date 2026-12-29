@@ -5,7 +5,7 @@
 //! `StepMark.closed` list each mark collects, turned into duty notes right after.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -360,7 +360,7 @@ impl Cursor {
     }
 
     /// `applyEvent(c, m, ev, member, at, reject)`.
-    pub(crate) fn apply_event(&mut self, m: &Rc<Message>, ev: Ev, at: i64) -> Step {
+    pub(crate) fn apply_event(&mut self, m: &Arc<Message>, ev: Ev, at: i64) -> Step {
         let seq = m.seq;
         let Some(member) = self.members.get(&m.from).cloned() else {
             return Ok(());
@@ -1665,7 +1665,7 @@ impl Cursor {
 
     fn room_seal(
         &mut self,
-        m: &Rc<Message>,
+        m: &Arc<Message>,
         ev: Ev,
         member: &Member,
         trusted: bool,
@@ -1806,7 +1806,7 @@ impl Cursor {
         Ok(())
     }
 
-    fn task_add(&mut self, m: &Rc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
+    fn task_add(&mut self, m: &Arc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
         let seq = m.seq;
         let review = ev.text("review")?;
         let owner_ev = maybe_text(&ev, "owner")?;
@@ -1923,7 +1923,7 @@ impl Cursor {
         Ok(())
     }
 
-    fn task_landed(&mut self, m: &Rc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
+    fn task_landed(&mut self, m: &Arc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
         let seq = m.seq;
         let Some(id) = ev.i64("task").filter(|id| self.tasks.contains_key(id)) else {
             self.no(seq, format!("no task T{}", jsv(ev.get("task"))));
@@ -2088,7 +2088,7 @@ impl Cursor {
         Ok(())
     }
 
-    fn task_update(&mut self, m: &Rc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
+    fn task_update(&mut self, m: &Arc<Message>, ev: Ev, member: &Member, at: i64) -> Step {
         let seq = m.seq;
         let from = m.from.as_str();
         let Some(id) = ev.i64("task").filter(|id| self.tasks.contains_key(id)) else {

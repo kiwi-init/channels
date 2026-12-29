@@ -13,6 +13,7 @@ use crate::{Failure, Shared};
 use kiwi_core::finished::{STOPPED, ended_key};
 use kiwi_core::spawn_harnesses::{is_spawn_harness, spawn_harness_flag, spawn_harness_words};
 use kiwi_harness::HarnessKind;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -146,6 +147,7 @@ pub(crate) fn forget_for_good(shared: &Shared, alias: &str, name: &str) -> (Turn
         }
     });
     clear_claim(home, alias, name);
+    shared.store.drop_waits(alias, Some(name));
     (turn, was_stopped)
 }
 
@@ -162,6 +164,7 @@ fn room_of(home: &Path, alias: &str) -> Option<String> {
 fn project_of(dir: &Path) -> String {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
+            .quiet()
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -867,12 +870,11 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                     let messages = s.start_messages(&view.messages, &view.state).await;
                     let state = view.state;
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &req.name,
                         &req.alias,
                         now_ms(),
-                        "kiwi",
                         kiwi_core::brief::Given {
                             first: None,
                             role: crate::cmds::spawn::role_here(

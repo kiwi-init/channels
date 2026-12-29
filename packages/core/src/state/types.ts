@@ -239,6 +239,7 @@ export interface AskHead {
   by: string;
   words: string;
   at: number;
+  room?: string;
   goal?: string;
   goalBy?: string;
 }

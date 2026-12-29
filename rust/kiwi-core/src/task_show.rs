@@ -66,7 +66,7 @@ pub fn format_task(
     }
     out.push(format!(
         "  ask: {}",
-        ask_line(t.ask.and_then(|a| state.ask_heads.get(&a)))
+        ask_line(state, t.ask.and_then(|a| state.ask_heads.get(&a)), me)
     ));
     if let Some(me) = me {
         let words = task_words(state, t, me, messages);

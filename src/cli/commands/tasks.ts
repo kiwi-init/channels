@@ -57,7 +57,7 @@ const board = () =>
           const sess = yield* openSession(alias, c, me);
           const { state } = yield* sess.state();
           const owner = opt.mine ? sess.me : opt.owner;
-          const lines = formatTasks(state, reviewCheckOf(c.roomId), { all: opt.all, owner, now: Date.now() });
+          const lines = formatTasks(state, reviewCheckOf(c.roomId), { all: opt.all, owner, now: Date.now(), me: sess.me });
           out(`## ${alias}${lines === "no tasks" ? " — no tasks" : ""}`);
           if (lines !== "no tasks")
             out(
@@ -71,7 +71,7 @@ const board = () =>
       }
       const s = yield* readSession();
       const { state } = yield* s.state();
-      out(formatTasks(state, reviewCheckOf(s.ch.roomId), { all: opt.all, owner: opt.mine ? s.me : opt.owner, now: Date.now() }));
+      out(formatTasks(state, reviewCheckOf(s.ch.roomId), { all: opt.all, owner: opt.mine ? s.me : opt.owner, now: Date.now(), me: s.me }));
     }),
   );
 
@@ -168,7 +168,7 @@ export const taskCommands: Record<string, Command> = {
           const { state, messages } = yield* s.state();
           const shown = state.tasks.get(id) ?? (yield* die(`no task ${taskId(id)}`));
           const known = yield* s.wordsFor(shown, messages, state);
-          return out(opt.json ? JSON.stringify({ ...shown, words: taskWords(state, shown, s.me, known) }) : formatTask(state, shown, Date.now(), known, { me: s.me, mc: "kiwi" }));
+          return out(opt.json ? JSON.stringify({ ...shown, words: taskWords(state, shown, s.me, known) }) : formatTask(state, shown, Date.now(), known, s.me));
         }
         if (sub === "edit") {
           const { state: now } = yield* s.state();

@@ -38,22 +38,21 @@ function start(code: string, w: Watch, ask: Ask): () => void {
   const late = setTimeout(() => w.value === undefined && tell(w, null), FIRST_MS)
   const look = async () => {
     clearTimeout(timer)
-    if (!live) return
+    if (!live || hidden()) return
     const mine = ++w.asks
     let rows: AgentDoing[] | null = null
-    if (!hidden()) {
-      try {
-        rows = await ask(code)
-      } catch {
-        // No daemon answers, or one from before sessions: the list falls back to what the channel says.
-      }
-      if (!live || mine !== w.asks) return
-      tell(w, rows)
+    try {
+      rows = await ask(code)
+    } catch {
+      // No daemon answers, or one from before sessions: the list falls back to what the channel says.
     }
-    timer = setTimeout(look, rows ? (rows.some((r) => r.working) ? BUSY_MS : REST_MS) : NOT_HERE_MS)
+    if (!live || mine !== w.asks) return
+    tell(w, rows)
+    if (!hidden()) timer = setTimeout(look, rows ? (rows.some((r) => r.working) ? BUSY_MS : REST_MS) : NOT_HERE_MS)
   }
   const back = () => {
-    if (!hidden()) void look()
+    if (hidden()) clearTimeout(timer)
+    else void look()
   }
   void look()
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", back)

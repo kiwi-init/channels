@@ -17,6 +17,9 @@ kiwi-daemon.workspace = true
 kiwi-ipc.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "3.7.3"
+
 [dev-dependencies]
 kiwi-proto.workspace = true
 tempfile = "3"

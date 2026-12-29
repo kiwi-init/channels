@@ -17,6 +17,7 @@ import {
   fullyTrusted,
   handedTo,
   heldBy,
+  askWords,
   holdsWork,
   askedOfPeopleByOthers,
   humanOf,
@@ -644,15 +645,16 @@ export function reviewRuleWarning(state: ChannelState, check: string): string | 
     : null;
 }
 
-export function askLine(head: Frozen<AskHead> | null): string {
+export function askLine(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead> | null, me: string | undefined): string {
   if (!head) return "unfiled (no person's message holds these)";
-  const words = inlineText(head.words, head.goal ? 60 : 120);
-  const said = `#${head.id} ${inlineText(head.by, 40)}: ${words ? `“${words}”` : "(no text)"}`;
+  const kept = askWords(state, head, me);
+  const words = inlineText(kept ?? "", head.goal ? 60 : 120);
+  const said = `#${head.id} ${inlineText(head.by, 40)}: ${kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
   return head.goal ? `${inlineText(head.goal, 80)} (from ${said})` : said;
 }
 
-function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, indent: string, now?: number): string[] {
-  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(g.head)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
+function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, me: string | undefined, indent: string, now?: number): string[] {
+  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(state, g.head, me)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
 }
 
 /** `build.cmd = cargo test  (win, 2h ago, 5h left)`. A value with several lines keeps its tail marked. */
@@ -981,7 +983,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   if (!active.length) out.push('  none — add one with: kiwi task add "…" --ask N');
   const order = ["doing", "review", "landing", "todo"];
   active.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.id - b.id);
-  out.push(...groupedLines(state, active, "  ", now));
+  out.push(...groupedLines(state, active, me, "  ", now));
   if (state.leases.size) {
     out.push("", "leases:");
     for (const l of [...state.leases.values()].sort((a, b) => a.name.localeCompare(b.name))) out.push(`  ${leaseLine(l, me, now)}`);
@@ -1001,13 +1003,13 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   return out.join("\n");
 }
 
-export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number } = {}): string {
+export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number; me?: string } = {}): string {
   let tasks = [...state.tasks.values()];
   if (!opts.all) tasks = tasks.filter((t) => t.state !== "done" && !t.archived);
   if (opts.owner) tasks = tasks.filter((t) => t.owner === opts.owner);
   const warning = reviewRuleWarning(state, check);
   if (!tasks.length) return warning ? `${warning}\nno tasks` : "no tasks";
-  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, "", opts.now)].join("\n");
+  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, opts.me, "", opts.now)].join("\n");
 }
 
 export function roundTag(t: Frozen<Task> | undefined, seq: number, named: number | undefined, say: EventSay = sayEvent): string {
@@ -1037,7 +1039,7 @@ export function reviewBody(m: Message): string | null {
 }
 
 /** One task in full. `_state` is kept so callers needn't change (it used to resolve dependencies). */
-export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = [], reader?: { me: string; mc: string }): string {
+export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = [], me?: string): string {
   const out = [
     `${taskId(t.id)} ${inlineText(t.title, 200)}`,
     `  status: ${statusWord(statusOf(state, t))} (${stateWord(t.state)})${t.owner ? ` · owner: ${inlineText(t.owner, 40)}` : t.leftBy ? ` · unassigned: ${inlineText(t.leftBy, 40)} left the channel` : " · unassigned"} · created by ${inlineText(t.createdBy, 40)} ${ago(t.createdAt, now)}`,
@@ -1052,8 +1054,8 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   if (stage.pr) out.push(...prLines(state, stage.pr));
   const evidence = evidenceOf(state, t, messages);
   if (evidence.length) out.push(`  evidence: ${evidence.map((r) => refText(state, r)).join(" · ")}`);
-  out.push(`  ask: ${askLine(t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null)}`);
-  if (reader) out.push(...requestLines(taskWords(state, t, reader.me, messages), state, reader.me, now, reader.mc));
+  out.push(`  ask: ${askLine(state, t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null, me)}`);
+  if (me) out.push(...requestLines(taskWords(state, t, me, messages), state, me, now, "kiwi"));
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);

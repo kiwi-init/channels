@@ -21,6 +21,7 @@ use kiwi_core::state::tasks::{
 use kiwi_core::state::types::{ReviewRound, Task};
 use kiwi_core::steps::StepSpec;
 use kiwi_core::wire::{IssueRef, Message, TaskState, Verdict, ignored};
+use kiwi_harness::Quiet;
 use kiwi_proto::message::{
     CHECKPOINT_MAX_LENGTH, PROOF_LABEL_MAX_LENGTH, PROOF_URL_MAX_LENGTH, REVIEW_SUMMARY_MAX_LENGTH,
     TASK_BODY_MAX_LENGTH, TASK_TITLE_LIMIT,
@@ -199,6 +200,7 @@ fn short_title(title: &str) -> String {
 
 fn git_out(args: &[&str], cwd: &Path) -> Option<String> {
     let out = Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())

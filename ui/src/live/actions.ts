@@ -1,3 +1,4 @@
+import { cutText } from "@kiwi/core/whole-text.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
@@ -13,7 +14,7 @@ import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { loadPicture } from "~/live/pictures"
-import { noteStart } from "~/live/lead-start"
+import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
@@ -92,6 +93,7 @@ export function makeActions(): Actions {
       }),
     loadImage: (code, spot) => loadPicture(code, spot),
     discard: (code, seq) => attempt(t("live.actions.remove.failed"), async () => need(code).discard(-seq)),
+    takeBack: (code, id) => attempt(t("live.actions.not.taken.back"), () => need(code).takeBack(id)),
     leaveRoom: (code, room) =>
       attempt(t("live.actions.leave.room.failed"), async () => {
         await (await manage()).leaveRoom(code, room)
@@ -166,7 +168,7 @@ export function makeActions(): Actions {
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)
-        const clean = title.trim().slice(0, TASK_TITLE_MAX_LENGTH)
+        const clean = cutText(title.trim(), TASK_TITLE_MAX_LENGTH)
         if (!clean) throw new Error(t("live.run.task.needs.title"))
         const why = taskSpecRefusal(run.state, { re: ask })
         if (why) throw new Error(why)
@@ -235,6 +237,7 @@ export function makeActions(): Actions {
       return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
     },
     cancelCoordinator: async (code) => {
+      cancelStarts(code)
       await (await import("~/live/coordinator")).cancelStart(code)
     },
     stopAgent: (code, handle) =>

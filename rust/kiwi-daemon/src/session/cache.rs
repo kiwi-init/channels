@@ -2,9 +2,10 @@
 //! src/config/cache.ts and cursors.ts. The first read of a room or seat with nothing in the
 //! database takes what the TypeScript kiwi left in `cache/` and `cursors/`, once.
 
+use super::unopened::WAITS_BEHIND;
 use crate::keys::safe;
 use crate::store::{Result, Store};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -14,6 +15,7 @@ fn seq_of(m: &Value) -> Option<i64> {
 }
 
 const ASIDE: &str = "log-aside";
+const UNOPENED: &str = "log-unopened";
 
 fn is_private(m: &Value) -> bool {
     m.get("sealed").is_some()
@@ -161,6 +163,8 @@ pub struct Loaded {
     pub log: Vec<Value>,
     pub base: Option<Value>,
     pub aside: bool,
+    pub unopened: BTreeMap<i64, i64>,
+    pub history: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +174,6 @@ pub enum Change<'a> {
     Trim { base: &'a Value },
     KeepBase { base: &'a Value },
     DropBase,
-    Clear,
 }
 
 const OTHERS: i64 = 0;
@@ -182,6 +185,19 @@ fn last_saved(db: &Connection, room: &str) -> Result<i64> {
         params![room],
         |r| r.get(0),
     )
+}
+
+fn saved_base(db: &Connection, room: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT COALESCE(MAX(n), 0) FROM log_base WHERE room = ?1",
+        params![room],
+        |r| r.get(0),
+    )
+}
+
+fn saved_seqs(db: &Connection, room: &str) -> Result<BTreeSet<i64>> {
+    let mut st = db.prepare_cached("SELECT seq FROM log WHERE room = ?1")?;
+    st.query_map(params![room], |r| r.get(0))?.collect()
 }
 
 fn write_rows<'a>(
@@ -204,6 +220,44 @@ fn write_rows<'a>(
 fn delete_saved(db: &Connection, room: &str) -> Result<()> {
     db.execute("DELETE FROM log WHERE room = ?1", params![room])?;
     db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
+    write_unopened(db, room, &BTreeMap::new())
+}
+
+fn read_unopened(db: &Connection, room: &str) -> Result<BTreeMap<i64, i64>> {
+    let kept: Option<String> = db
+        .query_row(
+            "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+            params![UNOPENED, room],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let kept: Vec<(i64, i64)> = match kept {
+        Some(t) => serde_json::from_str(&t).map_err(|e| {
+            Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        None => vec![],
+    };
+    Ok(kept.into_iter().collect())
+}
+
+fn write_unopened(db: &Connection, room: &str, waiting: &BTreeMap<i64, i64>) -> Result<()> {
+    if waiting.is_empty() {
+        db.execute(
+            "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
+            params![UNOPENED, room],
+        )?;
+        return Ok(());
+    }
+    let pairs: Vec<(&i64, &i64)> = waiting.iter().collect();
+    db.execute(
+        "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            UNOPENED,
+            room,
+            json!(pairs).to_string(),
+            crate::store::now_ms()
+        ],
+    )?;
     Ok(())
 }
 
@@ -216,6 +270,24 @@ struct Saved {
 }
 
 impl Saved {
+    fn reaches_past(&self, head: i64) -> bool {
+        self.log.iter().filter_map(seq_of).any(|seq| seq > head)
+            || self.base.as_ref().is_some_and(|b| base_n(b) > head)
+    }
+
+    fn is_outgrown(&self) -> bool {
+        let log: Vec<_> = self
+            .log
+            .iter()
+            .filter_map(|m| serde_json::from_value(m.clone()).ok())
+            .collect();
+        let base = self
+            .base
+            .as_ref()
+            .and_then(kiwi_core::base_wire::base_from_wire);
+        super::state::outgrown_cache(&log, base.as_ref())
+    }
+
     fn read(db: &Connection, room: &str) -> Result<Saved> {
         let mut ours = true;
         let mut log = Vec::new();
@@ -314,7 +386,12 @@ impl Store {
         let loaded = self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
-            let distrusted = !saved.ours && holds_private(&saved.log, saved.base.as_ref());
+            let unopened = match read_unopened(&tx, room) {
+                Err(Error::FromSqlConversionFailure(..)) => None,
+                read => Some(read?),
+            };
+            let distrusted = (!saved.ours || unopened.is_none())
+                && holds_private(&saved.log, saved.base.as_ref());
             if distrusted || moves {
                 let (log, base) = match distrusted {
                     true => (std::mem::take(&mut saved.log), saved.base.take()),
@@ -322,14 +399,28 @@ impl Store {
                 };
                 saved.set_aside(&tx, room, json!({"log": log, "base": base, "files": files}))?;
             }
-            if distrusted {
+            let mut trusted = unopened.filter(|_| !distrusted);
+            if let Some(waiting) = &mut trusted {
+                let n = saved.base.as_ref().map_or(0, base_n);
+                if waiting.range(..=n).next().is_some() {
+                    *waiting = waiting.split_off(&(n + 1));
+                    write_unopened(&tx, room, waiting)?;
+                }
+            }
+            if trusted.is_none() {
                 delete_saved(&tx, room)?;
+                (saved.log, saved.base) = (vec![], None);
             }
             tx.commit()?;
+            if trusted.is_none() {
+                self.throws_away(room);
+            }
             Ok(Loaded {
                 aside: !saved.copies.is_empty(),
                 log: saved.log,
                 base: saved.base,
+                unopened: trusted.unwrap_or_default(),
+                history: self.history(room),
             })
         })?;
         if moves {
@@ -340,6 +431,9 @@ impl Store {
 
     pub fn log_change(&self, room: &str, change: Change) -> Result<bool> {
         let (done, vacuum) = self.with(|db| {
+            if self.has_left(room) {
+                return Ok((false, false));
+            }
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
             let private =
@@ -347,10 +441,16 @@ impl Store {
             let had_aside = !saved.copies.is_empty();
             let done = match change {
                 Change::Replay { head, rows } => {
-                    let fits = !private || Replay::new(head, rows).has_all_of(&saved);
+                    let mut waiting = read_unopened(&tx, room)?;
+                    let replay = Replay::new(head, rows);
+                    let fits = !saved.reaches_past(head)
+                        && waiting.range(head + 1..).next().is_none()
+                        && (!private || replay.has_all_of(&saved));
                     if fits {
+                        waiting.retain(|seq, _| !replay.rows.contains_key(seq));
                         delete_saved(&tx, room)?;
                         write_rows(&tx, room, rows, OURS)?;
+                        write_unopened(&tx, room, &waiting)?;
                         tx.execute(
                             "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
                             params![ASIDE, room],
@@ -359,21 +459,32 @@ impl Store {
                     fits
                 }
                 Change::Merge { rows } => {
-                    let new = Replay::new(i64::MAX, rows);
+                    let n = saved.base.as_ref().map_or(0, base_n);
+                    let mut new = Replay::new(i64::MAX, rows);
+                    new.rows.retain(|seq, _| *seq > n);
                     if private && !new.agrees_with(&saved.log) {
                         let log = std::mem::take(&mut saved.log);
                         saved.set_aside(&tx, room, json!({"log": log, "base": null}))?;
                     }
-                    write_rows(&tx, room, rows, OURS)?;
+                    write_rows(&tx, room, new.rows.into_values(), OURS)?;
                     true
                 }
                 Change::Trim { base } => {
                     let n = base_n(base);
+                    let mut waiting = read_unopened(&tx, room)?;
+                    let head = saved.log.last().and_then(seq_of).unwrap_or(0);
                     let fits = !saved
                         .log
                         .iter()
-                        .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m));
+                        .any(|m| seq_of(m).is_none_or(|s| s <= n) && is_private(m))
+                        && waiting
+                            .range(head - WAITS_BEHIND..=n.max(head - WAITS_BEHIND))
+                            .next()
+                            .is_none_or(|(seq, _)| *seq > n);
                     if fits {
+                        if waiting.range(..=n).next().is_some() {
+                            write_unopened(&tx, room, &waiting.split_off(&(n + 1)))?;
+                        }
                         saved.keep_base(&tx, room, base)?;
                         tx.execute(
                             "DELETE FROM log WHERE room = ?1 AND seq <= ?2",
@@ -393,12 +504,6 @@ impl Store {
                     tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
                     true
                 }
-                Change::Clear => {
-                    if !private {
-                        delete_saved(&tx, room)?;
-                    }
-                    !private
-                }
             };
             tx.commit()?;
             Ok((done, done && had_aside))
@@ -409,17 +514,39 @@ impl Store {
         Ok(done)
     }
 
+    pub(super) fn log_clear(&self, room: &str) -> Result<Option<u64>> {
+        self.with(|db| {
+            if self.has_left(room) {
+                return Ok(None);
+            }
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let saved = Saved::read(&tx, room)?;
+            let private =
+                !saved.copies.is_empty() || holds_private(&saved.log, saved.base.as_ref());
+            if private || !saved.is_outgrown() {
+                return Ok(None);
+            }
+            delete_saved(&tx, room)?;
+            tx.commit()?;
+            self.throws_away(room);
+            Ok(Some(self.history(room)))
+        })
+    }
+
     pub fn log_forget(&self, home: &Path, room: &str) -> Result<bool> {
         let aside = self.log_load(home, room)?.aside;
         let kept = self.with(|db| {
+            self.forgets(home, room);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
             if !saved.ours && holds_private(&saved.log, saved.base.as_ref()) {
                 let (log, base) = (std::mem::take(&mut saved.log), saved.base.take());
                 saved.set_aside(&tx, room, json!({"log": log, "base": base}))?;
             }
+            crate::said::book::forget(&tx, room)?;
             delete_saved(&tx, room)?;
             tx.commit()?;
+            self.throws_away(room);
             Ok(!saved.copies.is_empty())
         })?;
         let mut files = left_in_files(home, room);
@@ -443,21 +570,61 @@ impl Store {
         })
     }
 
+    pub(super) fn unopened(&self, room: &str) -> Result<BTreeMap<i64, i64>> {
+        self.with(|db| read_unopened(db, room))
+    }
+
+    pub(super) fn note_unopened(
+        &self,
+        room: &str,
+        new: &BTreeMap<i64, i64>,
+        gone: &BTreeSet<i64>,
+    ) -> Result<Option<BTreeSet<i64>>> {
+        self.with(|db| {
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if self.has_left(room) {
+                return Ok(None);
+            }
+            let mut waiting = read_unopened(&tx, room)?;
+            let n = Saved::read(&tx, room)?.base.as_ref().map_or(0, base_n);
+            let covered: BTreeSet<i64> = new.range(..=n).map(|(seq, _)| *seq).collect();
+            waiting.extend(new);
+            waiting.retain(|seq, _| !gone.contains(seq) && !covered.contains(seq));
+            write_unopened(&tx, room, &waiting)?;
+            tx.commit()?;
+            Ok(Some(covered))
+        })
+    }
+
     pub fn log_last(&self, room: &str) -> Result<i64> {
         self.with(|db| last_saved(db, room))
     }
 
     /// cache.ts appendCache: only what's past the last cached seq.
-    pub fn log_append(&self, room: &str, messages: &[Value]) -> Result<()> {
+    pub fn log_append(&self, room: &str, messages: &[Value]) -> Result<bool> {
         if messages.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if self.has_left(room) {
+                return Ok(false);
+            }
             let last = last_saved(&tx, room)?;
-            let fresh = messages.iter().filter(|m| seq_of(m) > Some(last));
+            let n = saved_base(&tx, room)?;
+            let overlaps = messages
+                .iter()
+                .any(|m| seq_of(m).is_some_and(|seq| seq > n && seq <= last));
+            let here = match overlaps {
+                true => saved_seqs(&tx, room)?,
+                false => BTreeSet::new(),
+            };
+            let fresh = messages
+                .iter()
+                .filter(|m| seq_of(m).is_some_and(|seq| seq > n && !here.contains(&seq)));
             write_rows(&tx, room, fresh, OURS)?;
-            tx.commit()
+            tx.commit()?;
+            Ok(true)
         })
     }
 
@@ -502,6 +669,31 @@ impl Store {
         })
     }
 
+    pub fn forget_reads(&self, channel: &str, agent: &str) -> Result<()> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "DELETE FROM cursors WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.execute(
+                "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.commit()
+        })
+    }
+
+    pub fn forget_members(&self, room: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "DELETE FROM docs WHERE ns = ?1",
+                params![super::members::ns(room)],
+            )
+            .map(|_| ())
+        })
+    }
+
     /// What the TypeScript kiwi cached for this room, once.
     fn import_cache(&self, home: &Path, room: &str) -> Result<()> {
         if self.imported(&format!("cache:{room}"))? {
@@ -512,11 +704,26 @@ impl Store {
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
         let base = read(".base").and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let note = home.join("cache").join(format!("{room}.jsonl.unopened"));
+        let noted = match std::fs::read(note) {
+            Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),
+            Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
+        };
+        let (log, base, noted) = match noted {
+            Some(noted) => (log, base, noted),
+            None if holds_private(&log, base.as_ref()) => (log, base, vec![]),
+            None => (vec![], None, vec![]),
+        };
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let last = last_saved(&tx, room)?;
             let fresh = log.iter().filter(|m| seq_of(m) > Some(last));
             write_rows(&tx, room, fresh, OTHERS)?;
+            if !noted.is_empty() {
+                let mut waiting = read_unopened(&tx, room)?;
+                waiting.extend(noted);
+                write_unopened(&tx, room, &waiting)?;
+            }
             if let Some(b) = &base {
                 tx.execute(
                     "INSERT OR IGNORE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?4)",
@@ -605,6 +812,24 @@ impl Store {
                 params![channel, agent, at],
             )?;
             tx.commit()
+        })
+    }
+
+    pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
+        self.import_cursor(home, channel, agent)?;
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
+                params![channel, agent, seq],
+            )?;
+            let at = tx.query_row(
+                "SELECT seq FROM cursors WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+                |r| r.get(0),
+            )?;
+            tx.commit()?;
+            Ok(at)
         })
     }
 

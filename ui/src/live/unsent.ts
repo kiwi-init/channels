@@ -147,6 +147,7 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
   ...(p.id ? { id: p.id } : {}),
+  ...(p.direct ? { direct: true as const } : {}),
   first: p.first ?? p.at,
 })
 
@@ -179,12 +180,12 @@ export const typedAgain = (list: readonly Pending[], now: number, where: Where, 
           !!p.side === !!extras.side
       )
 
-export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set()): Promise<void> {
+export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set(), due: (p: Pending) => boolean = () => true): Promise<void> {
   if (resending.has(room)) return
   resending.add(room)
   changeUnsent(room, (list) => landedOut(list, landed))
   try {
-    for (const { key } of unsentIn(room).filter((p) => dueAgain(p, now))) {
+    for (const { key } of unsentIn(room).filter((p) => dueAgain(p, now) && due(p))) {
       if (!unsentIn(room).some((p) => p.key === key && owedAgain(p))) continue
       try {
         await retry(key)

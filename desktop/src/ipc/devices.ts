@@ -25,7 +25,12 @@ export function storeDeviceHost(): DeviceHost {
     device: () => store.device ?? null,
     saveDevice: (d) => mutate((s) => (s.device = d)),
     links: () => store.deviceLinks ?? [],
-    saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
+    branches: () => store.deviceBranches ?? [],
+    saveLinks: (links, branches) =>
+      mutate((s) => {
+        s.deviceLinks = links;
+        s.deviceBranches = branches.length ? branches : undefined;
+      }),
     channels: () => listedChannels(store),
     forgotten: () => store.forgotten ?? [],
     login: () => store.github?.login ?? store.signin?.access.replace(/^dev:/, "") ?? "",
@@ -43,6 +48,7 @@ export function storeDeviceHost(): DeviceHost {
       mutate((s) => {
         s.device = undefined;
         s.deviceLinks = undefined;
+        s.deviceBranches = undefined;
         s.enrolled = undefined;
         s.channels = s.channels.filter((c) => publicAccess(c.access)?.ownerPk === c.pk);
         s.pending = [];

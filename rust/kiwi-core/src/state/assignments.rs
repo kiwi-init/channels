@@ -108,20 +108,27 @@ pub fn holder_refusal(numbered: Option<i64>, task: &Task, ev: &Ev, from: Sender)
     (ev.i64("seen") != Some(seen_by(switch, task))).then(|| moved_on(switch, task))
 }
 
-pub fn credited(
+pub fn message_counts(
     numbered: Option<i64>,
     task: &Task,
-    said: Option<&Ev>,
+    on: Option<i64>,
     from: &str,
     person: bool,
 ) -> bool {
+    numbered.is_none()
+        || person
+        || owner_of(task) != Some(from)
+        || on == assignment_of(numbered, task)
+}
+
+pub fn event_counts(numbered: Option<i64>, task: &Task, ev: &Ev, from: &str, person: bool) -> bool {
     let Some(switch) = numbered.filter(|_| !person) else {
         return true;
     };
     if owner_of(task) == Some(from) {
-        return said.and_then(|ev| ev.i64("on")) == assignment_of(numbered, task);
+        return ev.i64("on") == assignment_of(numbered, task);
     }
-    said.is_none_or(|ev| ev.i64("seen") == Some(seen_by(switch, task)))
+    ev.i64("seen") == Some(seen_by(switch, task))
 }
 
 pub fn moves(task: &Task, owner: Option<Option<&str>>) -> bool {

@@ -2,6 +2,7 @@
 // an AgentSession signed with the owner key. Agents never get one (the CLI holds no owner key); the
 // demo and the tests play the owner with it, through the client library.
 
+import { cutText } from "@kiwi/core/whole-text.ts";
 import * as Effect from "effect/Effect";
 import { AgentSession } from "./agent.ts";
 import { Channel, keepAnswersIn, keepRecordsIn, type Relay } from "@kiwi/core/client.ts";
@@ -165,7 +166,7 @@ class OwnerSession extends AgentSession {
    */
   readonly setHold = Effect.fn("OwnerSession.setHold")({ self: this }, function* (this: OwnerSession, on: boolean, note?: string) {
     const owner = this.ch;
-    const clean = note?.trim().slice(0, 500) || undefined;
+    const clean = cutText(note?.trim() ?? "", 500) || undefined;
     const since = yield* owner.fx.send(on ? `on hold${clean ? `: ${clean}` : ""}` : "hold lifted", { kind: "event", ev: { op: "hold.set", on, ...(clean ? { note: clean } : {}) } });
     yield* owner.fx.setHold({ on, ...(clean ? { note: clean } : {}), since });
     this.guardFloor = undefined;

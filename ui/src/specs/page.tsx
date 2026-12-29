@@ -168,7 +168,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
       )}
 
       <blockquote className="mirror-words">
-        <Shown value={spec.words} />
+        {spec.words !== null && <Shown value={spec.words} />}
         <cite>
           {t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}
           {spec.approved && !spec.changed && ` · ${t("specs.page.approved.by", { who: nickname(channel, spec.approved.by), when: ago(spec.approved.at) })}`}

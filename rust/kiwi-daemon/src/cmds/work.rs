@@ -612,7 +612,18 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 arg(c, "owner")
             };
             let check = format!("{REVIEW_CHECK}/{room}");
-            let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            let lines = format_tasks(
+                &view.state,
+                &check,
+                flag(c, "all"),
+                owner,
+                now_ms(),
+                Some(&me),
+            );
+            seat.lock()
+                .await
+                .read_board(&shared.store, &view.state, &lines)
+                .await;
             if lines == "no tasks" {
                 out.push(format!("## {alias} — no tasks"));
             } else {
@@ -638,7 +649,18 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         arg(c, "owner")
     };
     let check = format!("{REVIEW_CHECK}/{room}");
-    let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    let text = format_tasks(
+        &view.state,
+        &check,
+        flag(c, "all"),
+        owner,
+        now_ms(),
+        Some(&me),
+    );
+    seat.lock()
+        .await
+        .read_board(&shared.store, &view.state, &text)
+        .await;
     done(text, Value::Null)
 }
 
@@ -1907,6 +1929,7 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut s = seat.lock().await;
     let me = s.me().to_string();
     let known = s.words_for(task, &view.messages, &view.state).await;
+    s.read_task(&shared.store, &view.state, task).await;
     drop(s);
     let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &known, Some(&me));
     let mut data = serde_json::to_value(task).unwrap_or(Value::Null);

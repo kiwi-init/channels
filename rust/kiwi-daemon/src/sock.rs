@@ -149,7 +149,9 @@ where
             };
             let shared = shared.clone();
             tokio::spawn(async move {
-                let r = match crate::cmds::stream::cmd(&shared, &f, &c).await {
+                let caller = crate::session::holds::Caller::of(&c);
+                let ran = crate::cmds::stream::cmd(&shared, &f, &c);
+                let r = match crate::session::holds::called_by(caller, ran).await {
                     Some(r) => reply_of(id, r),
                     None => fail(id, not_yet(&c.path.join(" ")), None),
                 };
@@ -366,6 +368,16 @@ async fn handle(
                     .map(|found| json!({ "presence": found })),
             ));
         }
+        "turn-app" | "turn-reach" | "turn-submit" | "turn-withdraw" | "turns" => {
+            return Some(match crate::said::verb(shared, verb, p).await {
+                Ok(v) => ok(id, obj(v)),
+                Err(no) => {
+                    let mut v = fail(id, no.why, None);
+                    v["code"] = no.code.into();
+                    v
+                }
+            });
+        }
         "hosting" => hosting(shared, p),
         "session" => agent_session(shared, p).await,
         "doing" => doing(shared, p).await,
@@ -451,7 +463,7 @@ fn hello(shared: &Shared) -> Map<String, Value> {
         "certified": certified,
         "runtime": "rust",
     }));
-    if m["device"]["split"]["kind"] == "open" {
+    if crate::pairing::list_split(&shared.home) {
         said.insert("listNotes".into(), json!(["split"]));
     }
     said
@@ -570,11 +582,13 @@ async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Va
         .harness
         .mid_turn(&seat.id[..seat.id.len() - agent.len() - 1], agent);
     let harness = seat.harness.clone();
+    let channel = &seat.id[..seat.id.len() - agent.len() - 1];
+    let marks = shared.store.said_marks(channel, agent).unwrap_or_default();
     let mut said = crate::codex_queue::off_thread(move || {
         let env = std::env::vars().collect();
         obj(match row {
             Some(row) => json!({ "body": crate::agent_session::body(&home, &env, &seat, &row) }),
-            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref()),
+            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref(), &marks),
         })
     })
     .await
@@ -703,7 +717,10 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
 /// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
 /// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
 /// verbs answer for themselves, so they're left out.
-async fn held_away_refusal(home: std::path::PathBuf, c: &kiwi_ipc::CmdParams) -> Option<String> {
+pub(crate) async fn held_away_refusal(
+    home: std::path::PathBuf,
+    c: &kiwi_ipc::CmdParams,
+) -> Option<String> {
     if refusal_exempt(c) {
         return None;
     }
@@ -740,16 +757,17 @@ fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<Strin
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
-fn with_private_left(said: String, kept: Result<bool, String>) -> String {
+fn with_private_left(why: &str, said: String, kept: Result<bool, String>) -> String {
     match kept {
         Ok(true) => format!("{said}\n{}", crate::session::people::PRIVATE_LEFT),
-        _ => said,
+        Ok(false) => said,
+        Err(e) => format!("{why}. {e}"),
     }
 }
 
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
-async fn gone_text(
+pub(crate) async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
     r: Result<Value, crate::Failure>,
@@ -772,7 +790,7 @@ async fn gone_text(
         Some((alias, _)) if closed => {
             let kept = crate::session::people::wipe_channel(&shared.home, &shared.store, alias);
             let said = format!("{}; forgot it on this machine", f.error);
-            with_private_left(said, kept)
+            with_private_left(&f.error, said, kept)
         }
         Some((alias, name)) => {
             let kept =
@@ -782,7 +800,7 @@ async fn gone_text(
                 f.error,
                 kiwi_core::wake::as_option(name)
             );
-            with_private_left(said, kept)
+            with_private_left(&f.error, said, kept)
         }
         None => format!("{}; forgot it on this machine", f.error),
     };
@@ -801,7 +819,9 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     if let Some(e) = held_away_refusal(shared.home.clone(), &c).await {
         return fail(id, e, None);
     }
-    if let Some(r) = crate::builtin::cmd(shared, &c).await {
+    let caller = crate::session::holds::Caller::of(&c);
+    let ran = crate::session::holds::called_by(caller, crate::builtin::cmd(shared, &c)).await;
+    if let Some(r) = ran {
         return reply_of(id, gone_text(shared, &c, r).await);
     }
     match shared.plugins.commands.as_ref() {

@@ -303,6 +303,7 @@
 }
 
 :root[data-ui="v2"] {
+  --display: ui-serif, "New York", "Iowan Old Style", Charter, Georgia, var(--cjk), serif;
   --ground: light-dark(rgb(255 255 255), rgb(19 19 19));
   --ink: light-dark(rgb(20 20 19), rgb(250 249 245));
   --muted: light-dark(rgb(115 114 108), rgb(194 192 182));
@@ -365,7 +366,7 @@
   --card-gap: 8px;
   --r-card-v2: max(0px, calc(var(--r-win) - var(--card-gap)));
   --column: 232px;
-  --column-min: 120px;
+  --column-min: 200px;
   --column-max: 440px;
   --grip: 4px;
   --grip-rest: 28px;
