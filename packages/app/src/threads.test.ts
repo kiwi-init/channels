@@ -45,3 +45,10 @@ test("reading an old chat of an agent sticks beside 499 newer marks, however oft
   markSeenIn(room, read);
   expect(seenIn(room)).toBe(seen);
 });
+
+test("an agent's mark is never dropped for newer ones, however many agents a channel has had", () => {
+  const room = "seen-agents-room";
+  markSeenIn(room, { [asideKey("win")]: 10 });
+  markSeenIn(room, Object.fromEntries(Array.from({ length: 600 }, (_, i) => [asideKey(`a${i}`), 1000 + i])));
+  expect(seenIn(room)[asideKey("win")]).toBe(10);
+});
