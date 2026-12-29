@@ -1252,9 +1252,12 @@ fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
         let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["boss", "ann"])]).await;
-        let owner = leaves(h, "away", "boss", true).await;
+        let owner = leaves(h, "away", "boss", false).await;
         let why = owner["error"].as_str().unwrap();
-        assert!(why.contains("can't be brought back"), "{why}");
+        assert!(
+            why.contains("`kiwi leave --here -c away --as boss`"),
+            "{why}"
+        );
         assert!(has_key(h, "away", "boss"));
 
         d.shared.host(&crate::store::AgentRow {
@@ -1271,16 +1274,93 @@ fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
             brief: None,
             at: store::now_ms(),
         });
-        let run = leaves(h, "away", "ann", true).await;
-        let why = run["error"].as_str().unwrap();
-        assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
-        assert!(has_key(h, "away", "ann"));
+        for name in ["ann", "boss"] {
+            let run = leaves(h, "away", name, true).await;
+            let why = run["error"].as_str().unwrap();
+            assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
+            assert!(has_key(h, "away", name));
+        }
         let ended = json!({ "_": ["ann"], "channel": "away" });
         let ended = Client::new(h).await.cmd(&["agent", "end"], ended, h).await;
         assert_eq!(ended["ok"], true, "{ended}");
         let gone = leaves(h, "away", "ann", true).await;
         assert_eq!(gone["data"]["member"], "ann", "{gone}");
         assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
+    });
+}
+
+#[test]
+fn an_owners_key_outlives_a_relay_that_forgot_the_channel_and_comes_back_when_asked() {
+    on_the_daemons_stack(async || {
+        let forgot: Reply = |_| {
+            Some(
+                "HTTP/1.1 404 Not Found\r\ncontent-length: 27\r\nconnection: close\r\n\r\n{\"error\":\"no such channel\"}",
+            )
+        };
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(forgot).await;
+        let agents: &[&str] = &["boss", "ann", "bob"];
+        let d = in_channels(h, &[("away", &relay.url(), agents)]).await;
+        let kept = || {
+            let cfg = crate::hooks::config::load(h).unwrap();
+            crate::hooks::config::channel(&cfg, "away").cloned()
+        };
+        let before = kept();
+        let ask = async |path: &[&str], args: Value| Client::new(h).await.cmd(path, args, h).await;
+
+        let owner = ask(&["status"], json!({ "channel": "away", "as": "boss" })).await;
+        let why = owner["error"].as_str().unwrap();
+        assert!(why.contains("nothing was deleted here"), "{why}");
+        assert!(
+            why.contains("`kiwi leave --here -c away --as boss`"),
+            "{why}"
+        );
+        let agent = ask(&["status"], json!({ "channel": "away", "as": "ann" })).await;
+        let why = agent["error"].as_str().unwrap();
+        assert!(why.contains("The owner's key of \"away\" stays"), "{why}");
+        assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
+        assert_eq!(kept(), before);
+
+        let aside = leaves(h, "away", "boss", true).await;
+        assert_eq!(aside["data"]["aside"], "away", "{aside}");
+        assert!(has_key(h, "away", "boss") && has_key(h, "away", "bob"));
+        assert_eq!(kept(), None);
+        assert!(d.shared.agent("away", "boss").is_none());
+        assert!(d.shared.agent("away", "bob").is_none());
+        assert_eq!(d.shared.store.log_last("room-away").unwrap(), 1);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let calls = relay.seat_calls().len();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(relay.seat_calls().len(), calls);
+        let list = ask(&["channel"], json!({})).await;
+        assert_eq!(list["data"][0]["aside"], true, "{list}");
+
+        let back = ask(&["channel", "restore"], json!({ "_": ["away"] })).await;
+        assert_eq!(back["data"]["restored"], "away", "{back}");
+        assert_eq!(kept(), before);
+        assert!(has_key(h, "away", "boss") && has_key(h, "away", "bob"));
+        assert!(d.shared.agent("away", "bob").is_some());
+    });
+}
+
+#[test]
+fn an_owners_channel_is_not_set_aside_while_its_relay_has_it() {
+    on_the_daemons_stack(async || {
+        let refuses: Reply = |_| {
+            Some(
+                "HTTP/1.1 403 Forbidden\r\ncontent-length: 33\r\nconnection: close\r\n\r\n{\"error\":\"no\",\"tag\":\"Forbidden\"}",
+            )
+        };
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(refuses).await;
+        let _d = in_channels(h, &[("away", &relay.url(), &["boss"])]).await;
+        let stays = leaves(h, "away", "boss", true).await;
+        let why = stays["error"].as_str().unwrap();
+        assert!(why.contains("still has \"away\""), "{why}");
+        let cfg = crate::hooks::config::load(h).unwrap();
+        assert!(crate::hooks::config::channel(&cfg, "away").is_some());
     });
 }
 

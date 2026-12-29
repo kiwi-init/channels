@@ -4,6 +4,7 @@
 
 use crate::Shared;
 use crate::agent::Ctl;
+use crate::session::people::OwnerKey;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -765,6 +766,30 @@ fn with_private_left(why: &str, said: String, kept: Result<bool, String>) -> Str
     }
 }
 
+fn owner_stays(shared: &Shared, alias: &str, name: &str, why: &str) -> String {
+    use crate::session::people::{forget_member, owner_key};
+    let flags = format!(
+        "{} {}",
+        kiwi_core::wake::channel_option(alias),
+        kiwi_core::wake::as_option(name)
+    );
+    match owner_key(&shared.home, alias) {
+        OwnerKey::Named(owner) if owner == name => format!(
+            "the relay doesn't know \"{alias}\" any more. {name}'s key owns the channel, so nothing was deleted here. `kiwi leave --here {flags}` sets it aside on this computer and keeps the key"
+        ),
+        OwnerKey::Unread => format!(
+            "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
+        ),
+        OwnerKey::Named(_) | OwnerKey::NotHere => {
+            let kept = forget_member(&shared.home, &shared.store, alias, name);
+            let said = format!(
+                "{why}; forgot {name}'s key on this machine. The owner's key of \"{alias}\" stays"
+            );
+            with_private_left(why, said, kept)
+        }
+    }
+}
+
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
 pub(crate) async fn gone_text(
@@ -787,6 +812,11 @@ pub(crate) async fn gone_text(
         .await
         .ok();
     let text = match &seat {
+        Some((alias, name))
+            if crate::session::people::owner_key(&shared.home, alias) != OwnerKey::NotHere =>
+        {
+            owner_stays(shared, alias, name, &f.error)
+        }
         Some((alias, _)) if closed => {
             let kept = crate::session::people::wipe_channel(&shared.home, &shared.store, alias);
             let said = format!("{}; forgot it on this machine", f.error);

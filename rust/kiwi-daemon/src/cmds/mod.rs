@@ -120,6 +120,11 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     if c.path == ["channel"] {
         return Some(on_blocking_pool(shared, c, channels::list).await);
     }
+    if c.path == ["channel", "restore"] {
+        let back = on_blocking_pool(shared, c, channels::restore).await;
+        shared.sync_seats();
+        return Some(back);
+    }
     if c.path == ["channel", "use"] {
         return Some(join::use_channel(&shared.home, c));
     }

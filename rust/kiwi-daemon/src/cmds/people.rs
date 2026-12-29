@@ -6,7 +6,8 @@ use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::session::http::{Url, connects};
 use crate::session::people::{
-    Keys, Leaving, OWNER_CANT_LEAVE, OWNER_KEY_STAYS, PRIVATE_LEFT, forget_member, keys_in,
+    Keys, Leaving, PRIVATE_LEFT, RelayHas, forget_member, identity_dir, keys_in, owner_cant_leave,
+    set_aside,
 };
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
@@ -228,6 +229,95 @@ fn forget_here(shared: &Shared, alias: &str, me: &str, room: &str) -> Result<For
     Ok(Forgotten { others, kept })
 }
 
+async fn gone_for_good(
+    s: &mut Session,
+    at: &str,
+    alias: &str,
+    f: &Frames,
+) -> Result<String, Failure> {
+    let end = Instant::now() + TRIES_FOR;
+    let mut said = false;
+    loop {
+        let last = Instant::now() >= end;
+        match s.relay_has(ONE_TRY).await {
+            RelayHas::Yes => {
+                return Err(fail(format!(
+                    "the relay at {at} still has \"{alias}\", so nothing was changed: close the channel from the Channels app"
+                )));
+            }
+            RelayHas::No => {
+                return Ok(format!(
+                    "the relay at {at} answers, but it doesn't have this channel"
+                ));
+            }
+            RelayHas::Away(why) if last => {
+                return Ok(format!("no relay answers at {at} ({why})"));
+            }
+            RelayHas::Away(why) if !said => {
+                said = true;
+                f.err(&format!(
+                    "kiwi: no connection to the relay at {at} ({why}). Trying for {} s whether it comes back; until then nothing is changed",
+                    TRIES_FOR.as_secs()
+                ));
+            }
+            RelayHas::Away(_) => {}
+        }
+        tokio::time::sleep_until(end.min(Instant::now() + BETWEEN_TRIES)).await;
+    }
+}
+
+async fn owner_sets_aside(shared: &Arc<Shared>, s: &mut Session, f: &Frames, alias: &str) -> Out {
+    let here = |harness: fn(&str) -> bool| -> Vec<(String, crate::agent::AgentHandle)> {
+        let agents = shared.agents.lock().unwrap();
+        agents
+            .iter()
+            .filter(|((ch, _), h)| ch == alias && harness(&h.spec.harness))
+            .map(|((_, name), h)| (name.clone(), h.clone()))
+            .collect()
+    };
+    let run_here = || -> Result<(), Failure> {
+        let running: Vec<String> = here(|h| h != "none").into_iter().map(|(n, _)| n).collect();
+        match running.first() {
+            None => Ok(()),
+            Some(first) => Err(fail(format!(
+                "the daemon runs {} in \"{alias}\", so nothing was changed: end it first with `kiwi agent end {first} {}`",
+                running.join(", "),
+                channel_option(alias)
+            ))),
+        }
+    };
+    run_here()?;
+    let relay = s.access.relay.clone();
+    let at = Url::parse(&relay).map_or_else(|| "an unreadable address".into(), |u| u.origin());
+    let why = tokio::select! {
+        why = gone_for_good(s, &at, alias, f) => why?,
+        () = f.closed() => return Err(fail("stopped, so nothing was changed")),
+    };
+    run_here()?;
+    let name = set_aside(&shared.home, alias).map_err(fail)?;
+    for (agent, h) in here(|h| h == "none") {
+        shared.close_seat(alias, &agent);
+        h.tell(crate::agent::Ctl::Stop);
+    }
+    shared
+        .sessions
+        .lock()
+        .unwrap()
+        .retain(|(ch, _), _| ch != alias);
+    let keys = identity_dir(&shared.home, &s.access.room);
+    let back = format!(
+        "kiwi channel restore {}",
+        kiwi_core::wake::shell_word(&name)
+    );
+    done(
+        format!(
+            "{why}. \"{alias}\" is set aside on this computer: Kiwi no longer calls its relay, and its agents here have no seat. Its keys stay in {} and its messages stay too. To bring it back: {back}",
+            keys.display()
+        ),
+        json!({ "left": null, "aside": name, "keys": keys, "restore": back }),
+    )
+}
+
 /// `kiwi leave [--here]`: this seat leaves the channel and its key is forgotten here
 /// (channel.ts leave). `--here` also forgets it when the relay can't be reached.
 async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> Out {
@@ -240,14 +330,13 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
         .ok_or_else(|| fail(format!("{agent} isn't in {alias} on this computer")))?;
     let mut s = seat.lock().await;
     let me = s.me().to_string();
-    if s.owns_channel() {
-        return Err(fail(if here {
-            OWNER_KEY_STAYS
-        } else {
-            OWNER_CANT_LEAVE
-        }));
-    }
     let flags = format!("{} {}", channel_option(&alias), as_option(&me));
+    if s.owns_channel() {
+        return match frames {
+            Some(f) if here => owner_sets_aside(shared, &mut s, f, &alias).await,
+            _ => Err(fail(owner_cant_leave(&flags))),
+        };
+    }
     if here
         && shared
             .agent(&alias, &me)

@@ -107,7 +107,7 @@ const hook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) 
     answer(kimi ? "stop" : event, input, b, cfg, who, budget).pipe(
       Effect.catchCause((cause) => {
         const err = Cause.squash(cause);
-        if (err instanceof ChannelGone) return Effect.as(err.why === "closed" ? keys.wipeChannel(b.alias) : keys.forgetMember(b.alias, b.as), null);
+        if (err instanceof ChannelGone) return Effect.as(keys.forgetGone(b.alias, b.as, err.why), null);
         return Effect.succeed(null);
       }),
       Effect.timeoutOption(deadline - 300),

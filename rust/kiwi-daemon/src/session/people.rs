@@ -9,9 +9,10 @@ use super::state::Session;
 use crate::hooks::config::{self, Binding, Config};
 use crate::keys::safe;
 use crate::store::Store;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// protocol.ts ROBOT_FACES.
 pub const ROBOT_FACES: [&str; 12] = [
@@ -19,10 +20,18 @@ pub const ROBOT_FACES: [&str; 12] = [
     "coral",
 ];
 
-/// `kiwi leave`'s refusal for the owner's key.
-pub const OWNER_CANT_LEAVE: &str = "this key owns the channel; close it from the Channels app";
+pub fn owner_cant_leave(flags: &str) -> String {
+    format!(
+        "this key owns the channel; close it from the Channels app. If its relay is gone for good, `kiwi leave --here {flags}` sets the channel aside on this computer and keeps the key"
+    )
+}
 
-pub const OWNER_KEY_STAYS: &str = "this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back, and if the relay came back, nobody could manage the channel any more";
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayHas {
+    Yes,
+    No,
+    Away(String),
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Leaving {
@@ -81,6 +90,127 @@ pub fn keys_in(home: &Path, room: &str) -> Keys {
 /// identities.ts identitiesIn: the names of the keys kept for `room`.
 pub fn identities_in(home: &Path, room: &str) -> Vec<String> {
     keys_in(home, room).names
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnerKey {
+    Named(String),
+    Unread,
+    NotHere,
+}
+
+pub fn owner_key(home: &Path, alias: &str) -> OwnerKey {
+    let Ok(cfg) = config::load(home) else {
+        return OwnerKey::Unread;
+    };
+    let Some(c) = config::channel(&cfg, alias) else {
+        return OwnerKey::NotHere;
+    };
+    let (Some(room), Some(pk)) = (config::s(c, "roomId"), config::s(c, "ownerPk")) else {
+        return OwnerKey::Unread;
+    };
+    let keys = keys_in(home, room);
+    let named = keys.names.into_iter().find(|name| {
+        let path = identity_dir(home, room).join(format!("{}.json", safe(name)));
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .is_some_and(|v| v.get("pk").and_then(Value::as_str) == Some(pk))
+    });
+    match named {
+        Some(name) => OwnerKey::Named(name),
+        None if keys.unread.is_empty() => OwnerKey::NotHere,
+        None => OwnerKey::Unread,
+    }
+}
+
+const ASIDE: &str = "aside";
+
+fn free_name(name: &str, taken: &Map<String, Value>) -> String {
+    if !taken.contains_key(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|n| format!("{name}-{n}"))
+        .find(|n| !taken.contains_key(n))
+        .unwrap_or_default()
+}
+
+fn channels_in(cfg: &Config) -> Map<String, Value> {
+    cfg.get("channels")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn aside_in(cfg: &Config) -> Result<Map<String, Value>, String> {
+    match cfg.get(ASIDE) {
+        None | Some(Value::Null) => Ok(Map::new()),
+        Some(Value::Object(m)) => Ok(m.clone()),
+        Some(_) => Err(
+            "the channels set aside in config.json can't be read, so nothing was changed".into(),
+        ),
+    }
+}
+
+pub fn set_aside(home: &Path, alias: &str) -> Result<String, String> {
+    config::update(home, |cfg| {
+        let mut aside = aside_in(cfg)?;
+        let mut channels = channels_in(cfg);
+        let entry = channels
+            .shift_remove(alias)
+            .ok_or_else(|| format!("unknown channel \"{alias}\""))?;
+        let name = free_name(alias, &aside);
+        aside.insert(name.clone(), entry);
+        cfg.insert("channels".into(), Value::Object(channels));
+        cfg.insert(ASIDE.into(), Value::Object(aside));
+        if cfg.get("default").and_then(Value::as_str) == Some(alias) {
+            cfg.shift_remove("default");
+        }
+        drop_seats(cfg, |b| config::alias(b) == alias);
+        Ok(name)
+    })?
+}
+
+pub fn restore_aside(home: &Path, name: &str) -> Result<String, String> {
+    config::update(home, |cfg| {
+        let mut aside = aside_in(cfg)?;
+        let mut channels = channels_in(cfg);
+        let entry = aside
+            .get(name)
+            .ok_or_else(|| {
+                format!("no channel \"{name}\" is set aside on this computer (see: kiwi channels)")
+            })?
+            .clone();
+        let part = |k: &str| entry.get(k).and_then(Value::as_str);
+        let (Some(room), Some(_), Some(_)) = (part("roomId"), part("relay"), part("ownerPk"))
+        else {
+            return Err(format!(
+                "what is kept of \"{name}\" in config.json can't be read, so nothing was changed"
+            ));
+        };
+        if let Some((alias, _)) = channels
+            .iter()
+            .find(|(_, c)| c.get("roomId").and_then(Value::as_str) == Some(room))
+        {
+            return Err(format!(
+                "this computer is already in that channel as \"{alias}\", so nothing was changed"
+            ));
+        }
+        let alias = free_name(name, &channels);
+        channels.insert(alias.clone(), entry);
+        aside.shift_remove(name);
+        cfg.insert("channels".into(), Value::Object(channels));
+        match aside.is_empty() {
+            true => {
+                cfg.shift_remove(ASIDE);
+            }
+            false => {
+                cfg.insert(ASIDE.into(), Value::Object(aside));
+            }
+        }
+        Ok(alias)
+    })?
 }
 
 /// file.ts dropSeats: every seat `drop` picks, out of every folder.
@@ -317,6 +447,28 @@ fn seen_at(v: Option<&Value>) -> f64 {
 impl Session {
     pub fn owns_channel(&self) -> bool {
         self.access.id.pk == self.access.owner_pk
+    }
+
+    pub async fn relay_has(&mut self, within: Duration) -> RelayHas {
+        let params = super::info::owner_fingerprint(&self.access.owner_pk)
+            .map(|fp| vec![("fp", fp)])
+            .unwrap_or_default();
+        let probe = Call {
+            params,
+            ..Call::default()
+        };
+        let owner = self.access.owner_pk.clone();
+        match tokio::time::timeout(within, self.access.request("/info", probe)).await {
+            Err(_) => RelayHas::Away(format!("no answer in {} s", within.as_secs())),
+            Ok(Ok(v)) if v.get("ownerPk").and_then(Value::as_str) == Some(owner.as_str()) => {
+                RelayHas::Yes
+            }
+            Ok(Ok(_)) => RelayHas::Away("what answers there isn't the relay".into()),
+            Ok(Err(Refusal::Gone(_))) => RelayHas::No,
+            Ok(Err(Refusal::Relay(e))) if e.tagged => RelayHas::Yes,
+            Ok(Err(Refusal::Unreachable(u))) => RelayHas::Away(u.why),
+            Ok(Err(e)) => RelayHas::Away(e.text()),
+        }
     }
 
     /// info.ts icon: the owner-signed icon (`{kind: robot|emoji|image, …}`), or None when

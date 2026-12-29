@@ -4,6 +4,7 @@
 //   cursors/<ch>/<agent>   last sequence number each agent has consumed
 //   cache/<room>.jsonl     decrypted, verified messages (so state folds are fast)
 
+export { channelsAside, restoreAside, setAside } from "./config/aside.ts";
 export { appendCache, docsDir, fileBlobs, readCache } from "./config/cache.ts";
 export { writeCursor } from "./config/cursors.ts";
 export {

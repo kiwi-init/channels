@@ -260,8 +260,10 @@ test("a read that ends after the last agent left brings nothing of the channel b
   expect(config(single).channels).toEqual({});
 });
 
-test("the owner's key is never forgotten, and the refusal says why", async () => {
-  const refused = await run(gone.url, owner, "-c", "away", "--as", "human", "leave", "--here");
-  expect(refused.code).toBe(1);
-  expect(refused.err).toContain("this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back");
+test("the owner's key is never forgotten: the channel is set aside with it", async () => {
+  const { roomId } = config(owner).channels["away"]!;
+  const before = files(join(owner, "identities", roomId));
+  expect(await ok(gone.url, owner, "-c", "away", "--as", "human", "leave", "--here")).toContain("kiwi channel restore away");
+  expect(Object.keys(config(owner).channels)).toEqual(["near"]);
+  expect(files(join(owner, "identities", roomId))).toEqual(before);
 });

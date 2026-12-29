@@ -3,14 +3,14 @@ import { listNotesHere } from "../../list-notes.ts";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
-import { allSeats, home, Keystore, loadConfig, PRIVATE_LEFT, updateConfig } from "../../config.ts";
+import { allSeats, channelsAside, home, Keystore, loadConfig, PRIVATE_LEFT, restoreAside, setAside, updateConfig } from "../../config.ts";
 import { taskId } from "@kiwi/core/state.ts";
 import { finishedAgents } from "@kiwi/core/finished.ts";
 import { spawnedHere } from "../../headless/spawned.ts";
 import { sharedLines, sharedSeats } from "../../shared-seats.ts";
 import { forgetDeparted } from "../../seats.ts";
 import { daemonHosting, daemonSeat, type DaemonSeat } from "../../daemon.ts";
-import { asOption, channelOption, isWakeVia, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
+import { asOption, channelOption, isWakeVia, shellWord, wakeKey, wakeWords } from "@kiwi/core/wake.ts";
 import { reason } from "@kiwi/core/client.ts";
 import { ago, holdLine, formatRooms, formatStatus, parseDuration, statusJson } from "@kiwi/core/format.ts";
 import { seqAt, sinceLines, sinceOf } from "@kiwi/core/since.ts";
@@ -19,11 +19,36 @@ import { bindDirectory, seatsFor } from "../../hooks.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { setWake, wakeSeats } from "../../wake-seats.ts";
 import { args, opt } from "../args.ts";
-import { reach, reachWithin, throughProxy, TRIES_FOR_MS } from "../reach.ts";
+import { BETWEEN_TRIES_MS, reach, reachWithin, relayHas, throughProxy, TRIES_FOR_MS } from "../reach.ts";
+import { identityDir } from "../../config/identities.ts";
 import { agentName, type Command, die, noteRead, out, readSession, seatHere, session } from "../context.ts";
 import { ADMIN_GONE } from "./admin.ts";
 
-const OWNER_KEY_STAYS = "this key owns the channel, so it stays on this computer: a deleted owner's key can't be brought back, and if the relay came back, nobody could manage the channel any more";
+const ownerCantLeave = (flags: string) =>
+  `this key owns the channel; close it from the Channels app. If its relay is gone for good, \`kiwi leave --here ${flags}\` sets the channel aside on this computer and keeps the key`;
+
+const ownerSetsAside = Effect.fn("kiwi.ownerSetsAside")(function* (s: Effect.Success<ReturnType<typeof session>>) {
+  const at = URL.canParse(s.cfg.relay) ? new URL(s.cfg.relay).origin : "an unreadable address";
+  const end = Date.now() + TRIES_FOR_MS;
+  let said = false;
+  let gone: string | null = null;
+  while (gone === null) {
+    const last = Date.now() >= end;
+    const has = yield* relayHas(s.ch);
+    if (has.kind === "yes") return yield* die(`the relay at ${at} still has "${s.alias}", so nothing was changed: close the channel from the Channels app`);
+    if (has.kind === "no") gone = `the relay at ${at} answers, but it doesn't have this channel`;
+    else if (last) gone = `no relay answers at ${at} (${has.why})`;
+    else {
+      if (!said) process.stderr.write(`kiwi: no connection to the relay at ${at} (${has.why}). Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is changed\n`);
+      said = true;
+      yield* Effect.sleep(Math.min(BETWEEN_TRIES_MS, Math.max(0, end - Date.now())));
+    }
+  }
+  const name = yield* Effect.sync(() => setAside(s.alias));
+  out(
+    `${gone}. "${s.alias}" is set aside on this computer: Kiwi no longer calls its relay, and its agents here have no seat. Its keys stay in ${identityDir(s.cfg.roomId)} and its messages stay too. To bring it back: kiwi channel restore ${shellWord(name)}`,
+  );
+});
 
 const isThere = (at: string, why: string) => `the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`;
 
@@ -38,7 +63,7 @@ export const channelCommands: Record<string, Command> = {
     Effect.gen(function* () {
       const s = yield* session();
       const here = !!opt.here;
-      if (s.identity.pk === s.cfg.ownerPk) return yield* die(here ? OWNER_KEY_STAYS : "this key owns the channel; close it from the Channels app");
+      if (s.identity.pk === s.cfg.ownerPk) return yield* here ? ownerSetsAside(s) : die(ownerCantLeave(`${channelOption(s.alias)} ${asOption(s.me)}`));
       const keys = yield* Keystore;
       const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
       if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
@@ -94,13 +119,23 @@ export const channelCommands: Record<string, Command> = {
       const keys = yield* Keystore;
       const cfg = yield* keys.config;
       const here = seatsFor(process.cwd(), { claim: false });
-      if (!Object.keys(cfg.channels).length) return out("no channels on this computer yet: kiwi join <code> joins one");
+      const aside = channelsAside(cfg);
+      if (!Object.keys(cfg.channels).length && !aside.length) return out("no channels on this computer yet: kiwi join <code> joins one");
       for (const [alias, c] of Object.entries(cfg.channels)) {
         const agents = (yield* keys.identitiesIn(c.roomId)).filter((n) => n !== c.owner && n !== c.person);
         out(
           `${here.some((b) => b.alias === alias) ? "*" : " "} ${alias}${c.title && c.title !== alias ? ` (${c.title})` : ""}  ${agents.length ? `agents here: ${agents.join(", ")}` : "no agent keys"}  ${c.relay}`,
         );
       }
+      for (const [name, c] of aside) out(`  ${name}  set aside, bring it back with: kiwi channel restore ${shellWord(name)}  ${c.relay}`);
+    }),
+
+  channel: () =>
+    Effect.gen(function* () {
+      const name = args[2];
+      if (args[1] !== "restore" || !name) return yield* die("usage: kiwi channel restore NAME");
+      const alias = yield* Effect.sync(() => restoreAside(name));
+      out(`"${name}" is back on this computer${alias === name ? "" : ` as "${alias}", because another channel has its name now`}, with the keys it had`);
     }),
 
   use: () =>

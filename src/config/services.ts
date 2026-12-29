@@ -27,6 +27,7 @@ import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
 import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
+import { forgetGone, type Forgotten } from "./aside.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
 
@@ -44,6 +45,7 @@ export interface KeystoreApi {
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
   readonly forgetMember: (alias: string, name: string) => Effect.Effect<boolean>;
   readonly wipeChannel: (alias: string) => Effect.Effect<boolean>;
+  readonly forgetGone: (alias: string, name: string | undefined, why: "closed" | "removed") => Effect.Effect<Forgotten>;
   readonly budget: SigningBudget;
   readonly records: RecordMemory;
   readonly answers?: AnswerMemory;
@@ -89,6 +91,7 @@ const fileKeystore: KeystoreApi = {
   saveAccess: (alias, access) => Effect.sync(() => saveAccess(alias, access)),
   forgetMember: (alias, name) => Effect.sync(() => forgetMember(alias, name)),
   wipeChannel: (alias) => Effect.sync(() => wipeChannel(alias)),
+  forgetGone: (alias, name, why) => Effect.sync(() => forgetGone(alias, name, why)),
   budget: signingBudget,
   records: fileRecordMemory,
   answers: fileAnswerMemory,
