@@ -116,6 +116,7 @@ pub struct ImportReport {
 pub struct Store {
     db: Arc<Mutex<Connection>>,
     pub path: PathBuf,
+    pub(crate) reads: Arc<crate::session::shown::Reads>,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
     thrown_away: Arc<Mutex<HashMap<String, u64>>>,
     writer: Writer,
@@ -190,6 +191,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: path.to_owned(),
+            reads: Arc::default(),
             forgotten: Arc::default(),
             thrown_away: Arc::default(),
             writer: Writer::Anyone,
@@ -203,6 +205,7 @@ impl Store {
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
             path: PathBuf::from(":memory:"),
+            reads: Arc::default(),
             forgotten: Arc::default(),
             thrown_away: Arc::default(),
             writer: Writer::Anyone,

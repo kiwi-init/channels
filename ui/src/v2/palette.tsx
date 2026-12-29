@@ -15,7 +15,7 @@ import { memberOf, type Channel, type HomeAct, type HomeChannel, type Person } f
 import { useApp, useGo, useOpenToType } from "~/nav"
 import { nickname, seatRoot, shown } from "~/names"
 import { versionsHere } from "~/palette/versions-here"
-import { personGo } from "~/person-go"
+import { agentGo } from "~/v2/lead-place"
 import { shownAgents } from "~/v2/agents"
 import { lineOf } from "~/v2/lead-state"
 import { projectCards, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
@@ -142,7 +142,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         lead: <Avatar person={person} size="sm" />,
         run: () => {
           close()
-          go(personGo(channel, person.name))
+          go(agentGo(channel, person.name))
         },
       })
     }

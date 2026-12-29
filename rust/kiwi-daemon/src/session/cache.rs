@@ -776,6 +776,24 @@ impl Store {
         })
     }
 
+    pub fn cursor_start(&self, home: &Path, channel: &str, agent: &str, seq: i64) -> Result<i64> {
+        self.import_cursor(home, channel, agent)?;
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "INSERT OR IGNORE INTO cursors (channel, agent, seq) VALUES (?1, ?2, ?3)",
+                params![channel, agent, seq],
+            )?;
+            let at = tx.query_row(
+                "SELECT seq FROM cursors WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+                |r| r.get(0),
+            )?;
+            tx.commit()?;
+            Ok(at)
+        })
+    }
+
     pub fn seen_read(&self, home: &Path, channel: &str, agent: &str) -> Result<BTreeSet<i64>> {
         self.import_cursor(home, channel, agent)?;
         self.with(|db| {
