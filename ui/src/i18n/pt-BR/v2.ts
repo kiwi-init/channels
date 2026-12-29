@@ -112,7 +112,7 @@ export default {
   "v2.aside.relay": "em {relay}",
   "v2.aside.elsewhere": "em {relay}. Para trazer de volta, mude para esse relay nas Configurações",
   "v2.aside.back": "Trazer de volta",
-  "v2.aside.back.named": "Trazer {name} de volta",
+  "v2.aside.back.named": "Trazer de volta {name}",
   "v2.new.create": "Criar canal",
   "v2.new.making": "Criando o canal…",
   "v2.new.starting.for": "Iniciando seu orquestrador · {time}",

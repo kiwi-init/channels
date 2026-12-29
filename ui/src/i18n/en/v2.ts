@@ -113,7 +113,7 @@ const words = {
   "v2.aside.relay": "on {relay}",
   "v2.aside.elsewhere": "on {relay}. To bring it back, switch to that relay in Settings",
   "v2.aside.back": "Bring back",
-  "v2.aside.back.named": "Bring {name} back",
+  "v2.aside.back.named": "Bring back {name}",
   "v2.new.create": "Create channel",
   "v2.new.making": "Making the channel…",
   "v2.new.starting.for": "Starting your orchestrator · {time}",

@@ -336,7 +336,7 @@ try {
   if (await page.getByText(`Deleted ${RENAMED}`).count()) throw new Error("it says the channel was deleted, but the relay never confirmed it");
   ({ relay, port } = await startLocalRelay(data, DIST, { port }));
   await page.locator(".v2-side-head").click();
-  await page.getByRole("button", { name: `Bring ${RENAMED} back` }).click({ timeout: 5000 });
+  await page.getByRole("button", { name: `Bring back ${RENAMED}` }).click({ timeout: 5000 });
   await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
   await listed.waitFor({ timeout: 5000 });
   step(at);
