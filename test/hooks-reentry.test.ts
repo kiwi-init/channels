@@ -141,6 +141,22 @@ test("a session that starts fresh is told its open task and checkpoint; a resume
   expect(await ok(agent, ["task", "show", id], S)).toContain("(checkpoint): branch T-rotate at 1a2b3c");
 });
 
+test("task start, task show and a fresh session give the request and a person's later words in full", async () => {
+  const human = { CLAUDECODE: "" };
+  const wish = "Lock the shed at night.\n\n- twice\n- quietly";
+  const asked = /#(\d+)/.exec(await ok(owner, ["--as", "human", "send", wish], human))![1]!;
+  const id = /added (T\d+)/.exec(await ok(agent, ["task", "add", "lock the shed", "--owner", me, "--ask", asked], S))![1]!;
+  const later = /#(\d+)/.exec(await ok(owner, ["--as", "human", "send", "--to", id, "three times"], human))![1]!;
+  const request = /request #\d+ by \S+ \(human, owner\), \d+s ago:\n {2}│ Lock the shed at night\.\n {2}│ \n {2}│ - twice\n {2}│ - quietly/;
+  const correction = new RegExp(`a person wrote #${later} by \\S+ \\(human, owner\\), \\d+s ago:\\n  │ three times`);
+  const told = { start: await ok(agent, ["task", "start", id], S), show: await ok(agent, ["task", "show", id], S), session: await context("startup") };
+  expect(Object.entries(told).flatMap(([where, text]) => (request.test(text) && correction.test(text) ? [] : [`${where}: ${text}`]))).toEqual([]);
+  const { words } = JSON.parse(await ok(agent, ["task", "show", id, "--json"], S)) as { words: { request: { seq: number; text: string; directs: boolean }; later: { seq: number; text: string }[] } };
+  expect(words.request).toMatchObject({ seq: Number(asked), text: wish, directs: true });
+  expect(words.later).toMatchObject([{ seq: Number(later), text: "three times" }]);
+  await ok(agent, ["task", "cancel", id], S);
+});
+
 test("big checkpoints and a backlog of messages stay inside Claude Code's inline limit, and every message left out comes with a later hook", async () => {
   const note = join(agent, "big.md");
   for (let i = 0; i < 4; i++) {
