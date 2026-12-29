@@ -451,7 +451,7 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     clock: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -586,7 +586,7 @@ impl Daemon {
             sock,
             stopped,
             _lock: lock,
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             clock: Some(_clock),
         })
     }
