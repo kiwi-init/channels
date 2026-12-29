@@ -563,38 +563,52 @@ mod tests {
         assert_eq!(ch.read(&mut wren).await, [2]);
     }
 
+    fn signed(ch: &Channel, at: i64, floors: Value) -> Value {
+        let mut o = json!({"what": "channel-settings", "room": "ROOM", "at": at, "compress": true});
+        let all = o.as_object_mut().unwrap();
+        all.extend(floors.as_object().unwrap().clone());
+        let o = Value::Object(ch.ash.sign(all).unwrap());
+        let s = kiwi_proto::crypto::seal(ch.access.key(0).unwrap(), "ROOM", &o, false).unwrap();
+        json!({"blobs": true, "settings": {"e": 0, "iv": s.iv, "ct": s.ct}})
+    }
+
+    fn hold(on: bool) -> Value {
+        json!({"hold": {"on": on, "note": "wait", "since": 100}, "rooms": {"list": [], "since": 100}})
+    }
+
+    async fn held(ch: &Channel, s: &mut Session, info: Value) -> bool {
+        ch.served.lock().unwrap().info = info;
+        s.look_again();
+        let view = s.state(&ch.store, 5_000).await.unwrap();
+        view.state.hold.is_some()
+    }
+
     #[tokio::test]
     async fn a_hold_known_from_the_settings_outlives_a_rest() {
         let ch = Channel::new().await;
-        let settings = |on: bool, at: i64| {
-            let o = json!({"what": "channel-settings", "room": "ROOM", "at": at,
-                "hold": {"on": on, "note": "wait", "since": 100},
-                "rooms": {"list": [], "since": 100}});
-            let o = Value::Object(ch.ash.sign(o.as_object().unwrap()).unwrap());
-            let s = kiwi_proto::crypto::seal(ch.access.key(0).unwrap(), "ROOM", &o, false).unwrap();
-            json!({"blobs": true, "settings": {"e": 0, "iv": s.iv, "ct": s.ct}})
-        };
-        let info = |info: Value| ch.served.lock().unwrap().info = info;
-        let held = async |s: &mut Session| {
-            s.look_again();
-            s.state(&ch.store, 5_000).await.unwrap().state.hold
-        };
-        info(settings(true, 1));
         let mut wren = ch.seat(&ch.access.id, false);
-        assert!(held(&mut wren).await.is_some());
+        assert!(held(&ch, &mut wren, signed(&ch, 1, hold(true))).await);
         ch.read(&mut wren).await;
         assert!(rests(&ch, &mut wren));
-        info(Value::Null);
-        assert!(held(&mut wren).await.is_some());
-        info(settings(false, 0));
+        assert!(held(&ch, &mut wren, Value::Null).await);
         let leave = event(&ch, 4, json!({"op": "room.leave", "room": "r1"}));
         ch.served.lock().unwrap().envs.push(leave);
         ch.asked("");
-        assert!(held(&mut wren).await.is_some());
+        assert!(held(&ch, &mut wren, signed(&ch, 0, hold(false))).await);
         assert!(ch.asked("members") > 0);
         assert!(wren.rooms_floor.clone().flatten().is_some());
-        info(settings(false, 2));
-        assert!(held(&mut wren).await.is_none());
+        assert!(!held(&ch, &mut wren, signed(&ch, 2, hold(false))).await);
+    }
+
+    #[tokio::test]
+    async fn a_first_hold_is_heard_after_a_rest_and_older_settings() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert!(!held(&ch, &mut wren, signed(&ch, 1, json!({}))).await);
+        ch.read(&mut wren).await;
+        assert!(rests(&ch, &mut wren));
+        assert!(!held(&ch, &mut wren, signed(&ch, 0, json!({}))).await);
+        assert!(held(&ch, &mut wren, signed(&ch, 2, hold(true))).await);
     }
 
     #[tokio::test]

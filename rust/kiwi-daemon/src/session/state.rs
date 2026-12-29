@@ -767,8 +767,9 @@ impl Session {
             .and_then(|o| o.get("compress"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let told =
-            matches!(self.rooms_floor, Some(Some(_))) || matches!(self.guard_floor, Some(Some(_)));
+        let told = self.seen_marks.contains_key("seenSettingsAt")
+            || matches!(self.rooms_floor, Some(Some(_)))
+            || matches!(self.guard_floor, Some(Some(_)));
         let unsure = self.floors_old && told && o.is_none();
         let renew = self.floors_old && !unsure;
         self.floors_old = unsure;
