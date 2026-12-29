@@ -388,7 +388,8 @@ function followAccent(): void {
 }
 
 let quitting = false;
-let flushed = false;
+let keysStopped = false;
+let mayEnd = false;
 let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -397,7 +398,7 @@ else {
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
-    const error = childGoneError(d, flushed);
+    const error = childGoneError(d, keysStopped);
     if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
@@ -405,21 +406,25 @@ else {
   });
   app.on("quit", () => dropCopy(unused));
   app.on("before-quit", (e) => {
-    if (!quitting) stopCliWork();
-    quitting = true;
-    if (flushed) return;
+    if (mayEnd) return;
     e.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    stopCliWork();
     void keys
       .flush()
-      .catch(() => {})
       .then(() => {
-        flushed = true;
-        return unusedCopy(process.env, process.execPath);
+        keysStopped = true;
       })
+      .catch(logMainError)
+      .then(() => unusedCopy(process.env, process.execPath))
       .then((dir) => {
         unused = dir;
       })
-      .finally(() => app.quit());
+      .finally(() => {
+        mayEnd = true;
+        app.quit();
+      });
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
