@@ -4,7 +4,7 @@ import { shows } from "~/chat/conversation"
 import type { Message, Person, Where } from "~/model"
 import { navigate, sameWhere, startNav } from "~/nav"
 import { personGo } from "~/person-go"
-import { agentGo, chatOf, leadDirect, LEAD_CHAT, placeIn, placesIn } from "~/v2/lead-place"
+import { agentAt, agentGo, chatOf, leadDirect, LEAD_CHAT, placeIn, placesIn } from "~/v2/lead-place"
 
 const person = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "agent", owner: false, you: false, presence: "online", lastSeen: 0, joined: 0, messages: 0, ...more })
 const people = [person("jow", { kind: "human", you: true }), person("maya", { kind: "human" }), person("atlas"), person("win")]
@@ -44,6 +44,15 @@ describe("the orchestrator has one chat", () => {
     expect(seen(dm("atlas"))).toBe(true)
     expect(seen(dm("win"))).toBe(false)
     expect(seen({ kind: "theirs", between: ["atlas", "maya"] })).toBe(false)
+  })
+
+  test("an agent that left keeps its chat, with what it wrote", () => {
+    const gone = person("gone", { left: true })
+    const after = { ...channel, former: [gone, person("mira", { kind: "human", left: true })] }
+    expect(agentAt(after, chatOf(after, { where: LEAD_CHAT, aside: "gone" }))).toBe(gone)
+    expect(agentAt(after, dm("win"))?.name).toBe("win")
+    expect(agentAt(after, LEAD_CHAT)?.name).toBe("atlas")
+    for (const where of [dm("mira"), dm("maya"), dm("nobody"), { kind: "task", task: 3 } as const]) expect(agentAt(after, where)).toBeUndefined()
   })
 
   test("a message opens in the chat of the agent it belongs to, and no place is called general", () => {

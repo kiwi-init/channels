@@ -35,7 +35,7 @@ import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
-import { chatOf, leadDirect, placesIn } from "~/v2/lead-place"
+import { agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
 import type { Said } from "~/v2/session-rows"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
@@ -49,7 +49,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, coordinatorOf, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -885,10 +885,7 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
 }
 
 function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | undefined {
-  const where = nav.where
-  if (nav.tab !== "chat") return undefined
-  if (isLeadChat(where)) return leadDirect(channel) ? coordinatorOf(channel) : undefined
-  return where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+  return nav.tab === "chat" ? agentAt(channel, nav.where) : undefined
 }
 
 function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {

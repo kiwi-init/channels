@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 
 import type { Places } from "~/chat/search-box"
 import { t } from "~/i18n/i18n"
-import type { Channel, Message, Where } from "~/model"
+import { memberOf, type Channel, type Message, type Person, type Where } from "~/model"
 import { nickname } from "~/names"
-import { isLeadChat } from "~/v2/parts"
+import { coordinatorOf, isLeadChat } from "~/v2/parts"
 import { sameWhere, type Go, type Nav } from "~/nav"
 import { personGo } from "~/person-go"
 
@@ -17,6 +17,12 @@ export function leadDirect(channel: Led | null | undefined): Extract<Where, { ki
   return lead?.kind === "agent" && !lead.you ? { kind: "dm", with: lead.name } : null
 }
 
+export function agentAt(channel: Led & Pick<Channel, "former">, where: Where): Person | undefined {
+  if (isLeadChat(where)) return leadDirect(channel) ? coordinatorOf(channel) : undefined
+  const who = where.kind === "dm" ? memberOf(channel, where.with) : undefined
+  return who?.kind === "agent" && !who.you ? who : undefined
+}
+
 export function placeIn(channel: Led | null | undefined, where: Where): Where {
   if (where.kind !== "dm") return where
   const direct = leadDirect(channel)
@@ -25,7 +31,7 @@ export function placeIn(channel: Led | null | undefined, where: Where): Where {
 
 export const chatOf = (channel: Led | null | undefined, m: Pick<Message, "where" | "aside">): Where => (m.aside ? { kind: "dm", with: m.aside } : placeIn(channel, m.where))
 
-export const leadName = (channel: Pick<Channel, "lead" | "nicknames">): string => (channel.lead ? nickname(channel, channel.lead) : t("v2.agents.coordinator"))
+const leadName = (channel: Pick<Channel, "lead" | "nicknames">): string => (channel.lead ? nickname(channel, channel.lead) : t("v2.agents.coordinator"))
 
 export const placesIn = (channel: Led & Pick<Channel, "nicknames">): Places => ({
   of: (m) => chatOf(channel, m),
