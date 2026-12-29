@@ -460,8 +460,8 @@ pub(crate) fn for_people(state: &ChannelState, to: Option<&[String]>, body: &str
     named.is_empty() || !named.iter().all(agent)
 }
 
-const PLAIN: [&str; 9] = [
-    "seq", "rts", "rocc", "sigOk", "proven", "lean", "side", "ops", "on",
+const PLAIN: [&str; 10] = [
+    "seq", "rts", "rocc", "sigOk", "proven", "lean", "side", "ops", "on", "block",
 ];
 
 pub(crate) fn letter(m: &Message, state: &ChannelState, agent: &str) -> Option<Letter> {

@@ -472,7 +472,8 @@ async fn a_message_sent_from_another_device_comes_with_its_author_and_gets_an_an
     let w = World::start().await;
     w.over_relay(
         &w.ann,
-        json!({ "id": "eeeeeeeeeeeeeeee", "kind": "msg", "body": "hello from my phone" }),
+        json!({ "id": "eeeeeeeeeeeeeeee", "kind": "msg", "body": "hello from my phone",
+            "block": { "th": "AAAAAAAAAAAAAAAAAAAAAA", "id": "BBBBBBBBBBBBBBBBBBBBBB" } }),
     )
     .await;
     w.over_relay(
