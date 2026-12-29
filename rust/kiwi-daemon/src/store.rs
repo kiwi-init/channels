@@ -128,6 +128,7 @@ enum Writer {
         name: String,
         pk: String,
         history: u64,
+        keys: Option<PathBuf>,
     },
 }
 
@@ -229,22 +230,32 @@ impl Store {
         *gone.entry(room.to_owned()).or_default() += 1;
     }
 
-    pub(crate) fn written_by(&self, id: &Identity, history: u64) -> Store {
+    pub(crate) fn written_by(&self, id: &Identity, history: u64, keys: Option<&Path>) -> Store {
         Store {
             writer: Writer::Agent {
                 name: id.name.clone(),
                 pk: id.pk.clone(),
                 history,
+                keys: keys.map(Path::to_owned),
             },
             ..self.clone()
         }
     }
 
     pub(crate) fn has_left(&self, room: &str) -> bool {
-        if let Writer::Agent { history, .. } = &self.writer
-            && *history != self.history(room)
+        if let Writer::Agent {
+            name,
+            pk,
+            history,
+            keys,
+        } = &self.writer
         {
-            return true;
+            let key_gone = keys
+                .as_ref()
+                .is_some_and(|home| crate::keys::saved_pk(home, room, name).as_ref() != Some(pk));
+            if key_gone || *history != self.history(room) {
+                return true;
+            }
         }
         let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
         forgotten.get(room).is_some_and(|keys| match &self.writer {

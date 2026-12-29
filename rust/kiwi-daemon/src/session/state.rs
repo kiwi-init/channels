@@ -93,6 +93,7 @@ pub struct Session {
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
     pub(super) history: u64,
+    keys: Option<PathBuf>,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -138,6 +139,7 @@ impl Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
         Session {
             alias: alias.to_string(),
+            keys: Some(home.clone()),
             home,
             access,
             reader,
@@ -171,6 +173,13 @@ impl Session {
             unopened: Unopened::default(),
             history: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn without_key_file(alias: &str, home: PathBuf, access: Access) -> Session {
+        let mut session = Session::new(alias, home, access);
+        session.keys = None;
+        session
     }
 
     pub fn me(&self) -> &str {
@@ -268,7 +277,7 @@ impl Session {
             return Ok(());
         };
         self.history = loaded.history;
-        let store = &store.written_by(&self.access.id, self.history);
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.aside = loaded.aside;
         let read = |v: Vec<Value>| -> Vec<Message> {
             v.into_iter()
@@ -389,7 +398,7 @@ impl Session {
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
     pub async fn sync(&mut self, store: &Store, now: i64) -> Result<Vec<Message>, Refusal> {
         self.cached(store)?;
-        let store = &store.written_by(&self.access.id, self.history);
+        let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         self.replay_private(store, now).await;
         let room = self.room();
         if (self.outgrown || self.base.as_ref().is_some_and(|b| older_rules(b.rules)))
@@ -683,7 +692,7 @@ impl Session {
                 .is_some_and(|b| kiwi_core::agent_state::poisoned(b, &roster))
         {
             self.healed = true;
-            let ours = store.written_by(&self.access.id, self.history);
+            let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
             let _ = ours.log_change(&self.room(), Change::DropBase);
             self.base = None;
             self.behind.rebuilt();
@@ -768,7 +777,7 @@ impl Session {
         }
         let base = kiwi_core::base_wire::to_wire(&older);
         store
-            .written_by(&self.access.id, self.history)
+            .written_by(&self.access.id, self.history, self.keys.as_deref())
             .log_change(&self.room(), Change::Trim { base: &base })
             .ok()
             .filter(|done| *done)?;
@@ -1121,13 +1130,13 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: id.clone(),
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access.clone());
         let log = s.sync(&store, 5_000).await.unwrap();
         assert_eq!(log.iter().map(|m| m.seq).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(store.log_last("ROOM").unwrap(), 3);
 
         // A second session starts from the cache, and the relay has nothing newer.
-        let mut again = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut again = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let log = again.sync(&store, 5_000).await.unwrap();
         assert_eq!(log.len(), 3);
         let state = again.fold(&log, &Roster::default(), 5_000);
@@ -1155,7 +1164,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 1).unwrap();
         let d = kiwi_core::agent_state::Delivery::default();
         let u = s.unread(&store, 5_000, &d).await.unwrap();
@@ -1214,7 +1223,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let got = s
             .await_replies(&store, 1, 1, std::time::Duration::from_secs(3))
             .await
@@ -1271,7 +1280,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         store.cursor_write(dir.path(), "ch", "wren", 0).unwrap();
         assert_eq!(s.unread_count(&store, 5_000).await.unwrap(), (1, false));
         server.abort();
@@ -1294,7 +1303,7 @@ pub(crate) mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut s = Session::new("ch", dir.path().to_path_buf(), access.clone());
+        let mut s = Session::without_key_file("ch", dir.path().to_path_buf(), access.clone());
         s.state(&store, 5_000).await.unwrap();
         let state = s.react(&store, 1, Some("👍")).await.unwrap();
         assert!(serde_json::to_string(&state).unwrap().contains("👍"));
@@ -1311,7 +1320,7 @@ pub(crate) mod tests {
         // Another session reads it from the relay.
         let other_dir = tempfile::tempdir().unwrap();
         let other_store = Store::memory().unwrap();
-        let mut other = Session::new("ch", other_dir.path().to_path_buf(), access);
+        let mut other = Session::without_key_file("ch", other_dir.path().to_path_buf(), access);
         let view = other.state(&other_store, 6_000).await.unwrap();
         assert!(
             serde_json::to_string(&view.state.facts)
@@ -1359,7 +1368,7 @@ pub(crate) mod tests {
                 keys: json!({"0": self.key}).as_object().cloned().unwrap(),
                 id: id.clone(),
             };
-            Session::new("ch", self.dir.path().to_path_buf(), access)
+            Session::without_key_file("ch", self.dir.path().to_path_buf(), access)
         }
 
         async fn look(&self, id: &kiwi_proto::Identity, store: &Store) -> View {

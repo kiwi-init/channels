@@ -258,6 +258,24 @@ struct Saved {
 }
 
 impl Saved {
+    fn reaches_past(&self, head: i64) -> bool {
+        self.log.iter().filter_map(seq_of).any(|seq| seq > head)
+            || self.base.as_ref().is_some_and(|b| base_n(b) > head)
+    }
+
+    fn is_outgrown(&self) -> bool {
+        let log: Vec<_> = self
+            .log
+            .iter()
+            .filter_map(|m| serde_json::from_value(m.clone()).ok())
+            .collect();
+        let base = self
+            .base
+            .as_ref()
+            .and_then(kiwi_core::base_wire::base_from_wire);
+        super::state::outgrown_cache(&log, base.as_ref())
+    }
+
     fn read(db: &Connection, room: &str) -> Result<Saved> {
         let mut ours = true;
         let mut log = Vec::new();
@@ -411,10 +429,16 @@ impl Store {
             let had_aside = !saved.copies.is_empty();
             let done = match change {
                 Change::Replay { head, rows } => {
-                    let fits = !private || Replay::new(head, rows).has_all_of(&saved);
+                    let mut waiting = read_unopened(&tx, room)?;
+                    let replay = Replay::new(head, rows);
+                    let fits = !saved.reaches_past(head)
+                        && waiting.range(head + 1..).next().is_none()
+                        && (!private || replay.has_all_of(&saved));
                     if fits {
+                        waiting.retain(|seq, _| !replay.rows.contains_key(seq));
                         delete_saved(&tx, room)?;
                         write_rows(&tx, room, rows, OURS)?;
+                        write_unopened(&tx, room, &waiting)?;
                         tx.execute(
                             "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
                             params![ASIDE, room],
@@ -467,10 +491,11 @@ impl Store {
                     true
                 }
                 Change::Clear => {
-                    if !private {
+                    let clears = !private && saved.is_outgrown();
+                    if clears {
                         delete_saved(&tx, room)?;
                     }
-                    !private
+                    clears
                 }
             };
             tx.commit()?;

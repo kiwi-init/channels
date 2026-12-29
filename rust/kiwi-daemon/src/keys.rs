@@ -21,6 +21,12 @@ pub(crate) fn pk_in(path: &Path) -> Option<String> {
     key.get("pk")?.as_str().map(str::to_owned)
 }
 
+pub(crate) fn saved_pk(home: &Path, room: &str, name: &str) -> Option<String> {
+    let dir = home.join("identities");
+    let file = format!("{}.json", safe(name));
+    pk_in(&dir.join(safe(room)).join(&file)).or_else(|| pk_in(&dir.join(&file)))
+}
+
 const SETTLED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]

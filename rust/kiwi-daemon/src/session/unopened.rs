@@ -337,8 +337,9 @@ mod tests {
             }));
             let dir = tempfile::tempdir().unwrap();
             let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
-            for who in ["wren", "crow"] {
-                store.cursor_write(dir.path(), "ch", who, 0).unwrap();
+            for who in [&wren, &crow] {
+                super::super::join::save_identity(dir.path(), "ROOM", who).unwrap();
+                store.cursor_write(dir.path(), "ch", &who.name, 0).unwrap();
             }
             let access = Access {
                 relay: serve(served.clone()).await,
@@ -746,7 +747,7 @@ mod tests {
                 ch.give_key(&mut s.access);
                 ch.read(s).await;
             }
-            let ours = ch.store.written_by(&ch.access.id, old.history);
+            let ours = ch.store.written_by(&ch.access.id, old.history, Some(home));
             let base = json!({ "n": 1 });
             let keep = Change::KeepBase { base: &base };
             assert!(!ours.log_change("ROOM", keep).unwrap());
@@ -756,6 +757,108 @@ mod tests {
             ch.read(&mut ch.seat(&again, true)).await;
             assert_eq!(ch.saved(), [1, 2, 3]);
         }
+    }
+
+    fn rows(seqs: &[i64]) -> Vec<Value> {
+        seqs.iter()
+            .map(|seq| json!({ "seq": seq, "id": format!("m{seq}"), "pk": "p" }))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_session_without_its_key_on_disk_writes_nothing_whoever_wiped_the_channel() {
+        use super::super::join::save_identity;
+        for again in [None, Some("crow"), Some("wren")] {
+            let ch = Channel::new().await;
+            let home = ch.dir.path();
+            let later = ch.served.lock().unwrap().envs.split_off(1);
+            let mut old = ch.seat(&ch.access.id, false);
+            assert_eq!(ch.read(&mut old).await, [1]);
+            std::fs::remove_dir_all(home.join("identities")).unwrap();
+            if let Some(name) = again {
+                save_identity(home, "ROOM", &Identity::generate(name)).unwrap();
+            }
+            ch.served.lock().unwrap().envs.extend(later);
+            ch.read(&mut old).await;
+            assert_eq!(ch.saved(), [1], "{again:?}");
+            assert!(ch.noted().is_empty(), "{again:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_replay_between_noting_and_saving_takes_no_note_away() {
+        let ch = Channel::new().await;
+        let later = ch.served.lock().unwrap().envs.split_off(1);
+        let mut ahead = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut ahead).await, [1]);
+        let one = ch.store.log_read(ch.dir.path(), "ROOM").unwrap();
+        ch.served.lock().unwrap().envs.extend(later);
+        let noted = BTreeMap::from([(2, 1)]);
+        let none = BTreeSet::new();
+        ch.store.note_unopened("ROOM", &noted, &none).unwrap();
+        ahead.unopened.waiting.insert(2, 1);
+        ahead.unopened.noted.insert(2);
+        let late = Change::Replay {
+            head: 1,
+            rows: &one,
+        };
+        assert!(!ch.store.log_change("ROOM", late).unwrap());
+        assert_eq!(ch.read(&mut ahead).await, [3]);
+        assert_eq!(ch.saved(), [1, 3]);
+        assert_eq!(ch.noted(), [(2, 1)]);
+        assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [1, 2, 3]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_late_replay_never_shortens_what_is_saved() {
+        let store = Store::memory().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let saved = || store.log_read(home.path(), "ROOM").unwrap();
+        let replay = |head: i64, rows: &[Value]| {
+            let change = Change::Replay { head, rows };
+            store.log_change("ROOM", change).unwrap()
+        };
+        let four = rows(&[1, 2, 3, 4]);
+        assert!(replay(3, &four[..3]));
+        assert!(!replay(1, &four[..1]));
+        assert_eq!(saved(), four[..3]);
+        store.log_append("ROOM", &four).unwrap();
+        assert_eq!(saved(), four);
+        let base = json!({ "n": 5 });
+        let keep = Change::KeepBase { base: &base };
+        assert!(store.log_change("ROOM", keep).unwrap());
+        assert!(!replay(4, &four));
+        assert!(store.base_read(home.path(), "ROOM").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_replay_keeps_the_note_of_what_it_could_not_open() {
+        let store = Store::memory().unwrap();
+        let noted = BTreeMap::from([(2, 1), (3, 1)]);
+        let none = BTreeSet::new();
+        store.note_unopened("ROOM", &noted, &none).unwrap();
+        let opened = rows(&[1, 3]);
+        let replay = Change::Replay {
+            head: 3,
+            rows: &opened,
+        };
+        assert!(store.log_change("ROOM", replay).unwrap());
+        assert_eq!(store.unopened("ROOM").unwrap(), BTreeMap::from([(2, 1)]));
+    }
+
+    #[test]
+    fn a_late_clear_leaves_what_was_saved_under_the_newer_rules() {
+        let store = Store::memory().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let one = rows(&[1]);
+        store.log_append("ROOM", &one).unwrap();
+        let noted = BTreeMap::from([(2, 1)]);
+        let none = BTreeSet::new();
+        store.note_unopened("ROOM", &noted, &none).unwrap();
+        assert!(!store.log_change("ROOM", Change::Clear).unwrap());
+        assert_eq!(store.log_read(home.path(), "ROOM").unwrap(), one);
+        assert_eq!(store.unopened("ROOM").unwrap(), noted);
     }
 
     #[test]

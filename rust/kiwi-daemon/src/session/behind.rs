@@ -662,7 +662,8 @@ pub(crate) mod tests {
 
         fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
             let access = Access::from_channel(self.config().as_object().unwrap(), who.clone());
-            let mut session = Session::new("ch", self.dir.path().to_path_buf(), access.unwrap());
+            let mut session =
+                Session::without_key_file("ch", self.dir.path().to_path_buf(), access.unwrap());
             Arc::new_cyclic(|seat| {
                 session.reached_by(Way {
                     seat: seat.clone(),
@@ -1090,8 +1091,11 @@ pub(crate) mod tests {
             kiwi_core::base_wire::to_wire(s.base.as_ref().unwrap())
         };
         ch.kept.lock().unwrap().envs.truncate(550);
-        let put = |change| ch.store.log_change("ROOM", change).unwrap();
-        assert!(put(Change::Clear) && put(Change::KeepBase { base: &base }));
+        ch.store
+            .with(|db| db.execute_batch("DELETE FROM log; DELETE FROM log_base"))
+            .unwrap();
+        let keep = Change::KeepBase { base: &base };
+        assert!(ch.store.log_change("ROOM", keep).unwrap());
         let wren = ch.seat(&ch.wren);
         assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
