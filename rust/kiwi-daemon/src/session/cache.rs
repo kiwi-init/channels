@@ -549,6 +549,7 @@ impl Store {
                 let (log, base) = (std::mem::take(&mut saved.log), saved.base.take());
                 saved.set_aside(&tx, room, json!({"log": log, "base": base}))?;
             }
+            crate::said::book::forget(&tx, room)?;
             delete_saved(&tx, room)?;
             tx.commit()?;
             self.throws_away(room);

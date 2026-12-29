@@ -121,3 +121,12 @@ describe("the orchestrator's work between two messages of the main chat", () => 
     expect(drawn([prompt(2), kiwi(4, "kiwi reply 1"), failed], [5], 5, null)).toEqual([["said", "f"]])
   })
 })
+
+test("a prompt and a closing text that are chat messages themselves aren't shown again as the session's", () => {
+  const rows: SessionRow[] = [
+    { id: "1", at: 10, kind: "prompt", text: "ship it", message: "a" },
+    { id: "2", at: 11, kind: "tool", does: "run", tool: "Bash", state: "done" },
+    { id: "3", at: 12, kind: "text", text: "Shipped.", message: "a-r" },
+  ]
+  expect(placeRows(rows, { posts: [12], asks: [10] }, false).map((p) => p.row.id)).toEqual(["2"])
+})

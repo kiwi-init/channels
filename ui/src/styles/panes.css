@@ -158,7 +158,7 @@
   }
 }
 
-:root {
+:root:not([data-ui="v2"]) {
   --pane-gap: 6px;
 }
 

@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { holdStill } from "~/kit/hold-still"
 
-const css = readFileSync(join(import.meta.dir, "../styles/v2.css"), "utf8")
+const css = ["select", "v2"].map((name) => readFileSync(join(import.meta.dir, `../styles/${name}.css`), "utf8")).join("\n")
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m, at) => ({ at, selector: m[1]!.trim(), body: m[2]! }))
 const select = (body: string): string | undefined => /(?:^|;|\s)user-select:\s*([a-z]+)/.exec(body)?.[1]
 const shared = rules.filter((r) => r.selector.startsWith(':root[data-ui="v2"]') && select(r.body) !== undefined)

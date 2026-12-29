@@ -24,6 +24,7 @@ export interface SaidRow extends RowBase {
   kind: "prompt" | "text" | "thought" | "failed";
   text: string;
   cut?: true;
+  message?: string;
 }
 
 export type SessionRow = ToolStep | SaidRow | (RowBase & { kind: "compacted" });
@@ -94,8 +95,10 @@ function readRow(v: unknown): SessionRow | null {
     case "prompt":
     case "text":
     case "thought":
-    case "failed":
-      return { ...base, kind: r["kind"], text: text(r["text"]) ?? "", ...(r["cut"] === true ? { cut: true } : {}) };
+    case "failed": {
+      const message = text(r["message"]);
+      return { ...base, kind: r["kind"], text: text(r["text"]) ?? "", ...(r["cut"] === true ? { cut: true } : {}), ...(message ? { message } : {}) };
+    }
     default:
       return null;
   }

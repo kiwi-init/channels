@@ -75,7 +75,7 @@ describe("a spec: humans and agents write it, a person approves it", () => {
     const log = await signedLog([say("ana", "can we get the labels out as a spreadsheet for Friday?"), write("lead", 1, SPEC), write("bea", 1, `${SPEC}\n- 3D`)]);
     const s = fold(log, roster, T0);
     expect(at(s, 1)).toMatchObject({ ask: 1, v: 3, by: "bea", edits: 2, editors: ["lead", "bea"], started: { seq: 2, by: "lead" } });
-    expect(specTitle(at(s, 1), s.askHeads.get(1))).toBe("Export annotations as CSV");
+    expect(specTitle(at(s, 1))).toBe("Export annotations as CSV");
     expect(specStage(s, at(s, 1))).toBe("draft");
   });
 

@@ -53,6 +53,8 @@ export interface Said {
   asks: readonly number[]
 }
 
+const isMessage = (r: SessionRow): boolean => "message" in r && r.message !== undefined
+
 function turnStarts(rows: readonly SessionRow[], { posts, asks }: Said): number[] {
   const starts: number[] = []
   let midTurn = false
@@ -80,7 +82,7 @@ export function placeRows(rows: readonly SessionRow[], said: Said, working: bool
     const post = posts.findLast((at) => at >= from && at < to)
     const live = working && next === undefined
     const tail = post !== undefined && !live && !turn.some((r) => r.at > post && r.kind === "tool" && !plumbing(r))
-    return turn.map((row) => ({ row, at: tail && row.kind !== "failed" ? Math.min(row.at, post) : row.at, posted: post !== undefined, live }))
+    return turn.filter((row) => !isMessage(row)).map((row) => ({ row, at: tail && row.kind !== "failed" ? Math.min(row.at, post) : row.at, posted: post !== undefined, live }))
   })
 }
 

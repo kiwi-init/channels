@@ -2,7 +2,7 @@ use super::*;
 use crate::agent::{DOC_LINE, Harness, UNREAD_MESSAGES, WakeAsk};
 use crate::session::history::Access;
 use crate::session::state::Session;
-use crate::session::state::tests::{record, relay_with};
+use crate::session::state::tests::{record, relay_counting, relay_with};
 use crate::store::Store;
 use crate::supervised::Supervised;
 use kiwi_core::wire::Message;
@@ -134,7 +134,8 @@ fn next_start(why: Option<&Start>) -> Option<Start> {
     match why {
         None => Some(Start::First),
         Some(Start::First) => Some(Start::Messages),
-        Some(Start::Messages) => Some(Start::Doc),
+        Some(Start::Messages) => Some(Start::Said),
+        Some(Start::Said) => Some(Start::Doc),
         Some(Start::Doc) => Some(Start::Due("stand up".into())),
         Some(Start::Due(_)) => Some(Start::Again(0)),
         Some(Start::Again(_)) => Some(Start::Retry(0)),
@@ -166,7 +167,7 @@ fn every_reason_a_turn_can_start_respects_the_hold_of_a_blocked_agent() {
     let mut last = None;
     while let Some(why) = next_start(last.as_ref()) {
         let (held, over, person, working) = match &why {
-            Start::First => (Try::Now, Try::Now, Try::Now, Try::Now),
+            Start::First | Start::Said => (Try::Now, Try::Now, Try::Now, Try::Now),
             Start::Messages | Start::Doc | Start::Due(_) => {
                 (Try::Later, Try::Now, Try::Now, Try::Now)
             }
@@ -339,6 +340,8 @@ enum Line {
     NoPosts,
     Cut,
     NoAnswers,
+    Slow,
+    Silent,
 }
 
 async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHandle<()>) {
@@ -357,6 +360,12 @@ async fn wire_to(relay: &str) -> (String, Arc<Mutex<Line>>, tokio::task::JoinHan
                 let post = first.starts_with(b"POST");
                 if n == 0 || how == Line::Cut || (how == Line::NoPosts && post) {
                     return;
+                }
+                if how == Line::Silent {
+                    return std::future::pending().await;
+                }
+                if how == Line::Slow {
+                    tokio::time::sleep(SLOW).await;
                 }
                 let mut far = tokio::net::TcpStream::connect(host).await.unwrap();
                 far.write_all(&first[..n]).await.unwrap();
@@ -428,6 +437,101 @@ async fn an_ended_agents_session_rests_though_it_never_looks_again() {
     let back = ended.lock().await.state(store, 5_000).await.unwrap();
     assert_eq!(back.messages.len(), 2);
     server.abort();
+}
+
+const SLOW: Duration = Duration::from_millis(400);
+
+struct Cold {
+    runners: Runners,
+    daemon: crate::Daemon,
+    seat: Arc<tokio::sync::Mutex<Session>>,
+    asked: Arc<Mutex<Vec<String>>>,
+    line: Arc<Mutex<Line>>,
+    _home: tempfile::TempDir,
+}
+
+async fn cold_seat() -> Cold {
+    let [ash, wren] = ["ash", "wren"].map(Identity::generate);
+    let key = kiwi_proto::crypto::new_channel_key();
+    let members = json!([record(&ash, &key, &ash), record(&ash, &key, &wren)]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (url, _) = relay_counting(vec![], members, asked.clone()).await;
+    let (wire, line, _) = wire_to(&url).await;
+    let mut ch = Channel {
+        key,
+        url,
+        owner: ash.clone(),
+        sent: 0,
+    };
+    ch.tell_wren(&ash, "please look").await;
+    let home = tempfile::tempdir().unwrap();
+    let daemon = crate::Daemon::start(home.path(), crate::Plugins::default())
+        .await
+        .unwrap();
+    let seat = ch.session(&wire, home.path(), &wren);
+    let seat = Arc::new(tokio::sync::Mutex::new(seat));
+    let at = ("ch".into(), "wren".into());
+    let mut sessions = daemon.shared.sessions.lock().unwrap();
+    sessions.insert(at, seat.clone());
+    drop(sessions);
+    let store = &daemon.shared.store;
+    store.cursor_write(home.path(), "ch", "wren", 0).unwrap();
+    let runners = Runners::default();
+    let _ = runners.shared.set(Arc::downgrade(&daemon.shared));
+    Cold {
+        runners,
+        daemon,
+        seat,
+        asked,
+        line,
+        _home: home,
+    }
+}
+
+#[tokio::test]
+async fn a_command_waits_for_one_silent_request_of_a_look_and_no_more() {
+    let cold = cold_seat().await;
+    *cold.line.lock().unwrap() = Line::Silent;
+    tokio::time::pause();
+    let from = tokio::time::Instant::now();
+    let patience = Duration::from_secs(10);
+    let left = cold.runners.wanted_within("ch", "wren", patience).await;
+    assert!(left.is_none() && cold.seat.try_lock().is_err());
+    drop(cold.seat.lock().await);
+    let waited = from.elapsed();
+    assert!(waited < Duration::from_secs(32), "waited {waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_nobody_waits_for_ends_by_itself() {
+    let from = tokio::time::Instant::now();
+    let never = std::future::pending::<Option<()>>();
+    assert!(with_an_end(never).await.is_none());
+    assert_eq!(from.elapsed().as_secs(), LOOK_ENDS.as_secs());
+}
+
+#[tokio::test]
+async fn a_look_nobody_waits_for_any_more_still_saves_what_it_loads() {
+    let cold = cold_seat().await;
+    let (runners, store) = (&cold.runners, &cold.daemon.shared.store);
+    *cold.line.lock().unwrap() = Line::Slow;
+    for _ in 0..3 {
+        let short = runners.wanted_within("ch", "wren", SLOW / 4);
+        assert!(short.await.is_none());
+    }
+    let saved = async {
+        while store.log_last("ROOM").unwrap() < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let saved = tokio::time::timeout(Duration::from_secs(20), saved).await;
+    assert!(saved.is_ok(), "the look ended without saving anything");
+    let long = Duration::from_secs(60);
+    let found = runners.wanted_within("ch", "wren", long).await.unwrap();
+    assert_eq!((found.unread, found.latest), (1, Some(1)));
+    let loads = |a: &String| a.contains("/messages?");
+    let asked = cold.asked.lock().unwrap();
+    assert_eq!(asked.iter().filter(|a| loads(a)).count(), 1);
 }
 
 struct Scene {
@@ -1593,6 +1697,12 @@ async fn who_a_message_is_for_is_decided_by_the_one_rule_for_an_agent_and_for_th
         pause(300).await;
         assert_eq!(s.asks().len(), asked, "lead: {lead}, to {to}: {body}");
     }
+    s.read_all().await;
+    let bee = s.bee.clone();
+    s.ch.tell_wren(&bee, "from an agent").await;
+    s.wake();
+    s.until_asked(asked + 1).await;
+    assert!(s.last_told().contains("A message waits for you"));
     s.stop();
 }
 
@@ -1623,14 +1733,15 @@ async fn a_look_that_fails_starts_no_turn_and_is_tried_again_until_it_can_tell()
     pause(400).await;
     assert_eq!(s.turns(), 1, "a schedule needs no relay, a message does");
     s.line(Line::Open);
-    s.until_asked(2).await;
+    s.until_asked(3).await;
     pause(400).await;
     assert_eq!(
         s.turns(),
-        2,
-        "one turn, once it can tell, with no new message"
+        3,
+        "its instructions, then the person's words, once it can tell"
     );
-    assert!(s.last_ask().contains("`kiwi listen --now`"));
+    assert!(s.asks()[1].contains(kiwi_core::brief::TALK));
+    assert!(s.last_told().ends_with("): for the lead"));
     s.stop();
 }
 
@@ -1772,7 +1883,7 @@ async fn the_session_of_an_agent_kiwi_started_as_it_works() {
 
     s.mark("go");
     s.until_doing(&json!(["idle", null])).await;
-    let read = crate::agent_session::read(s.home.path(), &env, &seat, 50, None);
+    let read = crate::agent_session::read(s.home.path(), &env, &seat, 50, None, &[]);
     let rows = read["rows"].as_array().unwrap();
     let tool = rows.iter().find(|r| r["kind"] == "tool").unwrap();
     assert_eq!(tool["state"], "done", "{read}");

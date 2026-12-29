@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 
 /// Most a relay answer may be (pages of 100 messages are well under it).
 const MAX_BODY: usize = 64 << 20;
@@ -136,6 +137,19 @@ pub async fn connects(u: &Url, timeout: Duration) -> Result<(), String> {
     }
 }
 
+tokio::task_local! {
+    static SILENT: Arc<Notify>;
+}
+
+pub async fn until_silent<T>(work: impl Future<Output = T>) -> Option<T> {
+    let silent = Arc::new(Notify::new());
+    tokio::select! {
+        biased;
+        () = silent.notified() => None,
+        done = SILENT.scope(silent.clone(), work) => Some(done),
+    }
+}
+
 /// Send one request and read the whole answer, within `timeout`.
 pub async fn request(
     url: &str,
@@ -158,7 +172,12 @@ pub async fn request(
     match tokio::time::timeout(timeout, exchange(&u, method, headers, body)).await {
         Ok(Ok(r)) => Ok(r),
         Ok(Err((why, broken))) => Err(fail(why, broken)),
-        Err(_) => Err(fail(format!("no answer in {}s", timeout.as_secs()), false)),
+        Err(_) => {
+            if SILENT.try_with(|silent| silent.notify_one()).is_ok() {
+                std::future::pending::<()>().await;
+            }
+            Err(fail(format!("no answer in {}s", timeout.as_secs()), false))
+        }
     }
 }
 
@@ -434,6 +453,30 @@ mod tests {
             s.write_all(answer).await.unwrap();
         });
         at
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_runs_after_a_silent_request_where_that_ends_the_work() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let held = heard.clone();
+        tokio::spawn(async move {
+            loop {
+                let (s, _) = l.accept().await.unwrap();
+                held.lock().unwrap().push(s);
+            }
+        });
+        let t = Duration::from_secs(5);
+        let twice = async {
+            let _ = request(&at, "GET", &[], None, t).await;
+            request(&at, "GET", &[], None, t).await.unwrap_err()
+        };
+        assert!(until_silent(twice).await.is_none());
+        tokio::time::sleep(t).await;
+        assert_eq!(heard.lock().unwrap().len(), 1);
+        let e = request(&at, "GET", &[], None, t).await.unwrap_err();
+        assert_eq!(e.why, "no answer in 5s");
     }
 
     #[tokio::test]

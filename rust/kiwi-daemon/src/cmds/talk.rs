@@ -857,6 +857,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     };
     // A message to a thread with a shared doc also goes into that doc (messaging.ts sendToDoc).
     let mut notes: Vec<String> = vec![];
+    let mut answers = None;
     let doc = {
         let view = s
             .state(&shared.store, now_ms())
@@ -880,6 +881,10 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             ));
         }
         let plain = opts.kind.as_deref().is_none_or(|k| k == "msg");
+        if general && plain && crate::said::for_people(&view.state, opts.to.as_deref(), &body) {
+            let id = opts.id.get_or_insert_with(crate::session::send::uuid);
+            answers = Some(id.clone());
+        }
         if plain {
             doc_place_of(&view.state, opts.task, opts.dm, opts.room.as_deref(), re)
         } else {
@@ -896,6 +901,9 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         None => s.post_msg(&shared.store, &body, opts).await,
     }
     .map_err(|e| fail(e.text()))?;
+    if let Some(id) = answers {
+        let _ = shared.store.said_posted(&alias, &agent, seq, &id, &body);
+    }
     let Some((wait_text, secs)) = wait else {
         let said = if asking { "asked" } else { "sent" };
         let lines: Vec<String> = std::iter::once(format!("{said} #{seq}{went}{into_doc}"))
@@ -1544,14 +1552,28 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     s.look_again();
     (extra.imgs, extra.files) = store_attachments(&mut s, imgs, files).await?;
     // A reply in a thread with a shared doc goes into that doc too (messaging.ts replyPlaced).
-    let state = s
+    let view = s
         .state(&shared.store, now_ms())
         .await
-        .map_err(|e| fail(e.text()))?
-        .state;
+        .map_err(|e| fail(e.text()))?;
+    let state = view.state;
+    let answers = kind == "msg" && kiwi_core::state::places::in_general(&state, seq) && {
+        let me = s.me().to_string();
+        let about = s.message(seq, &view.messages, &state).await.ok().flatten();
+        about.is_none_or(|m| {
+            let to = if m.from == me {
+                m.to
+            } else {
+                Some(vec![m.from])
+            };
+            crate::said::for_people(&state, to.as_deref(), &body)
+        })
+    };
     let at = (kind == "msg")
         .then(|| doc_place_of(&state, None, false, None, Some(seq)))
         .flatten();
+    let id = crate::session::send::uuid();
+    extra.id = Some(id.clone());
     let mut block = None;
     if let Some(at) = &at {
         let me = s.me().to_string();
@@ -1582,6 +1604,11 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             return Err(fail(e.text()));
         }
     };
+    if answers {
+        let _ = shared
+            .store
+            .said_posted(&alias, &agent, placed.seq, &id, &body);
+    }
     let mut text = format!("sent #{}", placed.seq);
     if let Some((answer, by)) = &placed.under {
         text.push_str(&format!(

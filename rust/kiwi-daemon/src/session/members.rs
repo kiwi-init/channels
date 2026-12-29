@@ -24,6 +24,16 @@ impl Store {
             .and_then(|v| serde_json::from_value(v).ok()))
     }
 
+    pub(crate) fn roster_keep(&self, room: &str, roster: &[RecordMember]) -> Result<()> {
+        let v = serde_json::to_value(roster).unwrap_or(Value::Null);
+        self.put_doc_of(room, &format!("roster:{room}"), room, &v)
+    }
+
+    pub(crate) fn roster_kept(&self, room: &str) -> Result<Option<Vec<RecordMember>>> {
+        let kept = self.doc(&format!("roster:{room}"), room)?;
+        Ok(kept.and_then(|v| serde_json::from_value(v).ok()))
+    }
+
     /// fileRecordMemory.set.
     pub fn record_set(&self, room: &str, pk: &str, m: &RecordMember) -> Result<()> {
         let v = serde_json::to_value(m).unwrap_or(Value::Null);
@@ -142,7 +152,9 @@ pub async fn fetch(
     is_owner: bool,
 ) -> std::result::Result<Vec<RecordMember>, Refusal> {
     let rows = super::info::member_rows(a).await?;
-    Ok(members(a, store, home, &rows, is_owner).await)
+    let read = members(a, store, home, &rows, is_owner).await;
+    let _ = store.roster_keep(&a.room, &read);
+    Ok(read)
 }
 
 #[cfg(test)]

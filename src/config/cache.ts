@@ -279,7 +279,8 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         return true;
       }
       case "merge": {
-        const rows = new Map(change.messages.map((m) => [m.seq, m]));
+        const n = base?.n ?? 0;
+        const rows = new Map(change.messages.flatMap((m) => (m.seq > n ? [[m.seq, m] as const] : [])));
         if (guarded && log.some((m) => rows.has(m.seq) && !sameMessage(m, rows.get(m.seq)))) writePrivate(freeName(`${path}.aside`), rowsOf(log));
         for (const m of log) if (!rows.has(m.seq)) rows.set(m.seq, m);
         writeLog(
@@ -419,12 +420,14 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   if (!messages.length) return true;
   return writing(roomId, by, false, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
-    const fresh = messages.filter((m) => m.seq > last);
-    if (fresh.length < messages.length) {
+    const n = baseEnd(`${path}.base`);
+    if (n === null) return false;
+    const above = messages.filter((m) => m.seq > n);
+    const fresh = above.filter((m) => m.seq > last);
+    if (fresh.length < above.length) {
       const log = parseLog(readText(path)).messages;
       const here = new Set(log.map((m) => m.seq));
-      const n = baseAt(`${path}.base`)?.n ?? 0;
-      const missing = messages.filter((m) => m.seq > n && m.seq <= last && !here.has(m.seq));
+      const missing = above.filter((m) => m.seq <= last && !here.has(m.seq));
       if (missing.length) {
         writeLog(
           path,
@@ -445,6 +448,35 @@ function baseAt(path: string): FoldBase | null {
     return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
   } catch {
     // Missing or torn: there is no base to read here.
+    return null;
+  }
+}
+
+const baseEnds = new Map<string, { file: string; n: number }>();
+
+function baseEnd(path: string): number | null {
+  try {
+    const now = statSync(path, { throwIfNoEntry: false, bigint: true });
+    if (!now) return 0;
+    const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
+    const known = baseEnds.get(path);
+    if (known?.file === file) return known.n;
+    const n = endIn(readFileSync(path, "utf8"));
+    if (n !== null) baseEnds.set(path, { file, n });
+    return n ?? 0;
+  } catch {
+    // There, but unreadable just now: the caller waits and tries again.
+    return null;
+  }
+}
+
+function endIn(text: string): number | null {
+  try {
+    const base: unknown = JSON.parse(text);
+    const n = base && typeof base === "object" && "n" in base ? base.n : null;
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  } catch {
+    // Torn: it names no end.
     return null;
   }
 }

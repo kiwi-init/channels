@@ -36,6 +36,7 @@ import { Wait } from "~/kit/wait"
 
 const Annotator = lazy(() => import("~/chat/annotator"))
 const Gifs = lazy(() => import("~/chat/gif-picker"))
+const LocalNote = lazy(() => import("~/chat/local-note").then((m) => ({ default: m.LocalNote })))
 const Changes = lazy(() => import("~/chat/changes"))
 const PermissionCard = lazy(() => import("~/chat/permission-card"))
 const QuestionCard = lazy(() => import("~/chat/question-card"))
@@ -282,7 +283,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     )
 
   const onMenu = (e: MouseEvent<HTMLElement>) => {
-    if (m.pending || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
+    if (m.pending || m.local || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
     const target = e.target
     const reply = replying && quoting ? () => replying.set(replyTo(m)) : null
     showMenu(e, t("chat.message.menu"), (x) => x.messageGroups({ channel, go }, m, target, { openImage, reply, thread: threaded ? openThread : null, at }))
@@ -364,6 +365,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
+        {m.local && (
+          <Suspense fallback={null}>
+            <LocalNote key={m.local.copy.state} channel={channel} at={m.at} local={m.local} />
+          </Suspense>
+        )}
         {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
         {spec && !inThread && (
           <Suspense fallback={<Wait />}>
@@ -419,13 +425,14 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
       )}
       {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && !leaving && (
         <div className="msg-tools" role="toolbar" aria-label={t("chat.message.actions")}>
-          {m.where.kind !== "theirs" &&
+          {!m.local &&
+            m.where.kind !== "theirs" &&
             QUICK.map((e) => (
               <button key={e} type="button" className="msg-tool" aria-label={t("chat.message.react", { emoji: e })} onClick={() => actions.react(channel.code, m.seq, e)}>
                 {e}
               </button>
             ))}
-          {m.where.kind !== "theirs" && !older && (
+          {!m.local && m.where.kind !== "theirs" && !older && (
             <Suspense fallback={null}>
               <Gifs channel={channel} m={m} />
             </Suspense>

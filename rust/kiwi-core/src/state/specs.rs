@@ -487,20 +487,6 @@ pub fn spec_title_of(text: &str) -> Option<String> {
     Some(js::trim(line).to_owned())
 }
 
-/// `specTitle`: the spec's `# heading`, else the ask's goal, else its words, else `#ask`.
-pub fn spec_title(ask: i64, text: &str, head: Option<&AskHead>) -> String {
-    if let Some(t) = spec_title_of(text) {
-        return t;
-    }
-    if let Some(goal) = head.and_then(|h| h.goal.as_ref()) {
-        return goal.clone();
-    }
-    match head.map(|h| h.words.as_str()) {
-        Some(w) if !w.is_empty() => w.to_owned(),
-        _ => format!("#{ask}"),
-    }
-}
-
 /// A `- [ ] words` line: (lead, mark, rest).
 fn box_line(line: &str) -> Option<(&str, char, &str)> {
     let lead_ws = line.trim_start_matches(js::is_space);
