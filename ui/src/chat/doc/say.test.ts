@@ -8,6 +8,7 @@ import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
+import { giveBackBlock } from "~/chat/doc/give-back"
 import { startUpload } from "~/chat/doc/uploads"
 import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
@@ -100,6 +101,38 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     live.destroy()
   })
 
+  test("a reply that goes back to draft still answers its message, with its quote, and goes out so again", async () => {
+    const { live, posts, open } = liveFor("jow")
+    live.say("agreed", { re: 12, quote: "ship it friday" }, () => {})
+    open()
+    await wait(0)
+    const { id } = blocksOf(live.doc)[0]!
+    expect(giveBackBlock(id)).toBe(true)
+    expect(blocksOf(live.doc)).toMatchObject([{ id, text: "agreed", re: 12, quote: "ship it friday" }])
+    newBlock(live.doc, "text", "jow", "")
+    await wait(0)
+    expect(posts).toMatchObject([
+      { text: "agreed", id, re: 12 },
+      { text: "agreed", id, re: 12 },
+    ])
+    live.destroy()
+  })
+
+  test("only a line written in the doc says so when it is sent, so the message box alone takes back its own words", async () => {
+    const own: (true | undefined)[] = []
+    const post: Poster["post"] = (_text, _block, _reply, _media, line) => {
+      own.push(line?.docLine)
+      return Promise.resolve(true)
+    }
+    const live = new LiveDoc(relayOf(new Y.Doc()), undefined, () => {}, { me: "jow", post })
+    live.say("from the box", null, () => {})
+    newBlock(live.doc, "text", "jow", "from the doc")
+    newBlock(live.doc, "text", "jow", "")
+    await wait(5)
+    expect(own).toEqual([undefined, true])
+    live.destroy()
+  })
+
   test("a private line keeps the room it was written in, over its upload and until its doc opens", async () => {
     let on: ((e: DocEvent) => void) | null = null
     let room = "a"
@@ -107,8 +140,8 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     const poster: Poster = {
       me: "jow",
       dmNow: () => ({ kind: "room", room }),
-      post: (text, _block, _reply, _media, dm) => {
-        went.push([text, dm])
+      post: (text, _block, _reply, _media, line) => {
+        went.push([text, line?.dm])
         return Promise.resolve(true)
       },
     }

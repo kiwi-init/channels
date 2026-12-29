@@ -811,6 +811,8 @@ export interface Sign {
 
 export type DmWay = { kind: "room"; room: string } | { kind: "open" }
 
+export type LineMarks = Pick<SendExtras, "docLine" | "dm">
+
 export interface SendExtras {
   replyTo?: number
   inThread?: number
@@ -822,6 +824,7 @@ export interface SendExtras {
   first?: number
   retry?: true
   keptInBox?: true
+  docLine?: true
   dm?: DmWay
 }
 

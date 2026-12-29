@@ -16,7 +16,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, unsentToDraft } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, takeBack, unsentToDraft } from "~/live/unsent"
 import { useResend, useUnsent } from "~/live/use-unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
@@ -183,7 +183,8 @@ export async function postLine(from: Posting, where: Where, text: string, extras
   const id = opts.id ?? newSendId()
   const landed = new Set(messages.map((m) => m.seq))
   const change = (by: (list: Pending[]) => Pending[]) => void changeUnsent(roomId, by)
-  change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), pendingOf(key, where, body, id, opts)], PENDING_MAX))
+  const next = pendingOf(key, where, body, id, opts)
+  change((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
   try {
     const seq = await from.inTurn(async () => {
       const re = opts.replyTo ?? opts.inThread
@@ -206,6 +207,7 @@ export async function postLine(from: Posting, where: Where, text: string, extras
       throw err
     }
     change((list) => list.filter((p) => p.key !== key))
+    if (opts.block && opts.docLine) takeBack(roomId, next, opts.block.id, why, giveBackBlock)
     const images = opts.images ?? []
     const inPlace = !!opts.block || !!opts.keptInBox
     from.refused(inPlace ? why : backWords(why, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length), inPlace)

@@ -178,6 +178,14 @@ export function newBlock(doc: Y.Doc, kind: BlockKind, author: string, text = "",
   return meta;
 }
 
+export function markReply(doc: Y.Doc, id: string, re: number, quote?: string): void {
+  const el: Y.XmlElement<{ [key: string]: string | number }> | null = blockElement(doc, id);
+  doc.transact(() => {
+    el?.setAttribute("re", re);
+    if (quote) el?.setAttribute("quote", quote);
+  });
+}
+
 export function markSent(doc: Y.Doc, id: string): boolean {
   const el = blockElement(doc, id);
   if (!el) return false;

@@ -185,6 +185,10 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
   return post(p.where, p.text, resendOf(p))
 }
 
+export function takeBack(room: string, p: Pending, block: string, why: string, giveBack: (block: string) => boolean): void {
+  if (!giveBack(block)) changeUnsent(room, (list) => [...list, { ...p, failed: why, held: true }])
+}
+
 export async function retryIn(room: string, key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>, giveBack: (block: string) => boolean): Promise<number> {
   const list = unsentIn(room)
   const p = list.find((x) => x.key === key)
@@ -192,7 +196,7 @@ export async function retryIn(room: string, key: number, post: (where: Where, te
     return await retryUnsent(list, key, (gone) => void dropUnsent(room, gone), post)
   } catch (err) {
     const why = refusal(err)
-    if (p?.block && why !== null && !giveBack(p.block.id)) changeUnsent(room, (now) => [...now, { ...p, failed: why, held: true }])
+    if (p?.block && why !== null) takeBack(room, p, p.block.id, why, giveBack)
     throw err
   }
 }

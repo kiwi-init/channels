@@ -7,6 +7,7 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { Rejected } from "@kiwi/core/refusals.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { fold, type ChannelState, type Roster } from "@kiwi/core/state.ts"
+import { onGiveBack } from "~/chat/doc/give-back"
 import { composerKey, drafts } from "~/chat/drafts"
 import { dmsOnce } from "~/live/dm"
 import { onAnnounce } from "~/kit/toasts"
@@ -98,6 +99,23 @@ test("a refused line goes back to its doc, so the message box doesn't get the wo
   await expect(post(new Rejected("no"))).rejects.toThrow("no")
   expect(drafts.get(box)).toBeUndefined()
   expect(said).toEqual(["Team: no"])
+  expect(unsentIn("r")).toEqual([])
+})
+
+test("a refused line of a doc that is closed by then is listed with the reason, its files and its reply, and doesn't go out by itself", async () => {
+  await expect(post(new Rejected("no"), { ...line, docLine: true })).rejects.toThrow("no")
+  const waits = unsentIn("r")
+  expect(waits).toMatchObject([{ text: "the plan", where: direct, failed: "no", held: true }])
+  expect(resendOf(waits[0]!)).toMatchObject(line)
+  expect(drafts.get(box)).toBeUndefined()
+})
+
+test("a refused line of a doc that is open goes back there and isn't listed", async () => {
+  const taken: string[] = []
+  const off = onGiveBack((block) => taken.push(block) > 0)
+  await expect(post(new Rejected("no"), { ...line, docLine: true })).rejects.toThrow("no")
+  off()
+  expect(taken).toEqual(["b1"])
   expect(unsentIn("r")).toEqual([])
 })
 

@@ -3,7 +3,7 @@ import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
 
 import { b64url, fromB64url } from "@kiwi/core/crypto.ts"
-import { attachToBlock, blocksOf, markPosted, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import { attachToBlock, blocksOf, markPosted, markReply, newBlock, removeBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { DOC_LEVEL, onWriterFloor, raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import { mirrorAware } from "@kiwi/core/doc/pipe.ts"
@@ -16,7 +16,7 @@ import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
 import { t } from "~/i18n/i18n"
 import { noteTyping, tracingTyping } from "~/kit/typing-hook"
-import type { BlockFiles, DmWay } from "~/model"
+import type { BlockFiles, DmWay, LineMarks } from "~/model"
 
 export interface Shared {
   doc: Y.Doc
@@ -30,7 +30,7 @@ export type FindDoc = () => Promise<string | null>
 
 export interface Poster {
   me: string
-  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles, dm?: DmWay) => Promise<boolean>
+  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles, line?: LineMarks) => Promise<boolean>
   dmNow?: () => DmWay | undefined
   posted?: (block: string) => boolean
 }
@@ -72,7 +72,7 @@ export class LiveDoc implements Shared {
   private readonly moved = new Map<string, string>()
   private moveTo: { from: string; to: string } | null = null
   private readonly waiting = new Set<() => void>()
-  private readonly unposted: { b: Finished; dm: DmWay | undefined; failed: () => void }[] = []
+  private readonly unposted: { b: Finished; fromBox: (() => void) | undefined; line: LineMarks; failed: () => void }[] = []
   private readonly ways = new Map<string, DmWay | undefined>()
   private readonly posting: Posting | null
   private readonly floorOff: () => void
@@ -192,7 +192,7 @@ export class LiveDoc implements Shared {
     switch (e._tag) {
       case "Open":
         this.opened = e.th
-        for (const u of this.unposted.splice(0)) this.post(u.b, u.failed, u.dm)
+        for (const u of this.unposted.splice(0)) this.post(u.b, u.fromBox, u.line)
         return
       case "Update":
         return Y.applyUpdate(this.doc, fromB64url(e.u), PIPE)
@@ -222,6 +222,7 @@ export class LiveDoc implements Shared {
   say(text: string, reply: { re: number; quote?: string } | null, back: (text: string) => void, media?: () => Promise<readonly BlockMedia[]>): boolean {
     if (!this.poster || !this.takes) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
+    if (reply) markReply(this.doc, id, reply.re, reply.quote)
     markPosted(this.doc, id)
     this.ways.set(id, this.poster.dmNow?.())
     const re = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : {}
@@ -259,16 +260,17 @@ export class LiveDoc implements Shared {
     return true
   }
 
-  private wayOf(block: string): DmWay | undefined {
+  private marks(block: string, fromBox: boolean): LineMarks {
     const dm = this.ways.has(block) ? this.ways.get(block) : this.poster?.dmNow?.()
     this.ways.delete(block)
-    return dm
+    return { ...(fromBox ? {} : { docLine: true as const }), ...(dm ? { dm } : {}) }
   }
 
-  private post(b: Finished, failed: () => void = () => void giveBackBlock(b.id), dm: DmWay | undefined = this.wayOf(b.id)): void {
+  private post(b: Finished, fromBox?: () => void, line: LineMarks = this.marks(b.id, !!fromBox)): void {
     if (!this.poster) return
+    const failed = fromBox ?? (() => void giveBackBlock(b.id))
     if (this.gaveUp) failed()
-    else if (this.opened === null) this.unposted.push({ b, dm, failed })
+    else if (this.opened === null) this.unposted.push({ b, fromBox, line, failed })
     else {
       const media = filesOf(this.doc, b.id)
       void this.poster
@@ -277,7 +279,7 @@ export class LiveDoc implements Shared {
           { th: this.opened, id: b.id },
           b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined,
           media.imgs.length || media.files.length ? media : undefined,
-          dm
+          line
         )
         .then((went) => {
           if (!went) failed()
