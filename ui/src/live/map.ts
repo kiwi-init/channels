@@ -522,6 +522,7 @@ export interface Pending {
   seq?: number
   failed?: string
   resend?: true
+  direct?: true
   images?: Upload[]
   lostImages?: true
   id?: string

@@ -4,6 +4,7 @@ import "~/styles/v2.css"
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
 
 import { Conversation } from "~/chat/conversation"
+import { Detour } from "~/chat/local-note"
 import { later } from "~/kit/later"
 import type { Jump, Older } from "~/chat/search-box"
 import { channelOf, keyRan, onCommand } from "~/kit/commands"
@@ -836,7 +837,12 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
           quiet
           flat
           gap={LeadGap}
-          deck={(draft) => <Deck channel={channel} draft={draft} />}
+          deck={(draft) => (
+            <>
+              <Detour channel={channel} />
+              <Deck channel={channel} draft={draft} />
+            </>
+          )}
           placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
         />
       </LeadSession>
