@@ -1,6 +1,7 @@
 import type { AgentDoing, SessionAnswer, SessionAsk, SessionRow, StepDoes, ToolStep } from "@kiwi/core/agent-session.ts"
 
-const START = Date.now() - 6 * 60_000
+const NOW = Date.now()
+const START = NOW - 6 * 60_000
 const s = (n: number): number => START + n * 1000
 
 const tool = (n: number, does: StepDoes, more: Partial<ToolStep>): ToolStep => ({ id: `t${n}`, at: s(n), kind: "tool", does, tool: does, state: "done", ended: s(n + 1), opens: true, ...more })
@@ -34,7 +35,7 @@ export function demoDoing(): AgentDoing[] {
   const idle = (agent: string, n: number): AgentDoing => ({ agent, working: false, step: { id: agent, at: s(n), kind: "text" } })
   return [
     { agent: "win", working: true, step: last },
-    { agent: "pixel", working: true, step: { id: "h", at: Date.now() - 4_000, kind: "thought" } },
+    { agent: "pixel", working: true, step: { id: "h", at: NOW - 4_000, kind: "thought" } },
     { agent: "orbit", working: true, step: { ...tool(300, "read", { about: "crates/relay/src/limits.rs", state: "running" }) } },
     idle("sumi", -720),
   ]
@@ -59,7 +60,6 @@ export function demoSession(ask: Omit<SessionAsk, "room">): SessionAnswer {
   return { hosted: true, working: true, rows: ROWS, more: false, seen: "1" }
 }
 
-const NOW = Date.now()
 const ago = (sec: number, does: StepDoes, more: Partial<ToolStep>): ToolStep => ({
   id: `l${sec}`,
   at: NOW - sec * 1000,
