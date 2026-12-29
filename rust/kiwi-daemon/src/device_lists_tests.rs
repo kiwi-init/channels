@@ -199,6 +199,10 @@ async fn a_removal_on_a_third_list_counts_after_a_restart() {
 
     let removal = take(HELD_WHILE_REMOVED)["links"].clone();
     relay.say(5, 0, &key, devices(&relay.owner, &removal));
+    let kept = machine(h);
+    let home = relay.home(&key);
+    let h = home.path();
+    put(h, &kept);
     let d = daemon(h).await;
     until("the removal", || machine(h).get("device").is_none()).await;
     end(d).await;
