@@ -15,6 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+const LOOK_ENDS: Duration = Duration::from_secs(120);
+
+async fn with_an_end<T>(look: impl Future<Output = Option<T>>) -> Option<T> {
+    let look = crate::session::http::until_silent(look);
+    tokio::time::timeout(LOOK_ENDS, look).await.ok()??
+}
+
 /// A finished turn: session, ok, harness, model, folder, usage.
 type Turn = (
     String,
@@ -513,7 +520,7 @@ impl Runners {
         tokio::time::timeout(patience, async {
             let seat = seat.lock_owned().await;
             let me = self.clone();
-            tokio::spawn(async move { me.look(shared, seat, &channel, &agent).await })
+            tokio::spawn(async move { with_an_end(me.look(shared, seat, &channel, &agent)).await })
                 .await
                 .ok()?
         })

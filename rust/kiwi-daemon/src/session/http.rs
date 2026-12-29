@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Notify;
 
 /// Most a relay answer may be (pages of 100 messages are well under it).
 const MAX_BODY: usize = 64 << 20;
@@ -129,6 +130,19 @@ pub async fn connects(u: &Url, timeout: Duration) -> Result<(), String> {
     }
 }
 
+tokio::task_local! {
+    static SILENT: Arc<Notify>;
+}
+
+pub async fn until_silent<T>(work: impl Future<Output = T>) -> Option<T> {
+    let silent = Arc::new(Notify::new());
+    tokio::select! {
+        biased;
+        () = silent.notified() => None,
+        done = SILENT.scope(silent.clone(), work) => Some(done),
+    }
+}
+
 /// Send one request and read the whole answer, within `timeout`.
 pub async fn request(
     url: &str,
@@ -151,7 +165,10 @@ pub async fn request(
     match tokio::time::timeout(timeout, exchange(&u, method, headers, body)).await {
         Ok(Ok(r)) => Ok(r),
         Ok(Err((why, broken))) => Err(fail(why, broken)),
-        Err(_) => Err(fail(format!("no answer in {}s", timeout.as_secs()), false)),
+        Err(_) => {
+            let _ = SILENT.try_with(|silent| silent.notify_one());
+            Err(fail(format!("no answer in {}s", timeout.as_secs()), false))
+        }
     }
 }
 
