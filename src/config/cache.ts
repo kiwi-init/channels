@@ -443,43 +443,42 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   });
 }
 
-function textAt(path: string): string | null {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    // Missing or unreadable just now: the caller decides what that means.
-    return null;
-  }
-}
-
-function parseBase(text: string): FoldBase | null {
-  try {
-    return JSON.parse(text) as FoldBase;
-  } catch {
-    // Torn: there is no base to read here.
-    return null;
-  }
-}
-
 function baseAt(path: string): FoldBase | null {
-  const text = textAt(path);
-  return text === null ? null : parseBase(text);
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
+  } catch {
+    // Missing or torn: there is no base to read here.
+    return null;
+  }
 }
 
 const baseEnds = new Map<string, { file: string; n: number }>();
 
 function baseEnd(path: string): number | null {
-  const now = statSync(path, { throwIfNoEntry: false, bigint: true });
-  if (!now) return 0;
-  const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
-  const known = baseEnds.get(path);
-  if (known?.file === file) return known.n;
-  const text = textAt(path);
-  if (text === null) return null;
-  const base = parseBase(text);
-  if (!base) return 0;
-  baseEnds.set(path, { file, n: base.n });
-  return base.n;
+  try {
+    const now = statSync(path, { throwIfNoEntry: false, bigint: true });
+    if (!now) return 0;
+    const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
+    const known = baseEnds.get(path);
+    if (known?.file === file) return known.n;
+    const n = endIn(readFileSync(path, "utf8"));
+    if (n !== null) baseEnds.set(path, { file, n });
+    return n ?? 0;
+  } catch {
+    // There, but unreadable just now: the caller waits and tries again.
+    return null;
+  }
+}
+
+function endIn(text: string): number | null {
+  try {
+    const base: unknown = JSON.parse(text);
+    const n = base && typeof base === "object" && "n" in base ? base.n : null;
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  } catch {
+    // Torn: it names no end.
+    return null;
+  }
 }
 
 export function readBase(roomId: string): FoldBase | null {

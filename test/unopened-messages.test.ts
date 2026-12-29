@@ -758,9 +758,11 @@ test("an append waits while the base can't be read, and a damaged base doesn't s
   renameSync(`${file}.away`, file);
   expect(appendCache(s.roomId, rows(4, 5, 7))).toBe(true);
   expect(seqs()).toEqual([7]);
-  writeFileSync(file, '{"n":');
-  expect(appendCache(s.roomId, rows(8))).toBe(true);
-  expect(seqs()).toEqual([7, 8]);
+  for (const [at, damaged] of ['{"n":', "{}", '{"n":null}', '{"n":-1}', '{"n":"9"}', "null"].entries()) {
+    writeFileSync(file, damaged);
+    expect(appendCache(s.roomId, rows(8 + at))).toBe(true);
+    expect(seqs().at(-1)).toBe(8 + at);
+  }
 });
 
 test("a listener saves what it heard while its own key was away with the next message", async () => {
