@@ -30,7 +30,7 @@ describe("the orchestrator's chat kept to it and people", () => {
     const base = { v: 1 as const, id: "x", from: "jon", body: "", ts: 1, sig: "s", pk: "p" };
     expect(wellFormed({ ...base, kind: "event", ev: { op: "main.lead.set", on: true } })).toBe(true);
     expect(wellFormed({ ...base, kind: "event", ev: { op: "main.lead.set", on: "yes" } })).toBe(false);
-    expect(describeEvent(await on())).toContain("coordinator");
+    expect(describeEvent(await on())).toContain("orchestrator");
   });
 
   test("off by default: any agent posts in the orchestrator's chat", async () => {
