@@ -176,6 +176,12 @@ pub enum Change<'a> {
     DropBase,
 }
 
+pub(super) struct OnDisk {
+    pub covered: i64,
+    pub rows: BTreeSet<i64>,
+    pub noted: BTreeMap<i64, i64>,
+}
+
 const OTHERS: i64 = 0;
 const OURS: i64 = 1;
 
@@ -595,12 +601,14 @@ impl Store {
         })
     }
 
-    pub(super) fn kept_seqs(&self, room: &str) -> Result<(i64, BTreeSet<i64>)> {
+    pub(super) fn on_disk(&self, room: &str) -> Result<OnDisk> {
         self.with(|db| {
             let tx = db.transaction()?;
-            let mut kept = saved_seqs(&tx, room)?;
-            kept.extend(read_unopened(&tx, room)?.into_keys());
-            Ok((saved_base(&tx, room)?, kept))
+            Ok(OnDisk {
+                covered: saved_base(&tx, room)?,
+                rows: saved_seqs(&tx, room)?,
+                noted: read_unopened(&tx, room)?,
+            })
         })
     }
 

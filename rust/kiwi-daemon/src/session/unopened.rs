@@ -104,12 +104,13 @@ impl Session {
         if self.owes_disk() {
             return true;
         }
-        let Ok((covered, kept)) = store.kept_seqs(&self.access.room) else {
+        let Ok(disk) = store.on_disk(&self.access.room) else {
             return true;
         };
+        let waits = self.unopened.waiting.keys().copied();
         let mut lost = self.held_seqs();
-        lost.extend(self.unopened.waiting.keys());
-        lost.retain(|seq| !kept.contains(seq));
+        lost.extend(waits.filter(|seq| !disk.noted.contains_key(seq)));
+        lost.retain(|seq| !disk.rows.contains(seq));
         if lost.is_empty() {
             return false;
         }
@@ -118,9 +119,9 @@ impl Session {
         let (Ok(cursor), Ok(seen)) = (cursor, seen) else {
             return true;
         };
-        let read_to = cursor.unwrap_or(covered);
+        let read_to = cursor.unwrap_or(disk.covered);
         lost.iter()
-            .any(|seq| *seq > covered || (*seq > read_to && !seen.contains(seq)))
+            .any(|seq| *seq > disk.covered || (*seq > read_to && !seen.contains(seq)))
     }
 
     fn held_seqs(&self) -> BTreeSet<i64> {
@@ -460,12 +461,58 @@ mod tests {
     }
 
     fn letter(ch: &Channel, seq: i64) -> Value {
-        let ev =
-            json!({"op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA"});
+        event(
+            ch,
+            seq,
+            json!({"op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA"}),
+        )
+    }
+
+    fn event(ch: &Channel, seq: i64, ev: Value) -> Value {
+        sealed(ch, ch.access.key(0).unwrap(), seq, ev)
+    }
+
+    fn sealed(ch: &Channel, key: &str, seq: i64, ev: Value) -> Value {
         let p = json!({"v": 1, "id": format!("m{seq}"), "from": "ash", "kind": "event", "body": "", "ts": 1, "ev": ev});
         let p = Value::Object(ch.ash.sign(p.as_object().unwrap()).unwrap());
-        let s = kiwi_proto::crypto::seal(ch.access.key(0).unwrap(), "ROOM", &p, false).unwrap();
+        let s = kiwi_proto::crypto::seal(key, "ROOM", &p, false).unwrap();
         json!({"seq": seq, "ts": 1000 + seq, "iv": s.iv, "ct": s.ct})
+    }
+
+    #[tokio::test]
+    async fn another_agents_note_does_not_stand_for_a_message_only_this_session_holds() {
+        let private =
+            json!({"op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA"});
+        for tail in [None, Some(private)] {
+            let ch = Channel::new().await;
+            let mut later = ch.served.lock().unwrap().envs.split_off(1);
+            later.truncate(1);
+            let mut wren = ch.seat(&ch.access.id, true);
+            let mut crow = ch.seat(&ch.crow, false);
+            ch.read(&mut wren).await;
+            ch.read(&mut crow).await;
+            let hidden = tail.is_some();
+            for ev in tail {
+                later[0] = sealed(&ch, &ch.newer, 2, ev);
+                later[0]["e"] = json!(1);
+            }
+            ch.served.lock().unwrap().envs.extend(later);
+            let trigger = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+            trigger(
+                "CREATE TRIGGER fails BEFORE INSERT ON log
+                 BEGIN SELECT RAISE(ABORT, 'disk'); END",
+            );
+            assert_eq!(ch.read(&mut wren).await.is_empty(), hidden);
+            assert_eq!(wren.reader.letters.contains_key(&2), hidden);
+            trigger("DROP TRIGGER fails");
+            assert!(ch.read(&mut crow).await.is_empty());
+            assert_eq!((ch.noted(), ch.saved()), (vec![(2, 1)], vec![1]));
+            assert!(rests(&ch, &mut crow));
+            assert!(!rests(&ch, &mut wren));
+            ch.read(&mut wren).await;
+            assert_eq!(ch.saved(), [1, 2]);
+            assert!(rests(&ch, &mut wren));
+        }
     }
 
     #[tokio::test]
@@ -521,7 +568,8 @@ mod tests {
         let ch = Channel::new().await;
         let settings = |on: bool, at: i64| {
             let o = json!({"what": "channel-settings", "room": "ROOM", "at": at,
-                "hold": {"on": on, "note": "wait", "since": 100}});
+                "hold": {"on": on, "note": "wait", "since": 100},
+                "rooms": {"list": [], "since": 100}});
             let o = Value::Object(ch.ash.sign(o.as_object().unwrap()).unwrap());
             let s = kiwi_proto::crypto::seal(ch.access.key(0).unwrap(), "ROOM", &o, false).unwrap();
             json!({"blobs": true, "settings": {"e": 0, "iv": s.iv, "ct": s.ct}})
@@ -538,6 +586,13 @@ mod tests {
         assert!(rests(&ch, &mut wren));
         info(Value::Null);
         assert!(held(&mut wren).await.is_some());
+        info(settings(false, 0));
+        let leave = event(&ch, 4, json!({"op": "room.leave", "room": "r1"}));
+        ch.served.lock().unwrap().envs.push(leave);
+        ch.asked("");
+        assert!(held(&mut wren).await.is_some());
+        assert!(ch.asked("members") > 0);
+        assert!(wren.rooms_floor.clone().flatten().is_some());
         info(settings(false, 2));
         assert!(held(&mut wren).await.is_none());
     }

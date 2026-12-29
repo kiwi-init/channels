@@ -767,8 +767,12 @@ impl Session {
             .and_then(|o| o.get("compress"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let renew = std::mem::take(&mut self.floors_old) && o.is_some();
-        if again || renew || self.rooms_floor.is_none() {
+        let told =
+            matches!(self.rooms_floor, Some(Some(_))) || matches!(self.guard_floor, Some(Some(_)));
+        let unsure = self.floors_old && told && o.is_none();
+        let renew = self.floors_old && !unsure;
+        self.floors_old = unsure;
+        if self.rooms_floor.is_none() || (again || renew) && !unsure {
             self.rooms_floor = Some(o.as_ref().and_then(kiwi_core::settings::rooms));
         }
         if renew || self.guard_floor.is_none() {
