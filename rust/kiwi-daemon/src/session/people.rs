@@ -169,6 +169,7 @@ pub fn wipe_channel(home: &Path, store: &Store, alias: &str) -> Result<bool, Str
         files.dir(&docs_dir(home, room));
     }
     files.dir(&cursor_dir(home, alias));
+    store.drop_waits(alias, None);
     files.all_gone().map(|()| kept)
 }
 
@@ -234,6 +235,7 @@ pub fn forget_member(home: &Path, store: &Store, alias: &str, name: &str) -> Res
             }
         }
     })?;
+    store.drop_waits(alias, Some(name));
     files.all_gone().map(|()| false).map_err(but)
 }
 

@@ -122,6 +122,8 @@ const words = {
   "v2.new.start.title": "Start this channel's orchestrator",
   "v2.new.start.failed": "The orchestrator didn't start: {why}",
   "v2.new.start": "Start orchestrator",
+  "v2.start.card.note": "Start one to plan the work and answer you here.",
+  "v2.start.card.away": "Put away",
   "v2.new.start.cancel": "Cancel",
   "v2.message.coordinator.plain": "Tell your orchestrator what you want",
   "v2.new.start.late": "it hasn't joined after 3 minutes. Its log in ~/.kiwi/agents/logs says why.",

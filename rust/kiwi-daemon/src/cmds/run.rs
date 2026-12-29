@@ -146,6 +146,7 @@ pub(crate) fn forget_for_good(shared: &Shared, alias: &str, name: &str) -> (Turn
         }
     });
     clear_claim(home, alias, name);
+    shared.store.drop_waits(alias, Some(name));
     (turn, was_stopped)
 }
 
