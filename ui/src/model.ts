@@ -351,6 +351,7 @@ export interface Direct {
   unread: number
   last: number
   seen?: number
+  asideSeen?: number
   membersOnly?: true
   doc?: string
 }

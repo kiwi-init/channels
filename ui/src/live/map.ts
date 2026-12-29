@@ -101,7 +101,7 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
-import { ASIDE_FROM, asideIn, type AsideOf } from "~/live/aside"
+import { asideIn, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { seenAt } from "@kiwi/app/threads.ts"
@@ -334,12 +334,13 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
   const unread = new Map<string, number>()
   const marks = new Map<string, number>()
+  const asides = new Map<string, number>()
   for (const m of messages) {
     const place = state.placeOf.get(m.seq)
     if (place?.kind !== "dm" || !place.with.includes(me) || ignored(state.trust.get(m.seq))) continue
@@ -363,7 +364,8 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     const mark = seenAt(seen, placeKey(dmPlace(me, other)))
     at.set(other, Math.max(at.get(other) ?? 0, m.ts))
     marks.set(other, mark)
-    if (m.seq > Math.max(mark, seen[ASIDE_FROM] ?? 0)) unread.set(other, (unread.get(other) ?? 0) + 1)
+    asides.set(other, Math.max(mark, asidesFrom))
+    if (m.seq > Math.max(mark, asidesFrom)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue
@@ -373,7 +375,16 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
   return [...at]
     .map(([name, last]) => {
       const doc = dmDocOf(state, seat, name)
-      return { with: name, unread: unread.get(name) ?? 0, last, seen: marks.get(name) ?? 0, ...(membersOnly.has(name) ? { membersOnly: true as const } : {}), ...(doc ? { doc } : {}) }
+      const asideSeen = asides.get(name)
+      return {
+        with: name,
+        unread: unread.get(name) ?? 0,
+        last,
+        seen: marks.get(name) ?? 0,
+        ...(asideSeen === undefined ? {} : { asideSeen }),
+        ...(membersOnly.has(name) ? { membersOnly: true as const } : {}),
+        ...(doc ? { doc } : {}),
+      }
     })
     .sort((a, b) => b.last - a.last)
 }

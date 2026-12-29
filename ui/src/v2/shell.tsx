@@ -35,7 +35,7 @@ import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
-import { agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
+import { agentAlso, agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
 import type { Said } from "~/v2/session-rows"
 import { useShown } from "~/live/shown"
 import { useStepKeys } from "~/v2/step-keys"
@@ -818,7 +818,7 @@ export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | nul
   useFirstAsk(channel, seat.kind === "filled")
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
   const seen = direct ? channel.directs.find((d) => d.with === direct.with)?.seen : undefined
-  const also = useMemo((): Also | null => (direct ? { has: (m) => sameWhere(m.where, direct), seen } : null), [direct, seen])
+  const also = useMemo((): Also | null => (direct ? { has: (m) => sameWhere(m.where, direct), seen: () => seen } : null), [direct, seen])
   useReadDirect(channel, direct)
   if (seat.kind === "empty" && hasChat(channel))
     return (
@@ -890,11 +890,9 @@ function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | un
 
 function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
   const people = channel.people
-  const seen = channel.directs.find((d) => d.with === person.name)?.seen
-  const also = useMemo((): Also => {
-    const humans = new Set(people.filter((p) => p.kind === "human").map((p) => p.name))
-    return { has: (m) => isLeadChat(m.where) && !m.system && (m.aside === person.name || (humans.has(m.from) && !!m.to?.includes(person.name))), seen }
-  }, [people, person.name, seen])
+  const seen = channel.directs.find((d) => d.with === person.name)?.asideSeen
+  const general = channel.rooms.find((r) => r.id === GENERAL.room)?.seen
+  const also = useMemo(() => agentAlso(people, person.name, seen, general), [people, person.name, seen, general])
   return <AgentChat channel={channel} jump={jump} person={person} where={where} also={also} placeholder={t("v2.step.message", { name: shown(person) })} />
 }
 

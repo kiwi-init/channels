@@ -6,8 +6,6 @@ import { v2Wanted } from "~/v2/flag"
 
 export type AsideOf = (m: Wire) => string | undefined
 
-export const ASIDE_FROM = "aside"
-
 export const keepsApart = (): boolean => typeof location !== "undefined" && v2Wanted()
 
 function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: number) => boolean {

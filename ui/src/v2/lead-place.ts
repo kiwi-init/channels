@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react"
 
+import type { Also } from "~/chat/conversation"
 import type { Places } from "~/chat/search-box"
 import { t } from "~/i18n/i18n"
 import { memberOf, type Channel, type Message, type Person, type Where } from "~/model"
@@ -21,6 +22,14 @@ export function agentAt(channel: Led & Pick<Channel, "former">, where: Where): P
   if (isLeadChat(where)) return leadDirect(channel) ? coordinatorOf(channel) : undefined
   const who = where.kind === "dm" ? memberOf(channel, where.with) : undefined
   return who?.kind === "agent" && !who.you ? who : undefined
+}
+
+export function agentAlso(people: readonly Person[], agent: string, asideSeen: number | undefined, generalSeen: number | undefined): Also {
+  const humans = new Set(people.filter((p) => p.kind === "human").map((p) => p.name))
+  return {
+    has: (m) => isLeadChat(m.where) && !m.system && (m.aside === agent || (humans.has(m.from) && !!m.to?.includes(agent))),
+    seen: (m) => (m.aside ? asideSeen : generalSeen),
+  }
 }
 
 export function placeIn(channel: Led | null | undefined, where: Where): Where {

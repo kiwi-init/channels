@@ -18,8 +18,8 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
-import { roomSeenKey } from "@kiwi/app/rooms.ts"
-import { ASIDE_FROM, asideIn, keepsApart } from "~/live/aside"
+import { asideIn, keepsApart } from "~/live/aside"
+import { settleAsides, useAsidesFrom } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
@@ -244,7 +244,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     ),
     idOf
   )
-  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf), [state, messages, me, seen, asideOf]))
+  const asidesAt = useAsidesFrom(roomId) ?? Number.POSITIVE_INFINITY
+  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt), [state, messages, me, seen, asideOf, asidesAt]))
   const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const tasks = useMemo(
     () =>
@@ -637,13 +638,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (!firstVisit.current || !messages.length) return
     firstVisit.current = false
-    markSeenIn(roomId, { ...firstMarks(state, messages, me), [ASIDE_FROM]: messages.at(-1)?.seq ?? 1 })
+    markSeenIn(roomId, firstMarks(state, messages, me))
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (firstVisit.current || !apart || seen[ASIDE_FROM] !== undefined) return
-    markSeenIn(roomId, { [ASIDE_FROM]: Math.max(1, seen[roomSeenKey(GENERAL_ROOM)] ?? 0) })
-  }, [apart, seen, roomId])
+    if (!firstVisit.current) settleAsides(roomId, apart)
+  }, [apart, messages, roomId])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))

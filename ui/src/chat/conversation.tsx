@@ -61,7 +61,7 @@ type Gap = ComponentType<{ after: string; from: number; to: number | null; empty
 
 export interface Also {
   has: (m: Message) => boolean
-  seen: number | undefined
+  seen: (m: Message) => number | undefined
 }
 
 interface Span {
@@ -173,10 +173,10 @@ const seenOf = (channel: Channel, where: Where): number | undefined =>
 
 export const shows = (where: Where, also: Also | null, m: Message): boolean => sameWhere(m.where, where) || !!also?.has(m)
 
-function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
+export function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
   const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
-  const aside = also?.seen ?? Number.POSITIVE_INFINITY
-  return (m) => shows(where, also, m) && m.seq > (sameWhere(m.where, where) ? here : aside) && m.from !== channel.you && !m.system && !m.leftOut
+  const readTo = (m: Message) => (sameWhere(m.where, where) ? here : (also?.seen(m) ?? Number.POSITIVE_INFINITY))
+  return (m) => shows(where, also, m) && m.seq > readTo(m) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
 function firstUnreadIn(channel: Channel, where: Where, also: Also | null, flat: boolean): number | undefined {

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
-import { shows } from "~/chat/conversation"
-import type { Message, Person, Where } from "~/model"
+import { shows, unreadIn } from "~/chat/conversation"
+import type { Channel, Message, Person, Where } from "~/model"
 import { navigate, sameWhere, startNav } from "~/nav"
 import { personGo } from "~/person-go"
-import { agentAt, agentGo, chatOf, leadDirect, LEAD_CHAT, placeIn, placesIn } from "~/v2/lead-place"
+import { agentAlso, agentAt, agentGo, chatOf, leadDirect, LEAD_CHAT, placeIn, placesIn } from "~/v2/lead-place"
 
 const person = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "agent", owner: false, you: false, presence: "online", lastSeen: 0, joined: 0, messages: 0, ...more })
 const people = [person("jow", { kind: "human", you: true }), person("maya", { kind: "human" }), person("atlas"), person("win")]
@@ -39,11 +39,23 @@ describe("the orchestrator has one chat", () => {
   })
 
   test("its chat shows your direct messages with it, and no other direct messages", () => {
-    const seen = (where: Where) => shows(LEAD_CHAT, { has: (m) => sameWhere(m.where, leadDirect(channel)!), seen: 0 }, { where } as Message)
+    const seen = (where: Where) => shows(LEAD_CHAT, { has: (m) => sameWhere(m.where, leadDirect(channel)!), seen: () => 0 }, { where } as Message)
     expect(seen(LEAD_CHAT)).toBe(true)
     expect(seen(dm("atlas"))).toBe(true)
     expect(seen(dm("win"))).toBe(false)
     expect(seen({ kind: "theirs", between: ["atlas", "maya"] })).toBe(false)
+  })
+
+  test("opening an agent's chat marks as new only what is new there", () => {
+    const at = (seq: number, from: string, more: Partial<Message> = {}) => ({ seq, from, where: LEAD_CHAT, ...more }) as Message
+    const here = { ...channel, rooms: [], directs: [{ with: "win", unread: 0, last: 0, seen: 10, asideSeen: 30 }] } as unknown as Channel
+    const fresh = unreadIn(here, dm("win"), agentAlso(people, "win", 30, 35))
+    expect(fresh(at(20, "win", { aside: "win" }))).toBe(false)
+    expect(fresh(at(31, "win", { aside: "win" }))).toBe(true)
+    expect(fresh(at(20, "win", { where: dm("win") }))).toBe(true)
+    expect(fresh(at(34, "maya", { to: ["win"] }))).toBe(false)
+    expect(fresh(at(36, "maya", { to: ["win"] }))).toBe(true)
+    expect(fresh(at(36, "maya", { to: ["atlas"] }))).toBe(false)
   })
 
   test("an agent that left keeps its chat, with what it wrote", () => {

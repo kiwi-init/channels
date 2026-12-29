@@ -4,7 +4,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import type { Event, Message as Wire, Payload } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 
-import { ASIDE_FROM, asideIn } from "~/live/aside"
+import { asideIn } from "~/live/aside"
 import { directsOf, leftOutOf, messagesOf, roomsOf } from "~/live/map"
 import { lastIn, seenKeyOf } from "~/live/seen-place"
 import { spotOf } from "~/live/pictures"
@@ -71,11 +71,13 @@ describe("what another agent posted where the orchestrator reads is in that agen
     const state = { ...fold(log, roster), lead: "owl" }
     const asideOf = asideIn(state, log)
     const [old, fresh, lead] = log.map((m) => m.seq) as [number, number, number]
-    const unread = (seen: Record<string, number>) => [roomsOf(state, log, "jon", seen, 0, asideOf)[0]?.unread, directsOf(state, log, "jon", seen, asideOf).find((d) => d.with === "win")?.unread]
+    const direct = (seen: Record<string, number>, from: number) => directsOf(state, log, "jon", seen, asideOf, from).find((d) => d.with === "win")
+    const unread = (seen: Record<string, number>, from = 0) => [roomsOf(state, log, "jon", seen, 0, asideOf)[0]?.unread, direct(seen, from)?.unread]
     expect(unread({})).toEqual([1, 2])
-    expect(unread({ [ASIDE_FROM]: old })).toEqual([1, 1])
+    expect(unread({}, old)).toEqual([1, 1])
+    expect(direct({}, old)).toMatchObject({ seen: 0, asideSeen: old })
     expect(lastIn(log, state, "jon", { kind: "room", room: "general" }, asideOf)).toBe(lead)
-    expect(unread({ main: lead, [ASIDE_FROM]: old })).toEqual([0, 1])
+    expect(unread({ main: lead }, old)).toEqual([0, 1])
     const win = { kind: "dm", with: "win" } as const
     expect(lastIn(log, state, "jon", win, asideOf)).toBe(fresh)
     expect(unread({ [seenKeyOf(state, win, "jon")]: fresh })).toEqual([1, 0])
