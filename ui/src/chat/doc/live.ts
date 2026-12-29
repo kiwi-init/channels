@@ -10,7 +10,7 @@ import { mirrorAware } from "@kiwi/core/doc/pipe.ts"
 import type { DocBlockRef } from "@kiwi/core/protocol.ts"
 import type { DocEvent, WireError } from "../../../../desktop/src/bridge.ts"
 import { filesOf, withoutPictures } from "~/chat/doc/files-of"
-import { giveBackBlock } from "~/chat/doc/give-back"
+import { docChanged, giveBackBlock } from "~/chat/doc/give-back"
 import { madeHere, thisWindow, type MadeLines } from "~/chat/doc/made"
 import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
@@ -195,7 +195,8 @@ export class LiveDoc implements Shared {
         for (const u of this.unposted.splice(0)) this.post(u.b, u.fromBox, u.line)
         return
       case "Update":
-        return Y.applyUpdate(this.doc, fromB64url(e.u), PIPE)
+        Y.applyUpdate(this.doc, fromB64url(e.u), PIPE)
+        return docChanged()
       case "Aware":
         return mirrorAware(this.awareness, e.u, PIPE)
       case "Ready":

@@ -16,7 +16,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, takeBack, unsentToDraft } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, retryIn, settleGone, takeBack, unsentToDraft } from "~/live/unsent"
 import { useResend, useUnsent } from "~/live/use-unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
@@ -45,7 +45,7 @@ import { dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
 import { backWords, composerKey, giveBack } from "~/chat/drafts"
-import { giveBackBlock } from "~/chat/doc/give-back"
+import { giveBackBlock, onDocChange, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
@@ -293,7 +293,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const mine = useMemo(() => new Set(pending.some((p) => p.failed !== undefined && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
-  const unsent = useMemo(() => landedOut(pending, mine), [pending, mine])
+  const unsent = useMemo(() => landedOut(pending, mine).filter((p) => !p.gone), [pending, mine])
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
@@ -497,8 +497,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
   const dmHere = useCallback((where: Where) => dmNow({ me, people: channel.people, roster, settled: loaded, state }, where), [me, channel.people, roster, loaded, state])
 
-  const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock), [roomId])
+  const toDraft = useCallback((key: number) => unsentToDraft(roomId, key, giveBackBlock, takeOutBlock), [roomId])
   const retry = useCallback((key: number): Promise<number> => retryIn(roomId, key, post, giveBackBlock), [roomId, post])
+  useEffect(() => {
+    const settle = () => settleGone(roomId, takeOutBlock)
+    settle()
+    return onDocChange(settle)
+  }, [roomId])
   useResend(roomId, connection === "live", retry, mine)
 
   const run = useMemo(

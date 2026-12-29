@@ -136,9 +136,20 @@ export function landedOut(list: Pending[], landed: ReadonlySet<string>): Pending
 
 const dropUnsent = (room: string, key: number): Pending[] => changeUnsent(room, (list) => list.filter((p) => p.key !== key))
 
-export function unsentToDraft(room: string, key: number, giveBack: (block: string) => boolean): void {
+function dropLine(room: string, p: Pending, takeOut: (block: string) => boolean): void {
+  const rest = (list: Pending[]) => list.filter((x) => x.key !== p.key)
+  const settled = !p.block || takeOut(p.block.id)
+  changeUnsent(room, (list) => (settled ? rest(list) : [...rest(list), { ...p, failed: p.failed ?? "", held: true, gone: true }]))
+}
+
+export function settleGone(room: string, takeOut: (block: string) => boolean): void {
+  for (const p of unsentIn(room).filter((x) => x.gone)) dropLine(room, p, takeOut)
+}
+
+export function unsentToDraft(room: string, key: number, giveBack: (block: string) => boolean, takeOut: (block: string) => boolean): void {
   const p = unsentIn(room).find((x) => x.key === key)
-  if (p?.block && !p.held && !giveBack(p.block.id)) changeUnsent(room, (list) => list.map((x) => (x.key === key ? { ...x, held: true as const } : x)))
+  if (p?.held) return dropLine(room, p, takeOut)
+  if (p?.block && !giveBack(p.block.id)) changeUnsent(room, (list) => list.map((x) => (x.key === key ? { ...x, held: true as const } : x)))
   else dropUnsent(room, key)
 }
 

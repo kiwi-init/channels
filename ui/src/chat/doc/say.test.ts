@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import * as Y from "yjs"
 import { Awareness } from "y-protocols/awareness"
-import { blocksOf, mediaOfBlock, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
+import { blocksOf, markPosted, mediaOfBlock, newBlock, type BlockMedia } from "@kiwi/core/doc/blocks.ts"
 import { heldPipe } from "@kiwi/core/doc/held-pipe.ts"
 import { DOC_LEVEL, raiseWriterFloor } from "@kiwi/core/doc/level.ts"
 import { pipeDoc } from "@kiwi/core/doc/pipe.ts"
 
 import type { DocEvent } from "../../../../desktop/src/bridge.ts"
 import { changeBlock } from "~/chat/doc/change-block"
-import { giveBackBlock } from "~/chat/doc/give-back"
+import { changeUnsent, settleGone, unsentIn } from "~/live/unsent"
+import { giveBackBlock, onDocChange, takeOutBlock } from "~/chat/doc/give-back"
 import { startUpload } from "~/chat/doc/uploads"
 import { LiveDoc, type OpenDoc, type Poster } from "~/chat/doc/live"
 import { putAll, type DocMedia } from "~/chat/doc/media"
@@ -173,6 +174,23 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       ["from the box", a],
       ["from the doc", a],
     ])
+    live.destroy()
+  })
+
+  test("a line deleted while its doc was closed is taken out when its block arrives, also after the doc was ready", async () => {
+    const host = new Y.Doc()
+    const { id } = newBlock(host, "text", "jow", "ship it")
+    newBlock(host, "text", "jow", "stays")
+    markPosted(host, id)
+    changeUnsent("say-room", () => [{ key: 3, where: { kind: "room", room: "general" }, text: "ship it", at: 1, failed: "no", held: true, gone: true, block: { th: "th1", id } }])
+    const off = onDocChange(() => settleGone("say-room", takeOutBlock))
+    const live = new LiveDoc(relayOf(host), undefined, () => {}, poster("jow", []))
+    expect(live.isReady).toBe(true)
+    live.want("th1")
+    await wait(5)
+    for (const doc of [live.doc, host]) expect(lines(doc)).toEqual(["stays"])
+    expect(unsentIn("say-room")).toEqual([])
+    off()
     live.destroy()
   })
 
