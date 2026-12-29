@@ -379,6 +379,54 @@ test("past the limit the history is trimmed for real, and the message can still 
   expect(await read(one + WAITS_BEHIND + 1)).toEqual({ noted: [], rows: 300, one: "one" });
 });
 
+test("an agent still running does not put a note back after another one trimmed past it, and still waits itself", async () => {
+  const one = await s.ownerCh.send("one");
+  const two = await s.ownerCh.send("two");
+  await s.ownerCh.send("three");
+  await reader(wren).read();
+  const rows = readCache(s.roomId).filter((m) => m.seq !== two);
+  const row = rows.find((m) => m.seq === one);
+  if (!row) throw new Error("the message was not saved");
+  changeCache(s.roomId, { kind: "replay", head: two + 1, messages: rows });
+  noteUnopened(s.roomId, [[two, 9]], []);
+  const running = reader(wren);
+  await running.read();
+  expect([...running.session.ch.unopened.keys()]).toEqual([two]);
+
+  const head = two + WAITS_BEHIND + 1;
+  const later = Array.from({ length: 900 }, (_, i) => ({ ...row, id: `later-${i}`, body: `later ${i}`, seq: head - 899 + i }));
+  changeCache(s.roomId, { kind: "replay", head, messages: [...rows, ...later] });
+  await reader(finch).read();
+  expect(readUnopened(s.roomId)).toEqual([]);
+
+  await running.read();
+  await running.read();
+  expect(readUnopened(s.roomId)).toEqual([]);
+  expect([...running.session.ch.unopened.keys()]).toEqual([two]);
+  Object.assign(running.session.ch.access.keys, { 9: running.session.ch.access.keys["0"] });
+  expect(await running.read()).toContain("two");
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+test("a trim that can't write its base leaves the note and the history", async () => {
+  const last = await s.ownerCh.send("one");
+  await reader(wren).read();
+  const [row] = readCache(s.roomId).filter((m) => m.seq === last);
+  if (!row) throw new Error("the message was not saved");
+  const head = last + WAITS_BEHIND + 1;
+  changeCache(s.roomId, { kind: "replay", head, messages: [{ ...row, seq: head }] });
+  noteUnopened(s.roomId, [[last, 9]], []);
+  const base = join(home, "cache", `${s.roomId}.jsonl.base`);
+  mkdirSync(join(base, "full"), { recursive: true });
+  const trim = () => changeCache(s.roomId, { kind: "trim", base: { n: last } as FoldBase });
+  expect(trim).toThrow();
+  expect(readUnopened(s.roomId)).toEqual([[last, 9]]);
+  expect(saved()).toEqual(["one"]);
+  rmSync(base, { recursive: true });
+  expect(trim()).toBe(true);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
 test("the limit goes by the shared note, also for an agent that let go of the message itself", async () => {
   await s.ownerCh.send("one");
   const late = reader(wren);

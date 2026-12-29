@@ -81,6 +81,7 @@ export class SessionState {
   private unreadDroppedTo = 0;
   private readonly noted = new Set<number>();
   private readonly settled = new Set<number>();
+  private readonly trimmedPast = new Set<number>();
   private keysAskedAt = -Infinity;
   readonly opened: number;
   readonly retryMs: number = KEYS_AGAIN_MS;
@@ -159,7 +160,7 @@ export class SessionState {
   });
 
   protected readonly noteWaiting = Effect.fn("AgentSession.noteWaiting")({ self: this }, function* (this: SessionState) {
-    const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
+    const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq) && !this.trimmedPast.has(seq));
     if (!waiting.length) return true;
     if (!(yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, []))) return false;
     for (const [seq] of waiting) this.noted.add(seq);
@@ -196,7 +197,9 @@ export class SessionState {
     const gone = new Set([...this.ch.unopened.keys()].filter((seq) => this.noted.has(seq) && !still.has(seq)));
     if (!gone.size) return [];
     for (const seq of gone) this.noted.delete(seq);
-    const rows = (yield* cache.load(this.cfg.roomId)).log.filter((m) => gone.has(m.seq));
+    const { log, base } = yield* cache.load(this.cfg.roomId);
+    const rows = log.filter((m) => gone.has(m.seq));
+    for (const seq of gone) if (seq <= (base?.n ?? 0)) this.trimmedPast.add(seq);
     for (const m of rows) this.settle(m.seq);
     return rows;
   });

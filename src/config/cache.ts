@@ -241,10 +241,10 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
         const expired = (log.at(-1)?.seq ?? 0) - WAITS_BEHIND;
         const passed = [...waiting.keys()].filter((seq) => seq <= change.base.n);
         if (passed.some((seq) => seq >= expired)) return false;
-        putWaiting(path, waiting, passed);
         putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
+        if (passed.length) putWaiting(path, waiting, passed);
         return true;
       }
       case "keepBase":
