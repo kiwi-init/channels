@@ -290,6 +290,11 @@ const COMMANDS: Readonly<Record<string, Partial<Person>>> = {
 const withCommands = (c: Channel): Channel => ({ ...c, people: c.people.map((p) => ({ ...p, ...COMMANDS[p.name] })) })
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
 
+const withMarks = (c: Channel): Channel => {
+  const marked = withLead(withSpecs(c, false, true), LEAD_OFF)
+  return { ...marked, people: marked.people.map((p) => (p.name === "sumi" ? { ...p, activity: { state: "idle" as const, limit: "Kimi's weekly limit is used up until Monday 09:00." } } : p)) }
+}
+
 function withStoppedLead(c: Channel): Channel {
   const at = Date.now() - 6 * 60_000
   const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
@@ -573,6 +578,7 @@ export type Scenario =
   | "lead-stopped"
   | "lead-busy"
   | "agent-session"
+  | "rail-marks"
   | "lead-session"
   | "lead-rest"
   | "agent-command"
@@ -783,71 +789,73 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                       ? withCompact(DEMO_CHANNEL, scenario === "compacted")
                                       : scenario === "specs-behind"
                                         ? behindOf(withSpecs(DEMO_CHANNEL, false))
-                                        : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
-                                          ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
-                                          : scenario === "forgotten-computer"
-                                            ? {
-                                                ...DEMO_CHANNEL,
-                                                asks: [
-                                                  {
-                                                    kind: "join" as const,
-                                                    id: "join-dudu",
-                                                    at: Date.now() - 30 * 60_000,
-                                                    name: "dudu",
-                                                    who: "agent" as const,
-                                                    harness: "claude" as const,
-                                                    runs: "Claude Code · claude-opus-5-5",
-                                                    machine: "MacBook-Pro-de-Davi",
-                                                    sponsor: "harry",
-                                                    revoked: true as const,
-                                                    said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
-                                                    code: "604-218",
-                                                  },
-                                                  ...DEMO_CHANNEL.asks,
-                                                ],
-                                              }
-                                            : scenario === "invite-failed"
+                                        : scenario === "rail-marks"
+                                          ? withMarks(DEMO_CHANNEL)
+                                          : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
+                                            ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
+                                            : scenario === "forgotten-computer"
                                               ? {
                                                   ...DEMO_CHANNEL,
                                                   asks: [
                                                     {
                                                       kind: "join" as const,
-                                                      id: "join-quill",
-                                                      at: Date.now() - 5 * 60_000,
-                                                      name: "quill",
+                                                      id: "join-dudu",
+                                                      at: Date.now() - 30 * 60_000,
+                                                      name: "dudu",
                                                       who: "agent" as const,
                                                       harness: "claude" as const,
                                                       runs: "Claude Code · claude-opus-5-5",
-                                                      said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
-                                                      pin: { failed: true as const },
-                                                      code: "317-552",
+                                                      machine: "MacBook-Pro-de-Davi",
+                                                      sponsor: "harry",
+                                                      revoked: true as const,
+                                                      said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
+                                                      code: "604-218",
                                                     },
                                                     ...DEMO_CHANNEL.asks,
                                                   ],
                                                 }
-                                              : scenario === "review-reset"
-                                                ? withReviewReset(DEMO_CHANNEL)
-                                                : scenario === "checkpoints"
-                                                  ? withCheckpoints(DEMO_CHANNEL)
-                                                  : scenario === "task-wait"
-                                                    ? withTaskWait(DEMO_CHANNEL)
-                                                    : scenario === "task-held"
-                                                      ? withHeldStep(DEMO_CHANNEL)
-                                                      : scenario === "lead-duty"
-                                                        ? withLeadDuty(DEMO_CHANNEL)
-                                                        : scenario === "event-runs"
-                                                          ? withEventRuns(DEMO_CHANNEL)
-                                                          : scenario === "own-bubbles"
-                                                            ? withOwnBubbles(DEMO_CHANNEL)
-                                                            : scenario === "signs"
-                                                              ? withSigns(DEMO_CHANNEL)
-                                                              : scenario === "theirs"
-                                                                ? withTheirs(DEMO_CHANNEL)
-                                                                : scenario === "lead-off" || scenario === "lead-busy"
-                                                                  ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
-                                                                  : scenario === "lead-stopped"
-                                                                    ? withStoppedLead(DEMO_CHANNEL)
-                                                                    : DEMO_CHANNEL,
+                                              : scenario === "invite-failed"
+                                                ? {
+                                                    ...DEMO_CHANNEL,
+                                                    asks: [
+                                                      {
+                                                        kind: "join" as const,
+                                                        id: "join-quill",
+                                                        at: Date.now() - 5 * 60_000,
+                                                        name: "quill",
+                                                        who: "agent" as const,
+                                                        harness: "claude" as const,
+                                                        runs: "Claude Code · claude-opus-5-5",
+                                                        said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
+                                                        pin: { failed: true as const },
+                                                        code: "317-552",
+                                                      },
+                                                      ...DEMO_CHANNEL.asks,
+                                                    ],
+                                                  }
+                                                : scenario === "review-reset"
+                                                  ? withReviewReset(DEMO_CHANNEL)
+                                                  : scenario === "checkpoints"
+                                                    ? withCheckpoints(DEMO_CHANNEL)
+                                                    : scenario === "task-wait"
+                                                      ? withTaskWait(DEMO_CHANNEL)
+                                                      : scenario === "task-held"
+                                                        ? withHeldStep(DEMO_CHANNEL)
+                                                        : scenario === "lead-duty"
+                                                          ? withLeadDuty(DEMO_CHANNEL)
+                                                          : scenario === "event-runs"
+                                                            ? withEventRuns(DEMO_CHANNEL)
+                                                            : scenario === "own-bubbles"
+                                                              ? withOwnBubbles(DEMO_CHANNEL)
+                                                              : scenario === "signs"
+                                                                ? withSigns(DEMO_CHANNEL)
+                                                                : scenario === "theirs"
+                                                                  ? withTheirs(DEMO_CHANNEL)
+                                                                  : scenario === "lead-off" || scenario === "lead-busy"
+                                                                    ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
+                                                                    : scenario === "lead-stopped"
+                                                                      ? withStoppedLead(DEMO_CHANNEL)
+                                                                      : DEMO_CHANNEL,
       DEMO_EMPTY,
       scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,

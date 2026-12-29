@@ -465,6 +465,8 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
+    #[cfg(all(test, unix))]
+    clock: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) fn log(line: impl AsRef<str>) {
@@ -590,7 +592,7 @@ impl Daemon {
         }
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
-        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
         drop(starting);
         Ok(Daemon {
@@ -598,6 +600,8 @@ impl Daemon {
             sock,
             stopped,
             _lock: lock,
+            #[cfg(all(test, unix))]
+            clock: Some(_clock),
         })
     }
 

@@ -5,6 +5,7 @@ import { DEMO_HANDLES, navWithDemoHandles, renamedAgents, withDemoHandles } from
 import { useDemo } from "~/demo/provider"
 import { pressCopyOnceReady, refuseCopies } from "~/demo/copy-refused"
 import { DEMO_FROZEN, SHOTS } from "~/demo/shots"
+import { keepColumn } from "~/v2/column"
 import { SceneFrozen } from "~/meadow/settle"
 import { seedThreadDoc } from "~/demo/thread-doc"
 import { docThread } from "@kiwi/core/doc/threads.ts"
@@ -26,6 +27,7 @@ export const demoPrefs: Prefs = { ...DEMO_PREFS, ...look }
 const seeded = shot?.nav?.where
 if (shot?.docs !== undefined && shot.channel && seeded && seeded.kind !== "dm" && seeded.kind !== "theirs") seedThreadDoc(shot.channel, docThread(seeded), shot.docs, shot.streams)
 
+if (shot?.rail) keepColumn({ icons: true, width: 0 })
 if (shot?.wm) document.documentElement.dataset["wm"] = shot.wm
 if (shot?.copyRefused) refuseCopies()
 

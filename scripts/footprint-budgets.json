@@ -166,14 +166,14 @@
       "what": "the app while nothing happens"
     },
     "cpu.working_app_pct": {
-      "max": 15,
+      "max": 5,
       "target": 3,
       "unit": "% of a core",
       "what": "the app and its Electron helpers while 4 agents work",
       "owner": "app"
     },
     "cpu.working_daemon_pct": {
-      "max": 15,
+      "max": 5,
       "target": 2,
       "unit": "% of a core",
       "what": "the daemon while 4 agents work",

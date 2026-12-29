@@ -15,6 +15,9 @@ const MOST: usize = 5_000;
 
 static WRITING: Mutex<()> = Mutex::new(());
 
+#[cfg(test)]
+pub(crate) static AT_A_FILE: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
 pub(crate) fn writing() -> MutexGuard<'static, ()> {
     WRITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -64,6 +67,8 @@ fn prune_asking(
             if held.iter().any(|s| names_session(name, s)) {
                 continue;
             }
+            #[cfg(test)]
+            AT_A_FILE.lock().unwrap().push(home.to_path_buf());
             let _writing = writing();
             let old = folder.read_old(name, now);
             if old.is_some_and(|text| ours(kind, name, &text)) && folder.remove(name) {
