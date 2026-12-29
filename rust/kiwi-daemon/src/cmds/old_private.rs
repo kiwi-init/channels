@@ -678,6 +678,7 @@ mod tests {
             std::fs::write(keys.join("ash.json"), "{}").unwrap();
             if new {
                 std::fs::write(&left[0], "a new history").unwrap();
+                std::fs::write(home.join("cache/LEFT.jsonl.aside"), "another copy").unwrap();
             }
             std::fs::write(home.join("go"), "").unwrap();
             assert!(other.wait().unwrap().success(), "{step}");
@@ -686,7 +687,9 @@ mod tests {
             if new {
                 assert_eq!(list["data"]["copies"].as_array().unwrap().len(), 1);
                 assert_eq!(std::fs::read(&left[0]).unwrap(), b"a new history");
-                let old = home.join("cache/LEFT.jsonl.aside");
+                let other = home.join("cache/LEFT.jsonl.aside");
+                assert_eq!(std::fs::read(other).unwrap(), b"another copy");
+                let old = home.join("cache/LEFT.jsonl.aside.1");
                 assert_eq!(std::fs::read(old).unwrap(), before[0]);
                 assert_eq!(std::fs::read(&left[1]).unwrap(), before[1]);
                 continue;
@@ -697,6 +700,33 @@ mod tests {
                 .map(|f| std::fs::read(f).unwrap_or_default());
             assert_eq!(now, before, "{step}");
             assert_eq!(cached(&k).len(), 5, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_stop_while_a_history_goes_back_leaves_one_file_in_use() {
+        use std::io::Write;
+        let k = Kept::new();
+        let [log, _] = left_behind(&k);
+        let home = k.home.path();
+        let before = std::fs::read_to_string(&log).unwrap();
+        let stopped = other_process(home, "CLEANUP_STOP_AFTER", "taken").wait();
+        assert_eq!(stopped.unwrap().code(), Some(7));
+        let keys = crate::session::people::identity_dir(home, "LEFT");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join("ash.json"), "{}").unwrap();
+        let stopped = other_process(home, "CLEANUP_STOP_AFTER", "linked").wait();
+        assert_eq!(stopped.unwrap().code(), Some(7));
+        assert!(log.exists() && taken(&k).exists());
+        let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        file.write_all(b"new line\n").unwrap();
+        for _ in 0..2 {
+            let list = k.list();
+            assert_eq!(list["data"]["cleanup"], "finished");
+            assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+            let now = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(now, format!("{before}new line\n"));
+            assert_eq!(cached(&k).len(), 5);
         }
     }
 

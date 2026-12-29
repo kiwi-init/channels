@@ -505,23 +505,52 @@ fn taken_path(cache: &Path, id: &str, name: &str) -> PathBuf {
 }
 
 fn put_back(cache: &Path, id: &str, name: &str) -> std::io::Result<()> {
-    let back = match history_room(name) {
+    give_name(&taken_path(cache, id, name), cache, copy_names_for(name))
+}
+
+fn copy_names_for(name: &str) -> impl Iterator<Item = String> {
+    let first = match history_room(name) {
         Some(_) => format!("{name}.aside"),
         None => name.to_string(),
     };
-    std::fs::rename(taken_path(cache, id, name), free_name(cache, &back))
+    let stem = match first.rsplit_once('.') {
+        Some((stem, n)) if n.bytes().all(|b| b.is_ascii_digit()) => stem.to_string(),
+        _ => first.clone(),
+    };
+    std::iter::once(first).chain((1..).map(move |n| format!("{stem}.{n}")))
 }
 
-fn free_name(cache: &Path, name: &str) -> PathBuf {
-    let stem = match name.rsplit_once('.') {
-        Some((stem, n)) if n.bytes().all(|b| b.is_ascii_digit()) => stem,
-        _ => name,
-    };
-    std::iter::once(name.to_string())
-        .chain((1..).map(|n| format!("{stem}.{n}")))
-        .map(|free| cache.join(free))
-        .find(|free| !free.exists())
-        .unwrap_or_else(|| cache.join(name))
+fn give_name(
+    taken: &Path,
+    cache: &Path,
+    names: impl Iterator<Item = String>,
+) -> std::io::Result<()> {
+    for name in names {
+        let to = cache.join(name);
+        match std::fs::hard_link(taken, &to) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !same_file(taken, &to)? {
+                    continue;
+                }
+            }
+            linked => linked?,
+        }
+        step("linked");
+        return std::fs::remove_file(taken);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let is = |p: &Path| std::fs::symlink_metadata(p).map(|m| (m.dev(), m.ino()));
+    Ok(is(a)? == is(b)?)
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    Ok(std::fs::read(a)? == std::fs::read(b)?)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -581,10 +610,8 @@ impl Job {
             if !taken.try_exists()? {
                 continue;
             }
-            match std::fs::hard_link(&taken, cache.join(name)) {
-                Ok(()) => std::fs::remove_file(&taken)?,
-                Err(_) => put_back(cache, &self.id, name)?,
-            }
+            let names = std::iter::once(name.clone()).chain(copy_names_for(name));
+            give_name(&taken, cache, names)?;
         }
         Ok(())
     }
