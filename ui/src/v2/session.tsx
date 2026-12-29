@@ -13,14 +13,14 @@ import { t } from "~/i18n/i18n"
 import type { Key } from "~/i18n/en"
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { day, sameDay, useNow } from "~/kit/time"
+import { day, sameDay, useElapsedNow } from "~/kit/time"
 import { openMessage } from "~/live/open-message"
 import type { Channel, Person, Where } from "~/model"
 import { nickname, shown } from "~/names"
 import { sameWhere, useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { STEP_ICONS } from "~/v2/agent-peek"
-import { nowLine, stepWords } from "~/v2/now-line"
+import { busySince, nowLine, stepWords } from "~/v2/now-line"
 import { blocksOf, SHOWN_STEPS, type Step } from "~/v2/session-rows"
 import { PAGE, useSession } from "~/v2/use-session"
 import { wrote } from "~/words"
@@ -65,12 +65,11 @@ function Opened({ code, agent, id, state }: { code: string; agent: string; id: s
 }
 
 function Spin() {
-  const now = useNow(1000)
-  return <span key={Math.floor(now / 60_000)} className="v2-lead-spin" aria-hidden="true" />
+  return <span className="v2-lead-spin" aria-hidden="true" />
 }
 
 function Since({ at }: { at: number }) {
-  const now = useNow(1000)
+  const now = useElapsedNow(at, true)
   return <span className="v2-step-end num">{tally(now - at)}</span>
 }
 
@@ -145,9 +144,12 @@ export function Told({ text }: { text: string }) {
 }
 
 function Now({ channel, person, doing }: { channel: Channel; person: Person; doing: AgentDoing | undefined }) {
-  const now = useNow(1000)
-  const line = nowLine(stateIn(channel, person), person, doing, now)
+  const state = stateIn(channel, person)
   const background = person.activity?.command?.kind === "waits"
+  const busy = doing ? doing.working : state.kind === "working"
+  const since = busy ? busySince(person, doing) : (doing?.step?.at ?? person.activity?.since)
+  const now = useElapsedNow(since, busy || background, null)
+  const line = nowLine(state, person, doing, now)
   if (!line.busy && !line.trouble && !background) return null
   return (
     <p className={cx("v2-session-now", line.trouble && "is-needs")} data-aside="" aria-live="off">

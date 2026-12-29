@@ -4,7 +4,7 @@ import type { SessionRow, StepDoes } from "@kiwi/core/agent-session.ts"
 
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { stepWords, type NowLine } from "~/v2/now-line"
@@ -75,6 +75,8 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
     let timer: ReturnType<typeof setTimeout> | undefined
     let seen: string | undefined
     const look = async () => {
+      clearTimeout(timer)
+      if (!live || document.hidden) return
       try {
         const got = await ask(code, { agent, limit: ASKED, ...(seen ? { seen } : {}) })
         if (!live) return
@@ -87,12 +89,18 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
         if (!live) return
         setRows((was) => was ?? [])
       }
-      timer = setTimeout(look, LOOK_MS)
+      if (!document.hidden) timer = setTimeout(look, LOOK_MS)
+    }
+    const back = () => {
+      if (document.hidden) clearTimeout(timer)
+      else void look()
     }
     void look()
+    document.addEventListener("visibilitychange", back)
     return () => {
       live = false
       clearTimeout(timer)
+      document.removeEventListener("visibilitychange", back)
     }
   }, [ask, code, agent, hosted])
   return rows
@@ -100,11 +108,12 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
 
 export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: string; agent: string; hosted: boolean; line: NowLine; facts: string[]; box: DOMRect }) {
   const read = useLastRows(code, agent, hosted)
-  const now = useNow(1000)
-  if (!read) return null
-  const rows = lastRows(read)
+  const rows = read ? lastRows(read) : []
   const last = rows.at(-1)
   const running = line.busy && last?.kind === "tool" && last.state === "running"
+  const since = running ? last.at : line.at
+  const now = useElapsedNow(since, line.busy, null)
+  if (!read) return null
   const told = !running && ((line.busy && rows.length > 0) || line.text.length > CUT)
   if (!rows.length && !told && !facts.length) return null
   const below = box.top < innerHeight / 2

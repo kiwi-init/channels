@@ -231,7 +231,7 @@
 .v2-dot.is-working,
 .v2-indicator.is-working {
   background: var(--ink);
-  animation: v2-breathe 2.4s ease-in-out 5;
+  animation: v2-breathe 2.4s steps(4, end) 3;
 }
 
 .v2-dot.is-online,
@@ -612,6 +612,7 @@
 
 .v2-agent-row {
   position: relative;
+  contain: layout style;
 }
 
 .v2-agent-head {
@@ -627,6 +628,7 @@
 .v2-agent-age,
 .v2-pulse-age {
   flex: none;
+  contain: layout style;
   color: var(--ink-3);
   font: 400 var(--t-stamp) / 1.35 var(--ui);
 }
@@ -792,6 +794,7 @@ button.v2-step-line:hover,
 
 .v2-step-end {
   flex: none;
+  contain: layout style;
   font-size: var(--t-stamp);
 }
 
@@ -847,6 +850,7 @@ button.v2-step-line:hover,
 
 .v2-session-now {
   margin-top: 8px;
+  contain: layout style;
   color: var(--ink-2);
 }
 
@@ -4939,7 +4943,7 @@ button.v2-step-line:hover,
 
 .is-working > .v2-lead-dot {
   background: var(--ink);
-  animation: v2-breathe 2.4s ease-in-out 5;
+  animation: v2-breathe 2.4s steps(4, end) 3;
 }
 
 .is-listening > .v2-lead-dot {
@@ -4966,7 +4970,7 @@ button.v2-step-line:hover,
 .is-working > .v2-lead-dot.is-moved {
   animation:
     v2-lead-dot-pop 0.35s var(--glide),
-    v2-breathe 2.4s ease-in-out 0.35s 5;
+    v2-breathe 2.4s steps(4, end) 0.35s 3;
 }
 
 @keyframes v2-lead-dot-pop {
@@ -5006,7 +5010,7 @@ button.v2-step-line:hover,
   border: 1.5px solid currentColor;
   border-top-color: transparent;
   border-radius: 50%;
-  animation: v2-spin 0.8s linear 75;
+  animation: v2-spin 1.6s steps(4, end) 8;
 }
 
 @keyframes v2-spin {
