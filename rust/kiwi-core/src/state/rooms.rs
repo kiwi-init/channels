@@ -72,26 +72,34 @@ fn slugged(s: &str) -> String {
 }
 
 fn earlier_names(ask: i64, text: &str) -> Vec<String> {
-    let mut names = vec![format!("spec-{ask}")];
     let slug = slugged(&spec_title_of(text).unwrap_or_default());
     let slug = slug.trim_matches('-');
     let slug = slug[..slug.len().min(MAX_ROOM_NAME)].trim_end_matches('-');
-    if !slug.is_empty() {
-        let tail = format!("-{ask}");
-        let keep = &slug[..slug.len().min(MAX_ROOM_NAME.saturating_sub(tail.len()))];
-        names.push(slug.to_owned());
-        names.push(format!("{}{tail}", keep.trim_end_matches('-')));
+    if slug.is_empty() {
+        return Vec::new();
     }
-    names
+    let tail = format!("-{ask}");
+    let keep = &slug[..slug.len().min(MAX_ROOM_NAME.saturating_sub(tail.len()))];
+    vec![
+        slug.to_owned(),
+        format!("{}{tail}", keep.trim_end_matches('-')),
+    ]
 }
 
 pub fn no_room(state: &ChannelState, name_or_id: &str) -> String {
     let lower = js::lower(typed_room(name_or_id));
     let mut asks: Vec<i64> = state
-        .specs
+        .rooms
         .values()
-        .filter(|s| s.room.is_some() && earlier_names(s.ask, &s.text).contains(&lower))
-        .map(|s| s.ask)
+        .filter_map(|r| r.spec.map(|ask| (ask, &r.name)))
+        .filter(|(ask, name)| {
+            **name == lower
+                || state
+                    .specs
+                    .get(ask)
+                    .is_some_and(|s| earlier_names(*ask, &s.text).contains(&lower))
+        })
+        .map(|(ask, _)| ask)
         .collect();
     asks.sort_unstable();
     let ids: Vec<String> = asks

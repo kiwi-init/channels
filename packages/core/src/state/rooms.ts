@@ -28,13 +28,17 @@ const slugged = (title: string): string =>
 function earlierNames({ ask, text }: Pick<Spec, "ask" | "text">): string[] {
   const slug = slugged(specTitleOf(text) ?? "");
   const tail = `-${ask}`;
-  return [`spec-${ask}`, ...(slug ? [slug, `${slug.slice(0, MAX_ROOM_NAME - tail.length).replace(/-+$/, "")}${tail}`] : [])];
+  return slug ? [slug, `${slug.slice(0, MAX_ROOM_NAME - tail.length).replace(/-+$/, "")}${tail}`] : [];
 }
 
-export function noRoom(state: Pick<ChannelState, "specs">, nameOrId: string): string {
+export function noRoom(state: Pick<ChannelState, "rooms" | "specs">, nameOrId: string): string {
   const t = typedRoom(nameOrId).toLowerCase();
-  const ids = [...state.specs.values()].flatMap((s) => (s.room && earlierNames(s).includes(t) ? [s.room] : [])).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  return `no room ${nameOrId}: kiwi rooms lists them${ids.length ? `. A spec's room goes by its number: ${ids.map((id) => `#${id}`).join(", ")}` : ""}`;
+  const meant = [...state.rooms.values()].flatMap(({ spec: ask, name }) => {
+    const live = ask === undefined ? undefined : state.specs.get(ask);
+    return ask !== undefined && (name === t || (live && earlierNames(live).includes(t))) ? [ask] : [];
+  });
+  const ids = meant.sort((a, b) => a - b).map((ask) => `#${specRoomId(ask)}`);
+  return `no room ${nameOrId}: kiwi rooms lists them${ids.length ? `. A spec's room goes by its number: ${ids.join(", ")}` : ""}`;
 }
 
 export const specRoomId = (ask: number): string => `spec:${ask}`;

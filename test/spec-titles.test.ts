@@ -5,8 +5,6 @@ import { formatSpecs, planningText } from "@kiwi/core/spec-lines.ts";
 import { formatStatus } from "@kiwi/core/format.ts";
 import { findRoom, fold, noRoom, specTitle, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 
-import oldBases from "../rust/kiwi-core/vectors/spec_rooms_old_base.json";
-
 const START = 1_800_000_000_000;
 const REQUEST = "Rename the export button";
 const ROOM = "r-side";
@@ -104,17 +102,19 @@ describe("a spec goes by its own heading, or by its number", () => {
   });
 });
 
-describe("a spec's room goes by the spec's number, and no name leads to it", () => {
-  const { roster, now, cases } = oldBases as unknown as {
-    roster: Roster;
-    now: number;
-    cases: { name: string; messages: Message[]; base: FoldBase; finds: Record<string, string>; none: Record<string, string> }[];
-  };
+interface OldBases {
+  roster: Roster;
+  now: number;
+  cases: { name: string; messages: Message[]; base: FoldBase; finds: Record<string, string>; none: Record<string, string> }[];
+}
 
+const { roster: oldRoster, now, cases }: OldBases = await Bun.file(new URL("../rust/kiwi-core/vectors/spec_rooms_old_base.json", import.meta.url)).json();
+
+describe("a spec's room goes by the spec's number, and no name leads to it", () => {
   for (const c of cases)
     for (const [how, state] of [
-      ["the whole log", () => fold(c.messages, roster, now)],
-      ["a base an older version saved", () => fold([], roster, now, null, null, c.base)],
+      ["the whole log", () => fold(c.messages, oldRoster, now)],
+      ["a base an older version saved", () => fold([], oldRoster, now, null, null, c.base)],
     ] as const)
       test(`${c.name}, from ${how}`, () => {
         const s = state();

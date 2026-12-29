@@ -304,7 +304,6 @@ function stateFacts(s: ChannelState, now: number) {
   out.long = names.flatMap((me) => bodies.map((b) => longForGeneral(s, me, b)));
   out.summarize = json(summarize(s.placeOf, s.tasks, s.trust, [[{ kind: "task", task: 999 }, 3, 1], [{ kind: "main" }, 2, 2]]));
   out.rooms = [...s.rooms.values()].map((r) => [r.name, findRoom(s, ` #${r.name.toUpperCase()} `)?.id ?? null, findRoom(s, r.id)?.id ?? null]);
-  out.noRoom = [...s.specs.values()].flatMap((x) => [noRoom(s, specTitleOf(x.text) ?? ""), noRoom(s, ` #SPEC-${x.ask} `)]);
   // Checks moved onto tasks again, and questions answered.
   const migrated = clone(s.tasks) as Map<number, Task>;
   migrateChecks(migrated, s.checks);
@@ -318,7 +317,7 @@ function stateFacts(s: ChannelState, now: number) {
   return out;
 }
 
-const states: unknown[] = [];
+const states: ({ case: number } & Record<string, unknown>)[] = [];
 let budget = 0;
 for (let i = 0; i < cases.length; i++) {
   const c = cases[i]!;
@@ -334,8 +333,15 @@ for (let i = 0; i < cases.length; i++) {
   const text = JSON.stringify(facts);
   if (budget + text.length > 14_000_000) continue;
   budget += text.length;
-  states.push({ case: i, test: c.test, now: c.now, ...facts });
+  const hints = [...s.specs.values()].flatMap((x) => [noRoom(s, specTitleOf(x.text) ?? ""), noRoom(s, ` #SPEC-${x.ask} `)]);
+  states.push({ case: i, test: c.test, now: c.now, ...facts, noRoom: hints });
 }
+
+const file = Bun.file(new URL("state_c.json.gz", dir));
+const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
+const fits = new Set(states.map((s) => s.case));
+const lost = recorded.states.map((s) => s.case).filter((id) => !fits.has(id));
+if (lost.length) throw new Error(`these recorded cases don't fit any more, so nothing was written: ${lost.join(", ")}`);
 
 await Bun.write(new URL("state_c.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ titles, parse, places, dms, rooms, specText, handed, snapshots, states })), { level: 9 }));
 console.log(`${titles.length} title pairs, ${states.length} states, ${budget} bytes of state facts`);
