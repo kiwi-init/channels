@@ -94,6 +94,7 @@ export default {
   "chat.compact.waiting.owner": "Esperando o dono aprovar",
   "chat.compact.waiting.for": "Esperando {name} aprovar",
   "chat.compact.nothing.deleted": "Nada é excluído: as mensagens anteriores ficam recolhidas atrás deste resumo e as tarefas concluídas são arquivadas.",
+  "chat.composer.doc.closed": "Não enviada: o documento compartilhado fechou enquanto sua resposta era verificada. Ela continua no campo de mensagem.",
   "chat.composer.image": "Imagem",
   "chat.composer.add.to.message": "Adicionar à mensagem",
   "chat.composer.edit.not.loaded": "Não deu para carregar a mensagem inteira, então ela não pode ser editada agora",

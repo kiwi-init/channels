@@ -1,0 +1,270 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+
+import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { fold, type Roster } from "@kiwi/core/state.ts"
+import { t } from "~/i18n/i18n"
+import { onAnnounce } from "~/kit/toasts"
+import { makeActions } from "~/live/actions"
+import { openedRun, publish, type Run } from "~/live/store"
+import type { Channel } from "~/model"
+
+const roster: Roster = [
+  { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } },
+  { name: "lead", pk: "pk-lead", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
+  { name: "wren", pk: "pk-wren", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
+]
+
+const wire = (seq: number, from: string, more: Partial<Wire>): Wire => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ts: seq * 1000, kind: "msg", body: "", ...more }) as Wire
+
+const base = [wire(1, "jow", { kind: "event", ev: { op: "room.create", id: "design", name: "design" } }), wire(2, "jow", { kind: "event", ev: { op: "task.add", title: "a task" } })]
+const question = { kind: "blocking", body: "Ship it?", to: ["jow"], esc: true, choices: ["A: yes", "B: no"] } as const
+const step = { kind: "blocking", body: "Sign in", to: ["jow"], esc: true, step: { why: "Only you can", needsPerson: "jow" } } as const
+const actions = makeActions()
+
+let sent: { body: string; opts: SendOptions }[]
+let said: string[]
+let stop: () => void
+let relay: Promise<void>
+let took: (() => Promise<number>) | null
+
+function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = [], first: readonly Wire[] = base) {
+  const state = fold([...first, ...kept], roster, 0)
+  const run = {
+    code: "c",
+    roomId: "r",
+    me: "jow",
+    isOwner: true,
+    state,
+    messages: [...back, ...kept],
+    roster,
+    send: async (body: string, opts: SendOptions) => {
+      sent.push({ body, opts })
+      if (took) return took()
+      throw new Error("sent")
+    },
+    ch: {
+      pk: "pk-jow",
+      olderRows: async (before: number, limit: number) => {
+        await relay
+        return { rows: stored.filter((m) => m.seq < before).slice(-limit), done: true }
+      },
+      openRows: async (rows: readonly Wire[]) => rows,
+    },
+  } as unknown as Run
+  publish({ code: "c", channel: { code: "c", messages: [] } as unknown as Channel, run })
+}
+
+const over = async () => {
+  for (let i = 0; i < 100 && !said.length; i++) await new Promise((r) => setTimeout(r, 5))
+}
+
+const routeOf = ({ opts }: { opts: SendOptions }) => Object.fromEntries((["room", "task", "dm", "to", "re"] as const).flatMap((k) => (opts[k] === undefined ? [] : [[k, opts[k]]])))
+
+const press: [string, Partial<Wire>, (id: string) => void][] = [
+  ["the answer to a question", question, (id) => actions.answerQuestion("c", id, "A: yes")],
+  ["an overrule", question, (id) => actions.overrule("c", id, "no")],
+  ["the answer to a step", step, (id) => actions.answerStep("c", id, { outcome: "done" })],
+]
+
+beforeAll(async () => {
+  await Promise.all([import("~/live/rare"), import("~/live/where-is")])
+})
+
+beforeEach(() => {
+  sent = []
+  said = []
+  relay = Promise.resolve()
+  took = null
+  stop = onAnnounce((text) => void said.push(text))
+})
+
+afterEach(() => {
+  stop()
+  publish(null)
+})
+
+describe("an answer from a card goes where its message is", () => {
+  test.each(press)("%s in a room", async (_, ask, answer) => {
+    open([wire(20, "lead", { ...ask, room: "design" })])
+    answer("20")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ room: "design", to: ["lead"], re: [20] }])
+  })
+
+  test.each(press)("%s in #general names no room", async (_, ask, answer) => {
+    open([wire(20, "lead", ask)])
+    answer("20")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ to: ["lead"], re: [20] }])
+  })
+
+  test.each(press)("%s in a room, older than the places the app keeps", async (_, ask, answer) => {
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...ask, room: "design" })])
+    answer("10")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ room: "design", to: ["lead"], re: [10] }])
+  })
+
+  test("to an old question in a task's thread or a direct one, it stays there", async () => {
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...question, task: 2 }), wire(11, "lead", { ...question, dm: true })])
+    actions.answerQuestion("c", "10", "A: yes")
+    await over()
+    said = []
+    actions.answerQuestion("c", "11", "A: yes")
+    await over()
+    expect(sent.map(routeOf)).toEqual([
+      { task: 2, to: ["lead"], re: [10] },
+      { dm: true, to: ["lead"], re: [11] },
+    ])
+  })
+
+  test("to an old reply that names no room, it goes to the room of the message above it, read from the relay", async () => {
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...question, re: [9] })], [wire(9, "jow", { room: "design" })])
+    actions.answerQuestion("c", "10", "A: yes")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ room: "design", to: ["lead"], re: [10] }])
+  })
+
+  test("nothing is sent when the message above can't be read, and the app says so", async () => {
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...question, re: [9] })])
+    actions.answerQuestion("c", "10", "A: yes")
+    await over()
+    expect(sent).toEqual([])
+    expect(said[0]).toContain(t("live.rare.place.unknown"))
+  })
+})
+
+describe("a second click while the first is on its way sends nothing more", () => {
+  const above = [wire(9, "jow", { room: "design" })]
+  const permission = { tool: "Bash", summary: "ls", nonce: "n", expiresAt: 1, canAllow: true } as unknown as Wire["permission"]
+
+  test.each([
+    ["an overrule", question, () => actions.overrule("c", "10", "no")],
+    ["an answer", question, () => actions.answerQuestion("c", "10", "A: yes")],
+  ] as const)("%s, while the message above is still being read, and it can be tried again after an error", async (_, ask, click) => {
+    let read = () => {}
+    relay = new Promise((ok) => void (read = ok))
+    open([wire(20, "jow", {})], [wire(10, "lead", { ...ask, re: [9] })], above)
+    click()
+    click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toEqual([])
+    read()
+    await over()
+    expect(sent).toHaveLength(1)
+    click()
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toHaveLength(2)
+  })
+
+  test("an overrule of a question you answered goes out, and a permission is answered once", async () => {
+    took = () => new Promise<number>(() => {})
+    open([wire(20, "lead", { ...question, sig: "s", permission }), wire(21, "jow", { body: "A: yes", re: [20], to: ["lead"] })])
+    actions.overrule("c", "20", "B: no")
+    actions.overrule("c", "20", "B: no")
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent.map((s) => s.body)).toEqual(["B: no"])
+    open([wire(30, "lead", { ...question, sig: "s", permission })])
+    actions.answerPermission("c", "30", true)
+    actions.answerPermission("c", "30", true)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.opts).toMatchObject({ perm: { ask: "m30", allow: true } })
+  })
+})
+
+describe("an edit and a delete go to the room of the message", () => {
+  const mine = wire(10, "jow", { body: "for the room", room: "design" })
+  test.each([
+    ["recent", [mine], []],
+    ["older than the places the app keeps", [wire(20, "jow", {})], [mine]],
+  ])("a %s message", async (_, kept, back) => {
+    open(kept, back)
+    actions.editMessage("c", 10, "for the room only")
+    await over()
+    said = []
+    actions.deleteMessage("c", 10)
+    await over()
+    expect(sent.map((s) => s.opts.room)).toEqual(["design", "design"])
+  })
+})
+
+test("an edit is refused when the message was kept in another place than its own, and a delete goes out", async () => {
+  open([wire(20, "jow", {}), wire(21, "jow", { re: [9] })], [wire(9, "lead", { dm: true, to: ["jow"] })], [], [])
+  actions.editMessage("c", 21, "other words")
+  await over()
+  expect(sent).toEqual([])
+  expect(said[0]).toContain(t("live.rare.place.unknown"))
+  said = []
+  actions.deleteMessage("c", 21)
+  await over()
+  expect(sent.map((s) => s.opts.ev)).toEqual([{ op: "msg.delete", seq: 21 }])
+})
+
+describe("the place of a spec's request that isn't loaded", () => {
+  test("is read from the relay", async () => {
+    open([wire(20, "jow", {})], [], [wire(9, "jow", { room: "design" })])
+    expect(await actions.placeOf("c", 9)).toEqual({ kind: "room", room: "design" })
+  })
+
+  test("is unknown when it can't be read, and the app says so", async () => {
+    open([wire(20, "jow", {})])
+    expect(await actions.placeOf("c", 9)).toBeNull()
+    expect(said[0]).toContain(t("live.rare.place.unknown"))
+  })
+})
+
+describe("a message is answered where it really is, kept or not", () => {
+  const theirs = { dm: true, to: ["wren"], esc: undefined } as const
+
+  test.each([
+    ["recent", [wire(20, "lead", { ...question, ...theirs })], []],
+    ["older than the places the app keeps", [wire(30, "jow", {})], [wire(20, "lead", { ...question, ...theirs })]],
+  ])("a %s message between two others takes no answer and has no place for a comment", async (_, kept, back) => {
+    open(kept, back)
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent).toEqual([])
+    expect(said[0]).toContain(t("live.channel.theirs"))
+    expect(await actions.placeOf("c", 20)).toBeNull()
+  })
+
+  test("a recent direct question is answered to its sender only", async () => {
+    open([wire(20, "lead", { ...question, dm: true })])
+    actions.answerQuestion("c", "20", "A: yes")
+    await over()
+    expect(sent.map(routeOf)).toEqual([{ dm: true, to: ["lead"], re: [20] }])
+  })
+
+  test("a second message an answer also settles is named only when it is in the same place", async () => {
+    const { answerAt } = await import("~/live/where-is")
+    const { openedRun } = await import("~/live/store")
+    open([wire(20, "lead", {}), wire(21, "wren", { dm: true, to: ["lead"] }), wire(22, "lead", {})])
+    const run = openedRun("c")!
+    expect((await answerAt(run, run.messages[2]!, [22, 21, 20, 900])).re).toEqual([22, 20])
+  })
+
+  test("an event without a room never decides where an answer goes: the first known room does", async () => {
+    const { answerAt } = await import("~/live/where-is")
+    const event = wire(20, "lead", { kind: "event", ev: { op: "task.wait", task: 2, reason: "an answer" } })
+    const design = wire(21, "lead", { room: "design" })
+    const general = wire(22, "lead", {})
+    open([event, design, general])
+    const run = openedRun("c")!
+    expect(await answerAt(run, event, [21, 22])).toEqual({ room: "design", re: [20, 21] })
+    expect(await answerAt(run, design, [20, 22])).toEqual({ room: "design", re: [21, 20] })
+    expect(await answerAt(run, event)).toEqual({ re: [20] })
+  })
+
+  test("a loaded message whose place is gone is looked up, and a reply from another place is refused", async () => {
+    const { staysIn } = await import("~/live/where-is")
+    const { openedRun } = await import("~/live/store")
+    open([wire(30, "jow", {})], [wire(20, "lead", { dm: true, to: ["jow"] }), wire(21, "lead", { room: "design" })])
+    const run = openedRun("c")!
+    expect(await actions.placeOf("c", 20)).toEqual({ kind: "dm", with: "lead" })
+    await staysIn(run, 20, { kind: "dm", with: "lead" })
+    await staysIn(run, 21, { kind: "room", room: "design" })
+    for (const seq of [20, 21]) await expect(staysIn(run, seq, { kind: "room", room: "general" })).rejects.toThrow(t("live.rare.place.unknown"))
+  })
+})

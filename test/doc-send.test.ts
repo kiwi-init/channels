@@ -1,9 +1,9 @@
 import { spawnOwned } from "./owned.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Message } from "@kiwi/core/protocol.ts";
+import type { Event, Message } from "@kiwi/core/protocol.ts";
 import { attachToBlock, blocksOf, markPosted, newBlock } from "@kiwi/core/doc/blocks.ts";
 import type { ThreadDoc } from "@kiwi/core/doc/thread-doc.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
@@ -89,6 +89,70 @@ describe("kiwi send and reply write their line into the shared doc (T1353)", () 
         .map((b) => b.id);
     while (inDoc().length < 2 && Date.now() < deadline) await Bun.sleep(50);
     expect(inDoc().sort()).toEqual([sent.block!.id, replied.block!.id].sort());
+  });
+});
+
+describe("the line in the shared doc goes where its message goes", () => {
+  const inDoc = (words: string) => blocksOf(general.doc).some((b) => b.text.includes(words));
+  const event = (ev: Event) => owner.ownerCh.send("an event", { kind: "event", ev });
+
+  test("an answer to the close of a room's question is in that room, with nothing in #general's doc", async () => {
+    await event({ op: "room.create", id: "design", name: "design" });
+    const question = await owner.ownerCh.send("which colour?", { kind: "ask", room: "design", to: ["dev"] });
+    const closed = await event({ op: "ask.close", ask: question });
+    expect(await cli("send", "--re", String(closed), "CLOSED-SEND blue")).toMatchObject({ code: 0 });
+    expect(await cli("reply", String(closed), "CLOSED-REPLY blue")).toMatchObject({ code: 0 });
+    for (const words of ["CLOSED-SEND", "CLOSED-REPLY"]) {
+      const m = await message((x) => x.body.includes(words));
+      expect([m.room, m.block]).toEqual(["design", undefined]);
+    }
+    expect(await cli("send", "--to", "#general", "AFTER-CLOSED hello")).toMatchObject({ code: 0 });
+    const deadline = Date.now() + 5_000;
+    while (!inDoc("AFTER-CLOSED") && Date.now() < deadline) await Bun.sleep(50);
+    expect([inDoc("AFTER-CLOSED"), inDoc("CLOSED-SEND"), inDoc("CLOSED-REPLY")]).toEqual([true, false, false]);
+  });
+
+  test("a general that is named counts as named: an answer that belongs in another room is refused, and no file goes up", async () => {
+    await event({ op: "room.create", id: "attic", name: "attic" });
+    const question = await owner.ownerCh.send("which lamp?", { kind: "ask", room: "attic", to: ["dev"] });
+    const roomless = await event({ op: "room.rename", id: "attic", name: "loft" });
+    const note = join(agent, "note.txt");
+    writeFileSync(note, "a note");
+    const stored = () => readdirSync(dataDir, { recursive: true }).length;
+    const before = stored();
+    for (const [i, where] of [["--to", "#general"], ["--to", "#main"], ["--main"]].entries()) {
+      const words = `GENERAL-NAMED ${i}`;
+      const got = await cli("send", ...where, "--re", `${roomless},${question}`, "--attach", note, words);
+      expect(got.code).not.toBe(0);
+      expect(got.out).toContain("and a reply stays in its message's room");
+      expect((await owner.ownerCh.history(0)).messages.some((m) => m.body.includes(words))).toBe(false);
+    }
+    expect(stored()).toBe(before);
+    expect(await cli("send", "--to", "#general", "--re", String(roomless), "GENERAL-FITS")).toMatchObject({ code: 0 });
+    expect((await message((m) => m.body.includes("GENERAL-FITS"))).room).toBeUndefined();
+  });
+
+  test("an answer to an event that only names a room is in #general, unless a room is named", async () => {
+    await event({ op: "room.create", id: "plans", name: "plans" });
+    const question = await owner.ownerCh.send("a spec", { kind: "ask", room: "plans", to: ["dev"] });
+    const events: Event[] = [
+      { op: "room.rename", id: "plans", name: "drafts" },
+      { op: "spec.set", ask: question, text: "one line" },
+    ];
+    for (const ev of events) {
+      const seq = await event(ev);
+      const words = (how: string) => `${how} ${ev.op}`;
+      expect(await cli("send", "--re", String(seq), words("SENT"))).toMatchObject({ code: 0 });
+      expect(await cli("reply", String(seq), words("REPLIED"))).toMatchObject({ code: 0 });
+      expect(await cli("send", "--re", String(seq), "--to", "#drafts", words("NAMED"))).toMatchObject({ code: 0 });
+      const wire = async (how: string) => {
+        const m = await message((x) => x.body.includes(words(how)));
+        return [m.room, m.block?.th];
+      };
+      expect(await wire("SENT")).toEqual([undefined, general.th]);
+      expect(await wire("REPLIED")).toEqual([undefined, general.th]);
+      expect(await wire("NAMED")).toEqual(["plans", undefined]);
+    }
   });
 });
 

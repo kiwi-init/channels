@@ -8,16 +8,17 @@ import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { newMemberPowers, newMemberScopes } from "~/live/defaults"
+import { newMemberPowers, newMemberScopes, setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { memberName } from "@kiwi/app/format.ts"
 import { removeComputer } from "@kiwi/app/computers.ts"
-import { loadMember } from "@kiwi/channel/store.ts"
+import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel as renaming } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
 import type { Color } from "@kiwi/core/protocol.ts"
-import { openedChannel, openedRun, type Run } from "~/live/store"
+import { closeOpened, leavingOnPurpose, openedChannel, openedRun, type Run } from "~/live/store"
 import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
@@ -409,3 +410,49 @@ export const joinCommand: Actions["joinCommand"] = async (code, as) => {
   const pin = picked ? await owner(code).ch.pinPersona(picked) : null
   return inviteLine(relayUrl(), code, { ...nick, persona: pin })
 }
+
+export async function setIcon(code: string, file: File | null): Promise<void> {
+  const run = owner(code)
+  await run.ch.setIcon(file ? await (await import("~/live/icon-file")).iconFromFile(file) : null)
+}
+
+export async function clearFact(code: string, key: string): Promise<void> {
+  await event(need(code), `cleared ${key}`, { op: "fact.del", key })
+  announce(t("live.actions.cleared", { key }))
+}
+
+export async function renameChannel(link: ChannelLink, code: string, title: string): Promise<void> {
+  const name = title.trim().slice(0, 80)
+  if (!name) throw new Error(t("live.actions.channel.needs.name"))
+  await link.setTitle(name)
+  if (loadMember(code)) await renaming(code, name)
+}
+
+export async function leaveChannel(link: () => ChannelLink, code: string): Promise<void> {
+  leavingOnPurpose(code)
+  if (loadPending(code) && !loadMember(code)) {
+    closeOpened(code)
+    return forgetPending(code)
+  }
+  await link().leave()
+  closeOpened(code)
+  await forgetChannel(code)
+}
+
+export async function closeChannel(code: string): Promise<void> {
+  const run = owner(code)
+  leavingOnPurpose(code)
+  await run.ch.close()
+  closeOpened(code)
+  await forgetChannel(code)
+}
+
+function roomIdOf(code: string): string {
+  const m = loadMember(code)
+  if (!m) throw new Error(t("live.run.not.in.channel"))
+  return m.access.roomId
+}
+
+export const setNewMembers = (code: string, can: "read" | "write"): void => setNewMemberScopes(roomIdOf(code), can)
+
+export const setNewPowers = (code: string, powers: Powers): void => setNewMemberPowers(roomIdOf(code), powers)

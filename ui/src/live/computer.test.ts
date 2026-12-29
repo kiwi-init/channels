@@ -88,24 +88,9 @@ const picker = {
 }
 let bridged = false
 let older = false
-const {
-  backChoices,
-  bringPickedBack,
-  canPickBack,
-  backPrompt,
-  bringAgentsBack,
-  checkComputer,
-  loadUpPlan,
-  upPlanNow,
-  computerNow,
-  computerSettings,
-  loadComputer,
-  setContextLine,
-  setHooks,
-  settleReports,
-  setSeatLauncher,
-  canSetLauncher,
-} = await import("~/live/computer")
+const { canPickBack, backPrompt, loadUpPlan, upPlanNow, computerNow, loadComputer, canSetLauncher } = await import("~/live/computer")
+const { backChoices, bringPickedBack, bringAgentsBack, checkComputer, setContextLine, setHooks, settleReports, setSeatLauncher } = await import("~/live/computer-rare")
+const { computerSettings } = await import("~/live/computer-settings")
 const { backCard } = await import("~/shell/back-card")
 const { backRow } = await import("~/settings/back-row")
 const { acts } = await import("~/settings/sheet")

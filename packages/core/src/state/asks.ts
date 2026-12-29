@@ -4,7 +4,7 @@ import { ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Messag
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
-import type { AskHead, ChannelState, ChannelStateDraft, Task } from "./types.ts";
+import type { AskHead, ChannelState, ChannelStateDraft, Place, Task } from "./types.ts";
 
 const ASK_WORDS_MAX = 200;
 
@@ -151,13 +151,16 @@ export function handedToLead(state: Pick<ChannelState, "openAsks" | "leadAsks">,
   return state.openAsks.find((a) => a.seq === seq && state.leadAsks.has(seq) && readHandedOver(String(a.body ?? ""))?.from === a.from);
 }
 
-export function directThreadStart(state: Pick<ChannelState, "placeOf">, seq: number): number | null {
-  const place = state.placeOf.get(seq);
-  if (place?.kind !== "dm") return null;
+export function directThreadStart(state: Pick<ChannelState, "placeOf" | "places" | "trust">, seq: number, place: Frozen<Place>): { first: number; whole: boolean } {
   const key = placeKey(place);
   let first = seq;
-  for (const [at, p] of state.placeOf) if (at < first && p.kind === "dm" && placeKey(p) === key) first = at;
-  return first;
+  let held = 0;
+  for (const [at, p] of state.placeOf) {
+    if (placeKey(p) !== key) continue;
+    if (at < first) first = at;
+    if (!ignored(state.trust.get(at))) held++;
+  }
+  return { first, whole: state.placeOf.has(first) && (state.places.get(key)?.count ?? 0) === held };
 }
 
 interface HandedOver {

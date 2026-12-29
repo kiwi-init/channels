@@ -24,7 +24,7 @@ export interface Destination {
   task?: number;
   dm?: boolean;
   room?: string;
-  re?: readonly number[];
+  parent?: { room: string | undefined; place: Frozen<Place> };
 }
 
 export function addressed(text: string, to: readonly string[] | undefined): string {
@@ -33,17 +33,17 @@ export function addressed(text: string, to: readonly string[] | undefined): stri
   return named.length ? `${named.map((n) => `@${n}`).join(" ")} ${text}` : text;
 }
 
-function placeOfReply(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number): Frozen<Place> | null {
-  const place = state.placeOf.get(seq) ?? MAIN;
-  if (place.kind === "dm") return null;
-  return place.kind === "main" && (state.roomOf.get(seq) ?? GENERAL_ROOM) !== GENERAL_ROOM ? null : place;
+function landing(where: Destination): { place: Frozen<Place>; general: boolean } {
+  const place = where.parent?.place ?? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task });
+  const room = where.parent?.room ?? where.room;
+  return { place, general: place.kind === "main" && !where.dm && (!room || room.toLowerCase() === GENERAL_ROOM) };
 }
 
-export function docPlaceOf(state: Pick<ChannelState, "docs" | "placeOf" | "roomOf">, where: Destination): DocPlace | null {
-  if (where.dm) return null;
-  const re = where.re?.[0];
-  const place = re === undefined ? (where.task === undefined ? MAIN : { kind: "task" as const, task: where.task }) : placeOfReply(state, re);
-  if (!place || (place.kind === "main" && where.room && where.room.toLowerCase() !== "general")) return null;
+export const goesToGeneral = (where: Destination): boolean => landing(where).general;
+
+export function docPlaceOf(state: Pick<ChannelState, "docs">, where: Destination): DocPlace | null {
+  const { place, general } = landing(where);
+  if (where.dm || (place.kind !== "task" && !general)) return null;
   const key = docThread(place);
   const th = state.docs.get(key);
   return th ? { key, th } : null;

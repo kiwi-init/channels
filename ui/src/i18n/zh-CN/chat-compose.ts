@@ -94,6 +94,7 @@ export default {
   "chat.compact.waiting.owner": "等待所有者批准",
   "chat.compact.waiting.for": "等待 {name} 批准",
   "chat.compact.nothing.deleted": "不会删除任何内容：更早的消息会折叠到此摘要之后，已完成的任务会归档。",
+  "chat.composer.doc.closed": "未发送：检查回复时共享文档已关闭。内容仍在输入框中。",
   "chat.composer.image": "图片",
   "chat.composer.add.to.message": "添加到消息",
   "chat.composer.edit.not.loaded": "无法加载完整消息，暂时无法编辑",

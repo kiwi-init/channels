@@ -224,6 +224,7 @@ export default {
   "live.rare.accepted": "수락했습니다",
   "live.rare.sent.back": "반려했습니다. 에이전트가 비면 다시 시작합니다",
   "live.rare.dropped": "폐기했습니다",
+  "live.rare.place.unknown": "그 메시지가 어디에 있는지 알 수 없어 아무것도 보내지 않았습니다",
   "live.rare.message.not.loaded": "그 메시지는 아직 불러오지 않았습니다",
   "live.rare.step.gone": "그 단계는 더 이상 없습니다",
   "live.rare.terminal.only": "이 질문은 터미널에서만 답할 수 있습니다",
