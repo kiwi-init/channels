@@ -24,7 +24,7 @@ import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
 import { allowedOnHold, answersAsk, answersLeadAsk, answersLeadOwned, escalationTargets, isLeadRole, isPerson, LEAD, MAIN_LEAD_ONLY, ON_HOLD, sameAuthor } from "./people.ts";
 import { answerChecks, checkFrom, closeCheck, openCheck, replaceRefusal, type CheckState } from "./checks.ts";
-import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered, questionWatched, seedSteps } from "./landing-steps.ts";
+import { checkAnswered, checkClosed, checkStep, hasOpenSteps, migrateChecks, questionAnswered, questionWatched, seedSteps } from "./landing-steps.ts";
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
@@ -135,7 +135,10 @@ function idHash(id: string): number {
   return 4294967296 * (2097151 & b) + (a >>> 0);
 }
 
-const card = (t: Task): Task => ({ ...omit(t, "detail", "proof", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) });
+function card(t: Task): Task {
+  const kept = hasOpenSteps(t) ? t : omit(t, "proof");
+  return { ...omit(kept, "detail", "from", "areas", "touched", "source", "posters", "past"), notes: [], rounds: t.rounds.slice(-1) };
+}
 
 function earlierParent(m: Message): number | undefined {
   const parent = m.re?.[0];

@@ -36,8 +36,8 @@ use crate::state::duty_notes::{
 };
 use crate::state::github::{link_safe, pr_key, releases_from, repo_key, run_key};
 use crate::state::landing_steps::{
-    StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
-    question_watched, seed_steps,
+    StepMark, check_answered, check_closed, check_step, has_open_steps, migrate_checks,
+    question_answered, question_watched, seed_steps,
 };
 use crate::state::lead::handover_checkpoint_refusal;
 use crate::state::leases::settle;
@@ -288,7 +288,9 @@ pub fn id_hash(id: &str) -> i64 {
 fn card(t: &Task) -> Task {
     let mut c = t.clone();
     c.detail = None;
-    c.proof = None;
+    if !has_open_steps(t) {
+        c.proof = None;
+    }
     c.from = None;
     c.areas = None;
     c.touched = None;

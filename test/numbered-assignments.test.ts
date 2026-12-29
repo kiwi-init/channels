@@ -841,6 +841,35 @@ describe("a person's decision", () => {
       }
     });
 
+    test.each(["before", "after"])("a task closed long ago and opened again still knows its pull request, with numbering on %s the cut", async (when) => {
+      await send("jon", { op: "repos.set", repos: ["o/r"] });
+      await send("jon", { op: "branch.prefix.set", prefix: "T" });
+      if (when === "before") await on();
+      const other = await add("ann");
+      const t = await send("owl", { op: "task.add", title: "Ship", owner: "ann", then: "merge" });
+      await head(t, NEXT, true, 8, "elsewhere");
+      await send("ann", { op: "task.update", task: t, proof: { url: "https://github.com/o/r/pull/8" }, on: t });
+      await send("jon", { op: "task.update", task: t, state: "done", close: "later" });
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      if (when === "after") await on();
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, state: "doing" });
+      const seen = seenBy(fold(log, roster, clock + seq).numbered!, fold(log, roster, clock + seq).tasks.get(t)!);
+      const old = await decision(yes(t, HEAD), seen);
+      const good = await decision(yes(t, NEXT), seen);
+      let base: FoldBase | undefined;
+      fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
+      expect(base?.tasks.find((x) => x.id === t)).toMatchObject({ state: "done", notes: [] });
+      for (const from of [undefined, base]) {
+        const now = fold(log, roster, clock + seq, undefined, undefined, from);
+        expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.rounds).toMatchObject([{ n: 1, at: NEXT }]);
+      }
+    });
+
     test("with two open pull requests the person names the commit", async () => {
       const t = await landing();
       await head(t, NEXT);
