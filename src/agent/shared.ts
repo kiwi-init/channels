@@ -29,6 +29,7 @@ export interface Delivery {
 export interface Hearing<R = never> {
   onStatus?: (line: string) => Effect.Effect<void>;
   onNotice?: (text: string) => Effect.Effect<void, never, R>;
+  onNothingUnread?: Effect.Effect<void>;
   marks?: boolean;
   hold?: boolean;
 }
