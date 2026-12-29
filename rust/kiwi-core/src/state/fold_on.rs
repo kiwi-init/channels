@@ -40,10 +40,6 @@ impl OpenFold {
         (OpenFold { c }, state)
     }
 
-    pub fn base(&self) -> Option<&FoldBase> {
-        self.c.from.as_ref()
-    }
-
     pub fn step(&mut self, batch: &[Message], at: i64) -> Option<ChannelState> {
         if !follows(&self.c, batch) || batch.iter().any(tells_what_was) {
             return None;

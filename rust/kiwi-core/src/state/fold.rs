@@ -497,7 +497,7 @@ pub(crate) struct Finishing {
 pub struct Cursor {
     pub(crate) now: i64,
     pub(crate) forward: HashSet<i64>,
-    pub(crate) from: Option<FoldBase>,
+    pub(crate) base_rules: Option<Option<i64>>,
     pub(crate) base_asks_list: Vec<Arc<Message>>,
     pub(crate) after: i64,
     pub(crate) members: OMap<String, Member>,
@@ -588,7 +588,7 @@ pub struct Cursor {
     pub(crate) landing_steps: Option<Vec<StepSpec>>,
     pub(crate) seen: HashSet<i64>,
     pub(crate) doubled: HashSet<i64>,
-    pub(crate) stepped: Vec<Arc<Message>>,
+    pub(crate) stepped_asks: Vec<Arc<Message>>,
     /// `stepAt`: None is Infinity (before the first step).
     pub(crate) step_at: Option<i64>,
 }
@@ -901,7 +901,7 @@ impl Cursor {
         let mut c = Cursor {
             now,
             forward: HashSet::new(),
-            from: None,
+            base_rules: None,
             base_asks_list: Vec::new(),
             after,
             members,
@@ -991,7 +991,7 @@ impl Cursor {
             landing_steps: None,
             seen: HashSet::new(),
             doubled: HashSet::new(),
-            stepped: Vec::new(),
+            stepped_asks: Vec::new(),
             step_at: None,
         };
         let names: Vec<String> = c.members.keys().cloned().collect();
@@ -1386,7 +1386,7 @@ impl Cursor {
         for id in ids {
             c.time_task(id);
         }
-        c.from = from;
+        c.base_rules = from.map(|f| f.rules);
         for m in messages {
             c.step(Arc::new(m.clone()));
         }
@@ -1776,7 +1776,9 @@ impl Cursor {
         if m.seq <= self.after {
             return;
         }
-        self.stepped.push(m.clone());
+        if is_ask(&m) {
+            self.stepped_asks.push(m.clone());
+        }
         for r in m.re.iter().flatten() {
             if *r > m.seq {
                 self.forward.insert(*r);
@@ -2697,7 +2699,7 @@ impl Cursor {
                     let open: Vec<i64> = self
                         .base_asks_list
                         .iter()
-                        .chain(self.stepped.iter())
+                        .chain(self.stepped_asks.iter())
                         .filter(|a| self.still_open(a))
                         .map(|a| a.seq)
                         .collect();
@@ -3059,7 +3061,7 @@ impl Cursor {
     pub(crate) fn open_asks_in(&self, members: &OMap<String, Member>) -> Vec<Arc<Message>> {
         self.base_asks_list
             .iter()
-            .chain(self.stepped.iter())
+            .chain(self.stepped_asks.iter())
             .filter(|m| self.still_open_in(m, members))
             .cloned()
             .collect()
@@ -3611,8 +3613,8 @@ impl Cursor {
                 .map(|(s, p)| (*s, p.clone()))
                 .collect(),
             folded: Some(EVENT_OPS_VERSION),
-            rules: Some(match &self.from {
-                Some(f) => f.rules.unwrap_or(0).min(FOLD_RULES),
+            rules: Some(match self.base_rules {
+                Some(rules) => rules.unwrap_or(0).min(FOLD_RULES),
                 None => FOLD_RULES,
             }),
             skipped: self.skipped.then_some(true),

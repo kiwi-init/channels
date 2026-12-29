@@ -19,6 +19,7 @@ use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, Weak};
 
 /// state.ts CACHE_TRIM_AT, CACHE_KEEP, UNREAD_KEPT.
 const CACHE_TRIM_AT: usize = 800;
@@ -51,8 +52,22 @@ pub fn outgrown_cache(cached: &[Message], base: Option<&FoldBase>) -> bool {
     })
 }
 
+static BASES: Mutex<Vec<Weak<FoldBase>>> = Mutex::new(Vec::new());
+
+fn one_copy(base: FoldBase) -> Arc<FoldBase> {
+    let mut held = BASES.lock().unwrap_or_else(|e| e.into_inner());
+    held.retain(|b| b.strong_count() > 0);
+    if let Some(same) = held.iter().filter_map(Weak::upgrade).find(|b| **b == base) {
+        return same;
+    }
+    let base = Arc::new(base);
+    held.push(Arc::downgrade(&base));
+    base
+}
+
 struct Kept {
     open: OpenFold,
+    base: Option<Arc<FoldBase>>,
     messages: Vec<Message>,
     roster: Roster,
     rooms_floor: Option<RoomsFloor>,
@@ -70,7 +85,10 @@ impl Kept {
         let same = self.roster == *roster
             && self.rooms_floor.as_ref() == session.rooms_floor.as_ref().and_then(Option::as_ref)
             && self.guard_floor.as_ref() == session.guard_floor.as_ref().and_then(Option::as_ref)
-            && self.open.base() == session.base.as_ref();
+            && match (&self.base, &session.base) {
+                (Some(was), Some(is)) => Arc::ptr_eq(was, is),
+                (was, is) => was.is_none() && is.is_none(),
+            };
         let batch = messages
             .strip_prefix(self.messages.as_slice())
             .filter(|_| same)?;
@@ -90,7 +108,7 @@ pub struct Session {
     saved: i64,
     held: i64,
     owed: i64,
-    pub(crate) base: Option<FoldBase>,
+    pub(crate) base: Option<Arc<FoldBase>>,
     partial: bool,
     aside: bool,
     replayed: bool,
@@ -274,7 +292,7 @@ impl Session {
     }
 
     fn covers_sealed(&self) -> bool {
-        self.base.as_ref().is_some_and(covers_sealed)
+        self.base.as_deref().is_some_and(covers_sealed)
     }
 
     pub fn missing_private(&self) -> Option<&'static str> {
@@ -315,8 +333,9 @@ impl Session {
         self.saved = self.saved.max(last_seq(&cached));
         self.held = self.held.max(self.saved);
         if self.base.is_none() {
-            self.base =
-                base.map(|b| kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, &b));
+            self.base = base
+                .map(|b| kiwi_core::private_room::open_base_rooms(&mut self.reader.rooms, &b))
+                .map(one_copy);
             self.partial |= self.covers_sealed();
         }
         let mut settled: Vec<Message> = Vec::with_capacity(cached.len());
@@ -479,7 +498,7 @@ impl Session {
             });
             let floor = self
                 .base
-                .as_ref()
+                .as_deref()
                 .or(fetched.as_ref())
                 .map(|b| b.n)
                 .unwrap_or(0);
@@ -506,7 +525,7 @@ impl Session {
                 let _ = store.log_change(&room, Change::KeepBase { base: &base });
                 if self.base.is_none() {
                     self.partial |= covers_sealed(&f);
-                    self.base = Some(self.open_rooms(&f));
+                    self.base = Some(one_copy(self.open_rooms(&f)));
                 }
             }
             let mut next = log;
@@ -557,10 +576,11 @@ impl Session {
             now,
             rooms_floor.as_ref(),
             guard_floor.as_ref(),
-            self.base.as_ref(),
+            self.base.as_deref(),
         );
         self.kept = Some(Kept {
             open,
+            base: self.base.clone(),
             messages: messages.to_vec(),
             roster: roster.clone(),
             rooms_floor,
@@ -779,7 +799,7 @@ impl Session {
             now,
             self.rooms_floor.as_ref().and_then(Option::as_ref),
             self.guard_floor.as_ref().and_then(Option::as_ref),
-            self.base.as_ref(),
+            self.base.as_deref(),
             Some(&mut keep),
         );
         let older = older?;
@@ -815,7 +835,7 @@ impl Session {
             .trimmed(since, read_to, dropped.last().map(|m| m.seq));
         let mut next: Vec<Message> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
-        self.base = Some(older);
+        self.base = Some(one_copy(older));
         self.log = Some(next.clone());
         Some(next)
     }
@@ -1167,6 +1187,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn agents_with_the_same_base_hold_it_once() {
+        let base = |body: &str| {
+            let m = json!({
+                "v": 1, "id": "m1", "from": "ann", "pk": "a", "kind": "ask", "body": body,
+                "ts": 1_000, "rts": 1_000, "seq": 1, "sigOk": true,
+            });
+            let log: Vec<Message> = vec![serde_json::from_value(m).unwrap()];
+            let ann = json!([{ "name": "ann", "pk": "a", "owner": true, "at": 1, "active": true, "kind": "human" }]);
+            let roster: Roster = serde_json::from_value(ann).unwrap();
+            let mut base = None;
+            let mut keep = |b| base = Some(b);
+            fold_with_base(&log, &roster, 2_000, None, None, None, Some(&mut keep));
+            base.unwrap()
+        };
+        let one = one_copy(base("for everyone"));
+        assert!(Arc::ptr_eq(&one, &one_copy(base("for everyone"))));
+        let other = one_copy(base("for one agent only"));
+        assert!(!Arc::ptr_eq(&one, &other));
+        let gone = Arc::downgrade(&other);
+        drop(other);
+        assert!(gone.upgrade().is_none());
+    }
+
+    #[test]
     fn a_kept_state_goes_on_only_while_nothing_under_it_changed() {
         let access = Access {
             relay: String::new(),
@@ -1223,7 +1267,7 @@ pub(crate) mod tests {
         }));
         look(&mut s, &log[..8], &reads, false);
         look(&mut s, &log[..9], &reads, true);
-        s.base = base;
+        s.base = base.map(Arc::new);
         look(&mut s, &log[4..], &reads, false);
     }
 
