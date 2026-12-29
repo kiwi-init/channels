@@ -54,7 +54,7 @@ describe("what the lead says to an agent about its task goes in the task's threa
     expect(chooseThread(b, "coordinator", { body: "@coder keep T37", main: true })).toEqual({});
     expect(chooseThread(b, "coordinator", { body: "@coder keep T37", reply: true })).toEqual({});
     expect(chooseThread(b, "coordinator", { body: "@coder keep T37", task: 62 })).toEqual({ task: 62 });
-    expect(chooseThread(b, "coder-2", { body: "@coder look at T37" })).toEqual({ task: 62, doing: 62 });
+    expect(chooseThread(b, "coder-2", { body: "@coder look at this" })).toEqual({ task: 62, doing: 62 });
     expect(wentTo({ task: 37, briefs: 37 })).toBe(" in T37's thread (it's about T37; --to '#general' for the main conversation)");
   });
 });
@@ -68,6 +68,30 @@ describe("agents talk about the work in its task's thread, not by DM", () => {
 
   test("the lead's DM to an agent goes to that agent's task", () => {
     expect(chooseThread(b, "coordinator", { dm: "coder-2", body: "rebase first" })).toEqual({ task: 62, to: ["coder-2"], undm: true });
+  });
+
+  test("a message naming another open task stays out of the thread of the one its sender is doing (#3480)", () => {
+    const send = (body: string) => chooseThread(b, "coder-2", { body });
+    expect(send("@coder look at T37")).toEqual({ task: 37, briefs: 37 });
+    expect(send("T62 waits for T37")).toEqual({ task: 62, doing: 62 });
+    expect(send("like in T42")).toEqual({ task: 62, doing: 62 });
+    expect(send("see #37 and XT37")).toEqual({ task: 62, doing: 62 });
+    const to = (body: string) => chooseThread(b, "coder-2", { dm: "coordinator", body });
+    expect(to("T37 looks stuck")).toEqual({ task: 37, to: ["coordinator"], undm: true });
+    expect(to("T62 waits for T37")).toEqual({ task: 62, to: ["coordinator"], undm: true });
+  });
+
+  test("an explicit direct message stays direct, and names the thread it could go to (#3480)", () => {
+    const direct = (me: string, dm: string, body: string) => {
+      const c = chooseThread(b, me, { dm, direct: true, body });
+      if (typeof c === "string") throw new Error(c);
+      return c;
+    };
+    const c = direct("coder", "coordinator", "done with the slice");
+    expect(c).toEqual({ to: ["coordinator"], dm: true, about: 37 });
+    expect(wentTo(c)).toBe(" to coordinator (direct; to say it in T37's thread: --to T37)");
+    expect(direct("coordinator", "coder-2", "rebase first")).toEqual({ to: ["coder-2"], dm: true, about: 62 });
+    expect(wentTo(direct("coder", "jow", "a question"))).toBe(" to jow (direct)");
   });
 
   test("a DM with a person, or with no task to hold it, stays direct", () => {

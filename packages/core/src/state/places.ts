@@ -56,6 +56,7 @@ export interface ThreadAsk {
   main?: boolean;
   room?: string;
   dm?: string;
+  direct?: boolean;
   reply?: boolean;
   body?: string;
 }
@@ -69,6 +70,7 @@ export interface ThreadChoice {
   several?: number[];
   briefs?: number;
   undm?: true;
+  about?: number;
 }
 
 function workOf(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, to: string, body: string): number | undefined {
@@ -76,20 +78,30 @@ function workOf(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: str
   if (kind(me) === "human" || kind(to) === undefined || kind(to) === "human") return undefined;
   if (state.lead === me) return leadsTaskOf(state, `@${to} ${body}`);
   const doing = [...state.tasks.values()].filter((t) => t.owner === me && t.state === "doing");
-  return doing.length === 1 ? doing[0]!.id : undefined;
+  return doing.length === 1 ? (otherTaskNamed(state, body, doing[0]!.id) ?? doing[0]!.id) : undefined;
 }
 
 const TASK_NAMED = /(?<![\w#])T(\d+)\b/g;
+
+function openTasksNamed(state: Pick<ChannelState, "tasks">, body: string): number[] {
+  return [...body.matchAll(TASK_NAMED)]
+    .map((m) => Number(m[1]))
+    .filter((id) => {
+      const t = state.tasks.get(id);
+      return !!t && t.state !== "done";
+    });
+}
+
+function otherTaskNamed(state: Pick<ChannelState, "tasks">, body: string, doing: number): number | undefined {
+  const named = openTasksNamed(state, body);
+  return named.includes(doing) ? undefined : named[0];
+}
 
 export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body: string): number | undefined {
   const to = mentionsOf(body);
   const kinds = [...state.members].filter(([name]) => to.has(name.toLowerCase())).map(([, m]) => m.kind);
   if (!kinds.length || kinds.includes("human")) return undefined;
-  const open = (id: number) => {
-    const t = state.tasks.get(id);
-    return !!t && t.state !== "done";
-  };
-  const named = [...body.matchAll(TASK_NAMED)].map((m) => Number(m[1])).find(open);
+  const named = openTasksNamed(state, body)[0];
   if (named !== undefined) return named;
   if (to.size !== 1) return undefined;
   const [who] = to;
@@ -102,7 +114,8 @@ export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "membe
   if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1) return "say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)";
   if (a.dm) {
     const work = workOf(state, me, a.dm, a.body ?? "");
-    return work === undefined ? { to: [a.dm], dm: true } : { task: work, to: [a.dm], undm: true };
+    if (a.direct || work === undefined) return { to: [a.dm], dm: true, ...(work === undefined ? {} : { about: work }) };
+    return { task: work, to: [a.dm], undm: true };
   }
   if (a.task !== undefined) return { task: a.task };
   if (a.room) return { room: a.room };
@@ -112,13 +125,16 @@ export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "membe
     return briefs === undefined ? {} : { task: briefs, briefs };
   }
   const doing = [...state.tasks.values()].filter((t) => t.owner === me && t.state === "doing").map((t) => t.id);
-  if (doing.length === 1) return { task: doing[0]!, doing: doing[0]! };
+  if (doing.length === 1) {
+    const other = otherTaskNamed(state, a.body ?? "", doing[0]!);
+    return other === undefined ? { task: doing[0]!, doing: doing[0]! } : { task: other, briefs: other };
+  }
   return doing.length > 1 ? { several: doing } : {};
 }
 
 export function wentTo(c: ThreadChoice): string {
-  if (c.dm && c.to) return ` to ${c.to[0]} (direct)`;
-  if (c.task !== undefined && c.undm) return ` in ${taskId(c.task)}'s thread, for ${c.to?.[0] ?? "them"} (agents talk about the work in its task's thread, not by DM)`;
+  if (c.dm && c.to) return ` to ${c.to[0]} (direct${c.about === undefined ? "" : `; to say it in ${taskId(c.about)}'s thread: --to ${taskId(c.about)}`})`;
+  if (c.task !== undefined && c.undm) return ` in ${taskId(c.task)}'s thread, for ${c.to?.[0] ?? "them"} (agents talk about the work in its task's thread, not by DM; --dm stays direct)`;
   if (c.task !== undefined && c.briefs !== undefined) return ` in ${taskId(c.task)}'s thread (it's about ${taskId(c.task)}; --to '#general' for the main conversation)`;
   if (c.task !== undefined) return ` in ${taskId(c.task)}'s thread${c.doing !== undefined ? " (the task you're doing; --to '#general' for the main conversation)" : ""}`;
   if (c.room) return ` in #${c.room}`;

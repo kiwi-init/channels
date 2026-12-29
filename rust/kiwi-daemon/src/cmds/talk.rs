@@ -830,6 +830,7 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
                 room: opts.room.as_deref(),
                 dm: dm_name.as_deref(),
+                direct: arg(c, "dm").is_some(),
                 reply: opts.re.is_some(),
                 body: Some(&body),
             },

@@ -392,6 +392,9 @@ fn choice_json(c: &Result<ThreadChoice, String>) -> (Value, Value) {
             if c.undm {
                 m.insert("undm".into(), json!(true));
             }
+            if let Some(x) = c.about {
+                m.insert("about".into(), json!(x));
+            }
             (Value::Object(m), json!(went_to(c)))
         }
     }
@@ -1226,6 +1229,12 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                 ThreadAsk {
                     body,
                     dm: Some(dm),
+                    ..Default::default()
+                },
+                ThreadAsk {
+                    body,
+                    dm: Some(dm),
+                    direct: true,
                     ..Default::default()
                 },
                 ThreadAsk {

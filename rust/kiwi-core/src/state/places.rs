@@ -139,6 +139,7 @@ pub struct ThreadAsk<'a> {
     pub main: bool,
     pub room: Option<&'a str>,
     pub dm: Option<&'a str>,
+    pub direct: bool,
     pub reply: bool,
     pub body: Option<&'a str>,
 }
@@ -154,6 +155,7 @@ pub struct ThreadChoice {
     pub several: Option<Vec<i64>>,
     pub briefs: Option<i64>,
     pub undm: bool,
+    pub about: Option<i64>,
 }
 
 fn work_of(state: &ChannelState, me: &str, to: &str, body: &str) -> Option<i64> {
@@ -176,7 +178,10 @@ fn work_of(state: &ChannelState, me: &str, to: &str, body: &str) -> Option<i64> 
         .values()
         .filter(|t| t.owner.as_deref() == Some(me) && t.state == TaskState::Doing)
         .collect();
-    (doing.len() == 1).then(|| doing[0].id)
+    if doing.len() != 1 {
+        return None;
+    }
+    other_task_named(state, body, doing[0].id).or(Some(doing[0].id))
 }
 
 fn word(c: char) -> bool {
@@ -206,6 +211,25 @@ fn tasks_named(body: &str) -> Vec<i64> {
     out
 }
 
+fn open_tasks_named(state: &ChannelState, body: &str) -> Vec<i64> {
+    let mut named = tasks_named(body);
+    named.retain(|id| {
+        state
+            .tasks
+            .get(id)
+            .is_some_and(|t| t.state != TaskState::Done)
+    });
+    named
+}
+
+fn other_task_named(state: &ChannelState, body: &str, doing: i64) -> Option<i64> {
+    let named = open_tasks_named(state, body);
+    if named.contains(&doing) {
+        return None;
+    }
+    named.first().copied()
+}
+
 pub fn leads_task_of(state: &ChannelState, body: &str) -> Option<i64> {
     let to = mentions_of(body);
     let kinds: Vec<Option<MemberKind>> = state
@@ -217,14 +241,8 @@ pub fn leads_task_of(state: &ChannelState, body: &str) -> Option<i64> {
     if kinds.is_empty() || kinds.contains(&Some(MemberKind::Human)) {
         return None;
     }
-    let open = |id: i64| {
-        state
-            .tasks
-            .get(&id)
-            .is_some_and(|t| t.state != TaskState::Done)
-    };
-    if let Some(named) = tasks_named(body).into_iter().find(|id| open(*id)) {
-        return Some(named);
+    if let Some(named) = open_tasks_named(state, body).first() {
+        return Some(*named);
     }
     if to.len() != 1 {
         return None;
@@ -265,15 +283,16 @@ pub fn choose_thread(
     if let Some(dm) = dm {
         let work = work_of(state, me, dm, a.body.unwrap_or(""));
         return Ok(match work {
-            None => ThreadChoice {
-                to: Some(vec![dm.to_owned()]),
-                dm: true,
-                ..Default::default()
-            },
-            Some(work) => ThreadChoice {
+            Some(work) if !a.direct => ThreadChoice {
                 task: Some(work),
                 to: Some(vec![dm.to_owned()]),
                 undm: true,
+                ..Default::default()
+            },
+            about => ThreadChoice {
+                to: Some(vec![dm.to_owned()]),
+                dm: true,
+                about,
                 ..Default::default()
             },
         });
@@ -314,6 +333,13 @@ pub fn choose_thread(
         .map(|t| t.id)
         .collect();
     if doing.len() == 1 {
+        if let Some(other) = other_task_named(state, a.body.unwrap_or(""), doing[0]) {
+            return Ok(ThreadChoice {
+                task: Some(other),
+                briefs: Some(other),
+                ..Default::default()
+            });
+        }
         return Ok(ThreadChoice {
             task: Some(doing[0]),
             doing: Some(doing[0]),
@@ -332,8 +358,12 @@ pub fn choose_thread(
 
 pub fn went_to(c: &ThreadChoice) -> String {
     if let (true, Some(to)) = (c.dm, &c.to) {
+        let about = c.about.map_or(String::new(), |id| {
+            let t = task_id(id);
+            format!("; to say it in {t}'s thread: --to {t}")
+        });
         return format!(
-            " to {} (direct)",
+            " to {} (direct{about})",
             to.first().map_or("undefined", String::as_str)
         );
     }
@@ -345,7 +375,7 @@ pub fn went_to(c: &ThreadChoice) -> String {
                     .and_then(|t| t.first())
                     .map_or("them", String::as_str);
             return format!(
-                " in {t}'s thread, for {who} (agents talk about the work in its task's thread, not by DM)"
+                " in {t}'s thread, for {who} (agents talk about the work in its task's thread, not by DM; --dm stays direct)"
             );
         }
         if c.briefs.is_some() {
@@ -574,7 +604,7 @@ mod tests {
             choice(|c| c.task = Some(62))
         );
         assert_eq!(
-            choose_thread(&b, "coder-2", &ask("@coder look at T37")),
+            choose_thread(&b, "coder-2", &ask("@coder look at this")),
             choice(|c| {
                 c.task = Some(62);
                 c.doing = Some(62);
@@ -607,6 +637,76 @@ mod tests {
             })
         );
         assert!(went_to(&c.unwrap()).contains("in its task's thread"));
+    }
+
+    #[test]
+    fn a_message_naming_another_open_task_stays_out_of_the_one_its_sender_is_doing() {
+        let b = b();
+        let other = choice(|c| {
+            c.task = Some(37);
+            c.briefs = Some(37);
+        });
+        let own = choice(|c| {
+            c.task = Some(62);
+            c.doing = Some(62);
+        });
+        let send = |body: &'static str| choose_thread(&b, "coder-2", &ask(body));
+        assert_eq!(send("@coder look at T37"), other);
+        assert_eq!(send("T62 waits for T37"), own);
+        assert_eq!(send("like in T42"), own);
+        assert_eq!(send("see #37 and XT37"), own);
+        let to = |body: &'static str| ThreadAsk {
+            dm: Some("coordinator"),
+            ..ask(body)
+        };
+        let thread = |id: i64| {
+            choice(|c| {
+                c.task = Some(id);
+                c.to = Some(vec!["coordinator".into()]);
+                c.undm = true;
+            })
+        };
+        assert_eq!(
+            choose_thread(&b, "coder-2", &to("T37 looks stuck")),
+            thread(37)
+        );
+        assert_eq!(
+            choose_thread(&b, "coder-2", &to("T62 waits for T37")),
+            thread(62)
+        );
+    }
+
+    #[test]
+    fn an_explicit_direct_message_stays_direct_and_names_the_thread() {
+        let b = b();
+        let direct = |me: &str, to: &'static str, body: &'static str| {
+            let a = ThreadAsk {
+                dm: Some(to),
+                direct: true,
+                ..ask(body)
+            };
+            choose_thread(&b, me, &a)
+        };
+        let stays = |to: &str, about: Option<i64>| {
+            choice(|c| {
+                c.to = Some(vec![to.into()]);
+                c.dm = true;
+                c.about = about;
+            })
+        };
+        let c = direct("coder", "coordinator", "done with the slice");
+        assert_eq!(c, stays("coordinator", Some(37)));
+        assert_eq!(
+            went_to(&c.unwrap()),
+            " to coordinator (direct; to say it in T37's thread: --to T37)"
+        );
+        assert_eq!(
+            direct("coordinator", "coder-2", "rebase first"),
+            stays("coder-2", Some(62))
+        );
+        let c = direct("coder", "jow", "a question");
+        assert_eq!(c, stays("jow", None));
+        assert_eq!(went_to(&c.unwrap()), " to jow (direct)");
     }
 
     #[test]

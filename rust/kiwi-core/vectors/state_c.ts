@@ -299,7 +299,7 @@ function stateFacts(s: ChannelState, now: number) {
   const bodies = ["", ...names.map((n) => `@${n} keep T${holds[0] ?? 1}`), names.map((n) => `@${n}`).join(" "), `@${names[0] ?? "x"} > quoted\nT${holds[1] ?? 2} next`, "x\n".repeat(7), "y".repeat(601)];
   out.leads = bodies.map((b) => leadsTaskOf(s, b) ?? null);
   out.choose = names.flatMap((me) =>
-    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
+    bodies.slice(0, 3).flatMap((body) => [{ body }, { body, main: true }, { body, dm: names[1] ?? "x" }, { body, dm: names[1] ?? "x", direct: true }, { body, task: 5, room: "r" }, { body, room: "r" }, { body, reply: true }].map((a) => {
       const c = chooseThread(s, me, a);
       return [c, typeof c === "string" ? null : wentTo(c)];
     })),
@@ -334,7 +334,7 @@ for (let i = 0; i < cases.length; i++) {
   if (!interesting) continue;
   const facts = stateFacts(s, c.now);
   const text = JSON.stringify(facts);
-  if (budget + text.length > 14_000_000) continue;
+  if (budget + text.length > 14_800_000) continue;
   budget += text.length;
   states.push({ case: i, test: c.test, now: c.now, ...facts });
 }

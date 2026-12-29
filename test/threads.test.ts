@@ -82,6 +82,12 @@ describe("agents in threads", () => {
     expect(await ok(dev, "send", "--main", "build fixed soon")).not.toContain("thread");
     expect(await ok(dev2, "send", "--dm", "lead", "got a minute?")).toContain("to lead (direct)");
 
+    const direct = await ok(dev, "send", "--dm", "dev2", "only for you: the lockfile was mine");
+    expect(direct).toContain(`to dev2 (direct; to say it in ${task}'s thread: --to ${task})`);
+    const aside = /#(\d+)/.exec(direct)![1]!;
+    expect(JSON.parse(await ok(dev, "query", `select task, dm from messages where seq = ${aside}`))).toEqual({ task: null, dm: "dev2" });
+    expect(await ok(dev, "send", "--to", "@dev2", "the lockfile is fixed")).toContain(`in ${task}'s thread, for dev2`);
+
     const leadHeard = await ok(owner, "--as", "lead", "listen", "--now");
     // The lead hears the task's thread, main, and its direct thread.
     expect(leadHeard).toContain(`[${task}]`);
@@ -125,6 +131,8 @@ describe("agents in threads", () => {
     // Asking defaults to the task too; doing two tasks, nothing is guessed.
     expect(await ok(dev, "send", "--ask", "--to", "dev2", "can you review?")).toContain(`in ${task}'s thread`);
     const second = /T(\d+)/.exec(await ok(owner, "--as", "lead", "task", "add", "and the tests", "--owner", "dev", "--ask", want))![0];
+    expect(await ok(dev, "send", `${second} needs the new runner`)).toContain(`in ${second}'s thread`);
+    expect(await ok(dev, "send", "--to", "@dev2", `${second} needs the new runner`)).toContain(`in ${second}'s thread, for dev2`);
     await ok(dev, "task", "start", second);
     expect(await ok(dev, "send", "both under way")).toContain(`you're doing ${task} and ${second}, so say which with --to T7`);
   });

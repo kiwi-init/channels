@@ -124,6 +124,7 @@ export const messageCommands: Record<string, Command> = {
           main: opt.main || where.main,
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
+          direct: !!opt.dm,
           reply: reArgs.length > 0,
           body,
         });
