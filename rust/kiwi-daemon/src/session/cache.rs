@@ -340,6 +340,9 @@ impl Store {
 
     pub fn log_change(&self, room: &str, change: Change) -> Result<bool> {
         let (done, vacuum) = self.with(|db| {
+            if self.has_left(room) {
+                return Ok((false, false));
+            }
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
             let private =
@@ -412,6 +415,7 @@ impl Store {
     pub fn log_forget(&self, home: &Path, room: &str) -> Result<bool> {
         let aside = self.log_load(home, room)?.aside;
         let kept = self.with(|db| {
+            self.forgets(home, room);
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut saved = Saved::read(&tx, room)?;
             if !saved.ours && holds_private(&saved.log, saved.base.as_ref()) {
@@ -454,6 +458,9 @@ impl Store {
         }
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if self.has_left(room) {
+                return Ok(());
+            }
             let last = last_saved(&tx, room)?;
             let fresh = messages.iter().filter(|m| seq_of(m) > Some(last));
             write_rows(&tx, room, fresh, OURS)?;
@@ -499,6 +506,31 @@ impl Store {
                 )?;
             }
             Ok(())
+        })
+    }
+
+    pub fn forget_reads(&self, channel: &str, agent: &str) -> Result<()> {
+        self.with(|db| {
+            let tx = db.transaction()?;
+            tx.execute(
+                "DELETE FROM cursors WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.execute(
+                "DELETE FROM seen WHERE channel = ?1 AND agent = ?2",
+                params![channel, agent],
+            )?;
+            tx.commit()
+        })
+    }
+
+    pub fn forget_members(&self, room: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute(
+                "DELETE FROM docs WHERE ns = ?1",
+                params![super::members::ns(room)],
+            )
+            .map(|_| ())
         })
     }
 

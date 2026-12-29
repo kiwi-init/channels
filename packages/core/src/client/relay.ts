@@ -40,9 +40,13 @@ const inTime = <A, E>(url: URL, request: Effect.Effect<A, E>): Effect.Effect<A, 
     orElse: () => Effect.fail(new Unreachable({ cause: new Error(`no answer in ${REQUEST_MS / 1000}s`), url: url.origin })),
   });
 
+class StandIn extends Error {}
+
 const NOT_THE_RELAY = "the answer didn't come from the relay: a sign-in page or a proxy may be in the way";
 
-export const notTheRelay = (url?: string): Unreachable => new Unreachable({ cause: new Error(NOT_THE_RELAY), ...(url ? { url } : {}) });
+export const notTheRelay = (url?: string): Unreachable => new Unreachable({ cause: new StandIn(NOT_THE_RELAY), ...(url ? { url } : {}) });
+
+export const standsIn = (err: unknown): boolean => err instanceof Unreachable && err.cause instanceof StandIn;
 
 class BrokenAnswer extends Error {}
 

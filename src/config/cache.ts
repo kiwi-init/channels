@@ -1,24 +1,34 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import { BLOB_ID_RE, type Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { withLock } from "./file.ts";
+import { seatHere } from "./identities.ts";
 import { home, safe, writePrivate } from "./paths.ts";
+
+function lockedAt<T>(path: string, fn: () => T): T {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  return withLock(`${path}.lock`, fn);
+}
+
+const whileHere = (room: string, path: string, fn: () => void): void => lockedAt(path, () => void (seatHere(room) && fn()));
+
+const recordsPath = (room: string) => join(home(), "records", `${safe(room)}.json`);
+const answersDir = (room: string) => join(home(), "answers", safe(room));
 
 export const fileRecordMemory = {
   get(room: string, pk: string): Member | null {
     try {
-      return (JSON.parse(readFileSync(join(home(), "records", `${safe(room)}.json`), "utf8")) as Record<string, Member>)[pk] ?? null;
+      return (JSON.parse(readFileSync(recordsPath(room), "utf8")) as Record<string, Member>)[pk] ?? null;
     } catch {
       return null;
     }
   },
   set(room: string, pk: string, m: Member): void {
-    const path = join(home(), "records", `${safe(room)}.json`);
-    mkdirSync(join(home(), "records"), { recursive: true, mode: 0o700 });
-    withLock(`${path}.lock`, () => {
+    const path = recordsPath(room);
+    whileHere(room, path, () => {
       let all: Record<string, Member> = {};
       try {
         all = JSON.parse(readFileSync(path, "utf8")) as Record<string, Member>;
@@ -31,21 +41,25 @@ export const fileRecordMemory = {
   },
 };
 
+export function forgetFetched(room: string): void {
+  for (const path of [recordsPath(room), answersDir(room), blobDir(room)]) lockedAt(path, () => rmSync(path, { recursive: true, force: true }));
+}
+
 export const fileAnswerMemory: AnswerMemory = {
   get(room, what) {
     try {
-      const kept = JSON.parse(readFileSync(join(home(), "answers", safe(room), `${what}.json`), "utf8")) as { etag?: unknown; data?: unknown };
+      const kept = JSON.parse(readFileSync(join(answersDir(room), `${what}.json`), "utf8")) as { etag?: unknown; data?: unknown };
       return typeof kept.etag === "string" && kept.data && typeof kept.data === "object" ? { etag: kept.etag, data: kept.data } : null;
     } catch {
       return null;
     }
   },
   set(room, what, answer) {
-    writePrivate(join(home(), "answers", safe(room), `${what}.json`), JSON.stringify(answer));
+    whileHere(room, answersDir(room), () => writePrivate(join(answersDir(room), `${what}.json`), JSON.stringify(answer)));
   },
 };
 
-export const blobDir = (room: string) => join(home(), "cache", `${safe(room)}.blobs`);
+const blobDir = (room: string) => join(home(), "cache", `${safe(room)}.blobs`);
 
 const BLOB_CACHE_BYTES = 128 * 1024 ** 2;
 
@@ -87,8 +101,10 @@ export function fileBlobs(most = BLOB_CACHE_BYTES): BlobMemory {
     set(room, id, blob) {
       if (!BLOB_ID_RE.test(id)) return;
       try {
-        writePrivate(join(blobDir(room), id), blob);
-        trimBlobs(blobDir(room), most);
+        whileHere(room, blobDir(room), () => {
+          writePrivate(join(blobDir(room), id), blob);
+          trimBlobs(blobDir(room), most);
+        });
       } catch {
         // Only a cache: a blob not kept here is fetched from the relay again.
       }
@@ -160,8 +176,9 @@ function locked<T>(roomId: string, fn: (path: string) => T): T {
   return withLock(`${path}.lock`, () => fn(path));
 }
 
-function writing<T>(roomId: string, fn: (path: string) => T): T {
+function writing<T>(roomId: string, left: T, fn: (path: string) => T): T {
   return locked(roomId, (path) => {
+    if (!seatHere(roomId)) return left;
     const trusted = ours(path);
     const done = fn(path);
     if (trusted) writePrivate(`${path}.form`, written(path));
@@ -199,7 +216,7 @@ export function loadCache(roomId: string): LoadedCache {
 export const cacheAside = (roomId: string): boolean => asideFiles(roomId).length > 0;
 
 export function changeCache(roomId: string, change: CacheChange): boolean {
-  return writing(roomId, (path) => {
+  return writing(roomId, false, (path) => {
     const log = parseLog(readText(path)).messages;
     const base = baseAt(`${path}.base`);
     const aside = asideFiles(roomId);
@@ -296,13 +313,13 @@ function parseLog(text: string): { messages: Message[]; lines: number } {
 
 export function readCache(roomId: string): Message[] {
   const { messages, lines } = parseLog(readText(cachePath(roomId)));
-  if (lines > messages.length) writing(roomId, (path) => writeLog(path, parseLog(readText(path)).messages));
+  if (lines > messages.length) writing(roomId, undefined, (path) => writeLog(path, parseLog(readText(path)).messages));
   return messages;
 }
 
 export function appendCache(roomId: string, messages: Message[]): void {
   if (!messages.length) return;
-  writing(roomId, (path) => {
+  writing(roomId, undefined, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const fresh = messages.filter((m) => m.seq > last);
     if (!fresh.length) return;

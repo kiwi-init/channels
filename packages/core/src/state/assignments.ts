@@ -78,10 +78,15 @@ export function claimRefusal(numbered: number | null, task: Frozen<Task>, ev: { 
   return from.person || ev.seen === seenBy(numbered, task) ? null : movedOn(numbered, task);
 }
 
-export function credited(numbered: number | null, task: Frozen<Task>, ev: Event | undefined, from: Omit<Sender, "lead">): boolean {
+type Speaker = Omit<Sender, "lead">;
+
+export const messageCounts = (numbered: number | null, task: Frozen<Task>, on: number | undefined, from: Speaker): boolean =>
+  numbered === null || from.person || task.owner !== from.name || on === assignmentOf(numbered, task);
+
+export function eventCounts(numbered: number | null, task: Frozen<Task>, ev: Event, from: Speaker): boolean {
   if (numbered === null || from.person) return true;
-  if (task.owner === from.name) return !!ev && "on" in ev && ev.on === assignmentOf(numbered, task);
-  return !ev || ("seen" in ev && ev.seen === seenBy(numbered, task));
+  if (task.owner === from.name) return "on" in ev && ev.on === assignmentOf(numbered, task);
+  return "seen" in ev && ev.seen === seenBy(numbered, task);
 }
 
 export const moves = (task: Frozen<Task>, owner: string | null | undefined): boolean => owner !== undefined && (owner || undefined) !== task.owner;

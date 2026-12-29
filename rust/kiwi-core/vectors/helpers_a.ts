@@ -5,6 +5,8 @@
 // Run from the repo root: bun rust/kiwi-core/vectors/helpers_a.ts
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { isTaskPlace } from "../../../packages/core/src/task-place.ts";
+import { sameFacts, wellFormedSnapshot } from "../../../packages/core/src/task-snapshot.ts";
 import { choiceIn, parseArtifact, wellFormedArtifact, wellFormedCheck } from "../../../packages/core/src/checks.ts";
 import { inlineText, readRuns, runsLine } from "../../../packages/core/src/membership.ts";
 import { isMemoryKey, isSettingKey, isTopic, memoryIndex, memoryOf, nearTopics, summaryOf, topicOf } from "../../../packages/core/src/memory.ts";
@@ -363,6 +365,12 @@ out.waitFromOlder = [
   null,
   "wait",
 ].map((w) => [w, waitFromOlder(w) ?? null]);
+
+const FOLDERS = ["/", "/w/a", "/W/a", "/w\\a", "//server/share/a", "\\\\server\\share\\a", "D:/a/b", "d:/a/b", "D:\\a\\b", "D:\\a/b", "D:/A/b", "E:/a/b", "D:/", "D:\\", "D:", "D:a", "DD:/a", "1:/a", "é:/a", ":/a", " D:/a", "a/b", "./a", "~/a", ""];
+out.folders = FOLDERS.map((path) => {
+  const facts = { path, branch: null, head: "a".repeat(40), subject: "s", dirty: [] };
+  return [path, isTaskPlace({ computer: "c", path, branch: null, head: facts.head }), wellFormedSnapshot(facts), FOLDERS.filter((other) => sameFacts(facts, { ...facts, path: other }))];
+});
 
 const json = JSON.stringify(out);
 for (const [k, v] of Object.entries(out)) if (/\\ud[89a-f][0-9a-f]{2}/i.test(JSON.stringify(v))) throw new Error(`${k} holds a lone surrogate`);
