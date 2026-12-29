@@ -137,6 +137,12 @@ export function resizeSplit(code: string, id: string, size: { ratio: number } | 
   if (root && root !== layout.root) put(code, { ...layout, root })
 }
 
+export function evenSplit(code: string, id: string): void {
+  const layout = layoutOf(code)
+  const root = swap(layout.root, id, (found) => (found.kind !== "split" ? found : found.fix ? { ...found, fix: { ...found.fix, px: null } } : { ...found, ratio: 0.5 }))
+  if (root && root !== layout.root) put(code, { ...layout, root })
+}
+
 const talks = (leaf: Leaf): boolean => !leaf.nav || (leaf.nav.tab === "chat" && composes(leaf.doc))
 
 export function focusPane(code: string, id: string, moveTyping = true): void {
