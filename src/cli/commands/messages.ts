@@ -128,7 +128,8 @@ export const messageCommands: Record<string, Command> = {
         const given = chosen.to ?? where.to;
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
-        const asked = chosen.room ? findRoom(state, chosen.room) : null;
+        const inGeneral = !!(opt.main || where.main);
+        const asked = inGeneral ? { id: GENERAL_ROOM, name: "general" } : chosen.room ? findRoom(state, chosen.room) : null;
         const parent = yield* s.whereAll(re, messages, state);
         const parentRoom = parent?.room;
         if (asked && parentRoom !== undefined && parentRoom !== asked.id)

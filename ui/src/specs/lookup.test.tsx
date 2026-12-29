@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { useAttach } from "~/chat/attach"
 import { AttachedFiles } from "~/chat/attached"
 import type { Actions, Upload, Where } from "~/model"
-import { useCommentSend, useLookup } from "~/specs/lookup"
+import { useLookup } from "~/kit/lookup"
+import { useCommentSend } from "~/specs/lookup"
 
 const container = () => ({
   nodeType: 1,

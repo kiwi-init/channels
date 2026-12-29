@@ -33,7 +33,7 @@ import { withNames } from "~/chat/linked"
 import { peopleMatches, specMatches, taskMatches } from "~/chat/matches"
 import { withExcerpt } from "~/chat/quote"
 import { preview } from "~/chat/reply"
-import { checkedSay, letSay } from "~/chat/doc/sayer"
+import { letSay } from "~/chat/doc/sayer"
 import { DOC_LEVEL, onWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
 import { useCommands } from "~/chat/use-commands"
 import type { Key } from "~/i18n/en"
@@ -888,7 +888,6 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
   const here = useRef(where)
   const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
   const known = useRef(sent)
-  const shown = useRef<LiveDoc | null>(null)
 
   useEffect(() => {
     here.current = where
@@ -913,12 +912,10 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
         )
     )
     setLive(held.live)
-    shown.current = held.live
     const off = held.live.whenReady(bump)
     return () => {
       off()
       setLive(null)
-      shown.current = null
       held.release()
     }
   }, [actions, code, thread, me])
@@ -928,27 +925,19 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
   useEffect(
     () =>
       live?.isReady
-        ? letSay(
-            `${code}\n${thread}`,
-            checkedSay({
-              takes: () => live.takes,
-              shown: () => shown.current === live,
-              say: (text, reply, back, files) =>
-                live.say(
-                  text,
-                  reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
-                  (t) => back(t, files),
-                  files.length
-                    ? () =>
-                        putAll(files, media).catch((e: unknown) => {
-                          announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
-                          throw e
-                        })
-                    : undefined
-                ),
-              answers: (re) => actions.answersIn(code, here.current, re),
-              changed: () => announce(t("chat.doc.editor.chat.changed"), "error"),
-            })
+        ? letSay(`${code}\n${thread}`, (text, reply, back, files) =>
+            live.say(
+              text,
+              reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
+              (t) => back(t, files),
+              files.length
+                ? () =>
+                    putAll(files, media).catch((e: unknown) => {
+                      announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
+                      throw e
+                    })
+                : undefined
+            )
           )
         : undefined,
     [live, live?.isReady, code, thread, media, actions]

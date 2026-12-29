@@ -89,7 +89,6 @@ const words = {
   "chat.doc.editor.too.old": "A newer Channels writes here. You can read; typing comes back with the new look.",
   "chat.doc.editor.switch": "Switch",
   "chat.doc.editor.didnt.open": "The shared doc didn't open: {why}",
-  "chat.doc.editor.chat.changed": "Not sent: the chat changed while your reply was being checked. Your words are kept where you wrote them.",
   "chat.doc.editor.not.sent": "Not sent: {why}",
   "chat.doc.editor.upload.failed": "a file couldn't be uploaded",
   "chat.doc.media.gone": "{name} is no longer available",
