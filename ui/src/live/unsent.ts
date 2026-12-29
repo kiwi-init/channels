@@ -131,6 +131,21 @@ export function ownMedia(media: BlockFiles | undefined): Pick<SendOptions, "imgs
   }
 }
 
+export const pendingOf = (key: number, where: Where, text: string, id: string, opts: SendExtras): Pending => ({
+  key,
+  where,
+  text,
+  at: Date.now(),
+  id,
+  ...(opts.first !== undefined ? { first: opts.first } : {}),
+  ...(opts.inThread !== undefined ? { inThread: opts.inThread } : {}),
+  ...(opts.side ? { side: true as const } : {}),
+  ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
+  ...(opts.images?.length ? { images: opts.images } : {}),
+  ...(opts.block ? { block: opts.block } : {}),
+  ...(opts.media ? { media: opts.media } : {}),
+})
+
 export const resendOf = (p: Pending): SendExtras => ({
   ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
   ...(p.side ? { side: true as const } : {}),

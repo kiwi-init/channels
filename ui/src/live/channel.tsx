@@ -16,7 +16,7 @@ import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/thre
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
 import { withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
+import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, ownMedia, pendingOf, resendDue, retryUnsent, unsentBlock, unsentIn } from "~/live/unsent"
 import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
@@ -69,7 +69,7 @@ function named(body: string, names: ReadonlySet<string>): string[] {
   return [...lead.matchAll(/@([\p{L}\p{N}_.-]+)/gu)].flatMap((m) => (m[1] && names.has(m[1]) ? [m[1]] : []))
 }
 
-export function sendOptions(state: ChannelState, messages: readonly Wire[], me: string, where: Exclude<Where, { kind: "theirs" }>, body: string, opts: Omit<SendExtras, "images">): SendOptions {
+function sendOptions(state: ChannelState, messages: readonly Wire[], me: string, where: Exclude<Where, { kind: "theirs" }>, body: string, opts: Omit<SendExtras, "images">): SendOptions {
   const names = new Set([...state.members.values()].filter((m) => m.active && m.name !== me).map((m) => m.name))
   const re = opts.replyTo ?? opts.inThread
   const target = opts.replyTo !== undefined ? messages.find((m) => m.seq === opts.replyTo) : undefined
@@ -87,6 +87,50 @@ export function sendOptions(state: ChannelState, messages: readonly Wire[], me: 
   if (where.kind === "dm") return { ...base, ...sendFrom(state, dmPlace(me, where.with), me) }
   if (where.kind === "task") return { ...base, ...sendFrom(state, { kind: "task", task: where.task }, me) }
   return where.room === GENERAL_ROOM ? base : { ...base, room: where.room }
+}
+
+interface Sending extends Pick<Run, "ch" | "me" | "messages" | "roster" | "send" | "state"> {
+  people: Channel["people"]
+  dmOnce: ReturnType<typeof dmsOnce>
+}
+
+async function dmRoomFor({ ch, dmOnce, me, people, roster, state }: Sending, other: string): Promise<string | undefined> {
+  const had = dmRoomOf(state, me, other)
+  if (had || !dmInRoom({ people }, other)) return had
+  return dmOnce(other, async () => {
+    const seat = roster.find((r) => r.active && r.name === other)
+    if (!seat?.xpk || !(await appCan("makeDm"))) return undefined
+    try {
+      return await ch.makeDm({ name: seat.name, pk: seat.pk, xpk: seat.xpk })
+    } catch (err) {
+      if (/no such call|not a call|unknown call/i.test(err instanceof Error ? err.message : String(err))) return undefined
+      throw err
+    }
+  })
+}
+
+export async function sendWhole(from: Sending, where: Exclude<Where, { kind: "theirs" }>, body: string, id: string, opts: SendExtras): Promise<number> {
+  const { ch, me, messages, send, state } = from
+  const re = opts.replyTo ?? opts.inThread
+  const imgs = opts.images?.length ? { imgs: opts.images } : {}
+  if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
+  const room = where.kind === "dm" ? await dmRoomFor(from, where.with) : undefined
+  return send(
+    body,
+    room
+      ? {
+          kind: "msg",
+          room,
+          id,
+          cid: id,
+          ...(re !== undefined ? { re: [re] } : {}),
+          ...(re !== undefined && opts.side ? { side: true } : {}),
+          ...(opts.block ? { block: opts.block } : {}),
+          ...ownMedia(opts.media),
+          ...imgs,
+        }
+      : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs }
+  )
 }
 
 function useShown(): boolean {
@@ -344,61 +388,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
       const key = nextUnsentKey()
       const body = text.trim()
-      const imgs = opts.images?.length ? { imgs: opts.images } : {}
       const id = opts.id ?? newSendId()
-      const plain = { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...imgs }
-      const sealedIn = async (other: string): Promise<string | undefined> => {
-        const had = dmRoomOf(state, me, other)
-        if (had || !dmInRoom(channel, other)) return had
-        return dmOnce(other, async () => {
-          const seat = roster.find((r) => r.active && r.name === other)
-          if (!seat?.xpk || !(await appCan("makeDm"))) return undefined
-          try {
-            return await ch.makeDm({ name: seat.name, pk: seat.pk, xpk: seat.xpk })
-          } catch (err) {
-            if (/no such call|not a call|unknown call/i.test(err instanceof Error ? err.message : String(err))) return undefined
-            throw err
-          }
-        })
-      }
-      const re = opts.replyTo ?? opts.inThread
       const landed = new Set(messages.map((m) => m.seq))
-      const next: Pending = {
-        key,
-        where,
-        text: body,
-        at: Date.now(),
-        id,
-        ...(opts.first !== undefined ? { first: opts.first } : {}),
-        ...(opts.inThread !== undefined ? { inThread: opts.inThread } : {}),
-        ...(opts.side ? { side: true as const } : {}),
-        ...(opts.replyTo !== undefined ? { replyTo: opts.replyTo } : {}),
-        ...(opts.images?.length ? { images: opts.images } : {}),
-        ...(opts.block ? { block: opts.block } : {}),
-        ...(opts.media ? { media: opts.media } : {}),
-      }
+      const next = pendingOf(key, where, body, id, opts)
       setPending((list) => capUnsent([...list.filter((p) => p.seq === undefined || !landed.has(p.seq)), next], PENDING_MAX))
       try {
-        const seq = await inTurn(async () => {
-          if (re !== undefined && re > 0) await (await import("~/live/where-is")).staysIn({ ch, me, messages, state }, re, where)
-          const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
-          return send(
-            body,
-            room
-              ? {
-                  kind: "msg",
-                  room,
-                  id,
-                  cid: id,
-                  ...(re !== undefined ? { re: [re] } : {}),
-                  ...(re !== undefined && opts.side ? { side: true } : {}),
-                  ...(opts.block ? { block: opts.block } : {}),
-                  ...ownMedia(opts.media),
-                  ...imgs,
-                }
-              : plain
-          )
-        })
+        const seq = await inTurn(() => sendWhole({ ch, dmOnce, me, messages, people: channel.people, roster, send, state }, where, body, id, opts))
         setPending((list) => list.map((p) => (p.key === key ? { ...p, seq } : p)))
         return seq
       } catch (err) {
