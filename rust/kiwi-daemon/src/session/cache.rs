@@ -36,11 +36,9 @@ fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
             .is_some_and(|s| !s.is_empty())
 }
 
-fn files_hold_private(files: &BTreeMap<String, String>) -> bool {
-    let log = files.get("").map(|t| parse_log(t)).unwrap_or_default();
-    let base = files
-        .get(".base")
-        .and_then(|t| serde_json::from_str::<Value>(t).ok());
+fn files_hold_private<'a>(text: impl Fn(&str) -> Option<&'a str>) -> bool {
+    let log = text("").map(parse_log).unwrap_or_default();
+    let base = text(".base").and_then(|t| serde_json::from_str::<Value>(t).ok());
     holds_private(&log, base.as_ref())
 }
 
@@ -70,6 +68,10 @@ fn is_aside(end: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn is_history(end: &str) -> bool {
+    matches!(end, "" | ".base")
+}
+
 fn sha(bytes: &[u8]) -> String {
     use sha2::Digest;
     kiwi_proto::b64url(&sha2::Sha256::digest(bytes))
@@ -84,7 +86,7 @@ fn left_in_files(home: &Path, room: &str) -> BTreeMap<String, String> {
         .flatten()
         .filter_map(|f| {
             let end = f.file_name().to_str()?.strip_prefix(&name)?.to_string();
-            let kept = matches!(end.as_str(), "" | ".base") || is_aside(&end);
+            let kept = is_history(&end) || is_aside(&end);
             let text = kept.then(|| std::fs::read_to_string(f.path()).ok())??;
             Some((end, text))
         })
@@ -435,10 +437,20 @@ fn names_in_cache(home: &Path) -> std::io::Result<Vec<String>> {
 }
 
 fn as_copy(name: &str) -> Option<(&str, &str)> {
-    name.split_once(".jsonl").filter(|(_, end)| is_aside(end))
+    name.split_once(".jsonl")
+        .filter(|(_, end)| is_history(end) || is_aside(end))
 }
 
-fn aside_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
+fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
+    let cfg = crate::hooks::config::load(home).ok()?;
+    let channels = cfg.get("channels")?.as_object()?;
+    channels
+        .values()
+        .map(|ch| Some(ch.get("roomId")?.as_str()?.to_string()))
+        .collect()
+}
+
+fn copy_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
     let names = names_in_cache(home)?;
     Ok(names
         .iter()
@@ -469,7 +481,11 @@ fn taken_path(cache: &Path, id: &str, name: &str) -> PathBuf {
 }
 
 fn put_back(cache: &Path, id: &str, name: &str) -> std::io::Result<()> {
-    std::fs::rename(taken_path(cache, id, name), free_name(cache, name))
+    let back = match as_copy(name) {
+        Some((_, end)) if is_history(end) => format!("{name}.aside"),
+        _ => name.to_string(),
+    };
+    std::fs::rename(taken_path(cache, id, name), free_name(cache, &back))
 }
 
 fn free_name(cache: &Path, name: &str) -> PathBuf {
@@ -506,14 +522,17 @@ impl Job {
     }
 
     fn claim(&self, cache: &Path) -> std::io::Result<()> {
-        for name in self.files.keys() {
+        for (name, is) in &self.files {
             let taken = taken_path(cache, &self.id, name);
             if taken.try_exists()? {
                 continue;
             }
-            match std::fs::rename(cache.join(name), &taken) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                moved => moved?,
+            let here = cache.join(name);
+            match std::fs::read(&here) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+                Ok(bytes) if sha(&bytes) != *is => continue,
+                Ok(_) => std::fs::rename(&here, &taken)?,
             }
             step("taken");
         }
@@ -677,7 +696,13 @@ fn copies_in(db: &Connection, home: &Path) -> Result<RoomCopies> {
         Going::Unfinished(job) => Some(job),
         Going::Nothing | Going::Unreadable(_) => None,
     };
-    for (room, end) in aside_names(home).map_err(io_failed)? {
+    let names = copy_names(home).map_err(io_failed)?;
+    let rooms_here = rooms_here(home);
+    let left = |room: &str| rooms_here.as_ref().is_some_and(|here| !here.contains(room));
+    for (room, end) in names {
+        if is_history(&end) && !left(&room) {
+            continue;
+        }
         let name = format!("{room}.jsonl{end}");
         let bytes = std::fs::read(cache.join(&name)).map_err(io_failed)?;
         let file = AsideFile {
@@ -692,6 +717,12 @@ fn copies_in(db: &Connection, home: &Path) -> Result<RoomCopies> {
         }
         rooms.entry(room).or_default().1.insert(end, file);
     }
+    rooms.retain(|_, (kept, files)| {
+        if !files_hold_private(|end| files.get(end).map(|f| f.text.as_str())) {
+            files.retain(|end, _| !is_history(end));
+        }
+        kept.is_some() || !files.is_empty()
+    });
     Ok(rooms)
 }
 
@@ -880,7 +911,8 @@ impl Store {
                     }
                 }
             }
-            let moves = files.keys().any(|end| is_aside(end)) || files_hold_private(&files);
+            let moves = files.keys().any(|end| is_aside(end))
+                || files_hold_private(|end| files.get(end).map(String::as_str));
             let mut saved = Saved::read(&tx, room)?;
             let unopened = match read_unopened(&tx, room) {
                 Err(Error::FromSqlConversionFailure(..)) => None,
@@ -1045,11 +1077,11 @@ impl Store {
         })?;
         let mut files = left_in_files(home, room);
         files.retain(|end, _| !is_aside(end));
-        if !files_hold_private(&files) {
+        if !files_hold_private(|end| files.get(end).map(String::as_str)) {
             remove_unchanged(home, room, &files);
         }
-        let listed = aside_names(home).map_err(io_failed)?;
-        Ok(aside || kept || listed.iter().any(|(r, _)| r == room))
+        let listed = self.with(|db| copies_in(db, home))?;
+        Ok(aside || kept || listed.contains_key(room))
     }
 
     pub fn log_aside(&self, room: &str) -> Result<bool> {
@@ -1461,9 +1493,18 @@ mod tests {
         s.log_load(home.path(), "R").unwrap();
         let active = json!({"seq": 1, "ts": 1, "body": "hi", "sealed": {"room": "r", "n": 1}});
         std::fs::write(cache.join("R.jsonl"), active.to_string()).unwrap();
+        let config = home.path().join("config.json");
+        for here in [r#"{"channels": {"garden": {"roomId": "R"}}}"#, "{", "{}"] {
+            std::fs::write(&config, here).unwrap();
+            assert!(!s.log_forget(home.path(), "R").unwrap(), "{here}");
+            assert!(s.copies(home.path()).unwrap().rooms.is_empty(), "{here}");
+            assert!(cache.join("R.jsonl").exists(), "{here}");
+        }
+        std::fs::remove_file(&config).unwrap();
+        assert!(s.log_forget(home.path(), "R").unwrap());
+        assert_eq!(s.copies(home.path()).unwrap().rooms.len(), 1);
+        std::fs::remove_file(cache.join("R.jsonl")).unwrap();
         assert!(!s.log_forget(home.path(), "R").unwrap());
-        assert!(s.copies(home.path()).unwrap().rooms.is_empty());
-        assert!(cache.join("R.jsonl").exists());
         std::fs::write(cache.join("R.jsonl.aside"), [0xff]).unwrap();
         assert!(s.log_forget(home.path(), "R").unwrap());
         assert_eq!(s.copies(home.path()).unwrap().rooms.len(), 1);

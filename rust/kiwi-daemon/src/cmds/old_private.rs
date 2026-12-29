@@ -552,6 +552,88 @@ mod tests {
         assert_eq!(cached(&k), own);
     }
 
+    fn left_behind(k: &Kept) -> [std::path::PathBuf; 2] {
+        let cache = k.home.path().join("cache");
+        let config = json!({ "channels": { "garden": { "roomId": "HERE" } } });
+        std::fs::write(k.home.path().join("config.json"), config.to_string()).unwrap();
+        let log = format!("{}\n", private(4, SECRET));
+        let base = json!({"n": 3, "secret": ["r"], "state": SECRET}).to_string();
+        for room in ["HERE", "LEFT"] {
+            std::fs::write(cache.join(format!("{room}.jsonl")), &log).unwrap();
+            std::fs::write(cache.join(format!("{room}.jsonl.base")), &base).unwrap();
+        }
+        let open = json!({"seq": 1, "ts": 1, "body": "hello all"}).to_string();
+        std::fs::write(cache.join("OPEN.jsonl"), open).unwrap();
+        ["LEFT.jsonl", "LEFT.jsonl.base"].map(|name| cache.join(name))
+    }
+
+    const STAYS: [&str; 3] = ["HERE.jsonl", "HERE.jsonl.base", "OPEN.jsonl"];
+
+    #[test]
+    fn a_history_left_behind_goes_like_a_copy_and_one_in_use_stays() {
+        let k = Kept::new();
+        let left = left_behind(&k);
+        let list = k.list();
+        let copies = list["data"]["copies"].as_array().unwrap();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0]["messages"], 1);
+        assert!(
+            list["text"]
+                .as_str()
+                .unwrap()
+                .contains("a channel this computer has left: 1 private message")
+        );
+        let said = k.run(yes(&k)).unwrap();
+        assert_eq!(said["data"], json!({"deleted": true, "left": false}));
+        assert!(left.iter().all(|f| !f.exists()));
+        assert_eq!(cached(&k), STAYS);
+    }
+
+    #[test]
+    fn a_history_that_is_in_use_again_is_not_touched() {
+        let k = Kept::new();
+        let left = left_behind(&k);
+        let args = yes(&k);
+        let config =
+            json!({ "channels": { "a": { "roomId": "HERE" }, "b": { "roomId": "LEFT" } } });
+        std::fs::write(k.home.path().join("config.json"), config.to_string()).unwrap();
+        assert_eq!(k.run(args).unwrap()["data"]["changed"], true);
+        assert!(left.iter().all(|f| f.exists()));
+        assert!(k.list()["data"]["copies"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_history_that_grew_after_the_yes_stays_and_is_listed_again() {
+        for step in ["noted", "claimed"] {
+            let k = Kept::new();
+            let [log, _] = left_behind(&k);
+            let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", step).wait();
+            assert_eq!(stopped.unwrap().code(), Some(7));
+            let grown = format!("{}\n{}\n", private(4, SECRET), private(5, "one more"));
+            let (now, name) = match log.exists() {
+                true => (log, "LEFT.jsonl"),
+                false => (
+                    std::fs::read_dir(k.home.path().join("cache"))
+                        .unwrap()
+                        .map(|f| f.unwrap().path())
+                        .find(|f| f.to_str().unwrap().ends_with("-LEFT.jsonl"))
+                        .unwrap(),
+                    "LEFT.jsonl.aside",
+                ),
+            };
+            std::fs::write(&now, &grown).unwrap();
+            let list = k.list();
+            assert_eq!(list["data"]["cleanup"], "finished", "{step}");
+            assert_eq!(list["data"]["copies"][0]["messages"], 2, "{step}");
+            let mut stays = STAYS.to_vec();
+            stays.push(name);
+            stays.sort();
+            assert_eq!(cached(&k), stays, "{step}");
+            let kept = k.home.path().join("cache").join(name);
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), grown, "{step}");
+        }
+    }
+
     fn unreadable_note(k: &Kept) {
         k.store
             .with(|db| {
