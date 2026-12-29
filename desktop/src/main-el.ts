@@ -412,14 +412,14 @@ else {
     void keys
       .flush()
       .catch(() => {})
-      .then(() => unusedCopy(process.env, process.execPath))
+      .then(() => {
+        flushed = true;
+        return unusedCopy(process.env, process.execPath);
+      })
       .then((dir) => {
         unused = dir;
       })
-      .finally(() => {
-        flushed = true;
-        app.quit();
-      });
+      .finally(() => app.quit());
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
