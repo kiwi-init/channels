@@ -729,6 +729,22 @@ test("nothing the saved base covers is written again", () => {
   expect(seqs()).toEqual([6]);
 });
 
+test("an append goes by the base as it is now, also after another process replaced or dropped it", () => {
+  const rows = (...all: number[]) => all.map((seq) => ({ ...older(seq), newer: undefined }));
+  const seqs = () => readCache(s.roomId).map((m) => m.seq);
+  const file = join(home, "cache", `${s.roomId}.jsonl.base`);
+  changeCache(s.roomId, { kind: "keepBase", base: { n: 5 } as FoldBase });
+  expect(appendCache(s.roomId, rows(5))).toBe(true);
+  expect(seqs()).toEqual([]);
+  writeFileSync(`${file}.next`, JSON.stringify({ n: 7 }));
+  renameSync(`${file}.next`, file);
+  expect(appendCache(s.roomId, rows(6, 7, 8))).toBe(true);
+  expect(seqs()).toEqual([8]);
+  rmSync(file);
+  expect(appendCache(s.roomId, rows(7, 8, 9))).toBe(true);
+  expect(seqs()).toEqual([7, 8, 9]);
+});
+
 test("a listener saves what it heard while its own key was away with the next message", async () => {
   await s.ownerCh.send("one");
   writeCursor("ch", wren.id.name, 0);

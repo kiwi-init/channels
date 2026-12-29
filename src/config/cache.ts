@@ -420,7 +420,7 @@ export function appendCache(roomId: string, messages: Message[], by?: Writer): b
   if (!messages.length) return true;
   return writing(roomId, by, false, (path) => {
     const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
-    const n = baseAt(`${path}.base`)?.n ?? 0;
+    const n = baseEnd(`${path}.base`);
     const above = messages.filter((m) => m.seq > n);
     const fresh = above.filter((m) => m.seq > last);
     if (fresh.length < above.length) {
@@ -449,6 +449,19 @@ function baseAt(path: string): FoldBase | null {
     // Missing or torn: there is no base to read here.
     return null;
   }
+}
+
+const baseEnds = new Map<string, { file: string; n: number }>();
+
+function baseEnd(path: string): number {
+  const now = statSync(path, { throwIfNoEntry: false, bigint: true });
+  if (!now) return 0;
+  const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
+  const known = baseEnds.get(path);
+  if (known?.file === file) return known.n;
+  const n = baseAt(path)?.n ?? 0;
+  baseEnds.set(path, { file, n });
+  return n;
 }
 
 export function readBase(roomId: string): FoldBase | null {
