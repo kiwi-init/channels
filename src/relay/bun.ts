@@ -15,7 +15,19 @@ import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./htt
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
 import { MAILBOX_TTL_MS } from "@kiwi/core/mailbox.ts";
 import { corsPreflight, onMailboxHttp, withCors, type MailboxStore } from "./mailbox.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, earlyNote, onAccountHttp, sameEnrollment, sameFresh, type AccountNote, type AccountStore, type FreshRecord } from "./account.ts";
+import {
+  ACCOUNT_ASKS_PER_MINUTE,
+  accountUser,
+  isAccountPath,
+  earlyNote,
+  onAccountHttp,
+  sameBranches,
+  sameEnrollment,
+  sameFresh,
+  type AccountNote,
+  type AccountStore,
+  type FreshRecord,
+} from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import {
   MACHINE_ASKS_PER_MINUTE,
@@ -183,6 +195,7 @@ export function startRelay(
     people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
     people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
     people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
+    people.run("CREATE TABLE IF NOT EXISTS account_branches (user TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (user, n))");
     people.run("DROP TABLE IF EXISTS account_recovery");
     people.run("DROP TABLE IF EXISTS account_vaults");
     people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
@@ -280,7 +293,17 @@ export function startRelay(
     const row = people.query("SELECT rec FROM account_fresh WHERE user = ?").get(user) as { rec: string } | null;
     return row ? (JSON.parse(row.rec) as FreshRecord) : null;
   };
+  const branchesOf = (user: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM account_branches WHERE user = ? ORDER BY n").all(user) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
   const accounts: AccountStore = {
+    branches: async (user) => branchesOf(user),
+    setBranches: async (user, next, prev) =>
+      people.transaction(() => {
+        if (!sameBranches(branchesOf(user), prev)) return false;
+        people.query("DELETE FROM account_branches WHERE user = ?").run(user);
+        next.forEach((links, n) => people.query("INSERT INTO account_branches (user, n, links) VALUES (?, ?, ?)").run(user, n, JSON.stringify(links)));
+        return true;
+      })(),
     note: async (user) => {
       const row = people.query("SELECT note FROM account_notes WHERE user = ?").get(user) as { note: string } | null;
       return row ? (JSON.parse(row.note) as AccountNote) : null;
@@ -321,7 +344,7 @@ export function startRelay(
       people.transaction(() => {
         const rec = freshOf(user);
         if (rec?.pending?.id !== start.id) return false;
-        for (const table of ["account_links", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
+        for (const table of ["account_links", "account_branches", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
         start.links.forEach((l, i) => people.query("INSERT INTO account_links (user, seq, link) VALUES (?, ?, ?)").run(user, i + 1, JSON.stringify(l)));
         people.query("INSERT OR REPLACE INTO account_fresh (user, rec) VALUES (?, ?)").run(user, JSON.stringify({ pending: null, lastAt: rec.lastAt }));
         return true;
