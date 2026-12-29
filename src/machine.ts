@@ -87,8 +87,7 @@ const denied = (d: EnrolledDevice, pk: string): boolean => standingIn(listsOf(d)
 
 export async function trustedList(d: EnrolledDevice): Promise<DeviceList | null> {
   const read = await readDeviceList(d.links);
-  if (!read.ok) return null;
-  return honouredList(read.list, d.links, d.branches ?? []);
+  return read.ok ? honouredList(read.list, d.links, d.branches ?? []) : null;
 }
 
 /**

@@ -9,9 +9,9 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { isDown, stateIn, tickOf } from "~/agent-state"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { lineOf, tally, type StateLine } from "~/v2/lead-state"
-import { nowLine } from "~/v2/now-line"
+import { busySince, nowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
 import { pulseWords } from "~/v2/pulse"
 import { useAnswering } from "~/live/answering"
@@ -30,7 +30,8 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
   const doing = useDoingNow(channel.code)?.get(lead.name)
   const state = stateIn(channel, lead)
-  const now = useNow((doing ? doing.working : state.kind === "working") ? 1000 : tickOf(lead))
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(lead, doing), busy, tickOf(lead))
   const line = nowLine(state, lead, doing, now)
   const tone = line.busy ? "working" : state.kind === "working" ? "listening" : lineOf(state).tone
   const name = shown(lead)

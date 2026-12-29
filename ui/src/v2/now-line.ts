@@ -83,12 +83,16 @@ function workWords(step: StepNow | null, now: number): string {
 
 const QUIET: ReadonlySet<AgentState["kind"]> = new Set(["working", "waiting", "command", "unsure", "listening", "asleep"])
 
+export function busySince(person: Pick<Person, "activity">, doing: AgentDoing | undefined): number | undefined {
+  return doing ? (doing.step?.kind === "tool" ? (doing.step.state === "running" ? doing.step.at : (doing.step.ended ?? doing.step.at)) : doing.step?.at) : person.activity?.since
+}
+
 export function nowLine(state: AgentState, person: Pick<Person, "activity">, doing: AgentDoing | undefined, now: number): NowLine {
   const busy = QUIET.has(state.kind) && (doing ? doing.working : state.kind === "working")
   const trouble = lineOf(state).tone === "trouble"
   if (busy) {
     const tool = person.activity?.tool
-    const since = doing ? (doing.step?.kind === "tool" ? (doing.step.state === "running" ? doing.step.at : (doing.step.ended ?? doing.step.at)) : doing.step?.at) : person.activity?.since
+    const since = busySince(person, doing)
     return { text: doing ? workWords(doing.step, now) : tool ? toolWords(tool) : t("v2.step.thinking"), busy: true, trouble, ...(since ? { at: since } : {}) }
   }
   const at = doing?.step?.at ?? person.activity?.since

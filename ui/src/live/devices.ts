@@ -83,7 +83,7 @@ export function useDeviceLists(codes: readonly string[]): void {
         const link = linkOf(m)
         await postList(code, news.links, link).catch(() => false)
         await postBranches(code, news.links, news.branches ?? [], link).catch(() => 0)
-        await goneOwn(code, news.links, link).catch(() => [])
+        await goneOwn(code, { links: news.links, branches: news.branches ?? [] }, link).catch(() => [])
       }
       if (!live) return
       placing ??= placeList(codes, news.links, (code) => {

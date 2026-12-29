@@ -71,6 +71,7 @@ describe("the panel as icons", () => {
     const channel = channelOf({ people })
     expect(["atlas", "idle", "stuck", "win"].map((n) => markOf(iconOf(channel, n)?.html))).toEqual(["off", undefined, "trouble", "working"])
     expect(iconOf(channel, "stuck")?.label).toContain("used up")
+    expect(iconOf(channel, "win")?.html).not.toContain("v2-lead-spin")
   })
 
   test("unread messages are counted on the icon and in its name", () => {

@@ -3,6 +3,7 @@
 //! Port of src/headless/worktrees.ts with the same safety rules. Kiwi never installs
 //! dependencies into them.
 
+use kiwi_harness::Quiet;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -17,6 +18,7 @@ const REBUILDABLE_FILE: &str = ".DS_Store";
 
 fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -281,6 +283,7 @@ pub fn remove(dir: &Path, root: &Path, live: &[PathBuf]) -> Removal {
     });
     let removed = match &common {
         Some(c) => Command::new("git")
+            .quiet()
             .arg("--git-dir")
             .arg(c)
             .args(["worktree", "remove"])

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,14 +12,15 @@ import { devHumanAuth } from "../src/relay/human.ts";
 
 setDefaultTimeout(30_000);
 
-const dataDir = mkdtempSync(join(tmpdir(), "kiwi-list-race-"));
+let dataDir: string;
 let server: ReturnType<typeof startRelay>;
 
-beforeAll(() => {
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), "kiwi-list-race-"));
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth() });
 });
 
-afterAll(() => {
+afterEach(() => {
   server.stop(true);
   rmSync(dataDir, { recursive: true, force: true });
 });
@@ -29,12 +30,12 @@ const key = async (name: string): Promise<Identity> => withExchangeKey(await gen
 interface App {
   person: Identity;
   host: DeviceHost;
-  held: { device: Identity | null; links: DeviceLink[] };
+  held: { device: Identity | null; links: DeviceLink[]; branches: DeviceLink[][] };
 }
 
 function app(token: string, person: Identity, device: Identity | null, links: DeviceLink[], fetchImpl?: typeof fetch): App {
   const relay = server.url.origin;
-  const held: App["held"] = { device, links };
+  const held: App["held"] = { device, links, branches: [] };
   const host = createDeviceHost({
     relayUrl: () => relay,
     token: async () => token,
@@ -43,7 +44,11 @@ function app(token: string, person: Identity, device: Identity | null, links: De
     device: () => held.device,
     saveDevice: (d) => void (held.device = d),
     links: () => held.links,
-    saveLinks: (l) => void (held.links = l),
+    branches: () => held.branches,
+    saveLinks: (l, b) => {
+      held.links = l;
+      held.branches = b;
+    },
     channels: () => [],
     label: () => "desk",
     os: () => "macOS",
@@ -106,6 +111,28 @@ test("a removal that lands beside the kept list is passed on, and the list the a
   expect(racing.held.links.slice(0, theirs.length)).toEqual(theirs);
   const news = await racing.host.news();
   expect(await Promise.all((news!.branches ?? []).map(revoked))).toEqual([[two.held.device!.pk]]);
+});
+
+test("an app learns from the relay about a removal beside the kept list, of another device and of itself", async () => {
+  const [one, two] = await twoDesktops("dev:told");
+  const other = await box();
+  await one.host.addComputer(other);
+  await two.host.poll();
+  const base = two.held.links;
+  const later = await laterList(two);
+  expect((await accountCall("told", two.held.device!, later)).status).toBe(204);
+  const without = async (pk: string) => {
+    const read = await readDeviceList(base);
+    if (!read.ok) throw new Error(read.why);
+    return [...base, await nextLink(read.list, one.held.device!, { op: "revoke", device: pk })];
+  };
+  expect((await accountCall("told", one.held.device!, await without(other.pk))).status).toBe(202);
+  await two.host.poll();
+  expect(two.held.links).toEqual(later);
+  expect(await Promise.all(two.held.branches.map(revoked))).toEqual([[other.pk]]);
+  expect((await accountCall("told", one.held.device!, await without(two.held.device!.pk))).status).toBe(202);
+  await two.host.poll().catch(() => null);
+  expect((await two.host.news())!.removed).toMatchObject({ by: "desk" });
 });
 
 test("a relay that refuses such a removal doesn't lose it: the app still has it for its channels", async () => {

@@ -29,7 +29,7 @@ Channels는 어떤 릴레이에서든 똑같이 동작합니다. 앱, CLI, 에�
 [Bun](https://bun.sh) 1.4 이상과 git이 필요합니다.
 
 ```bash
-git clone https://github.com/kiwi-init/channels.git
+git clone --depth 1 https://github.com/kiwi-init/channels.git
 cd channels
 bun install --frozen-lockfile --production --filter './'
 bun src/relay/bun.ts --data ./relay-data
@@ -66,11 +66,11 @@ relay-data/
 
 ## 인터넷에 공개하기
 
-클라이언트에는 HTTPS와 WebSocket이 필요합니다. 릴레이를 루프백에서 실행하고 앞에 TLS 리버스 프록시를 두세요. 필요한 파일은 [`deploy/`](../deploy)에 있습니다.
+클라이언트에는 HTTPS와 WebSocket이 필요합니다. 릴레이를 루프백에서 실행하고 앞에 TLS 리버스 프록시를 두세요. 필요한 파일은 [`deploy/`](../../deploy)에 있습니다.
 
 ### Caddy
 
-[`deploy/Caddyfile`](../deploy/Caddyfile)에 내 도메인을 넣어 쓰세요.
+[`deploy/Caddyfile`](../../deploy/Caddyfile)에 내 도메인을 넣어 쓰세요.
 
 ```
 example.com {
@@ -82,11 +82,11 @@ example.com {
 
 ### systemd
 
-[`deploy/kiwi-relay.service`](../deploy/kiwi-relay.service)는 릴레이를 전용 사용자로, 루프백에 바인딩해, 비공개 파일과 시스템 나머지 부분에 대한 읽기 전용 보기로 실행합니다.
+[`deploy/kiwi-relay.service`](../../deploy/kiwi-relay.service)는 릴레이를 전용 사용자로, 루프백에 바인딩해, 비공개 파일과 시스템 나머지 부분에 대한 읽기 전용 보기로 실행합니다.
 
 ```bash
 sudo useradd --system --create-home --home-dir /var/lib/kiwi kiwi
-sudo git clone https://github.com/kiwi-init/channels.git /opt/kiwi
+sudo git clone --depth 1 https://github.com/kiwi-init/channels.git /opt/kiwi
 cd /opt/kiwi && sudo bun install --frozen-lockfile --production --filter './'
 sudo cp deploy/kiwi-relay.service /etc/systemd/system/
 sudo systemctl daemon-reload

@@ -1,4 +1,4 @@
-import { claimDevice } from "@kiwi/core/devices.ts";
+import { claimDevice, deniedIn } from "@kiwi/core/devices.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
 import type { JoinClaims } from "@kiwi/core/membership.ts";
 import { tokenForRelay } from "./github-flow.ts";
@@ -46,7 +46,7 @@ export function answerKeys(m: KeysAsk, done: (extra?: KeysAnswer) => void): void
       case "githubToken":
         return void tokenForRelay(store.relayUrl, store.github).then((token) => done({ token }), fail);
       case "prove":
-        if (store.device && store.deviceLinks?.length)
+        if (store.device && store.deviceLinks?.length && !deniedIn({ links: store.deviceLinks, branches: store.deviceBranches ?? [] }, store.device.pk))
           return void claimDevice(store.device, store.deviceLinks, decodeJoinCode(m.code).roomId, m.memberPk).then((device) => done({ claim: { device } }), fail);
         return done({ claim: null });
     }

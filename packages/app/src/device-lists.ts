@@ -1,5 +1,5 @@
 import type { Keeps } from "@kiwi/core/client/members.ts";
-import { newestLists, readDeviceList, type DeviceClaim, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { adoptList, continuesList, joinList, mergeLists, readDeviceList, readListSet, type DeviceClaim, type DeviceLink, type DeviceList, type ListSet } from "@kiwi/core/devices.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 import { keepLists } from "./forgotten-computers";
 import { KEEP_MAX, type DeviceKeep, type Message } from "@kiwi/core/protocol.ts";
@@ -13,7 +13,7 @@ const PLACED_KEY = "mc.devices.placed";
 const GONE_KEY = "mc.devices.gone";
 const KEEP_KEY = "mc.devices.keep";
 
-type Seen = Record<string, { through: number; links: Record<string, DeviceLink[]>; keeps?: Record<string, DeviceClaim> }>;
+type Seen = Record<string, { through: number; links: Record<string, DeviceLink[]>; branches?: Record<string, DeviceLink[][]>; keeps?: Record<string, DeviceClaim> }>;
 
 type Placed = Record<string, { seq: number; n: number }>;
 
@@ -58,12 +58,28 @@ function write(key: string, value: object): void {
   }
 }
 
-export function postedLists(messages: readonly Message[], into: Record<string, DeviceLink[]> = {}): Record<string, DeviceLink[]> {
+async function heardFrom(was: ListSet | undefined, links: DeviceLink[]): Promise<ListSet | undefined> {
+  if (was && continuesList(was.links, links)) return was;
+  const read = await readDeviceList(links);
+  if (!read.ok) return was;
+  const longer = !was || links.length >= was.links.length;
+  if (was?.links[0]?.person !== read.list.person) return longer ? { links, branches: [] } : was;
+  return longer ? adoptList(was, links) : joinList(was, links);
+}
+
+async function besideFrom(was: ListSet, branch: DeviceLink[]): Promise<ListSet> {
+  if ([was.links, ...was.branches].some((l) => continuesList(l, branch))) return was;
+  const read = await readDeviceList(branch);
+  return read.ok && was.links[0]?.person === read.list.person ? joinList(was, branch) : was;
+}
+
+export async function postedLists(messages: readonly Message[], into: Record<string, ListSet> = {}): Promise<Record<string, ListSet>> {
   const out = { ...into };
   for (const m of messages) {
     if (m.kind !== "event" || m.ev?.op !== "devices") continue;
-    const was = out[m.from];
-    if (!was || m.ev.links.length >= was.length) out[m.from] = m.ev.links;
+    let set = await heardFrom(out[m.from], m.ev.links);
+    for (const b of set ? (m.ev.branches ?? []) : []) set = await besideFrom(set!, b);
+    if (set) out[m.from] = set;
   }
   return out;
 }
@@ -90,32 +106,39 @@ export function keepAgents(code: string, links: DeviceLink[], keep: DeviceKeep):
   write(KEEP_KEY, { ...all, [code]: { links, keep: { device: keep.device, agents: [...agents.values()].slice(-KEEP_MAX) } } });
 }
 
+const setsIn = (seen: Seen[string]): Record<string, ListSet> => Object.fromEntries(Object.entries(seen.links).map(([from, links]) => [from, { links, branches: seen.branches?.[from] ?? [] }]));
+
 async function scan(code: string, api: Pick<ListsApi, "history">): Promise<void> {
   const seen = read<Seen>(SEEN_KEY);
   const was = seen[code] ?? { through: 0, links: {} };
   const { messages } = await api.history(was.through);
   const through = messages.reduce((n, m) => Math.max(n, m.seq), was.through);
   if (through === was.through) return;
-  write(SEEN_KEY, { ...read<Seen>(SEEN_KEY), [code]: { through, links: postedLists(messages, was.links), keeps: postedKeeps(messages, was.keeps) } });
+  const sets = Object.entries(await postedLists(messages, setsIn(was)));
+  const links = Object.fromEntries(sets.map(([from, set]) => [from, set.links]));
+  const branches = Object.fromEntries(sets.flatMap(([from, set]) => (set.branches.length ? [[from, set.branches]] : [])));
+  write(SEEN_KEY, { ...read<Seen>(SEEN_KEY), [code]: { through, links, branches, keeps: postedKeeps(messages, was.keeps) } });
 }
 
-const cutFor = new Map<string, Map<string, number>>();
+const cutFor = new Map<string, Map<string, string>>();
 
-export async function tendLists(code: string, own: readonly DeviceLink[], api: ListsApi): Promise<{ lists: Map<string, DeviceList>; cut: Cut[] }> {
+const revokedKey = (list: DeviceList): string => [list.version, ...list.revoked].join(" ");
+
+export async function tendLists(code: string, own: ListSet, api: ListsApi): Promise<{ lists: Map<string, DeviceList>; cut: Cut[] }> {
   await scan(code, api);
   const seen = read<Seen>(SEEN_KEY);
-  const posted = Object.values(seen).flatMap((c) => (c ? Object.values(c.links) : []));
-  const lists = await newestLists(own.length ? [own, ...posted] : posted);
+  const posted = Object.values(seen).flatMap((c) => (c ? Object.values(setsIn(c)) : []));
+  const lists = await mergeLists(posted, own.links.length ? own : null);
   keepLists(lists);
-  const done = cutFor.get(code) ?? new Map<string, number>();
+  const done = cutFor.get(code) ?? new Map<string, string>();
   cutFor.set(code, done);
   const cut: Cut[] = [];
   const keeps = { ...seen[code]?.keeps, ...keptHere(code) };
   for (const list of lists.values()) {
-    if (!list.revoked.length || done.get(list.person) === list.version) continue;
+    if (!list.revoked.length || done.get(list.person) === revokedKey(list)) continue;
     try {
       cut.push(...(await api.cutDevices(list, keeps)));
-      done.set(list.person, list.version);
+      done.set(list.person, revokedKey(list));
     } catch {
       // The relay or an older app refused: the lists still decide this pass's joins, and the next pass cuts again.
     }
@@ -210,11 +233,14 @@ export async function postBranches(code: string, links: readonly DeviceLink[], b
   return sent;
 }
 
-export async function goneOwn(code: string, links: readonly DeviceLink[], api: GoneApi): Promise<Member[]> {
-  if (!links.length) return [];
-  const got = await readDeviceList(links);
-  if (!got.ok || !got.list.revoked.length || (read<Record<string, number>>(GONE_KEY)[code] ?? -1) >= got.list.version) return [];
-  const gone = await api.goneDevices(got.list, keptHere(code));
-  write(GONE_KEY, { ...read<Record<string, number>>(GONE_KEY), [code]: got.list.version });
+export async function goneOwn(code: string, own: ListSet, api: GoneApi): Promise<Member[]> {
+  if (!own.links.length) return [];
+  const list = await readListSet(own.links, own.branches);
+  if (!list?.revoked.length) return [];
+  const told = read<Record<string, number | string>>(GONE_KEY)[code];
+  const key = revokedKey(list);
+  if (told === key || (typeof told === "number" && told >= list.version && !own.branches.length)) return [];
+  const gone = await api.goneDevices(list, keptHere(code));
+  write(GONE_KEY, { ...read<Record<string, number | string>>(GONE_KEY), [code]: key });
   return gone;
 }
