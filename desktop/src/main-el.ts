@@ -46,6 +46,7 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
+import { quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
@@ -389,7 +390,6 @@ function followAccent(): void {
 
 let quitting = false;
 let keysStopped = false;
-let mayEnd = false;
 let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -405,26 +405,21 @@ else {
     if (!mac && hadWindow) app.quit();
   });
   app.on("quit", () => dropCopy(unused));
+  const mayEnd = quitOnce({
+    stopWork: stopCliWork,
+    flushKeys: () => keys.flush(),
+    keysStopped: () => {
+      keysStopped = true;
+    },
+    look: async () => {
+      unused = await unusedCopy(process.env, process.execPath);
+    },
+    log: logMainError,
+    quit: () => app.quit(),
+  });
   app.on("before-quit", (e) => {
-    if (mayEnd) return;
-    e.preventDefault();
-    if (quitting) return;
     quitting = true;
-    stopCliWork();
-    void keys
-      .flush()
-      .then(() => {
-        keysStopped = true;
-      })
-      .catch(logMainError)
-      .then(() => unusedCopy(process.env, process.execPath))
-      .then((dir) => {
-        unused = dir;
-      })
-      .finally(() => {
-        mayEnd = true;
-        app.quit();
-      });
+    if (!mayEnd()) e.preventDefault();
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
