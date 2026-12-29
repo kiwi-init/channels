@@ -10,7 +10,7 @@ import { openedRun, whenLandedOrClosed, type Run } from "~/live/store"
 import type { Seen } from "~/model"
 import { refusedWords } from "~/tasks/round-words"
 
-const known = (on: Seen): OnScreen | undefined => (on === "unseen" ? undefined : on)
+const same = (now: OnScreen, on: Seen): boolean => on !== "unseen" && sameOnScreen(now, on)
 
 export function goneWords(how: "unsent" | "refused", run: Run, id: number, on: Seen): string {
   const task = taskId(id)
@@ -20,19 +20,21 @@ export function goneWords(how: "unsent" | "refused", run: Run, id: number, on: S
 
 function whyNot(how: "unsent" | "refused", run: Run, id: number, on: Seen, reason = ""): string {
   const task = run.state.tasks.get(id)
-  const now = task && onScreen(run.state.numbered, task)
-  if (!now) return goneWords(how, run, id, on)
-  if (reason && sameOnScreen(now, known(on))) return `${t("live.decide.refused")} ${reason}`
+  if (!task) return goneWords(how, run, id, on)
+  const now = onScreen(run.state.numbered, task)
+  if (reason && (!now || same(now, on))) return `${t("live.decide.refused")} ${reason}`
+  if (!now) return [t("live.decide.unsent"), t("live.decide.now.new", { task: taskId(id) }), t("live.decide.again")].join(" ")
   const step = now.step === undefined ? undefined : stepById(task, now.step)
   const name = task.owner ? memberName(run.state.members.get(task.owner), task.owner) : t("live.decide.nobody")
-  return refusedWords(how, { task: taskId(id), name, step: step?.words || (now.step ?? "") }, now, known(on))
+  return refusedWords(how, { task: taskId(id), name, step: step?.words || (now.step ?? "") }, now, on)
 }
 
 function unlike(run: Run | null, id: number, on: Seen): string | null {
   const task = run?.state.tasks.get(id)
-  const now = run && task && onScreen(run.state.numbered, task)
-  if (run && !task && (on !== undefined || run.state.numbered !== null)) return whyNot("unsent", run, id, on)
-  return now && !sameOnScreen(now, known(on)) ? whyNot("unsent", run, id, on) : null
+  if (!run) return null
+  if (!task) return on !== undefined || run.state.numbered !== null ? whyNot("unsent", run, id, on) : null
+  const now = onScreen(run.state.numbered, task)
+  return on === "unseen" || (now && !same(now, on)) ? whyNot("unsent", run, id, on) : null
 }
 
 export function decide(code: string, id: number, on: Seen, what: string, send: () => Promise<void>): boolean {
@@ -44,8 +46,8 @@ export function decide(code: string, id: number, on: Seen, what: string, send: (
 
 export function unlessChanged(run: Run, id: number, on: Seen): OnScreen | undefined {
   const why = unlike(run, id, on)
-  if (why) throw new Error(why)
-  return known(on)
+  if (why || on === "unseen") throw new Error(why ?? whyNot("unsent", run, id, on))
+  return on
 }
 
 export async function unlessRefused(code: string, id: number, on: Seen, seq: number): Promise<"taken" | "unknown"> {

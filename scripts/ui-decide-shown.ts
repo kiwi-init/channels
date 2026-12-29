@@ -375,6 +375,8 @@ async function belowTheFold(): Promise<void> {
     await drawn(page);
     await page.clock.pauseAt(Date.now() + 60_000);
     expect(await press.evaluate((el) => el.getBoundingClientRect().top > window.innerHeight), `${at}: it starts out of sight`);
+    await press.scrollIntoViewIfNeeded();
+    await drawn(page);
     await press.click();
     expect(await said(page.getByText("nothing was sent. T14 has only just appeared")), `${at}: a press right after it came into view is refused`);
     await press.click();
@@ -400,6 +402,45 @@ async function smallWindow(what: string, css: string): Promise<void> {
     await button(root, "Approve").evaluate((el) => el instanceof HTMLElement && el.click());
     expect(await approve.counted(root), `${at}: a second after a change a press counts at once`);
     expect((await refusals(page, 2).count()) === 0, `${at}: and nothing is refused`);
+  });
+}
+
+async function atTheCutoff(): Promise<void> {
+  const at = "Needs you, a last row taller than its view, around the cutoff";
+  await on(NEEDS, async (page, root) => {
+    await page.setViewportSize({ width: 900, height: 420 });
+    await page.addStyleTag({ content: ".needs-foot { padding-block: 500px !important }" });
+    const foot = root.locator('.needs-foot[data-decides="14"]');
+    const press = () => button(root, "Approve").evaluate((el) => el instanceof HTMLElement && el.click());
+    const showing = async (past: number) => {
+      const [visible, cutoff, height] = await foot.evaluate((el, more) => {
+        const scrolls = (up: Element | null): Element =>
+          !up ? document.documentElement : /auto|scroll/.test(getComputedStyle(up).overflowY) && up.scrollHeight > up.clientHeight ? up : scrolls(up.parentElement);
+        const scroller = scrolls(el.parentElement);
+        const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+        const wanted = 0.9 * scroller.clientHeight;
+        scroller.scrollTop += el.getBoundingClientRect().top - (top + scroller.clientHeight - wanted - more);
+        return [top + scroller.clientHeight - el.getBoundingClientRect().top, wanted, el.getBoundingClientRect().height];
+      }, past);
+      await drawn(page);
+      return { past: (visible ?? 0) - (cutoff ?? 0), share: Math.abs(past / (height ?? 1)) };
+    };
+    const over = await showing(4);
+    expect(over.past > 0 && over.past < 6 && over.share < 0.01, `${at}: it starts just over it`);
+    await changed(page, root, 2);
+    await page.clock.runFor(SETTLE_MS / 2);
+    const under = await showing(-4);
+    expect(under.past < 0 && under.past > -6, `${at}: then it is just under it`);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await press();
+    expect(await said(refusals(page, 2)), `${at}: just under it the time stops`);
+    await changed(page, root, 3);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await showing(4);
+    await page.clock.runFor(SETTLE_MS);
+    await press();
+    expect(await approve.counted(root), `${at}: just over it the time runs`);
+    expect((await refusals(page, 3).count()) === 0, `${at}: and nothing is refused`);
   });
 }
 
@@ -487,6 +528,7 @@ try {
   ]);
   await Promise.all([
     belowTheFold(),
+    atTheCutoff(),
     smallWindow("a long card", ".pg-card { padding-top: 900px !important }"),
     smallWindow("a last row that doesn't fit", ".needs-foot { padding-block: 500px !important }"),
     ...[NEEDS, PALETTE].flatMap((screen) =>

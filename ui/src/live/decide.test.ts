@@ -211,6 +211,23 @@ describe("a person's decision counts for what their screen showed", () => {
       expect(log).toHaveLength(length + 1)
     })
 
+  for (const d of DECISIONS)
+    test(`${d.name}: a press on something not seen yet is refused, also when numbering is turned off before it is sent`, async () => {
+      start(true, "review")
+      post("jow", { op: "numbered.set", on: false })
+      show()
+      expect(screen().onScreen).toBeUndefined()
+      const length = log.length
+      expect(d.press(makeActions(), "unseen")).toBe(false)
+      await settle()
+      expect(log).toHaveLength(length)
+      expect(d.went()).toBe(false)
+      expect(said.map((s) => s.text)).toEqual([expect.stringContaining("nothing was sent. T2 has only just appeared here. Check it and press again.")])
+      expect(d.press(makeActions(), screen().onScreen)).toBe(true)
+      await settle()
+      expect(d.went()).toBe(true)
+    })
+
   test("a screen that carries nothing is refused while numbering is on", () => {
     start(true, "doing")
     const length = log.length

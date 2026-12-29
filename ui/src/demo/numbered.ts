@@ -77,10 +77,9 @@ export function numberedDemo(edit: (change: (c: Channel) => Channel) => void): N
     setTimeout(() => announce(t("live.run.failed", { what: t("live.actions.not.changed"), why: t("live.decide.refused") }), "error"))
     return true
   }
-  const same = (id: number, seen: Seen): boolean => {
-    const on = seen === "unseen" ? undefined : seen
+  const same = (id: number, on: Seen): boolean => {
     const shown = shownAt(now)
-    if (id !== TASK || sameOnScreen(shown, on)) return true
+    if (id !== TASK || (on !== "unseen" && sameOnScreen(shown, on))) return true
     const who = { task: `T${id}`, name: "pixel", step: STEPS[now.step - 1] ?? "" }
     announce(t("live.run.failed", { what: t("live.actions.not.changed"), why: refusedWords("unsent", who, shown, on) }), "error")
     return false

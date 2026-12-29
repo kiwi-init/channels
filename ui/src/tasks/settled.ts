@@ -20,12 +20,18 @@ type Arriving = "opened" | "unseen"
 
 const markOf = (on: Seen): string => JSON.stringify(on ?? null)
 
-const sameKeys = (a: Held, b: Now): boolean => a.size === b.size && [...a.keys()].every((key) => b.has(key))
+const sameHeld = (a: Held, b: Held): boolean => a.size === b.size && [...b].every(([key, on]) => a.has(key) && a.get(key) === on)
 
 export function useSettled(now: Now, arriving: Arriving, view?: Pick<Displayed, "displayed" | "missed">): { on: (key: string) => Seen; press: (key: string, send: Send) => boolean } {
   const [held, hold] = useState((): Held => (visible() ? now : new Map([...now.keys()].map((key) => [key, "unseen"]))))
-  if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : arriving === "opened" && visible() ? on : "unseen"])))
-  else if (view && [...view.missed].some((key) => held.has(key) && held.get(key) !== "unseen")) hold(new Map([...held].map(([key, on]) => [key, view.missed.has(key) ? "unseen" : on])))
+  const keeps = (key: string, on: OnScreen | undefined): Seen => {
+    if (on === undefined) return undefined
+    if (view?.missed.has(key)) return "unseen"
+    if (held.has(key)) return held.get(key)
+    return arriving === "opened" && visible() ? on : "unseen"
+  }
+  const kept: Held = new Map([...now].map(([key, on]) => [key, keeps(key, on)]))
+  if (!sameHeld(held, kept)) hold(kept)
   const shown = useSyncExternalStore(onVisible, visible, () => true)
   const newest = useRef(now)
   const waits = useRef(new Map<string, { mark: string; timer: ReturnType<typeof setTimeout> }>())
@@ -58,8 +64,7 @@ export function useSettled(now: Now, arriving: Arriving, view?: Pick<Displayed, 
       open.clear()
     }
   }, [])
-  const off = [...now].every(([, on]) => on === undefined)
-  const on = useCallback((key: string): Seen => (off ? undefined : held.get(key)), [held, off])
+  const on = useCallback((key: string): Seen => held.get(key), [held])
   const press = useCallback(
     (key: string, send: Send) => {
       if (send(on(key))) return true

@@ -1,16 +1,18 @@
 import { useCallback, useState } from "react"
 
 const NEARLY_WHOLE = 0.9
-const STEPS = Array.from({ length: 51 }, (_, i) => i / 50)
 
-function viewHeight(row: HTMLElement): number {
-  for (let up = row.parentElement; up; up = up.parentElement)
-    if (up.scrollHeight > up.clientHeight && /auto|scroll/.test(getComputedStyle(up).overflowY)) return Math.min(up.clientHeight, window.innerHeight)
-  return window.innerHeight
+function around(row: HTMLElement): HTMLElement[] {
+  const found: HTMLElement[] = []
+  for (let up = row.parentElement; up; up = up.parentElement) found.push(up)
+  return found
 }
 
-const inSight = (row: HTMLElement, seen: IntersectionObserverEntry): boolean =>
-  seen.intersectionRatio >= NEARLY_WHOLE || (seen.isIntersecting && seen.intersectionRect.height >= NEARLY_WHOLE * viewHeight(row))
+function cutoffOf(row: HTMLElement, boxes: readonly HTMLElement[]): number {
+  const scrollers = boxes.filter((box) => /auto|scroll/.test(getComputedStyle(box).overflowY))
+  const fits = [window.innerHeight / row.getBoundingClientRect().height, ...scrollers.map((s) => s.clientHeight / row.offsetHeight)]
+  return Math.fround(NEARLY_WHOLE * Math.min(1, ...fits.filter((share) => share > 0)))
+}
 
 export interface Displayed {
   displayed: ReadonlySet<string>
@@ -42,16 +44,31 @@ export function useDisplayed(): Displayed {
       mark(true)
       return gone
     }
-    const watcher = new IntersectionObserver(
-      (entries) => {
-        const last = entries.at(-1)
-        if (last) mark(inSight(row, last))
-      },
-      { threshold: STEPS }
-    )
-    watcher.observe(row)
+    const boxes = around(row)
+    let cutoff: number | undefined
+    let watcher: IntersectionObserver | undefined
+    const measure = () => {
+      const next = cutoffOf(row, boxes)
+      if (next === cutoff) return
+      cutoff = next
+      watcher?.disconnect()
+      watcher = new IntersectionObserver(
+        (entries) => {
+          const last = entries.at(-1)
+          if (last) mark(last.intersectionRatio >= next)
+        },
+        { threshold: next }
+      )
+      watcher.observe(row)
+    }
+    measure()
+    const sizes = new ResizeObserver(measure)
+    for (const each of [row, ...boxes]) sizes.observe(each)
+    window.addEventListener("resize", measure)
     return () => {
-      watcher.disconnect()
+      window.removeEventListener("resize", measure)
+      sizes.disconnect()
+      watcher?.disconnect()
       gone()
     }
   }, [])

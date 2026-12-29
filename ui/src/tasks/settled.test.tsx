@@ -4,7 +4,9 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 
 import { SETTLE_MS } from "~/kit/hold"
+import type { HomeChannel } from "~/model"
 import { useSettled } from "~/tasks/settled"
+import { needsItems } from "~/v2/palette"
 
 const container = () => ({
   nodeType: 1,
@@ -147,6 +149,39 @@ test("with numbering off nothing is ever unseen", async () => {
   await act(async () => root.render(<Probe keys={["a"]} />))
   await act(async () => root.render(<Probe keys={["a", "b"]} />))
   expect([live?.on("a"), live?.on("b")]).toEqual([undefined, undefined])
+  await act(async () => root.unmount())
+})
+
+test("numbered or not is decided for each row by its own channel, also after a search brought it back", async () => {
+  const channel = (code: string, on: OnScreen | undefined): HomeChannel => ({
+    code,
+    title: code,
+    lead: null,
+    leadName: null,
+    asks: [{ id: "1", at: 1, what: "Review T4", text: "Icons", act: { kind: "approve-task", task: 4, on } }],
+    doneToday: 0,
+    red: 0,
+    agents: [],
+  })
+  const answers = { answerQuestion: () => {}, answerPermission: () => {}, approveTask: () => true, approveSpec: () => {} }
+  const items = needsItems([channel("numbered", ONE), channel("plain", undefined)], "numbered", answers, () => {})
+  const [numbered = "", plain = ""] = items.map((item) => item.key)
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { keys: string[]; missed: string[] }) => {
+    const shown = items.filter((item) => p.keys.includes(item.key))
+    live = useSettled(new Map(shown.flatMap((item) => (item.decides ? [[item.key, item.decides.on] as const] : []))), "unseen", { displayed: new Set(), missed: new Set(p.missed) })
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (keys: string[], missed: string[] = []) => act(async () => root.render(<Probe keys={keys} missed={missed} />))
+  await render([numbered, plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual([ONE, undefined])
+  await render([numbered])
+  await render([numbered, plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual([ONE, undefined])
+  await render([plain])
+  await render([numbered, plain], [plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual(["unseen", undefined])
   await act(async () => root.unmount())
 })
 
