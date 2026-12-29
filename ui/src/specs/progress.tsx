@@ -1,6 +1,6 @@
 import "~/i18n/en/specs"
 import "~/styles/tasks.css"
-import { useState, type CSSProperties } from "react"
+import { useId, useState, type CSSProperties } from "react"
 
 import { tickDoneWhen } from "@kiwi/core/state.ts"
 
@@ -34,6 +34,7 @@ const whyCancelled = (task: Task, nicknames: ReadonlyMap<string, string>): strin
 export function Boxes({ channel, spec, label, tactile, locked }: { channel: Channel; spec: Spec; label?: string; tactile?: boolean; locked?: boolean }) {
   const { actions, now } = useAct()
   const held = useSpecBoxesHold(channel.code, spec.ask)
+  const boxIds = useId()
   const shown = tactile && held ? { ...spec, text: wrote(applyBoxes(wordsRaw(spec.text), held.changes)) } : spec
   const boxes = boxesOf(shown)
   const ticked = boxes.filter((b) => b.done).length
@@ -127,20 +128,21 @@ export function Boxes({ channel, spec, label, tactile, locked }: { channel: Chan
       </h2>
       {boxes.length ? (
         <ul className="spec-boxes">
-          {boxes.map((b) => (
+          {boxes.map((b, i) => (
             <li key={b.text} className={cx(b.done && "is-done")}>
               <button
                 type="button"
                 className="spec-box-btn"
                 role="checkbox"
                 aria-checked={b.done}
+                aria-labelledby={`${boxIds}-${i}`}
                 disabled={!!spec.result || !spec.approved}
                 title={b.done ? t("specs.result.untick") : t("specs.result.tick")}
                 onClick={() => tick(b.text, !b.done)}
               >
                 <span className="spec-box" aria-hidden="true" />
               </button>
-              <span>
+              <span id={`${boxIds}-${i}`}>
                 <Inline text={b.text} />
               </span>
             </li>

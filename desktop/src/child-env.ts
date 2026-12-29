@@ -68,8 +68,8 @@ const RUNTIME = /^(LD_.*|DYLD_.*|BUN_(?!INSTALL$).*|NODE_OPTIONS|KIWI_KEY_FD)$/;
 const defined = (from: NodeJS.ProcessEnv, keep: (name: string) => boolean): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(from).filter(([name, value]) => value !== undefined && keep(name.toUpperCase())));
 
-export function childEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return defined(from, (name) => !RUNTIME.test(name) && (KEPT.has(name) || KEPT_PREFIXES.some((p) => name.startsWith(p))));
+export function childEnv(from: NodeJS.ProcessEnv = process.env, also: readonly string[] = []): NodeJS.ProcessEnv {
+  return defined(from, (name) => !RUNTIME.test(name) && (KEPT.has(name) || also.includes(name) || KEPT_PREFIXES.some((p) => name.startsWith(p))));
 }
 
 export function sessionEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
