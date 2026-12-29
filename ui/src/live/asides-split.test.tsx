@@ -135,6 +135,24 @@ test("what was read together before the channel had an orchestrator isn't new in
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 20 })
 })
 
+test("the general mark that moves before the orchestrator is known doesn't take an agent's unread post along", async () => {
+  const log = [said(10), said(20), said(30, "owl")]
+  markSeenIn("split-late-lead", { main: 10 })
+  const early = await opened("split-late-lead", { messages: log, lead: null, caughtUp: false })
+  await early.show(general)
+  await early.now({ messages: log, lead: "owl" }, general)
+  expect(early.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
+test("the general mark of another device that comes in before the first split doesn't take an agent's unread post along", async () => {
+  const log = [said(10), said(20), said(30, "owl")]
+  markSeenIn("split-synced", { main: 10 })
+  const ch = await opened("split-synced", { messages: log, lead: null, caughtUp: false })
+  await act(async () => markSeenIn("split-synced", { main: 30 }))
+  await ch.now({ messages: log, lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
+})
+
 async function withUnread(room: string) {
   markSeenIn(room, { main: 10 })
   const log = [said(10), said(20), said(30, "owl")]

@@ -643,8 +643,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
-    if (!firstVisit.current && split) splitAsides(roomId)
-  }, [split, messages, roomId])
+    if (!firstVisit.current && apart) splitAsides(roomId)
+  }, [apart, messages, roomId])
 
   useEffect(() => {
     for (const { name, persona } of arrivals(code, people))
