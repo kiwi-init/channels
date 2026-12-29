@@ -2,6 +2,7 @@
 // holding their person key approved it, their cert (src/login.ts); agents started here then carry a
 // computer or device claim in their join requests (computerClaimFor).
 
+import { cutText } from "@kiwi/core/whole-text.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -60,7 +61,7 @@ export function saveMachine(m: MachineFile): void {
 
 /** A fresh machine key, labelled after this computer. */
 export async function newMachine(relay: string): Promise<MachineFile> {
-  const label = (hostname().replace(/\.local$/, "") || "This computer").slice(0, 60);
+  const label = cutText(hostname().replace(/\.local$/, "") || "This computer", 60);
   return { identity: await generateIdentity("machine"), label, relay };
 }
 

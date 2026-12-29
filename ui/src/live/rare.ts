@@ -1,3 +1,4 @@
+import { cutText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
 import { ANYONE, approveTask as approving, cancelTask as cancelling, changeReviewer, closeLanding, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import { closedDigest } from "@kiwi/channel/task-digest.ts"
@@ -63,7 +64,7 @@ export async function editTask(code: string, id: number, change: { title?: strin
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  const title = change.title?.trim().slice(0, TASK_TITLE_MAX_LENGTH)
+  const title = cutText(change.title?.trim() ?? "", TASK_TITLE_MAX_LENGTH)
   if (change.title !== undefined && !title) throw new Error(t("live.run.task.needs.title"))
   const detail = change.detail?.trim()
   if (detail && detail.length > TASK_BODY_MAX_LENGTH) throw new Error(t("live.rare.body.too.long", { max: String(TASK_BODY_MAX_LENGTH) }))
@@ -100,7 +101,7 @@ export async function setReviewer(code: string, id: number, reviewer: string): P
 
 export async function nameGoal(code: string, ask: number, name: string | null): Promise<void> {
   const run = need(code)
-  const clean = name?.trim().slice(0, MAX_GOAL_NAME) || null
+  const clean = cutText(name?.trim() ?? "", MAX_GOAL_NAME) || null
   await event(run, clean ? `named the goal of #${ask}: ${clean}` : `#${ask}'s goal unnamed`, { op: "ask.name", ask, name: clean })
 }
 
@@ -133,7 +134,7 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
 
 export async function judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", note?: string): Promise<void> {
   const run = need(code)
-  const clean = note?.trim().slice(0, MAX_SPEC_NOTE)
+  const clean = cutText(note?.trim() ?? "", MAX_SPEC_NOTE)
   if (verdict === "back" && !clean) throw new Error(t("live.rare.say.missing"))
   await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, { op: "spec.result", ask, verdict, ...(clean ? { note: clean } : {}) })
   announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))

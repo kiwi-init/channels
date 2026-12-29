@@ -1,3 +1,4 @@
+import { cutText } from "../whole-text.ts";
 import * as Effect from "effect/Effect";
 import { decodeJoinCode, encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint, seal, sealTo, type ChannelAccess } from "../crypto.ts";
 import { delegateStatement, delegationLive, readDelegation } from "../delegation.ts";
@@ -97,7 +98,7 @@ export const joinFx = {
       ...(!isOwner && !canPost(scopesOf(info)) ? { post: false } : {}),
     });
     const members = yield* Effect.promise(async () => [await enroll(owner, ownerInfo, true), ...(await Promise.all(agents.map((a) => enroll(a, a.info, false))))]);
-    const sealedTitle = title ? yield* Effect.promise(async () => seal(key, roomId, await sign(owner, { what: "channel-title", room: roomId, name: title.slice(0, 80), at: Date.now() }))) : undefined;
+    const sealedTitle = title ? yield* Effect.promise(async () => seal(key, roomId, await sign(owner, { what: "channel-title", room: roomId, name: cutText(title, 80), at: Date.now() }))) : undefined;
     yield* callRelay(relay, roomId, "/create", {
       method: "POST",
       identity: owner,
