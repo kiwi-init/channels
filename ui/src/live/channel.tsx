@@ -46,7 +46,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
-import { aimedAt, localSeq, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
+import { aimedAt, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
 import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
@@ -186,7 +186,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
     [state, roster, online, me, wakes, asleep, elsewhere]
   )
-  const people = useKept(useStarting(joined, facts), nameOf)
+  const leadSeat = state.lead ? state.members.get(state.lead) : undefined
+  const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk)
+  const leadHere = connection !== "live" && line.reach?.takes ? state.lead : null
+  const shownPeople = useMemo(() => reachableHere(joined, leadHere), [joined, leadHere])
+  const people = useKept(useStarting(shownPeople, facts), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
@@ -194,8 +198,6 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const nicknames = useStable(useMemo(() => namesIn(state), [state]))
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
-  const leadSeat = state.lead ? state.members.get(state.lead) : undefined
-  const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk)
   const directImages = line.reach?.takes ? line.reach.images : undefined
   const restored = useRestored()
   const mine = useMemo(

@@ -3,7 +3,7 @@ import type { LeadTurn, TurnAnswer, TurnAsk, TurnCode, TurnCopy, TurnReach, Turn
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 
 import { nextUnsentKey } from "~/live/unsent"
-import type { LocalCopy, Message, SendExtras, Upload, Where } from "~/model"
+import type { LocalCopy, Message, Person, SendExtras, Upload, Where } from "~/model"
 import { v2Wanted } from "~/v2/flag"
 import { wrote } from "~/words"
 
@@ -64,6 +64,9 @@ export function takesDirect(reach: TurnReach | null, lead: string | undefined, w
   if (out.to?.length && !out.to.includes(lead)) return false
   return !out.images?.length || reach.images
 }
+
+export const reachableHere = (people: Person[], name: string | null | undefined): Person[] =>
+  name ? people.map((p) => (p.name === name && p.presence === "offline" ? { ...p, presence: "online" } : p)) : people
 
 const copyOf = (copy: TurnCopy): LocalCopy => (copy.state === "none" || copy.state === "published" ? { state: "published" } : { state: copy.state, ...(copy.why ? { why: copy.why } : {}) })
 
