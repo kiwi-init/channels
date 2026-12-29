@@ -15,6 +15,7 @@ import {
   fileRecordMemory,
   loadCache,
   noteUnopened,
+  type Noted,
   readUnopened,
   type CacheChange,
   type LoadedCache,
@@ -56,7 +57,7 @@ export class Cache extends Context.Service<
     readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
     readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[]) => Effect.Effect<boolean>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[]) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 

@@ -132,6 +132,8 @@ export const WAITS_BEHIND = 4_000;
 
 export type Unopened = readonly (readonly [seq: number, epoch: number])[];
 
+export type Noted = { kind: "noted"; covered: readonly number[] } | { kind: "damaged" };
+
 function asideFiles(roomId: string): { base: boolean; path: string }[] {
   const dir = join(home(), "cache");
   if (!existsSync(dir)) return [];
@@ -197,7 +199,11 @@ export function loadCache(roomId: string): LoadedCache {
       return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [] };
     }
     const unopened = unopenedAt(path);
-    if (unopened) return { ...now, aside: cacheAside(roomId), unopened: [...unopened] };
+    if (unopened) {
+      const past = coveredBy(now.base, unopened.keys());
+      if (past.length) putWaiting(path, unopened, past);
+      return { ...now, aside: cacheAside(roomId), unopened: [...unopened] };
+    }
     if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
     for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
     return { log: [], base: null, aside: cacheAside(roomId), unopened: [] };
@@ -239,7 +245,7 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
         const waiting = unopenedAt(path);
         if (!waiting) return false;
         const expired = (log.at(-1)?.seq ?? 0) - WAITS_BEHIND;
-        const passed = [...waiting.keys()].filter((seq) => seq <= change.base.n);
+        const passed = coveredBy(change.base, waiting.keys());
         if (passed.some((seq) => seq >= expired)) return false;
         putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
@@ -265,6 +271,8 @@ export function changeCache(roomId: string, change: CacheChange): boolean {
   });
 }
 
+const coveredBy = (base: FoldBase | null, seqs: Iterable<number>): number[] => [...seqs].filter((seq) => seq <= (base?.n ?? 0));
+
 const unopenedAt = (path: string): Map<number, number> | null => {
   const file = `${path}.unopened`;
   if (!existsSync(file)) return new Map();
@@ -289,13 +297,17 @@ function putWaiting(path: string, kept: Map<number, number>, gone: readonly numb
   else rmSync(`${path}.unopened`, { force: true });
 }
 
-export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): boolean {
+export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[]): Noted {
   return locked(roomId, (path) => {
     const kept = unopenedAt(path);
-    if (!kept) return false;
+    if (!kept) return { kind: "damaged" };
+    const covered = coveredBy(
+      baseAt(`${path}.base`),
+      add.map(([seq]) => seq),
+    );
     for (const [seq, e] of add) kept.set(seq, e);
-    putWaiting(path, kept, gone);
-    return true;
+    putWaiting(path, kept, [...gone, ...covered]);
+    return { kind: "noted", covered };
   });
 }
 

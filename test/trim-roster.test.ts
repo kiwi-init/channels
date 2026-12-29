@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import type { CacheChange } from "../src/config/cache.ts";
+import type { CacheChange, Noted } from "../src/config/cache.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,7 +63,7 @@ test("a trim folded under a short roster refolds with the whole roster before it
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed(true),
+    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (_room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "trim") trims.push(c.base);
@@ -130,7 +130,7 @@ test("a cached log that starts past the base refetches the gap instead of foldin
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed(true),
+    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (_room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "merge") replaced.push([...c.messages]);
@@ -173,7 +173,7 @@ test("a cached base that called a current member a non-member is dropped and reb
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed(true),
+    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "dropBase") dropped.push(room);
@@ -204,7 +204,7 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
     aside: () => Effect.succeed(false),
     append: () => Effect.void,
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed(true),
+    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "dropBase") dropped.push(room);

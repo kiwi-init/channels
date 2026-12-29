@@ -12,7 +12,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { readCache, writeCursor } from "../src/config.ts";
-import { changeCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
+import { changeCache, loadCache, noteUnopened, readUnopened, WAITS_BEHIND } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -379,7 +379,7 @@ test("past the limit the history is trimmed for real, and the message can still 
   expect(await read(one + WAITS_BEHIND + 1)).toEqual({ noted: [], rows: 300, one: "one" });
 });
 
-test("an agent still running does not put a note back after another one trimmed past it, and still waits itself", async () => {
+test("an agent still running does not put a note back after another one trimmed past it, and lets go of the message", async () => {
   const one = await s.ownerCh.send("one");
   const two = await s.ownerCh.send("two");
   await s.ownerCh.send("three");
@@ -402,10 +402,40 @@ test("an agent still running does not put a note back after another one trimmed 
   await running.read();
   await running.read();
   expect(readUnopened(s.roomId)).toEqual([]);
-  expect([...running.session.ch.unopened.keys()]).toEqual([two]);
-  Object.assign(running.session.ch.access.keys, { 9: running.session.ch.access.keys["0"] });
-  expect(await running.read()).toContain("two");
-  expect(readUnopened(s.roomId)).toEqual([]);
+  expect([...running.session.ch.unopened.keys()]).toEqual([]);
+});
+
+test("a message the saved base covers is not noted, and whoever notes it is told", async () => {
+  const last = await s.ownerCh.send("one");
+  await reader(wren).read();
+  expect(changeCache(s.roomId, { kind: "keepBase", base: { n: last } as FoldBase })).toBe(true);
+  expect(
+    noteUnopened(
+      s.roomId,
+      [
+        [last, 9],
+        [last + 1, 9],
+      ],
+      [],
+    ),
+  ).toEqual({ kind: "noted", covered: [last] });
+  expect(readUnopened(s.roomId)).toEqual([[last + 1, 9]]);
+});
+
+test("a note left over from a trim that was cut short goes when the history is opened", async () => {
+  const last = await s.ownerCh.send("one");
+  await reader(wren).read();
+  noteUnopened(
+    s.roomId,
+    [
+      [last, 9],
+      [last + 1, 9],
+    ],
+    [],
+  );
+  expect(changeCache(s.roomId, { kind: "keepBase", base: { n: last } as FoldBase })).toBe(true);
+  expect(loadCache(s.roomId).unopened).toEqual([[last + 1, 9]]);
+  expect(readUnopened(s.roomId)).toEqual([[last + 1, 9]]);
 });
 
 test("a trim that can't write its base leaves the note and the history", async () => {
