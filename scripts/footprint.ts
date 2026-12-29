@@ -574,8 +574,10 @@ for await (const chunk of Bun.stdin.stream()) {
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
       }
     }
-    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }) + "\\n");
-    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
+    const told = /\\(#(\\d+)[^)]*\\): .*step \\d+: run the tests/.exec(content);
+    const text = told ? "done with #" + told[1] : "ok";
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text }) + "\\n");
   }
 }
 note({ ev: "exit" });
@@ -1105,7 +1107,8 @@ async function main(): Promise<void> {
       if (ports.length) notes.push(`The app or kiwi listened on TCP: ${ports.join(", ")}. Anything on this computer, or the network, can knock.`);
       clearInterval(diskSampler);
       await sample();
-      const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
+      const said = (await owner.ownerCh.history(0)).messages.flatMap((m) => (everyone.includes(m.from) ? [/^done with #(\d+)$/.exec(m.body)?.[1]] : []));
+      const replied = new Set(said.filter((n) => n !== undefined)).size;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
       if (replied < sent) {
         sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
