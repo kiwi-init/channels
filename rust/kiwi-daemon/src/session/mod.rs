@@ -14,6 +14,8 @@ pub mod holds;
 pub mod http;
 pub mod info;
 pub mod join;
+#[cfg(test)]
+mod kept_tests;
 pub mod keys;
 pub mod lead;
 pub mod lease;

@@ -274,7 +274,10 @@ function stateFacts(s: ChannelState, now: number) {
   const seqs = [...new Set([...s.placeOf.keys(), ...s.threadOf.keys(), ...s.askHeads.keys(), ...s.openAsks.map((m) => m.seq), 999_999])];
   out.askOf = seqs.map((q) => askOfMessage(s, q) ?? null);
   out.general = seqs.map((q) => inGeneral(s, q));
-  out.dmStart = seqs.map((q) => directThreadStart(s, q));
+  out.dmStart = seqs.map((q) => {
+    const place = s.placeOf.get(q);
+    return place?.kind === "dm" ? directThreadStart(s, q, place) : null;
+  });
   out.specRefusal = seqs.map((q) => taskSpecRefusal(s, { re: q }));
   out.askRefusal = names.flatMap((n) => [askRefusal(s, n, { re: seqs[0] }, "fix"), askRefusal(s, n, {}, "fix"), askRefusal(s, n, { re: 999_999 }, "fix")]);
   out.handedTo = names.map((n) => handedTo(s, n).map((h) => [h.ask.seq, h.handed]));

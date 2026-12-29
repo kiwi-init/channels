@@ -3,15 +3,16 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
-use super::doc_write::{doc_place_of, goes_to_general};
+use super::doc_write::{DocPlace, doc_place_of, goes_to_general};
 use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
 use super::state::Session;
+use super::where_is::Whereabouts;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::EVERYONE;
-use kiwi_core::room_rules::{is_person, person_of};
+use kiwi_core::room_rules::{is_person, person_of, root_of};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::people::answers_decisions;
 use kiwi_core::state::types::{Member, Place};
@@ -170,6 +171,21 @@ pub struct Escalated {
     pub to: Vec<String>,
     pub also: Vec<String>,
     pub lead: Option<String>,
+    pub tell: Option<String>,
+}
+
+struct Cleared {
+    state: ChannelState,
+    parent: Option<Whereabouts>,
+    sending: SendOptions,
+}
+
+struct Replying {
+    messages: Vec<Message>,
+    state: ChannelState,
+    orig: Message,
+    parent: Whereabouts,
+    sending: SendOptions,
 }
 
 impl Session {
@@ -258,6 +274,36 @@ impl Session {
         body: &str,
         opts: SendOptions,
     ) -> Result<i64, SendError> {
+        let sending = self.cleared(store, opts).await?.sending;
+        self.post_payload(store, body, &sending).await
+    }
+
+    pub async fn may_post(&mut self, store: &Store, opts: SendOptions) -> Result<(), SendError> {
+        self.cleared(store, opts).await.map(|_| ())
+    }
+
+    pub async fn may_post_in(
+        &mut self,
+        store: &Store,
+        at: &DocPlace,
+        opts: SendOptions,
+    ) -> Result<(), SendError> {
+        let room = opts.room.clone();
+        let re = opts.re.clone().unwrap_or_default();
+        let Cleared { state, parent, .. } = self.cleared(store, opts).await?;
+        if parent.is_some()
+            && doc_place_of(&state, None, false, room.as_deref(), parent.as_ref()).as_ref()
+                != Some(at)
+        {
+            return Err(rejected(format!(
+                "#{} is in another conversation than this shared doc: nothing was sent",
+                re.first().copied().unwrap_or(0)
+            )));
+        }
+        Ok(())
+    }
+
+    async fn cleared(&mut self, store: &Store, opts: SendOptions) -> Result<Cleared, SendError> {
         let now = crate::store::now_ms();
         let view = self.state(store, now).await?;
         let state = view.state;
@@ -276,22 +322,25 @@ impl Session {
         ) {
             return Err(rejected(why));
         }
-        let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
+        let re = opts.re.clone().unwrap_or_default();
         let named_room = opts.room.as_deref().filter(|r| !r.is_empty());
-        let parent = match first_re.filter(|_| opts.ev.is_none()) {
-            Some(re) => Some(self.where_is(re, &view.messages, &state).await?),
-            None => None,
+        let parent = if opts.ev.is_some() {
+            None
+        } else {
+            self.where_all(&re, &view.messages, &state).await?
         };
         let room: Option<String> = if opts.ev.is_some() {
             None
         } else {
             let named = room_id(&state, named_room).map_err(SendError::Rejected)?;
-            Some(
-                parent
-                    .as_ref()
-                    .and_then(|p| p.room.clone())
-                    .unwrap_or(named),
-            )
+            let found = parent.as_ref().and_then(|p| p.room.clone());
+            if named_room.is_some() && found.as_ref().is_some_and(|r| *r != named) {
+                return Err(rejected(format!(
+                    "#{} is in another room than the one named, and a reply stays in its message's room: nothing was sent (leave the room out)",
+                    re[0]
+                )));
+            }
+            Some(found.unwrap_or(named))
         };
         if let Some(t) = opts.task
             && !state.tasks.contains_key(&t)
@@ -312,7 +361,7 @@ impl Session {
                 ));
             }
         }
-        let in_thread = first_re.is_some();
+        let in_thread = !re.is_empty();
         let wire = kiwi_core::state::rooms::wire_room(&state, room.as_deref());
         let about_spec = wire.spec.filter(|_| !in_thread && opts.task.is_none());
         let to_main = opts.ev.is_none()
@@ -345,7 +394,11 @@ impl Session {
             parent.stay(&state, &me, &mut sending)?;
         }
         sending.wake = Some(wake_list(&state, &me, &sending));
-        self.post_payload(store, body, &sending).await
+        Ok(Cleared {
+            state,
+            parent,
+            sending,
+        })
     }
 
     /// messaging.ts replyPlaced: a reply to `seq` in its thread and room. When the
@@ -363,15 +416,23 @@ impl Session {
         self.reply_to(store, seq, body, kind, extra, false).await
     }
 
-    pub async fn reply_to(
+    pub async fn may_reply(
         &mut self,
         store: &Store,
         seq: i64,
-        body: &str,
+        kind: &str,
+    ) -> Result<(), SendError> {
+        let extra = SendOptions::default();
+        self.replying(store, seq, kind, extra).await.map(|_| ())
+    }
+
+    async fn replying(
+        &mut self,
+        store: &Store,
+        seq: i64,
         kind: &str,
         extra: SendOptions,
-        into_doc: bool,
-    ) -> Result<Placed, SendError> {
+    ) -> Result<Replying, SendError> {
         let now = crate::store::now_ms();
         let view = self.state(store, now).await?;
         let (messages, state) = (view.messages, view.state);
@@ -420,6 +481,32 @@ impl Session {
         replying.on = self.speaks_on(store, &state, about).await;
         replying.room = room;
         parent.stay(&state, &me, &mut replying)?;
+        Ok(Replying {
+            messages,
+            state,
+            orig,
+            parent,
+            sending: replying,
+        })
+    }
+
+    pub async fn reply_to(
+        &mut self,
+        store: &Store,
+        seq: i64,
+        body: &str,
+        kind: &str,
+        extra: SendOptions,
+        into_doc: bool,
+    ) -> Result<Placed, SendError> {
+        let Replying {
+            messages,
+            state,
+            orig,
+            parent,
+            sending: mut replying,
+        } = self.replying(store, seq, kind, extra).await?;
+        let me = self.me().to_string();
         let general = goes_to_general(None, false, None, Some(&parent));
         let at = (into_doc && kind == "msg")
             .then(|| doc_place_of(&state, None, false, None, Some(&parent)))
@@ -500,7 +587,18 @@ general,
                         .find(|m| m.from == h.from && answers(m))
                         .or_else(|| answers(h).then_some(h))
                 });
-                let Some(first) = first.cloned() else {
+                let first = match first.cloned() {
+                    Some(first) => {
+                        let mut near = messages.clone();
+                        near.push(first.clone());
+                        self.where_is(first.seq, &near, &state)
+                            .await
+                            .is_ok_and(|under| under.agrees && under.same_conversation(&parent))
+                            .then_some(first)
+                    }
+                    None => None,
+                };
+                let Some(first) = first else {
                     let s = self.post_payload(store, body, &with(seq, false)).await?;
                     return Ok(Placed {
                         seq: s,
@@ -546,9 +644,7 @@ general,
         re: Option<i64>,
         ask: EscalateAsk,
     ) -> Result<Escalated, SendError> {
-        use kiwi_core::state::asks::{
-            HandedOver, direct_thread_start_at, handed_over, lead_for_ask,
-        };
+        use kiwi_core::state::asks::{HandedOver, handed_over, lead_for_ask};
         if body.trim().is_empty() {
             let what = if ask.step.is_some() {
                 "doing"
@@ -579,19 +675,45 @@ general,
                 )));
             }
         }
-        if let Some(r) = re
-            && self.message(r, &messages, &state).await?.is_none()
-        {
-            return Err(rejected(not_shown(r)));
-        }
+        let asked = match re {
+            Some(r) => Some(
+                self.message(r, &messages, &state)
+                    .await?
+                    .ok_or_else(|| rejected(not_shown(r)))?,
+            ),
+            None => None,
+        };
         let parent = match re {
             Some(r) => Some(self.where_is(r, &messages, &state).await?),
             None => None,
         };
-        let to = kiwi_core::state::people::escalation_targets(&state.members, &me);
-        if to.is_empty() {
+        let people = kiwi_core::state::people::escalation_targets(&state.members, &me);
+        if people.is_empty() {
             return Err(rejected("there's no person in this channel to escalate to"));
         }
+        let partner = parent
+            .as_ref()
+            .and_then(|p| p.partner(&state, &me))
+            .map(str::to_owned);
+        if let Some(p) = &parent
+            && (!p.agrees || (matches!(p.place, Place::Dm { .. }) && partner.is_none()))
+        {
+            p.stay(&state, &me, &mut SendOptions::default())?;
+        }
+        let seats: Vec<String> = people
+            .iter()
+            .filter(|n| Some(root_of(n, &state.members)) == partner)
+            .cloned()
+            .collect();
+        let to = if partner.is_none() {
+            people
+        } else {
+            let wrote = seats
+                .iter()
+                .find(|n| asked.as_ref().is_some_and(|m| m.from == **n));
+            let one = wrote.or(seats.first()).unwrap_or(&people[0]);
+            vec![one.clone()]
+        };
         if ask.choices.is_some() && ask.handoff.is_some() {
             return Err(rejected(
                 "a browser handoff has its own Done and Couldn't answers; leave out the options",
@@ -630,17 +752,15 @@ general,
         } else {
             lead_for_ask(&state, &me)
         };
-        let start = parent
+        let with_person = partner
             .as_ref()
-            .filter(|_| lead.is_some())
-            .and_then(|p| direct_thread_start_at(&state, p.start, &p.place));
-        let opener = match start {
-            Some(start) => self.message(start, &messages, &state).await?,
-            None => None,
+            .filter(|p| state.members.get(*p).is_some_and(is_person));
+        let opener_person = match (&parent, with_person) {
+            (Some(at), Some(partner)) if lead.is_some() => {
+                self.person_opened(at, partner, &messages, &state).await?
+            }
+            _ => false,
         };
-        let opener_person = opener
-            .and_then(|m| state.members.get(&m.from))
-            .is_some_and(is_person);
         if let Some(lead) = lead.filter(|_| !opener_person) {
             let holds: Option<Vec<String>> = ask.holds.as_ref().map(|hs| {
                 hs.iter()
@@ -664,11 +784,13 @@ general,
                     step: ask.step.as_ref(),
                 },
             );
+            let tell = partner.filter(|p| *p != lead);
             let opts = SendOptions {
                 to: Some(vec![lead.clone()]),
                 kind: Some("blocking".into()),
                 task: ask.task,
-                re: re.map(|r| vec![r]),
+                dm: tell.is_some(),
+                re: re.filter(|_| tell.is_none()).map(|r| vec![r]),
                 ..SendOptions::default()
             };
             let seq = self.post_msg(store, &text, opts).await?;
@@ -678,8 +800,10 @@ general,
                 to: vec![lead.clone()],
                 also: Vec::new(),
                 lead: Some(lead),
+                tell,
             });
         }
+        let tell = partner.filter(|_| seats.is_empty());
         let quiet = ask.handoff.is_some() || ask.permission.is_some() || ask.step.is_some();
         let opts = SendOptions {
             to: Some(to.clone()),
@@ -694,7 +818,8 @@ general,
             step: ask.step.as_ref().and_then(|s| serde_json::to_value(s).ok()),
             id: ask.id,
             permission: ask.permission,
-            re: re.map(|r| vec![r]),
+            dm: tell.is_some(),
+            re: re.filter(|_| tell.is_none()).map(|r| vec![r]),
             ..SendOptions::default()
         };
         let seq = self.post_msg(store, body, opts).await?;
@@ -714,7 +839,29 @@ general,
             to,
             also,
             lead: None,
+            tell,
         })
+    }
+
+    async fn person_opened(
+        &mut self,
+        at: &Whereabouts,
+        partner: &str,
+        messages: &[Message],
+        state: &ChannelState,
+    ) -> Result<bool, SendError> {
+        let start = kiwi_core::state::asks::direct_thread_start(state, at.start, &at.place);
+        let opener = if start.whole {
+            self.message(start.first, messages, state).await?
+        } else {
+            None
+        };
+        match opener.and_then(|m| state.members.get(&m.from)) {
+            Some(by) => Ok(is_person(by)),
+            None => Err(rejected(format!(
+                "this can't tell any more who started the direct thread with @{partner}, so it can't tell whether the question goes to @{partner} or to the Lead: nothing was sent (write to @{partner} with kiwi send --to @{partner} \"…\", or ask without --re)"
+            ))),
+        }
     }
 }
 

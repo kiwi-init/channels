@@ -1010,7 +1010,12 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         "dmStart",
         json!(
             seqs.iter()
-                .map(|q| direct_thread_start(st, *q))
+                .map(|q| {
+                    st.place_of
+                        .get(q)
+                        .filter(|p| matches!(p, Place::Dm { .. }))
+                        .map(|p| direct_thread_start(st, *q, p))
+                })
                 .collect::<Vec<_>>()
         ),
     );

@@ -428,16 +428,9 @@ impl Session {
         at: &DocPlace,
         opts: SendOptions,
     ) -> Result<i64, SendError> {
-        let view = self.state(store, crate::store::now_ms()).await?;
-        let state = view.state;
+        self.may_post_in(store, at, opts.clone()).await?;
+        let state = self.state(store, crate::store::now_ms()).await?.state;
         let me = self.me().to_string();
-        let to =
-            super::post::resolve_to(&state, opts.to.as_deref()).map_err(SendError::Rejected)?;
-        if let Some(why) =
-            kiwi_core::send::may_i(&state, &me, "msg", None, to.as_deref().unwrap_or(&[]))
-        {
-            return Err(rejected(why));
-        }
         let body = if opts.re.as_ref().is_some_and(|r| !r.is_empty()) {
             text.to_string()
         } else {
@@ -516,6 +509,7 @@ mod tests {
                 place,
                 start: 12,
                 kept: true,
+                agrees: true,
             };
             doc_place_of(&s, None, false, named, Some(&parent)).map(|d| d.key)
         };

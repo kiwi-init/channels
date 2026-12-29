@@ -347,22 +347,30 @@ pub fn handed_to_lead(state: &ChannelState, seq: i64) -> Option<&Message> {
     })
 }
 
-pub fn direct_thread_start(state: &ChannelState, seq: i64) -> Option<i64> {
-    direct_thread_start_at(state, seq, state.place_of.get(&seq)?)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DirectStart {
+    pub first: i64,
+    pub whole: bool,
 }
 
-pub fn direct_thread_start_at(state: &ChannelState, seq: i64, place: &Place) -> Option<i64> {
-    if !matches!(place, Place::Dm { .. }) {
-        return None;
-    }
+pub fn direct_thread_start(state: &ChannelState, seq: i64, place: &Place) -> DirectStart {
     let key = place_key(place);
     let mut first = seq;
+    let mut held = 0;
     for (at, p) in &state.place_of {
-        if *at < first && matches!(p, Place::Dm { .. }) && place_key(p) == key {
-            first = *at;
+        if place_key(p) != key {
+            continue;
+        }
+        first = first.min(*at);
+        if !ignored(state.trust.get(at).copied()) {
+            held += 1;
         }
     }
-    Some(first)
+    let count = state.places.get(&key).map_or(0, |p| p.count);
+    DirectStart {
+        first,
+        whole: state.place_of.contains_key(&first) && count == held,
+    }
 }
 
 /// What `handedOver` writes under the question.

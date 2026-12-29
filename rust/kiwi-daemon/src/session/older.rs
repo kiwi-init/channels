@@ -276,7 +276,7 @@ mod tests {
     #[tokio::test]
     async fn a_task_goes_under_an_old_ask_only_while_the_channel_still_knows_it() {
         let mut t = trimmed().await;
-        let base = t.session.base.as_mut().unwrap();
+        let base = std::sync::Arc::make_mut(t.session.base.as_mut().unwrap());
         base.place_of.retain(|(seq, _)| *seq > base.n);
         base.thread_of.retain(|(seq, _)| *seq > base.n);
         base.ask_heads
