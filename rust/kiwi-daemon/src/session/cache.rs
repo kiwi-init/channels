@@ -174,7 +174,6 @@ pub enum Change<'a> {
     Trim { base: &'a Value },
     KeepBase { base: &'a Value },
     DropBase,
-    Clear,
 }
 
 const OTHERS: i64 = 0;
@@ -490,13 +489,6 @@ impl Store {
                     tx.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
                     true
                 }
-                Change::Clear => {
-                    let clears = !private && saved.is_outgrown();
-                    if clears {
-                        delete_saved(&tx, room)?;
-                    }
-                    clears
-                }
             };
             tx.commit()?;
             Ok((done, done && had_aside))
@@ -505,6 +497,25 @@ impl Store {
             let _ = self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
         }
         Ok(done)
+    }
+
+    pub(super) fn log_clear(&self, room: &str) -> Result<Option<u64>> {
+        self.with(|db| {
+            if self.has_left(room) {
+                return Ok(None);
+            }
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let saved = Saved::read(&tx, room)?;
+            let private =
+                !saved.copies.is_empty() || holds_private(&saved.log, saved.base.as_ref());
+            if private || !saved.is_outgrown() {
+                return Ok(None);
+            }
+            delete_saved(&tx, room)?;
+            tx.commit()?;
+            self.throws_away(room);
+            Ok(Some(self.history(room)))
+        })
     }
 
     pub fn log_forget(&self, home: &Path, room: &str) -> Result<bool> {
@@ -519,6 +530,7 @@ impl Store {
             }
             delete_saved(&tx, room)?;
             tx.commit()?;
+            self.throws_away(room);
             Ok(!saved.copies.is_empty())
         })?;
         let mut files = left_in_files(home, room);
@@ -551,11 +563,11 @@ impl Store {
         room: &str,
         new: &BTreeMap<i64, i64>,
         gone: &BTreeSet<i64>,
-    ) -> Result<BTreeSet<i64>> {
+    ) -> Result<Option<BTreeSet<i64>>> {
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if self.has_left(room) {
-                return Ok(BTreeSet::new());
+                return Ok(None);
             }
             let mut waiting = read_unopened(&tx, room)?;
             let n = Saved::read(&tx, room)?.base.as_ref().map_or(0, base_n);
@@ -564,7 +576,7 @@ impl Store {
             waiting.retain(|seq, _| !gone.contains(seq) && !covered.contains(seq));
             write_unopened(&tx, room, &waiting)?;
             tx.commit()?;
-            Ok(covered)
+            Ok(Some(covered))
         })
     }
 
@@ -573,19 +585,20 @@ impl Store {
     }
 
     /// cache.ts appendCache: only what's past the last cached seq.
-    pub fn log_append(&self, room: &str, messages: &[Value]) -> Result<()> {
+    pub fn log_append(&self, room: &str, messages: &[Value]) -> Result<bool> {
         if messages.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if self.has_left(room) {
-                return Ok(());
+                return Ok(false);
             }
             let last = last_saved(&tx, room)?;
             let fresh = messages.iter().filter(|m| seq_of(m) > Some(last));
             write_rows(&tx, room, fresh, OURS)?;
-            tx.commit()
+            tx.commit()?;
+            Ok(true)
         })
     }
 

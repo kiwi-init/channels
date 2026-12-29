@@ -207,7 +207,7 @@ impl Session {
             return true;
         }
         let done = store.note_unopened(&self.access.room, &new, &BTreeSet::new());
-        let Ok(covered) = done else {
+        let Ok(Some(covered)) = done else {
             return false;
         };
         let noted = new.into_keys().filter(|seq| !covered.contains(seq));
@@ -229,11 +229,11 @@ impl Session {
         let saved = rows.is_empty()
             || store
                 .log_change(&room, Change::Merge { rows: &rows })
-                .is_ok();
+                .unwrap_or(false);
         if saved
             && store
                 .note_unopened(&room, &BTreeMap::new(), &settled)
-                .is_ok()
+                .is_ok_and(|done| done.is_some())
         {
             self.unopened.noted.retain(|seq| !settled.contains(seq));
             self.unopened.settled.clear();
@@ -369,6 +369,13 @@ mod tests {
                 self.give_key(&mut access);
             }
             Session::new("ch", self.dir.path().to_path_buf(), access)
+        }
+
+        fn hide_keys(&self, hidden: bool) {
+            let here = self.dir.path().join("identities");
+            let away = self.dir.path().join("away");
+            let (from, to) = if hidden { (here, away) } else { (away, here) };
+            std::fs::rename(from, to).unwrap();
         }
 
         fn give_key(&self, access: &mut Access) {
@@ -656,7 +663,7 @@ mod tests {
         assert!(loaded.unopened.is_empty() && ch.noted().is_empty());
         let new = BTreeMap::from([(2, 1), (4, 1)]);
         let covered = ch.store.note_unopened("ROOM", &new, &BTreeSet::new());
-        assert_eq!(covered.unwrap(), [2].into());
+        assert_eq!(covered.unwrap(), Some([2].into()));
         assert_eq!(ch.noted(), [(4, 1)]);
     }
 
@@ -787,6 +794,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_was_not_written_while_the_key_was_away_is_written_when_it_is_back() {
+        for has_key in [true, false] {
+            let ch = Channel::new().await;
+            let mut later = ch.served.lock().unwrap().envs.split_off(1);
+            let last = later.split_off(1);
+            let mut wren = ch.seat(&ch.access.id, has_key);
+            assert_eq!(ch.read(&mut wren).await, [1]);
+            ch.served.lock().unwrap().envs.extend(later);
+            ch.hide_keys(true);
+            ch.read(&mut wren).await;
+            assert_eq!(ch.saved(), [1]);
+            assert!(ch.noted().is_empty());
+            ch.hide_keys(false);
+            ch.served.lock().unwrap().envs.extend(last);
+            assert_eq!(ch.read(&mut wren).await, [3]);
+            assert_eq!(ch.noted().is_empty(), has_key);
+            let crow = ch.read(&mut ch.seat(&ch.crow, true)).await;
+            assert_eq!(crow, [1, 2, 3], "{has_key}");
+            assert_eq!(ch.saved(), [1, 2, 3], "{has_key}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_opened_while_the_key_was_away_is_put_in_its_place_when_it_is_back() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, false);
+        assert_eq!(ch.read(&mut wren).await, [1, 3]);
+        ch.give_key(&mut wren.access);
+        ch.hide_keys(true);
+        assert_eq!(ch.read(&mut wren).await, [2]);
+        assert_eq!(ch.saved(), [1, 3]);
+        assert_eq!(ch.noted(), [(2, 1)]);
+        ch.hide_keys(false);
+        assert!(ch.read(&mut wren).await.is_empty());
+        assert_eq!(ch.saved(), [1, 2, 3]);
+        assert!(ch.noted().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_hole_read_again_while_the_key_was_away_is_filled_when_it_is_back() {
+        let ch = Channel::new().await;
+        ch.read(&mut ch.seat(&ch.access.id, true)).await;
+        let gone = "DELETE FROM log WHERE seq < 3";
+        ch.store.with(|db| db.execute_batch(gone)).unwrap();
+        let mut crow = ch.seat(&ch.crow, true);
+        ch.hide_keys(true);
+        assert_eq!(ch.read(&mut crow).await, [1, 2, 3]);
+        assert_eq!(ch.saved(), [3]);
+        ch.hide_keys(false);
+        ch.read(&mut crow).await;
+        assert_eq!(ch.read(&mut ch.seat(&ch.crow, true)).await, [0; 0]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+    }
+
+    #[tokio::test]
     async fn a_late_replay_between_noting_and_saving_takes_no_note_away() {
         let ch = Channel::new().await;
         let later = ch.served.lock().unwrap().envs.split_off(1);
@@ -848,6 +910,35 @@ mod tests {
         assert_eq!(store.unopened("ROOM").unwrap(), BTreeMap::from([(2, 1)]));
     }
 
+    #[tokio::test]
+    async fn whoever_loaded_a_history_that_was_emptied_since_writes_nothing_more() {
+        let old = [json!({
+            "v": 1, "id": "a", "from": "w", "kind": "msg", "body": "", "ts": 1, "seq": 2,
+            "sigOk": true, "newer": { "op": "msg.edit" },
+        })];
+        for wiped in [false, true] {
+            let ch = Channel::new().await;
+            let last = ch.served.lock().unwrap().envs.split_off(2);
+            ch.store.log_append("ROOM", &old).unwrap();
+            let mut wren = ch.seat(&ch.access.id, true);
+            ch.hide_keys(true);
+            wren.cached(&ch.store).unwrap();
+            assert_eq!((ch.saved(), wren.saved()), (vec![2], 2));
+            if wiped {
+                ch.store.log_forget(ch.dir.path(), "ROOM").unwrap();
+            }
+            ch.hide_keys(false);
+            let mut crow = ch.seat(&ch.crow, true);
+            crow.cached(&ch.store).unwrap();
+            assert!(ch.saved().is_empty());
+            ch.served.lock().unwrap().envs.extend(last);
+            ch.read(&mut wren).await;
+            assert!(ch.saved().is_empty(), "{wiped}");
+            assert_eq!(ch.read(&mut crow).await, [1, 2, 3], "{wiped}");
+            assert_eq!(ch.saved(), [1, 2, 3], "{wiped}");
+        }
+    }
+
     #[test]
     fn a_late_clear_leaves_what_was_saved_under_the_newer_rules() {
         let store = Store::memory().unwrap();
@@ -857,7 +948,7 @@ mod tests {
         let noted = BTreeMap::from([(2, 1)]);
         let none = BTreeSet::new();
         store.note_unopened("ROOM", &noted, &none).unwrap();
-        assert!(!store.log_change("ROOM", Change::Clear).unwrap());
+        assert!(store.log_clear("ROOM").unwrap().is_none());
         assert_eq!(store.log_read(home.path(), "ROOM").unwrap(), one);
         assert_eq!(store.unopened("ROOM").unwrap(), noted);
     }
@@ -868,9 +959,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let new = BTreeMap::from([(2, 1)]);
         let note = || {
-            let covered = store.note_unopened("ROOM", &new, &BTreeSet::new());
-            assert!(covered.unwrap().is_empty());
-            store.unopened("ROOM").unwrap()
+            let done = store.note_unopened("ROOM", &new, &BTreeSet::new());
+            let noted = store.unopened("ROOM").unwrap();
+            assert_eq!(done.unwrap().is_some(), !noted.is_empty());
+            noted
         };
         assert_eq!(note(), new);
         store.log_forget(home.path(), "ROOM").unwrap();

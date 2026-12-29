@@ -296,7 +296,10 @@ impl Session {
             .base
             .and_then(|b| kiwi_core::base_wire::base_from_wire(&b));
         self.outgrown = outgrown_cache(&cached, base.as_ref());
-        if self.outgrown && store.log_change(&room, Change::Clear).unwrap_or(false) {
+        if self.outgrown
+            && let Ok(Some(history)) = store.log_clear(&room)
+        {
+            self.history = history;
             self.outgrown = false;
             self.log = Some(Vec::new());
             return Ok(());
@@ -522,7 +525,7 @@ impl Session {
                 if noted
                     && store
                         .log_change(&room, Change::Merge { rows: &rows })
-                        .is_ok()
+                        .unwrap_or(false)
                 {
                     self.saved = self.held;
                 }
@@ -539,7 +542,7 @@ impl Session {
         }
         let unsaved = self.shared_form(&log, self.saved);
         if !unsaved.is_empty() {
-            if store.log_append(&room, &unsaved).is_err() {
+            if !store.log_append(&room, &unsaved).unwrap_or(false) {
                 return Ok(log);
             }
             self.saved = self.held;
@@ -2324,19 +2327,17 @@ pub(crate) mod tests {
         let newer = kiwi_core::base_wire::to_wire(&r.base(false, 8).await);
         let public = public_view(&view.messages[..1]);
         let public = to_values(&public);
-        let changes: Vec<(&str, Change)> = vec![
-            (
-                "replay",
-                Change::Replay {
-                    head: 1,
-                    rows: &public,
-                },
-            ),
-            ("merge", Change::Merge { rows: &public }),
-            ("trim", Change::Trim { base: &newer }),
-            ("keep base", Change::KeepBase { base: &newer }),
-            ("drop base", Change::DropBase),
-            ("clear", Change::Clear),
+        let replay = Change::Replay {
+            head: 1,
+            rows: &public,
+        };
+        let changes: Vec<(&str, Option<Change>)> = vec![
+            ("replay", Some(replay)),
+            ("merge", Some(Change::Merge { rows: &public })),
+            ("trim", Some(Change::Trim { base: &newer })),
+            ("keep base", Some(Change::KeepBase { base: &newer })),
+            ("drop base", Some(Change::DropBase)),
+            ("clear", None),
         ];
         for (name, change) in changes {
             for with_base in [false, true] {
@@ -2346,7 +2347,10 @@ pub(crate) mod tests {
                 store
                     .older_version_wrote("ROOM", &rows, with_base.then_some(&private))
                     .unwrap();
-                store.log_change("ROOM", change).unwrap();
+                match change {
+                    Some(change) => assert!(store.log_change("ROOM", change).is_ok()),
+                    None => assert!(store.log_clear("ROOM").unwrap().is_none()),
+                }
                 store.log_append("ROOM", &rows).unwrap();
                 let left = store.log_load(r.dir.path(), "ROOM").unwrap();
                 assert!(left.aside, "{name}");
