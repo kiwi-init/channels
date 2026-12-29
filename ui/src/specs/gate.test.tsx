@@ -25,7 +25,6 @@ const draft = (more: Partial<Spec> = {}): Spec => ({
   editors: ["atlas"],
   stage: "draft",
   backs: [],
-  comments: [],
   tasks: [],
   canJudge: true,
   ...more,
@@ -79,6 +78,16 @@ const card = (spec: Spec): string => {
 
 const list = (spec: Spec): string => specsText(channelOf(spec), { shown: "open", pages: 1, on: null, now: NOW }, { show: () => {}, page: () => {}, make: () => {} }, maker("t")).replace(/\\(.)/g, "$1")
 
+describe("a spec has no chat of its own", () => {
+  test("its page has the work, the text and the verdicts, and nowhere to write a comment", () => {
+    const html = page(draft({ ready: { by: "atlas", at: NOW, v: 14 } }))
+    expect(html).toContain("Full text")
+    expect(html).not.toContain("Chat")
+    expect(html).not.toContain("Comment")
+    expect(html).not.toContain("<textarea")
+  })
+})
+
 describe("a draft asks for approval only once it's marked ready (#2489)", () => {
   test("a draft nobody marked ready says so, with a plain Approve and no primary one", () => {
     const html = gate(page(draft()))
@@ -86,7 +95,7 @@ describe("a draft asks for approval only once it's marked ready (#2489)", () => 
     expect(html).toContain("Its writers and reviewers are still on it.")
     expect(html).toContain('<button type="button" class="btn">Approve</button>')
     expect(html).not.toContain("is-primary")
-    expect(html).not.toContain("Approve it and it starts when an agent is free.")
+    expect(html).not.toContain("Approve it and agents start on it.")
     expect(list(draft())).toContain("## [Drafts]")
     expect(list(draft())).not.toContain("Needs you")
     expect(card(draft())).toContain("not marked ready yet")
@@ -96,11 +105,11 @@ describe("a draft asks for approval only once it's marked ready (#2489)", () => 
   test("a ready draft names who marked which version ready, beside the primary Approve", () => {
     const ready = draft({ ready: { by: "atlas", at: NOW, v: 14 } })
     const html = gate(page(ready))
-    expect(html).toContain("Approve it and it starts when an agent is free.")
+    expect(html).toContain("Approve it and agents start on it.")
     expect(html).toContain("Marked ready by coder-one at version 14")
     expect(html).toContain("1 free now")
     expect(html).toContain('class="btn is-primary"')
-    expect(html).toContain("Something&#x27;s off")
+    expect(html).toContain("Ask for changes")
     expect(list(ready)).toContain("## [Needs you]")
     expect(card(ready)).toContain("waits for your approval")
   })

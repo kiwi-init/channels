@@ -32,12 +32,10 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
         ...(changedSinceApproval(s) ? { changed: true as const } : {}),
         ...(result ? { result } : {}),
         backs: s.backs.map((b) => ({ by: b.by, at: b.at, note: wrote(b.note) })),
-        comments: (s.comments ?? []).map((c) => c.seq),
         tasks: specTasks(state, s.ask).map((t) => t.id),
         ...(planner ? { planner } : {}),
         ...(place > 0 ? { queue: place } : {}),
         ...(head && judgesSpec(state.members, head, me) ? { canJudge: true as const } : {}),
-        ...(s.room ? { room: state.rooms.get(s.room)?.name ?? s.room } : {}),
       }
     })
 }

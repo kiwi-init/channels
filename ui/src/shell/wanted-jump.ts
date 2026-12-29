@@ -12,7 +12,7 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
   const wanted = useWantedMessage()
   const found = findWanted(channel ? wanted : null, channel?.code ?? "", channel?.messages ?? [], channel?.since)
   const target = found.kind === "found" ? found.m : null
-  const root = channel ? specOfWanted(wanted, channel.code, target, (seq) => (channel.specs ?? []).some((s) => s.ask === seq)) : undefined
+  const root = channel ? specOfWanted(wanted, channel.code, (seq) => (channel.specs ?? []).some((s) => s.ask === seq)) : undefined
   const anchor = root === undefined ? target : null
   const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(anchor.where, nav.where)
   if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })

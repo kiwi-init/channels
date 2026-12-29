@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { formatRooms } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { GENERAL_ROOM, type Event, type Message } from "@kiwi/core/protocol.ts";
 import { recipients } from "@kiwi/core/receipts.ts";
@@ -127,11 +128,14 @@ describe("an approved spec becomes a room", () => {
     expect(s.rejected.size).toBe(0);
   });
 
-  test("kiwi specs, spec show and the planning brief name the spec's room", async () => {
+  test("kiwi specs, spec show, rooms and the planning brief say nothing of the spec's room: agents are told specs have no chat", async () => {
     const s = fold(await signedLog([say("ana", "labels out?"), write("lead", 1, SPEC), approve("ana", 1, 2)]), roster, T0);
     const spec = s.specs.get(1)!;
-    expect(formatSpecs(s)).toStartWith("#1 Export annotations as CSV (#export-annotations-as-csv) · approved");
-    expect(formatSpec(s, spec)).toContain("its room: #export-annotations-as-csv, where its talk and its tasks' threads land");
-    expect(planningText(s, spec)).toContain("kiwi send --to '#spec:1'");
+    expect(s.rooms.get("spec:1")?.name).toBe("export-annotations-as-csv");
+    for (const text of [formatSpecs(s), formatSpec(s, spec), formatRooms(s, "dev"), planningText(s, spec), planningText(s, spec, "kiwi", true)]) {
+      expect(text).not.toContain("#export-annotations-as-csv");
+      expect(text).not.toContain("spec:1");
+      expect(text).not.toContain("spec comment");
+    }
   });
 });

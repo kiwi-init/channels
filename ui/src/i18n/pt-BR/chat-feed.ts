@@ -45,7 +45,6 @@ export default {
   "chat.message.an.image": "uma imagem",
   "chat.message.menu": "Mensagem",
   "chat.message.edited": "editada",
-  "chat.message.on.spec": "Também na especificação",
   "chat.message.ask.lead": "Perguntar a {name}",
   "chat.message.edited.at": "Editada às {time}",
   "chat.message.deleted": "Mensagem excluída",

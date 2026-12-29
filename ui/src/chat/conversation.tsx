@@ -14,6 +14,7 @@ import { chatterLine, chatterRuns, type ChatterRun } from "~/chat/chatter"
 import { MessageRow } from "~/chat/message"
 import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
+import { replyTaken, replyWaiting } from "~/chat/reply-next"
 import { flash, jumpTo, ReplyContext, replyTo, useReplying, type Quoting, type Replying } from "~/chat/reply"
 import type { Jump } from "~/chat/search-box"
 import { paintHits } from "~/chat/search-paint"
@@ -95,7 +96,18 @@ export function compactAt(list: Message[], i: number): boolean {
   const m = list[i]
   const prev = list[i - 1]
   if (!m || !prev) return false
-  return prev.from === m.from && !prev.system && !m.system && !prev.ask && !prev.leftOut && !m.leftOut && (!m.said || m.said.tone === "quiet") && m.at - prev.at < GROUP_MS && sameDay(prev.at, m.at)
+  return (
+    prev.from === m.from &&
+    !prev.system &&
+    !m.system &&
+    !prev.ask &&
+    !prev.leftOut &&
+    !m.leftOut &&
+    (!m.said || m.said.tone === "quiet") &&
+    !(prev.inThread !== undefined && m.inThread === undefined) &&
+    m.at - prev.at < GROUP_MS &&
+    sameDay(prev.at, m.at)
+  )
 }
 
 export function quoteOf(list: Message[], i: number, bySeq: ReadonlyMap<number, Message>, root?: number): Message | number | undefined {
@@ -209,7 +221,11 @@ export function Conversation({
     }
   }, [target, visit, code, earlierTo])
   const waiting = target !== null && reached !== visit
-  const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(null)
+  const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(() => {
+    const m = channel.messages.find((x) => x.seq === replyWaiting(code))
+    return m ? { key, quoting: replyTo(m) } : null
+  })
+  useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
     const here = reply?.key === key ? reply : null
     return { quoting: here?.quoting ?? null, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
@@ -280,7 +296,7 @@ function Feed({
     const fromDoc = doc ? (feeds.get(`${channel.code}\n${doc}`) ?? kept) : EMPTY_FEED
     const feed = withLeftOut(
       channel.messages
-        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (where.kind !== "room" || !m.specLine) && (!keep || keep(m)))
+        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (!keep || keep(m)))
         .map((m) => (m.block === undefined ? withDocMedia(m, undefined) : withDocMedia(m, fromDoc.media.get(m.block), fromDoc.typed.has(m.block)))),
       (channel.leftOut ?? []).filter((m) => sameWhere(m.where, where))
     )

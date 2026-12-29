@@ -10,18 +10,20 @@ use serde_json::Value;
 
 use crate::changes::mentions_of;
 use crate::client::{is_directed_at, is_for_agent};
-use crate::duty::names_off_duty_lead;
+use crate::duty::{names_off_duty_lead, off_duty_leads};
 use crate::js;
 use crate::personality::persona_answers;
 use crate::room_rules::{root_of, sent_here, sent_to};
 use crate::serde_util::is_false;
-use crate::state::ChannelState;
 use crate::state::asks::lead_answer_of;
 use crate::state::people::is_person;
 use crate::state::places::thread_members;
-use crate::state::specs::{changed_after_approval, free_agents, on_spec, spec_of_comment};
+use crate::state::specs::{
+    changed_after_approval, free_agents, hears_about_spec, on_spec, spec_of_comment,
+};
 use crate::state::tasks::open_round;
 use crate::state::types::{FoldBase, MemberKind, Place, RosterMember, RoundResult, Task};
+use crate::state::{ChannelState, Role};
 use crate::wire::{GENERAL_ROOM, Message, TaskState, ignored, truthy};
 
 /// What the fold says of a message from a name that isn't on the roster.
@@ -154,6 +156,74 @@ fn in_my_thread(state: Option<&ChannelState>, seq: i64, me: &str) -> bool {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    persona: Option<(String, Role)>,
+    lead: Option<String>,
+    off_duty: Vec<String>,
+    waiting: Option<i64>,
+    free: bool,
+    rooms: Vec<(String, bool, bool)>,
+    threads: Vec<i64>,
+    tasks: Vec<i64>,
+    specs: Vec<(i64, usize)>,
+    answers: Vec<(i64, String)>,
+}
+
+pub fn standing(state: &ChannelState, me: &str, upto: i64) -> Standing {
+    let mine = |people: &[String]| people.iter().any(|p| p == me);
+    Standing {
+        persona: state
+            .members
+            .get(me)
+            .and_then(|m| m.persona.as_ref())
+            .map(|p| (p.name.clone(), p.role)),
+        lead: state.lead.clone(),
+        off_duty: off_duty_leads(state),
+        waiting: waiting_task(state, me),
+        free: free_agents(state, None).iter().any(|a| a == me),
+        rooms: state
+            .rooms
+            .iter()
+            .map(|(id, room)| {
+                let posts = room.posters.as_ref().is_some_and(|p| mine(p));
+                (id.clone(), sent_here(state, id, me), posts)
+            })
+            .filter(|(_, sent, posts)| *sent || *posts)
+            .collect(),
+        threads: state
+            .thread_people
+            .iter()
+            .filter(|(root, people)| **root <= upto && people.contains(me))
+            .map(|(root, _)| *root)
+            .collect(),
+        tasks: state
+            .tasks
+            .keys()
+            .copied()
+            .filter(|task| {
+                *task <= upto && mine(&thread_members(state, &Place::Task { task: *task }))
+            })
+            .collect(),
+        specs: state
+            .specs
+            .iter()
+            .filter(|(ask, _)| **ask <= upto && on_spec(state, **ask).contains(me))
+            .map(|(ask, spec)| {
+                let changes = spec.changes.iter().flatten().filter(|seq| **seq <= upto);
+                (*ask, changes.count())
+            })
+            .collect(),
+        answers: state
+            .lead_owned
+            .values()
+            .filter_map(|owned| owned.answer.as_ref())
+            .filter(|answer| answer.seq <= upto)
+            .map(|answer| (answer.seq, answer.to.clone()))
+            .collect(),
+    }
+}
+
 pub fn mentions_me(m: &Message, me: &str) -> bool {
     mentions_of(&m.body).contains(&js::lower(me))
 }
@@ -207,7 +277,7 @@ fn spec_comment(me: &str, m: &Message, state: &ChannelState) -> bool {
     if m.kind == "event" {
         return false;
     }
-    spec_of_comment(state, m.seq).is_some_and(|spec| on_spec(state, spec.ask).contains(me))
+    spec_of_comment(state, m.seq).is_some_and(|spec| hears_about_spec(state, spec.ask, me))
 }
 
 /// `sentTo(m.ev, me, state.members)` for a room event's own member list.
