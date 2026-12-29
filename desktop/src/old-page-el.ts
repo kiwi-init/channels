@@ -8,59 +8,65 @@ import { copyChromium, dropScratch, freshScratch, OLD_ORIGIN, partsLeft, readWeb
 import { openFile } from "./sqlite-node.ts";
 
 const ORIGIN = `${OLD_ORIGIN.scheme}://${OLD_ORIGIN.host}/`;
-const PATIENCE_MS = 15_000;
+const PATIENCE_MS = 5_000;
 
-const READ = `(async () => {
-  const settings = Object.entries(localStorage);
-  if (!(await indexedDB.databases()).some((d) => d.name === ${JSON.stringify(IMAGES.db)})) return { settings, images: [] };
-  const db = await new Promise((ok, no) => {
-    const r = indexedDB.open(${JSON.stringify(IMAGES.db)});
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => no(r.error);
-  });
-  if (!db.objectStoreNames.contains(${JSON.stringify(IMAGES.store)})) return { settings, images: [] };
-  const store = db.transaction(${JSON.stringify(IMAGES.store)}).objectStore(${JSON.stringify(IMAGES.store)});
+const SETTINGS = "Object.entries(localStorage)";
+
+const IMAGE_ROWS = `(async () => {
+  if (!(await indexedDB.databases()).some((d) => d.name === ${JSON.stringify(IMAGES.db)})) return [];
   const all = (r) => new Promise((ok, no) => {
     r.onsuccess = () => ok(r.result);
-    r.onerror = () => no(r.error);
+    r.onerror = () => no(new Error(r.error.name));
   });
+  const db = await all(indexedDB.open(${JSON.stringify(IMAGES.db)}));
+  if (!db.objectStoreNames.contains(${JSON.stringify(IMAGES.store)})) return [];
+  const store = db.transaction(${JSON.stringify(IMAGES.store)}).objectStore(${JSON.stringify(IMAGES.store)});
   const [keys, values] = await Promise.all([all(store.getAllKeys()), all(store.getAll())]);
-  return { settings, images: keys.map((k, i) => [String(k), values[i]]) };
+  return keys.map((k, i) => [String(k), values[i]]);
 })()`;
 
-async function ownPage(profile: string): Promise<Carried> {
-  const ses = session.fromPath(profile, { cache: false });
-  ses.protocol.handle(OLD_ORIGIN.scheme, () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
-  const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => {
+    timer = setTimeout(() => no(new Error("it took too long")), ms);
+  });
   try {
-    const late = new Promise<never>((_, no) => {
-      timer = setTimeout(() => no(new Error("the old page took too long")), PATIENCE_MS);
-    });
-    const read = async (): Promise<Carried> => {
-      await win.loadURL(ORIGIN);
-      return (await win.webContents.executeJavaScript(READ)) as Carried;
-    };
-    return await Promise.race([read(), late]);
+    return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
-    win.destroy();
-    void ses.clearStorageData().catch(() => {
-      // Only this start's copy: what stays of it goes with its folder at the next start.
-    });
   }
 }
 
 async function readChromium(dir: string, scratch: string, parts: readonly Part[]): Promise<OldRead> {
   const profile = path.join(scratch, "profile");
   fs.mkdirSync(profile, { recursive: true });
-  const { done, problems } = copyChromium(dir, profile, parts);
+  const read: OldRead = { settings: [], images: [], ...copyChromium(dir, profile, parts) };
+  const ses = session.fromPath(profile, { cache: false });
+  ses.protocol.handle(OLD_ORIGIN.scheme, () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
+  const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const run = (script: string): Promise<unknown> => within(PATIENCE_MS, win.webContents.executeJavaScript(script));
+  const part = async (name: Part, take: () => Promise<void>): Promise<void> => {
+    try {
+      await take();
+    } catch (e) {
+      // A copy Chromium can't read brings nothing over, and the app opens as it would without one.
+      read.problems.push(`the old ${name} can't be read (${reason(e)})`);
+    }
+  };
   try {
-    return { ...(await ownPage(profile)), done, problems };
+    await within(PATIENCE_MS, win.loadURL(ORIGIN));
+    await part("settings", async () => void (read.settings = (await run(SETTINGS)) as Carried["settings"]));
+    await part("images", async () => void (read.images = (await run(IMAGE_ROWS)) as Carried["images"]));
   } catch (e) {
-    // A copy Chromium can't open brings nothing over, and the app opens as it would without one.
-    return { settings: [], images: [], done, problems: [...problems, `the old page can't be read (${reason(e)})`] };
+    // Without a page there is nothing to ask; the app opens as it would without an older one.
+    read.problems.push(`the old page can't be opened (${reason(e)})`);
+  } finally {
+    win.destroy();
+    void ses.clearStorageData().catch(() => {
+      // Only this start's copy: what stays of it goes with its folder at the next start.
+    });
   }
+  return read;
 }
 
 export async function readOldPage(dataDir: string, places: readonly OldPlace[]): Promise<OldRead | null> {
