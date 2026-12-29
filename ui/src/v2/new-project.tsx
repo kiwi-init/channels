@@ -383,6 +383,7 @@ function CloseButton({ label, onClick }: { label: string; onClick: () => void })
 }
 
 export function StartCard({ channel }: { channel: Channel }) {
+  const actions = useActions()
   const { waiting, at, why } = useStart(channel)
   const state = useStartCard(channel.code)
   if (waiting)
@@ -403,6 +404,10 @@ export function StartCard({ channel }: { channel: Channel }) {
           channel={channel}
           why={why}
           onClose={() => {
+            if (channel.starting !== undefined)
+              void actions.cancelCoordinator(channel.code).catch(() => {
+                // The start is already given up here; a turn-away that fails only leaves the request listed for the owner.
+              })
             mark(channel.code, null)
             show("card")
           }}

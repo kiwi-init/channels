@@ -260,6 +260,29 @@ try {
   await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
   await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Put away" }).click();
+  step(at);
+
+  at = "a start that never joined shows why, and Close clears it for good";
+  await page.evaluate(
+    (late) => {
+      const away = "kiwi:v2:start-away:";
+      const code = Object.keys(localStorage)
+        .find((key) => key.startsWith(away))
+        ?.slice(away.length);
+      if (!code) throw new Error("no channel has its card put away");
+      localStorage.removeItem(away + code);
+      localStorage.setItem("kiwi:v2:lead-starts", JSON.stringify({ [code]: [{ id: "late", at: late }] }));
+    },
+    Date.now() - 4 * 60_000,
+  );
+  await page.reload();
+  await page.locator(".v2-start-form .v2-new-failed").waitFor({ timeout: 15000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
+  await page.reload();
+  await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
   step(at);
 
   at = "agents' old messages stay once the channel has an orchestrator";
