@@ -15,8 +15,8 @@ use kiwi_core::wake::{
     wake_prompt, wake_words,
 };
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 const WAKE_RUN: Duration = Duration::from_secs(60);
@@ -143,84 +143,49 @@ fn has_way_with(read: &ReadConfig, alias: &str, agent: &str, env: impl FnOnce() 
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
 
-type Seat = (String, String);
-
-const WAITING: &str = "waiting-wakes";
-
-#[derive(Default)]
-struct Waiting {
-    now: HashSet<Seat>,
-    saved: HashSet<Seat>,
-}
-
 #[derive(Clone)]
 pub(crate) struct Ways {
     pub reads: Arc<Reads>,
-    waiting: Arc<Mutex<Waiting>>,
     store: crate::store::Store,
+}
+
+pub(crate) enum Way {
+    Open(Option<u64>),
+    Shut,
 }
 
 impl Ways {
     pub(crate) fn new(store: crate::store::Store) -> Ways {
-        let saved: HashSet<Seat> = store
-            .doc_keys(WAITING)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|key| serde_json::from_str(key).ok())
-            .collect();
         Ways {
             reads: Arc::default(),
-            waiting: Arc::new(Mutex::new(Waiting {
-                now: saved.clone(),
-                saved,
-            })),
             store,
         }
     }
 
-    pub(crate) fn waits(&self, alias: &str, agent: &str) {
-        let seat = (alias.to_owned(), agent.to_owned());
-        if let Ok(mut w) = self.waiting.lock() {
-            if !w.saved.contains(&seat)
-                && self
-                    .store
-                    .put_doc(WAITING, &json!(seat).to_string(), &json!(true))
-                    .is_ok()
-            {
-                w.saved.insert(seat.clone());
-            }
-            w.now.insert(seat);
+    pub(crate) async fn waits(&self, home: &std::path::Path, alias: &str, agent: &str) {
+        self.store.note_wait(alias, agent);
+        let (home, seat, name) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
+        let gone = crate::codex_queue::off_thread(move || seat_gone(&home, &seat, &name)).await;
+        if gone == Some(true) {
+            self.forget(alias, agent);
         }
     }
 
-    fn waited(&self, alias: &str, agent: &str) -> bool {
-        self.waiting
-            .lock()
-            .is_ok_and(|mut w| w.now.remove(&(alias.to_owned(), agent.to_owned())))
+    pub(crate) fn settled(&self, alias: &str, agent: &str, mark: Option<u64>) {
+        self.store.wait_over(alias, agent, mark);
     }
 
-    pub(crate) fn settled(&self, alias: &str, agent: &str) {
-        let seat = (alias.to_owned(), agent.to_owned());
-        if let Ok(mut w) = self.waiting.lock()
-            && !w.now.contains(&seat)
-            && w.saved.contains(&seat)
-            && self
-                .store
-                .drop_doc(WAITING, &json!(seat).to_string())
-                .is_ok()
-        {
-            w.saved.remove(&seat);
-        }
+    pub(crate) fn forget(&self, alias: &str, agent: &str) {
+        self.store.drop_waits(alias, Some(agent));
     }
 
     pub(crate) fn late(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
-        let seat = (alias.to_owned(), agent.to_owned());
-        self.waiting.lock().is_ok_and(|w| w.now.contains(&seat))
+        self.store.wait_due(alias, agent)
             && self
                 .reads
                 .config(home)
                 .is_some_and(|read| has_way_with(&read, alias, agent, daemon_env))
-            && self.waited(alias, agent)
+            && self.store.take_wait(alias, agent).is_some()
     }
 
     async fn open(&self, home: &std::path::Path, alias: &str, agent: &str) -> bool {
@@ -241,12 +206,11 @@ impl Ways {
         home: &std::path::Path,
         alias: &str,
         agent: &str,
-    ) -> bool {
+    ) -> Way {
         if self.open(home, alias, agent).await {
-            self.waited(alias, agent);
-            return true;
+            return Way::Open(self.store.take_wait(alias, agent));
         }
-        self.waits(alias, agent);
+        self.waits(home, alias, agent).await;
         let looked = tokio::time::Instant::now();
         starts_reading(runners, alias, agent).await;
         tokio::time::sleep_until(looked + WAKE_DELAY).await;
@@ -257,8 +221,23 @@ impl Ways {
         {
             h.tell(crate::agent::Ctl::Announce);
         }
-        false
+        Way::Shut
     }
+}
+
+/// Whether this computer has no key left for the seat. A config that can't be read says nothing.
+fn seat_gone(home: &std::path::Path, alias: &str, agent: &str) -> bool {
+    let Ok(cfg) = crate::hooks::config::load(home) else {
+        return false;
+    };
+    let room = crate::hooks::config::channel(&cfg, alias)
+        .and_then(|c| c.get("roomId"))
+        .and_then(Value::as_str);
+    room.is_none_or(|room| {
+        !crate::session::people::identities_in(home, room)
+            .iter()
+            .any(|n| n == agent)
+    })
 }
 
 async fn starts_reading(runners: &crate::runner_live::Runners, alias: &str, agent: &str) {
@@ -722,6 +701,7 @@ pub(crate) fn record_runs(r: &Value, procs: &dyn crate::hooks::procs::Procs) -> 
 mod tests {
     use super::*;
     use crate::hooks::procs::fake::FakeProcs;
+    use std::sync::Mutex;
 
     fn bound(home: &std::path::Path, record: Value) {
         std::fs::write(
@@ -803,6 +783,10 @@ mod tests {
         }
 
         async fn with(said: &[&str]) -> Seats {
+            Seats::noted(said, &[]).await
+        }
+
+        async fn noted(said: &[&str], notes: &[&str]) -> Seats {
             use crate::session::state::tests::{envelope, record, relay_with};
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
@@ -828,11 +812,9 @@ mod tests {
                 },
             });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
-            Seats::on(home, config).await
-        }
-
-        async fn on(home: tempfile::TempDir, config: Value) -> Seats {
-            let h = home.path();
+            let before = crate::store::Store::open(&crate::paths::store_path(h)).unwrap();
+            notes.iter().for_each(|n| before.note_wait("main", n));
+            drop(before);
             let daemon = crate::Daemon::start(h, crate::Plugins::default())
                 .await
                 .unwrap();
@@ -905,19 +887,8 @@ mod tests {
             self.daemon.wait().await;
         }
 
-        async fn restarted(self) -> Seats {
-            let agents = std::mem::take(&mut *self.daemon.shared.agents.lock().unwrap());
-            agents.values().for_each(|h| {
-                h.tell(crate::agent::Ctl::Stop);
-            });
-            drop(agents);
-            self.daemon.shared.stop();
-            self.daemon.wait().await;
-            Seats::on(self.home, self.config).await
-        }
-
         fn saved(&self) -> Vec<String> {
-            self.daemon.shared.store.doc_keys(WAITING).unwrap()
+            self.daemon.shared.store.doc_keys("waiting-wakes").unwrap()
         }
     }
 
@@ -985,9 +956,8 @@ mod tests {
         }
 
         async fn waits(&self, agent: &str) {
-            let seat = ("main".to_owned(), agent.to_owned());
             soon("the message was never kept for later", || {
-                self.sup.ways.waiting.lock().unwrap().now.contains(&seat)
+                self.daemon.shared.store.wait_due("main", agent)
             })
             .await;
         }
@@ -1077,36 +1047,25 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_way_that_comes_after_a_restart_wakes_once() {
         let (url, posts) = webhook().await;
-        let seats = Seats::with(&["hello", "@gone look"]).await;
+        let mut seats = Seats::noted(&["hello", "@gone look"], &["gone"]).await;
         seats.reads_to("gone", 0);
-        seats.message_for("gone");
-        seats.waits("gone").await;
-        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
-
-        let mut seats = seats.restarted().await;
         seats.beacon("gone");
         tokio::time::sleep(WAKE_DELAY + Duration::from_millis(500)).await;
         assert!(posts.lock().unwrap().is_empty());
         assert!(seats.opened().is_empty(), "a restart opened a channel");
+        assert_eq!(seats.saved(), [r#"["main","gone"]"#]);
         seats.gets_a_way("gone", &url);
         seats.beacon("gone");
         woken_once(&posts).await;
         assert!(seats.saved().is_empty());
-
-        let seats = seats.restarted().await;
-        seats.beacon("gone");
-        woken_once(&posts).await;
         seats.end().await;
     }
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_seat_with_nothing_unread_is_not_woken_after_a_restart() {
         let (url, posts) = webhook().await;
-        let seats = Seats::with(&["hello", "for nobody"]).await;
+        let mut seats = Seats::noted(&["hello", "for nobody"], &["gone"]).await;
         seats.reads_to("gone", 2);
-        seats.message_for("gone");
-        seats.waits("gone").await;
-        let mut seats = seats.restarted().await;
         seats.gets_a_way("gone", &url);
         seats.beacon("gone");
         soon("the seat is still kept for later", || {
@@ -1114,6 +1073,24 @@ mod tests {
         })
         .await;
         assert!(posts.lock().unwrap().is_empty());
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_seat_that_left_or_ended_keeps_no_note() {
+        let seats = Seats::noted(&["hello"], &["gone", "wayless", "codex"]).await;
+        let (home, shared) = (seats.home.path(), seats.daemon.shared.clone());
+        crate::session::people::forget_member(home, &shared.store, "main", "gone").unwrap();
+        assert_eq!(
+            seats.saved(),
+            [r#"["main","codex"]"#, r#"["main","wayless"]"#]
+        );
+        seats.sup.ways.waits(home, "main", "gone").await;
+        assert!(!shared.store.wait_due("main", "gone"));
+        crate::cmds::run::forget_for_good(&shared, "main", "wayless");
+        assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
+        crate::session::people::wipe_channel(home, &shared.store, "main").unwrap();
+        assert!(seats.saved().is_empty());
         seats.end().await;
     }
 

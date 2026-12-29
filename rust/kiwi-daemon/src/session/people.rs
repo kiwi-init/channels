@@ -107,6 +107,7 @@ pub fn wipe_channel(home: &Path, store: &Store, alias: &str) -> Result<bool, Str
         rm_dir(&docs_dir(home, room));
     }
     rm_dir(&cursor_dir(home, alias));
+    store.drop_waits(alias, None);
     Ok(kept)
 }
 
@@ -162,6 +163,7 @@ pub fn forget_member(home: &Path, store: &Store, alias: &str, name: &str) -> Res
             }
         }
     })?;
+    store.drop_waits(alias, Some(name));
     Ok(false)
 }
 

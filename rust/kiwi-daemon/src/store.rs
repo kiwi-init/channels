@@ -113,6 +113,7 @@ pub struct ImportReport {
 #[derive(Clone)]
 pub struct Store {
     db: Arc<Mutex<Connection>>,
+    pub(crate) waits: Arc<Mutex<crate::waits::Waits>>,
     pub path: PathBuf,
 }
 
@@ -164,6 +165,7 @@ impl Store {
         }
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: path.to_owned(),
         })
     }
@@ -174,6 +176,7 @@ impl Store {
         add_form(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: PathBuf::from(":memory:"),
         })
     }

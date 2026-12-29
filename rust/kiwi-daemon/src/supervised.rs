@@ -496,9 +496,10 @@ impl Supervised {
         let (runners, home) = (self.runners.clone(), self.home.clone());
         let (books, ways) = (self.codex.clone(), self.ways.clone());
         tokio::spawn(async move {
-            if !ways.open_or_wait(&runners, &home, &channel, &agent).await {
+            let way = ways.open_or_wait(&runners, &home, &channel, &agent).await;
+            let crate::seat_wake::Way::Open(mark) = way else {
                 return;
-            }
+            };
             let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
             else {
                 return;
@@ -516,9 +517,9 @@ impl Supervised {
                 crate::seat_wake::wake(&live, &books, unread, 0).await
             };
             if settled {
-                ways.settled(&channel, &agent);
+                ways.settled(&channel, &agent, mark);
             } else {
-                ways.waits(&channel, &agent);
+                ways.waits(&home, &channel, &agent).await;
             }
         });
     }
@@ -586,6 +587,7 @@ impl Harness for Supervised {
 
     fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
         self.park(channel, agent);
+        self.ways.forget(channel, agent);
         append_agent_log(
             &self.home,
             agent,
