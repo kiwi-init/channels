@@ -574,6 +574,7 @@ export type Scenario =
   | "lead-busy"
   | "agent-session"
   | "lead-session"
+  | "lead-rest"
   | "agent-command"
   | "side-unread"
   | "slow-open"
@@ -1481,9 +1482,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
-      agentsDoing: async () => (scenario === "agent-session" ? (await import("~/demo/session")).demoDoing() : scenario === "lead-session" ? (await import("~/demo/session")).leadDoing() : null),
-      agentSession: async (_code, ask) =>
-        scenario === "agent-session" ? (await import("~/demo/session")).demoSession(ask) : scenario === "lead-session" ? (await import("~/demo/session")).leadSession(ask) : null,
+      agentsDoing: async () => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoDoing() : scenario === "lead-session" ? demo.leadDoing() : scenario === "lead-rest" ? demo.restDoing() : null
+      },
+      agentSession: async (_code, ask) => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoSession(ask) : scenario === "lead-session" ? demo.leadSession(ask) : scenario === "lead-rest" ? demo.restSession(ask) : null
+      },
       stopAgent: (code, handle) => {
         if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
         edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))

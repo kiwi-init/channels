@@ -129,7 +129,7 @@ export function Steps({ code, agent, steps, working }: { code: string; agent: st
   )
 }
 
-function Told({ text }: { text: string }) {
+export function Told({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
   return (
     <div className={cx("v2-step", open && "is-open")}>

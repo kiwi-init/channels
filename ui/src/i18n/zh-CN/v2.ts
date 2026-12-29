@@ -322,6 +322,7 @@ export default {
   "v2.step.message": "给 {name} 发消息",
   "v2.step.more": { other: "之前的 {count} 个步骤" },
   "v2.step.count": { other: "{count} 个步骤" },
+  "v2.step.notes": { other: "{count} 条备注" },
   "v2.step.hide": "收起之前的步骤",
   "v2.pulse.working": "工作中",
   "v2.pulse.listening": "{name} 在听",

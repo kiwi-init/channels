@@ -324,6 +324,7 @@ const words = {
   "v2.step.message": "Message {name}",
   "v2.step.more": { one: "{count} earlier step", other: "{count} earlier steps" },
   "v2.step.count": { one: "{count} step", other: "{count} steps" },
+  "v2.step.notes": { one: "{count} note", other: "{count} notes" },
   "v2.step.hide": "Hide earlier steps",
   "v2.pulse.working": "working",
   "v2.pulse.listening": "{name} is listening",
