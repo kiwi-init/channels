@@ -15,6 +15,8 @@ export interface CarriedIn {
   images: Count & { brought: number };
 }
 
+export type CarriedPart = { settings: CarriedIn["settings"] } | { images: CarriedIn["images"] };
+
 const isRow = (v: unknown): v is [string, unknown] => Array.isArray(v) && v.length === 2 && typeof v[0] === "string";
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const count = (v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
@@ -24,14 +26,15 @@ export function carriedOf(v: unknown): Carried | null {
   return { settings: v["settings"].filter(isRow).filter((r): r is [string, string] => typeof r[1] === "string"), images: v["images"].filter(isRow) };
 }
 
-export function carriedInOf(v: unknown): CarriedIn | null {
-  if (!isObject(v) || !isObject(v["settings"]) || !isObject(v["images"])) return null;
+export function carriedPartOf(v: unknown): CarriedPart | null {
+  if (!isObject(v)) return null;
   const { settings, images } = v;
-  const names = Array.isArray(settings["brought"]) ? settings["brought"].filter((n): n is string => typeof n === "string") : [];
-  return {
-    settings: { brought: names, kept: count(settings["kept"]), refused: count(settings["refused"]) },
-    images: { brought: count(images["brought"]), kept: count(images["kept"]), refused: count(images["refused"]) },
-  };
+  if (isObject(settings)) {
+    const names = Array.isArray(settings["brought"]) ? settings["brought"].filter((n): n is string => typeof n === "string") : [];
+    return { settings: { brought: names, kept: count(settings["kept"]), refused: count(settings["refused"]) } };
+  }
+  if (isObject(images)) return { images: { brought: count(images["brought"]), kept: count(images["kept"]), refused: count(images["refused"]) } };
+  return null;
 }
 
 const NAMED: readonly [string, string][] = [
@@ -40,9 +43,11 @@ const NAMED: readonly [string, string][] = [
   ["ui.language", "language"],
 ];
 
-export function carriedLine({ settings, images }: CarriedIn): string {
-  const among = NAMED.filter(([key]) => settings.brought.includes(key)).map(([, name]) => name);
+export function carriedLine(part: CarriedPart): string {
   const said = (what: string, brought: number, c: Count): string =>
     `${brought} ${what} came over${c.kept ? `, ${c.kept} left as they were here` : ""}${c.refused ? `, ${c.refused} refused by the page's storage` : ""}`;
-  return `the older app's page storage: ${said("saved values", settings.brought.length, settings)}${among.length ? ` (with its ${among.join(", ")})` : ""}; ${said("drafts' images", images.brought, images)}`;
+  if ("images" in part) return `the older app's page storage: ${said("drafts' images", part.images.brought, part.images)}`;
+  const { settings } = part;
+  const among = NAMED.filter(([key]) => settings.brought.includes(key)).map(([, name]) => name);
+  return `the older app's page storage: ${said("saved values", settings.brought.length, settings)}${among.length ? ` (with its ${among.join(", ")})` : ""}`;
 }

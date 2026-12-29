@@ -7,6 +7,9 @@ const DEEPEST = 32;
 export function webkitValue(bytes: Uint8Array): unknown {
   const b = Buffer.from(bytes);
   const pool: string[] = [];
+  const version = b.readUInt32LE(0);
+  const major = version & 0xffffff;
+  const listsNameFields = major >= 15 || (major === 12 && version >>> 24 === 1);
   let at = 4;
 
   const byte = (): number => b.readUInt8(at++);
@@ -43,7 +46,7 @@ export function webkitValue(bytes: Uint8Array): unknown {
       if (i !== got.length) throw new Error("a list with holes");
       got.push(value(depth + 1));
     }
-    fields(depth);
+    if (listsNameFields) fields(depth);
     return got;
   };
   const value = (depth: number): unknown => {

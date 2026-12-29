@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { carriedInOf, carriedLine, carriedOf } from "../desktop/src/old-page-carry.ts";
+import { carriedLine, carriedOf, carriedPartOf } from "../desktop/src/old-page-carry.ts";
 import { settingsIn } from "../desktop/src/old-page-in.ts";
 import { copyChromium, markStart, oldPlaces, partsLeft, readWebkit, type OpenFile } from "../desktop/src/old-page.ts";
 import type { SqlValue } from "../desktop/src/sqlite.ts";
@@ -57,7 +57,12 @@ const utf16 = (s: string): Buffer => Buffer.from(s, "utf16le");
 const origin = (scheme: string, host: string): Buffer =>
   Buffer.concat([Buffer.from([scheme.length, 0, 0, 0, 1]), Buffer.from(scheme), Buffer.from([host.length, 0, 0, 0, 1]), Buffer.from(host), Buffer.from([0])]);
 
-function webkitStore(settings: Record<string, string>, images: [string, string][] = [], from = origin("views", "internal")): { dir: string; settings: string; images: string } {
+function webkitStore(
+  settings: Record<string, string>,
+  images: [string, string][] = [],
+  from = origin("views", "internal"),
+  name: Buffer | string = utf16("kiwi-drafts"),
+): { dir: string; settings: string; images: string } {
   const dir = temp();
   const at = join(dir, "Origins", "h", "h");
   mkdirSync(join(at, "LocalStorage"), { recursive: true });
@@ -72,7 +77,7 @@ function webkitStore(settings: Record<string, string>, images: [string, string][
   i.run("CREATE TABLE IDBDatabaseInfo (key TEXT, value TEXT)");
   i.run("CREATE TABLE ObjectStoreInfo (id INTEGER, name TEXT)");
   i.run("CREATE TABLE Records (objectStoreID INTEGER, key TEXT, value)");
-  i.run("INSERT INTO IDBDatabaseInfo VALUES ('DatabaseName', ?)", [utf16("kiwi-drafts")]);
+  i.run("INSERT INTO IDBDatabaseInfo VALUES ('DatabaseName', ?)", [name]);
   i.run("INSERT INTO ObjectStoreInfo VALUES (1, 'files')");
   for (const [k, v] of images) i.run("INSERT INTO Records VALUES (1, ?, ?)", [Buffer.from(k, "hex"), Buffer.from(v, "hex")]);
   i.close();
@@ -122,6 +127,11 @@ describe("the older app's page storage", () => {
     put(other.images, ["databases", "indexeddb", "v1", "https_example.com_0", "d", "IndexedDB.sqlite3"]);
     const read = readWebkit(open, dir, temp(), both);
     expect({ settings: read.settings, images: read.images }).toEqual({ settings: [["ui.language", "ja"]], images: [["two", one]] });
+  });
+
+  test("from a WebKit that names its databases in plain text gives its images too", () => {
+    const store = webkitStore({}, [[ONE_KEY, ONE]], undefined, "kiwi-drafts");
+    expect(readWebkit(open, store.dir, temp(), ["images"]).images).toEqual([["two", one]]);
   });
 
   test("still being written is read with what its log holds", () => {
@@ -185,9 +195,9 @@ describe("the older app's page storage", () => {
   test("comes over once, each part on its own", () => {
     const dir = temp();
     expect(partsLeft(dir)).toEqual(["settings", "images"]);
-    markStart(dir, { done: ["settings"], late: false });
+    markStart(dir, { done: ["settings"], again: false });
     expect(partsLeft(dir)).toEqual(["images"]);
-    markStart(dir, { done: ["images"], late: false });
+    markStart(dir, { done: ["images"], again: false });
     expect(partsLeft(dir)).toEqual([]);
     writeFileSync(join(dir, "old-page.json"), "{");
     expect(partsLeft(dir)).toEqual(["settings", "images"]);
@@ -195,10 +205,10 @@ describe("the older app's page storage", () => {
 
   test("that is slow to read is tried at three starts, then left alone", () => {
     const dir = temp();
-    markStart(dir, { done: ["settings"], late: true });
-    markStart(dir, { done: [], late: true });
+    markStart(dir, { done: ["settings"], again: true });
+    markStart(dir, { done: [], again: true });
     expect(partsLeft(dir)).toEqual(["images"]);
-    markStart(dir, { done: [], late: true });
+    markStart(dir, { done: [], again: true });
     expect(partsLeft(dir)).toEqual([]);
   });
 });
@@ -227,9 +237,26 @@ describe("what comes over", () => {
     ]);
   });
 
+  test("joins the drafts already here, and the one here wins where both have one", () => {
+    const shelf = new Map([
+      ["kiwi:drafts", '{"b":"new b"}'],
+      ["kiwi:stash", "{}"],
+    ]);
+    const got = settingsIn({ getItem: (k) => shelf.get(k) ?? null, setItem: (k, v) => void shelf.set(k, v) }, [
+      ["kiwi:drafts", '{"a":"old a","b":"old b"}'],
+      ["kiwi:stash", "not json"],
+    ]);
+    expect(got).toEqual({ brought: ["kiwi:drafts"], kept: 1, refused: 0 });
+    expect([...shelf]).toEqual([
+      ["kiwi:drafts", '{"a":"old a","b":"new b"}'],
+      ["kiwi:stash", "{}"],
+    ]);
+  });
+
   test("is logged by count and by known names only", () => {
-    const line = carriedLine({ settings: { brought: ["kiwi:drafts", "ui.prefs", "mc.icon.secret-code"], kept: 2, refused: 0 }, images: { brought: 1, kept: 0, refused: 0 } });
-    expect(line).toBe("the older app's page storage: 3 saved values came over, 2 left as they were here (with its text drafts, settings); 1 drafts' images came over");
+    const line = carriedLine({ settings: { brought: ["kiwi:drafts", "ui.prefs", "mc.icon.secret-code"], kept: 2, refused: 0 } });
+    expect(line).toBe("the older app's page storage: 3 saved values came over, 2 left as they were here (with its text drafts, settings)");
+    expect(carriedLine({ images: { brought: 1, kept: 0, refused: 2 } })).toBe("the older app's page storage: 1 drafts' images came over, 2 refused by the page's storage");
   });
 
   test("is checked on both sides of the bridge", () => {
@@ -243,11 +270,9 @@ describe("what comes over", () => {
         ],
       }),
     ).toEqual({ settings: [["a", "1"]], images: [["k", one]] });
-    expect(carriedInOf({ settings: 1 })).toBeNull();
-    expect(carriedInOf({ settings: { brought: ["a", 1], kept: -1 }, images: { brought: 2 } })).toEqual({
-      settings: { brought: ["a"], kept: 0, refused: 0 },
-      images: { brought: 2, kept: 0, refused: 0 },
-    });
+    expect(carriedPartOf({ settings: 1 })).toBeNull();
+    expect(carriedPartOf({ settings: { brought: ["a", 1], kept: -1 } })).toEqual({ settings: { brought: ["a"], kept: 0, refused: 0 } });
+    expect(carriedPartOf({ images: { brought: 2 } })).toEqual({ images: { brought: 2, kept: 0, refused: 0 } });
   });
 });
 
@@ -255,4 +280,9 @@ test("a WebKit value that is cut short or of another kind is refused, never gues
   const whole = Buffer.from(THREE, "hex");
   for (let n = 0; n < whole.length; n += 7) expect(() => webkitValue(whole.subarray(0, n))).toThrow();
   expect(() => webkitValue(Buffer.from("100000000B0000000000000000", "hex"))).toThrow("a kind of value this can't read: 11");
+});
+
+test("a WebKit value from before lists could name fields is read too", () => {
+  const older = `0E${ONE.slice(2).replace("FFFFFFFFFFFFFFFFFFFFFFFF", "FFFFFFFFFFFFFFFF")}`;
+  expect(webkitValue(Buffer.from(older, "hex"))).toEqual(one);
 });

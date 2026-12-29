@@ -48,7 +48,9 @@ async function readChromium(dir: string, scratch: string, parts: readonly Part[]
   const ses = session.fromPath(profile, { cache: false });
   ses.protocol.handle(OLD_ORIGIN.scheme, () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
   const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
-  const run = (script: string): Promise<unknown> => within(PATIENCE_MS, win.webContents.executeJavaScript(script));
+  const deadline = Date.now() + PATIENCE_MS;
+  const left = (): number => Math.max(0, deadline - Date.now());
+  const run = (script: string): Promise<unknown> => within(left(), win.webContents.executeJavaScript(script));
   const failed = (what: string, e: unknown, lost: readonly Part[]): void => {
     const late = e instanceof Late;
     if (late) {
@@ -67,7 +69,7 @@ async function readChromium(dir: string, scratch: string, parts: readonly Part[]
     }
   };
   try {
-    await within(PATIENCE_MS, win.loadURL(ORIGIN));
+    await within(left(), win.loadURL(ORIGIN));
     await part("settings", async () => void (read.settings = (await run(SETTINGS)) as Carried["settings"]));
     await part("images", async () => void (read.images = (await run(IMAGE_ROWS)) as Carried["images"]));
   } catch (e) {
