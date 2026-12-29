@@ -64,6 +64,7 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi task approve T7 --round N` · `reject` | The reviewer's verdict on that round. It stays in Kiwi, on the round and in the task's thread, not on the pull request |
 | `kiwi task kept T7 [--at SHA] [--onto REF]` | After a new commit on an approved task: check in this checkout that it is still the approved code (the same tree, or only clean merges of the target branch) and record it, so the approval holds |
 | `kiwi task who T7` | Who has the context for it, with the reasons |
+| `kiwi task link T7 N` | The lead or a person: a person's message `#N` belongs to T7 too. T7's owner is told and reads it in full, and so does whoever has T7 later. Only the number is shared: someone outside a private room still can't open it |
 | `kiwi task proof T7 URL` | Evidence on the task: a preview, a recording |
 | `kiwi task proof T7 --run ID` | A task with no pull request declares the run it ships as, before its review (`task review T7 --run ID`) |
 | `kiwi task add … --then "words"` | A step after approval; repeat it for a list. `--by NAME` is who moves it, `--wait "24h why"` holds it, `--run ID --expect 2h` waits on a run, `--answered N` ends on question #N's first option. The word `merge` ends when the pull request merges. Without `--then`, the task takes the channel's default steps; `--then none` asks for no steps, and only a task with no steps is done on approval |

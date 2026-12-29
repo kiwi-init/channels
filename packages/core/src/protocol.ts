@@ -310,6 +310,7 @@ export type Event =
       close?: string;
       runs?: number[];
       kept?: KeptEvidence;
+      link?: number;
       on?: number;
       seen?: number;
     }
@@ -1345,6 +1346,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.runs === undefined || (e.verdict === "approved" && Array.isArray(e.runs) && e.runs.length <= 50 && e.runs.every((r) => Number.isSafeInteger(r) && (r as number) > 0))) &&
         (e.close === undefined || (e.state === "done" && e.verdict === undefined && str(e.close, 500) && e.close.trim().length > 0)) &&
         opt(e.kept, isKeptEvidence) &&
+        (e.link === undefined || (Number.isSafeInteger(e.link) && (e.link as number) > 0)) &&
         opt(e.on, n) &&
         opt(e.seen, n) &&
         opt(e.proof, (x): x is { url: string; label?: string } => {

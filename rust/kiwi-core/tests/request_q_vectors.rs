@@ -2,7 +2,13 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::reentry::reentry_text;
-use kiwi_core::request::{in_thread, request_lines, start_seqs, start_words, task_words};
+use kiwi_core::request::{
+    Reader, handed_message, in_thread, linked_line, linked_seqs, request_lines, start_seqs,
+    start_words, task_words,
+};
+use kiwi_core::room_rules::RoomMember;
+use kiwi_core::state::fold::fold;
+use kiwi_core::state::types::Roster;
 use kiwi_core::task_show::format_task;
 use kiwi_core::wire::Message;
 use serde_json::{Value, json};
@@ -80,6 +86,61 @@ fn check(name: &str, from: &Value, case: &Value, maxes: &[usize], c: &mut Check)
     }
 }
 
+fn check_fold(one: &Value, roster: &Value, c: &mut Check) {
+    let messages: Vec<Message> = serde_json::from_value(one["messages"].clone()).unwrap();
+    let roster: Roster = serde_json::from_value(roster.clone()).unwrap();
+    let state = fold(&messages, &roster, one["now"].as_i64().unwrap(), None, None);
+    let state = serde_json::to_value(&state).unwrap();
+    for part in ["tasks", "rejected"] {
+        c.eq(
+            format!("fold {part}"),
+            state[part].clone(),
+            &one["state"][part],
+        );
+    }
+}
+
+fn check_links(one: &Value, c: &mut Check) {
+    let state: ChannelState = serde_json::from_value(one["state"].clone()).unwrap();
+    let messages: Vec<Message> = serde_json::from_value(one["messages"].clone()).unwrap();
+    let jon: RoomMember =
+        serde_json::from_value(json!({ "name": "jon", "pk": "j".repeat(43) })).unwrap();
+    let mut shut = state.clone();
+    for room in shut.rooms.values_mut() {
+        room.members = Some(vec![jon.clone()]);
+    }
+    for h in one["handed"].as_array().unwrap() {
+        let me = h["me"].as_str().unwrap();
+        let to = Reader {
+            state: &state,
+            me,
+            now: one["now"].as_i64().unwrap(),
+            mc: "mc",
+        };
+        c.eq(
+            format!("{me} linked"),
+            json!(linked_seqs(&state, me, &messages)),
+            &h["seqs"],
+        );
+        for line in h["lines"].as_array().unwrap() {
+            let seq = line["seq"].as_i64().unwrap();
+            let m = messages.iter().find(|m| m.seq == seq).unwrap();
+            let full = handed_message(m, &messages, &to, None);
+            c.eq(format!("{me} #{seq}"), json!(full), &line["full"]);
+            let cut = [3000, 300, 40].map(|max| handed_message(m, &messages, &to, Some(max)));
+            c.eq(format!("{me} #{seq} cut"), json!(cut), &line["cut"]);
+            let bare = handed_message(m, &[], &to, None);
+            c.eq(format!("{me} #{seq} bare"), json!(bare), &line["bare"]);
+        }
+        let said: Vec<_> = state
+            .tasks
+            .values()
+            .map(|t| [&state, &shut].map(|s| linked_line(s, t, me, &messages[0])))
+            .collect();
+        c.eq(format!("{me} said"), json!(said), &h["said"]);
+    }
+}
+
 #[test]
 fn peoples_words_match_typescript() {
     let v = gunzip(include_bytes!("../vectors/request_q.json.gz"));
@@ -90,9 +151,11 @@ fn peoples_words_match_typescript() {
         count: 0,
     };
     let own = v["own"].as_array().unwrap();
-    assert_eq!(own.len(), 3);
+    assert_eq!(own.len(), 4);
     for one in own {
         check(one["name"].as_str().unwrap(), one, one, &maxes, &mut c);
+        check_fold(one, &v["roster"], &mut c);
+        check_links(one, &mut c);
     }
     let recorded = v["recorded"].as_array().unwrap();
     assert!(recorded.len() >= 50);

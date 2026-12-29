@@ -1570,6 +1570,12 @@ fn describe_update(
             ],
         );
     }
+    if let Some(link) = ev.get("link") {
+        return say(
+            "task.linked",
+            &[("seq", &tpl(Some(link))), ("task", t), ("note", &note())],
+        );
+    }
     say("task.noted", &[("task", t), ("note", &note())])
 }
 

@@ -171,6 +171,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["task", "spec", "comment"] => Some(Err(fail(NO_COMMENTS))),
         ["task", "wait"] => Some(task_wait(shared, c).await),
         ["task", "checkpoint"] => Some(task_checkpoint(shared, c).await),
+        ["task", "link"] => Some(task_link(shared, c).await),
         ["task", "proof"] => Some(task_proof(shared, c).await),
         ["task", "review"] => Some(task_review(shared, c).await),
         ["task", "approve"] => Some(task_verdict(shared, c, true).await),
@@ -1631,6 +1632,35 @@ async fn task_checkpoint(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         format!("{}\n{second}", task_status_line(t, id)),
         Value::Null,
     )
+}
+
+async fn task_link(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    const USAGE: &str = "usage: kiwi task link T7 N (N is the number of a person's message; the owner of T7 is told and reads it in full)";
+    let id = task_arg_for(pos(c, 0), "link")?;
+    let given = pos(c, 1).unwrap_or("");
+    let digits = given.strip_prefix('#').unwrap_or(given);
+    let seq = Some(digits)
+        .filter(|d| d.len() <= 16 && !d.starts_with('0') && d.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|d| d.parse::<i64>().ok())
+        .ok_or_else(|| fail(USAGE))?;
+    let (alias, agent) = crate::session::seat_for_cmd_off_thread(&shared.home, c)
+        .await
+        .map_err(fail)?;
+    let seat: SeatSession = shared
+        .session(&alias, &agent)
+        .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
+    let mut s = seat.lock().await;
+    s.look_again();
+    let (state, linked) = s
+        .task_link(&shared.store, id, seq)
+        .await
+        .map_err(|e| fail(e.text()))?;
+    let t = state
+        .tasks
+        .get(&id)
+        .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
+    let line = kiwi_core::request::linked_line(&state, t, s.me(), &linked);
+    done(line, Value::Null)
 }
 
 async fn task_proof(shared: &Arc<Shared>, c: &CmdParams) -> Out {

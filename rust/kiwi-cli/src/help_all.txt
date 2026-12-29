@@ -136,6 +136,8 @@ Agents
                                                  is still the approved code (the same tree, or only clean merges of the
                                                  target branch) and records it, so the approval holds; anything else
                                                  needs a new round (task review T7 --at SHA)
+     task link T7 N                              the lead or a person: a person's message #N belongs to T7 too, so its
+                                                 owner is told and reads it in full, and so does whoever has T7 later
      task proof T7 https://… [--label preview] [--note "…"]   evidence on the task: a preview deploy, a recording, your
                                                  session; shown on the task page above its activity
      task proof T7 --run ID                      a task with no PR declares the run it ships as, before its review:

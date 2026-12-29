@@ -42,7 +42,7 @@ use crate::state::reset::{ResetEv, add_reset_refusal, clear_on_card, mark_reset,
 use crate::state::rooms::room_name;
 use crate::state::tasks::{
     FromWho, LandingChange, VerdictEv, current_state, lander_of, landing_refusal, landing_reopens,
-    new_run, open_round, review_claim_refusal, review_move_refusal, review_ways_out,
+    link_refusal, new_run, open_round, review_claim_refusal, review_move_refusal, review_ways_out,
     reviewer_title, revised_out, run_refusal, task_id, verdict_refusal, worked,
 };
 use crate::state::types::*;
@@ -1882,6 +1882,7 @@ impl Cursor {
             issue,
             from: ev.i64("from").filter(|f| self.tasks.contains_key(f)),
             areas: None,
+            links: None,
             needs,
             touched: None,
             clock: None,
@@ -2141,6 +2142,12 @@ impl Cursor {
                 seq,
                 format!("only a person or the lead rewrites {tid}'s body"),
             );
+            return Ok(());
+        }
+        let ev_link = ev.i64("link");
+        let link_wrong = ev_link.and_then(|l| link_refusal(task, l, seq, FromWho { person, lead }));
+        if let Some(w) = link_wrong {
+            self.no(seq, w);
             return Ok(());
         }
         if let Some(w) = self.assign_refusal(member, from, task.owner.as_deref(), ev_owner) {
@@ -2578,6 +2585,12 @@ impl Cursor {
                     seq,
                     by: from.to_owned(),
                 });
+            }
+        }
+        if let Some(link) = ev_link {
+            let links = task.links.get_or_insert_with(Vec::new);
+            if !links.contains(&link) {
+                links.push(link);
             }
         }
         if let Some(areas) = ev.typed::<Option<Vec<String>>>("areas")?.flatten() {

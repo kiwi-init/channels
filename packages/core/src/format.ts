@@ -247,6 +247,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       if (ev.title) return say("task.renamed", { task: taskId(ev.task), title: ev.title });
       if (ev.detail !== undefined) return say("task.rewrote", { task: t });
       if (ev.proof) return say("task.proof", { task: t, proof: proofLabel(ev.proof), url: ev.proof.url, note: note(ev.note) });
+      if (ev.link !== undefined) return say("task.linked", { seq: String(ev.link), task: t, note: note(ev.note) });
       return say("task.noted", { task: t, note: note(ev.note) });
     }
     // Older clients' claims: still said, though they hold nothing now.

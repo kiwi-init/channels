@@ -84,6 +84,7 @@ export {
   currentState,
   landerOf,
   landingRefusal,
+  linkRefusal,
   landingTouchedByClose,
   openRound,
   parseTaskId,

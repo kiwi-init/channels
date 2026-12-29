@@ -684,10 +684,16 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             None => head,
         };
         let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
+        let to = kiwi_core::request::Reader {
+            state: &u.state,
+            me: &me,
+            now,
+            mc,
+        };
         let items: Vec<_> = u
             .messages
             .iter()
-            .map(|m| message_unread(m, mc, &u.state, &me))
+            .map(|m| message_unread(m, &u.linked, &to, share))
             .chain(docs.iter().map(|w| doc_unread(w, mc)))
             .collect();
         let room = share - len(&head) - 2 - waits.as_deref().map_or(0, |w| len(w) + 1);

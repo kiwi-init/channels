@@ -1,9 +1,9 @@
 import type { Frozen } from "./state/types.ts";
-import { ago, markedText, who } from "./format.ts";
+import { ago, deliveredMessage, markedText, who } from "./format.ts";
 import { inlineText } from "./membership.ts";
-import { ignored, type Message } from "./protocol.ts";
+import { GENERAL_ROOM, ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
-import { rootOf } from "./room-rules.ts";
+import { rootOf, sentHere } from "./room-rules.ts";
 
 const UNDER_NAMED = 8;
 const CUT_MIN = 80;
@@ -33,6 +33,8 @@ function byPerson(state: ChannelState, seq: number): boolean {
   return !!from && isPerson(from) && !ignored(state.trust.get(seq));
 }
 
+const quotable = (state: ChannelState, link: number): boolean => byPerson(state, link) || !state.chatBy.has(link);
+
 const unseen = (state: ChannelState, seq: number): boolean => !state.trust.has(seq) && !state.chatBy.has(seq) && !state.placeOf.has(seq) && !state.tasks.has(seq);
 
 export function wordSeqs(state: ChannelState, t: Frozen<Task>): WordSeqs {
@@ -41,6 +43,7 @@ export function wordSeqs(state: ChannelState, t: Frozen<Task>): WordSeqs {
   const later = new Set<number>();
   if (t.source !== undefined && byPerson(state, t.source)) later.add(t.source);
   for (const [seq, place] of state.placeOf) if (place.kind === "task" && place.task === t.id && byPerson(state, seq)) later.add(seq);
+  for (const seq of t.links ?? []) if (quotable(state, seq)) later.add(seq);
   if (request !== undefined) later.delete(request);
   const under = request === undefined ? [] : [...state.threadOf].flatMap(([seq, root]) => (root === request && seq !== request && !later.has(seq) && byPerson(state, seq) ? [seq] : []));
   return { ...(request !== undefined ? { request } : {}), later: [...later].sort((a, b) => a - b), under: under.sort((a, b) => a - b) };
@@ -127,6 +130,40 @@ function cut(w: PersonWords, lines: readonly string[], room: number, mc: string)
   const tail = ` …\n  (cut here: ${mc} show ${w.seq} has all of it)`;
   const left = room - tail.length;
   return left - lines[0]!.length >= CUT_MIN ? `${text.slice(0, left).replace(/[\ud800-\udbff]$/, "")}${tail}` : null;
+}
+
+function linkFor(state: ChannelState, me: string, m: Message): number | undefined {
+  const ev = m.ev;
+  if (ev?.op !== "task.update" || ev.link === undefined || state.rejected.has(m.seq) || !quotable(state, ev.link)) return undefined;
+  return state.tasks.get(ev.task)?.owner === me ? ev.link : undefined;
+}
+
+export const linkedSeqs = (state: ChannelState, me: string, messages: readonly Message[]): number[] =>
+  [
+    ...new Set(
+      messages.flatMap((m) => {
+        const seq = linkFor(state, me, m);
+        return seq === undefined ? [] : [seq];
+      }),
+    ),
+  ].sort((a, b) => a - b);
+
+export function handedMessage(m: Message, state: ChannelState, me: string, linked: readonly Message[], now: number, mc: string, max = Infinity): string {
+  const line = deliveredMessage(m, mc, state.trust.get(m.seq), state, me);
+  const seq = linkFor(state, me, m);
+  if (seq === undefined) return line;
+  const w = wordsAt(state, me, new Map(linked.map((l) => [l.seq, l])), seq);
+  const lines = wordLines(w, "a person wrote ", state, me, now, mc);
+  return `${line}\n${cut(w, lines, max, mc) ?? `  read #${seq}: ${mc} show ${seq}`}`;
+}
+
+export function linkedLine(state: ChannelState, t: Frozen<Task>, me: string, linked: Message): string {
+  const said = `linked #${linked.seq} to ${taskId(t.id)}`;
+  if (!t.owner) return `${said}: nobody is on it, and whoever takes it reads #${linked.seq} there`;
+  if (t.owner === me) return `${said}, which is yours`;
+  const room = state.roomOf.get(linked.seq) ?? linked.room ?? GENERAL_ROOM;
+  if (sentHere(state, room, t.owner)) return `${said}: ${t.owner} is told and reads it in full`;
+  return `${said}, but ${t.owner} can't open it: it is in the private room #${inlineText(state.rooms.get(room)?.name ?? room, 40)}. Tell them what they need, or give ${taskId(t.id)} to someone in that room`;
 }
 
 const many = (n: number) => (n === 1 ? "1 message" : `${n} messages`);

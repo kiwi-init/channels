@@ -1,14 +1,14 @@
 //! Port of packages/core/src/request.ts: what people wrote for a task, opened by number from
 //! the reader's own messages. The state only ever holds the numbers.
 
-use crate::format::{ago, marked_text, who};
+use crate::format::{ago, delivered_message, marked_text, who};
 use crate::js;
 use crate::membership::inline_text;
-use crate::room_rules::root_of;
+use crate::room_rules::{root_of, sent_here};
 use crate::state::people::{fully_trusted, human_of, is_person};
 use crate::state::tasks::{open_round, task_id};
 use crate::state::types::{ChannelState, Place, Task};
-use crate::wire::{Message, TaskState, ignored};
+use crate::wire::{GENERAL_ROOM, Message, TaskState, ignored};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,6 +70,10 @@ fn by_person(state: &ChannelState, seq: i64) -> bool {
         && !ignored(state.trust.get(&seq).copied())
 }
 
+fn quotable(state: &ChannelState, link: i64) -> bool {
+    by_person(state, link) || !state.chat_by.contains_key(&link)
+}
+
 fn unseen(state: &ChannelState, seq: i64) -> bool {
     !state.trust.contains_key(&seq)
         && !state.chat_by.contains_key(&seq)
@@ -85,11 +89,14 @@ pub fn word_seqs(state: &ChannelState, t: &Task) -> WordSeqs {
     let in_thread = state.place_of.iter().filter_map(|(seq, place)| {
         matches!(place, Place::Task { task } if *task == t.id).then_some(*seq)
     });
+    let linked = t.links.iter().flatten().copied();
     let later: BTreeSet<i64> = t
         .source
         .into_iter()
         .chain(in_thread)
-        .filter(|seq| Some(*seq) != request && by_person(state, *seq))
+        .filter(|seq| by_person(state, *seq))
+        .chain(linked.filter(|seq| quotable(state, *seq)))
+        .filter(|seq| Some(*seq) != request)
         .collect();
     let under: BTreeSet<i64> = state
         .thread_of
@@ -178,11 +185,11 @@ pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]
     }
 }
 
-struct Reader<'a> {
-    state: &'a ChannelState,
-    me: &'a str,
-    now: i64,
-    mc: &'a str,
+pub struct Reader<'a> {
+    pub state: &'a ChannelState,
+    pub me: &'a str,
+    pub now: i64,
+    pub mc: &'a str,
 }
 
 impl Reader<'_> {
@@ -292,6 +299,71 @@ pub fn request_lines(
             )
         }))
         .collect()
+}
+
+fn link_for(state: &ChannelState, me: &str, m: &Message) -> Option<i64> {
+    let ev = m.ev.as_ref()?;
+    if ev.get("op")?.as_str()? != "task.update" || state.rejected.contains_key(&m.seq) {
+        return None;
+    }
+    let link = ev.get("link")?.as_i64()?;
+    let task = state.tasks.get(&ev.get("task")?.as_i64()?)?;
+    (task.owner.as_deref() == Some(me) && quotable(state, link)).then_some(link)
+}
+
+pub fn linked_seqs(state: &ChannelState, me: &str, messages: &[Message]) -> BTreeSet<i64> {
+    messages
+        .iter()
+        .filter_map(|m| link_for(state, me, m))
+        .collect()
+}
+
+pub fn handed_message(
+    m: &Message,
+    linked: &[Message],
+    reader: &Reader,
+    max: Option<i64>,
+) -> String {
+    let Reader { state, me, mc, .. } = *reader;
+    let trust = state.trust.get(&m.seq).copied();
+    let line = delivered_message(m, mc, trust, Some(state), Some(me));
+    let Some(seq) = link_for(state, me, m) else {
+        return line;
+    };
+    let w = words_at(state, me, &held(linked), seq);
+    let lines = reader.lines(&w, "a person wrote ");
+    let words = match max {
+        None => lines.join("\n"),
+        Some(max) => reader
+            .cut(&w, &lines, max)
+            .unwrap_or_else(|| format!("  read #{seq}: {mc} show {seq}")),
+    };
+    format!("{line}\n{words}")
+}
+
+pub fn linked_line(state: &ChannelState, t: &Task, me: &str, linked: &Message) -> String {
+    let (seq, id) = (linked.seq, task_id(t.id));
+    let said = format!("linked #{seq} to {id}");
+    let Some(owner) = t.owner.as_deref().filter(|o| !o.is_empty()) else {
+        return format!("{said}: nobody is on it, and whoever takes it reads #{seq} there");
+    };
+    if owner == me {
+        return format!("{said}, which is yours");
+    }
+    let room = state
+        .room_of
+        .get(&seq)
+        .map(String::as_str)
+        .or(linked.room.as_deref())
+        .unwrap_or(GENERAL_ROOM);
+    if sent_here(state, room, owner) {
+        return format!("{said}: {owner} is told and reads it in full");
+    }
+    let name = state.rooms.get(room).map_or(room, |r| r.name.as_str());
+    format!(
+        "{said}, but {owner} can't open it: it is in the private room #{}. Tell them what they need, or give {id} to someone in that room",
+        inline_text(name, 40)
+    )
 }
 
 fn own_open<'a>(state: &'a ChannelState, me: &str) -> Vec<&'a Task> {

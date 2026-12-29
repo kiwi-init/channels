@@ -54,10 +54,13 @@ const pollDocs = (s: AgentSession, handed: Effect.Effect<void, never, Scope.Scop
     ),
   );
 
+const showOne = (s: AgentSession, m: Message, state: ChannelState) => Effect.map(s.linkedMessages([m], state), (linked) => out(render(m, state, { mc: mcFor(s.alias, s.me), linked })));
+
 const readFrom = (s: AgentSession) =>
   Effect.gen(function* () {
     const { messages, state } = yield* s.read(yield* delivery(s));
-    for (const m of messages) out(render(m, state, { mc: mcFor(s.alias, s.me) }));
+    const linked = yield* s.linkedMessages(messages, state);
+    for (const m of messages) out(render(m, state, { mc: mcFor(s.alias, s.me), linked }));
     const docs = handDocs(s);
     if (!messages.length && !docs) process.stderr.write(`${yield* nothingUnread(s.alias, s.me)}\n`);
     yield* noteRead(s);
@@ -71,20 +74,11 @@ const tailFrom = (s: AgentSession) =>
     const full = yield* Deferred.make<void>();
     const count = Effect.sync(() => void shown++);
     yield* Effect.forkScoped(pollDocs(s, count));
-    const listening = s.listen(
-      (m, state) =>
-        shown >= most
-          ? Effect.as(Deferred.succeed(full, undefined), false)
-          : Effect.andThen(
-              Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
-              count,
-            ),
-      {
-        ...(yield* delivery(s)),
-        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-        onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
-      },
-    );
+    const listening = s.listen((m, state) => (shown >= most ? Effect.as(Deferred.succeed(full, undefined), false) : Effect.andThen(showOne(s, m, state), count)), {
+      ...(yield* delivery(s)),
+      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+      onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
+    });
     yield* Effect.raceFirst(
       listening,
       Effect.andThen(
@@ -100,22 +94,15 @@ const waitFrom = (s: AgentSession, wait: string | undefined) =>
     let got = 0;
     const enough = yield* Deferred.make<void>();
     const woke = Effect.suspend(() => (got++ === 0 ? Effect.asVoid(Effect.forkScoped(Effect.andThen(Effect.sleep(400), Deferred.succeed(enough, undefined)))) : Effect.void));
-    const listening = s.listen(
-      (m, state) =>
+    const listening = s.listen((m, state) => Effect.andThen(showOne(s, m, state), woke), {
+      ...(yield* delivery(s)),
+      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+      onNotice: (text) =>
         Effect.andThen(
-          Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
+          Effect.sync(() => out(`* ${text}`)),
           woke,
         ),
-      {
-        ...(yield* delivery(s)),
-        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-        onNotice: (text) =>
-          Effect.andThen(
-            Effect.sync(() => out(`* ${text}`)),
-            woke,
-          ),
-      },
-    );
+    });
     const timeout = wait ? Effect.sleep(parseDuration(wait) * 1000) : Effect.never;
     const hearing = Effect.raceFirst(listening, pollDocs(s, woke));
     yield* Effect.raceFirst(hearing, Effect.raceFirst(Deferred.await(enough), timeout)).pipe(Effect.scoped);

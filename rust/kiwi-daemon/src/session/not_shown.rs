@@ -272,7 +272,13 @@ mod tests {
             .unwrap();
         let hook = |seq: i64| {
             let m = unread.messages.iter().find(|m| m.seq == seq).unwrap();
-            kiwi_core::hook_text::answer::message_unread(m, "kiwi", &unread.state, "wren").line
+            let to = kiwi_core::request::Reader {
+                state: &unread.state,
+                me: "wren",
+                now: 5_000,
+                mc: "kiwi",
+            };
+            kiwi_core::hook_text::answer::message_unread(m, &[], &to, 6_000).line
         };
         for seq in [2, 3] {
             assert!(hook(seq).contains("[deleted]"), "{}", hook(seq));

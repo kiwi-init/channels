@@ -1,7 +1,7 @@
 import { formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
-import { inThread, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
+import { handedMessage, inThread, linkedLine, linkedSeqs, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
 import type { ChannelState, Roster } from "../../../packages/core/src/state.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
@@ -24,7 +24,9 @@ const roster: Roster = [
   seat("max", { kind: "human", addsAgents: true, answersDecisions: true, managesAgents: true }),
 ];
 
-function written(noted = false): Message[] {
+type Written = "plain" | "old" | "noted" | "linked";
+
+function written(name: Written): Message[] {
   const log: Message[] = [];
   const say = (from: string, body: string, over: object = {}): number => {
     const seq = log.length + 1;
@@ -57,7 +59,27 @@ function written(noted = false): Message[] {
   ev("jon", { op: "msg.edit", seq: fix, body: "" });
   ev("max", { op: "msg.delete", seq: gone });
   ev("ann", { op: "task.update", task: t2, state: "doing" });
-  if (noted) [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
+  if (name === "noted") [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
+  if (name === "linked") {
+    const aside = say("jon", "By the way, the handle goes on the left.");
+    const letter = say("kim", long.replaceAll("wish", "correction"));
+    const links: [number, number][] = [
+      [t1, aside],
+      [t1, letter],
+      [t1, letter],
+      [t1, unread],
+      [t2, agents],
+      [t2, gone],
+      [t2, shed],
+      [t5, aside],
+    ];
+    links.forEach(([task, link]) => ev("lead", { op: "task.update", task, link }, { to: ["ann"] }));
+    ev("jon", { op: "task.update", task: t1, link: shed, note: "why it matters" }, { to: ["ann"] });
+    ev("ann", { op: "task.update", task: t1, link: agents });
+    ev("lead", { op: "task.update", task: t1, link: 9_999 });
+    ev("jon", { op: "task.update", task: t5, owner: null });
+    ev("jon", { op: "task.update", task: t2, owner: "bob" });
+  }
   return log.filter((m) => m.seq !== unread);
 }
 
@@ -88,16 +110,32 @@ function answers(state: ChannelState, messages: readonly Message[], now: number)
   );
 }
 
-const own = (["plain", "old", "noted"] as const).map((name) => {
-  const messages = written(name === "noted");
+function handed(state: ChannelState, messages: readonly Message[]) {
+  const links = messages.filter((m) => m.ev?.op === "task.update" && "link" in m.ev);
+  const shut: ChannelState = { ...state, rooms: new Map([...state.rooms].map(([id, room]) => [id, { ...room, members: [{ name: "jon", pk: pk("jon") }] }])) };
+  return ["ann", "bob", "lead"].map((me) => ({
+    me,
+    seqs: linkedSeqs(state, me, messages),
+    lines: links.map((m) => ({
+      seq: m.seq,
+      full: handedMessage(m, state, me, messages, NOW, "mc"),
+      cut: [3000, 300, 40].map((max) => handedMessage(m, state, me, messages, NOW, "mc", max)),
+      bare: handedMessage(m, state, me, [], NOW, "mc"),
+    })),
+    said: [...state.tasks.values()].map((t) => [state, shut].map((s) => linkedLine(s, t, me, messages[0]!))),
+  }));
+}
+
+const own = (["plain", "old", "noted", "linked"] as const).map((name) => {
+  const messages = written(name);
   const state = fold(structuredClone(messages), roster, NOW);
-  if (state.rejected.size) throw new Error(json([...state.rejected]));
+  if (state.rejected.size !== (name === "linked" ? 2 : 0)) throw new Error(json([...state.rejected]));
   if (name === "old") {
     const known = messages[messages.length - 30]?.seq ?? 0;
     state.placeOf = new Map([...state.placeOf].filter(([seq]) => seq > known));
     state.trust = new Map([...state.trust].filter(([seq]) => seq > known));
   }
-  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW) };
+  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), handed: name === "linked" ? handed(state, messages) : [] };
 });
 const perTest = new Map<string, number>();
 const recorded = cases.flatMap((c, i) => {
@@ -112,6 +150,6 @@ const recorded = cases.flatMap((c, i) => {
   const now = Math.max(0, ...c.messages.map((m) => m.ts ?? 0)) + 7_200_000;
   return [{ case: i, now, answers: answers(folded, c.messages, now) }];
 });
-const text = json({ maxes: MAXES, own, recorded });
+const text = json({ maxes: MAXES, roster, own, recorded });
 await Bun.write(new URL("request_q.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(text), { level: 9 }));
 console.log(`${recorded.length} recorded cases, ${text.length} bytes`);
