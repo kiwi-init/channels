@@ -21,10 +21,12 @@ let server: ReturnType<typeof startRelay>;
 let relay: string;
 let users = 0;
 
-beforeAll(() => {
+const serve = () => {
   server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir, human: devHumanAuth(), now: () => t });
   relay = server.url.origin;
-});
+};
+
+beforeAll(serve);
 
 beforeEach(() => {
   t = Date.now();
@@ -154,6 +156,29 @@ describe("starting fresh after a 7-day wait (T1010)", () => {
 
     const tablet = await device("next-tablet");
     expect((await call(a, n.desk, "PUT", "/v1/account", { links: await grow([n.link], n.desk, adds(tablet, "phone")) })).status).toBe(204);
+  });
+
+  test("a list kept beside the old one goes with it, also after a restart, and the new list grows as usual", async () => {
+    const a = account();
+    const { desk, phone, links } = await setUp(a);
+    const kept = await grow(links, desk, { op: "renew", device: phone.pk, until: certUntil(t) + 1 });
+    expect((await call(a, desk, "PUT", "/v1/account", { links: kept })).status).toBe(204);
+    const removal = await grow(links, desk, { op: "revoke", device: phone.pk });
+    expect((await call(a, desk, "PUT", "/v1/account", { links: removal, beside: true })).status).toBe(202);
+    const read = async () => (await call(a, null, "GET", "/v1/account")).json();
+    expect(await read()).toEqual({ user: a.user, links: kept, branches: [removal] });
+
+    const n = await newcomer();
+    await start(a, n);
+    advance(FRESH_WAIT_MS);
+    expect(await read()).toEqual({ user: a.user, links: [n.link] });
+    server.stop(true);
+    serve();
+    expect(await read()).toEqual({ user: a.user, links: [n.link] });
+
+    const grown = await grow([n.link], n.desk, adds(await device("next-phone"), "phone"));
+    expect((await call(a, n.desk, "PUT", "/v1/account", { links: grown })).status).toBe(204);
+    expect(await read()).toEqual({ user: a.user, links: grown });
   });
 
   test("a device on the list cancels it, and the wait is over for good", async () => {

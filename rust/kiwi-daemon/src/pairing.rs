@@ -85,7 +85,7 @@ fn read_machine(file: &Path) -> Option<FileRead> {
         return Some(FileRead::Unusable);
     }
     Some(
-        match serde_json::from_str::<Value>(&without_lone_surrogates(&text)) {
+        match serde_json::from_str::<Value>(&kiwi_proto::halves::mended(&text)) {
             Ok(v) => machine_shape(v).map_or(FileRead::Unusable, |_| FileRead::Unrepresentable),
             Err(_) => FileRead::Unrepresentable,
         },
@@ -247,49 +247,6 @@ fn js_parses(text: &str) -> bool {
             }
         }
     }
-}
-
-fn without_lone_surrogates(text: &str) -> String {
-    let b = text.as_bytes();
-    let unit = |at: usize| -> Option<u32> {
-        if b.get(at..at + 2) != Some(b"\\u") {
-            return None;
-        }
-        u32::from_str_radix(std::str::from_utf8(b.get(at + 2..at + 6)?).ok()?, 16).ok()
-    };
-    let mut out = String::with_capacity(text.len());
-    let mut in_string = false;
-    let mut i = 0;
-    let mut copied = 0;
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                in_string = !in_string;
-                i += 1;
-            }
-            b'\\' if in_string => {
-                let Some(u) = unit(i) else {
-                    i += 2;
-                    continue;
-                };
-                let paired = (0xD800..0xDC00).contains(&u)
-                    && unit(i + 6).is_some_and(|l| (0xDC00..0xE000).contains(&l));
-                if paired {
-                    i += 12;
-                } else if (0xD800..0xE000).contains(&u) {
-                    out.push_str(&text[copied..i]);
-                    out.push_str("\\ufffd");
-                    i += 6;
-                    copied = i;
-                } else {
-                    i += 6;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    out.push_str(&text[copied.min(text.len())..]);
-    out
 }
 
 fn text_of(m: &Machine) -> Result<String, String> {

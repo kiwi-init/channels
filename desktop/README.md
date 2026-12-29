@@ -160,6 +160,7 @@ already asks for:
     keychain: `gh workflow run ci.yml --ref v2 -f jobs=update-keeps-mac -f release=2026.12.13-rc.2`. No release waits for it.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
+- **AppImage runtime**: the static one (`toolsets.appimage` in `scripts/el-pack.ts`), so it opens with `fuse3` alone. electron-builder's default needs `libfuse.so.2`, which Ubuntu 24.04 and others don't install.
 
 ## Layout
 

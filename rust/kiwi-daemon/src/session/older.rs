@@ -2,10 +2,14 @@ use super::history;
 use super::relay_api::Refusal;
 use super::state::Session;
 use kiwi_core::ChannelState;
+use kiwi_core::request::{start_seqs, word_seqs};
+use kiwi_core::state::Task;
 use kiwi_core::wire::{Message, ignored};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 const THREAD_GAP: i64 = 250;
+const START: Duration = Duration::from_secs(1);
 
 pub struct Earlier {
     pub messages: Vec<Message>,
@@ -83,7 +87,6 @@ impl Session {
         let mut known: BTreeMap<i64, Message> =
             messages.iter().map(|m| (m.seq, m.clone())).collect();
         known.insert(said.seq, said.clone());
-        let through = self.base.as_ref().map_or(0, |b| b.n);
         let root = state.thread_of.get(&said.seq).copied().unwrap_or(said.seq);
         let missing: BTreeSet<i64> = state
             .thread_of
@@ -92,6 +95,19 @@ impl Session {
             .map(|(seq, _)| *seq)
             .chain(said.re.iter().flatten().copied())
             .chain([root])
+            .collect();
+        self.held_or_fetched(missing, known, state).await
+    }
+
+    async fn held_or_fetched(
+        &mut self,
+        seqs: BTreeSet<i64>,
+        mut known: BTreeMap<i64, Message>,
+        state: &ChannelState,
+    ) -> Earlier {
+        let through = self.base.as_ref().map_or(0, |b| b.n);
+        let missing: BTreeSet<i64> = seqs
+            .into_iter()
             .filter(|seq| (1..=through).contains(seq) && !known.contains_key(seq))
             .collect();
         let mut stopped = None;
@@ -112,6 +128,32 @@ impl Session {
         Earlier {
             messages: known.into_values().collect(),
             stopped,
+        }
+    }
+
+    pub async fn words_for(
+        &mut self,
+        task: &Task,
+        messages: &[Message],
+        state: &ChannelState,
+    ) -> Vec<Message> {
+        let words = word_seqs(state, task);
+        let seqs = words.request.into_iter().chain(words.later).collect();
+        let known = messages.iter().map(|m| (m.seq, m.clone())).collect();
+        self.held_or_fetched(seqs, known, state).await.messages
+    }
+
+    pub async fn start_messages(
+        &mut self,
+        messages: &[Message],
+        state: &ChannelState,
+    ) -> Vec<Message> {
+        let seqs = start_seqs(state, self.me()).into_iter().collect();
+        let known = messages.iter().map(|m| (m.seq, m.clone())).collect();
+        let fetch = self.held_or_fetched(seqs, known, state);
+        match tokio::time::timeout(START, fetch).await {
+            Ok(got) => got.messages,
+            Err(_) => messages.to_vec(),
         }
     }
 
@@ -294,6 +336,47 @@ mod tests {
         assert!(t.session.may_show(&forgotten, &forged));
         forged.pk = Some(Identity::generate("ash").pk);
         assert!(!t.session.may_show(&forgotten, &forged));
+        t.server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_trimmed_request_is_fetched_for_its_task_and_a_closed_one_is_named_without_its_words()
+    {
+        let mut t = trimmed().await;
+        let View { messages, state } = &mut t.view;
+        let task = |id: i64, from: Value| -> Task {
+            let mut v = json!({"id": id, "title": "t", "state": "doing", "owner": "wren",
+                "createdBy": "ash", "createdAt": 1, "updatedAt": 1, "notes": [], "workedBy": [], "rounds": []});
+            v.as_object_mut()
+                .unwrap()
+                .extend(from.as_object().cloned().unwrap());
+            serde_json::from_value(v).unwrap()
+        };
+        let asked = task(901, json!({"ask": 5}));
+        let closed = task(902, json!({"source": 7}));
+        state.tasks.insert(901, asked.clone());
+        state.tasks.insert(902, closed.clone());
+        state.place_of.insert(901, kiwi_core::state::Place::Main);
+        state.place_of.insert(902, kiwi_core::state::Place::Main);
+        state.trust.shift_remove(&7);
+        state.chat_by.shift_remove(&7);
+        state.place_of.shift_remove(&7);
+        let known = t.session.words_for(&asked, messages, state).await;
+        let words = kiwi_core::request::task_words(state, &asked, "wren", &known);
+        let lines = kiwi_core::request::request_lines(&words, state, "wren", 5_000, "kiwi");
+        assert!(lines[0].starts_with("  request #5 by ash (human, owner), "));
+        assert_eq!(lines[1], "  │ an early answer");
+
+        let known = t.session.words_for(&closed, messages, state).await;
+        let words = kiwi_core::request::task_words(state, &closed, "wren", &known);
+        let lines = kiwi_core::request::request_lines(&words, state, "wren", 5_000, "kiwi");
+        assert_eq!(
+            lines,
+            ["  request #7 can't be opened here (kiwi show 7 says why)"]
+        );
+        let started = t.session.start_messages(messages, state).await;
+        assert!(started.iter().any(|m| m.seq == 5));
+        assert!(started.iter().all(|m| m.seq != 7));
         t.server.abort();
     }
 

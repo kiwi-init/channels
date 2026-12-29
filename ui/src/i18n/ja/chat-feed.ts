@@ -47,7 +47,6 @@ export default {
   "chat.message.edited": "編集済み",
   "chat.message.ask.lead": "{name} に聞く",
   "chat.message.edited.at": "{time} に編集",
-  "chat.message.direct": "ダイレクトメッセージ",
   "chat.local.waiting": "まだチャンネルに届いていません",
   "chat.local.refused": "チャンネルにコピーできませんでした",
   "chat.local.unknown": "すでにチャンネルにある可能性があります。再送信はしていません",

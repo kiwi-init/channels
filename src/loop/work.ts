@@ -1,6 +1,7 @@
 import type { Frozen } from "@kiwi/core/state.ts";
 import { currentStep, type LandingStep } from "@kiwi/core/steps.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { changedSinceApproval, landerOf, openRound, setAsideBySpec, specPlanner, specQueue, specStage, taskId, type ChannelState, type Task } from "@kiwi/core/state.ts";
@@ -225,7 +226,7 @@ function focus(work: Work, state: ChannelState, me: string, mc: string): string 
   }
 }
 
-export function firstPrompt(work: Work, state: ChannelState, me: string, alias: string, now = Date.now(), mc = "kiwi"): string {
-  const reentry = reentryText(state, me, now, undefined, mc);
+export function firstPrompt(work: Work, state: ChannelState, me: string, alias: string, now = Date.now(), mc = "kiwi", messages?: readonly Message[]): string {
+  const reentry = reentryText(state, me, now, undefined, mc, messages);
   return [`You're ${me} in the Kiwi Channels channel "${alias}", started by your seat's loop in a fresh session.`, focus(work, state, me, mc), ...(reentry ? [reentry] : [])].join("\n\n");
 }

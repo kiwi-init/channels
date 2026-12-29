@@ -15,7 +15,7 @@ const RENAMED = "smoke-v2-renamed";
 const AGENT = "bot";
 const OLD = "smoke-v2-old";
 const BEFORE = "written in the classic look";
-const FROM_AGENT = "an agent in the main chat";
+const FROM_AGENT = "an agent before it led";
 const OTHER = "helper";
 const FROM_OTHER = "another agent answering it";
 const AFTER = "still answering here";
@@ -190,25 +190,25 @@ try {
   await handLead();
   step(at);
 
-  at = "the orchestrator's row opens the main chat, with your direct messages in it";
+  at = "the orchestrator's row opens its chat, named after it, with your direct messages in it";
   await rail.getByRole("button", { name: "Board" }).click();
   const lead = rail.locator(".v2-agent-open", { hasText: AGENT });
   if (await lead.getAttribute("aria-current")) throw new Error("the orchestrator's row is highlighted on the Board");
   await lead.click();
   await rail.locator('.v2-agent-open[aria-current="page"]', { hasText: AGENT }).waitFor({ timeout: 5000 });
-  if (await page.locator(".v2-crumb").count()) throw new Error(`the orchestrator opened a page of its own: ${await page.locator(".v2-crumb").innerText()}`);
+  await page.locator("h1.v2-crumb-title", { hasText: AGENT }).waitFor({ timeout: 5000 });
   const old = page.locator(".msg", { hasText: direct });
-  await old.getByText("Direct message", { exact: true }).waitFor({ timeout: 15000 });
-  if (await old.getByRole("button", { name: "Reply", exact: true }).count()) throw new Error("a direct message in the main chat offers Reply");
+  await old.waitFor({ timeout: 15000 });
+  if (await old.locator('button[aria-label="Reply"]').count()) throw new Error("a direct message in the orchestrator's chat offers Reply");
   step(at);
 
-  at = "what you type in the main chat goes to the main chat";
-  const typed = "sup from the main chat";
+  at = "what you type in the orchestrator's chat shows once it's sent, and can be replied to";
+  const typed = "sup orchestrator";
   await page.locator(".compose textarea").fill(typed);
   await page.keyboard.press("Enter");
   const sent = page.locator(".msg:not(.is-pending)", { hasText: typed });
   await sent.waitFor({ timeout: 15000 });
-  if (await sent.getByText("Direct message", { exact: true }).count()) throw new Error("a message typed in the main chat went to the direct conversation");
+  await sent.locator('button[aria-label="Reply"]').waitFor({ state: "attached", timeout: 5000 });
   step(at);
 
   at = "the orchestrator's reply shows once, under what you said";
@@ -297,11 +297,19 @@ try {
   if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
   step(at);
 
-  at = "agents' old messages stay once the channel has an orchestrator";
+  at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
   await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
   await handLead();
   await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
+  await page
+    .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
+    .first()
+    .click();
+  await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_AGENT }).count()) throw new Error("the orchestrator's message is in another agent's chat");
   step(at);
 
   at = "Home lists the channel";

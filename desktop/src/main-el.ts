@@ -26,7 +26,7 @@ import { closeAction } from "./close-action.ts";
 import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
-import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
 import { externalUrl, normalizeRelay } from "./guard.ts";
@@ -46,12 +46,16 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
+import { quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
+import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
+import { checkSpelling, showTextMenu } from "./text-menu-el.ts";
+import { textMenuLang, type TextMenuLang } from "./text-menu.ts";
 import { ASK_AGAIN_URL } from "./keyring-wait.ts";
 import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -249,6 +253,7 @@ interface Page {
 let page: Page | null = null;
 let hideOnClose = mac;
 let hadWindow = false;
+let shownLang: TextMenuLang = "en";
 
 const ours = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => !!page && e.sender === page.wc && fromOurPage(e.senderFrame, isPageUrl);
 
@@ -276,6 +281,12 @@ function listen(): void {
   });
   ipcMain.on(DROPPED, (e, paths: unknown) => {
     if (ours(e)) setDropped(droppedPaths(paths, MAX_DROPPED));
+  });
+  ipcMain.on(LANGUAGE, (e, raw: unknown) => {
+    const lang = textMenuLang(raw);
+    if (!ours(e) || !lang || lang === shownLang) return;
+    shownLang = lang;
+    checkSpelling(lang);
   });
   toPage = (frame) => {
     if (page && frame.session === page.current && !page.wc.isDestroyed()) page.wc.send(KEYS_PUSH, frame);
@@ -348,6 +359,7 @@ function createWindow(): BrowserWindow {
     reload: load,
   });
   followPower(wc);
+  showTextMenu(win, () => shownLang);
   if (!mac)
     wc.on("before-input-event", (e, input) => {
       const a = keyShortcut(input);
@@ -387,7 +399,8 @@ function followAccent(): void {
 }
 
 let quitting = false;
-let flushed = false;
+let keysStopped = false;
+let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -395,24 +408,28 @@ else {
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
-    const error = childGoneError(d, flushed);
+    const error = childGoneError(d, keysStopped);
     if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
     if (!mac && hadWindow) app.quit();
   });
+  app.on("quit", () => dropCopy(unused));
+  const mayEnd = quitOnce({
+    stopWork: stopCliWork,
+    flushKeys: () => keys.flush(),
+    keysStopped: () => {
+      keysStopped = true;
+    },
+    look: async () => {
+      unused = await unusedCopy(process.env, process.execPath);
+    },
+    log: logMainError,
+    quit: () => app.quit(),
+  });
   app.on("before-quit", (e) => {
-    if (!quitting) stopCliWork();
     quitting = true;
-    if (flushed) return;
-    e.preventDefault();
-    void keys
-      .flush()
-      .catch(() => {})
-      .finally(() => {
-        flushed = true;
-        app.quit();
-      });
+    if (!mayEnd()) e.preventDefault();
   });
   void app.whenReady().then(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -427,6 +444,7 @@ else {
     else keys.start();
     await openOldPage();
     listen();
+    checkSpelling(shownLang);
     void keepDaemon(() => quitting).catch(logMainError);
     setMenu(appMenu(process.platform, app.isPackaged), act);
     if (app.isPackaged && process.platform === "linux") keepMenuEntry();

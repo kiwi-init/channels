@@ -56,6 +56,8 @@ pub async fn run(shared: Arc<Shared>, lock: Arc<DaemonLock>) {
             seats_at = t + SEATS;
             shared.sync_seats();
             crate::cmds::run::retry_uncleared(&shared);
+            let resting = shared.clone();
+            tokio::task::spawn_blocking(move || resting.rest_sessions());
         }
         if t >= running_at {
             running_at = t + RUNNING;

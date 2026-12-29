@@ -6,7 +6,7 @@ import type { Message, Where } from "~/model"
 const general: Where = { kind: "room", room: "general" }
 const main: RowPlace = { flat: false, inThread: false, older: false, spec: false }
 
-describe("a flat main chat opens no side threads", () => {
+describe("a flat chat opens no side threads", () => {
   test("a row in the general room offers its thread when the feed is not flat", () => {
     expect(opensThread({ where: general }, main)).toBe(true)
   })

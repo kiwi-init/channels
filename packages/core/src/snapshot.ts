@@ -1,3 +1,4 @@
+import { whole } from "./whole-text.ts";
 import { b64url, openBytes, sealBytes, type ChannelAccess } from "./crypto.ts";
 import { canonical, sign, verify, type Identity } from "./identity.ts";
 import { BASE_WIRE_VERSION, fromWire, readableWire, toWire, wellFormedWire } from "./base-wire.ts";
@@ -93,7 +94,7 @@ export async function openSnapshot(access: ChannelAccess, s: unknown): Promise<F
   if (!plain || (await digest(plain)) !== s.hash) return null;
   try {
     const o = JSON.parse(new TextDecoder().decode(plain)) as { v?: unknown; room?: unknown; base?: unknown };
-    const base = (o.v === 5 || readableWire(o.v)) && o.room === access.roomId && wellFormedWire(o.base, s.n) ? fromWire(o.base) : null;
+    const base = (o.v === 5 || readableWire(o.v)) && o.room === access.roomId && wellFormedWire(o.base, s.n) ? fromWire(whole(o.base)) : null;
     return base && !outgrown(base) ? base : null;
   } catch {
     return null;

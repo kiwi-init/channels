@@ -80,7 +80,6 @@ export default {
   "chat.message.edited": "edited",
   "chat.message.ask.lead": "Ask {name}",
   "chat.message.edited.at": "Edited {time}",
-  "chat.message.direct": "Direct message",
   "chat.local.waiting": "Not in the channel yet",
   "chat.local.refused": "Couldn't be copied to the channel",
   "chat.local.unknown": "May already be in the channel; not sent again",

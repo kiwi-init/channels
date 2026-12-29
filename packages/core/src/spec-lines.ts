@@ -1,5 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
+import { askWords } from "./state/asks.ts";
 import {
   changedSinceApproval,
   doneWhen,
@@ -89,12 +90,13 @@ export function formatSpecs(state: ChannelState, all = false, reaches?: Reaches)
   return list.map((s) => specLine(state, s, reaches)).join("\n");
 }
 
-export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches): string {
+export function formatSpec(state: ChannelState, spec: Frozen<Spec>, reaches?: Reaches, me?: string): string {
   const head = state.askHeads.get(spec.ask);
+  const words = head ? askWords(state, head, me) : null;
   const tasks = specTasks(state, spec.ask);
   const lines = [
     `#${spec.ask} · ${specStageText(state, spec, reaches)}`,
-    head ? `asked by ${head.by}: “${inlineText(head.words, 200)}”` : null,
+    head ? `asked by ${head.by}${words === null ? "" : `: “${inlineText(words, 200)}”`}` : null,
     `version ${spec.v} by ${spec.by}${spec.edits > 1 ? ` (${spec.edits} edits by ${spec.editors.join(", ")})` : ""}`,
     spec.approved
       ? `approved by ${spec.approved.by} at version ${spec.approved.v}${changedSinceApproval(spec) ? ", changed since: a person approves the changes before new work starts on them" : ""}`
@@ -120,7 +122,7 @@ export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi
     return [
       `Spec #${spec.ask}${quotedTitle(spec)} is approved, and that is the go-ahead: start it now, without asking anyone again. ${why}`,
       `${split}. Then get agents on every task that can start: give it to a free one (\`${mc} task assign T… NAME "what to know"\`), or start one for it (\`${mc} spawn --role coder\`).`,
-      `When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec needs a person's yes in the main chat first; then write it in with \`${mc} spec write ${spec.ask} --file spec.md\`.`,
+      `When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec needs a person's yes in the orchestrator's chat first; then write it in with \`${mc} spec write ${spec.ask} --file spec.md\`.`,
     ].join("\n\n");
   return [
     `Spec #${spec.ask}${quotedTitle(spec)} is approved and you're free, so it's yours to start. ${why}`,

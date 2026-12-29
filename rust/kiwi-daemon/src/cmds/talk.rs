@@ -1940,20 +1940,22 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             out["text"] = Value::String(note);
         }
     }
-    let visible = |m: &kiwi_core::wire::Message| {
+    let in_task = |m: &kiwi_core::wire::Message| {
+        task.is_none_or(|t| {
+            m.task == Some(t)
+                || m.seq == t
+                || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
+                || m.ev
+                    .as_ref()
+                    .and_then(|e| e.get("task"))
+                    .and_then(Value::as_i64)
+                    == Some(t)
+        })
+    };
+    let fits = |m: &kiwi_core::wire::Message| {
         m.seq > since
             && (all || !is_quiet(m))
             && !ignored(state.trust.get(&m.seq).copied())
-            && task.is_none_or(|t| {
-                m.task == Some(t)
-                    || m.seq == t
-                    || matches!(state.place_of.get(&m.seq), Some(kiwi_core::state::Place::Task { task }) if *task == t)
-                    || m.ev
-                        .as_ref()
-                        .and_then(|e| e.get("task"))
-                        .and_then(Value::as_i64)
-                        == Some(t)
-            })
             && room.as_deref().is_none_or(|r| {
                 m.kind != "event"
                     && state
@@ -1964,8 +1966,11 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                         == r
             })
     };
+    let visible = |m: &kiwi_core::wire::Message| fits(m) && in_task(m);
+    let aged = task.filter(|t| kiwi_core::request::thread_forgotten(state, *t));
+    let (wanted, floor) = aged.map_or((count, since), |t| (usize::MAX, t - 1));
     let read = s
-        .earlier(view.messages, state, count, since, &visible)
+        .earlier(view.messages, state, wanted, floor, &visible)
         .await;
     match read.stopped {
         Some(e @ crate::session::relay_api::Refusal::Unreachable(_)) => {
@@ -1978,10 +1983,14 @@ async fn log(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         Some(e) => return Err(fail(e.text())),
         None => {}
     }
+    let thread = aged.map(|t| kiwi_core::request::in_thread(state, t, &read.messages));
     let shown: Vec<kiwi_core::wire::Message> = read
         .messages
         .into_iter()
-        .filter(visible)
+        .filter(|m| match &thread {
+            Some(thread) => fits(m) && thread.contains(&m.seq),
+            None => visible(m),
+        })
         .map(|m| as_kept(m, state))
         .collect();
     let start = shown.len().saturating_sub(count);
