@@ -24,10 +24,10 @@ fs.writeFileSync(path.join(ui, "p.js"), `window.early = Object.fromEntries(Objec
 window.imgs = new Promise((ok, no) => { const r = indexedDB.open("kiwi-drafts", 1); r.onupgradeneeded = () => r.result.createObjectStore("files"); r.onerror = () => no(r.error); r.onsuccess = () => { const s = r.result.transaction("files").objectStore("files"); const k = s.getAllKeys(), v = s.getAll(); v.onsuccess = () => ok(k.result.map((x, i) => [x, v.result[i].at, v.result[i].files.map((f) => f.name + " " + f.data.length)])) } })`)
 const out = await buildEl({ ...DEV_BUILD, identifier: "com.kiwiinit.channels", channel: "stable" })
 const electron = path.join("desktop/node_modules/electron/dist", win ? "electron.exe" : "electron")
-const data = path.dirname(win ? path.resolve(place.dir, "../../../..") : path.resolve(place.dir, "../..")) + (win ? "/stable" : "/stable")
-for (const n of [1, 2]) {
+const data = win ? path.resolve(place.dir, "../../../../..") : path.resolve(place.dir, "../../..")
+for (const n of ["plain A", "plain B", 1, 2]) {
   const t = Date.now()
-  const p = spawn(path.resolve(electron), [out, "--remote-debugging-port=9333", "--no-sandbox"], { env: { ...process.env, KIWI_HOME: path.join(os.tmpdir(), "kh"), KIWI_EL_UI: ui, KIWI_EL_TEST_STORE: "1" }, stdio: "inherit" })
+  const p = spawn(path.resolve(electron), [out, "--remote-debugging-port=9333", "--no-sandbox"], { env: { ...process.env, KIWI_HOME: path.join(os.tmpdir(), "kh"), KIWI_EL_UI: ui, KIWI_EL_TEST_STORE: "1", ...(typeof n === "string" ? { KIWI_EL_DATA: path.join(os.tmpdir(), n.replace(" ", "")) } : {}) }, stdio: "inherit" })
   let ended = ""; p.on("exit", (c, s) => (ended = `${c} ${s}`))
   const ev = await cdp(9333, "app://"); console.log("start", n, Date.now() - t, "ms"); await wait(1500)
   console.log("page has", JSON.stringify(await ev("window.early")), JSON.stringify(await ev("window.imgs")))
