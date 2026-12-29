@@ -182,6 +182,27 @@ test("a device removed on a branch no longer reaches the person's computers", as
   expect((await signed(laptop, machineScope(box.pk), "DELETE", `/v1/machine/${box.pk}`)).status).toBe(403);
 });
 
+test("that holds for a computer that registers later, and no other account can undo it", async () => {
+  const { desk, laptop, base, kept, call } = await account(0);
+  expect((await call(desk, await grow(base, [desk, revoke(laptop)]))).status).toBe(202);
+  const box = await id("box");
+  const listed = await grow(kept, [desk, computer(box)]);
+  expect((await call(desk, listed)).status).toBe(204);
+  expect((await signed(box, machineScope(box.pk), "PUT", `/v1/machine/${box.pk}`, { links: listed })).status).toBe(204);
+  const ask = async (by: Identity) => (await signed(by, machineScope(box.pk), "GET", `/v1/machine/${box.pk}`)).status;
+  expect([await ask(laptop), await ask(desk)]).toEqual([403, 200]);
+
+  const settled = await grow(listed, [desk, revoke(laptop)]);
+  expect((await call(desk, settled)).status).toBe(204);
+  const longer = await grow(listed, [laptop, renew(laptop, 3)], [laptop, renew(laptop, 4)], [laptop, renew(laptop, 5)]);
+  const text = JSON.stringify({ links: longer });
+  const own = `elsewhere${++users}`;
+  const token = await signRequest(laptop, accountScope(`dev_${own}`), "PUT", "/v1/account", text);
+  const elsewhere = await fetch(`${server.url.origin}/v1/account`, { method: "PUT", headers: { "x-human-token": `dev:${own}`, authorization: `Bearer ${token}` }, body: text });
+  expect(elsewhere.status).toBe(204);
+  expect([await ask(laptop), await ask(desk)]).toEqual([403, 200]);
+});
+
 test("a computer removed on a branch loses its inbox", async () => {
   const { desk, laptop, kept, call } = await account(0);
   const box = await id("box");

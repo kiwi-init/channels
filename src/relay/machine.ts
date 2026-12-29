@@ -40,8 +40,7 @@ export interface MachineStore {
   unbind(mpk: string): Promise<void>;
   links(mpk: string): Promise<unknown[] | null>;
   keepLinks(mpk: string, links: unknown[] | null): Promise<void>;
-  branches(mpk: string): Promise<DeviceLink[][]>;
-  keepBranches(mpk: string, branches: readonly DeviceLink[][]): Promise<void>;
+  branches(person: string): Promise<DeviceLink[][]>;
   pending(mpk: string, since: number): Promise<number>;
   boxes(mpk: string, since: number): Promise<MachineBox[]>;
   addBox(mpk: string, b: MachineBox): Promise<void>;
@@ -60,14 +59,10 @@ export interface PersonMachine {
   seenAt: number;
 }
 
-export interface MachineLists {
-  links: DeviceLink[];
-  branches: DeviceLink[][];
-}
-
 export interface PersonMachinesStore {
   machines(person: string): Promise<PersonMachine[]>;
-  lists(person: string): Promise<MachineLists[]>;
+  lists(person: string): Promise<DeviceLink[][]>;
+  branches(person: string): Promise<DeviceLink[][]>;
 }
 
 export type MachineOutcome = Response | { upgrade: string } | null;
@@ -119,15 +114,15 @@ async function speaksForMachine(store: MachineStore, mpk: string, signer: string
   if (!bound) return false;
   const list = await keptList(store, mpk, bound.person);
   if (!list) return signer === bound.person;
-  return speaksForPerson(honouredList(list, (await store.links(mpk)) as DeviceLink[], await store.branches(mpk)), signer, now);
+  return speaksForPerson(honouredList(list, (await store.links(mpk)) as DeviceLink[], await store.branches(bound.person)), signer, now);
 }
 
-export async function takeNewerList(store: MachineStore, mpk: string, links: unknown[], branches: readonly DeviceLink[][], now: number): Promise<void> {
+export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
   const bound = await store.binding(mpk);
   const next = await listOf(links);
   if (!bound || !next || next.person !== bound.person) return;
   const kept = await keptList(store, mpk, bound.person);
-  if (kept && !isNewerList(next, kept)) return store.keepBranches(mpk, branches);
+  if (kept && !isNewerList(next, kept)) return;
   if (!listedComputer(next, mpk, now)) {
     if (!kept) return;
     await store.unbind(mpk);
@@ -135,7 +130,6 @@ export async function takeNewerList(store: MachineStore, mpk: string, links: unk
     return;
   }
   await store.keepLinks(mpk, links);
-  await store.keepBranches(mpk, branches);
   if (!kept) store.close(mpk);
 }
 
@@ -264,12 +258,11 @@ export async function signedPersonRequest(req: Request, now: number): Promise<{ 
   return { pk, signer };
 }
 
-async function honouredOf(told: readonly MachineLists[], person: string): Promise<DeviceList | null> {
-  const list = (await newestLists(told.map((t) => t.links))).get(person);
-  const links = told.find((t) => t.links.length === list?.version)?.links;
-  if (!list || !links) return null;
-  const branches = new Map(told.flatMap((t) => t.branches.map((b) => [b.at(-1)!.sig, b] as const)));
-  return honouredList(list, links, [...branches.values()]);
+async function honouredOf(store: PersonMachinesStore, person: string): Promise<DeviceList | null> {
+  const told = await store.lists(person);
+  const list = (await newestLists(told)).get(person);
+  const links = told.find((l) => l.length === list?.version);
+  return list && links ? honouredList(list, links, await store.branches(person)) : null;
 }
 
 export async function onPersonHttp(req: Request, store: PersonMachinesStore, opts: { now?: () => number } = {}): Promise<Response | null> {
@@ -279,7 +272,7 @@ export async function onPersonHttp(req: Request, store: PersonMachinesStore, opt
   const signed = await signedPersonRequest(req, now);
   if (signed === null || signed instanceof Response) return signed;
   const { pk, signer } = signed;
-  const list = await honouredOf(await store.lists(pk), pk);
+  const list = await honouredOf(store, pk);
   if (list ? !speaksForPerson(list, signer, now) : signer !== pk) return refuse(new Forbidden({ message: "only the person or one of their current approving devices lists their computers" }));
   const machines = await store.machines(pk);
   return answer({ machines: machines.sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key)) });

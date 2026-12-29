@@ -542,7 +542,6 @@ export class MachineInbox extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS boxes (id TEXT PRIMARY KEY, box TEXT NOT NULL, at INTEGER NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS revoked (k INTEGER PRIMARY KEY CHECK (k = 1))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
-    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS branches (n INTEGER PRIMARY KEY, links TEXT NOT NULL)");
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
   }
 
@@ -583,7 +582,6 @@ export class MachineInbox extends DurableObject<Env> {
         sql.exec("DELETE FROM binding");
         sql.exec("DELETE FROM boxes");
         sql.exec("DELETE FROM links");
-        sql.exec("DELETE FROM branches");
         await this.schedule();
       },
       links: async () => {
@@ -594,8 +592,7 @@ export class MachineInbox extends DurableObject<Env> {
         if (links) sql.exec("INSERT OR REPLACE INTO links (k, links) VALUES (1, ?)", JSON.stringify(links));
         else sql.exec("DELETE FROM links");
       },
-      branches: async () => branchRows(sql),
-      keepBranches: async (_mpk, branches) => this.ctx.storage.transactionSync(() => writeBranches(sql, branches)),
+      branches: async (person) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).toldLists(),
       pending: async (_mpk, since) => (sql.exec("SELECT COUNT(*) AS n FROM boxes WHERE at >= ?", since).toArray()[0] as { n: number }).n,
       boxes: async (_mpk, since) => sql.exec("SELECT id, box, at FROM boxes WHERE at >= ? ORDER BY at", since).toArray() as unknown as MachineBox[],
       addBox: async (_mpk, b) => {
@@ -622,19 +619,18 @@ export class MachineInbox extends DurableObject<Env> {
     sql.exec("DELETE FROM binding");
     sql.exec("DELETE FROM boxes");
     sql.exec("DELETE FROM links");
-    sql.exec("DELETE FROM branches");
     for (const ws of this.live()) close(ws, 4000, "unpaired");
     await this.schedule();
   }
 
-  async listed(mpk: string): Promise<{ person: string; machine: PersonMachine; links: DeviceLink[] | null; branches?: DeviceLink[][] } | null> {
+  async listed(mpk: string): Promise<{ person: string; machine: PersonMachine; links: DeviceLink[] | null } | null> {
     const store = this.store();
     const b = await store.binding(mpk);
-    return b ? { person: b.person, machine: personMachine(mpk, b, store.online(mpk)), links: (await store.links(mpk)) as DeviceLink[] | null, branches: await store.branches(mpk) } : null;
+    return b ? { person: b.person, machine: personMachine(mpk, b, store.online(mpk)), links: (await store.links(mpk)) as DeviceLink[] | null } : null;
   }
 
-  async takeList(mpk: string, links: DeviceLink[], branches: DeviceLink[][] = []): Promise<void> {
-    await takeNewerList(this.store(), mpk, links, branches, Date.now());
+  async takeList(mpk: string, links: DeviceLink[]): Promise<void> {
+    await takeNewerList(this.store(), mpk, links, Date.now());
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -665,10 +661,7 @@ export class MachineInbox extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     sql.exec("DELETE FROM boxes WHERE at < ?", now - MACHINE_BOX_TTL_MS);
-    if (!this.live().length && sql.exec("DELETE FROM binding WHERE seen_at < ?", now - MACHINE_UNSEEN_MS).rowsWritten) {
-      sql.exec("DELETE FROM links");
-      sql.exec("DELETE FROM branches");
-    }
+    if (!this.live().length && sql.exec("DELETE FROM binding WHERE seen_at < ?", now - MACHINE_UNSEEN_MS).rowsWritten) sql.exec("DELETE FROM links");
     await this.schedule();
   }
 }
@@ -679,12 +672,26 @@ export class PersonMachines extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_slots (device TEXT PRIMARY KEY, at INTEGER NOT NULL, boxes TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS told_lists (account TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (account, n))");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_claims (k INTEGER PRIMARY KEY CHECK (k = 1), claims TEXT NOT NULL)");
   }
 
   private claims(): ListClaim[] {
     const row = this.ctx.storage.sql.exec("SELECT claims FROM book_claims").toArray()[0] as { claims: string } | undefined;
     return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  }
+
+  async toldLists(): Promise<DeviceLink[][]> {
+    const rows = this.ctx.storage.sql.exec("SELECT links FROM told_lists ORDER BY account, n").toArray() as { links: string }[];
+    return rows.map((r) => JSON.parse(r.links) as DeviceLink[]);
+  }
+
+  async takeLists(account: string, lists: readonly DeviceLink[][]): Promise<void> {
+    const { sql } = this.ctx.storage;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM told_lists WHERE account = ?", account);
+      lists.forEach((links, n) => sql.exec("INSERT INTO told_lists (account, n, links) VALUES (?, ?, ?)", account, n, JSON.stringify(links)));
+    });
   }
 
   async claim(claim: ListClaim): Promise<void> {
@@ -722,7 +729,7 @@ export class PersonMachines extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT OR IGNORE INTO machines (mpk) VALUES (?)", mpk);
   }
 
-  private async listed(person: string): Promise<{ machine: PersonMachine; links: DeviceLink[] | null; branches: DeviceLink[][] }[]> {
+  private async listed(person: string): Promise<{ machine: PersonMachine; links: DeviceLink[] | null }[]> {
     const sql = this.ctx.storage.sql;
     const keys = sql
       .exec("SELECT mpk FROM machines")
@@ -730,14 +737,15 @@ export class PersonMachines extends DurableObject<Env> {
       .map((r) => String(r.mpk));
     const listed = await Promise.all(keys.map(async (mpk) => ({ mpk, got: await this.env.MACHINES.get(this.env.MACHINES.idFromName(mpk)).listed(mpk) })));
     for (const { mpk, got } of listed) if (got?.person !== person) sql.exec("DELETE FROM machines WHERE mpk = ?", mpk);
-    return listed.flatMap(({ got }) => (got?.person === person ? [{ machine: got.machine, links: got.links, branches: got.branches ?? [] }] : []));
+    return listed.flatMap(({ got }) => (got?.person === person ? [{ machine: got.machine, links: got.links }] : []));
   }
 
   override async fetch(req: Request): Promise<Response> {
     try {
       const store = {
         machines: async (person: string) => (await this.listed(person)).map((l) => l.machine),
-        lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [{ links: l.links, branches: l.branches }] : [])),
+        lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [l.links] : [])),
+        branches: () => this.toldLists(),
       };
       return (await onBookHttp(req, this.books())) ?? (await onPersonHttp(req, store)) ?? withCors(errorResponse(new NotFound({ message: "not found" })));
     } catch (err) {
@@ -811,9 +819,10 @@ export class Account extends DurableObject<Env> {
       revoke: async (keys) => {
         await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).revoke()));
       },
-      tellComputers: async (keys, links, branches) => {
-        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links as DeviceLink[], branches)));
+      tellComputers: async (keys, links) => {
+        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links)));
       },
+      tellLists: (account, person, lists) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).takeLists(account, lists),
       fresh: async () => this.freshRecord(),
       setFresh: async (_user, next, prev) => {
         if (!sameFresh(this.freshRecord(), prev)) return false;

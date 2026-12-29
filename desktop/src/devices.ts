@@ -41,6 +41,7 @@ import { timedFetch } from "./within.ts";
 
 const TRIES = 3;
 const RENEW_EVERY_MS = 6 * 3_600_000;
+const SEND_APART_EVERY_MS = 5 * 60_000;
 const START_OVER_EVERY_MS = 5 * 60_000;
 
 interface Session {
@@ -124,9 +125,9 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   let renewedAt = -Infinity;
   let shared: { entries: BookEntry[]; key: string; at: number } | null = null;
   let relayed: DeviceLink[][] = [];
-  let relayedAs = "[]";
+  let relayedAs = "";
   let apart: DeviceLink[][] = [];
-  const refusedOnce = new Set<string>();
+  const refusedAt = new Map<string, number>();
   let unsent: UnsentList | null = null;
   let sending: Promise<void> = Promise.resolve();
   let blocked = false;
@@ -136,7 +137,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const cutOff = (by: string) => {
     synced = null;
     relayed = [];
-    relayedAs = "[]";
+    relayedAs = "";
     apart = [];
     removed = deps.person() ? { wiped: false, by } : { wiped: true, by };
     if (removed.wiped) deps.wipe();
@@ -161,7 +162,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
 
   const keptAt = async (client: AccountClient): Promise<DeviceLink[]> => {
     const { links, branches } = await client.kept();
-    const as = JSON.stringify(branches);
+    const as = JSON.stringify([deps.who()?.pk, branches]);
     if (as === relayedAs) return links as DeviceLink[];
     const mine: DeviceLink[][] = [];
     for (const b of branches.slice(0, DEVICE_BRANCHES_MAX)) if (await isMine(b)) mine.push(b as DeviceLink[]);
@@ -175,12 +176,12 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
   const sendApart = async (client: AccountClient): Promise<void> => {
     for (const b of removalsApart()) {
       const head = b.at(-1)!.sig;
-      if (relayed.includes(b) || refusedOnce.has(head)) continue;
+      if (relayed.includes(b) || now() - (refusedAt.get(head) ?? -Infinity) < SEND_APART_EVERY_MS) continue;
       try {
         await client.publish(b);
-      } catch (err) {
-        // The relay is away or doesn't take this removal: the channels still carry it.
-        if (err instanceof AccountError && err.status >= 400 && err.status < 429) refusedOnce.add(head);
+      } catch {
+        // The relay is away or doesn't take this removal: the channels still carry it, and a later round sends it again.
+        refusedAt.set(head, now());
       }
     }
   };
@@ -485,13 +486,22 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     return { ...s, e };
   };
 
+  const setApart = async (client: AccountClient, links: DeviceLink[]): Promise<void> => {
+    apart.push(links);
+    const kept = await keptAt(client);
+    if (await isMine(kept)) deps.saveLinks(kept);
+  };
+
   const extend = async (client: AccountClient, device: Identity, body: DeviceLinkBody): Promise<{ links: DeviceLink[]; list: DeviceList }> => {
     const kept = await keptAt(client);
     const base = kept.length > deps.links().length ? kept : deps.links();
     const list = await readList(base);
     if (!list.devices.some((d) => d.device === device.pk && d.approve)) throw new Error("this app can't change your devices any more");
     const links = [...base, await nextLink(list, device, body, now())];
-    await client.publish(links);
+    if ((await client.publish(links)) === "branch") {
+      await setApart(client, links);
+      throw new Error("your device list changed meanwhile: try again");
+    }
     deps.saveLinks(links);
     return { links, list };
   };
@@ -513,9 +523,7 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       if (err instanceof AccountError && err.status === 409) apart.push(links);
       throw err;
     }
-    apart.push(links);
-    const after = await keptAt(client);
-    if (await isMine(after)) deps.saveLinks(after);
+    await setApart(client, links);
     return "branch";
   };
 

@@ -45,6 +45,7 @@ export interface AccountNote {
   person: string;
   early: boolean;
   told: number;
+  lists?: string;
 }
 
 export const earlyNote = (first: DeviceLink): AccountNote => ({ person: first.person, early: true, told: 0 });
@@ -60,7 +61,8 @@ export interface AccountStore {
   enrollment(user: string): Promise<Enrollment | null>;
   setEnrollment(user: string, next: Enrollment | null, prev: Enrollment | null): Promise<boolean>;
   revoke(keys: string[]): Promise<void>;
-  tellComputers(keys: string[], links: unknown[], branches: DeviceLink[][]): Promise<void>;
+  tellComputers(keys: string[], links: DeviceLink[]): Promise<void>;
+  tellLists(account: string, person: string, lists: DeviceLink[][]): Promise<void>;
   fresh(user: string): Promise<FreshRecord | null>;
   setFresh(user: string, next: FreshRecord, prev: FreshRecord | null): Promise<boolean>;
   startOver(user: string, start: FreshStart): Promise<boolean>;
@@ -103,25 +105,22 @@ export async function accountUser(req: Request, human: HumanAuth | null): Promis
 
 const removedIn = (lists: readonly (readonly DeviceLink[])[]): string[] => [...standingsIn(lists)].flatMap(([pk, standing]) => (standing === "removed" ? [pk] : []));
 
+const revokedOn = (links: readonly DeviceLink[]): Set<string> => new Set(links.flatMap((l) => (l.op === "revoke" ? [l.device] : [])));
+
 export const sameBranches = (a: readonly DeviceLink[][], b: readonly DeviceLink[][]): boolean =>
   a.length === b.length && a.every((l, i) => l.length === b[i]!.length && l.every((x, at) => x.sig === b[i]![at]!.sig));
-
-async function tellComputers(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[]): Promise<void> {
-  const computers = list.devices.filter((d) => d.as === "computer").map((d) => d.device);
-  if (computers.length) await store.tellComputers(computers, links, await store.branches(user));
-}
 
 async function keepBranch(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[], branches: DeviceLink[][], given: DeviceLink[]): Promise<Response> {
   const held = branches.some((b) => continuesList(b, given));
   const next = held ? branches : addBranch(links, branches, given);
   if (!next) return refuse(new Conflict({ message: given.length < links.length ? "a newer device list is already kept" : "that list doesn't extend the one kept" }));
   if (!held && !(await store.setBranches(user, next, branches))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
+  await tellPerson(store, user, list, links);
   if (!held && given.some((l) => l.pk === list.person && !links.some((k) => k.sig === l.sig))) await dropFresh(store, user);
-  const named = new Set(given.flatMap((l) => (l.op === "revoke" ? [l.device] : [])));
+  const named = revokedOn(given);
   const before = new Set(removedIn([links, ...branches]));
   const cut = removedIn([links, ...next]).filter((pk) => named.has(pk) || !before.has(pk));
   if (cut.length) await store.revoke(cut);
-  await tellComputers(store, user, list, (await store.links(user)) as DeviceLink[]);
   return answer({ kept: "branch" }, 202);
 }
 
@@ -139,10 +138,13 @@ async function tellPerson(store: AccountStore, user: string, list: DeviceList, l
   try {
     const known = await store.note(user);
     const note = known?.person === list.person ? known : { person: list.person, early: false, told: 0 };
-    if (note.told === links.length) return;
+    const lists = [links as DeviceLink[], ...(await store.branches(user))];
+    const heads = lists.map((l) => l.at(-1)!.sig).join(" ");
+    if (note.told === links.length && note.lists === heads) return;
     const account = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(user))));
-    await store.claimPerson(list.person, { account, early: note.early, links });
-    await store.setNote(user, { ...note, told: links.length });
+    if (note.told !== links.length) await store.claimPerson(list.person, { account, early: note.early, links });
+    await store.tellLists(account, list.person, lists);
+    await store.setNote(user, { ...note, told: links.length, lists: heads });
   } catch {
     // The person's record is away: the account answers as always, and its next request tells it again.
   }
@@ -263,9 +265,11 @@ export async function onAccountHttp(
     if (!(await store.extend(user, links.length, raw.slice(links.length) as DeviceLink[]))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
     await tellPerson(store, user, next, raw);
     if ((raw.slice(links.length) as DeviceLink[]).some((l) => l.pk === list?.person)) await dropFresh(store, user);
-    const cut = removedIn([raw as DeviceLink[], ...branches]).filter((pk) => !removed.has(pk));
+    const named = revokedOn(raw.slice(links.length) as DeviceLink[]);
+    const cut = removedIn([raw as DeviceLink[], ...branches]).filter((pk) => named.has(pk) || !removed.has(pk));
     if (cut.length) await store.revoke(cut);
-    await tellComputers(store, user, next, raw as DeviceLink[]);
+    const computers = next.devices.filter((d) => d.as === "computer").map((d) => d.device);
+    if (computers.length) await store.tellComputers(computers, raw as DeviceLink[]);
     return done();
   }
 
