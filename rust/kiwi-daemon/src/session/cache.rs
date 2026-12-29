@@ -442,6 +442,11 @@ fn as_copy(name: &str) -> Option<(&str, &str)> {
         .filter(|(_, end)| is_history(end) || is_aside(end))
 }
 
+fn history_room(name: &str) -> Option<&str> {
+    let (room, end) = as_copy(name)?;
+    is_history(end).then_some(room)
+}
+
 fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
     let text = std::fs::read(crate::hooks::config::config_path(home)).ok()?;
     let cfg: Value = serde_json::from_slice(&text).ok()?;
@@ -500,9 +505,9 @@ fn taken_path(cache: &Path, id: &str, name: &str) -> PathBuf {
 }
 
 fn put_back(cache: &Path, id: &str, name: &str) -> std::io::Result<()> {
-    let back = match as_copy(name) {
-        Some((_, end)) if is_history(end) => format!("{name}.aside"),
-        _ => name.to_string(),
+    let back = match history_room(name) {
+        Some(_) => format!("{name}.aside"),
+        None => name.to_string(),
     };
     std::fs::rename(taken_path(cache, id, name), free_name(cache, &back))
 }
@@ -552,18 +557,34 @@ impl Job {
             if taken.try_exists()? {
                 continue;
             }
-            let in_use = as_copy(name).is_some_and(|(room, end)| is_history(end) && !left(room));
-            if in_use {
-                continue;
-            }
             let here = cache.join(name);
             match std::fs::read(&here) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
                 Ok(bytes) if sha(&bytes) != *is => continue,
-                Ok(_) => std::fs::rename(&here, &taken)?,
+                Ok(_) => step("compared"),
             }
+            if history_room(name).is_some_and(|room| !left(room)) {
+                continue;
+            }
+            std::fs::rename(&here, &taken)?;
             step("taken");
+        }
+        let histories = || {
+            self.files
+                .keys()
+                .filter_map(|n| Some((n, history_room(n)?)))
+        };
+        let in_use: BTreeSet<&str> = histories().map(|(_, r)| r).filter(|r| !left(r)).collect();
+        for (name, _) in histories().filter(|(_, room)| in_use.contains(room)) {
+            let taken = taken_path(cache, &self.id, name);
+            if !taken.try_exists()? {
+                continue;
+            }
+            match std::fs::hard_link(&taken, cache.join(name)) {
+                Ok(()) => std::fs::remove_file(&taken)?,
+                Err(_) => put_back(cache, &self.id, name)?,
+            }
         }
         Ok(())
     }

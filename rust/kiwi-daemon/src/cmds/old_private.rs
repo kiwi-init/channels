@@ -661,10 +661,50 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_joined_again_halfway_keeps_what_was_not_taken_yet() {
+    fn a_key_that_comes_while_files_are_moved_brings_them_all_back() {
+        for (step, new) in [("compared", false), ("taken", false), ("taken", true)] {
+            let k = Kept::new();
+            let left = left_behind(&k);
+            let home = k.home.path();
+            let before = left.each_ref().map(|f| std::fs::read(f).unwrap());
+            let mut other = other_process(home, "CLEANUP_PAUSE_AFTER", step);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !home.join("paused").exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(left[0].exists(), step == "compared");
+            let keys = crate::session::people::identity_dir(home, "LEFT");
+            std::fs::create_dir_all(&keys).unwrap();
+            std::fs::write(keys.join("ash.json"), "{}").unwrap();
+            if new {
+                std::fs::write(&left[0], "a new history").unwrap();
+            }
+            std::fs::write(home.join("go"), "").unwrap();
+            assert!(other.wait().unwrap().success(), "{step}");
+            let list = k.list();
+            assert_eq!(list["data"]["cleanup"], "finished", "{step}");
+            if new {
+                assert_eq!(list["data"]["copies"].as_array().unwrap().len(), 1);
+                assert_eq!(std::fs::read(&left[0]).unwrap(), b"a new history");
+                let old = home.join("cache/LEFT.jsonl.aside");
+                assert_eq!(std::fs::read(old).unwrap(), before[0]);
+                assert_eq!(std::fs::read(&left[1]).unwrap(), before[1]);
+                continue;
+            }
+            assert!(list["data"]["copies"].as_array().unwrap().is_empty());
+            let now = left
+                .each_ref()
+                .map(|f| std::fs::read(f).unwrap_or_default());
+            assert_eq!(now, before, "{step}");
+            assert_eq!(cached(&k).len(), 5, "{step}");
+        }
+    }
+
+    #[test]
+    fn a_channel_joined_again_halfway_gets_everything_back() {
         let k = Kept::new();
         let [log, base] = left_behind(&k);
-        let before = std::fs::read(&base).unwrap();
+        let before = [&log, &base].map(|f| std::fs::read(f).unwrap());
         let stopped = other_process(k.home.path(), "CLEANUP_STOP_AFTER", "taken").wait();
         assert_eq!(stopped.unwrap().code(), Some(7));
         assert!(!log.exists() && base.exists());
@@ -675,12 +715,14 @@ mod tests {
             let list = k.list();
             assert_eq!(list["data"]["cleanup"], "finished");
             assert!(list["data"]["copies"].as_array().unwrap().is_empty());
-            assert_eq!(std::fs::read(&base).unwrap(), before);
+            let now = [&log, &base].map(|f| std::fs::read(f).unwrap_or_default());
+            assert_eq!(now, before);
             assert_eq!(
                 cached(&k),
                 [
                     "HERE.jsonl",
                     "HERE.jsonl.base",
+                    "LEFT.jsonl",
                     "LEFT.jsonl.base",
                     "OPEN.jsonl"
                 ]
@@ -854,8 +896,9 @@ mod tests {
             .unwrap()
     }
 
-    const STEPS: [&str; 7] = [
+    const STEPS: [&str; 8] = [
         "noted",
+        "compared",
         "taken",
         "claimed",
         "removed",
