@@ -7,7 +7,7 @@ use kiwi_core::request::{
     start_words, task_words,
 };
 use kiwi_core::room_rules::RoomMember;
-use kiwi_core::state::fold::fold;
+use kiwi_core::state::fold::{fold, fold_with_base};
 use kiwi_core::state::types::Roster;
 use kiwi_core::task_show::format_task;
 use kiwi_core::wire::Message;
@@ -100,6 +100,30 @@ fn check_fold(one: &Value, roster: &Value, c: &mut Check) {
     }
 }
 
+fn check_aged(aged: &Value, roster: &Value, c: &mut Check) {
+    let messages: Vec<Message> = serde_json::from_value(aged["messages"].clone()).unwrap();
+    let roster: Roster = serde_json::from_value(roster.clone()).unwrap();
+    let now = aged["now"].as_i64().unwrap();
+    let mut base = None;
+    let mut keep = |b| base = Some(b);
+    fold_with_base(&messages, &roster, now, None, None, None, Some(&mut keep));
+    let base = base.unwrap();
+    c.eq("kept edits".into(), json!(base.edits), &aged["edits"]);
+    let mut last = messages.last().unwrap().clone();
+    last.seq += 1;
+    last.id = "m9001".into();
+    let state = fold_with_base(&[last], &roster, now, None, None, Some(&base), None);
+    let words: Vec<_> = state
+        .tasks
+        .values()
+        .map(|t| {
+            let words = task_words(&state, t, "ann", &messages);
+            request_lines(&words, &state, "ann", now, "mc")
+        })
+        .collect();
+    c.eq("aged words".into(), json!(words), &aged["words"]);
+}
+
 fn check_links(one: &Value, c: &mut Check) {
     let state: ChannelState = serde_json::from_value(one["state"].clone()).unwrap();
     let messages: Vec<Message> = serde_json::from_value(one["messages"].clone()).unwrap();
@@ -127,6 +151,13 @@ fn check_links(one: &Value, c: &mut Check) {
             let m = messages.iter().find(|m| m.seq == seq).unwrap();
             let full = handed_message(m, &messages, &to, None);
             c.eq(format!("{me} #{seq}"), json!(full), &line["full"]);
+            let mut odd = m.clone();
+            let ev = odd.ev.as_mut().unwrap();
+            for part in ["link", "task"] {
+                ev[part] = json!(ev[part].as_f64().unwrap());
+            }
+            let full = handed_message(&odd, &messages, &to, None);
+            c.eq(format!("{me} #{seq} odd"), json!(full), &line["full"]);
             let cut = [3000, 300, 40].map(|max| handed_message(m, &messages, &to, Some(max)));
             c.eq(format!("{me} #{seq} cut"), json!(cut), &line["cut"]);
             let bare = handed_message(m, &[], &to, None);
@@ -150,6 +181,7 @@ fn peoples_words_match_typescript() {
         bad: Vec::new(),
         count: 0,
     };
+    check_aged(&v["aged"], &v["roster"], &mut c);
     let own = v["own"].as_array().unwrap();
     assert_eq!(own.len(), 4);
     for one in own {

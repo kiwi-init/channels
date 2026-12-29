@@ -119,6 +119,18 @@ test("only a person or the lead links, and only what a person wrote", async () =
     expect.stringContaining("usage: kiwi task link T7 N"),
   ]);
   expect(await linkOf(task)).toEqual([]);
+
+  await kiwi("wren", "listen", "--now");
+  await owner.send("", { to: ["wren"], ev: { op: "task.update", task, link: Number(idea) } });
+  await owner.send("", { to: ["wren"], ev: { op: "task.update", task, link: task } });
+  const told = [await kiwi("wren", "listen", "--now", "--for-me"), await kiwi("wren", "task", "show", `T${task}`)];
+  for (const { out } of told) {
+    expect(out).toContain(`linked #${idea} by finch`);
+    expect(out).toContain(`linked #${task} by jon`);
+    expect(out).toContain("isn't a person's message");
+    expect(out).not.toContain("a person wrote");
+    expect(out).not.toContain("an agent's idea");
+  }
 });
 
 test("a private correction is read by the agent that can open it, and by nobody the task moves to on the same computer (#768)", async () => {

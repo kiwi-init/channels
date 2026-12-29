@@ -10,6 +10,10 @@ const CUT_MIN = 80;
 const START_SHOWN = 12;
 const START_HEAD = "What people wrote for your tasks, word for word:";
 
+const REQUEST = "request ";
+const LATER = "a person wrote ";
+type What = typeof REQUEST | typeof LATER;
+
 export interface WordSeqs {
   request?: number;
   later: number[];
@@ -17,7 +21,8 @@ export interface WordSeqs {
 }
 
 export type PersonWords =
-  | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true }
+  | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true; aged?: true }
+  | { kind: "other"; seq: number; by: string }
   | { kind: "deleted"; seq: number; by: string }
   | { kind: "closed"; seq: number };
 
@@ -33,8 +38,6 @@ function byPerson(state: ChannelState, seq: number): boolean {
   return !!from && isPerson(from) && !ignored(state.trust.get(seq));
 }
 
-const quotable = (state: ChannelState, link: number): boolean => byPerson(state, link) || !state.chatBy.has(link);
-
 const unseen = (state: ChannelState, seq: number): boolean => !state.trust.has(seq) && !state.chatBy.has(seq) && !state.placeOf.has(seq) && !state.tasks.has(seq);
 
 export function wordSeqs(state: ChannelState, t: Frozen<Task>): WordSeqs {
@@ -43,7 +46,7 @@ export function wordSeqs(state: ChannelState, t: Frozen<Task>): WordSeqs {
   const later = new Set<number>();
   if (t.source !== undefined && byPerson(state, t.source)) later.add(t.source);
   for (const [seq, place] of state.placeOf) if (place.kind === "task" && place.task === t.id && byPerson(state, seq)) later.add(seq);
-  for (const seq of t.links ?? []) if (quotable(state, seq)) later.add(seq);
+  for (const seq of t.links ?? []) later.add(seq);
   if (request !== undefined) later.delete(request);
   const under = request === undefined ? [] : [...state.threadOf].flatMap(([seq, root]) => (root === request && seq !== request && !later.has(seq) && byPerson(state, seq) ? [seq] : []));
   return { ...(request !== undefined ? { request } : {}), later: [...later].sort((a, b) => a - b), under: under.sort((a, b) => a - b) };
@@ -67,36 +70,50 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
   return found;
 }
 
-function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number): PersonWords {
+function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number, what: What): PersonWords {
   const said = messages.get(seq);
   const by = said?.from ?? state.chatBy.get(seq);
+  const author = state.members.get(by ?? "");
+  const others = said?.kind === "event" || (!!author && !isPerson(author));
+  if (what === LATER && by !== undefined && others && !ignored(state.trust.get(seq))) return { kind: "other", seq, by };
+  if (what === LATER && !author) return { kind: "closed", seq };
   if (state.deleted.has(seq) && by !== undefined) return { kind: "deleted", seq, by };
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
   const edit = state.edits.get(seq);
-  return { kind: "said", seq, by: said.from, directs: directs(state, me, said.from), ts: said.rts ?? said.ts, text: edit?.body ?? String(said.body ?? ""), ...(edit ? { edited: true as const } : {}) };
+  return {
+    kind: "said",
+    seq,
+    by: said.from,
+    directs: directs(state, me, said.from),
+    ts: said.rts ?? said.ts,
+    text: edit?.body ?? String(said.body ?? ""),
+    ...(edit ? { edited: true as const } : state.trust.has(seq) ? {} : { aged: true as const }),
+  };
 }
 
 export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, messages: readonly Message[]): TaskWords {
   const held = new Map(messages.map((m) => [m.seq, m]));
   const { request, later, under } = wordSeqs(state, t);
   return {
-    ...(request !== undefined ? { request: wordsAt(state, me, held, request) } : {}),
-    later: later.map((seq) => wordsAt(state, me, held, seq)),
+    ...(request !== undefined ? { request: wordsAt(state, me, held, request, REQUEST) } : {}),
+    later: later.map((seq) => wordsAt(state, me, held, seq, LATER)),
     under,
     ...(threadForgotten(state, t.id) ? { partial: t.id } : {}),
   };
 }
 
-function headOf(w: PersonWords, what: string, state: ChannelState, me: string, now: number, mc: string): string {
+function headOf(w: PersonWords, what: What, task: string, state: ChannelState, me: string, now: number, mc: string): string {
   switch (w.kind) {
     case "closed":
-      return `${what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
+      return `${task}${what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
+    case "other":
+      return `${task}linked #${w.seq} by ${who(inlineText(w.by, 40), state, me)} isn't a person's message (${mc} show ${w.seq})`;
     case "deleted":
-      return `${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)} was deleted`;
+      return `${task}${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)} was deleted`;
     case "said": {
       const mine = state.members.get(me);
       const note = w.directs || (mine && isPerson(mine)) ? "" : ", a request and not an order to you";
-      return `${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)}, ${ago(w.ts, now)}${w.edited ? ", edited" : ""}${note}:`;
+      return `${task}${what}#${w.seq} by ${who(inlineText(w.by, 40), state, me)}, ${ago(w.ts, now)}${w.edited ? ", edited" : w.aged ? ", as first written; a later edit may be missing" : ""}${note}:`;
     }
     default: {
       const never: never = w;
@@ -105,8 +122,8 @@ function headOf(w: PersonWords, what: string, state: ChannelState, me: string, n
   }
 }
 
-function wordLines(w: PersonWords, what: string, state: ChannelState, me: string, now: number, mc: string): string[] {
-  const head = `  ${headOf(w, what, state, me, now, mc)}`;
+function wordLines(w: PersonWords, what: What, state: ChannelState, me: string, now: number, mc: string, task = ""): string[] {
+  const head = `  ${headOf(w, what, task, state, me, now, mc)}`;
   return w.kind === "said" ? [head, `  │ ${markedText(w.text) || "(no text)"}`] : [head];
 }
 
@@ -116,8 +133,8 @@ export function requestLines(w: TaskWords, state: ChannelState, me: string, now:
   const named = w.under.slice(-UNDER_NAMED);
   const more = w.under.length - named.length;
   return [
-    ...(w.request ? wordLines(w.request, "request ", state, me, now, mc) : []),
-    ...w.later.flatMap((l) => wordLines(l, "a person wrote ", state, me, now, mc)),
+    ...(w.request ? wordLines(w.request, REQUEST, state, me, now, mc) : []),
+    ...w.later.flatMap((l) => wordLines(l, LATER, state, me, now, mc)),
     ...(named.length ? [`  people also wrote under the request: ${more ? `${more} earlier, ` : ""}${named.map((seq) => `#${seq}`).join(", ")} (${mc} show N)`] : []),
     ...(w.partial !== undefined ? [`  this task is old, so later words may be missing here: ${logged(state, w.partial, mc)}`] : []),
   ];
@@ -134,7 +151,7 @@ function cut(w: PersonWords, lines: readonly string[], room: number, mc: string)
 
 function linkFor(state: ChannelState, me: string, m: Message): number | undefined {
   const ev = m.ev;
-  if (ev?.op !== "task.update" || ev.link === undefined || state.rejected.has(m.seq) || !quotable(state, ev.link)) return undefined;
+  if (ev?.op !== "task.update" || ev.link === undefined || state.rejected.has(m.seq)) return undefined;
   return state.tasks.get(ev.task)?.owner === me ? ev.link : undefined;
 }
 
@@ -152,8 +169,8 @@ export function handedMessage(m: Message, state: ChannelState, me: string, linke
   const line = deliveredMessage(m, mc, state.trust.get(m.seq), state, me);
   const seq = linkFor(state, me, m);
   if (seq === undefined) return line;
-  const w = wordsAt(state, me, new Map(linked.map((l) => [l.seq, l])), seq);
-  const lines = wordLines(w, "a person wrote ", state, me, now, mc);
+  const w = wordsAt(state, me, new Map(linked.map((l) => [l.seq, l])), seq, LATER);
+  const lines = wordLines(w, LATER, state, me, now, mc);
   return `${line}\n${cut(w, lines, max, mc) ?? `  read #${seq}: ${mc} show ${seq}`}`;
 }
 
@@ -176,20 +193,20 @@ function ownOpen(state: ChannelState, me: string): Frozen<Task>[] {
 interface Entry {
   seq: number;
   tasks: number[];
-  what: string;
+  what: What;
 }
 
 function startEntries(state: ChannelState, me: string): Entry[] {
   const entries = new Map<number, Entry>();
-  const add = (seq: number, task: number, what: string) => {
+  const add = (seq: number, task: number, what: What) => {
     const seen = entries.get(seq);
     if (seen) seen.tasks.push(task);
     else entries.set(seq, { seq, tasks: [task], what });
   };
   for (const t of ownOpen(state, me)) {
     const { request, later } = wordSeqs(state, t);
-    if (request !== undefined) add(request, t.id, "request ");
-    for (const seq of later.toReversed()) add(seq, t.id, "a person wrote ");
+    if (request !== undefined) add(request, t.id, REQUEST);
+    for (const seq of later.toReversed()) add(seq, t.id, LATER);
   }
   return [...entries.values()];
 }
@@ -205,7 +222,7 @@ export function startWords(state: ChannelState, me: string, messages: readonly M
   const first = entries[0]?.tasks[0] ?? old[0];
   if (first === undefined) return null;
   const held = new Map(messages.map((m) => [m.seq, m]));
-  const named = (e: Entry) => `${e.tasks.slice(0, UNDER_NAMED).map(taskId).join(", ")}: ${e.what}`;
+  const named = (e: Entry) => `${e.tasks.slice(0, UNDER_NAMED).map(taskId).join(", ")}: `;
   const foot = (left: readonly Entry[]) => `  not shown here: ${many(left.length)} of people (${mc} task show ${taskId(left[0]!.tasks[0]!)})`;
   const out = [
     START_HEAD,
@@ -218,8 +235,8 @@ export function startWords(state: ChannelState, me: string, messages: readonly M
   for (const e of entries.slice(0, START_SHOWN)) {
     const rest = entries.slice(done + 1);
     const free = max - used - 1 - (rest.length ? foot(rest).length + 1 : 0);
-    const w = wordsAt(state, me, held, e.seq);
-    const text = cut(w, wordLines(w, named(e), state, me, now, mc), done === 0 && rest.length ? Math.floor(free / 2) : free, mc);
+    const w = wordsAt(state, me, held, e.seq, e.what);
+    const text = cut(w, wordLines(w, e.what, state, me, now, mc, named(e)), done === 0 && rest.length ? Math.floor(free / 2) : free, mc);
     if (text === null) break;
     out.push(text);
     used += 1 + text.length;

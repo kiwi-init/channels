@@ -740,7 +740,7 @@ pub fn describe_event_with(
         Some(title) => format!("{} “{title}”", task_id(id)),
         None => task_id(id),
     };
-    let ev_task = || ev.get("task").and_then(Value::as_i64).unwrap_or(0);
+    let ev_task = || crate::checks::safe_integer(ev.get("task")).unwrap_or(0);
     let task = || task_of(ev_task());
     let note = |n: Option<&str>| match n.filter(|n| !n.is_empty()) {
         Some(n) => say("note", &[("note", n)]),
@@ -1461,7 +1461,7 @@ fn describe_update(
             String::new()
         }
     };
-    let id = ev.get("task").and_then(Value::as_i64).unwrap_or(0);
+    let id = crate::checks::safe_integer(ev.get("task")).unwrap_or(0);
     let state_s = str_of(ev, "state");
     let verdict = str_of(ev, "verdict");
     if verdict == Some("approved") && state_s == Some("done") {

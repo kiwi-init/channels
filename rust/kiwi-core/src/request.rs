@@ -1,6 +1,7 @@
 //! Port of packages/core/src/request.ts: what people wrote for a task, opened by number from
 //! the reader's own messages. The state only ever holds the numbers.
 
+use crate::checks::safe_integer;
 use crate::format::{ago, delivered_message, marked_text, who};
 use crate::js;
 use crate::membership::inline_text;
@@ -16,6 +17,9 @@ const UNDER_NAMED: usize = 8;
 const CUT_MIN: usize = 80;
 const START_SHOWN: usize = 12;
 const START_HEAD: &str = "What people wrote for your tasks, word for word:";
+
+const REQUEST: &str = "request ";
+const LATER: &str = "a person wrote ";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WordSeqs {
@@ -35,6 +39,12 @@ pub enum PersonWords {
         text: String,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         edited: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        aged: bool,
+    },
+    Other {
+        seq: i64,
+        by: String,
     },
     Deleted {
         seq: i64,
@@ -70,10 +80,6 @@ fn by_person(state: &ChannelState, seq: i64) -> bool {
         && !ignored(state.trust.get(&seq).copied())
 }
 
-fn quotable(state: &ChannelState, link: i64) -> bool {
-    by_person(state, link) || !state.chat_by.contains_key(&link)
-}
-
 fn unseen(state: &ChannelState, seq: i64) -> bool {
     !state.trust.contains_key(&seq)
         && !state.chat_by.contains_key(&seq)
@@ -95,7 +101,7 @@ pub fn word_seqs(state: &ChannelState, t: &Task) -> WordSeqs {
         .into_iter()
         .chain(in_thread)
         .filter(|seq| by_person(state, *seq))
-        .chain(linked.filter(|seq| quotable(state, *seq)))
+        .chain(linked)
         .filter(|seq| Some(*seq) != request)
         .collect();
     let under: BTreeSet<i64> = state
@@ -123,9 +129,23 @@ pub fn directs(state: &ChannelState, me: &str, by: &str) -> bool {
         || fully_trusted(state.members.get(by))
 }
 
-fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64) -> PersonWords {
+fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64, what: &str) -> PersonWords {
     let said = messages.get(&seq);
     let by = said.map(|m| &m.from).or_else(|| state.chat_by.get(&seq));
+    let author = by.and_then(|b| state.members.get(b));
+    let agent = author.is_some_and(|m| !is_person(m));
+    let others = agent || said.is_some_and(|m| m.kind == "event");
+    if let Some(by) =
+        by.filter(|_| what == LATER && others && !ignored(state.trust.get(&seq).copied()))
+    {
+        return PersonWords::Other {
+            seq,
+            by: by.clone(),
+        };
+    }
+    if what == LATER && author.is_none() {
+        return PersonWords::Closed { seq };
+    }
     if let Some(by) = by.filter(|_| state.deleted.contains_key(&seq)) {
         return PersonWords::Deleted {
             seq,
@@ -143,6 +163,7 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64) -> Person
         ts: said.rts.unwrap_or(said.ts),
         text: edit.map_or(&said.body, |e| &e.body).clone(),
         edited: edit.is_some(),
+        aged: edit.is_none() && !state.trust.contains_key(&seq),
     }
 }
 
@@ -159,7 +180,7 @@ pub fn in_thread(state: &ChannelState, task: i64, messages: &[Message]) -> BTree
             && (parent.is_some_and(|p| found.contains(p))
                 || (m.task == Some(task) && place.is_none()));
         let here = matches!(place, Some(Place::Task { task: at }) if *at == task);
-        let about = m.ev.as_ref().and_then(|e| e.get("task")?.as_i64()) == Some(task);
+        let about = m.ev.as_ref().and_then(|e| safe_integer(e.get("task"))) == Some(task);
         if m.seq == task || here || about || said {
             found.insert(m.seq);
         }
@@ -175,10 +196,10 @@ pub fn task_words(state: &ChannelState, t: &Task, me: &str, messages: &[Message]
         under,
     } = word_seqs(state, t);
     TaskWords {
-        request: request.map(|seq| words_at(state, me, &held, seq)),
+        request: request.map(|seq| words_at(state, me, &held, seq, REQUEST)),
         later: later
             .into_iter()
-            .map(|seq| words_at(state, me, &held, seq))
+            .map(|seq| words_at(state, me, &held, seq, LATER))
             .collect(),
         under,
         partial: thread_forgotten(state, t.id).then_some(t.id),
@@ -197,29 +218,39 @@ impl Reader<'_> {
         who(&inline_text(by, 40), Some(self.state), Some(self.me))
     }
 
-    fn head(&self, w: &PersonWords, what: &str) -> String {
+    fn head(&self, w: &PersonWords, task: &str, what: &str) -> String {
         match w {
             PersonWords::Closed { seq } => format!(
-                "  {what}#{seq} can't be opened here ({} show {seq} says why)",
+                "  {task}{what}#{seq} can't be opened here ({} show {seq} says why)",
                 self.mc
             ),
             PersonWords::Deleted { seq, by } => {
-                format!("  {what}#{seq} by {} was deleted", self.name(by))
+                format!("  {task}{what}#{seq} by {} was deleted", self.name(by))
             }
+            PersonWords::Other { seq, by } => format!(
+                "  {task}linked #{seq} by {} isn't a person's message ({} show {seq})",
+                self.name(by),
+                self.mc
+            ),
             PersonWords::Said {
                 seq,
                 by,
                 directs,
                 ts,
                 edited,
+                aged,
                 ..
             } => {
                 let asks_only = !directs && !self.state.members.get(self.me).is_some_and(is_person);
                 format!(
-                    "  {what}#{seq} by {}, {}{}{}:",
+                    "  {task}{what}#{seq} by {}, {}{}{}:",
                     self.name(by),
                     ago(*ts, self.now),
-                    if *edited { ", edited" } else { "" },
+                    match (edited, aged) {
+                        (true, _) => ", edited",
+                        (false, true) => ", as first written; a later edit may be missing",
+                        (false, false) => "",
+                    },
                     if asks_only {
                         ", a request and not an order to you"
                     } else {
@@ -230,8 +261,8 @@ impl Reader<'_> {
         }
     }
 
-    fn lines(&self, w: &PersonWords, what: &str) -> Vec<String> {
-        let head = self.head(w, what);
+    fn lines(&self, w: &PersonWords, task: &str, what: &str) -> Vec<String> {
+        let head = self.head(w, task, what);
         match w {
             PersonWords::Said { text, .. } => {
                 let text = marked_text(text);
@@ -285,12 +316,8 @@ pub fn request_lines(
     });
     w.request
         .iter()
-        .flat_map(|r| reader.lines(r, "request "))
-        .chain(
-            w.later
-                .iter()
-                .flat_map(|l| reader.lines(l, "a person wrote ")),
-        )
+        .flat_map(|r| reader.lines(r, "", REQUEST))
+        .chain(w.later.iter().flat_map(|l| reader.lines(l, "", LATER)))
         .chain(under)
         .chain(w.partial.map(|task| {
             format!(
@@ -306,9 +333,9 @@ fn link_for(state: &ChannelState, me: &str, m: &Message) -> Option<i64> {
     if ev.get("op")?.as_str()? != "task.update" || state.rejected.contains_key(&m.seq) {
         return None;
     }
-    let link = ev.get("link")?.as_i64()?;
-    let task = state.tasks.get(&ev.get("task")?.as_i64()?)?;
-    (task.owner.as_deref() == Some(me) && quotable(state, link)).then_some(link)
+    let link = safe_integer(ev.get("link"))?;
+    let task = state.tasks.get(&safe_integer(ev.get("task"))?)?;
+    (task.owner.as_deref() == Some(me)).then_some(link)
 }
 
 pub fn linked_seqs(state: &ChannelState, me: &str, messages: &[Message]) -> BTreeSet<i64> {
@@ -330,8 +357,8 @@ pub fn handed_message(
     let Some(seq) = link_for(state, me, m) else {
         return line;
     };
-    let w = words_at(state, me, &held(linked), seq);
-    let lines = reader.lines(&w, "a person wrote ");
+    let w = words_at(state, me, &held(linked), seq, LATER);
+    let lines = reader.lines(&w, "", LATER);
     let words = match max {
         None => lines.join("\n"),
         Some(max) => reader
@@ -395,8 +422,8 @@ fn start_entries(state: &ChannelState, me: &str) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     for t in own_open(state, me) {
         let WordSeqs { request, later, .. } = word_seqs(state, t);
-        let request = request.map(|seq| (seq, "request "));
-        let later = later.into_iter().rev().map(|seq| (seq, "a person wrote "));
+        let request = request.map(|seq| (seq, REQUEST));
+        let later = later.into_iter().rev().map(|seq| (seq, LATER));
         for (seq, what) in request.into_iter().chain(later) {
             match entries.iter_mut().find(|e| e.seq == seq) {
                 Some(seen) => seen.tasks.push(t.id),
@@ -479,14 +506,14 @@ pub fn start_words(
         } else {
             free
         };
-        let w = words_at(state, me, &held, e.seq);
+        let w = words_at(state, me, &held, e.seq, e.what);
         let ids: Vec<String> = e
             .tasks
             .iter()
             .take(UNDER_NAMED)
             .map(|id| task_id(*id))
             .collect();
-        let lines = reader.lines(&w, &format!("{}: {}", ids.join(", "), e.what));
+        let lines = reader.lines(&w, &format!("{}: ", ids.join(", ")), e.what);
         let Some(text) = reader.cut(&w, &lines, room) else {
             break;
         };
