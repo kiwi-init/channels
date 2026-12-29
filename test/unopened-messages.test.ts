@@ -459,6 +459,47 @@ test("a session that had read further leaves no hole when a damaged note has the
   expect(readUnopened(s.roomId)).toEqual([]);
 });
 
+test("a damaged note throws nothing away before the new mark is written", async () => {
+  await s.ownerCh.send("one");
+  const ahead = reader(wren);
+  await ahead.read();
+  const at = join(home, "cache", `${s.roomId}.jsonl`);
+  writeFileSync(`${at}.unopened`, "[[");
+  mkdirSync(join(`${at}.mark`, "full"), { recursive: true });
+  expect(() => loadCache(s.roomId)).toThrow();
+  expect(saved()).toEqual(["one"]);
+  expect(readFileSync(`${at}.unopened`, "utf8")).toBe("[[");
+  rmSync(`${at}.mark`, { recursive: true });
+  const { log, mark } = loadCache(s.roomId);
+  expect(log).toEqual([]);
+  expect(mark).not.toBe(ahead.session.writer.mark);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
+for (const stop of ["before anything is removed", "halfway through the removal"])
+  test(`a stop after the new mark, ${stop}, shuts old sessions out and the next load does it again`, async () => {
+    await s.ownerCh.send("one");
+    const ahead = reader(wren);
+    await ahead.read();
+    const at = join(home, "cache", `${s.roomId}.jsonl`);
+    writeFileSync(`${at}.unopened`, "[[");
+    if (stop === "before anything is removed") writeFileSync(`${at}.mark`, "new");
+    else {
+      rmSync(`${at}.seq`);
+      mkdirSync(join(`${at}.seq`, "full"), { recursive: true });
+      expect(() => loadCache(s.roomId)).toThrow();
+      rmSync(`${at}.seq`, { recursive: true });
+    }
+    const left = saved();
+    await s.ownerCh.send("two");
+    expect(await ahead.read()).toEqual(["one", "two"]);
+    expect(saved()).toEqual(left);
+    expect(readFileSync(`${at}.unopened`, "utf8")).toBe("[[");
+    expect(await reader(finch).read()).toEqual(["one", "two"]);
+    expect(saved()).toEqual(["one", "two"]);
+    expect(readUnopened(s.roomId)).toEqual([]);
+  });
+
 for (const again of ["another agent", "the same name", "another agent, after an older version left the mark,"])
   test(`a session writes nothing any more once its channel was wiped, also when ${again} joins it again`, async () => {
     const paused = (at: "load" | "history") => {

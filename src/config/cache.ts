@@ -215,12 +215,12 @@ function moveAside(path: string, which: readonly ("" | ".base")[]): void {
 }
 
 function removeSaved(path: string): void {
-  for (const end of ["", ".seq", ".base", ".form", ".unopened", ".mark"]) rmSync(path + end, { force: true });
+  for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
 }
 
 export function loadCache(roomId: string): LoadedCache {
   const path = cachePath(roomId);
-  if (!existsSync(path) && !existsSync(`${path}.base`)) return { log: [], base: null, aside: cacheAside(roomId), unopened: readUnopened(roomId) ?? [], mark: readText(`${path}.mark`) };
+  if (["", ".base", ".unopened"].every((end) => !existsSync(path + end))) return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark: readText(`${path}.mark`) };
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
@@ -234,10 +234,10 @@ export function loadCache(roomId: string): LoadedCache {
       if (past.length) putWaiting(path, unopened, past);
       return { ...now, aside: cacheAside(roomId), unopened: [...unopened], mark: readText(`${path}.mark`) };
     }
-    if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
-    removeSaved(path);
     const mark = randomUUID();
     writePrivate(`${path}.mark`, mark);
+    if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
+    removeSaved(path);
     return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark };
   });
 }
@@ -350,6 +350,7 @@ export function forgetCache(roomId: string): boolean {
     const [log, base] = [parseLog(readText(path)).messages, baseAt(`${path}.base`)];
     if (readable(log, base) || (holdsPrivate(log, base) && !ours(path))) moveAside(path, ["", ".base"]);
     removeSaved(path);
+    rmSync(`${path}.mark`, { force: true });
     return asideFiles(roomId).length > 0;
   });
 }
