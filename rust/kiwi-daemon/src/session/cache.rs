@@ -524,6 +524,9 @@ impl Store {
     ) -> Result<BTreeSet<i64>> {
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if self.has_left(room) {
+                return Ok(BTreeSet::new());
+            }
             let mut waiting = read_unopened(&tx, room)?;
             let n = Saved::read(&tx, room)?.base.as_ref().map_or(0, base_n);
             let covered: BTreeSet<i64> = new.range(..=n).map(|(seq, _)| *seq).collect();

@@ -659,6 +659,24 @@ mod tests {
         assert_eq!(ch.noted(), [(4, 1)]);
     }
 
+    #[test]
+    fn nothing_is_noted_for_a_channel_that_was_left_until_a_key_is_back() {
+        let store = Store::memory().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let new = BTreeMap::from([(2, 1)]);
+        let note = || {
+            let covered = store.note_unopened("ROOM", &new, &BTreeSet::new());
+            assert!(covered.unwrap().is_empty());
+            store.unopened("ROOM").unwrap()
+        };
+        assert_eq!(note(), new);
+        store.log_forget(home.path(), "ROOM").unwrap();
+        assert!(note().is_empty());
+        let keys = super::super::people::identity_dir(home.path(), "ROOM");
+        std::fs::create_dir_all(keys).unwrap();
+        assert_eq!(note(), new);
+    }
+
     #[tokio::test]
     async fn the_note_of_the_client_before_this_daemon_is_taken_over() {
         let notes: [(&[u8], Vec<i64>); 4] = [
