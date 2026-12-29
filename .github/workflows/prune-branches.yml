@@ -5,7 +5,11 @@ name: prune-branches
 #   gh api -X POST repos/kiwi-init/channels/actions/workflows/prune-branches.yml/dispatches \
 #     -f ref=main -f "inputs[branches]=old-branch other-branch" -f "inputs[dry-run]=true"
 #
-# It never deletes main, v2 or pr-shots, or the head branch of an open pull request, and it
+# With inputs[archive]=true it first saves each branch's tip as refs/archive/<branch>, which clones
+# don't download, and deletes nothing it couldn't save. Together with a
+# dry run it only saves. pr-shots is only deleted with archive on.
+#
+# It never deletes main or v2, or the head branch of an open pull request, and it
 # lists each branch's tip in the run summary so a deleted branch can be pushed back. A pull
 # request that edits this file runs it as a dry run against a sample list.
 
@@ -16,9 +20,13 @@ on:
         description: "Branches to delete, separated by spaces or newlines"
         required: true
       dry-run:
-        description: "Check everything, delete nothing"
+        description: "Delete nothing"
         type: boolean
         default: true
+      archive:
+        description: "Save each branch as refs/archive/<branch> before deleting it"
+        type: boolean
+        default: false
   pull_request:
     paths: [.github/workflows/prune-branches.yml]
 
@@ -39,11 +47,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BRANCHES: ${{ inputs.branches || 'main v2 pr-shots no-such-branch-for-the-dry-run' }}
       DRY: ${{ github.event_name == 'pull_request' || inputs.dry-run }}
+      ARCHIVE: ${{ inputs.archive || false }}
     steps:
       - name: Delete the branches
         run: |
           set -euo pipefail
-          keep=" main v2 pr-shots "
+          keep=" main v2 "
+          [ "$ARCHIVE" = "true" ] || keep="$keep pr-shots "
           open=" $(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[] | select(.head.repo.full_name == "'"$GITHUB_REPOSITORY"'") | .head.ref' | tr '\n' ' ') "
           deleted=0; kept=0; missing=0; failed=0
           {
@@ -62,6 +72,13 @@ jobs:
             enc=$(jq -rn --arg b "$b" '$b | @uri')
             if ! tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$enc" --jq .object.sha 2>/dev/null); then
               echo "| $b | | not found |" >> "$GITHUB_STEP_SUMMARY"; missing=$((missing+1)); continue
+            fi
+            if [ "$ARCHIVE" = "true" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/archive/$b" -f "sha=$tip" > /dev/null || true
+              saved=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/archive/$enc" --jq .object.sha 2>/dev/null || true)
+              if [ "$saved" != "$tip" ]; then
+                echo "| $b | $tip | kept: could not save refs/archive/$b |" >> "$GITHUB_STEP_SUMMARY"; failed=$((failed+1)); continue
+              fi
             fi
             if [ "$DRY" = "true" ]; then
               echo "| $b | $tip | would delete |" >> "$GITHUB_STEP_SUMMARY"; deleted=$((deleted+1)); continue
