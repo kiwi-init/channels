@@ -703,7 +703,10 @@ fn listen(shared: &Arc<Shared>, out: &Out, id: u64, p: &Value) -> Option<Value> 
 /// A command that acts for a seat a loop holds away reads nothing for it (TS seatRefusal in
 /// the CLI's context): the message the seat's refusal gives. The seat's own hold and bind
 /// verbs answer for themselves, so they're left out.
-async fn held_away_refusal(home: std::path::PathBuf, c: &kiwi_ipc::CmdParams) -> Option<String> {
+pub(crate) async fn held_away_refusal(
+    home: std::path::PathBuf,
+    c: &kiwi_ipc::CmdParams,
+) -> Option<String> {
     if refusal_exempt(c) {
         return None;
     }
@@ -740,16 +743,17 @@ fn seat_refusal(home: &std::path::Path, c: &kiwi_ipc::CmdParams) -> Option<Strin
         .map(|r| super::cmds::talk_stream::refusal_text(r, &alias, &agent))
 }
 
-fn with_private_left(said: String, kept: Result<bool, String>) -> String {
+fn with_private_left(why: &str, said: String, kept: Result<bool, String>) -> String {
     match kept {
         Ok(true) => format!("{said}\n{}", crate::session::people::PRIVATE_LEFT),
-        _ => said,
+        Ok(false) => said,
+        Err(e) => format!("{why}. {e}"),
     }
 }
 
 /// fail.ts: a command the relay answered with "you're gone" (removed, left, closed) forgets
 /// the seat's key (or the whole channel when it was closed) and exits 4 with goneText.
-async fn gone_text(
+pub(crate) async fn gone_text(
     shared: &Shared,
     c: &kiwi_ipc::CmdParams,
     r: Result<Value, crate::Failure>,
@@ -772,7 +776,7 @@ async fn gone_text(
         Some((alias, _)) if closed => {
             let kept = crate::session::people::wipe_channel(&shared.home, &shared.store, alias);
             let said = format!("{}; forgot it on this machine", f.error);
-            with_private_left(said, kept)
+            with_private_left(&f.error, said, kept)
         }
         Some((alias, name)) => {
             let kept =
@@ -782,7 +786,7 @@ async fn gone_text(
                 f.error,
                 kiwi_core::wake::as_option(name)
             );
-            with_private_left(said, kept)
+            with_private_left(&f.error, said, kept)
         }
         None => format!("{}; forgot it on this machine", f.error),
     };

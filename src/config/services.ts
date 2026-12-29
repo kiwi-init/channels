@@ -23,7 +23,7 @@ import {
 } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, loadIdentity, saveIdentity } from "./identities.ts";
+import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
@@ -32,6 +32,7 @@ export interface KeystoreApi {
   readonly config: Effect.Effect<Config>;
   readonly update: (change: (cfg: Config) => void) => Effect.Effect<Config>;
   readonly identity: (name: string, roomId: string) => Effect.Effect<Identity>;
+  readonly keysIn: (roomId: string) => Effect.Effect<Keys>;
   readonly identitiesIn: (roomId: string) => Effect.Effect<string[]>;
   readonly hasIdentity: (name: string, roomId: string) => Effect.Effect<boolean>;
   readonly identitiesNear: (roomId: string) => Effect.Effect<string[]>;
@@ -75,6 +76,7 @@ const fileKeystore: KeystoreApi = {
   config: Effect.sync(loadConfig),
   update: (change) => Effect.sync(() => updateConfig(change)),
   identity: (name, roomId) => Effect.promise(() => loadIdentity(name, roomId)),
+  keysIn: (roomId) => Effect.sync(() => keysIn(roomId)),
   identitiesIn: (roomId) => Effect.sync(() => identitiesIn(roomId)),
   hasIdentity: (name, roomId) => Effect.sync(() => hasIdentity(name, roomId)),
   identitiesNear: (roomId) => Effect.sync(() => identitiesNear(roomId)),
