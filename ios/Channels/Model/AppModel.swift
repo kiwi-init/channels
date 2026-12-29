@@ -470,12 +470,12 @@ final class AppModel {
         try await engine.ask(["op": "answerStep", "code": code, "seq": seq, "reply": reply])
     }
 
-    func approve(_ code: String, task: Int) async throws {
-        try await engine.ask(["op": "approve", "code": code, "task": task])
+    func approve(_ code: String, task: Int, on: ShownView?) async throws {
+        try await engine.ask(["op": "approve", "code": code, "task": task, "on": on?.asked ?? NSNull()])
     }
 
-    func sendBack(_ code: String, task: Int, why: String) async throws {
-        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why])
+    func sendBack(_ code: String, task: Int, why: String, on: ShownView?) async throws {
+        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why, "on": on?.asked ?? NSNull()])
     }
 
     func allow(_ code: String, id: String, allow: Bool) async throws {

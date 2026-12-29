@@ -217,7 +217,7 @@ fun ConversationScreen(
             focus = focus,
             clearReply = { replyTo = null },
             clearAnswer = { answering = null },
-            clearSendBack = { sendingBack = null },
+            setSendBack = { sendingBack = it },
             modifier = Modifier.onFocusChanged { composing = it.hasFocus },
         )
     }

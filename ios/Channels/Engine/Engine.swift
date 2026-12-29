@@ -7,12 +7,14 @@ enum EngineError: LocalizedError {
     case missing
     case refused(String)
     case sent(String)
+    case changed(ChangedView)
     case garbled
 
     var errorDescription: String? {
         switch self {
         case .missing: spoken("The app is missing its engine. Reinstall Channels.")
         case .refused(let why), .sent(let why): why
+        case .changed(let changed): changed.words
         case .garbled: spoken("The engine answered something this app can't read.")
         }
     }
@@ -77,6 +79,9 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { throw EngineError.garbled }
         guard reply["ok"] as? Bool == true else {
+            if let changed = reply["changed"] {
+                throw EngineError.changed(try decoder.decode(ChangedView.self, from: JSONSerialization.data(withJSONObject: changed)))
+            }
             let why = reply["error"] as? String ?? spoken("Something went wrong.")
             throw reply["sent"] as? Bool == true ? EngineError.sent(why) : EngineError.refused(why)
         }

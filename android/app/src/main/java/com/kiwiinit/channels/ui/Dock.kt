@@ -75,12 +75,14 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.MemberView
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Attached
 import com.kiwiinit.channels.model.Buzz
@@ -146,7 +148,7 @@ fun Dock(
     focus: FocusRequester,
     clearReply: () -> Unit,
     clearAnswer: () -> Unit,
-    clearSendBack: () -> Unit,
+    setSendBack: (ReviewView?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tone = Tone.current
@@ -158,6 +160,8 @@ fun Dock(
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(spot)
+    val choosing by rememberUpdatedState(sendingBack)
+    val say = words()
 
     DisposableEffect(spot) {
         val kept = model.draft(spot)
@@ -222,8 +226,8 @@ fun Dock(
             try {
                 var body = text
                 if (review != null) {
-                    model.sendBack(from.code, review.task, text)
-                    clearSendBack()
+                    model.sendBack(from.code, review.task, text, review.on)
+                    setSendBack(null)
                     body = ""
                 } else if (ask != null) {
                     model.answer(from.code, ask.seq, text)
@@ -240,7 +244,9 @@ fun Dock(
                     model.keep(Draft(), from)
                 }
             } catch (e: EngineException) {
-                error = e.message
+                error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
+                val still = choosing
+                if (e is ChangedException && still != null && still.task == e.changed.task) setSendBack(still.copy(on = e.changed.shown))
                 view.buzz(Buzz.Fail)
             }
             sending = false
@@ -249,11 +255,11 @@ fun Dock(
 
     Column(modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         error?.let {
-            Text(stringResource(R.string.not_sent, it), style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
+            Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 8.dp))
         }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
         if (sendingBack != null) {
-            Bar(Icons.AutoMirrored.Filled.Reply, tone.decide, stringResource(R.string.send_back_task, taskLabel(sendingBack.task)), sendingBack.title, clearSendBack)
+            Bar(Icons.AutoMirrored.Filled.Reply, tone.decide, stringResource(R.string.send_back_task, taskLabel(sendingBack.task)), sendingBack.title) { setSendBack(null) }
         } else if (answering != null) {
             Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, clearAnswer)
         } else if (replyTo != null) {

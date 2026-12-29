@@ -688,6 +688,8 @@ struct ReviewCard: View {
     @State private var approving = false
     @State private var failed: String?
 
+    private var shown: String? { review.shown(room) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Ready for your review")
@@ -696,7 +698,10 @@ struct ReviewCard: View {
                 .padding(.bottom, 4)
             (Text(taskLabel(review.task)).foregroundStyle(Tone.ink3) + Text(" \(review.title)").foregroundStyle(Tone.ink))
                 .type(.body)
-                .padding(.bottom, 10)
+                .padding(.bottom, shown == nil ? 10 : 2)
+            if let shown {
+                Text(shown).type(.meta).foregroundStyle(Tone.ink3).padding(.bottom, 10)
+            }
             Rectangle().fill(Tone.line).frame(height: 0.5)
             Button(action: approve) {
                 HStack(spacing: 10) {
@@ -747,8 +752,11 @@ struct ReviewCard: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         Task {
             do {
-                try await model.approve(room.code, task: review.task)
+                try await model.approve(room.code, task: review.task, on: review.on)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch EngineError.changed(let changed) {
+                failed = changed.words
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             } catch EngineError.sent(let why) {
                 failed = why
                 UINotificationFeedbackGenerator().notificationOccurred(.error)

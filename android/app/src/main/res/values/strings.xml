@@ -112,6 +112,16 @@
     <string name="send_back_more">Send back…</string>
     <string name="send_back_task">Send back %1$s</string>
     <string name="send_failed">Couldn\'t send · Try again</string>
+    <string name="changed_unsent">Nothing was sent.</string>
+    <string name="changed_refused">It was sent, but the channel refused it.</string>
+    <string name="changed_new">%1$s has only just appeared here.</string>
+    <string name="changed_owner">%1$s was reassigned and is now with %2$s.</string>
+    <string name="changed_round">%1$s is now in round %2$d at %3$s.</string>
+    <string name="changed_no_round">%1$s has no open review now.</string>
+    <string name="changed_again">Check it and press again.</string>
+    <string name="round_at">round %1$d at %2$s</string>
+    <string name="nobody">nobody</string>
+    <string name="no_commit">no commit</string>
     <string name="share">Share</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_in_browser">Sign in in your browser</string>

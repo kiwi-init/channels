@@ -71,6 +71,7 @@ struct Dock: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var error: String?
+    @State private var answered: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var choosing = false
     @State private var attached: [Attached] = []
@@ -97,6 +98,9 @@ struct Dock: View {
             if let error {
                 Text("Not sent: \(error)").type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
+            if let answered {
+                Text(answered).type(.meta).foregroundStyle(Tone.alert).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+            }
             if !mentionable.isEmpty { mentions }
             if let sendingBack {
                 bar("arrowshape.turn.up.left.fill", Tone.decide, spoken("Send back \(taskLabel(sendingBack.task))"), sendingBack.title) { self.sendingBack = nil }
@@ -120,6 +124,7 @@ struct Dock: View {
         .onChange(of: spot) { old, new in
             model.keep(Draft(text: draft, attached: attached), old.code, old.place)
             error = nil
+            answered = nil
             restore(new)
         }
         .onChange(of: draft) { _, now in
@@ -324,12 +329,14 @@ struct Dock: View {
             clear(sent: text, spot)
             replyTo = nil
             error = nil
+            answered = nil
             Haptic.tap()
             AudioServicesPlaySystemSound(1004)
             return
         }
         sending = true
         error = nil
+        answered = nil
         Haptic.tap()
         let from = spot
         let typed = draft
@@ -345,7 +352,7 @@ struct Dock: View {
             var unsent = typed
             do {
                 if let review {
-                    try await model.sendBack(from.code, task: review.task, why: text)
+                    try await model.sendBack(from.code, task: review.task, why: text, on: review.on)
                     if sendingBack?.task == review.task { sendingBack = nil }
                     unsent = ""
                 } else if let ask {
@@ -354,6 +361,13 @@ struct Dock: View {
                     unsent = ""
                 }
                 if !pictures.isEmpty { try await model.send(from, unsent.isEmpty ? "" : text, re: quoting?.seq, pictures: pictures) }
+            } catch EngineError.changed(let changed) {
+                answered = changed.words
+                if sendingBack?.task == changed.task { sendingBack?.on = changed.shown }
+                putBack(Draft(text: unsent, attached: photos), quoting, from)
+            } catch EngineError.sent(let why) {
+                answered = why
+                putBack(Draft(text: unsent, attached: photos), quoting, from)
             } catch {
                 Trouble.note("send from the composer", error)
                 self.error = error.localizedDescription

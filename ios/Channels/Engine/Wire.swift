@@ -132,14 +132,68 @@ struct AskView: Codable, Sendable, Hashable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 }
 
+struct ShownView: Codable, Sendable, Hashable {
+    let seen: Int
+    let round: Int?
+    let at: String?
+
+    var words: String? { round.map { spoken("round \($0) at \(commitWords(at))") } }
+
+    var asked: [String: Any] {
+        var fields: [String: Any] = ["seen": seen]
+        fields["round"] = round
+        fields["at"] = at
+        return fields
+    }
+}
+
+struct NewsView: Codable, Sendable, Hashable {
+    let kind: String
+    let name: String?
+    let round: Int?
+    let at: String?
+
+    func words(_ task: String) -> String {
+        if kind == "new" { return spoken("\(task) has only just appeared here.") }
+        if kind == "owner" { return spoken("\(task) was reassigned and is now with \(name ?? spoken("nobody")).") }
+        if let round { return spoken("\(task) is now in round \(round) at \(commitWords(at)).") }
+        return spoken("\(task) has no open review now.")
+    }
+}
+
+struct ChangedView: Codable, Sendable, Hashable {
+    let task: Int
+    let sent: Bool
+    let news: [NewsView]
+    let shown: ShownView?
+
+    var words: String {
+        let start = sent ? spoken("It was sent, but the channel refused it.") : spoken("Nothing was sent.")
+        return ([start] + news.map { $0.words(taskLabel(task)) } + [spoken("Check it and press again.")]).joined(separator: " ")
+    }
+}
+
+private func commitWords(_ at: String?) -> String {
+    guard let at else { return spoken("no commit") }
+    return at.count == 40 && at.allSatisfy(\.isHexDigit) ? String(at.prefix(9)) : at
+}
+
 struct ReviewView: Codable, Sendable, Hashable, Identifiable {
     let task: Int
     let title: String
     let by: String?
     let at: Double
+    var owner: String? = nil
+    var on: ShownView? = nil
 
     var id: Int { task }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+    func shown(_ room: RoomView) -> String? {
+        guard let on else { return nil }
+        let words = [owner.map { room.display($0) }, on.words].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
 }
 
 struct NeedView: Codable, Sendable, Hashable, Identifiable {

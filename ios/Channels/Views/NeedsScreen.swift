@@ -66,15 +66,15 @@ struct NeedsScreen: View {
                     NavigationLink {
                         ReviewDetail(review: review, room: room, open: open)
                     } label: {
-                        NeedsRow(face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at)
+                        NeedsRow(face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at, shown: review.shown(room))
                     }
                     .bare()
                     .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task) } }
+                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task, on: review.on) } }
                             .tint(.green)
                     }
                     .contextMenu {
-                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task) } }
+                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task, on: review.on) } }
                         Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
                     }
                 }
@@ -123,6 +123,7 @@ private struct NeedsRow: View {
     let kind: String
     let text: String
     let at: Double
+    var shown: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -141,6 +142,9 @@ private struct NeedsRow: View {
                         .fixedSize()
                 }
                 Text(text).type(.ui).foregroundStyle(Tone.ink).lineLimit(3)
+                if let shown {
+                    Text(shown).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2)
+                }
             }
         }
         .padding(.vertical, 2)
@@ -320,21 +324,26 @@ private struct ReviewDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var doing = Doing()
     @State private var why = ""
+    @State private var started: ShownView?
+    @State private var told: ShownView?
 
     var body: some View {
         Form {
             Section {
                 Text(review.title).type(.body, .semibold)
+                if let shown = review.shown(room) {
+                    Text(shown).type(.meta).foregroundStyle(Tone.ink3)
+                }
             } header: {
                 Text([taskLabel(review.task), review.by.map { spoken("by \(room.display($0))") }].compactMap { $0 }.joined(separator: " · "))
             }
             Section {
-                Button("Approve") { act($doing, dismiss) { try await model.approve(room.code, task: review.task) } }.disabled(doing.busy)
+                Button("Approve") { act($doing, dismiss) { try await decide { try await model.approve(room.code, task: review.task, on: told ?? review.on) } } }.disabled(doing.busy)
             }
             Section {
                 TextField("What needs to change", text: $why, axis: .vertical)
                 Button("Send Back", role: .destructive) {
-                    act($doing, dismiss) { try await model.sendBack(room.code, task: review.task, why: why) }
+                    act($doing, dismiss) { try await decide { try await model.sendBack(room.code, task: review.task, why: why, on: told ?? started) } }
                 }
                 .disabled(doing.busy || why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
@@ -348,6 +357,17 @@ private struct ReviewDetail: View {
         }
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: why.isEmpty) { _, empty in started = empty ? nil : review.on }
+        .onChange(of: review.on) { _, now in if told != now { told = nil } }
+    }
+
+    private func decide(_ go: () async throws -> Void) async throws {
+        do {
+            try await go()
+        } catch EngineError.changed(let changed) {
+            told = changed.shown
+            throw EngineError.changed(changed)
+        }
     }
 }
 

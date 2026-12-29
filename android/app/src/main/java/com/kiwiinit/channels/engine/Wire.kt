@@ -128,11 +128,36 @@ data class AskView(
 }
 
 @Serializable
+data class ShownView(
+    val seen: Int,
+    val round: Int? = null,
+    val at: String? = null,
+)
+
+@Serializable
+data class NewsView(
+    val kind: String,
+    val name: String? = null,
+    val round: Int? = null,
+    val at: String? = null,
+)
+
+@Serializable
+data class ChangedView(
+    val task: Int,
+    val sent: Boolean,
+    val news: List<NewsView>,
+    val shown: ShownView? = null,
+)
+
+@Serializable
 data class ReviewView(
     val task: Int,
     val title: String,
     val by: String? = null,
     val at: Double,
+    val owner: String? = null,
+    val on: ShownView? = null,
 ) {
     val millis: Long get() = at.toLong()
 }

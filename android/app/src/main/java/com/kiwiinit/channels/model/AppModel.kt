@@ -27,6 +27,7 @@ import com.kiwiinit.channels.engine.EnrollStart
 import com.kiwiinit.channels.engine.MessageView
 import com.kiwiinit.channels.engine.Push
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.StepOutcome
 import com.kiwiinit.channels.engine.wire
 import java.io.File
@@ -50,6 +51,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -454,23 +456,25 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun approve(code: String, task: Int) {
+    suspend fun approve(code: String, task: Int, on: ShownView?) {
         ask(
             buildJsonObject {
                 put("op", "approve")
                 put("code", code)
                 put("task", task)
+                put("on", wire.encodeToJsonElement(on))
             },
         )
     }
 
-    suspend fun sendBack(code: String, task: Int, why: String) {
+    suspend fun sendBack(code: String, task: Int, why: String, on: ShownView?) {
         ask(
             buildJsonObject {
                 put("op", "sendBack")
                 put("code", code)
                 put("task", task)
                 put("why", why)
+                put("on", wire.encodeToJsonElement(on))
             },
         )
     }

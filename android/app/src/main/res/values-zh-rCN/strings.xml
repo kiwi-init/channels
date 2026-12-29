@@ -112,6 +112,16 @@
     <string name="send_back_more">退回…</string>
     <string name="send_back_task">退回 %1$s</string>
     <string name="send_failed">发送失败 · 重试</string>
+    <string name="changed_unsent">没有发送任何内容。</string>
+    <string name="changed_refused">已发送，但被频道拒绝。</string>
+    <string name="changed_new">%1$s 刚刚出现在这里。</string>
+    <string name="changed_owner">%1$s 已重新分配，现在由 %2$s 负责。</string>
+    <string name="changed_round">%1$s 现在是第 %2$d 轮，提交 %3$s。</string>
+    <string name="changed_no_round">%1$s 现在没有进行中的审核。</string>
+    <string name="changed_again">请查看后再按一次。</string>
+    <string name="round_at">第 %1$d 轮，提交 %2$s</string>
+    <string name="nobody">无人</string>
+    <string name="no_commit">无提交</string>
     <string name="share">分享</string>
     <string name="sign_in">登录</string>
     <string name="sign_in_browser">在浏览器中登录</string>

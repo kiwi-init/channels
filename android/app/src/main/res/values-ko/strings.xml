@@ -112,6 +112,16 @@
     <string name="send_back_more">반려…</string>
     <string name="send_back_task">%1$s 반려</string>
     <string name="send_failed">보내지 못함 · 다시 시도</string>
+    <string name="changed_unsent">아무것도 보내지 않았습니다.</string>
+    <string name="changed_refused">보냈지만 채널이 거부했습니다.</string>
+    <string name="changed_new">%1$s이(가) 방금 여기에 나타났습니다.</string>
+    <string name="changed_owner">%1$s이(가) 다시 배정되어 현재 담당은 %2$s입니다.</string>
+    <string name="changed_round">%1$s은(는) 현재 %3$s의 %2$d 라운드입니다.</string>
+    <string name="changed_no_round">%1$s에 현재 열린 리뷰가 없습니다.</string>
+    <string name="changed_again">확인한 뒤 다시 누르세요.</string>
+    <string name="round_at">%2$s의 %1$d 라운드</string>
+    <string name="nobody">없음</string>
+    <string name="no_commit">커밋 없음</string>
     <string name="share">공유</string>
     <string name="sign_in">로그인</string>
     <string name="sign_in_browser">브라우저에서 로그인</string>

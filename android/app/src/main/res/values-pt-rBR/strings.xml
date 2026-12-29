@@ -112,6 +112,16 @@
     <string name="send_back_more">Devolver…</string>
     <string name="send_back_task">Devolver %1$s</string>
     <string name="send_failed">Não deu para enviar · Tentar de novo</string>
+    <string name="changed_unsent">Nada foi enviado.</string>
+    <string name="changed_refused">Foi enviado, mas o canal recusou.</string>
+    <string name="changed_new">%1$s acabou de aparecer aqui.</string>
+    <string name="changed_owner">%1$s foi reatribuída e agora está com %2$s.</string>
+    <string name="changed_round">%1$s agora está na rodada %2$d em %3$s.</string>
+    <string name="changed_no_round">%1$s não tem revisão aberta agora.</string>
+    <string name="changed_again">Confira e toque de novo.</string>
+    <string name="round_at">rodada %1$d em %2$s</string>
+    <string name="nobody">ninguém</string>
+    <string name="no_commit">nenhum commit</string>
     <string name="share">Compartilhar</string>
     <string name="sign_in">Entrar</string>
     <string name="sign_in_browser">Entre no seu navegador</string>

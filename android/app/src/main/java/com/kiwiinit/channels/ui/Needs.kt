@@ -51,16 +51,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kiwiinit.channels.engine.AskView
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.NeedView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.SentException
+import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.TaskView
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Buzz
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
+import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
 import kotlinx.coroutines.launch
@@ -273,6 +276,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
     var busy by remember(review.task) { mutableStateOf(false) }
     var failed by remember(review.task) { mutableStateOf<String?>(null) }
     var why by remember(review.task) { mutableStateOf<String?>(null) }
+    var started by remember(review.task) { mutableStateOf<ShownView?>(null) }
 
     fun act(work: suspend () -> Unit) {
         busy = true
@@ -284,7 +288,8 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                 why = null
                 view.buzz(Buzz.Done)
             } catch (e: EngineException) {
-                failed = if (e is SentException) e.message else unsent
+                failed = if (e is SentException || e is ChangedException) e.message else unsent
+                if (e is ChangedException) started = e.changed.shown
                 view.buzz(Buzz.Fail)
             }
             busy = false
@@ -312,6 +317,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        shownWords(words(), room, review)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = tone.ink3) }
         Text(stringResource(R.string.review_lead), style = MaterialTheme.typography.bodySmall, color = tone.ink3)
         val writing = why
         if (writing == null) {
@@ -319,7 +325,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                 Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(tone.wash2)
-                    .clickable(enabled = !busy) { act { model.approve(room.code, review.task) } }
+                    .clickable(enabled = !busy) { act { model.approve(room.code, review.task, review.on) } }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -331,7 +337,10 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                     stringResource(R.string.send_back),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) { why = "" }.padding(vertical = 6.dp, horizontal = 4.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                        started = review.on
+                        why = ""
+                    }.padding(vertical = 6.dp, horizontal = 4.dp),
                 )
                 Spacer(Modifier.weight(1f))
                 OpenLink("open-review-${review.task}") { open(Spot(room.code, "task:${review.task}")) }
@@ -352,7 +361,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                     },
                 )
                 FilledIconButton(
-                    onClick = { act { model.sendBack(room.code, review.task, writing.trim()) } },
+                    onClick = { act { model.sendBack(room.code, review.task, writing.trim(), started) } },
                     enabled = writing.isNotBlank() && !busy,
                     modifier = Modifier.size(40.dp),
                 ) {

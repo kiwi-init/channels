@@ -6,17 +6,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.kiwiinit.channels.engine.ChangedException
+import com.kiwiinit.channels.engine.ChangedView
 import com.kiwiinit.channels.engine.EngineException
+import com.kiwiinit.channels.engine.NewsView
 import com.kiwiinit.channels.engine.SentException
+import com.kiwiinit.channels.engine.ShownView
+import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Spot
+import com.kiwiinit.channels.model.Words
+import com.kiwiinit.channels.model.changedWords
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
 import com.kiwiinit.channels.ui.NeedsList
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -78,6 +93,68 @@ class ReviewTest {
         compose.onNodeWithText(UNSENT).assertExists()
     }
 
+    @Test
+    fun aReviewShowsItsOwnerRoundAndCommitAndHandsThemBack() {
+        val asked = mutableListOf<JsonObject>()
+        val model = numbered { asked += it }
+        show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
+        compose.onNodeWithText("Android Builder · round 1 at aaaaaaaaa").assertExists()
+        press("review-round-thread")
+        assertEquals(listOf(shown(1, "a")), asked.filter { "on" in it }.map { it["on"] })
+    }
+
+    @Test
+    fun aChangedReviewSaysWhatChangedInTheThread() {
+        val model = numbered { throw changed() }
+        show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
+        press("review-changed-thread")
+        compose.onNodeWithText(CHANGED).assertExists()
+        compose.onNodeWithText(UNSENT).assertDoesNotExist()
+    }
+
+    @Test
+    fun sendingBackCountsForTheRoundItWasWrittenAboutAndThenForTheOneTheAnswerNamed() {
+        val asked = mutableListOf<JsonObject>()
+        val model = numbered {
+            asked += it
+            if (asked.size == 1) throw changed()
+        }
+        show { NeedsList(model) {} }
+        compose.onNodeWithText("Send back").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("add a test")
+        model.rooms[DEV] = model.rooms.getValue(DEV).let { room -> room.copy(reviews = room.reviews.map { it.copy(on = ShownView(90, 2, "b".repeat(40))) }) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Send back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(CHANGED).assertExists()
+        compose.onRoot().captureRoboImage("build/screens/review-changed-needs.png")
+        compose.onNodeWithContentDescription("Send back").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(shown(1, "a"), shown(2, "b")), asked.map { it["on"] })
+    }
+
+    private fun shown(round: Int, commit: String): JsonObject = buildJsonObject {
+        put("seen", if (round == 1) 41 else 90)
+        put("round", round)
+        put("at", commit.repeat(40))
+    }
+
+    private fun changed(): ChangedException {
+        val news = listOf(NewsView("owner", name = "Mac Builder"), NewsView("round", round = 2, at = "b".repeat(40)))
+        val changed = ChangedView(543, sent = false, news = news, shown = ShownView(90, 2, "b".repeat(40)))
+        return ChangedException(changedWords(Words(RuntimeEnvironment.getApplication().resources), changed), changed)
+    }
+
+    private fun numbered(calls: (JsonObject) -> Unit): AppModel {
+        val model = sample(RuntimeEnvironment.getApplication()) {
+            calls(it)
+            JsonNull
+        }
+        val room = model.rooms.getValue(DEV)
+        model.rooms[DEV] = room.copy(asks = emptyList(), reviews = room.reviews.map { it.copy(owner = "hearty-badger", on = ShownView(41, 1, "a".repeat(40))) })
+        return model
+    }
+
     private fun press(shot: String) {
         compose.onNodeWithText("Approve").performClick()
         compose.waitForIdle()
@@ -106,6 +183,7 @@ class ReviewTest {
 
     private companion object {
         const val REFUSED = "T543 wasn't approved: round 1 of T543 isn't the open one: round 2 is"
+        const val CHANGED = "Nothing was sent. T543 was reassigned and is now with Mac Builder. T543 is now in round 2 at bbbbbbbbb. Check it and press again."
         const val UNSENT = "Couldn't send · Try again"
     }
 }

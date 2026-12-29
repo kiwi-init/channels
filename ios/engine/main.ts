@@ -18,6 +18,7 @@ import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
+import { ChangedError } from "./decide.ts";
 import { Room, SentError } from "./room.ts";
 import type { Ask, BookJoin, EnrollStart, Fetched, HiddenSeat, Push, Reply, RoomView, Saved } from "./wire.ts";
 
@@ -778,9 +779,9 @@ async function handle(ask: Ask): Promise<unknown> {
     case "react":
       return room(ask.code).react(ask.seq, ask.emoji);
     case "approve":
-      return room(ask.code).approve(ask.task);
+      return room(ask.code).approve(ask.task, ask.on);
     case "sendBack":
-      return room(ask.code).sendBack(ask.task, ask.why);
+      return room(ask.code).sendBack(ask.task, ask.why, ask.on);
     case "allow":
       return room(ask.code).allow(ask.id, ask.allow);
     case "letIn":
@@ -822,7 +823,7 @@ async function ask(json: string): Promise<string> {
   try {
     reply = { ok: true, value: (await handle(JSON.parse(json) as Ask)) ?? null };
   } catch (e) {
-    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError };
+    reply = { ok: false, error: withoutPurchaseLinks(e instanceof Error ? e.message : String(e)), sent: e instanceof SentError, ...(e instanceof ChangedError ? { changed: e.changed } : {}) };
   }
   return JSON.stringify(reply);
 }
