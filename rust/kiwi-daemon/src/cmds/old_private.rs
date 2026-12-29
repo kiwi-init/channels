@@ -7,13 +7,25 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const HOW: &str = "kiwi doctor --old-private --delete";
+const NOT_AN_AGENT: &str = "an agent can't delete old private messages: ask the person to run kiwi doctor --old-private --delete";
+const WHY: &str =
+    "Kiwi can't be sure that the relay still has all of these, so this may be the only copy.";
+const BY_ITSELF: &str = "In a channel you are still in, Kiwi removes them by itself once it has loaded all of them again.";
 
-pub fn answer(home: &Path, store: &Store, c: &CmdParams) -> Out {
-    let copies = store.copies(home).map_err(|e| fail(e.to_string()))?;
-    let names = channel_names(home);
-    if c.args.get("delete").and_then(Value::as_bool) != Some(true) {
-        let asking = c.args.get("asking").and_then(Value::as_bool) == Some(true);
-        return done(listed(&copies, &names, asking), view(&copies, &names));
+pub fn answer(home: &Path, store: &Store, c: &CmdParams, by_agent: bool) -> Out {
+    let said = |k: &str| c.args.get(k).and_then(Value::as_bool) == Some(true);
+    let (delete, asking) = (said("delete"), said("asking"));
+    if by_agent && (delete || asking) {
+        return Err(fail(NOT_AN_AGENT));
+    }
+    if !delete {
+        let copies = store.copies(home).map_err(fail)?;
+        let names = channel_names(home);
+        let mut shown = view(&copies, &names);
+        if !by_agent {
+            shown["mark"] = json!(copies.mark);
+        }
+        return done(listed(&copies, &names, asking), shown);
     }
     let Some(shown) = c.args.get("shown").and_then(Value::as_str) else {
         return Err(fail(format!(
@@ -60,7 +72,7 @@ fn view(copies: &Copies, names: &BTreeMap<String, String>) -> Value {
             })
         })
         .collect();
-    json!({ "copies": list, "mark": copies.mark })
+    json!({ "copies": list })
 }
 
 fn day(ms: i64) -> Option<String> {
@@ -90,8 +102,7 @@ fn listed(copies: &Copies, names: &BTreeMap<String, String>, asking: bool) -> St
     }
     let mut lines = vec!["Old private messages set aside on this computer:".to_string()];
     lines.extend(copies.rooms.iter().map(|r| row(r, names)));
-    lines
-        .push("Kiwi couldn't load them again from the relay, so this may be the only copy.".into());
+    lines.extend([WHY.to_string(), BY_ITSELF.to_string()]);
     if !asking {
         lines.push(format!("To delete them for good: {HOW}"));
     }
@@ -145,13 +156,17 @@ mod tests {
         }
 
         fn run(&self, args: Value) -> Out {
+            self.run_by(args, false)
+        }
+
+        fn run_by(&self, args: Value, agent: bool) -> Out {
             let args: Map<String, Value> = args.as_object().cloned().unwrap();
             let c = CmdParams {
                 path: vec!["doctor".into()],
                 args,
                 ..CmdParams::default()
             };
-            answer(self.home.path(), &self.store, &c)
+            answer(self.home.path(), &self.store, &c, agent)
         }
 
         fn list(&self) -> Value {
@@ -217,6 +232,96 @@ mod tests {
         assert!(!k.store.log_aside("R1").unwrap());
         assert_eq!(k.store.log_last("R1").unwrap(), 9);
         assert!(k.home.path().join("cache/R3.jsonl").exists());
+    }
+
+    #[test]
+    fn an_agent_sees_the_list_but_can_never_delete() {
+        let k = Kept::with_copies();
+        let seen = k.run_by(json!({"oldPrivate": true}), true).unwrap();
+        assert_eq!(seen["data"]["copies"].as_array().unwrap().len(), 2);
+        assert!(seen["data"].get("mark").is_none());
+        let mark = k.list()["data"]["mark"].clone();
+        for args in [
+            json!({"oldPrivate": true, "asking": true}),
+            json!({"oldPrivate": true, "delete": true}),
+            json!({"oldPrivate": true, "delete": true, "shown": mark}),
+        ] {
+            let refused = k.run_by(args, true).unwrap_err();
+            assert!(refused.error.contains("ask the person to run"));
+        }
+        assert!(k.aside_file().exists() && k.on_disk());
+    }
+
+    fn deletes_all(k: &Kept) {
+        assert_eq!(k.list()["data"]["copies"].as_array().unwrap().len(), 1);
+        assert!(k.on_disk());
+        let mark = k.list()["data"]["mark"].clone();
+        k.run(json!({"oldPrivate": true, "delete": true, "shown": mark}))
+            .unwrap();
+        assert!(k.list()["data"]["copies"].as_array().unwrap().is_empty());
+    }
+
+    fn private(seq: i64, body: &str) -> Value {
+        json!({"seq": seq, "id": format!("{seq} {body}"), "ts": seq, "body": body, "sealed": {"room": "r", "n": 1}})
+    }
+
+    #[test]
+    fn a_copy_set_aside_after_a_damaged_note_can_be_deleted() {
+        let k = Kept::new();
+        k.store.log_append("R1", &[private(1, SECRET)]).unwrap();
+        k.store
+            .with(|db| {
+                db.execute_batch(
+                    "INSERT INTO docs (ns, key, value, updated) VALUES ('log-unopened', 'R1', '[[', 1)",
+                )
+            })
+            .unwrap();
+        assert!(k.store.log_load(k.home.path(), "R1").unwrap().aside);
+        deletes_all(&k);
+        assert!(!k.on_disk());
+    }
+
+    #[test]
+    fn a_copy_set_aside_because_two_versions_differ_can_be_deleted() {
+        let k = Kept::new();
+        k.store
+            .log_append("R1", &[private(1, SECRET), private(2, "same")])
+            .unwrap();
+        let rows = [private(1, "other words"), private(2, "same")];
+        assert!(
+            k.store
+                .log_change("R1", crate::session::cache::Change::Merge { rows: &rows })
+                .unwrap()
+        );
+        deletes_all(&k);
+        assert!(!k.on_disk());
+        assert_eq!(k.store.log_read(k.home.path(), "R1").unwrap(), rows);
+    }
+
+    #[test]
+    fn agents_that_write_meanwhile_lose_nothing() {
+        let k = Kept::with_copies();
+        let mark = k.list()["data"]["mark"].clone();
+        std::thread::scope(|s| {
+            for agent in 0..4 {
+                let store = k.store.clone();
+                s.spawn(move || {
+                    for seq in 1..=100 {
+                        let row = json!({"seq": seq, "body": "said meanwhile"});
+                        store.log_append(&format!("W{agent}"), &[row]).unwrap();
+                    }
+                });
+            }
+            k.run(json!({"oldPrivate": true, "delete": true, "shown": mark}))
+                .unwrap();
+        });
+        for agent in 0..4 {
+            let kept = k
+                .store
+                .log_read(k.home.path(), &format!("W{agent}"))
+                .unwrap();
+            assert_eq!(kept.len(), 100);
+        }
     }
 
     #[test]

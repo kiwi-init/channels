@@ -319,13 +319,14 @@ const words = {
   "settings.agents.check.failed": "kiwi doctor didn't answer. Run it in a terminal to see why: {command}",
   "settings.agents.old.private": "Old private messages",
   "settings.agents.old.private.hint": {
-    one: "{count} message set aside on this computer. Kiwi couldn't load it again.",
-    other: "{count} messages set aside on this computer. Kiwi couldn't load them again.",
+    one: "{count} message set aside on this computer. It may be the only copy.",
+    other: "{count} messages set aside on this computer. This may be the only copy.",
   },
-  "settings.agents.old.private.hint.summary": "A summary is set aside on this computer. Kiwi couldn't load the messages again.",
+  "settings.agents.old.private.hint.summary": "A summary is set aside on this computer. It may be the only copy.",
   "settings.agents.old.private.delete": "Delete",
   "settings.agents.old.private.title": "Delete old private messages?",
-  "settings.agents.old.private.sub": "Kiwi couldn't load these again from the relay, so this may be the only copy. Deleting them can't be undone.",
+  "settings.agents.old.private.sub":
+    "Kiwi can't be sure that the relay still has all of these, so this may be the only copy. In a channel you're still in, Kiwi removes them by itself once it has loaded all of them again. Deleting them now can't be undone, and can take a moment.",
   "settings.agents.old.private.confirm": "Delete for good",
   "settings.agents.old.private.count": { one: "{count} message", other: "{count} messages" },
   "settings.agents.old.private.summary": "a summary",

@@ -2603,6 +2603,18 @@ pub(crate) mod tests {
             }
             let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
             assert!(aside.contains(PRIVATE_ASK));
+
+            let mut open = r.session(&r.inside);
+            open.state(&store, 50_000).await.unwrap();
+            let before = store.log_read(&open.home, "ROOM").unwrap();
+            let mark = store.copies(&open.home).unwrap().mark;
+            assert!(store.delete_copies(&open.home, &mark).unwrap());
+            open.look_again();
+            let view = open.state(&store, 50_000).await.unwrap();
+            clean(&view);
+            assert_ne!(open.missing_private(), Some(PRIVATE_KEPT));
+            assert_eq!(store.log_read(&open.home, "ROOM").unwrap(), before);
+            assert!(store.doc("log-aside", "ROOM").unwrap().is_none());
             r.server.abort();
         }
     }

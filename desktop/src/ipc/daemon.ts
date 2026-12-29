@@ -14,6 +14,7 @@ import { launcherArgs, onlyArgs, readLauncherSet, readUpChoices, readUpOutcomes,
 const BRING_BACK_MS = 10 * 60_000;
 const PLAN_MS = 60_000;
 const REPORTS_MS = 15_000;
+const COMPACT_MS = 120_000;
 const START_MS = 60_000;
 const STOP_MS = 30_000;
 
@@ -70,7 +71,7 @@ export function daemonCalls(
     deleteOldPrivate: async (mark) => {
       const argv = oldPrivateArgs(mark);
       if (!argv) throw new Error("look at the old private messages before deleting them");
-      return readOldPrivateGone((await runKiwi(argv, REPORTS_MS)).stdout);
+      return readOldPrivateGone((await runKiwi(argv, COMPACT_MS)).stdout);
     },
     bringBack: async () => readUpOutcomes((await runKiwi(["up", "--json"], BRING_BACK_MS)).stdout),
     upPlan: async () => readUpOutcomes((await runKiwi(["up", "--dry-run", "--json"], PLAN_MS)).stdout),

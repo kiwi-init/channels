@@ -442,6 +442,7 @@ fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+const COMPACT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
     if json {
@@ -467,7 +468,7 @@ fn doctor_answer(params: &CmdParams, alone: &Alone) -> Answer {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
-    match client::Conn::open(Some(ANSWER_WAIT)).and_then(|mut c| c.call("cmd", &body)) {
+    match client::Conn::open(Some(COMPACT_WAIT)).and_then(|mut c| c.call("cmd", &body)) {
         Err(client::Error::NoDaemon(_)) => (alone.cmd)(&client::home(), params),
         other => other,
     }
@@ -497,7 +498,7 @@ fn delete_old_private(
     if copies.is_empty() {
         return Ok(0);
     }
-    print!("Delete them for good? This can't be undone. [y/N] ");
+    print!("Delete them for good? This can't be undone, and can take a moment. [y/N] ");
     let _ = std::io::stdout().flush();
     let mut said = String::new();
     if std::io::stdin().read_line(&mut said).is_err() || !says_yes(&said) {

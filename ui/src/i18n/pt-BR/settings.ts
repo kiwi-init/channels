@@ -321,13 +321,14 @@ export default {
   "settings.agents.check.failed": "O kiwi doctor não respondeu. Rode no terminal para ver por quê: {command}",
   "settings.agents.old.private": "Mensagens privadas antigas",
   "settings.agents.old.private.hint": {
-    one: "{count} mensagem guardada à parte neste computador. O Kiwi não conseguiu carregá-la de novo.",
-    other: "{count} mensagens guardadas à parte neste computador. O Kiwi não conseguiu carregá-las de novo.",
+    one: "{count} mensagem guardada à parte neste computador. Pode ser a única cópia.",
+    other: "{count} mensagens guardadas à parte neste computador. Esta pode ser a única cópia.",
   },
-  "settings.agents.old.private.hint.summary": "Há um resumo guardado à parte neste computador. O Kiwi não conseguiu carregar as mensagens de novo.",
+  "settings.agents.old.private.hint.summary": "Há um resumo guardado à parte neste computador. Pode ser a única cópia.",
   "settings.agents.old.private.delete": "Excluir",
   "settings.agents.old.private.title": "Excluir as mensagens privadas antigas?",
-  "settings.agents.old.private.sub": "O Kiwi não conseguiu carregá-las de novo do relay, então esta pode ser a única cópia. A exclusão não pode ser desfeita.",
+  "settings.agents.old.private.sub":
+    "O Kiwi não tem como garantir que o relay ainda tem todas elas, então esta pode ser a única cópia. Nos canais em que você ainda está, o Kiwi as remove sozinho assim que tiver carregado todas de novo. Excluí-las agora não pode ser desfeito e pode demorar um pouco.",
   "settings.agents.old.private.confirm": "Excluir de vez",
   "settings.agents.old.private.count": { one: "{count} mensagem", other: "{count} mensagens" },
   "settings.agents.old.private.summary": "um resumo",

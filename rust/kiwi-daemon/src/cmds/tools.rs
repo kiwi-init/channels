@@ -1290,7 +1290,7 @@ async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) 
             }
             None => crate::store::Store::memory().map_err(|e| fail(e.to_string()))?,
         };
-        super::old_private::answer(&home, &store, &c)
+        super::old_private::answer(&home, &store, &c, super::join::by_agent(&c))
     })
     .await
     .map_err(|e| fail(format!("doctor --old-private: {e}")))?

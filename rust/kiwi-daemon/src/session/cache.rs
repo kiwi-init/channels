@@ -496,8 +496,7 @@ impl Store {
         for name in files.keys() {
             std::fs::remove_file(home.join("cache").join(name)).map_err(|e| e.to_string())?;
         }
-        self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"))
-            .map_err(|e| e.to_string())?;
+        let _ = self.with(|db| db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"));
         Ok(true)
     }
 
