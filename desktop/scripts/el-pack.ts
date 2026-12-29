@@ -222,6 +222,7 @@ function config(): Configuration {
       artifactName: appImageName(version, linuxArch),
       desktop: { entry: { Name: "Channels", StartupWMClass: "Channels", ...(kind === "release" ? { MimeType: `x-scheme-handler/${JOIN_SCHEME};` } : {}) } },
     },
+    toolsets: { appimage: "1.0.3" },
     appImage: { compression: "gzip" },
     win: { target: [{ target: "nsis", arch }], artifactName: "Channels-Setup.exe", icon: target === "win" ? windowsIcon() : null },
     nsis: { oneClick: true, perMachine: false },

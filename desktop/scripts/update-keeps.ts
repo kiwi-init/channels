@@ -9,21 +9,23 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright-core";
 
 import { startLocalRelay } from "../../scripts/local-relay.ts";
-import { keychainKey, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
+import { keychainKey, readyMark, seal, STORE_FILE, unseal } from "../src/store-v2.ts";
 import { shellDataDir } from "../src/store-sealed.ts";
 import { signedLikeThisApp } from "../src/signer.ts";
 import { RELEASE_ID } from "./bundle-ids.ts";
 import desktopPackage from "../package.json" with { type: "json" };
 
-const USAGE = "usage: bun desktop/scripts/update-keeps.ts <the released app's file> <the new app's file> <a checkout of the released version> <a folder for screenshots>";
-const [oldFile, newFile, released, shots] = process.argv.slice(2).map((f) => path.resolve(f));
+const USAGE = "usage: bun desktop/scripts/update-keeps.ts [--unsigned] <the released app's file> <the new app's file> <a checkout of the released version> <a folder for screenshots>";
+const args = process.argv.slice(2);
+const unsignedOk = args.includes("--unsigned");
+const [oldFile, newFile, released, shots] = args.filter((a) => a !== "--unsigned").map((f) => path.resolve(f));
 if (!oldFile || !newFile || !released || !shots) throw new Error(USAGE);
 
 const NAME = "ana";
 const CHANNEL = "garden";
 const SAID = "water the tulips";
 const DRAFT = "unsent words about tulips";
-const PORT = 9333;
+const PORTS = [9333, 9334];
 const PICTURE = fileURLToPath(new URL("../build/icons/256x256.png", import.meta.url));
 const PICTURE_WIDTH = 256;
 const CHOSEN = ["Dark", "Lato", "Large"];
@@ -60,6 +62,15 @@ function commands(): { pid: number; line: string }[] {
     const m = /^\s*(\d+) (.+)$/.exec(l);
     return m?.[1] && m[2] ? [{ pid: Number(m[1]), line: m[2] }] : [];
   });
+}
+
+function end(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (e) {
+    // ESRCH: it ended by itself between the look and the signal, which is what the signal was for.
+    if ((e as NodeJS.ErrnoException).code !== "ESRCH") throw e;
+  }
 }
 
 interface Seen {
@@ -130,7 +141,7 @@ interface Desk {
   openOld: () => void;
   oldMain: (line: string) => boolean;
   update: () => Promise<void>;
-  openNew: () => void;
+  openNew: (port: number) => void;
   newMain: (line: string) => boolean;
 }
 
@@ -176,7 +187,7 @@ function linux(): Desk {
       fs.chmodSync(next, 0o755);
       moveOver(next, image);
     },
-    openNew: () => loose(image, [`--remote-debugging-port=${PORT}`, ...sandbox]),
+    openNew: (port) => loose(image, [`--remote-debugging-port=${port}`, ...sandbox]),
     newMain: (line) => /\/channels .*--remote-debugging-port/.test(line) && !line.includes("--type="),
   };
 }
@@ -185,8 +196,12 @@ function mac(): Desk {
   const app = "/Applications/Channels.app";
   const keychain = path.join(tmp, "update-keeps.keychain-db");
   const teamOf = (at: string): string | null => /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(must("codesign", ["-dv", at], "reading the signature"))?.[1] ?? null;
-  const signed = (): boolean => teamOf(app) !== null;
-  const anyone = (service: string, account: string, secret: string, partitions: string): void => {
+  const stage = path.join(tmp, "stage");
+  const next = path.join(stage, "Channels.app");
+  const storeKey = randomBytes(32).toString("base64");
+  let unsigned = false;
+  let partitions = "";
+  const anyone = (service: string, account: string, secret: string): void => {
     must("security", ["add-generic-password", "-A", "-s", service, "-a", account, "-w", secret, keychain], `keeping ${account}`);
     must("security", ["set-generic-password-partition-list", "-S", partitions, "-s", service, "-a", account, "-k", "", keychain], `opening ${account} to the app`);
   };
@@ -199,6 +214,10 @@ function mac(): Desk {
     install: async () => {
       if (fs.existsSync(app)) throw new Error(`${app} is already here: this runs only on a machine without Channels`);
       must("ditto", ["-x", "-k", oldFile!, "/Applications"], "installing the released app");
+      fs.mkdirSync(stage);
+      must("ditto", ["-x", "-k", newFile!, stage], "unpacking the update");
+      unsigned = teamOf(next) === null;
+      if (unsigned && !unsignedOk) throw new Error("the new app isn't signed with a Developer ID, and only --unsigned lets that pass");
     },
     useRelay: async (relay) => {
       must("security", ["create-keychain", "-p", "", keychain], "making a keychain");
@@ -207,7 +226,10 @@ function mac(): Desk {
       must("security", ["list-keychains", "-d", "user", "-s", keychain], "using the keychain");
       must("security", ["default-keychain", "-d", "user", "-s", keychain], "using the keychain");
       const password = randomBytes(16).toString("base64");
-      anyone("kiwi-desktop Safe Storage", "kiwi-desktop Key", password, `apple-tool:,teamid:${teamOf(app) ?? ""}`);
+      const cdhash = /^CDHash=([0-9a-f]+)$/m.exec(must("codesign", ["-dvvv", next], "reading the new app's hash"))?.[1] ?? "";
+      partitions = `apple-tool:,teamid:${teamOf(app) ?? ""}${unsigned ? `,cdhash:${cdhash}` : ""}`;
+      anyone("kiwi-desktop Safe Storage", "kiwi-desktop Key", password);
+      if (unsigned) anyone(RELEASE_ID, "store-key", storeKey);
       const { createCipheriv, pbkdf2Sync } = await import("node:crypto");
       const cipher = createCipheriv("aes-128-cbc", pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1"), Buffer.alloc(16, 0x20));
       const older = path.join(home, "Library", "Application Support", "kiwi-desktop");
@@ -218,22 +240,23 @@ function mac(): Desk {
     oldMain: (line) => /Channels\.app\/Contents\/MacOS\/bun .*main\.js/.test(line),
     update: async () => {
       await sameName();
-      const stage = path.join(tmp, "stage");
-      fs.mkdirSync(stage);
-      must("ditto", ["-x", "-k", newFile!, stage], "unpacking the update");
-      const next = path.join(stage, "Channels.app");
-      if (teamOf(next) === null) throw new Error("the new app isn't signed with a Developer ID");
-      if (!(await signedLikeThisApp(app, next))) throw new Error("the released app would refuse the update: it isn't signed like the released app");
-      say("the released app's signature check takes the update");
+      if (unsigned) {
+        must("security", ["delete-generic-password", "-s", RELEASE_ID, "-a", "store-key-ready", keychain], "taking the ready mark back");
+        anyone(RELEASE_ID, "store-key-ready", readyMark(storeKey));
+        say("NOT CHECKED: this build has no Developer ID, so this run opened the store key to it, and can't tell if macOS would, or if the released app would take the update");
+      } else {
+        if (!(await signedLikeThisApp(app, next))) throw new Error("the released app would refuse the update: it isn't signed like the released app");
+        say("the released app's signature check takes the update");
+      }
       const { swapScript } = await releasedModule<{ swapScript: (plan: Record<string, unknown>) => string }>("update-asset.ts");
       const script = path.join(stage, "swap.sh");
       const marker = path.join(tmp, "update-failed");
       fs.writeFileSync(script, swapScript({ pid: 2 ** 30, target: app, next, dir: stage, marker, version, relaunch: false }));
       must("/bin/sh", [script], "the released app's swap");
       if (fs.existsSync(marker)) throw new Error("the released app's swap left its failure mark");
-      if (!signed()) throw new Error("the swapped app isn't the signed one");
+      if (!fs.existsSync(path.join(app, "Contents", "Resources", "app.asar"))) throw new Error("the released app's swap left the old app in place");
     },
-    openNew: () => void must("open", [app, "--args", `--remote-debugging-port=${PORT}`], "opening the new app"),
+    openNew: (port) => void must("open", [app, "--args", `--remote-debugging-port=${port}`], "opening the new app"),
     newMain: (line) => line.includes("Channels.app/Contents/MacOS/Channels"),
   };
 }
@@ -272,7 +295,7 @@ function windows(): Desk {
       must(setup(newFile!, "new"), ["/S"], "the new installer");
       if (!fs.existsSync(next)) throw new Error(`the new installer didn't put ${next} in place`);
     },
-    openNew: () => loose(next, [`--remote-debugging-port=${PORT}`]),
+    openNew: (port) => loose(next, [`--remote-debugging-port=${port}`]),
     newMain: (line) => line.toLowerCase().includes("programs\\channels\\channels.exe") && !line.includes("--type="),
   };
 }
@@ -282,7 +305,7 @@ async function close(main: (line: string) => boolean, what: string): Promise<voi
     .filter((c) => main(c.line))
     .map((c) => c.pid);
   if (!pids.length) throw new Error(`${what} isn't running, so it can't be quit`);
-  for (const pid of pids) process.kill(pid, "SIGTERM");
+  for (const pid of pids) end(pid);
   await until(`${what} never quit`, 30_000, () => (commands().some((c) => main(c.line)) ? null : true));
   await later(2000);
 }
@@ -317,8 +340,8 @@ async function liveInTheOldApp(hands: Hands): Promise<string> {
   return key;
 }
 
-async function newPage(): Promise<Page> {
-  const at = `http://127.0.0.1:${PORT}`;
+async function newPage(port: number): Promise<Page> {
+  const at = `http://127.0.0.1:${port}`;
   await until("the new app never opened its page", 60_000, async () => {
     const list = await fetch(`${at}/json`)
       .then((r) => r.json() as Promise<{ url: string }[]>)
@@ -400,12 +423,13 @@ try {
   await close(desk.oldMain, "the released app");
   await desk.update();
   say(`updated to ${version}`);
-  for (const start of ["3-first-start", "4-second-start"]) {
-    desk.openNew();
-    const page = await newPage();
+  for (const [again, port] of PORTS.entries()) {
+    const start = again ? "4-second-start" : "3-first-start";
+    desk.openNew(port);
+    const page = await newPage(port);
     const gone = await lost(page, key, start);
     if (gone.length) throw new Error(`updating to ${version} lost ${gone.join(", ")} (${start})`);
-    if (start === "4-second-start") {
+    if (again) {
       await sendsTheDraft(page);
       say("the draft that came over was sent with the account that came over");
     }
@@ -422,5 +446,7 @@ try {
 } finally {
   hands?.end();
   relay.kill();
+  const daemons = path.join(home, ".kiwi", "bin").toLowerCase();
+  for (const c of commands()) if ([desk.oldMain, desk.newMain, (line: string) => line.toLowerCase().includes(daemons)].some((ours) => ours(c.line))) end(c.pid);
 }
 process.exit(ok ? 0 : 1);

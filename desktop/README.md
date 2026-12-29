@@ -150,6 +150,14 @@ already asks for:
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
+- **AppImage runtime**: the static one (`toolsets.appimage` in `scripts/el-pack.ts`), so it opens with `fuse3` alone. electron-builder's default needs `libfuse.so.2`, which Ubuntu 24.04 and others don't install.
+- **Updating from the released app** (`release-build.yml`, job `update-keeps`): `scripts/update-keeps.ts` installs the
+  last stable Electrobun app (`RELEASED_STABLE`) on Mac, Windows and Linux and makes an account, a channel, a message,
+  three settings and a draft with an image through the app's own window. It puts the new build in place with that
+  version's own install step (on Windows, the new installer), starts it twice, and fails if anything is missing.
+  Publishing waits for it. It doesn't cover the download, or the signature on `SHA256SUMS`. A rehearsal's Mac build has no Developer ID, so
+  there it runs with `--unsigned`: it opens the store key to the build itself and skips the released app's signature check.
+  It refuses to run where Channels has data, and takes over the screen, keyboard and clipboard: use a throwaway machine.
 
 ## Layout
 

@@ -2,6 +2,7 @@ name: update keeps, temporary
 on:
   push:
     branches: [jonataswalker/project-thread-hxmkpc]
+    paths: [desktop/scripts/update-keeps/hands-mac.swift]
 permissions:
   contents: read
   actions: read
@@ -11,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, windows-2025, ubuntu-24.04]
+        os: [macos-26]
         to: [v2026.12.13-rc.1]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
