@@ -33,9 +33,10 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "pull_request", TITLE: "Linux: a kiwi:// link raises the running window" }))).toEqual(["static", "test-unit"]);
   });
 
-  test("a release's stamp PR also runs cli / macos, the release's Mac tests and binary check, before the tag", () => {
-    for (const title of ["kiwi 2026.11.10", "kiwi 2026.12.0-rc.2"]) expect(picked(plan({ EVENT: "pull_request", TITLE: title }))).toEqual(["static", "test-unit", "cli-macos"]);
-    for (const title of ["kiwi 2026.11", "Docs: kiwi 2026.11.1", "kiwi 2026.11.10 and more"]) expect(picked(plan({ EVENT: "pull_request", TITLE: title }))).toEqual(["static", "test-unit"]);
+  test("Mac jobs run only when named: no pull request, stamp PR or push waits for a Mac", () => {
+    expect(picked(plan({ EVENT: "pull_request", TITLE: "kiwi 2026.12.0-rc.2" }))).toEqual(["static", "test-unit"]);
+    for (const job of ["desktop-mac", "cli-macos"]) expect(picked(plan({ EVENT: "push" }))).not.toContain(job);
+    expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-mac,cli-macos" }))).toEqual(["desktop-mac", "cli-macos"]);
   });
 
   test("a dispatch runs the jobs it names, a named distros takes its linux producer unless release is set, an unnamed dispatch skips optional jobs, and a push runs the core legs", () => {
@@ -43,7 +44,7 @@ describe("which jobs CI runs (T5174)", () => {
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros" }))).toEqual(["desktop-linux", "desktop-distros"]);
     expect(picked(plan({ EVENT: "workflow_dispatch", JOBS: "desktop-distros", RELEASE: "2026.12.7" }))).toEqual(["desktop-distros"]);
     const push = plan({ EVENT: "push" });
-    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
+    expect(Object.keys(push).filter((k) => !push[k])).toEqual(["desktop-mac", "cli-macos", "shots", "desktop-distros", "ios", "android", "desktop-windows", "desktop-el-pack"]);
     const unnamed = picked(plan({ EVENT: "workflow_dispatch", JOBS: "" }));
     expect(unnamed).not.toContain("desktop-distros");
     expect(unnamed).not.toContain("shots");

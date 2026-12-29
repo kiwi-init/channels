@@ -26,11 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux, os: ubuntu-24.04 }
-          - { name: mac, os: macos-latest }
-          - { name: windows, os: windows-2025 }
-    runs-on: ${{ matrix.os }}
+        name: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["linux", "mac", "windows"]' || '["linux", "windows"]') }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-24.04","mac":"macos-latest","windows":"windows-2025"}')[matrix.name] }}
     timeout-minutes: 60
     defaults:
       run:

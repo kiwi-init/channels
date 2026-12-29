@@ -166,7 +166,7 @@ export const joinCommands: Record<string, Command> = {
           yield* Effect.ignoreCause(held.refreshSession(who));
           process.stderr.write(`kiwi: ${rejoin.seat.as} in ${alias} is this session's now (it was ${rejoin.from || "no session"}'s)\n`);
         }
-        return yield* listenAs(held, modeFor(held));
+        return yield* listenAs(held, modeFor(held), true);
       }
       const code = args[1].trim();
       const startedAt = Date.now();

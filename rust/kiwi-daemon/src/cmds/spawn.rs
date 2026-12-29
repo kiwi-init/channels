@@ -1525,7 +1525,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .and_then(|n| state.rooms.get(&kiwi_core::state::rooms::spec_room_id(n))),
         false => kiwi_core::state::rooms::find_room(&state, &target),
     }
-    .ok_or_else(|| fail(format!("no room {target} in {alias}")))?;
+    .ok_or_else(|| fail(kiwi_core::state::rooms::no_room(&state, &target)))?;
     let now = now_ms();
     let at = fork_time(arg(c, "at"), now).ok_or_else(|| {
         fail(format!(
@@ -1951,6 +1951,10 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         json!({ "ended": name, "why": why, "stopping": stopping }),
     )
 }
+
+#[cfg(all(test, unix))]
+#[path = "spawn_rejoin_tests.rs"]
+mod rejoin_tests;
 
 #[cfg(test)]
 mod tests {

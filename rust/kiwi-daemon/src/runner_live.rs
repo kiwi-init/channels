@@ -16,6 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+const LOOK_ENDS: Duration = Duration::from_secs(120);
+
+async fn with_an_end<T>(look: impl Future<Output = Option<T>>) -> Option<T> {
+    let look = crate::session::http::until_silent(look);
+    tokio::time::timeout(LOOK_ENDS, look).await.ok()??
+}
+
 /// A finished turn: session, ok, harness, model, folder, usage.
 type Turn = (
     String,
@@ -526,8 +533,37 @@ impl Runners {
 
     async fn seen_there(&self, channel: &str, agent: &str) -> Option<Wanted> {
         let shared = self.shared()?;
+        let seat = shared.session(channel, agent)?.lock_owned().await;
+        self.look(shared, seat, channel, agent).await
+    }
+
+    pub async fn wanted_within(
+        &self,
+        channel: &str,
+        agent: &str,
+        patience: Duration,
+    ) -> Option<Wanted> {
+        let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
-        let mut s = seat.lock().await;
+        let (channel, agent) = (channel.to_owned(), agent.to_owned());
+        tokio::time::timeout(patience, async {
+            let seat = seat.lock_owned().await;
+            let me = self.clone();
+            tokio::spawn(async move { with_an_end(me.look(shared, seat, &channel, &agent)).await })
+                .await
+                .ok()?
+        })
+        .await
+        .ok()?
+    }
+
+    async fn look(
+        &self,
+        shared: Arc<Shared>,
+        mut s: tokio::sync::OwnedMutexGuard<crate::session::state::Session>,
+        channel: &str,
+        agent: &str,
+    ) -> Option<Wanted> {
         // Every look reads what came since the last one (a session's sync trusts its log
         // once per look): without this a long-lived seat kept the log of its first look and
         // saw nothing new for it, so its harness was never woken again.
