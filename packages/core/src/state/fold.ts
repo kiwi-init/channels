@@ -588,17 +588,29 @@ export function cursor(
   for (const m of messages) if (m.seq > after) (seen.has(m.seq) ? doubled : seen).add(m.seq);
 
   const typedOnly = (m: Pick<Message, "pick" | "stepReply">, ask: number): boolean => ctx.tapToAnswer && decisions.has(ask) && !m.pick && !m.stepReply;
-  const stillOpen = (m: Message): boolean => {
+  const openAmong = (who: Map<string, FoldMember>, m: Message): boolean => {
     if (m.kind !== "ask" && m.kind !== "blocking") return false;
     if (ignored(trust.get(m.seq)) || closedAsks.has(m.seq)) return false;
     if (m.permission)
-      return !(settledBy.get(m.seq)?.has(m.from) || now > m.permission.expiresAt || (permReplies.get(m.seq) ?? []).some((r) => permissionAnswer(m, r, { trust, members, bySeq: permBySeq }) !== null));
+      return !(
+        settledBy.get(m.seq)?.has(m.from) ||
+        now > m.permission.expiresAt ||
+        (permReplies.get(m.seq) ?? []).some((r) => permissionAnswer(m, r, { trust, members: who, bySeq: permBySeq }) !== null)
+      );
     const recorded = leadAsks.get(m.seq) ?? leadOwned.get(m.seq);
     if (recorded) return !recorded.answer;
     const by = answered.get(m.seq);
-    return !by || ![...by].some((n) => answersAsk(members, m, n));
+    return !by || ![...by].some((n) => answersAsk(who, m, n));
   };
-  const clockView = (): ClockView => ({ tasks, members, leases, github: ctx.github, branchPrefix: ctx.branchPrefix, quietMs: ctx.quietMs, openAsks: holding.filter(stillOpen) });
+  const stillOpen = (m: Message): boolean => openAmong(members, m);
+  const clockViewOf = (at: Pick<ClockView, "tasks" | "leases"> & { members: Map<string, FoldMember> }): ClockView => ({
+    ...at,
+    github: ctx.github,
+    branchPrefix: ctx.branchPrefix,
+    quietMs: ctx.quietMs,
+    openAsks: holding.filter((m) => openAmong(at.members, m)),
+  });
+  const clockView = (): ClockView => clockViewOf({ tasks, members, leases });
   const inLine = (): number[] => [...leases.values()].flatMap((l) => l.queue.flatMap((q) => (q.task !== undefined ? [q.task] : [])));
   const present = (m: FoldMember | undefined): m is FoldMember => !!m && m.active && (m.owner || !gone.has(m.pk));
   const agentHere = (name: string): boolean => {
@@ -1318,7 +1330,7 @@ export function cursor(
       else v.leases.set(name, settled);
     }
     let tasksOwned = v.own;
-    const view: ClockView = { ...clockView(), tasks: v.tasks, leases: v.leases };
+    const view = clockViewOf(v);
     for (const [id, when] of lastEnds(left)) {
       const t = v.tasks.get(id);
       const clock = t && rolled(view, t, when, when);
