@@ -263,6 +263,34 @@ export default {
   "settings.computers.stuck.phone": "휴대폰이 보이지 않습니다: {error}.",
   "settings.computers.waiting.computer": "컴퓨터를 기다리는 중…",
   "settings.computers.waiting.phone": "휴대폰을 기다리는 중…",
+  "settings.start.blocked":
+    "이 GitHub 계정은 아직 이전 Channels 키에 속해 있습니다. 이 컴퓨터의 키는 새 키라서 아직 이 계정으로 휴대폰에서 로그인할 수 없습니다. 여기 있는 채널은 계속 쓸 수 있습니다.",
+  "settings.start.blocked.known":
+    "이 GitHub 계정은 다른 Channels 키에 속해 있어 휴대폰에서 로그인할 수 없습니다. 여기 있는 채널은 계속 쓸 수 있습니다. 전에 여기서 쓰던 GitHub 계정이나 Channels에서 아직 쓰지 않은 계정으로 로그인하세요.",
+  "settings.start.cancelled": "이전 키로 로그인된 컴퓨터에서 새로 시작하기를 취소했습니다.",
+  "settings.start.waiting":
+    "이 GitHub 계정으로 새로 시작하기를 요청했습니다. {when}부터 여기서 쓸 수 있습니다. 그때까지 이 계정으로 휴대폰에서 로그인할 수 없지만, 여기 있는 채널은 계속 쓸 수 있습니다.",
+  "settings.start.waiting.other": "{device}에서 이미 이 GitHub 계정으로 새로 시작하기를 요청했고, {when}에 계정을 넘겨받습니다. {device} 또는 이전 키로 로그인된 컴퓨터에서만 취소할 수 있습니다.",
+  "settings.start.asked":
+    "{device}에서 {day}에 내 GitHub 계정으로 새로 시작하기를 요청했습니다. {when}에 내 기기들은 이 계정을 쓸 수 없게 됩니다. 직접 요청한 것이 아니라면 지금 취소하고 GitHub 비밀번호를 바꾸세요.",
+  "settings.start.asked.lapsed": "이 컴퓨터는 기기로 등록된 기간이 끝나 취소할 수 없습니다. Channels를 처음 사용한 컴퓨터나 아직 로그인되어 있는 다른 컴퓨터에서 취소하세요.",
+  "settings.start.elsewhere":
+    "이미 GitHub의 @{login} 계정으로 새로 시작하기를 요청했습니다. 이 컴퓨터에서는 한 번에 한 계정으로만 할 수 있습니다. 진행 상황을 확인하려면 로그아웃한 뒤 @{login} 계정으로 로그인하세요.",
+  "settings.start.no.linking": "이 컴퓨터는 아직 아무것도 승인할 수 없습니다. 이유는 이 페이지 맨 위에 있습니다.",
+  "settings.start.account": "다른 GitHub 계정 사용",
+  "settings.start.account.title": "다른 GitHub 계정을 사용할까요?",
+  "settings.start.account.sub":
+    "로그아웃한 뒤 다른 계정으로 로그인합니다. 키, 채널과 그 기록은 이 컴퓨터에 남습니다. 유료 요금제와 한도는 GitHub 계정에 속하므로 옮겨지지 않습니다. 다른 계정으로 로그인하면 이 컴퓨터에서는 더 이상 이 계정으로 새로 시작할 수 없습니다.",
+  "settings.start.account.go": "로그아웃",
+  "settings.start.over": "이 계정으로 새로 시작",
+  "settings.start.over.title": "이 GitHub 계정으로 새로 시작할까요?",
+  "settings.start.over.sub":
+    "7일이 걸립니다. 다른 사람이 내 로그인을 손에 넣은 경우를 대비한 기간으로, 끝날 때까지 이전 키로 로그인된 모든 컴퓨터에서 취소할 수 있습니다. 여기 있는 채널은 그대로 남습니다. 7일이 지나면 이전 키의 기기들은 이 GitHub 계정을 쓸 수 없게 됩니다.",
+  "settings.start.over.go": "새로 시작",
+  "settings.start.cancel": "새로 시작하기 취소",
+  "settings.start.cancel.title": "새로 시작하기를 취소할까요?",
+  "settings.start.cancel.sub": "GitHub 계정은 이전 키에 그대로 남습니다. 다시 시작하면 또 7일이 걸리며, 마지막 요청을 시작한 지 하루가 지나야 할 수 있습니다.",
+  "settings.start.cancel.keep": "계속 기다리기",
 
   "settings.agents.hooks.on": "훅 켜짐",
   "settings.agents.hooks.old": "훅 오래됨",

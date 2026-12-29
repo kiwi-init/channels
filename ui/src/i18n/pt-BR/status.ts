@@ -28,6 +28,7 @@ export default {
   "live.receipts.on.it.for": "{name} está cuidando disso · {doing} {time}",
   "live.receipts.asleep": { one: "{names} não pode ser acordado", other: "{names} não podem ser acordados" },
   "live.receipts.silent": { one: "{names} não está ouvindo", other: "{names} não estão ouvindo" },
+  "live.receipts.lead.stopped": "O líder foi parado; inicie-o para ter resposta",
   "live.receipts.names.more": "{names} e mais {count}",
   "live.receipts.busy.task": "{name} está ocupado com {task}",
   "live.receipts.busy.doing": "{name} está ocupado · {doing}",

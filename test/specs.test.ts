@@ -280,6 +280,26 @@ describe("approved, it starts by itself when an agent is free, and comes back as
     expect(status({})).toContain("starts when an agent is free (next)");
   });
 
+  test("status says a stopped agent was stopped, an ended one why, calls neither free, and says when no lead is running", async () => {
+    const log = await signedLog([
+      say("ana", "hi"),
+      ev("lead", { op: "fact.set", key: "ended.lead", value: "stopped" }),
+      ev("dev", { op: "fact.set", key: "ended.dev", value: "stopped" }),
+      ev("lead", { op: "fact.set", key: "ended.ops", value: "T3 is done" }),
+    ]);
+    const deaf = { client: "daemon", reach: "unreachable" } as const;
+    const online = new Map(["lead", "dev", "ops"].map((n) => [n, deaf]));
+    const status = (n: number) => formatStatus({ check: "x", alias: "c", me: "ana", state: fold(log.slice(0, n), roster, T0 + 60_000), online, unread: 0, now: T0 + 60_000 });
+    expect(status(1)).toContain("lead: lead, who keeps the board");
+    expect(status(1)).toContain("not listening · can't be woken");
+    const said = status(4);
+    expect(said).toContain("lead: lead · stopped. No lead is running until a person starts it again");
+    expect(said).toMatch(/\n {2}dev.* · stopped/);
+    expect(said).toMatch(/\n {2}ops.* · ended: T3 is done/);
+    expect(said).not.toContain("not listening");
+    expect(said).not.toMatch(/\n {6}free/);
+  });
+
   test("an agent on hold changes no spec", async () => {
     const log = await signedLog([say("ana", "export please"), ev("jow", { op: "hold.set", on: true }), write("lead", 1, SPEC), write("ana", 1, SPEC)]);
     const s = fold(log, roster, T0);
@@ -299,7 +319,7 @@ describe("approved, it starts by itself when an agent is free, and comes back as
   test("people and agents read where each spec stands", async () => {
     const log = await signedLog([say("ana", "export please"), write("lead", 1, SPEC), approve("ana", 1, 2)]);
     const s = fold(log, roster, T0);
-    expect(formatSpecs(s, false, () => true)).toBe("#1 Export annotations as CSV (#export-annotations-as-csv) · approved: starts when an agent is free (next; 2 agents are free) · 0/2 done when");
+    expect(formatSpecs(s, false, () => true)).toBe("#1 Export annotations as CSV · approved: starts when an agent is free (next; 2 agents are free) · 0/2 done when");
     expect(formatStatus({ check: "kiwi/review/test", alias: "ch", me: "dev", state: s, online: new Map(), unread: 0, now: T0 }) as string).toContain("specs (1 open)");
     expect(describeEvent(log[2]!, s)).toBe("approved the spec of #1: agents start it as soon as one is free");
   });

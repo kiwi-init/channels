@@ -21,7 +21,25 @@ import { kept, useKept } from "~/live/keep"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
-import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
+import {
+  asksOf,
+  directsOf,
+  groupsOf,
+  issuesOf,
+  leftOutOf,
+  messagesOf,
+  factsOf,
+  formerOf,
+  namesIn,
+  rowCache,
+  nextOf,
+  peopleOf,
+  prsOf,
+  roomsOf,
+  taskMentionsOf,
+  theirsOf,
+  type Pending,
+} from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
 import { TASK_TICK_MS } from "~/tasks/tick"
@@ -56,7 +74,6 @@ import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, SendExtras, Where } from "~/model"
-import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
 import { v2Wanted } from "~/v2/flag"
 
@@ -177,13 +194,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
     [state, roster, online, me, wakes, asleep, elsewhere]
   )
-  const people = useKept(useStarting(joined, facts, turns), nameOf)
+  const people = useKept(useStarting(joined, facts), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
   )
-  const nicknameKey = [...state.members.values()].map((m) => `${m.name}\u0000${m.display ?? ""}`).join("\n")
-  const nicknames = useMemo(() => nicknamesOf(nicknameKey ? nicknameKey.split("\n").map((line) => ({ name: line.split("\u0000")[0] ?? "", display: line.split("\u0000")[1] })) : []), [nicknameKey])
+  const nicknames = useStable(useMemo(() => namesIn(state), [state]))
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const mine = useMemo(() => new Set(pending.some((p) => owedAgain(p) && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
@@ -191,8 +207,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const [cache] = useState(rowCache)
   const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
   const busy = useMemo(() => busyOf(people), [people])
-  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : []))), [people, facts, turns])
-  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered), [online, agentsNow, answered])
+  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts }, p)] as const] : []))), [people, facts])
+  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered, state.lead), [online, agentsNow, answered, state.lead])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
   const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))
@@ -549,13 +565,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [spawning, ready])
 
   useEffect(() => {
-    if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return
+    if (!isOwner || !ready || connection !== "live") return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
       .catch(() => {
-        // The switch stays off; the owner turns it on in the channel's settings.
+        // The switches stay off; the owner turns them on in the channel's settings.
       })
-  }, [isOwner, ready, connection, state.specsOnly, code])
+  }, [isOwner, ready, connection, code])
 
   const firstVisit = useRef(Object.keys(seenIn(roomId)).length === 0)
   useEffect(() => {

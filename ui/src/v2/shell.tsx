@@ -16,11 +16,11 @@ import { announce } from "~/kit/toasts"
 import { Icon } from "~/kit/icons"
 import { LookContext } from "~/kit/look"
 import { ago, useNow } from "~/kit/time"
-import type { Channel, Task } from "~/model"
+import type { Channel, Message, Person, Task } from "~/model"
 import { openAsks } from "~/needs/open"
-import { useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { type Nav, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
 import { nickname, seatRoot, Shown, shown } from "~/names"
-import { EndsShown, Title } from "~/kit/title"
+import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
 import type { Broken } from "~/shell/root"
 import { opening } from "~/shell/opening"
@@ -30,6 +30,8 @@ import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
 import { useAppCan } from "~/live/app-can"
+import { LeadSession } from "~/v2/lead-rows"
+import { useDoingNow } from "~/live/doing-now"
 import { useStepKeys } from "~/v2/step-keys"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { GithubRow, PeopleSection } from "~/v2/people"
@@ -41,7 +43,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
-import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, roomsOf, windowTitle } from "~/v2/parts"
+import { askedTiles, coordinatorSeat, gripKey, isMainChat, letInStep, mainChatKeeps, projectCards, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
@@ -60,6 +62,8 @@ const SearchBox = later(() => import("~/chat/search-box").then((m) => m.SearchBo
 const OlderView = later(() => import("~/chat/older-view").then((m) => m.OlderView))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const PaletteSheet = later(() => import("~/v2/palette").then((m) => m.PaletteSheet))
+const AgentSession = later(() => import("~/v2/session").then((m) => m.AgentSession))
+const LeadGap = later(() => import("~/v2/lead-gap").then((m) => m.LeadGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
@@ -125,6 +129,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             crumb={crumb}
             task={thread}
             railOpen={rail}
+            agentsShown={rail && !panel}
             toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
             needsOpen={needsOpen}
             toggleNeeds={toggleNeeds}
@@ -467,6 +472,7 @@ function TopBar({
   crumb,
   task,
   railOpen,
+  agentsShown,
   toggleRail,
   needsOpen,
   toggleNeeds,
@@ -480,6 +486,7 @@ function TopBar({
   crumb: ReactNode
   task: Task | undefined
   railOpen: boolean
+  agentsShown: boolean
   toggleRail: () => void
   needsOpen: boolean
   toggleNeeds: () => void
@@ -511,7 +518,7 @@ function TopBar({
             {nav.tab === "specs" ? <span className="v2-crumb-title">{crumb}</span> : <h1 className="v2-crumb-title">{crumb}</h1>}
           </div>
         )}
-        {channel && crumb && <LeadChip channel={channel} />}
+        {channel && crumb && <LeadChip channel={channel} agent={dmAgent(channel, nav)} listed={agentsShown} />}
       </div>
       <div className="v2-bar-tools">
         {channel && find?.searching && (
@@ -538,12 +545,9 @@ function TopBar({
 }
 
 function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel: Channel; over: boolean; close: () => void; needsOpen: boolean; toggleNeeds: () => void }) {
-  const open = useOpenToType()
   const go = useGo()
   const nav = useNav()
   const asks = openAsks(channel).length
-  const specRooms = new Set((channel.specs ?? []).flatMap((s) => (s.room ? [s.room] : [])))
-  const rooms = roomsOf(channel).filter((r) => !specRooms.has(r.id) && !specRooms.has(r.name))
   const leave = (then: () => void) => {
     if (over) close()
     then()
@@ -565,47 +569,27 @@ function RightPanel({ channel, over, close, needsOpen, toggleNeeds }: { channel:
             aria-expanded={needsOpen}
             onClick={() => leave(toggleNeeds)}
           >
-            <span className="v2-dot is-needs" />
             <span className="v2-rail-name">{t("v2.state.needs")}</span>
             <span className="v2-rail-count num is-needs">{asks}</span>
           </button>
         )}
         <button type="button" className={cx("v2-rail-row", nav.tab === "specs" && nav.spec === undefined && "is-current")} onClick={() => leave(() => go({ to: "spec", ask: null }))}>
-          <span className="v2-dot is-todo" aria-hidden="true" />
           <span className="v2-rail-name">{t("v2.board")}</span>
         </button>
         <GithubRow channel={channel} onPick={leave} />
       </div>
       <SpecsSection channel={channel} onPick={() => leave(() => {})} />
-      {rooms.length > 0 && (
-        <section className="v2-rail-section">
-          <div className="v2-rail-head">
-            <h2>{t("v2.rooms")}</h2>
-          </div>
-          <div className="v2-rail-list">
-            {rooms.map((room) => {
-              const on = nav.tab === "chat" && nav.where.kind === "room" && nav.where.room === room.id
-              return (
-                <button key={room.id} type="button" className={cx("v2-rail-row", on && "is-current")} onClick={() => leave(() => open(channel.code, { kind: "room", room: room.id }))}>
-                  <span className="v2-rail-hash" aria-hidden="true">
-                    #
-                  </span>
-                  <EndsShown className="v2-rail-name" value={room.name} />
-                  {room.mentions + room.unread > 0 && <span className={cx("v2-rail-count num", room.mentions > 0 && "is-needs")}>{room.mentions || room.unread}</span>}
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
       <section className="v2-rail-section">
         <div className="v2-rail-head">
           <h2>{t("v2.agents")}</h2>
-          {agents.length > 0 && <span className="v2-rail-count num">{agents.length}</span>}
-          <button type="button" className="v2-rail-act" onClick={() => leave(() => go({ to: "modal", modal: { kind: "channel", tab: "routing" } }))}>
+          <button
+            type="button"
+            className="v2-rail-act is-icon"
+            aria-label={t("v2.route.title")}
+            title={t("v2.route.title")}
+            onClick={() => leave(() => go({ to: "modal", modal: { kind: "channel", tab: "routing" } }))}
+          >
             <Icon name="route" size={12} />
-            {t("v2.route.title")}
           </button>
           {(channel.youOwn || channel.youTrusted) && (
             <button
@@ -752,7 +736,11 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
-  const keep = useMemo(() => mainChatKeeps({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
+  const jumped = jump?.m.seq
+  const keep = useMemo(() => {
+    const keeps = mainChatKeeps({ lead: channel.lead, people: channel.people })
+    return (m: Message) => m.seq === jumped || keeps(m)
+  }, [channel.lead, channel.people, jumped])
   if (seat.kind !== "filled")
     return (
       <Canvas>
@@ -762,15 +750,18 @@ export function ProjectView({ channel, jump }: { channel: Channel; jump: Jump | 
   const name = shown(seat.who)
   return (
     <Canvas>
-      <Conversation
-        channel={channel}
-        jump={jump}
-        keep={keep}
-        quiet
-        flat
-        deck={(draft) => <Deck channel={channel} draft={draft} />}
-        placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
-      />
+      <LeadSession key={`${channel.code}:${seat.who.name}`} code={channel.code} agent={seat.who.name} name={name}>
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          quiet
+          flat
+          gap={LeadGap}
+          deck={(draft) => <Deck channel={channel} draft={draft} />}
+          placeholder={name === t("v2.agents.coordinator") ? t("v2.message.coordinator.plain") : t("v2.message.coordinator", { name })}
+        />
+      </LeadSession>
     </Canvas>
   )
 }
@@ -796,8 +787,17 @@ function PageView({ channel, view }: { channel: Channel; view: View }) {
   )
 }
 
+function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | undefined {
+  const where = nav.where
+  return nav.tab === "chat" && where.kind === "dm" ? channel.people.find((p) => p.name === where.with && p.kind === "agent" && !p.you) : undefined
+}
+
 function PlaceView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
   const nav = useNav()
+  const agent = dmAgent(channel, nav)
+  const doing = useDoingNow(channel.code)
+  if (agent && !jump && (doing === undefined || doing?.has(agent.name)))
+    return <Canvas>{doing && <AgentSession key={`${channel.code}:${agent.name}:${nav.visit}`} channel={channel} where={nav.where} person={agent} doing={doing.get(agent.name)} />}</Canvas>
   return (
     <Canvas>
       <Conversation key={`${nav.visit}`} channel={channel} jump={jump} quiet />

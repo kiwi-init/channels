@@ -263,6 +263,36 @@ export default {
   "settings.computers.stuck.phone": "スマートフォンが見つかりません: {error}。",
   "settings.computers.waiting.computer": "コンピューターを待っています…",
   "settings.computers.waiting.phone": "スマートフォンを待っています…",
+  "settings.start.blocked":
+    "このGitHubアカウントは、まだ以前のChannelsの鍵のものです。このコンピューターの鍵は新しいため、このアカウントではまだスマートフォンからサインインできません。ここにあるチャンネルは引き続き使えます。",
+  "settings.start.blocked.known":
+    "このGitHubアカウントは別のChannelsの鍵のものなので、スマートフォンからサインインできません。ここにあるチャンネルは引き続き使えます。以前ここで使っていたGitHubアカウントか、Channelsでまだ使っていないアカウントでサインインしてください。",
+  "settings.start.cancelled": "やり直しは、以前の鍵でサインインしているコンピューターから取り消されました。",
+  "settings.start.waiting":
+    "このGitHubアカウントでのやり直しを申請しました。{when} からここで使えます。それまでこのアカウントではスマートフォンからサインインできませんが、ここにあるチャンネルは引き続き使えます。",
+  "settings.start.waiting.other":
+    "{device} がこのGitHubアカウントでのやり直しをすでに申請していて、{when} に引き継ぎます。取り消せるのは {device} か、以前の鍵でサインインしているコンピューターだけです。",
+  "settings.start.asked":
+    "{day} に {device} が、あなたのGitHubアカウントでのやり直しを申請しました。{when} に、あなたのデバイスはこのアカウントを使えなくなります。心当たりがなければ、今すぐ取り消してGitHubのパスワードを変更してください。",
+  "settings.start.asked.lapsed":
+    "このコンピューターはデバイスとしての期限が切れているため、取り消せません。最初にChannelsを使ったコンピューターか、まだサインインしている別のコンピューターで取り消してください。",
+  "settings.start.elsewhere":
+    "すでにGitHubの @{login} でのやり直しを申請しています。このコンピューターでは一度に1つのアカウントでしかできません。現在の状況を確認するには、サインアウトして @{login} でサインインしてください。",
+  "settings.start.no.linking": "このコンピューターはまだ何も承認できません。理由はこのページの上部にあります。",
+  "settings.start.account": "別のGitHubアカウントを使う",
+  "settings.start.account.title": "別のGitHubアカウントを使いますか?",
+  "settings.start.account.sub":
+    "いったんサインアウトし、別のアカウントでサインインします。鍵、チャンネル、その履歴はこのコンピューターに残ります。有料プランとその上限はGitHubアカウントのものなので、引き継がれません。別のアカウントでサインインすると、このコンピューターではこのアカウントでのやり直しができなくなります。",
+  "settings.start.account.go": "サインアウト",
+  "settings.start.over": "このアカウントでやり直す",
+  "settings.start.over.title": "このGitHubアカウントでやり直しますか?",
+  "settings.start.over.sub":
+    "7日かかります。サインインを他人に奪われた場合に備えた待ち時間で、終わるまでは以前の鍵でサインインしているどのコンピューターからでも取り消せます。ここにあるチャンネルは残ります。7日が過ぎると、以前の鍵のデバイスはこのGitHubアカウントを使えなくなります。",
+  "settings.start.over.go": "やり直す",
+  "settings.start.cancel": "やり直しを取り消す",
+  "settings.start.cancel.title": "やり直しを取り消しますか?",
+  "settings.start.cancel.sub": "GitHubアカウントは以前の鍵のままになります。次のやり直しにもまた7日かかり、前回の開始から1日たつまで始められません。",
+  "settings.start.cancel.keep": "このまま待つ",
 
   "settings.agents.hooks.on": "フック: オン",
   "settings.agents.hooks.old": "フックが古い",

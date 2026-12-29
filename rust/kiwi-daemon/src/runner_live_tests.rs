@@ -1673,3 +1673,56 @@ async fn a_schedule_keeps_its_words_when_messages_wait_and_counts_only_the_agent
     assert!(!told.contains("for you"), "{told}");
     s.stop();
 }
+
+const PI_WORKS: &str = r#"#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}]*' | head -n 1)
+  case "$line" in
+    *'"type":"get_state"'*) echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{\"sessionId\":\"s1\"}}" ;;
+    *'"type":"prompt"'*)
+      printf '%s\n' "$line" >> DIR/asked
+      echo "{\"type\":\"response\",$id,\"success\":true,\"data\":{}}"
+      echo '{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"bun test"}}'
+      while [ ! -e DIR/go ]; do sleep 0.05; done
+      echo '{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","result":{"content":[{"type":"text","text":"12 pass"}]},"isError":false}'
+      echo '{"type":"agent_settled"}' ;;
+  esac
+done
+"#;
+
+#[tokio::test]
+async fn the_session_of_an_agent_kiwi_started_as_it_works() {
+    let knobs = kiwi_harness::Knobs {
+        stall: Duration::from_secs(30),
+        ..quick()
+    };
+    let mut s = Scene::start_with("", 60_000, knobs).await;
+    s.runs("pi", PI_WORKS);
+    s.read_up_to(4);
+    s.brief();
+    s.until_asked(1).await;
+    s.until_doing(&json!(["working", "Bash"])).await;
+
+    let env = std::env::vars().collect();
+    let seat = crate::agent_session::Seat {
+        id: "ch/wren".into(),
+        harness: "pi".into(),
+        session: s.runners.session("ch/wren"),
+        dir: s.work.path().to_string_lossy().into_owned(),
+    };
+    assert_eq!(seat.session.as_deref(), Some("s1"));
+    let step = crate::agent_session::step(s.home.path(), &env, &seat).unwrap();
+    assert_eq!(step["state"], "running", "{step}");
+    assert_eq!(step["about"], "bun test", "{step}");
+
+    s.mark("go");
+    s.until_doing(&json!(["idle", null])).await;
+    let read = crate::agent_session::read(s.home.path(), &env, &seat, 50, None);
+    let rows = read["rows"].as_array().unwrap();
+    let tool = rows.iter().find(|r| r["kind"] == "tool").unwrap();
+    assert_eq!(tool["state"], "done", "{read}");
+    let id = tool["id"].as_str().unwrap();
+    let body = crate::agent_session::body(s.home.path(), &env, &seat, id).unwrap();
+    assert!(body.to_string().contains("12 pass"), "{body}");
+    s.stop();
+}

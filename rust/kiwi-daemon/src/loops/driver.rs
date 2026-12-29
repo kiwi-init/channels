@@ -191,7 +191,7 @@ async fn look(
         .len() as i64;
     Ok(Seen {
         state: u.state,
-        for_me: u.messages.len() as i64 + wakes,
+        for_me: u.messages.len() as i64 + i64::from(u.gone.is_some()) + wakes,
     })
 }
 

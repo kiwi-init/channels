@@ -133,8 +133,7 @@ export function leadsTaskOf(state: Pick<ChannelState, "tasks" | "members">, body
 }
 
 export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "members">, me: string, a: ThreadAsk): ThreadChoice | string {
-  if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1)
-    return "say one place: a task (--to T7), #general (--to '#general'), a room (--to '#room') or a direct thread (--to @name)";
+  if ([a.task !== undefined, !!a.main, !!a.room, !!a.dm].filter(Boolean).length > 1) return "say one place: a task (--to T7), #general (--to '#general') or a direct thread (--to @name)";
   if (a.dm) {
     const work = workOf(state, me, a.dm, a.body ?? "");
     return work === undefined ? { to: [a.dm], dm: true } : { task: work, to: [a.dm], undm: true };
@@ -153,7 +152,7 @@ export function chooseThread(state: Pick<ChannelState, "tasks" | "lead" | "membe
 
 export function wentTo(c: ThreadChoice): string {
   if (c.dm && c.to) return ` to ${c.to[0]} (direct)`;
-  if (c.task !== undefined && c.undm) return ` in ${taskId(c.task)}'s thread, for ${c.to?.[0] ?? "them"} (agents talk about the work inside its spec, not by DM)`;
+  if (c.task !== undefined && c.undm) return ` in ${taskId(c.task)}'s thread, for ${c.to?.[0] ?? "them"} (agents talk about the work in its task's thread, not by DM)`;
   if (c.task !== undefined && c.briefs !== undefined) return ` in ${taskId(c.task)}'s thread (it's about ${taskId(c.task)}; --to '#general' for the main conversation)`;
   if (c.task !== undefined) return ` in ${taskId(c.task)}'s thread${c.doing !== undefined ? " (the task you're doing; --to '#general' for the main conversation)" : ""}`;
   if (c.room) return ` in #${c.room}`;

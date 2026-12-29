@@ -11,5 +11,10 @@ export interface RowPlace {
   spec: boolean
 }
 
-export const opensThread = (m: Pick<Message, "onSpec" | "where">, here: RowPlace): boolean =>
-  !here.flat && !here.inThread && !here.older && !here.spec && m.onSpec === undefined && (m.where.kind === "room" || m.where.kind === "dm")
+export const opensThread = (m: Pick<Message, "where">, here: RowPlace): boolean => !here.flat && !here.inThread && !here.older && !here.spec && (m.where.kind === "room" || m.where.kind === "dm")
+
+export function replyNextAt(list: readonly Message[], i: number): boolean {
+  const m = list[i]
+  const next = list[i + 1]
+  return !!m && !!next && m.thread?.replies === 1 && (next.replyTo === m.seq || next.inThread === m.seq)
+}

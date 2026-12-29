@@ -5,8 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { useSuggest, type Suggest } from "~/chat/suggest"
 import { Suggestions } from "~/chat/suggestions"
 import type { Channel, Person, Spec, Task } from "~/model"
-import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
-import { CommentBox } from "~/specs/comment-box"
 import { wrote } from "~/words"
 
 const NOW = 1_800_000_000_000
@@ -75,7 +73,7 @@ function probe(text: string): { html: string; s: Suggest; typed: string[] } {
 
 const press = (key: string) => ({ key, preventDefault: () => {}, stopPropagation: () => {} })
 
-describe("one suggestion list for the chat composer and spec comments (#1888)", () => {
+describe("one suggestion list for the chat composer (#1888)", () => {
   test("@ and a nickname's first letters list the matching people", () => {
     const { html, s } = probe("see @opus")
     expect(html).toContain('aria-label="People"')
@@ -118,16 +116,5 @@ describe("one suggestion list for the chat composer and spec comments (#1888)", 
     expect(html.indexOf("T7")).toBeLessThan(html.indexOf("#10"))
     hooked.s?.completeSpec(10)
     expect(hooked.text).toBe("see #10 ")
-  })
-
-  test("the spec comment box is wired to the list", () => {
-    const html = renderToStaticMarkup(
-      <AppContext.Provider value={{ app: { channel, prefs: {} }, go: () => {} } as unknown as Ctx}>
-        <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-          <CommentBox channel={channel} spec={spec} />
-        </ActContext.Provider>
-      </AppContext.Provider>
-    )
-    expect(html).toContain('aria-autocomplete="list"')
   })
 })

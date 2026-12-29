@@ -4,6 +4,7 @@ import { addWords } from "~/i18n/i18n"
 const words = {
   "shell.updates.sign.in.ask": "{name} wants to sign in as you",
   "shell.updates.review": "Review",
+  "shell.updates.start.ask": "{device} asked to start over with your GitHub account",
   "shell.updates.moved": "Channels moved to {path}",
   "shell.updates.moved.old.copy": "The old copy can be deleted:",
   "shell.updates.moved.delete.copy": "You can delete the copy you downloaded.",

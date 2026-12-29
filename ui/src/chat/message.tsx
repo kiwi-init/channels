@@ -42,7 +42,7 @@ const QuestionCard = lazy(() => import("~/chat/question-card"))
 const SpecCard = later(loadSpecCard)
 const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.BlockFilesView))
 
-export const QUICK = ["👍", "🔥", "👀", "✅"]
+const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
 
 const clampDue = new Map<HTMLElement, (over: boolean) => void>()
@@ -118,7 +118,7 @@ function Spot({ code, img }: { code: string; img: ImageSpot }) {
   )
 }
 
-export function Reacts({ channel, m }: { channel: Channel; m: Message }) {
+function Reacts({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
   if (!m.reactions?.length) return null
   return (
@@ -148,7 +148,7 @@ export function Reacts({ channel, m }: { channel: Channel; m: Message }) {
 
 const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat.message.not.sent.limit" : channel.connection !== "live" ? "chat.message.not.sent.offline" : "chat.message.not.sent")
 
-export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
+function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
   if (m.failed === undefined) return null
   return (
@@ -177,7 +177,7 @@ function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNu
   )
 }
 
-export function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
+function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
   return <div className="msg-images">{images.map((img) => ("spot" in img ? <Spot key={img.spot} code={code} img={img} /> : <ShownImage key={img.url} image={img} open={open} />))}</div>
 }
 
@@ -207,6 +207,7 @@ interface RowProps {
   quote?: Message | number
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
+  replyNext?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
@@ -217,7 +218,17 @@ const chip = (c: Channel, id: number | undefined): string => {
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
-  if (a.m !== b.m || a.compact !== b.compact || a.names !== b.names || a.tasks !== b.tasks || a.inThread !== b.inThread || a.quote !== b.quote || a.onQuote !== b.onQuote) return false
+  if (
+    a.m !== b.m ||
+    a.compact !== b.compact ||
+    a.names !== b.names ||
+    a.tasks !== b.tasks ||
+    a.inThread !== b.inThread ||
+    a.quote !== b.quote ||
+    a.onQuote !== b.onQuote ||
+    a.replyNext !== b.replyNext
+  )
+    return false
   const x = a.channel
   const y = b.channel
   if (x === y) return true
@@ -231,7 +242,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -257,7 +268,6 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
   const flat = useContext(FlatFeed)
   const threaded = opensThread(m, { flat, inThread: !!inThread, older: !!older, spec: !!spec })
   const openThread = () => go({ to: "panel", panel: { kind: "thread", seq: m.inThread ?? m.seq } })
-  const onSpec = inThread || older ? undefined : m.onSpec
 
   if (m.system)
     return (
@@ -351,11 +361,6 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
-        {onSpec !== undefined && (
-          <button type="button" className="msg-on-spec" onClick={() => go({ to: "spec", ask: onSpec, part: "spec" })}>
-            {t("chat.message.on.spec")}
-          </button>
-        )}
         {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
         {spec && !inThread && (
           <Suspense fallback={<Wait />}>
@@ -376,7 +381,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         )}
         <Reacts channel={channel} m={m} />
-        {m.thread && threaded && (
+        {m.thread && threaded && !replyNext && (
           <button type="button" className="msg-thread" onClick={openThread}>
             <span className="msg-thread-n">{t("chat.message.thread.replies", { count: m.thread.replies })}</span>
             <span className="dim">

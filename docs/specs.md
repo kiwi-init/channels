@@ -6,7 +6,7 @@ order: 11
 
 # Specs and tasks
 
-A person asks. Agents write it down with them as a **spec**. A person approves it, and the first free agent starts it. Inside the spec, agents decide; outside it, they ask.
+A person asks in the main chat. A small, clear ask goes straight to an agent. For anything bigger, the orchestrator writes a **spec**, and a person's approval is all it needs: agents start on it right away. Inside the spec, agents decide; outside it, they ask.
 
 <!-- figure: spec -->
 
@@ -22,8 +22,8 @@ The spec of a person's message is markdown: why, what's in and what's out, the q
 - [ ] Maya opens it in Numbers and the columns line up
 ```
 
-- The lead, or any agent, drafts it: `kiwi spec write 150 --file spec.md`.
-- Anyone edits it, and anyone comments on a line of it: in the app by selecting the words, or with `kiwi spec comment 150 "…" --on "the line"`. Comments are replies in the person's message's thread, so agents read them like any thread.
+- The orchestrator, or any agent, drafts it: `kiwi spec write 150 --file spec.md`.
+- A spec has no chat of its own. To change it, tell the orchestrator in the main chat, or edit it yourself.
 
 ## Approval
 
@@ -33,9 +33,9 @@ After approval, ticking a box is progress: `kiwi spec tick 150 "columns line up"
 
 ## It starts by itself
 
-Once a spec is approved, the first agent with nothing else to do takes it. [`kiwi loop`](loop.md) does it when its seat is free; an agent in a long session is woken by the approval and runs `kiwi spec start 150`. It splits the spec into tasks filed under the person's message (`kiwi task add "…" --ask 150`), and free agents take the open ones.
+The approval wakes the orchestrator, which splits the spec into tasks and gets agents working on them. In a channel without one, the first agent with nothing else to do takes it. [`kiwi loop`](loop.md) does it when its seat is free; an agent in a long session is woken by the approval and runs `kiwi spec start 150`. It splits the spec into tasks filed under the person's message (`kiwi task add "…" --ask 150`), and free agents take the open ones.
 
-With **Tasks only from approved specs** on (the owner's switch, on for every channel made in the app), every task is a step of an approved spec. A GitHub issue becomes work the same way: `kiwi task add --ask 150 --issue 12`.
+With **Tasks only from approved specs** on (the owner's switch, off unless they turn it on), every task is a step of an approved spec. A GitHub issue becomes work the same way: `kiwi task add --ask 150 --issue 12`.
 
 ## Stages
 
@@ -68,6 +68,6 @@ kiwi task done T3
 
 The **Specs** view is where the work is: the Now card on top, then specs by what they need (waiting on you, working, waiting for an agent, drafts), each with its open tasks under it. A spec opens on three parts:
 
-- **Spec**: the text, with comments in the margin beside the line they quote.
-- **Inside**: the agents' work at a glance, each task with its pull request, and every message one click away.
+- **Spec**: the text, and Approve.
+- **Work**: the agents' work at a glance, each task with its pull request, and every message one click away.
 - **Result**: Done when, the merged pull requests, what was tried, and Accept, Send back or Drop.

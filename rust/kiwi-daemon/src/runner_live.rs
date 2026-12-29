@@ -206,6 +206,11 @@ impl Runners {
         self.live.lock().unwrap().get(id).is_some_and(|l| l.busy)
     }
 
+    /// The harness session the agent works in, once its harness said so.
+    pub fn session(&self, id: &str) -> Option<String> {
+        self.live.lock().unwrap().get(id)?.session.clone()
+    }
+
     /// A re-nudge was handed to the harness: busy again, as for any delivery.
     pub fn renudged(&self, id: &str) {
         let known = {
@@ -323,7 +328,9 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
-                AgentEvent::Compacted => None,
+                AgentEvent::Compacted
+                | AgentEvent::Thought { .. }
+                | AgentEvent::ToolDetail { .. } => None,
                 AgentEvent::Background { running } => {
                     l.background.clone_from(running);
                     (!l.busy).then(|| activity(l, "idle", None))
@@ -504,7 +511,8 @@ impl Runners {
             for_me: !lead,
             ..Default::default()
         };
-        let msgs = s.unread(&shared.store, now, &d).await.ok()?.messages;
+        let found = s.unread(&shared.store, now, &d).await.ok()?;
+        let (msgs, gone) = (found.messages, found.gone.map(|(_, last)| last));
         let ended = kiwi_core::finished::ended_at(&view.state, agent);
         let by_person = |name: &str| {
             view.state
@@ -538,12 +546,12 @@ impl Runners {
             person,
             docs: docs.len(),
             owes,
-            unread: msgs.len(),
+            unread: msgs.len() + usize::from(gone.is_some()),
             lead,
-            latest: msgs.iter().map(|m| m.seq).max(),
+            latest: msgs.iter().map(|m| m.seq).chain(gone).max(),
             lead_name,
             owner: kiwi_core::mover::channel_owner(&view.state),
-            seqs: msgs.iter().map(|m| m.seq).collect(),
+            seqs: msgs.iter().map(|m| m.seq).chain(gone).collect(),
         })
     }
 

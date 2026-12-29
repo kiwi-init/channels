@@ -268,7 +268,7 @@ pub fn allowed_on_hold_parts(
 pub const ON_HOLD: &str =
     "the owner put the channel on hold: agents may only answer people until it's lifted";
 pub const MAIN_LEAD_ONLY: &str =
-    "only the coordinator and people post in the main chat: write in a thread, a DM or a room";
+    "only the coordinator and people post in the main chat: write in your task's thread, or a DM";
 
 pub fn main_chat_reply_refusal(asker: Option<&str>) -> String {
     let (who, name) = match asker {

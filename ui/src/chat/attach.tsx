@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState, type ClipboardEvent, type DragEven
 import { RASTER_MIMES } from "@kiwi/core/protocol.ts"
 import { fileDrag, takeDropped } from "@kiwi/app/dropped.ts"
 import { takePasted } from "@kiwi/app/pasted.ts"
-import type { Tone } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import type { Upload } from "~/model"
 
 const MAX_FILES = 8
@@ -11,7 +11,7 @@ export const IMAGE_TYPES = new Set<string>(RASTER_MIMES)
 
 type Clip = Pick<DataTransfer, "files" | "items">
 
-export function pastedFiles(clip: Clip, anyFile: boolean): File[] {
+function pastedFiles(clip: Clip, anyFile: boolean): File[] {
   const fromItems = [...clip.items]
     .filter((item) => item.kind === "file")
     .map((item) => item.getAsFile())
@@ -85,7 +85,6 @@ export function useAttach({
   zone,
   toast,
   anyFile = false,
-  locked = false,
   refused,
 }: {
   files: readonly Upload[]
@@ -93,7 +92,6 @@ export function useAttach({
   zone: RefObject<HTMLElement | null>
   toast: Toast
   anyFile?: boolean
-  locked?: boolean
   refused?: () => string | null
 }) {
   const [reading, setReading] = useState(0)
@@ -104,7 +102,6 @@ export function useAttach({
     void job.finally(() => setReading((n) => n - 1))
   }
   const attach = (list: readonly File[]) => {
-    if (locked) return
     const no = refused?.()
     if (no) return void toast(no, "error")
     const room = MAX_FILES - files.length

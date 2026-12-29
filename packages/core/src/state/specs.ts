@@ -141,6 +141,10 @@ export function onSpec(state: Pick<ChannelState, "specs" | "askHeads" | "tasks" 
   return new Set(named.filter((n): n is string => !!n && !!state.members.get(n)?.active));
 }
 
+export function hearsAboutSpec(state: Pick<ChannelState, "specs" | "askHeads" | "tasks" | "lead" | "members">, ask: number, me: string): boolean {
+  return state.lead && state.members.get(state.lead)?.active ? state.lead === me : onSpec(state, ask).has(me);
+}
+
 export function unansweredComments(spec: Frozen<Pick<Spec, "comments" | "by" | "v">>, me: string): number[] {
   const comments = spec.comments ?? [];
   const answered = (c: { seq: number; by: string }, i: number) => comments.slice(i + 1).some((l) => l.by !== c.by) || (spec.v > c.seq && spec.by !== c.by);

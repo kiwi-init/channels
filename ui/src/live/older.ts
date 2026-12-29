@@ -3,6 +3,7 @@ import { GENERAL_ROOM } from "@kiwi/core/protocol.ts"
 import type { ChannelState } from "@kiwi/core/state.ts"
 import type { IndexHit } from "../../../desktop/src/search-types.ts"
 import { need } from "~/live/run"
+import { shownRoom } from "~/live/spec-room"
 import type { OlderHit, OlderSearch, Where } from "~/model"
 
 const LIMIT = 200
@@ -16,7 +17,7 @@ export function openRooms(state: Pick<ChannelState, "rooms">, me: string): strin
 export function whereOfRoom(state: Pick<ChannelState, "rooms">, me: string, room: string): Where {
   const r = state.rooms.get(room)
   const others = r?.dm ? (r.members ?? []).map((m) => m.name).filter((n) => n !== me) : []
-  return others.length === 1 ? { kind: "dm", with: others[0]! } : { kind: "room", room }
+  return others.length === 1 ? { kind: "dm", with: others[0]! } : { kind: "room", room: shownRoom(room) }
 }
 
 const asOlder = (state: Pick<ChannelState, "rooms">, me: string, h: IndexHit): OlderHit => ({ seq: h.seq, from: h.from, text: h.text, at: h.at, where: whereOfRoom(state, me, h.room) })

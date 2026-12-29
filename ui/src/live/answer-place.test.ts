@@ -187,16 +187,3 @@ describe("an edit and a delete go to the room of the message", () => {
     expect(sent.map((s) => s.opts.room)).toEqual(["design", "design"])
   })
 })
-
-describe("the place of a spec's request that isn't loaded", () => {
-  test("is read from the relay", async () => {
-    open([wire(20, "jow", {})], [], [wire(9, "jow", { room: "design" })])
-    expect(await actions.placeOf("c", 9)).toEqual({ kind: "room", room: "design" })
-  })
-
-  test("is unknown when it can't be read, and the app says so", async () => {
-    open([wire(20, "jow", {})])
-    expect(await actions.placeOf("c", 9)).toBeNull()
-    expect(said[0]).toContain(t("live.rare.place.unknown"))
-  })
-})

@@ -275,8 +275,8 @@ describe("what a person's message waits on: who can't be woken, who isn't listen
   ]);
 
   test("an agent that can't be woken, or that nothing answers for, is named", () => {
-    expect(waitsOf(mine, log, st(), marks, pks, how({ win: "asleep" }), doing({}), none)).toEqual({ asleep: ["win"], silent: [], read: [], behind: null, ask: null });
-    expect(waitsOf(mine, log, st(), marks, pks, how({ win: "silent" }), doing({}), none)).toEqual({ asleep: [], silent: ["win"], read: [], behind: null, ask: null });
+    expect(waitsOf(mine, log, st(), marks, pks, how({ win: "asleep" }), doing({}), none)).toEqual({ asleep: ["win"], silent: [], stopped: [], read: [], behind: null, ask: null });
+    expect(waitsOf(mine, log, st(), marks, pks, how({ win: "silent" }), doing({}), none)).toEqual({ asleep: [], silent: ["win"], stopped: [], read: [], behind: null, ask: null });
   });
 
   test("an agent that never sent a mark is named too: it is gone whatever its kiwi", () => {
@@ -299,6 +299,7 @@ describe("what a person's message waits on: who can't be woken, who isn't listen
     expect(waitsOf(mine, log, st(), marks, pks, here, busy, none)).toEqual({
       asleep: [],
       silent: [],
+      stopped: [],
       read: [],
       behind: { name: "win", busy: { text: "running Bash", since: 1 }, task: 31, ahead: 2 },
       ask: { to: "atlas", name: "atlas" },
@@ -344,6 +345,7 @@ describe("what a person's message waits on: who can't be woken, who isn't listen
     expect(waitsOf(all, log, st(), leadHasIt, pks, how({ atlas: "here", win: "here", dev: "asleep" }), everyone, none)).toEqual({
       asleep: ["dev"],
       silent: [],
+      stopped: [],
       read: ["atlas"],
       behind: null,
       ask: null,
@@ -370,8 +372,14 @@ describe("what a person's message waits on: who can't be woken, who isn't listen
     expect(waitsLines(gone!)).toEqual(["@win can't be woken: nothing reaches it until a person opens its session", "@dev, @atlas aren't listening: no computer answers for them"]);
   });
 
+  test("a stopped lead is named with what to do about it; any other agent that ended is left out", () => {
+    const w = waitsOf(msg({ seq: 12, to: ["win", "atlas"] }), log, st(), marks, pks, how({ win: "ended", atlas: "stopped" }), doing({}), none, (n) => `@${n}`);
+    expect(w).toMatchObject({ stopped: ["@atlas"], asleep: [], silent: [] });
+    expect(waitsLines(w!)).toEqual(["@atlas, the lead, was stopped: a person has to start it before it answers"]);
+  });
+
   test("a long list of names is cut after three, with how many more", () => {
-    const w = { asleep: ["@a", "@b", "@c", "@d", "@e"], silent: ["@f", "@g", "@h", "@i"], read: [], behind: null, ask: null };
+    const w = { asleep: ["@a", "@b", "@c", "@d", "@e"], silent: ["@f", "@g", "@h", "@i"], stopped: [], read: [], behind: null, ask: null };
     expect(waitsLines(w)).toEqual([
       "@a, @b, @c and 2 more can't be woken: nothing reaches them until a person opens their sessions",
       "@f, @g, @h and 1 more aren't listening: no computer answers for them",

@@ -3,6 +3,7 @@
 
 use super::{Out, arg, done, fail, pos};
 use crate::Failure;
+use crate::session::behind::{STILL_FETCHING, gone_note};
 use crate::session::doc_write::{doc_place_of, goes_to_general};
 use crate::session::not_shown::{as_kept, not_shown};
 use crate::session::post::Placed;
@@ -658,7 +659,7 @@ fn parse_where(raw: Option<&str>) -> Result<Where, String> {
     }
     if places.len() > 1 {
         return Err(format!(
-            "--to names one place ({} are two): #general, #room, T7, @name or #123",
+            "--to names one place ({} are two): #general, T7, @name or #123",
             places.join(" and ")
         ));
     }
@@ -1478,13 +1479,15 @@ fn decided_lines(
     kiwi_core::state::asks::decided_on_work(state, messages, ids, 3)
         .into_iter()
         .map(|d| {
+            let ask = as_kept(d.ask.clone(), state);
+            let answer = as_kept(d.answer.clone(), state);
             format!(
                 "decided before on this work: #{} {}: {} → {}: {}",
-                d.ask.seq,
-                d.ask.from,
-                first_line(&d.ask.body),
-                d.answer.from,
-                first_line(&d.answer.body)
+                ask.seq,
+                ask.from,
+                first_line(&ask.body),
+                answer.from,
+                first_line(&answer.body)
             )
         })
         .collect()
@@ -1730,7 +1733,7 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .ok_or_else(|| fail("no seat for this channel on this daemon"))?;
     let online = crate::presence::online(shared, &alias, &agent).await?;
     let now = now_ms();
-    let (view, unread, room, me) = {
+    let (view, (unread, more), room, me) = {
         let mut s = seat.lock().await;
         s.look_again();
         // channel.ts status reads the roster again each time (a 304 when nothing changed);
@@ -1759,10 +1762,18 @@ async fn dashboard(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         all: c.args.get("all").and_then(Value::as_bool) == Some(true),
     };
     if c.json {
-        let data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        let mut data = status_json(&alias, &me, &view.state, &online, unread as i64, now);
+        if more && let Some(data) = data.as_object_mut() {
+            data.insert("unreadAtLeast".into(), json!(true));
+        }
         return done(data.to_string(), data);
     }
     let mut text = format_status(&snap);
+    if more {
+        text.push_str(&format!(
+            "\nat least {unread} unread: older messages are not on this computer yet"
+        ));
+    }
     if view.state.lead.as_deref() == Some(me.as_str()) {
         let spawned = crate::cmds::spawn::spawned_here(&shared.home, &alias);
         let finished = finished_agents(&view.state, &spawned);
@@ -2002,12 +2013,13 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .map_err(|e| fail(e.text()))?;
     let me = s.me().to_string();
     let mut lines: Vec<String> = u
-        .messages
-        .iter()
-        .map(|m| {
+        .gone
+        .map(gone_note)
+        .into_iter()
+        .chain(u.messages.iter().map(|m| {
             let trust = u.state.trust.get(&m.seq).copied();
             kiwi_core::format::delivered_message(m, "channels", trust, Some(&u.state), Some(&me))
-        })
+        }))
         .collect();
     let mut data = serde_json::to_value(&u.messages).map_err(|e| fail(e.to_string()))?;
     // A browser handoff's link is the person's alone: it stays out of every printed view.
@@ -2040,10 +2052,19 @@ async fn listen(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         return Ok(json!({
             "text": "",
             "data": data,
-            "stderr": crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+            "stderr": match u.open {
+                true => STILL_FETCHING.to_owned(),
+                false => crate::session::resolve::nothing_unread(shared, &mc, &alias, &agent),
+            },
         }));
     }
-    done(lines.join("\n"), data)
+    let gone = u.gone.filter(|_| c.json).map(gone_note);
+    let open = u.open.then(|| STILL_FETCHING.to_owned());
+    let said: Vec<String> = gone.into_iter().chain(open).collect();
+    if said.is_empty() {
+        return done(lines.join("\n"), data);
+    }
+    Ok(json!({ "text": lines.join("\n"), "data": data, "stderr": said.join("\n") }))
 }
 
 /// `ask-human --close N "why"` (messaging.ts): close your own open ask once its answer came
@@ -2097,4 +2118,43 @@ async fn close_ask(shared: &Arc<Shared>, c: &CmdParams, raw: &str) -> Out {
         format!("closed #{ask}{tail}; it leaves Needs you"),
         json!({ "ask": ask }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiwi_core::wire::Message;
+
+    #[test]
+    fn what_was_decided_before_shows_no_text_of_a_deleted_message() {
+        let message = |m: Value| serde_json::from_value::<Message>(m).unwrap();
+        let said = [
+            message(
+                json!({ "v": 1, "id": "a", "from": "dev", "kind": "ask", "esc": true, "body": "Round or square?",
+                "to": ["jon"], "holds": [2], "ts": 0, "seq": 4, "sigOk": true }),
+            ),
+            message(
+                json!({ "v": 1, "id": "b", "from": "jon", "kind": "msg", "body": "round, like the logo",
+                "re": [4], "ts": 0, "seq": 5, "sigOk": true }),
+            ),
+        ];
+        let mut state = kiwi_core::ChannelState::default();
+        let before = "decided before on this work: #4 dev: ";
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!(
+                "{before}Round or square? → jon: round, like the logo"
+            )]
+        );
+        state.deleted.insert(5, 9);
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!("{before}Round or square? → jon: [deleted]")]
+        );
+        state.deleted.insert(4, 9);
+        assert_eq!(
+            decided_lines(&state, &said, &[2]),
+            [format!("{before}[deleted] → jon: [deleted]")]
+        );
+    }
 }

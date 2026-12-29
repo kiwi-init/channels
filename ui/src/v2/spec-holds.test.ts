@@ -35,7 +35,6 @@ const spec = (more: Partial<Spec> = {}): Spec => ({
   stage: "draft",
   ready: { by: "atlas", at: 1000, v: 1 },
   backs: [],
-  comments: [],
   tasks: [],
   canJudge: true,
   ...more,

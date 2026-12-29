@@ -424,7 +424,7 @@ fn focus(work: &Work, state: &ChannelState, me: &str, mc: &str) -> String {
         }
         Work::Planning { ask } => {
             let plan = match state.specs.get(ask) {
-                Some(spec) => planning_text(state, spec, mc),
+                Some(spec) => planning_text(state, spec, mc, state.lead.as_deref() == Some(me)),
                 None => format!(
                     "Spec #{ask} is approved and waiting for an agent: read it with `{mc} spec show {ask}`."
                 ),

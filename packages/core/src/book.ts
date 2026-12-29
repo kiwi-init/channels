@@ -114,7 +114,22 @@ export function bookReaders(list: DeviceList, now = Date.now()): { device: strin
   return list.devices.filter((d) => !!currentDevice(list, d.device, now) && d.as !== "computer" && KEY_RE.test(d.dxpk)).map((d) => ({ device: d.device, dxpk: d.dxpk }));
 }
 
+export interface BookAnswer {
+  slots: BookSlot[];
+  links: unknown[] | null;
+}
+
+export class BookRefused extends Error {
+  constructor(
+    readonly status: number,
+    readonly links: unknown[] | null = null,
+  ) {
+    super(`the relay returned ${status} for the channel book`);
+  }
+}
+
 export interface BookClient {
+  read(): Promise<BookAnswer | null>;
   slots(): Promise<BookSlot[] | null>;
   put(links: DeviceLink[], at: number, boxes: Record<string, string>): Promise<boolean>;
 }
@@ -127,19 +142,22 @@ export function bookClient(relay: string, device: Identity, person: string, fetc
       headers: { authorization: `Bearer ${await signRequest(device, bookScope(person), method, path, body)}`, ...(body ? { "content-type": "application/json" } : {}) },
       ...(body ? { body } : {}),
     });
+  const read = async (): Promise<BookAnswer | null> => {
+    const res = await call("GET");
+    if (res.status === 404) return null;
+    const got: unknown = await res.json().catch(() => null);
+    const links = isRecord(got) && Array.isArray(got.links) ? got.links : null;
+    if (!res.ok) throw new BookRefused(res.status, links);
+    if (!isRecord(got) || !Array.isArray(got.slots)) return null;
+    return { slots: got.slots.filter((s): s is BookSlot => isRecord(s) && typeof s.device === "string" && typeof s.at === "number" && typeof s.box === "string"), links };
+  };
   return {
-    async slots() {
-      const res = await call("GET");
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`the relay returned ${res.status} for the channel book`);
-      const got = (await res.json()) as { slots?: unknown };
-      if (!Array.isArray(got.slots)) return null;
-      return got.slots.filter((s): s is BookSlot => isRecord(s) && typeof s.device === "string" && typeof s.at === "number" && typeof s.box === "string");
-    },
+    read,
+    slots: async () => (await read())?.slots ?? null,
     async put(links, at, boxes) {
       const res = await call("PUT", JSON.stringify({ links, at, boxes }));
       if (res.status === 404) return false;
-      if (!res.ok) throw new Error(`the relay returned ${res.status} for the channel book`);
+      if (!res.ok) throw new BookRefused(res.status);
       return true;
     },
   };

@@ -1,10 +1,11 @@
-import { endedKey, endedNow } from "@kiwi/core/finished.ts"
+import { endedKey, endHolds, STOPPED } from "@kiwi/core/finished.ts"
 import { unarmedAlert } from "@kiwi/core/protocol.ts"
 import { commandOf, liveOf } from "~/doing"
 import type { Channel, Person } from "~/model"
 
 export type AgentState =
   | { kind: "ended"; why: string }
+  | { kind: "stopped" }
   | { kind: "starting" }
   | { kind: "deaf" }
   | { kind: "unarmed"; why: string }
@@ -21,15 +22,15 @@ const TICK_MS = 30_000
 
 export const tickOf = (p: Pick<Person, "unarmed">): number | null => (p.unarmed ? TICK_MS : null)
 
-export type Ends = Pick<Channel, "facts" | "turns">
+export type Ends = Pick<Channel, "facts">
 
 export function endedWhy(channel: Ends, name: string, joined?: number): string | null {
   const fact = channel.facts?.find((f) => f.key === endedKey(name))
-  const turns = channel.turns?.filter((turn) => turn.seat === name) ?? []
-  return fact && endedNow(fact, turns, joined) ? fact.value : null
+  return fact && endHolds(fact, joined) ? fact.value : null
 }
 
 export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" | "wakes" | "unarmed" | "deaf" | "starting">, ended: string | null, now = Date.now()): AgentState {
+  if (ended === STOPPED) return { kind: "stopped" }
   if (ended !== null) return { kind: "ended", why: ended }
   if (p.deaf) return { kind: p.starting ? "starting" : "deaf" }
   if (p.presence !== "offline") {
@@ -50,7 +51,7 @@ export function agentStateOf(p: Pick<Person, "presence" | "activity" | "reach" |
 
 export const stateIn = (channel: Ends, p: Person, now?: number): AgentState => agentStateOf(p, endedWhy(channel, p.name, p.joined), now)
 
-export const isDown = (state: AgentState): boolean => state.kind === "ended" || state.kind === "deaf" || state.kind === "off"
+export const isDown = (state: AgentState): boolean => state.kind === "ended" || state.kind === "stopped" || state.kind === "deaf" || state.kind === "off"
 
 export const neverState = (state: never): never => {
   throw new Error(`no such agent state: ${JSON.stringify(state)}`)

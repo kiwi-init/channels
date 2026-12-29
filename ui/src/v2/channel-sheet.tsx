@@ -16,7 +16,6 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
-import { SheetRooms } from "~/v2/sheet-rooms"
 import { useTrap } from "~/v2/trap"
 
 import { SchedulesPage } from "~/v2/schedules"
@@ -27,7 +26,6 @@ const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["routing", "v2.route.title", "route"],
   ["memory", "v2.memory.title", "spec"],
   ["schedules", "v2.sched.title", "play"],
-  ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["tasks", "modals.channel.settings.tab.tasks", "check"],
   ["github", "modals.channel.settings.tab.github", "github"],
 ]
@@ -99,8 +97,6 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 <MemoryPage channel={channel} />
               ) : section === "schedules" ? (
                 <SchedulesPage channel={channel} />
-              ) : section === "rooms" ? (
-                <SheetRooms channel={channel} />
               ) : section === "tasks" ? (
                 <Tasks
                   channel={channel}

@@ -34,6 +34,7 @@ import {
   type ReviewRound,
   type Task,
 } from "./state.ts";
+import { endWords } from "./finished.ts";
 import { evidenceOf, prLines, refText, stageOf, stageText } from "./stage.ts";
 import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf, type Reaches } from "./state/specs.ts";
 import { commentsLine, commentsWaiting, specLine } from "./spec-lines.ts";
@@ -439,10 +440,11 @@ export function messageHead(m: Message, trust?: Trust, state?: ChannelState, me?
   const kind = m.step ? " [step]" : m.stepReply ? ` [step: ${m.stepReply.outcome}]` : m.esc ? " [escalation]" : m.kind === "msg" ? "" : ` [${inlineText(m.kind, 20)}]`;
   const spec = m.kind === "event" || !state ? undefined : specOfComment(state, m.seq);
   const replyTo = m.re?.length ? ` re #${m.re.map((n) => Number(n) || 0).join(",#")}` : "";
-  const re = spec ? ` comment on #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
+  const re = spec ? ` about #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
   // Which room, once there's more than one: every chat line then says it, general included.
   const roomId = m.kind === "event" ? undefined : (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM);
-  const room = roomId && state && state.rooms.size > 1 ? ` [#${inlineText(state.rooms.get(roomId)?.name ?? roomId, 40)}]` : "";
+  const shownRoom = (id: string) => (state?.rooms.get(id)?.spec === undefined ? id : GENERAL_ROOM);
+  const room = roomId && state && [...state.rooms.values()].filter((r) => r.spec === undefined).length > 1 ? ` [#${inlineText(state.rooms.get(shownRoom(roomId))?.name ?? roomId, 40)}]` : "";
   // Where it sits, unless main: [T7] for a task's thread, [direct] for a direct thread.
   const place = state?.placeOf.get(m.seq);
   const at = place?.kind === "task" ? ` [${taskId(place.task)}]` : place?.kind === "dm" ? " [direct]" : "";
@@ -527,7 +529,8 @@ function takeSpec(m: Message, state?: ChannelState, me?: string): string {
   const spec = state.specs.get(ev.ask);
   const seat = state.members.get(me);
   if (!spec || !seat || isPerson(seat) || specStage(state, spec) !== "queued" || changedSinceApproval(spec) || specPlanner(state, ev.ask)) return "";
-  return state.lead === me || freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
+  if (state.lead === me) return `; that's the go-ahead, so get its agents working now: kiwi spec start ${ev.ask}`;
+  return freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
 }
 
 function stepName(state: ChannelState | undefined, task: number, id: string): string {
@@ -738,7 +741,7 @@ export function formatRooms(state: ChannelState, me: string): string {
   const count = new Map<string, number>();
   for (const id of state.roomOf.values()) count.set(id, (count.get(id) ?? 0) + 1);
   return [...state.rooms.values()]
-    .filter((r) => !r.dm && !r.self && sentTo(r, me, state.members))
+    .filter((r) => !r.dm && !r.self && r.spec === undefined && sentTo(r, me, state.members))
     .map((r) => `#${inlineText(r.name, 40)} (id ${r.id})${r.members ? ` · members only: ${r.members.map((m) => m.name).join(", ")}` : ""} · ${count.get(r.id) ?? 0} messages`)
     .join("\n");
 }
@@ -789,6 +792,8 @@ export function leadLine(state: ChannelState, me: string): string | null {
   if (lead === me && away) return `you are the lead on duty, standing in for ${away}: ${LEAD_DUTIES}`;
   if (lead === me) return `you are the lead: ${LEAD_DUTIES}`;
   const home = away ? `lead on duty: ${lead} (the channel's own lead, ${away}, is off duty)` : `lead: ${lead}`;
+  const end = endWords(state, lead);
+  if (end) return `${home} · ${end}. No lead is running until a person starts it again`;
   return `${home}, who keeps the board. Talk to people directly; mention ${lead} for anything nobody owns`;
 }
 
@@ -892,7 +897,8 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     const m = state.members.get(name);
     const on = online.get(name);
     const local = localSeatNotes?.get(name);
-    const where = on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
+    const end = endWords(state, name);
+    const where = end ? end : on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
     const role = m?.persona ? `${inlineText(m.persona.name, 40)} (${ROLE_LABEL[m.persona.role]})` : "";
     const key = all && m?.pk ? ` · key ${m.pk.slice(0, 8)}` : "";
     const kind =
@@ -906,7 +912,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     // How busy they are, so work goes to whoever's free (people only when they hold tasks).
     const load = memberLoad(state, name);
     const waiting = waitingText(agentOf.get(name) ?? { name, state: "idle" });
-    const loadParts = [...(showsLoad(m, load) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
+    const loadParts = [...(showsLoad(m, load) && !(end && load.level === "free" && !load.waiting.length) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
     if (loadParts.length) out.push(`      ${loadParts.join(" · ")}`);
     const reset = resetLine(state, name);
     if (reset) out.push(`      ${reset}`);

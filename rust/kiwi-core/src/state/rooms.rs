@@ -72,6 +72,13 @@ fn slugged(s: &str) -> String {
     out
 }
 
+pub fn without_deleted_name(mut room: Room, deleted: &OMap<i64, i64>) -> Room {
+    if let Some(ask) = room.spec.filter(|ask| deleted.contains_key(ask)) {
+        room.name = format!("spec-{ask}");
+    }
+    room
+}
+
 /// `specRoom`: the room a spec's talk goes in. `spec` as its ask and text.
 pub fn spec_room(
     rooms: &OMap<String, Room>,

@@ -179,7 +179,7 @@ async fn rooms(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let mut lines = Vec::new();
     let mut data = Vec::new();
     for r in state.rooms.0.values() {
-        if r.dm || r.self_ || !sent_to(Some(r), &me, &state.members) {
+        if r.dm || r.self_ || r.spec.is_some() || !sent_to(Some(r), &me, &state.members) {
             continue;
         }
         let messages = count.get(r.id.as_str()).copied().unwrap_or(0);

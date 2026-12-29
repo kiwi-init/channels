@@ -69,7 +69,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
             ) : (
               <>
                 <span className="v2-spec-line-word">{line.word}</span>
-                {[line.line, ago(spec.result?.at ?? spec.at)].filter(Boolean).map((part) => ` · ${part}`)}
+                {[quick ? null : line.line, ago(spec.result?.at ?? spec.at)].filter(Boolean).map((part) => ` · ${part}`)}
               </>
             )}
           </span>

@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use crate::event_words::{EventSay, say_event};
+use crate::finished::end_words;
 use crate::js;
 use crate::membership::inline_text;
 use crate::scopes::{Preset, describe_scopes, preset_of, read_scopes, scope_label};
@@ -1680,7 +1681,7 @@ pub fn message_head(
         Some(spec) => {
             let same = re.len() == 1 && re[0] == spec.ask;
             format!(
-                " comment on #{}'s spec{}",
+                " about #{}'s spec{}",
                 spec.ask,
                 if same { "" } else { reply_to.as_str() }
             )
@@ -1689,13 +1690,17 @@ pub fn message_head(
     };
     // Which room, once there's more than one: every chat line then says it, general included.
     let room = match state {
-        Some(st) if !event && st.rooms.len() > 1 => {
+        Some(st) if !event && st.rooms.values().filter(|r| r.spec.is_none()).count() > 1 => {
             let id = st
                 .room_of
                 .get(&m.seq)
                 .map(String::as_str)
                 .or(m.room.as_deref())
                 .unwrap_or(GENERAL_ROOM);
+            let id = match st.rooms.get(id) {
+                Some(r) if r.spec.is_some() => GENERAL_ROOM,
+                _ => id,
+            };
             if id.is_empty() {
                 String::new()
             } else {
@@ -1990,7 +1995,9 @@ fn take_spec(m: &Message, state: Option<&ChannelState>, me: Option<&str>) -> Str
     {
         return String::new();
     }
-    if state.lead.as_deref() == Some(me) || free_agents(state, None).iter().any(|a| a == me) {
+    if state.lead.as_deref() == Some(me) {
+        format!("; that's the go-ahead, so get its agents working now: kiwi spec start {ask}")
+    } else if free_agents(state, None).iter().any(|a| a == me) {
         format!("; it waits for an agent, so take it now: kiwi spec start {ask}")
     } else {
         String::new()
@@ -2025,6 +2032,11 @@ pub fn lead_line(state: &ChannelState, me: &str) -> Option<String> {
         }
         None => format!("lead: {lead}"),
     };
+    if let Some(end) = end_words(state, lead) {
+        return Some(format!(
+            "{home} · {end}. No lead is running until a person starts it again"
+        ));
+    }
     Some(format!(
         "{home}, who keeps the board. Talk to people directly; mention {lead} for anything nobody owns"
     ))
@@ -2768,7 +2780,9 @@ pub fn format_status(snap: &Snapshot) -> String {
     for name in names {
         let m = state.members.get(name);
         let local = local_seat_notes.and_then(|l| l.get(name));
+        let end = end_words(state, name);
         let where_ = match (online.get(name), local, m) {
+            _ if end.is_some() => end.clone().unwrap_or_default(),
             (Some(on), _, _) => presence_words(on, now),
             (None, Some(local), _) if !local.is_empty() => format!(
                 "not listening on this computer · {}",
@@ -2859,7 +2873,8 @@ pub fn format_status(snap: &Snapshot) -> String {
             agents.iter().find(|a| a.name == name).unwrap_or(&idle),
         );
         let mut load_parts: Vec<String> = Vec::new();
-        if crate::load::shows_load(m, &load) {
+        let nothing = load.level == crate::load::LoadLevel::Free && load.waiting.is_empty();
+        if crate::load::shows_load(m, &load) && !(end.is_some() && nothing) {
             load_parts.push(crate::load::load_summary(&load));
         }
         load_parts.extend(waiting);

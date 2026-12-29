@@ -2,6 +2,7 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
@@ -330,7 +331,22 @@ export interface DeviceNewsView {
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
   unsent?: UnsentList;
+  start?: StartOverView;
 }
+
+interface StartOverNotice {
+  id: string;
+  label: string;
+  os: string;
+  at: number;
+  ends: number;
+}
+
+export type StartOverView =
+  | { kind: "blocked"; can: boolean; cancelled: boolean }
+  | { kind: "elsewhere"; login: string }
+  | ({ kind: "waiting"; mine: boolean } & StartOverNotice)
+  | ({ kind: "asked"; can: boolean } & StartOverNotice);
 
 export type UnsentList = "relay" | "signed-out" | "expired";
 
@@ -442,6 +458,8 @@ export interface KiwiBridge {
   forgetDevice(id: string): Promise<void>;
   renewDevice(id: string): Promise<void>;
   deviceNews(): Promise<DeviceNewsView | null>;
+  startOver(): Promise<void>;
+  cancelStartOver(id: string): Promise<void>;
   keepAgents(code: string, agents: { pk: string; from: string }[]): Promise<KeepView | null>;
   daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;
@@ -461,6 +479,10 @@ export interface KiwiBridge {
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
   /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
   switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
+  /** The session of an agent this computer started: what it said, the tools it ran and what they gave back. It never leaves this computer. */
+  agentSession(ask: SessionAsk): Promise<SessionAnswer>;
+  /** What each agent this computer started for a channel is doing now. */
+  agentsDoing(room: string): Promise<AgentDoing[]>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */

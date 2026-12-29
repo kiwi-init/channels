@@ -124,29 +124,6 @@ export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRe
 
 export const cancelStart = (code: string): Promise<void> => cancelOn(owner(code), code)
 
-export async function startFork(code: string, pick: CoordinatorPick, commit: string, nick: string): Promise<AgentStarted> {
-  const run = owner(code)
-  const handle = freeHandle(run.roster)
-  const invite = await run.ch.mintInvite({ handle, nick })
-  const nonce = peekInvite(invite)?.nonce
-  if (!nonce) throw new Error(t("v2.start.failed"))
-  noteFork(code, nonce)
-  const started = await startHere({
-    code,
-    handle,
-    folder: pick.folder,
-    invite,
-    harness: pick.harness,
-    nick,
-    relay: relayUrl(),
-    commit,
-    ...(pick.model ? { model: pick.model } : {}),
-    ...(pick.effort ? { effort: pick.effort } : {}),
-  })
-  if (!started.branch) throw new Error(t("v2.start.needs.update"))
-  return started
-}
-
 const FOLDER_KEY = "kiwi:v2:folder"
 
 function lastFolder(): string {

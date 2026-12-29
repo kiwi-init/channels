@@ -1,6 +1,7 @@
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -17,7 +18,7 @@ import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
-import type { DocEvent } from "../../desktop/src/bridge.ts"
+import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
 
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
@@ -62,6 +63,7 @@ export interface Person {
   name: string
   kind: Kind
   display?: string
+  called?: string
   role?: string
   duty?: "on" | "off" | "standby"
   standby?: boolean
@@ -285,12 +287,10 @@ export interface Spec {
   changed?: true
   result?: SpecMark & { verdict: "accepted" | "dropped"; note?: Words; auto?: true }
   backs: (SpecMark & { note: Words })[]
-  comments: number[]
   tasks: number[]
   planner?: string
   queue?: number
   canJudge?: true
-  room?: string
 }
 
 export interface SpecAsk {
@@ -330,17 +330,6 @@ export interface Room {
   seen?: number
   members?: string[]
   muted?: true
-  forkedFrom?: { room: string; at: number }
-}
-
-export interface ForkAsk {
-  from: string
-  at: number
-  commit: string
-  folder: string
-  harness: SpawnHarness
-  model?: string
-  effort?: string
 }
 
 export interface OlderHit {
@@ -446,8 +435,6 @@ export interface Message {
   replyTo?: number
   inThread?: number
   side?: true
-  onSpec?: number
-  specLine?: true
   thread?: { replies: number; last: number; people: string[] }
   task?: number
   prs?: PullRequest[]
@@ -608,7 +595,7 @@ export interface HomeAgent {
   name: string
   nick: string
   person: Person
-  state: "working" | "waiting" | "idle" | "deaf" | "away"
+  state: "working" | "waiting" | "idle" | "deaf" | "stopped" | "away"
   doing: string
   since?: number
   task: { id: number; title: string } | null
@@ -768,6 +755,7 @@ export interface Account {
   forgotHere?: { by: string }
   listUnsent?: "relay" | "signed-out" | "expired"
   listNotes?: ListNote[]
+  startOver?: StartOverView
   githubCode?: { code: string; url: string }
 }
 
@@ -868,7 +856,6 @@ export interface Actions {
   followThread(code: string, root: number, on: boolean): void
   openDoc(code: string, thread: string, th: string | null, on: (e: DocEvent) => void): PipeIn
   findDoc(code: string, thread: string): Promise<string | null>
-  placeOf(code: string, seq: number): Promise<Where | null>
   docVersions(code: string, th: string): Promise<DocVersion[]>
   restoreDocVersion(code: string, thread: string, th: string, upto: number): Promise<boolean>
   putDocImage(code: string, upload: Upload): Promise<DocImage>
@@ -941,11 +928,12 @@ export interface Actions {
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
-  forkRoom(code: string, ask: ForkAsk): Promise<string>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
   switchAgent(code: string, handle: string, harness: SpawnHarness): void
+  agentsDoing(code: string): Promise<AgentDoing[] | null>
+  agentSession(code: string, ask: Omit<SessionAsk, "room">): Promise<SessionAnswer | null>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>
@@ -977,6 +965,8 @@ export interface Actions {
   enrollDeny(id: string): void
   forgetDevice(ids: string[], keep?: KeptAgent[]): void
   renewDevice(...ids: string[]): void
+  startOver(): void
+  cancelStartOver(id: string): void
   enrollBegin(): void
   enrollKeep(): void
   enrollCancel(): void

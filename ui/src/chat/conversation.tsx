@@ -1,10 +1,10 @@
-import { Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ComponentType, Fragment, type ReactNode, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { useHold } from "~/chat/whole"
 import { Composer, type Draft } from "~/chat/composer"
 import { docOf } from "~/chat/doc-of"
 import { EditHere } from "~/chat/editing"
-import { FlatFeed } from "~/chat/flat"
+import { FlatFeed, replyNextAt } from "~/chat/flat"
 import { showActivity } from "~/chat/activity"
 import { splitUpdates } from "~/chat/split-updates"
 import { foldText, leftOutRun, runFirst, withLeftOut } from "~/chat/left-out"
@@ -14,6 +14,7 @@ import { chatterLine, chatterRuns, type ChatterRun } from "~/chat/chatter"
 import { MessageRow } from "~/chat/message"
 import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
+import { replyTaken, replyWaiting } from "~/chat/reply-next"
 import { flash, jumpTo, ReplyContext, replyTo, useReplying, type Quoting, type Replying } from "~/chat/reply"
 import type { Jump } from "~/chat/search-box"
 import { paintHits } from "~/chat/search-paint"
@@ -56,6 +57,8 @@ const HAND_MS = 1000
 const STILL_MS = 150
 const WHOLE_MS = 1000
 
+type Gap = ComponentType<{ after: string; from: number; to: number | null }>
+
 interface Span {
   top: number | null
   bottom: number | null
@@ -93,7 +96,18 @@ export function compactAt(list: Message[], i: number): boolean {
   const m = list[i]
   const prev = list[i - 1]
   if (!m || !prev) return false
-  return prev.from === m.from && !prev.system && !m.system && !prev.ask && !prev.leftOut && !m.leftOut && (!m.said || m.said.tone === "quiet") && m.at - prev.at < GROUP_MS && sameDay(prev.at, m.at)
+  return (
+    prev.from === m.from &&
+    !prev.system &&
+    !m.system &&
+    !prev.ask &&
+    !prev.leftOut &&
+    !m.leftOut &&
+    (!m.said || m.said.tone === "quiet") &&
+    !(prev.inThread !== undefined && m.inThread === undefined) &&
+    m.at - prev.at < GROUP_MS &&
+    sameDay(prev.at, m.at)
+  )
 }
 
 export function quoteOf(list: Message[], i: number, bySeq: ReadonlyMap<number, Message>, root?: number): Message | number | undefined {
@@ -171,6 +185,7 @@ export function Conversation({
   quiet,
   flat = false,
   deck,
+  gap,
 }: {
   channel: Channel
   jump: Jump | null
@@ -179,6 +194,7 @@ export function Conversation({
   quiet?: boolean
   flat?: boolean
   deck?: (draft: Draft) => ReactNode
+  gap?: Gap
 }) {
   const nav = useNav()
   const actions = useActions()
@@ -205,7 +221,11 @@ export function Conversation({
     }
   }, [target, visit, code, earlierTo])
   const waiting = target !== null && reached !== visit
-  const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(null)
+  const [reply, setReply] = useState<{ key: string; quoting: Quoting } | null>(() => {
+    const m = channel.messages.find((x) => x.seq === replyWaiting(code))
+    return m ? { key, quoting: replyTo(m) } : null
+  })
+  useEffect(() => replyTaken(code), [code])
   const replying = useMemo((): Replying => {
     const here = reply?.key === key ? reply : null
     return { quoting: here?.quoting ?? null, set: (quoting) => setReply(quoting ? { key, quoting } : null) }
@@ -234,7 +254,7 @@ export function Conversation({
               <div className="feed" />
             </div>
           ) : (
-            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} />
+            <Feed key={`${key}\n${nav.visit}\n${channel.loading ? "loading" : "ready"}`} channel={channel} where={where} spot={spot} jump={here} doc={doc} keep={keep} quiet={quiet} gap={gap} />
           )}
           {where.kind === "theirs" ? (
             <ReadOnly channel={channel} between={where.between} />
@@ -255,6 +275,7 @@ function Feed({
   doc,
   keep,
   quiet,
+  gap: Gap,
 }: {
   channel: Channel
   where: Where
@@ -263,6 +284,7 @@ function Feed({
   doc: string | null
   keep?: ((m: Message) => boolean) | undefined
   quiet?: boolean | undefined
+  gap?: Gap | undefined
 }) {
   const actions = useActions()
   const since = channel.since
@@ -274,7 +296,7 @@ function Feed({
     const fromDoc = doc ? (feeds.get(`${channel.code}\n${doc}`) ?? kept) : EMPTY_FEED
     const feed = withLeftOut(
       channel.messages
-        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (where.kind !== "room" || !m.specLine) && (!keep || keep(m)))
+        .filter((m) => (since === undefined || m.seq < 0 || m.seq >= since) && sameWhere(m.where, where) && inFeed(m, !!doc) && (!keep || keep(m)))
         .map((m) => (m.block === undefined ? withDocMedia(m, undefined) : withDocMedia(m, fromDoc.media.get(m.block), fromDoc.typed.has(m.block)))),
       (channel.leftOut ?? []).filter((m) => sameWhere(m.where, where))
     )
@@ -756,6 +778,11 @@ function Feed({
                   const afterFold = !!prev && !talkOpen(chatter.get(prev.seq))
                   return (
                     <Fragment key={keys[i]}>
+                      {Gap && prev && (
+                        <Suspense fallback={null}>
+                          <Gap after={prev.from} from={prev.at} to={m.at} />
+                        </Suspense>
+                      )}
                       {(i === 0 || !sameDay(list[i - 1]?.at ?? 0, m.at)) && (
                         <p className="day">
                           <span>{day(m.at)}</span>
@@ -793,12 +820,18 @@ function Feed({
                             tasks={tasks}
                             quote={quoteOf(list, i, bySeq)}
                             onQuote={onQuote}
+                            replyNext={replyNextAt(list, i)}
                           />
                         )
                       )}
                     </Fragment>
                   )
                 })}
+            {Gap && last && following && (
+              <Suspense fallback={null}>
+                <Gap after={last.from} from={last.at} to={null} />
+              </Suspense>
+            )}
             {compact && foldAt === undefined && (
               <Suspense fallback={null}>
                 <HistoryFold channel={channel} compact={compact} earlier={earlier} onToggle={toggleEarlier} names={names} tasks={tasks} onQuote={onQuote} />

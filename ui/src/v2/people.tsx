@@ -7,12 +7,14 @@ import { UNDO_HOLD_MS } from "~/kit/hold"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
 import { ago } from "~/kit/time"
+import { EndsShown } from "~/kit/title"
 import { memberOf, type Channel, type Direct, type Person } from "~/model"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { nickname, onePerPerson, seatRoot, shown } from "~/names"
 import { personGo } from "~/person-go"
 import { AccessSlider, accessOf, accessWord, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
 import { heldKey, hold, undoHeld, useHeld } from "~/v2/held"
+import { roomNews, roomsWithNews } from "~/v2/parts"
 
 const PRESENCE_RANK = { online: 0, away: 1, offline: 2 } as const
 
@@ -94,15 +96,15 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
   }
   const humans = humansOf(channel)
   const earlier = earlierOf(channel, new Set([...listed, ...humans.map((p) => seatRoot(channel, p.name))]))
-  const earlierNews = earlier.reduce((n, d) => n + d.unread, 0)
+  const rooms = roomsWithNews(channel)
+  const earlierNews = earlier.reduce((n, d) => n + d.unread, 0) + rooms.reduce((n, r) => n + roomNews(r), 0)
   const others = humans.filter((p) => !p.you)
-  if (!others.length && !channel.youOwn && !earlier.length) return null
+  if (!others.length && !channel.youOwn && !earlier.length && !rooms.length) return null
   return (
     <section className="v2-rail-section">
       <div className="v2-rail-head">
         <h2>{t("shell.sidebar.people")}</h2>
-        {others.length > 0 && <span className="v2-rail-count num">{others.length}</span>}
-        {channel.youOwn && others.length > 0 && (
+        {channel.youOwn && (
           <button
             type="button"
             className="v2-rail-act is-icon"
@@ -139,23 +141,23 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
             }
           />
         ))}
-        {channel.youOwn && !others.length && (
-          <button type="button" className="v2-rail-row is-add" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "invite" } }))}>
-            <span className="v2-rail-logo">
-              <Icon name="plus" size={12} />
-            </span>
-            <span className="v2-rail-name">{t("shell.sidebar.invite.people")}</span>
-          </button>
-        )}
       </div>
-      {earlier.length > 0 && (
+      {earlier.length + rooms.length > 0 && (
         <>
           <button type="button" className="v2-rail-more" aria-expanded={openEarlier} onClick={() => setOpenEarlier((was) => !was)}>
-            <span>{t("v2.people.earlier", { count: earlier.length })}</span>
+            <span>{t("v2.people.earlier", { count: earlier.length + rooms.length })}</span>
             {!openEarlier && earlierNews > 0 ? <span className="v2-rail-count num is-needs">{earlierNews}</span> : <Icon name={openEarlier ? "down" : "chevron"} size={11} />}
           </button>
           {openEarlier && (
             <div className="v2-rail-list">
+              {rooms.map((r) => (
+                <button key={r.id} type="button" className="v2-rail-row is-off" onClick={() => onPick(() => go({ to: "where", where: { kind: "room", room: r.id } }))}>
+                  <span className="v2-rail-text">
+                    <EndsShown className="v2-rail-name" value={`#${r.name}`} />
+                  </span>
+                  <span className={cx("v2-rail-count num", r.mentions > 0 && "is-needs")}>{roomNews(r)}</span>
+                </button>
+              ))}
               {earlier.map((d) => (
                 <EarlierRow key={d.with} channel={channel} direct={d} onPick={onPick} />
               ))}
@@ -186,10 +188,11 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = where?.kind === "dm" ? (channel.directs.find((d) => d.with === where.with)?.unread ?? 0) : 0
+  const plain = !!person.you || person.presence === "online"
   const row = (
     <button
       type="button"
-      className={cx("v2-rail-row", current && "is-current", person.presence === "offline" && "is-off")}
+      className={cx("v2-rail-row", plain && "is-plain", current && "is-current", person.presence === "offline" && "is-off")}
       aria-current={current ? "page" : undefined}
       title={person.you ? t("shell.sidebar.your.profile") : undefined}
       onClick={() => onPick(() => go(target))}
@@ -203,7 +206,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
       <Avatar person={person} size="sm" pip />
       <span className="v2-rail-text">
         <span className="v2-rail-name">{shown(person)}</span>
-        <span className="v2-rail-meta">{person.you ? t("shell.sidebar.you") : presenceWord(person)}</span>
+        <span className={plain ? "sr" : "v2-rail-meta"}>{person.you ? t("shell.sidebar.you") : presenceWord(person)}</span>
       </span>
       {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
     </button>
@@ -298,8 +301,7 @@ export function GithubRow({ channel, onPick }: { channel: Channel; onPick: (then
       aria-label={`${t("shell.channel.github")}${prs.length > 0 ? ` ${prs.length}` : ""}: ${line}`}
       onClick={() => onPick(() => go({ to: "tab", tab: "github" }))}
     >
-      <span className={cx("v2-dot", red && "is-needs")} aria-hidden="true" />
-      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className="v2-rail-count num">{prs.length}</span>}
+      <span className="v2-rail-name">{t("shell.channel.github")}</span> {prs.length > 0 && <span className={cx("v2-rail-count num", red && "is-needs")}>{prs.length}</span>}
     </button>
   )
 }

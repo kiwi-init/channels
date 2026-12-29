@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { StepHow } from "~/chat/step"
 import { t } from "~/i18n/i18n"
 import { OutsideLink, openOutside } from "~/kit/outside"
-import { onAnnounce, Toasts, type Tone, type ToastAction } from "~/kit/toasts"
+import { onAnnounce, Toasts, type ToastAction } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 
 const LINK = "https://example.com/doc"
 const had = Object.getOwnPropertyDescriptor(globalThis, "window")

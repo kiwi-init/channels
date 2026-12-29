@@ -602,27 +602,10 @@ export class SessionTasks extends SessionMessaging {
       const spec: Frozen<Spec | undefined> = state.specs.get(ask);
       if (!spec) return yield* new Rejected(`#${ask} has no spec`);
       const stage = specStage(state, spec);
-      if (stage === "draft") return yield* new Rejected(`#${ask}'s spec isn't approved yet: comment on it, or wait for a person to approve it`);
+      if (stage === "draft") return yield* new Rejected(`#${ask}'s spec isn't approved yet: wait for a person to approve it`);
       if (stage !== "queued") return yield* new Rejected(`#${ask}'s spec is ${stage}, so there's nothing to start: kiwi spec show ${ask}`);
       const lease: Frozen<Lease> = yield* this.lease(specLease(ask), ttlSec, `planning #${ask}`);
       return { spec, lease };
-    },
-    oneLook,
-  );
-
-  readonly commentSpec = Effect.fn("AgentSession.commentSpec")(
-    { self: this },
-    function* (this: SessionTasks, ask: number, text: string, on?: string) {
-      const { state } = yield* this.state();
-      if (!state.specs.has(ask)) return yield* new Rejected(`#${ask} has no spec to comment on`);
-      const quote = on?.trim();
-      const body = quote
-        ? `${quote
-            .split("\n")
-            .map((l) => `> ${l}`)
-            .join("\n")}\n\n${text.trim()}`
-        : text.trim();
-      return yield* this.reply(ask, body);
     },
     oneLook,
   );
