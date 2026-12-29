@@ -118,7 +118,6 @@ pub enum SupEvent {
         agent: AgentId,
         error: String,
     },
-    /// The turn that ends next answers these messages, by the ids they were given with.
     Answering {
         agent: AgentId,
         ids: Vec<String>,
@@ -255,8 +254,6 @@ impl Supervisor {
         let _ = self.tx.send(Cmd::Deliver(agent.into(), text.into()));
     }
 
-    /// Gives the agent a person's message as they wrote it. `id` comes back in
-    /// [`SupEvent::Answering`] when a turn answers it.
     pub fn say(&self, agent: impl Into<AgentId>, said: Said, id: impl Into<String>) {
         let _ = self.tx.send(Cmd::Say(agent.into(), said, id.into()));
     }

@@ -54,8 +54,6 @@ pub trait Harness: Send {
     fn start(&mut self, out: &mut Out);
     /// A new message for the agent. Harnesses that take one turn at a time queue it.
     fn send(&mut self, text: &str, out: &mut Out);
-    /// A person's message with its images. It joins the running turn where the harness can take
-    /// it, and otherwise waits for the turn's end. A harness that takes no images gets the text.
     fn say(&mut self, said: &Said, out: &mut Out) {
         self.send(&said.text, out);
     }
