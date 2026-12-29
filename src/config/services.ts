@@ -6,7 +6,22 @@ import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { SigningBudget } from "@kiwi/core/sas.ts";
-import { appendCache, cacheAside, changeCache, fileAnswerMemory, fileBlobMemory, fileRecordMemory, loadCache, type CacheChange, type LoadedCache } from "./cache.ts";
+import {
+  appendCache,
+  cacheAside,
+  changeCache,
+  fileAnswerMemory,
+  fileBlobMemory,
+  fileRecordMemory,
+  loadCache,
+  noteUnopened,
+  type Noted,
+  readUnopened,
+  type CacheChange,
+  type LoadedCache,
+  type Unopened,
+  type Writer,
+} from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
 import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
@@ -41,8 +56,10 @@ export class Cache extends Context.Service<
   {
     readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
-    readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
+    readonly append: (roomId: string, messages: Message[], by: Writer) => Effect.Effect<void>;
+    readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
+    readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -81,8 +98,10 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
   Layer.succeed(Cache, {
     load: (roomId) => Effect.sync(() => loadCache(roomId)),
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
-    append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
-    change: (roomId, change) => Effect.sync(() => changeCache(roomId, change)),
+    append: (roomId, messages, by) => Effect.sync(() => appendCache(roomId, messages, by)),
+    change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
+    unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
+    noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),
