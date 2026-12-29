@@ -1,0 +1,42 @@
+name: old page probe
+on:
+  push:
+    branches: [tmp/old-page-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: node desktop/node_modules/electron/install.js
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy xvfb xdotool x11-utils libwebkit2gtk-4.1-0 libayatana-appindicator3-1 gir1.2-webkit2-4.1 python3-gi > /dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          gh release download v2026.12.12 -R kiwi-init/channels -p '*linux-x86_64.AppImage' -D old && chmod +x old/*.AppImage
+          (timeout 25 xvfb-run -a old/*.AppImage --appimage-extract-and-run > app.log 2>&1 || true); tail -5 app.log
+          sleep 2; echo "after the released app:"; find ~/.local/share/com.kiwiinit.channels ~/.local/share/webkitgtk -name '*.sqlite3' 2>/dev/null
+          timeout 60 xvfb-run -a python3 scripts/zv-gtk.py
+          xvfb-run -a bun scripts/zv-probe.ts
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          gh release download v2026.12.12 -R kiwi-init/channels -p '*windows-x64-Setup.zip' -D old
+          ./desktop/scripts/eb-windows-start.ps1 -Setup (Get-Item old/*Setup.zip).FullName | Select-Object -Last 3
+          $root = Join-Path $env:LOCALAPPDATA "com.kiwiinit.channels\stable"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          Start-Process -FilePath "$root\app\bin\launcher.exe" -WorkingDirectory "$root\app\bin"
+          bun scripts/zv-probe.ts seed
+          Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($root) } | Stop-Process -Force
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 2
+          bun scripts/zv-probe.ts
