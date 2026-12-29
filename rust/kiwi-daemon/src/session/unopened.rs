@@ -734,6 +734,7 @@ mod tests {
             let later = ch.served.lock().unwrap().envs.split_off(1);
             assert_eq!(ch.read(&mut old).await, [1]);
             late.cached(&ch.store).unwrap();
+            std::fs::remove_dir_all(home.join("identities")).unwrap();
             ch.store.log_forget(home, "ROOM").unwrap();
             let again = match joins {
                 "crow" => ch.crow.clone(),
