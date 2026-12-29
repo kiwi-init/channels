@@ -100,6 +100,7 @@ pub enum Start {
     First,
     Messages,
     Doc,
+    Said,
     Due(String),
     Again(u64),
     Retry(u64),
@@ -125,7 +126,7 @@ fn blocked_delay(retries: u32, first: u64) -> u64 {
         .min(first.saturating_mul(BLOCKED_WAITS_MAX))
 }
 
-fn interrupted(error: Option<&str>) -> bool {
+pub(crate) fn interrupted(error: Option<&str>) -> bool {
     matches!(error, Some("interrupted" | "aborted" | "cancelled"))
 }
 
@@ -153,6 +154,9 @@ pub struct Wanted {
     pub seqs: Vec<i64>,
     /// When it was ended or stopped, unless it joined again since.
     pub ended: Option<i64>,
+    pub people: Vec<crate::said::Letter>,
+    pub said: usize,
+    pub offline: bool,
 }
 
 /// Per hosted agent (`<channel>/<agent>`), what its harness is doing.
@@ -471,6 +475,11 @@ impl Runners {
         all.get(id).map(|l| l.in_order.clone()).unwrap_or_default()
     }
 
+    pub fn holds(&self, id: &str) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| !l.held.is_empty())
+    }
+
     pub fn is_briefed(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
     }
@@ -498,6 +507,24 @@ impl Runners {
     /// lead, only those for it otherwise), and whether it leads. None when its session
     /// can't be read: the wake then goes ahead as asked, unless the agent is blocked.
     pub async fn wanted(&self, channel: &str, agent: &str) -> Option<Wanted> {
+        let seen = self.seen_there(channel, agent).await;
+        let store = self.shared()?.store.clone();
+        let said = store
+            .said_in(channel, agent, &["lost"])
+            .map_or(0, |s| s.len());
+        match seen {
+            Some(w) => Some(Wanted { said, ..w }),
+            None if said > 0 => Some(Wanted {
+                said,
+                lead: true,
+                offline: true,
+                ..Default::default()
+            }),
+            None => None,
+        }
+    }
+
+    async fn seen_there(&self, channel: &str, agent: &str) -> Option<Wanted> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
         let mut s = seat.lock().await;
@@ -514,7 +541,26 @@ impl Runners {
             ..Default::default()
         };
         let found = s.unread(&shared.store, now, &d).await.ok()?;
-        let (msgs, gone) = (found.messages, found.gone.map(|(_, last)| last));
+        let gone = found.gone.map(|(_, last)| last);
+        let mut msgs = found.messages;
+        let mut people = Vec::new();
+        if lead {
+            people.extend(
+                msgs.iter()
+                    .filter_map(|m| crate::said::letter(m, &view.state, agent)),
+            );
+            let had = |l: &crate::said::Letter| {
+                let id = l.payload["id"].as_str().unwrap_or_default();
+                let found = shared.store.said_find(&s.access.room, &l.by, id);
+                found.is_ok_and(|f| f.is_some())
+            };
+            let echoes: Vec<i64> = people.iter().filter(|l| had(l)).map(|l| l.seq).collect();
+            let _ = shared
+                .store
+                .seen_mark(&shared.home, channel, agent, &echoes);
+            people.retain(|l| !echoes.contains(&l.seq));
+            msgs.retain(|m| !echoes.contains(&m.seq));
+        }
         let ended = kiwi_core::finished::ended_at(&view.state, agent);
         let by_person = |name: &str| {
             view.state
@@ -544,6 +590,9 @@ impl Runners {
         };
         let owes = owed(&view.state, agent, now);
         Some(Wanted {
+            people,
+            said: 0,
+            offline: false,
             ended,
             person,
             docs: docs.len(),
@@ -693,6 +742,14 @@ impl Runners {
             return None;
         }
         l.tries += 1;
+        if w.said > 0
+            && let Some(shared) = self.shared()
+        {
+            let why = format!("{me} was told {RENUDGE_LIMIT} more times and couldn't finish");
+            let _ = shared
+                .store
+                .said_move(channel, me, &["lost"], "failed", Some(&why));
+        }
         let why = if l.failed {
             "its last turn failed".to_string()
         } else {
@@ -866,13 +923,21 @@ fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) ->
 
 impl Live {
     fn wants_a_turn(&self, now: &Wanted) -> bool {
-        now.unread > 0 || self.missed || (self.held_doc && now.docs > 0) || !self.held.is_empty()
+        now.unread > 0
+            || now.said > 0
+            || self.missed
+            || (self.held_doc && now.docs > 0)
+            || !self.held.is_empty()
     }
 
     fn start(&mut self, why: &Start, now: Option<&Wanted>, first_ms: u64, at: Instant) -> Try {
         let person = now.map(|w| w.person).unwrap_or_default();
         let when = match why {
             Start::First => Try::Now,
+            Start::Said => {
+                self.claim();
+                return Try::Now;
+            }
             Start::Messages if self.knows_of(now) => Try::Later,
             Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
             Start::Again(generation) => match now {
@@ -882,7 +947,7 @@ impl Live {
                 Some(w)
                     if self.idle_since(*generation)
                         && self.blocked.is_none()
-                        && self.key == Some((w.latest, w.unread))
+                        && (w.said > 0 || self.key == Some((w.latest, w.unread)))
                         && self.wants_a_turn(w) =>
                 {
                     self.tries += 1;
@@ -1125,11 +1190,15 @@ fn reminder_of(
     let lead = state.lead.as_deref() == Some(agent);
     let resumed = || {
         let max = kiwi_core::reentry::REENTRY_MAX;
-        kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi").unwrap_or_default()
+        let open = kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi");
+        match open {
+            Some(open) if lead => format!("{}\n\n{open}", kiwi_core::brief::TALK),
+            open => open.unwrap_or_default(),
+        }
     };
     match lost {
         LostTrack::Fresh => {
-            let brief = kiwi_core::brief::briefing(state, agent, channel, None, now, "kiwi", role);
+            let brief = kiwi_core::brief::hosted_briefing(state, agent, channel, now, role);
             Some(kiwi_harness::Reminder {
                 text: brief.text,
                 if_briefed: brief.standing,
@@ -1186,15 +1255,20 @@ mod tests {
                 if_briefed: text.into(),
             })
         };
+        let talk = kiwi_core::brief::TALK;
         for lost in [LostTrack::Restarted, LostTrack::Compacted] {
-            assert_eq!(of("boss", open(), lost), both(board));
+            assert_eq!(
+                of("boss", open(), lost),
+                both(&format!("{talk}\n\n{board}"))
+            );
             assert_eq!(of("boss", vec![], lost), both(""));
         }
         assert_eq!(of("ana", open(), LostTrack::Restarted), both(""));
         assert_eq!(of("ana", open(), LostTrack::Compacted), None);
         let fresh = of("boss", open(), LostTrack::Fresh).unwrap();
         assert_eq!(fresh.if_briefed, board);
-        assert!(fresh.text.starts_with("You're boss in the Kiwi Channels"));
+        let start = format!("{talk}\n\nYou're boss in the Kiwi Channels");
+        assert!(fresh.text.starts_with(&start));
         assert!(fresh.text.ends_with(board));
     }
 

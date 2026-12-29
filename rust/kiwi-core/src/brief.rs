@@ -505,6 +505,22 @@ pub fn brief_text(
     briefing(state, me, alias, first, now, mc, role).text
 }
 
+pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in the main chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post to people in the main chat during the turn, that post is the answer and your closing words stay here; a post to agents isn't one. Nothing else you write or run here is posted.";
+
+pub fn hosted_briefing(
+    state: &ChannelState,
+    me: &str,
+    alias: &str,
+    now: i64,
+    role: Option<&str>,
+) -> Briefing {
+    let mut brief = briefing(state, me, alias, None, now, "kiwi", role);
+    if state.lead.as_deref() == Some(me) {
+        brief.text = format!("{TALK}\n\n{}", brief.text);
+    }
+    brief
+}
+
 pub fn briefing(
     state: &ChannelState,
     me: &str,
@@ -608,6 +624,19 @@ mod tests {
             s.facts.insert(k, f);
         }
         s
+    }
+
+    #[test]
+    fn only_a_hosted_lead_is_told_its_closing_words_are_the_answer() {
+        let mut state = with_facts(&[]);
+        for name in ["boss", "wren"] {
+            let (name, m) = member(name, MemberKind::Agent, false);
+            state.members.insert(name, m);
+        }
+        state.lead = Some("boss".into());
+        let text = |me| hosted_briefing(&state, me, "c", 1, None).text;
+        assert!(text("boss").starts_with(TALK));
+        assert!(!text("wren").contains(TALK));
     }
 
     #[test]

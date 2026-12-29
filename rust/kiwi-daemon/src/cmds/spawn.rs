@@ -809,13 +809,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                         .map(|next| next.state)
                         .unwrap_or(v.state);
                     let lead = state.lead.as_deref() == Some(task.handle.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &task.handle,
                         &alias,
-                        None,
                         now_ms(),
-                        "kiwi",
                         task.role.as_deref(),
                     );
                     let latest_head = s.head().await.unwrap_or(0);
