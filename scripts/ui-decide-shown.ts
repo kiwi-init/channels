@@ -149,6 +149,13 @@ const inPanel: Press[] = [
   { what: "ending the landing step", target: (root) => root.getByText("Mark done", { exact: true }).nth(1), counted: (root) => ended(root, 1) },
 ];
 
+const DRAWN_MS = 150;
+const nextRound = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("demo:next-round")));
+const shownAgain = async (page: Page) => {
+  await page.waitForTimeout(DRAWN_MS);
+  await page.clock.runFor(SETTLE_MS);
+};
+
 const decide = async (page: Page, root: Locator, press: Press) => {
   await press.target(root, page).click();
   if (press.wait) await page.clock.runFor(press.wait);
@@ -161,6 +168,7 @@ async function direct(screen: Screen, press: Press): Promise<void> {
     await decide(page, root, press);
     expect(await said(refusals(page, 2)), `${at}: a press right after a change is refused and says what changed`);
     expect(await press.target(root, page).isVisible(), `${at}: the refused press decided nothing`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -225,6 +233,7 @@ async function away(screen: Screen, press: Press): Promise<void> {
     await seen(page, "visible");
     await decide(page, root, press);
     expect(await said(refusals(page, 2)), `${at}: a change made while away is not seen yet`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -242,6 +251,7 @@ async function returning(screen: Screen, press: Press, state: "visible" | "hidde
     await seen(page, "visible");
     await decide(page, root, press);
     expect(await said(page.getByText(/nothing was sent\. T14 (is now in round 2|has only just appeared)/)), `${at}: the first press is refused`);
+    if (screen === PALETTE) await shownAgain(page);
     await decide(page, root, press);
     expect(await press.counted(root), `${at}: the next press counts`);
   });
@@ -288,6 +298,67 @@ async function dialog(screen: Screen, box: Box): Promise<void> {
   });
 }
 
+async function searchedAway(): Promise<void> {
+  const at = "palette, a search that hides the review";
+  await on(PALETTE, async (page, root) => {
+    const search = root.getByRole("combobox");
+    await search.fill("nothing here");
+    await said(root.getByText(/round \d at/), "hidden");
+    await nextRound(page);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await search.fill("");
+    await approve.target(root, page).click();
+    await page.clock.runFor(PALETTE_MS);
+    expect(await said(page.getByText(/nothing was sent\. T14 (is now in round 2|has only just appeared)/)), `${at}: a change made meanwhile is not seen when the row is back`);
+    await shownAgain(page);
+    await approve.target(root, page).click();
+    await page.clock.runFor(PALETTE_MS);
+    expect(await approve.counted(root), `${at}: a second later a press counts`);
+  });
+}
+
+async function scrolledAway(): Promise<void> {
+  const at = "Needs you, scrolled away";
+  await on(NEEDS, async (page, root) => {
+    const press = approve.target(root, page);
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await page.waitForTimeout(DRAWN_MS);
+    await page.mouse.move(700, 400);
+    await page.mouse.wheel(0, 5000);
+    await page.waitForTimeout(DRAWN_MS);
+    expect(await press.evaluate((el) => el.getBoundingClientRect().bottom < 0), `${at}: the card is out of sight`);
+    await nextRound(page);
+    await page.waitForTimeout(DRAWN_MS);
+    await page.clock.runFor(SETTLE_MS * 3);
+    await page.mouse.wheel(0, -5000);
+    await page.waitForTimeout(DRAWN_MS);
+    await press.click();
+    expect(await said(refusals(page, 2)), `${at}: a change made out of sight is not seen yet`);
+    await press.click();
+    expect(await approve.counted(root), `${at}: the next press counts`);
+  });
+}
+
+async function lateRefusal(screen: Screen, box: Box): Promise<void> {
+  const at = `${screen.name}, ${box.what}, refused after the box closed`;
+  await on(screen, async (page, root) => {
+    const why = page.getByRole("textbox", { name: box.why });
+    const send = button(page.locator(".task-sendback, dialog"), box.send);
+    await page.evaluate(() => window.dispatchEvent(new Event("demo:refuse-next")));
+    await box.open(root, page);
+    await why.fill("The outline is too thin");
+    await send.click();
+    await page.clock.runFor(500);
+    expect(await said(page.getByText("it was sent, but the channel refused it")), `${at}: the note says so`);
+    expect(await said(why, "hidden"), `${at}: the box is closed`);
+    await box.open(root, page);
+    expect((await why.inputValue()) === "The outline is too thin", `${at}: the reason is there again`);
+    await send.click();
+    await page.clock.runFor(500);
+    expect(await said(button(root, "Approve"), "hidden"), `${at}: and it counts`);
+  });
+}
+
 async function undoTime(): Promise<void> {
   const at = "palette, a change while Undo is offered";
   await on(PALETTE, async (page, root) => {
@@ -295,6 +366,7 @@ async function undoTime(): Promise<void> {
     await changed(page, root, 2);
     await page.clock.runFor(PALETTE_MS);
     expect(await said(refusals(page, 2)), `${at}: the approval is refused, it was for the round before`);
+    await shownAgain(page);
     await approve.target(root, page).click();
     await page.clock.runFor(PALETTE_MS);
     expect(await approve.counted(root), `${at}: the next press counts`);
@@ -307,6 +379,8 @@ try {
     direct(NEEDS, approve),
     direct(PALETTE, { ...approve, wait: PALETTE_MS }),
     undoTime(),
+    searchedAway(),
+    scrolledAway(),
     dialog(NEEDS, back),
     openedStep(PANEL),
     openedStep(DETAIL),
@@ -319,6 +393,15 @@ try {
     ...inPanel.slice(0, 1).flatMap((press) => [away(PANEL, press), away(DETAIL, press)]),
     away(NEEDS, approve),
     away(PALETTE, { ...approve, wait: PALETTE_MS }),
+  ]);
+  await Promise.all([
+    ...boxes(fromMenu)
+      .slice(0, 2)
+      .map((box) => lateRefusal(PANEL, box)),
+    ...boxes(fromPage)
+      .slice(0, 2)
+      .map((box) => lateRefusal(DETAIL, box)),
+    lateRefusal(NEEDS, back),
   ]);
   await Promise.all(
     (["hidden", "visible"] as const).flatMap((state) => [

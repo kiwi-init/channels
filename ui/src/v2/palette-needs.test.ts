@@ -62,7 +62,7 @@ describe("the palette lists what needs you, with its answers in the row", () => 
     const items = needsItems(all, "here", answers, () => {})
     const labels = items.map((i) => i.acts?.map((a) => a.label) ?? [])
     expect(labels).toEqual([["Allow", "Deny"], ["Approve"], ["Approve"], [], ["Yes", "No"]])
-    for (const item of items) for (const act of item.acts ?? []) act.run()
+    for (const item of items) for (const act of item.acts ?? []) act.run((send) => send(item.decides?.on))
     expect(calls).toEqual([
       ["permission", "here", "1", true],
       ["permission", "here", "1", false],

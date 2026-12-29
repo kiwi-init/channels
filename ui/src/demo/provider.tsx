@@ -23,6 +23,7 @@ import { withDepartedDms } from "./departed-dms.ts"
 import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { numberedDemo, withNumbered } from "~/demo/numbered"
+import { reasonKey, reasonTaken } from "~/tasks/drafts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
 import { homeOf } from "~/home"
@@ -1381,8 +1382,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             }),
           }))
         ),
-      approveTask: (code, id, approve, _on, why) =>
-        went(
+      approveTask: (code, id, approve, _on, why) => {
+        reasonTaken(reasonKey(code, id, "send-back"), why ?? "")
+        return went(
           edit(code, (c) => ({
             ...c,
             asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
@@ -1398,7 +1400,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 : t
             ),
           }))
-        ),
+        )
+      },
       addTask: (code, ask, title) =>
         edit(code, (c) => {
           const id = Math.max(0, ...c.tasks.map((t) => t.id)) + 1
@@ -1440,8 +1443,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             tasks: c.tasks.map((t) => (t.id === id ? { ...t, status: "done", closedWith: wrote(why), updatedAt: Date.now() } : t)),
           }))
         ),
-      cancelTask: (code, id, why) =>
-        went(
+      cancelTask: (code, id, why) => {
+        reasonTaken(reasonKey(code, id, "cancel"), why)
+        return went(
           edit(code, (c, seq) => ({
             ...c,
             tasks: c.tasks.map((t) =>
@@ -1458,7 +1462,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 : t
             ),
           }))
-        ),
+        )
+      },
       assignTask: (code, id, to, why) =>
         edit(code, (c, seq) => ({
           ...c,

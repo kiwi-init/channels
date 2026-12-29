@@ -23,7 +23,8 @@ import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
-import { useSettled } from "~/tasks/settled"
+import { useDisplayed } from "~/tasks/displayed"
+import { useSettled, type Live } from "~/tasks/settled"
 import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
@@ -43,7 +44,7 @@ const STATE_WORDS: Record<ThreadState, () => string> = {
 interface PaletteAct {
   label: string
   primary?: boolean
-  run: () => void
+  run: (press: Live["press"]) => void
 }
 
 interface PaletteItem {
@@ -56,6 +57,7 @@ interface PaletteItem {
   icon?: Parameters<typeof Icon>[0]["name"]
   lead?: ReactNode
   acts?: PaletteAct[]
+  decides?: Pick<Live, "on">
   run: () => void
 }
 
@@ -71,7 +73,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
         { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => void a.approveTask(code, act.task, true, act.on) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: (press) => void press((on) => a.approveTask(code, act.task, true, on)) }]
     case "approve-spec":
       return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
     case "open":
@@ -94,6 +96,7 @@ export function needsItems(home: readonly HomeChannel[], here: string | null, an
       ...(h.code === here ? {} : { note: h.title }),
       dot: "needs",
       acts: actsOf(h.code, ask.id, ask.act, answers),
+      ...(ask.act.kind === "approve-task" ? { decides: { on: ask.act.on } } : {}),
       run: () => open(h.code),
     }))
   )
@@ -108,12 +111,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
-  const live = useSettled(new Map(app.home.flatMap((h) => h.asks.flatMap(({ act }) => (act.kind === "approve-task" ? [[`${h.code}/${act.task}`, act.on] as const] : [])))), "unseen")
-  const answers: Answers = {
-    ...app.actions,
-    approveTask: (code, task, approve, _on, why) => live.press(`${code}/${task}`, (on) => app.actions.approveTask(code, task, approve, on, why)),
-  }
-  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, answers, (code) => {
+  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
     close()
     if (code !== channel?.code) go({ to: "channel", code })
     go({ to: "tab", tab: "needs" })
@@ -331,6 +329,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
           },
         }
       : null
+  const { displayed, watch } = useDisplayed()
+  const live = useSettled(new Map(shownItems.flatMap((item) => (item.decides ? [[item.key, item.decides.on] as const] : []))), "unseen", displayed)
   const rows = search ? [...shownItems, search] : shownItems
   const needs = shownItems.filter((item) => item.group === "needs").length
   const at = rows.length ? Math.min(Math.max(pick, 0), rows.length - 1) : 0
@@ -349,7 +349,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     haptic("generic")
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
-    holdInPalette(item.key, act.label, act.run)
+    holdInPalette(item.key, act.label, () => act.run((send) => live.press(item.key, send)))
     setTimeout(() => stay(item.key), LEAVE_MS)
   }
   const undo = () => {
@@ -381,7 +381,16 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     const slot = <span className="v2-palette-slot">{item.lead ?? (item.icon ? <Icon name={item.icon} size={14} /> : <span className={cx("v2-dot", item.dot && `is-${item.dot}`)} />)}</span>
     if (item.acts)
       return (
-        <div role="option" id={rowId(i)} aria-selected={i === at} data-row={i} className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")} onMouseMove={() => setPick(i)}>
+        <div
+          ref={item.decides && watch}
+          data-decides={item.key}
+          role="option"
+          id={rowId(i)}
+          aria-selected={i === at}
+          data-row={i}
+          className={cx("v2-palette-row is-ask", i === at && "is-on", going && "is-leaving")}
+          onMouseMove={() => setPick(i)}
+        >
           <button type="button" className="v2-palette-open" onClick={item.run}>
             {slot}
             <span className="v2-grow v2-palette-ask">{item.title}</span>

@@ -19,7 +19,7 @@ const markOf = (on: OnScreen | undefined): string => JSON.stringify(on ?? null)
 
 const sameKeys = (a: Now, b: Now): boolean => a.size === b.size && [...a.keys()].every((key) => b.has(key))
 
-export function useSettled(now: Now, arriving: Arriving): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
+export function useSettled(now: Now, arriving: Arriving, displayed?: ReadonlySet<string>): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
   const [held, hold] = useState((): Now => (visible() ? now : new Map([...now.keys()].map((key) => [key, undefined]))))
   if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : arriving === "opened" && visible() ? on : undefined])))
   const shown = useSyncExternalStore(onVisible, visible, () => true)
@@ -32,9 +32,10 @@ export function useSettled(now: Now, arriving: Arriving): { on: (key: string) =>
       clearTimeout(waits.current.get(key)?.timer)
       waits.current.delete(key)
     }
-    for (const key of [...waits.current.keys()]) if (!shown || !now.has(key)) stop(key)
-    if (!shown) return
+    const seen = (key: string) => shown && now.has(key) && (!displayed || displayed.has(key))
+    for (const key of [...waits.current.keys()]) if (!seen(key)) stop(key)
     for (const [key, on] of now) {
+      if (!seen(key)) continue
       const mark = markOf(on)
       if (waits.current.get(key)?.mark === mark) continue
       stop(key)

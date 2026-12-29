@@ -1,20 +1,21 @@
 import "~/i18n/en/specs"
-import { useState } from "react"
-
 import { t } from "~/i18n/i18n"
+import { useReason } from "~/tasks/drafts"
 
 export function SendBack({
+  reason,
   onSend,
   onCancel,
   ask = t("tasks.sendback.ask"),
   submit = t("tasks.sendback.send"),
 }: {
+  reason: string
   onSend: (why: string) => void
   onCancel: () => void
   ask?: string
   submit?: string
 }) {
-  const [why, setWhy] = useState("")
+  const [why, setWhy] = useReason(reason)
   return (
     <form
       className="task-sendback"
@@ -34,6 +35,7 @@ export function SendBack({
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.stopPropagation()
+            setWhy("")
             onCancel()
           }
         }}

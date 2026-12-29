@@ -84,6 +84,31 @@ test("a refusal that arrives late never brings back an older state", async () =>
   await view.close()
 })
 
+test("a row that is scrolled out keeps what it showed, and a change made meanwhile needs its own moment", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { now: OnScreen; displayed: string[] }) => {
+    live = useSettled(new Map([["t", p.now]]), "unseen", new Set(p.displayed))
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (now: OnScreen, ...displayed: string[]) => act(async () => root.render(<Probe now={now} displayed={displayed} />))
+  const passes = (ms: number) => act(async () => void jest.advanceTimersByTime(ms))
+  await render(ONE, "t")
+  await render(ONE)
+  await render(ONE, "t")
+  expect(live?.on("t")).toEqual(ONE)
+  await render(ONE)
+  await render(TWO)
+  await passes(SETTLE_MS * 5)
+  expect(live?.on("t")).toEqual(ONE)
+  await render(TWO, "t")
+  await passes(SETTLE_MS - 1)
+  expect(live?.on("t")).toEqual(ONE)
+  await passes(1)
+  expect(live?.on("t")).toEqual(TWO)
+  await act(async () => root.unmount())
+})
+
 test("a change that has been on screen for a moment needs no extra press", async () => {
   const view = await mounted({ t: ONE })
   await view.render({ t: TWO })

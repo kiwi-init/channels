@@ -9,10 +9,13 @@ import { attempt } from "~/live/run"
 import { openedRun, whenLandedOrClosed, type Run } from "~/live/store"
 import { refusedWords } from "~/tasks/round-words"
 
+export const goneWords = (how: "unsent" | "refused", task: string, on: OnScreen | undefined): string =>
+  on ? `${t(how === "unsent" ? "live.decide.unsent" : "live.decide.refused")} ${t("live.decide.now.gone", { task })}` : t("live.run.no.task", { id: task })
+
 function whyNot(how: "unsent" | "refused", run: Run, id: number, on: OnScreen | undefined, reason = ""): string {
   const task = run.state.tasks.get(id)
   const now = task && onScreen(run.state.numbered, task)
-  if (!now) return t("live.run.no.task", { id: taskId(id) })
+  if (!now) return goneWords(how, taskId(id), on)
   if (reason && sameOnScreen(now, on)) return `${t("live.decide.refused")} ${reason}`
   const step = now.step === undefined ? undefined : stepById(task, now.step)
   const name = task.owner ? memberName(run.state.members.get(task.owner), task.owner) : t("live.decide.nobody")
@@ -22,6 +25,7 @@ function whyNot(how: "unsent" | "refused", run: Run, id: number, on: OnScreen | 
 function unlike(run: Run | null, id: number, on: OnScreen | undefined): string | null {
   const task = run?.state.tasks.get(id)
   const now = run && task && onScreen(run.state.numbered, task)
+  if (run && !task && on) return whyNot("unsent", run, id, on)
   return now && !sameOnScreen(now, on) ? whyNot("unsent", run, id, on) : null
 }
 
@@ -37,10 +41,11 @@ export function unlessChanged(run: Run, id: number, on: OnScreen | undefined): v
   if (why) throw new Error(why)
 }
 
-export async function unlessRefused(code: string, id: number, on: OnScreen | undefined, seq: number): Promise<void> {
-  if (!on) return
+export async function unlessRefused(code: string, id: number, on: OnScreen | undefined, seq: number): Promise<"taken" | "unknown"> {
+  if (!on) return "taken"
   await whenLandedOrClosed(code, seq, waits.land)
   const run = openedRun(code)
   const reason = run?.state.rejected.get(seq)
   if (run && reason !== undefined) throw new Error(whyNot("refused", run, id, on, reason))
+  return run ? "taken" : "unknown"
 }
