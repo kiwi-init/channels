@@ -73,7 +73,7 @@ describe("a person's ask gets a goal in plain words", () => {
     const steps = [3, 4, 5, 6].map((n) => head(fold(log.slice(0, n), roster, T0), 1)?.goal);
     expect(steps).toEqual([GOAL, "AppImage starts on Fedora and Arch", "Fedora and Arch", undefined]);
     const s = fold(log, roster, T0);
-    expect(head(s, 1)).toEqual({ id: 1, by: "ann", words: RAW, at: T0 });
+    expect(head(s, 1)).toEqual({ id: 1, by: "ann", words: RAW, at: T0, room: "general" });
     expect(formatTasks(s, "kiwi/review/test", {})).toContain(`#1 ann: “${RAW}”`);
   });
 

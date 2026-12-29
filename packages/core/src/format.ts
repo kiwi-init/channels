@@ -17,6 +17,7 @@ import {
   fullyTrusted,
   handedTo,
   heldBy,
+  askWords,
   holdsWork,
   askedOfPeopleByOthers,
   humanOf,
@@ -642,15 +643,16 @@ export function reviewRuleWarning(state: ChannelState, check: string): string | 
     : null;
 }
 
-export function askLine(head: Frozen<AskHead> | null): string {
+export function askLine(state: Pick<ChannelState, "rooms">, head: Frozen<AskHead> | null): string {
   if (!head) return "unfiled (no person's message holds these)";
-  const words = inlineText(head.words, head.goal ? 60 : 120);
-  const said = `#${head.id} ${inlineText(head.by, 40)}: ${words ? `“${words}”` : "(no text)"}`;
+  const kept = askWords(state, head);
+  const words = inlineText(kept ?? "", head.goal ? 60 : 120);
+  const said = `#${head.id} ${inlineText(head.by, 40)}: ${kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
   return head.goal ? `${inlineText(head.goal, 80)} (from ${said})` : said;
 }
 
 function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, indent: string, now?: number): string[] {
-  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(g.head)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
+  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(state, g.head)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
 }
 
 /** `build.cmd = cargo test  (win, 2h ago, 5h left)`. A value with several lines keeps its tail marked. */
@@ -1050,7 +1052,7 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   if (stage.pr) out.push(...prLines(state, stage.pr));
   const evidence = evidenceOf(state, t, messages);
   if (evidence.length) out.push(`  evidence: ${evidence.map((r) => refText(state, r)).join(" · ")}`);
-  out.push(`  ask: ${askLine(t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null)}`);
+  out.push(`  ask: ${askLine(state, t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null)}`);
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);

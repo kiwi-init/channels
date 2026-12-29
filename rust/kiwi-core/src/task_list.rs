@@ -44,7 +44,10 @@ fn grouped_lines(state: &ChannelState, tasks: &[&Task], indent: &str, now: i64) 
     ask_groups(state, tasks)
         .into_iter()
         .flat_map(|g| {
-            let mut out = vec![format!("{indent}{}", crate::format::ask_line(g.head))];
+            let mut out = vec![format!(
+                "{indent}{}",
+                crate::format::ask_line(state, g.head)
+            )];
             out.extend(
                 g.tasks
                     .into_iter()

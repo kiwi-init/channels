@@ -5,14 +5,14 @@ import { renderToStaticMarkup } from "react-dom/server"
 
 import type { Event, Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, handedOver, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts"
-import { asksOf, tasksOf } from "~/live/map"
+import { asksOf, groupsOf, tasksOf } from "~/live/map"
 import { startsLate } from "~/live/reach"
 import { specAsksOf, specsOf } from "~/live/specs"
 import type { Channel } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { boardDecisions, boardNeeds, boardTasks } from "~/v2/board"
 import { SpecsPage } from "~/v2/specs-page"
-import { wordsRaw } from "~/words"
+import { wordsRaw, wrote } from "~/words"
 
 const DAY = 86_400_000
 const START = 1_800_000_000_000
@@ -42,6 +42,7 @@ function channelOf(wires: Wire[], me = "jow", now = START + 1000): Channel {
     nicknames: new Map([["jow", "Jow"]]),
     messages: [],
     tasks: tasksOf(state, held, me, wires, now),
+    taskGroups: groupsOf(state, me, now),
     asks: [...asks, ...specAsksOf(specs)],
     settled,
     specs,
@@ -159,6 +160,27 @@ describe("text from a members-only room stays with its members", () => {
     expect(shows([opened, question, work, removed], "atlas")).not.toContain(SECRET)
     expect(shows([...answered, removed], "atlas")).not.toContain(SECRET)
     expect(shows([...answered, removed], "win")).not.toContain(SECRET)
+  })
+
+  test("a request made in the room keeps its words for those in it, and only its number for who left", () => {
+    const log = [
+      opened,
+      wire(2, "jow", { body: SECRET, ...inside }),
+      ev(3, "win", { op: "spec.set", ask: 2, text: "# Announcement\n\n- [ ] it is announced" }),
+      { ...ev(4, "win", { op: "task.add", title: "Write it" }), re: [2] },
+      wire(5, "win", { kind: "blocking", body: "Announce it now?", to: ["atlas"], holds: [2] }),
+    ]
+    const quotes = (wires: Wire[]) => {
+      const channel = channelOf(wires, "atlas")
+      return {
+        spec: channel.specs?.map((s) => s.words),
+        groups: channel.taskGroups.flatMap((g) => (g.head.kind === "ask" ? [g.head.words] : [])),
+        held: channel.asks.flatMap((a) => (a.kind === "question" ? (a.heads ?? []).map((h) => h.words) : [])),
+      }
+    }
+    expect(quotes(log)).toEqual({ spec: [wrote(SECRET)], groups: [SECRET], held: [SECRET] })
+    expect(quotes([...log, removed])).toEqual({ spec: [null], groups: [null], held: [null] })
+    expect(shows([...log, removed], "atlas")).not.toContain(SECRET)
   })
 
   test("a spec with no heading, on a request made in the room, shows by its number wherever it is on the page", () => {

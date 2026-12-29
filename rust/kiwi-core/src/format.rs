@@ -2205,17 +2205,20 @@ pub fn review_rule_warning(state: &ChannelState, check: &str) -> Option<String> 
 }
 
 /// `askLine`: the ask a group of tasks serves, or "unfiled".
-pub fn ask_line(head: Option<&crate::state::types::AskHead>) -> String {
+pub fn ask_line(state: &ChannelState, head: Option<&crate::state::types::AskHead>) -> String {
     let Some(head) = head else {
         return "unfiled (no person's message holds these)".to_owned();
     };
     let goal = head.goal.as_deref().filter(|g| !g.is_empty());
-    let words = inline_text(&head.words, if goal.is_some() { 60 } else { 120 });
+    let kept = crate::state::asks::ask_words(state, head);
+    let words = inline_text(kept.unwrap_or(""), if goal.is_some() { 60 } else { 120 });
     let said = format!(
         "#{} {}: {}",
         head.id,
         inline_text(&head.by, 40),
-        if words.is_empty() {
+        if kept.is_none() {
+            "(words not shown)".to_owned()
+        } else if words.is_empty() {
             "(no text)".to_owned()
         } else {
             format!("“{words}”")
@@ -2231,7 +2234,7 @@ fn grouped_lines(state: &ChannelState, tasks: &[&Task], indent: &str, now: i64) 
     crate::state::asks::ask_groups(state, tasks)
         .into_iter()
         .flat_map(|g| {
-            std::iter::once(format!("{indent}{}", ask_line(g.head))).chain(
+            std::iter::once(format!("{indent}{}", ask_line(state, g.head))).chain(
                 g.tasks
                     .into_iter()
                     .map(|t| format!("{indent}{}", task_line(state, t, now)))

@@ -59,7 +59,7 @@ pub fn format_task(state: &ChannelState, t: &Task, now: i64, messages: &[Message
     }
     out.push(format!(
         "  ask: {}",
-        ask_line(t.ask.and_then(|a| state.ask_heads.get(&a)))
+        ask_line(state, t.ask.and_then(|a| state.ask_heads.get(&a)))
     ));
     if let Some(f) = t.from {
         let title = state
