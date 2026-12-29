@@ -659,6 +659,19 @@ mod tests {
         assert_eq!(ch.noted(), [(4, 1)]);
     }
 
+    #[tokio::test]
+    async fn a_noted_message_ahead_of_the_saved_history_leaves_no_hole_before_it() {
+        let ch = Channel::new().await;
+        let new = BTreeMap::from([(3, 0)]);
+        ch.store
+            .note_unopened("ROOM", &new, &BTreeSet::new())
+            .unwrap();
+        let mut wren = ch.seat(&ch.access.id, true);
+        assert_eq!(ch.read(&mut wren).await, [1, 2, 3]);
+        assert_eq!(ch.saved(), [1, 2, 3]);
+        assert!(ch.noted().is_empty());
+    }
+
     #[test]
     fn nothing_is_noted_for_a_channel_that_was_left_until_a_key_is_back() {
         let store = Store::memory().unwrap();

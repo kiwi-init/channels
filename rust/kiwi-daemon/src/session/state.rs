@@ -513,12 +513,12 @@ impl Session {
         if !self.note_waiting(store) {
             return Ok(log);
         }
-        self.keep_reopened(store, &log);
         let unsaved = self.shared_form(&log, self.saved);
         if !unsaved.is_empty() {
             let _ = store.log_append(&room, &unsaved);
             self.saved = self.held;
         }
+        self.keep_reopened(store, &log);
         Ok(log)
     }
 
