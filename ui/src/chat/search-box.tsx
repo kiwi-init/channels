@@ -6,7 +6,7 @@ import { terms } from "@kiwi/core/search-rank.ts"
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
 
 import "~/styles/search.css"
-import { hitKey, hitSeq, hitText, MEANING_SHOWN, MEANING_SURE, meaningPool, messageIndex, searchHits, whereLabel, type Hit } from "~/chat/search-hits"
+import { hitKey, hitSeq, hitText, loadedHit, MEANING_SHOWN, MEANING_SURE, meaningPool, messageIndex, searchHits, whereLabel, type Hit } from "~/chat/search-hits"
 import { t } from "~/i18n/i18n"
 import { cx, Dot, STATUS_WORDS } from "~/kit/bits"
 import { GlyphIcon, Icon } from "~/kit/icons"
@@ -14,11 +14,11 @@ import { keysHint, mod } from "~/kit/keys"
 import { meaningCan, searchMeaning, useTypesafeKey } from "~/live/meaning"
 import { askWhatsNew, useFeature } from "~/whatsnew/features"
 import { ago } from "~/kit/time"
-import type { Channel, Message, OlderSearch, Where } from "~/model"
+import type { Channel, Message, OlderHit, OlderSearch, Where } from "~/model"
 import { useActions, useGo } from "~/nav"
 import { nickname } from "~/names"
 import { TONES } from "~/tasks/tones"
-import { wordsPlain, wrote } from "~/words"
+import { wordsPlain } from "~/words"
 
 export interface Places {
   of: (m: Pick<Message, "where" | "aside">) => Where
@@ -204,7 +204,18 @@ export function SearchBox({
     )
   }
 
+  const [loading, setLoading] = useState<{ o: OlderHit; terms: string[] } | null>(null)
+  const shownHit = useRef<typeof loading>(null)
+  const loaded = loading && loadedHit(channel, loading.o, places.of)
+  useEffect(() => {
+    if (!loading || !loaded || shownHit.current === loading) return
+    shownHit.current = loading
+    go({ to: "where", where: loaded.where, jump: true })
+    onJump({ m: loaded.m, terms: loading.terms })
+  }, [loading, loaded, go, onJump])
+
   const pick = (hit: Hit) => {
+    setLoading(null)
     if (hit.kind === "fetch") return fetchOlder()
     if (hit.kind === "meaning") return askMeaning()
     setFocused(false)
@@ -229,9 +240,9 @@ export function SearchBox({
     onJump(null)
     void actions.earlierTo(channel.code, at).then((held) => {
       if (!held) return onOlder({ seq: at, terms: wanted })
-      const where = hit.kind === "older" ? hit.o.where : places.of(hit.m)
-      go({ to: "where", where, jump: true })
-      onJump({ m: hit.kind === "message" ? hit.m : { seq: at, from: hit.o.from, at: hit.o.at, text: wrote(hit.o.text), where }, terms: wanted })
+      if (hit.kind === "older") return setLoading({ o: hit.o, terms: wanted })
+      go({ to: "where", where: places.of(hit.m), jump: true })
+      onJump({ m: hit.m, terms: wanted })
     })
   }
 
