@@ -448,6 +448,78 @@ pub fn standing_in(lists: &[&[Value]], pk: &str) -> Standing {
         .unwrap_or(Standing::Listed)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held<'a> {
+    pub devices: HashMap<&'a str, &'a str>,
+    pub approvals: HashMap<&'a str, &'a str>,
+}
+
+fn answers_from<'a>(kept: &[Value], branches: &[&'a [Value]]) -> HashMap<&'a str, usize> {
+    let mut from: HashMap<&str, usize> = HashMap::new();
+    for b in branches {
+        let shared = shared_length(kept, b);
+        for pk in b[shared..]
+            .iter()
+            .filter(|l| says(l, "op") == Some("revoke"))
+            .filter_map(|l| says(l, "device"))
+        {
+            let at = from.entry(pk).or_insert(shared);
+            *at = shared.min(*at);
+        }
+    }
+    from
+}
+
+pub fn held_in<'a>(kept: &'a [Value], branches: &[&[Value]]) -> Held<'a> {
+    let mut from = answers_from(kept, branches);
+    let mut held = Held::default();
+    let mut roots: HashMap<&str, &str> = HashMap::new();
+    let mut approvers: HashSet<&str> = HashSet::new();
+    for (at, l) in kept.iter().enumerate() {
+        let (Some(pk), Some(device)) = (says(l, "pk"), says(l, "device")) else {
+            continue;
+        };
+        let answers = |who: &str| from.get(who).is_some_and(|f| *f <= at);
+        let root = roots.get(pk).copied().or(answers(pk).then_some(pk));
+        match (says(l, "op"), root) {
+            (Some("add"), root) => {
+                if let Some(root) = root {
+                    held.devices.insert(device, root);
+                    roots.insert(device, root);
+                }
+                if l.get("approve") == Some(&Value::Bool(true)) {
+                    approvers.insert(device);
+                }
+            }
+            (Some("approve"), root) => {
+                let fresh = approvers.insert(device);
+                if let Some(root) = root {
+                    if fresh {
+                        held.approvals.insert(device, root);
+                        roots.entry(device).or_insert(root);
+                    }
+                } else if held.approvals.remove(device).is_some()
+                    && !held.devices.contains_key(device)
+                {
+                    roots.remove(device);
+                }
+            }
+            (Some("revoke"), root) => {
+                held.devices.remove(device);
+                held.approvals.remove(device);
+                if root.is_none() && answers(device) {
+                    from.remove(device);
+                    for m in [&mut held.devices, &mut held.approvals, &mut roots] {
+                        m.retain(|_, by| *by != device);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    held
+}
+
 const BRANCHES_MAX: usize = 16;
 const BRANCHES_PER_DEVICE: usize = 4;
 
@@ -458,22 +530,53 @@ enum Remover {
     Spent,
 }
 
+struct Effect<'a> {
+    standings: Standings<'a>,
+    held: Held<'a>,
+}
+
+fn effect_of<'a>(kept: &'a [Value], branches: &[&'a [Value]]) -> Effect<'a> {
+    let lists: Vec<&[Value]> = [kept].into_iter().chain(branches.iter().copied()).collect();
+    Effect {
+        standings: standings_in(&lists),
+        held: held_in(kept, branches),
+    }
+}
+
+fn newly_held<'a>(was: &Held, now: &Held<'a>) -> HashSet<&'a str> {
+    [
+        (&was.devices, &now.devices),
+        (&was.approvals, &now.approvals),
+    ]
+    .into_iter()
+    .flat_map(|(before, after)| {
+        after
+            .iter()
+            .filter(|(device, _)| !before.contains_key(**device))
+            .map(|(_, root)| *root)
+    })
+    .collect()
+}
+
 fn removers_in(
     kept: &[Value],
-    was: &Standings,
-    now: &Standings,
+    was: &Effect,
+    now: &Effect,
     branch: &[Value],
     me: &str,
 ) -> Vec<Remover> {
     let shared = shared_length(kept, branch);
     let added = places(kept, "add");
     let adders = adders_past(branch, shared);
+    let holds = newly_held(&was.held, &now.held);
     let mut signers: Vec<Remover> = branch[shared..]
         .iter()
         .filter(|l| says(l, "op") == Some("revoke"))
         .filter(|l| {
-            says(l, "device")
-                .is_some_and(|pk| (pk == me || added.contains_key(pk)) && now.get(pk) > was.get(pk))
+            says(l, "device").is_some_and(|pk| {
+                (pk == me || added.contains_key(pk))
+                    && (now.standings.get(pk) > was.standings.get(pk) || holds.contains(pk))
+            })
         })
         .filter_map(|l| {
             let pk = says(l, "pk")?;
@@ -492,12 +595,10 @@ fn removers_in(
 }
 
 fn charged_to(kept: &[Value], branches: &[&[Value]], me: &str) -> Vec<Remover> {
-    let mut lists = vec![kept];
-    let mut was = standings_in(&lists);
+    let mut was = effect_of(kept, &[]);
     let mut charged: Vec<Remover> = Vec::new();
-    for b in branches {
-        lists.push(b);
-        let now = standings_in(&lists);
+    for (i, b) in branches.iter().enumerate() {
+        let now = effect_of(kept, &branches[..=i]);
         let free = removers_in(kept, &was, &now, b, me).into_iter().find(|s| {
             *s == Remover::Person
                 || charged.iter().filter(|c| *c == s).count() < BRANCHES_PER_DEVICE
@@ -514,9 +615,9 @@ pub fn add_branch<'a>(
     links: &'a [Value],
     me: &str,
 ) -> Option<Vec<&'a [Value]>> {
-    let was: Vec<&[Value]> = [kept].into_iter().chain(branches.iter().copied()).collect();
-    let now: Vec<&[Value]> = was.iter().copied().chain([links]).collect();
-    if removers_in(kept, &standings_in(&was), &standings_in(&now), links, me).is_empty() {
+    let all: Vec<&[Value]> = branches.iter().copied().chain([links]).collect();
+    let (was, now) = (effect_of(kept, branches), effect_of(kept, &all));
+    if removers_in(kept, &was, &now, links, me).is_empty() {
         return None;
     }
     let mut next: Vec<&[Value]> = branches

@@ -264,8 +264,10 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
   - A removal pauses its device instead when the one that signed it, or the one that added that
     signer after the lists parted, is removed on another list. A paused computer makes no device
     claim until it is unpaired and paired again.
-  - Devices added by a removed or paused one wait until a longer list also removes the one that added
-    them.
+  - Devices that a removed or paused one added or approved after the lists parted are held, whichever
+    list came first: they don't speak for the person, and a held computer makes no device claim. That
+    ends when the kept list itself removes the one that added them, signed by a device that isn't
+    removed, paused or held. A device can't settle its own removal.
 - On phones (T1007, `ios/engine`, shared by iOS and Android): the same, from the channels the phone
   reads. A list that revokes the phone stops the engine, and the app wipes its vault (the device key,
   the links, the person and the channels it joined) and says on the sign-in screen which device

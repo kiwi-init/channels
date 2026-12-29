@@ -101,10 +101,69 @@ test("devices a removed one adds wait, until a list settles the removal", async 
   const added = await grow(kept, [laptop, add(tablet, "desktop")]);
   await takeDeviceList(kept);
   await takeDeviceList(await grow(base, [desk, revoke(laptop)]));
-  expect(await takeDeviceList(added)).toBeNull();
+  expect(await takeDeviceList(added)).toBe("longer");
   expect(await speaks(tablet)).toBe(false);
   expect(await takeDeviceList(await grow(added, [desk, revoke(laptop)]))).toBe("longer");
   expect(await speaks(tablet)).toBe(true);
+});
+
+describe("what a removed device did before its removal was heard", () => {
+  const setup = async () => {
+    const [tablet, phone] = await Promise.all([id("tablet"), id("phone")]);
+    const shared = await grow(base, [desk, { ...add(phone, "desktop"), as: "phone", approve: false } as DeviceLinkBody]);
+    const kept = await grow(shared, [laptop, add(tablet, "desktop")], [laptop, { op: "approve", device: phone.pk }]);
+    return { tablet, phone, shared, kept, removal: await grow(shared, [desk, revoke(laptop)]) };
+  };
+
+  test("doesn't count either, whichever list came first", async () => {
+    const { tablet, phone, shared, kept, removal } = await setup();
+    const renewed = await grow(shared, [desk, renew(box)]);
+    for (const order of [
+      [kept, removal],
+      [kept, renewed, removal],
+      [kept.slice(0, -1), removal, kept],
+    ]) {
+      hold(shared);
+      for (const links of order) await takeDeviceList(links);
+      for (const x of [laptop, tablet, phone]) expect(await speaks(x)).toBe(false);
+      expect(await speaks(desk)).toBe(true);
+      expect((await trustedList(device()!))!.devices.map((d) => d.device)).toContain(phone.pk);
+      expect(listSplit()).toBe(true);
+    }
+  });
+
+  test("isn't settled when it removes itself, or a device it added does", async () => {
+    const { tablet, phone, shared, kept, removal } = await setup();
+    for (const signer of [laptop, tablet, phone]) {
+      const gone = await grow(kept, [signer, revoke(laptop)]);
+      for (const order of [
+        [kept, removal, gone],
+        [gone, removal],
+      ]) {
+        hold(shared);
+        for (const links of order) await takeDeviceList(links);
+        for (const x of [laptop, tablet, phone]) expect(await speaks(x)).toBe(false);
+      }
+    }
+  });
+
+  test("counts again once another device removes it there", async () => {
+    const { tablet, phone, shared, kept, removal } = await setup();
+    hold(shared);
+    for (const links of [kept, removal, await grow(kept, [desk, revoke(laptop)])]) await takeDeviceList(links);
+    expect(await speaks(laptop)).toBe(false);
+    expect(await speaks(tablet)).toBe(true);
+    expect(await speaks(phone)).toBe(true);
+  });
+
+  test("leaves a computer it added without a device claim", async () => {
+    const without = await grow(root, [desk, add(laptop, "desktop")]);
+    hold(await grow(without, [laptop, add(box, "computer")]));
+    expect(await computerClaimFor("0".repeat(32), desk.pk)).toBeDefined();
+    await takeDeviceList(await grow(without, [desk, revoke(laptop)]));
+    expect(await computerClaimFor("0".repeat(32), desk.pk)).toBeUndefined();
+    expect(await keepProof("0".repeat(32), [{ pk: desk.pk, from: laptop.pk }])).toBeNull();
+  });
 });
 
 describe("a renewal of its own entry", () => {

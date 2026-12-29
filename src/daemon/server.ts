@@ -1116,7 +1116,7 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
   let relayForget: Promise<unknown> = Promise.resolve();
   const unpairHere = async (): Promise<void> => {
     const m = loadPairedMachine();
-    if (m?.cert || m?.device) {
+    if (m?.cert || m?.device || m?.removedBy) {
       saveMachine({ identity: m.identity, label: m.label, relay: m.relay });
       listRefused = false;
       relayForget = relayForget
