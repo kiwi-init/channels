@@ -834,17 +834,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_start_read_while_the_key_was_away_is_filled_by_the_same_session() {
-        let ch = Channel::new().await;
-        ch.read(&mut ch.seat(&ch.access.id, true)).await;
-        let gone = "DELETE FROM log WHERE seq < 3";
-        ch.store.with(|db| db.execute_batch(gone)).unwrap();
-        let mut crow = ch.seat(&ch.crow, true);
-        ch.hide_keys(true);
-        assert_eq!(ch.read(&mut crow).await, [1, 2, 3]);
-        assert_eq!(ch.saved(), [3]);
-        ch.hide_keys(false);
-        ch.read(&mut crow).await;
-        assert_eq!(ch.saved(), [1, 2, 3]);
+        for trimmed in [false, true] {
+            let ch = Channel::new().await;
+            ch.read(&mut ch.seat(&ch.access.id, true)).await;
+            let gone = "DELETE FROM log WHERE seq < 3";
+            ch.store.with(|db| db.execute_batch(gone)).unwrap();
+            let mut crow = ch.seat(&ch.crow, true);
+            ch.hide_keys(true);
+            assert_eq!(ch.read(&mut crow).await, [1, 2, 3]);
+            assert_eq!(ch.saved(), [3]);
+            ch.hide_keys(false);
+            if trimmed {
+                let base = json!({ "n": 2 });
+                let trim = Change::Trim { base: &base };
+                assert!(ch.store.log_change("ROOM", trim).unwrap());
+            }
+            ch.read(&mut crow).await;
+            let whole = if trimmed { vec![3] } else { vec![1, 2, 3] };
+            assert_eq!(ch.saved(), whole);
+        }
     }
 
     #[tokio::test]
@@ -886,6 +894,35 @@ mod tests {
         assert!(store.log_change("ROOM", trim).unwrap());
         store.log_append("ROOM", &four).unwrap();
         assert_eq!(saved(), four[2..]);
+    }
+
+    #[test]
+    fn nothing_the_saved_base_covers_is_written_again() {
+        let four = rows(&[1, 2, 3, 4]);
+        for kept in [&four[..0], &four[..3]] {
+            let store = Store::memory().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let saved = || store.log_read(home.path(), "ROOM").unwrap();
+            store.log_append("ROOM", kept).unwrap();
+            let base = json!({ "n": 2 });
+            let keep = Change::KeepBase { base: &base };
+            let trim = Change::Trim { base: &base };
+            for change in [keep, trim] {
+                assert!(store.log_change("ROOM", change).unwrap());
+            }
+            let merge = Change::Merge { rows: &four[..3] };
+            assert!(store.log_change("ROOM", merge).unwrap());
+            assert_eq!(saved(), four[2..3]);
+            assert!(store.log_append("ROOM", &four).unwrap());
+            assert_eq!(saved(), four[2..]);
+        }
+        let store = Store::memory().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let base = json!({ "n": 5 });
+        let keep = Change::KeepBase { base: &base };
+        assert!(store.log_change("ROOM", keep).unwrap());
+        assert!(store.log_append("ROOM", &rows(&[4, 5, 6])).unwrap());
+        assert_eq!(store.log_read(home.path(), "ROOM").unwrap(), rows(&[6]));
     }
 
     #[test]

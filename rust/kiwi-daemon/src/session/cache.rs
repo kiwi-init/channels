@@ -187,6 +187,19 @@ fn last_saved(db: &Connection, room: &str) -> Result<i64> {
     )
 }
 
+fn saved_base(db: &Connection, room: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT COALESCE(MAX(n), 0) FROM log_base WHERE room = ?1",
+        params![room],
+        |r| r.get(0),
+    )
+}
+
+fn saved_seqs(db: &Connection, room: &str) -> Result<BTreeSet<i64>> {
+    let mut st = db.prepare_cached("SELECT seq FROM log WHERE room = ?1")?;
+    st.query_map(params![room], |r| r.get(0))?.collect()
+}
+
 fn write_rows<'a>(
     db: &Connection,
     room: &str,
@@ -451,7 +464,9 @@ impl Store {
                         let log = std::mem::take(&mut saved.log);
                         saved.set_aside(&tx, room, json!({"log": log, "base": null}))?;
                     }
-                    write_rows(&tx, room, rows, OURS)?;
+                    let n = saved.base.as_ref().map_or(0, base_n);
+                    let above = rows.iter().filter(|m| seq_of(m) > Some(n));
+                    write_rows(&tx, room, above, OURS)?;
                     true
                 }
                 Change::Trim { base } => {
@@ -595,20 +610,17 @@ impl Store {
                 return Ok(false);
             }
             let last = last_saved(&tx, room)?;
-            let past = |m: &&Value| seq_of(m) > Some(last);
-            let missing = match messages.iter().all(|m| past(&m)) {
-                true => BTreeSet::new(),
-                false => {
-                    let saved = Saved::read(&tx, room)?;
-                    let here: BTreeSet<i64> = saved.log.iter().filter_map(seq_of).collect();
-                    let n = saved.base.as_ref().map_or(0, base_n);
-                    let ours = messages.iter().filter_map(seq_of);
-                    ours.filter(|seq| *seq > n && !here.contains(seq)).collect()
-                }
+            let n = saved_base(&tx, room)?;
+            let overlaps = messages
+                .iter()
+                .any(|m| seq_of(m).is_some_and(|seq| seq > n && seq <= last));
+            let here = match overlaps {
+                true => saved_seqs(&tx, room)?,
+                false => BTreeSet::new(),
             };
             let fresh = messages
                 .iter()
-                .filter(|m| past(m) || seq_of(m).is_some_and(|seq| missing.contains(&seq)));
+                .filter(|m| seq_of(m).is_some_and(|seq| seq > n && !here.contains(&seq)));
             write_rows(&tx, room, fresh, OURS)?;
             tx.commit()?;
             Ok(true)
