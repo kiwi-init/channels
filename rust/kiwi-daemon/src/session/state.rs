@@ -89,6 +89,7 @@ pub struct Session {
     head: Option<i64>,
     /// The stream's roster/info changes this session's roster and floors were read at.
     changes_at: Option<u64>,
+    pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
 }
 
@@ -156,6 +157,7 @@ impl Session {
             roster: None,
             members_at: 0,
             healed: false,
+            numbering: None,
             rooms_checked_at: 0,
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
@@ -170,6 +172,11 @@ impl Session {
 
     pub fn me(&self) -> &str {
         &self.access.id.name
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_read(&self) -> bool {
+        self.log.is_some()
     }
 
     /// The relay took a message of ours at `seq`: the next sync fetches up to it.
@@ -518,8 +525,9 @@ impl Session {
             return Ok(c);
         }
         let head = super::info::head(&self.access).await?;
-        let _ = store.cursor_write(&self.home, &self.alias, &me, head);
-        Ok(head)
+        Ok(store
+            .cursor_start(&self.home, &self.alias, &me, head)
+            .unwrap_or(head))
     }
 
     /// commitDelivered (hooks/delivered.ts): the seat's cursor moves up to what its listeners
@@ -680,6 +688,7 @@ impl Session {
         if let Some(trimmed) = self.trim(store, &messages, &roster, since, now) {
             messages = trimmed;
         }
+        self.numbering = Some(state.numbered);
         Ok(View { messages, state })
     }
 
@@ -912,6 +921,7 @@ fn to_values(ms: &[Message]) -> Vec<Value> {
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     pub(crate) fn envelope(id: &kiwi_proto::Identity, key: &str, seq: i64, body: &str) -> Value {
@@ -951,13 +961,22 @@ pub(crate) mod tests {
         envs: Vec<Value>,
         members: Value,
     ) -> (String, tokio::task::JoinHandle<()>) {
-        relay_serving(envs, members, Value::Null).await
+        relay_counting(envs, members, Arc::default()).await
+    }
+
+    pub(crate) async fn relay_counting(
+        envs: Vec<Value>,
+        members: Value,
+        asked: Arc<Mutex<Vec<String>>>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        relay_serving(envs, members, Value::Null, asked).await
     }
 
     async fn relay_serving(
         envs: Vec<Value>,
         members: Value,
         snapshot: Value,
+        asked: Arc<Mutex<Vec<String>>>,
     ) -> (String, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -991,6 +1010,10 @@ pub(crate) mod tests {
                     }
                 }
                 let req = String::from_utf8_lossy(&buf).to_string();
+                asked
+                    .lock()
+                    .unwrap()
+                    .push(req.lines().next().unwrap_or_default().to_string());
                 let head_end = buf
                     .windows(4)
                     .position(|w| w == b"\r\n\r\n")
@@ -1330,7 +1353,8 @@ pub(crate) mod tests {
 
         async fn serve_only(&mut self, envs: Vec<Value>, snapshot: Value) {
             self.server.abort();
-            (self.url, self.server) = relay_serving(envs, self.members.clone(), snapshot).await;
+            (self.url, self.server) =
+                relay_serving(envs, self.members.clone(), snapshot, Arc::default()).await;
         }
 
         async fn base(&self, private: bool, upto: i64) -> FoldBase {
@@ -1705,6 +1729,120 @@ pub(crate) mod tests {
                 assert_eq!(was, is);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_scan_in_flight_dies_when_the_channel_is_read_anew() {
+        use super::super::behind::{ANSWER_WAIT, Way};
+        use std::sync::{Arc, Weak};
+        use tokio::sync::Mutex;
+
+        let mut r = private_room(712, 300).await;
+        let seed = r.store("seed.db");
+        let mut running = r.session(&r.inside);
+        running.state(&seed, 50_000).await.unwrap();
+        let base = seed
+            .base_read(r.dir.path(), "ROOM")
+            .unwrap()
+            .expect("no trim happened");
+        let roster = running.members(&seed, false).await.unwrap();
+        drop(running);
+        let rows = seed.log_read(r.dir.path(), "ROOM").unwrap();
+        let cache = r.dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let text: String = rows
+            .iter()
+            .filter(|m| m["seq"].as_i64().unwrap() <= 720)
+            .map(|m| format!("{m}\n"))
+            .collect();
+        std::fs::write(cache.join("ROOM.jsonl"), text).unwrap();
+        let store = r.store("kiwi.db");
+        store.log_append("ROOM", &rows).unwrap();
+        assert!(
+            store
+                .log_change("ROOM", Change::KeepBase { base: &base })
+                .unwrap()
+        );
+        store.cursor_write(r.dir.path(), "ch", "wren", 10).unwrap();
+        r.server.abort();
+
+        let mut session = r.session(&r.inside);
+        session.live = Some(Box::new(Head(1_018)));
+        session.roster = Some(roster);
+        let seat = Arc::new_cyclic(|seat: &Weak<Mutex<Session>>| {
+            session.reached_by(Way {
+                seat: seat.clone(),
+                shared: Weak::new(),
+                patience: ANSWER_WAIT,
+            });
+            Mutex::new(session)
+        });
+        let all = kiwi_core::agent_state::Delivery::default();
+        let seqs = |u: &Unread| u.messages.iter().map(|m| m.seq).collect::<Vec<_>>();
+        let dir = r.dir.path().to_path_buf();
+        let cursor = || store.cursor_read(&dir, "ch", "wren").unwrap().unwrap();
+
+        let first = {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.unread(&store, 50_000, &all).await.unwrap()
+        };
+        assert!(first.open, "a scan over the trimmed part should be open");
+        let here = seqs(&first);
+        assert!(
+            here.iter().all(|s| *s > 712) && here.contains(&714),
+            "the local part: {here:?}"
+        );
+        assert_eq!(
+            first.messages.iter().filter(|m| m.body == LETTER).count(),
+            1,
+            "the letter above the trim shows"
+        );
+        seat.lock().await.commit(&store, &first, None).await;
+        assert_eq!(cursor(), 10, "the gap was passed");
+
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        r.serve(1, Value::Null).await;
+        {
+            let mut s = seat.lock().await;
+            assert_eq!(s.behind.scans(), 1);
+            s.access.relay = r.url.clone();
+            s.replay_private(&store, 50_000).await;
+            assert_eq!(s.behind.scans(), 0, "the scan outlived the old log");
+        }
+
+        let mut got: Vec<i64> = vec![];
+        for _ in 0..100 {
+            let u = {
+                let mut s = seat.lock().await;
+                s.access.relay = r.url.clone();
+                s.look_again();
+                s.unread(&store, 50_000, &all).await.unwrap()
+            };
+            let done = !u.open;
+            assert!(
+                u.messages.iter().all(|m| m.body != LETTER),
+                "the letter came twice"
+            );
+            got.extend(seqs(&u));
+            seat.lock().await.commit(&store, &u, None).await;
+            if done {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        got.sort_unstable();
+        assert_eq!(got, (11..=712).collect::<Vec<_>>());
+        assert_eq!(cursor(), 1_018);
+        assert!(!store.log_aside("ROOM").unwrap());
+
+        let last = {
+            let mut s = seat.lock().await;
+            s.look_again();
+            s.unread(&store, 50_000, &all).await.unwrap()
+        };
+        assert!(last.messages.is_empty() && !last.open);
+        r.server.abort();
     }
 
     #[tokio::test]
@@ -2258,6 +2396,8 @@ pub(crate) mod tests {
         assert_eq!(store.log_last("OTHER").unwrap(), 1);
         let aside = store.doc("log-aside", "ROOM").unwrap().unwrap().to_string();
         assert!(aside.contains(PRIVATE_ASK));
+        std::fs::create_dir_all(&seats).unwrap();
+        std::fs::write(seats.join("wren.json"), json!({"name": "wren"}).to_string()).unwrap();
         r.serve(1, Value::Null).await;
         reads_it(&r.look(&r.inside, &store).await);
         assert!(!store.log_aside("ROOM").unwrap());

@@ -47,6 +47,7 @@ export default {
   "chat.message.edited": "已编辑",
   "chat.message.ask.lead": "问 {name}",
   "chat.message.edited.at": "编辑于 {time}",
+  "chat.message.direct": "私信",
   "chat.message.deleted": "消息已删除",
   "chat.message.not.sent": "发送失败",
   "chat.message.not.sent.offline": "发送失败：没有连接",

@@ -55,7 +55,7 @@ pub(crate) fn hex_head(h: &str) -> bool {
 }
 
 pub fn well_formed_snapshot(e: &Map<String, Value>) -> bool {
-    let path_ok = str_max(e.get("path"), PATH_MAX).is_some_and(|p| p.starts_with('/'));
+    let path_ok = str_max(e.get("path"), PATH_MAX).is_some_and(crate::task_place::is_full_path);
     let branch_ok = match e.get("branch") {
         Some(Value::Null) => true,
         b => str_max(b, BRANCH_MAX).is_some_and(|b| !b.is_empty()),
@@ -87,7 +87,7 @@ pub fn well_formed_snapshot(e: &Map<String, Value>) -> bool {
 }
 
 pub fn same_facts(a: &SnapshotFacts, b: &SnapshotFacts) -> bool {
-    a.path == b.path
+    crate::task_place::same_folder(&a.path, &b.path)
         && a.branch == b.branch
         && a.head == b.head
         && a.subject == b.subject

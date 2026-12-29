@@ -1230,6 +1230,8 @@ async fn two_first_wakes_at_once_tell_the_instructions_once_and_first() {
         pause(25).await;
     }
     let asks = s.asks();
+    assert!(asks.join("\n").contains("stand up"), "{asks:#?}");
+    assert!(asks.join("\n").contains("sit down"), "{asks:#?}");
     assert_eq!(asks.join("\n").matches(TOLD).count(), 1, "{asks:#?}");
     assert!(asks[0].contains(TOLD), "{asks:#?}");
     s.stop();

@@ -1,5 +1,6 @@
 import type { Frozen } from "./state/types.ts";
 import { inlineText } from "./membership.ts";
+import { isFullPath, sameFolder } from "./task-place.ts";
 
 export const SNAPSHOT_DIRTY_SHOWN = 20;
 const PATH_MAX = 500;
@@ -30,7 +31,7 @@ export function wellFormedSnapshot(e: Record<string, unknown>): boolean {
   const base = e.base as Record<string, unknown> | undefined;
   return (
     str(e.path, PATH_MAX) &&
-    e.path.startsWith("/") &&
+    isFullPath(e.path) &&
     (e.branch === null || (str(e.branch, BRANCH_MAX) && e.branch.length > 0)) &&
     typeof e.head === "string" &&
     /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(e.head) &&
@@ -45,7 +46,7 @@ export function wellFormedSnapshot(e: Record<string, unknown>): boolean {
 
 export function sameFacts(a: Frozen<SnapshotFacts>, b: SnapshotFacts): boolean {
   return (
-    a.path === b.path &&
+    sameFolder(a.path, b.path) &&
     a.branch === b.branch &&
     a.head === b.head &&
     a.subject === b.subject &&

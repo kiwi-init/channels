@@ -80,6 +80,7 @@ export default {
   "chat.message.edited": "edited",
   "chat.message.ask.lead": "Ask {name}",
   "chat.message.edited.at": "Edited {time}",
+  "chat.message.direct": "Direct message",
   "chat.message.deleted": "Message deleted",
   "chat.message.not.sent": "Couldn't send",
   "chat.message.not.sent.offline": "Couldn't send: no connection",

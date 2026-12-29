@@ -34,14 +34,16 @@ const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { 
 // `kiwi loop` (and a waiting `kiwi listen`) runs in the foreground until it is signalled, printing its lines as they come: pass
 // its output through live and hand it the signal, as the TS CLI would take it.
 // `kiwi listen` (no --now, --once or --stop) waits and prints each message as it comes, the same way.
+// `kiwi leave --here` says that it waits for the relay while it does, and a test reads that line before it ends.
 // `kiwi join` prints "waiting for the owner…" and the verification code while it waits, and tests read them before it ends.
 // The verb comes after the global seat flags (`kiwi -c ROOM --as NAME listen`).
 let at = 0;
 while (at < args.length && /^(-c|--channel|--as)$/.test(args[at]!)) at += 2;
 const waits = args[at] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
 const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join");
-if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins) {
-  const child = spawnOwned([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins ? "pipe" : "inherit", detached: false });
+const leavesHere = args[at] === "leave" && args.includes("--here");
+if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins || leavesHere) {
+  const child = spawnOwned([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins || leavesHere ? "pipe" : "inherit", detached: false });
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => child.kill(sig));
   if (child.stderr instanceof ReadableStream) {
     // Drop the deprecation notice for the old name, as below, and pass the rest through as it comes.
