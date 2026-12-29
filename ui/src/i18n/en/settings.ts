@@ -320,6 +320,8 @@ const words = {
   "settings.controls.cancel": "Cancel",
   "settings.sections.features": "New features",
   "settings.sections.features.open": "See what's new",
+  "settings.language": "Language",
+  "settings.language.system": "System",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

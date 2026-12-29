@@ -1,3 +1,4 @@
+import "~/i18n/en/live-later"
 import type { HookHarness } from "@kiwi/core/harnesses.ts"
 import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
