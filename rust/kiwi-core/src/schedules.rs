@@ -407,7 +407,7 @@ pub fn due_schedules<F: FactLike>(facts: &IndexMap<String, F>, now: i64) -> Vec<
 
 pub fn scheduled_text(s: &Schedule, run: &Run, mc: &str) -> String {
     format!(
-        "Scheduled task \"{}\" ({}, this run {}) is due. A person set it up to run on its own, so do it now as if they had just asked in the main chat, then post the result there: {}\n\n(`{mc} schedule` lists every scheduled task.)",
+        "Scheduled task \"{}\" ({}, this run {}) is due. A person set it up to run on its own, so do it now as if they had just asked in your chat, then post the result there: {}\n\n(`{mc} schedule` lists every scheduled task.)",
         s.name,
         when_text(&s.when),
         run.id,

@@ -122,7 +122,7 @@ export function planningText(state: ChannelState, spec: Frozen<Spec>, mc = "kiwi
     return [
       `Spec #${spec.ask}${quotedTitle(spec)} is approved, and that is the go-ahead: start it now, without asking anyone again. ${why}`,
       `${split}. Then get agents on every task that can start: give it to a free one (\`${mc} task assign T… NAME "what to know"\`), or start one for it (\`${mc} spawn --role coder\`).`,
-      `When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec needs a person's yes in the main chat first; then write it in with \`${mc} spec write ${spec.ask} --file spec.md\`.`,
+      `When a box under Done when is proven, tick it with \`${mc} spec tick ${spec.ask} "words of its line"\`. Anything outside the spec needs a person's yes in the orchestrator's chat first; then write it in with \`${mc} spec write ${spec.ask} --file spec.md\`.`,
     ].join("\n\n");
   return [
     `Spec #${spec.ask}${quotedTitle(spec)} is approved and you're free, so it's yours to start. ${why}`,

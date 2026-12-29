@@ -11,6 +11,9 @@ import { coordinatorSeat } from "~/v2/parts"
 import { wordsRaw, wrote } from "~/words"
 
 void mock.module("~/chat/conversation", () => ({
+  shows: () => true,
+  useNames: () => new Map(),
+  useTaskIds: () => new Set(),
   Conversation: ({
     channel,
     keep = () => true,
@@ -31,7 +34,7 @@ void mock.module("~/chat/conversation", () => ({
     </section>
   ),
 }))
-const { ProjectView } = await import("~/v2/shell")
+const { LeadView } = await import("~/v2/shell")
 
 const jow: Person = { name: "jow", kind: "human", owner: true, you: true, presence: "online", lastSeen: 1, joined: 1, messages: 0 }
 const heron: Person = { ...jow, name: "calm-heron", kind: "agent", owner: false, you: false }
@@ -59,7 +62,7 @@ async function drawn(c: Channel): Promise<string> {
   const stream = await renderToReadableStream(
     <AppContext.Provider value={{ app: { harnesses: [], actions: {} }, nav: { tab: "chat", where: { kind: "room", room: "general" }, visit: 0 }, go: () => {} } as unknown as Ctx}>
       <ActContext.Provider value={{ actions: {}, go: () => {}, toast: () => {} } as unknown as Act}>
-        <ProjectView channel={c} jump={null} />
+        <LeadView channel={c} jump={null} />
       </ActContext.Provider>
     </AppContext.Provider>
   )
@@ -137,8 +140,10 @@ describe("a channel with messages opens on its chat, with or without a coordinat
     expect(html).not.toContain("v2-start-card")
   })
 
-  test("what other agents said before the rule stays once there is a coordinator", async () => {
+  test("once there is a coordinator, what another agent posted is in that agent's chat", async () => {
     const lead: Person = { ...heron, name: "owl" }
-    expect(await drawn(channel({ ...old, lead: lead.name, people: [jow, heron, lead] }))).toContain("the old plan")
+    const led = { ...old, lead: lead.name, people: [jow, heron, lead] }
+    expect(await drawn(channel(led))).toContain("the old plan")
+    expect(await drawn(channel({ ...led, messages: [{ ...messages[0]!, aside: heron.name }] }))).not.toContain("the old plan")
   })
 })
