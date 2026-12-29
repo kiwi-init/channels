@@ -169,6 +169,10 @@ describe("agents in threads", () => {
       expect(await fails(dev, "send", "--to", "@dev2", `--re=${bad}`, "KEEPSAFE")).toContain("--re takes message numbers");
       expect(await fails(dev, "send", `--re=${bad}`, "KEEPSAFE")).toContain("--re takes message numbers");
     }
+    for (const first of [inTask, "oops", aside])
+      expect(await fails(dev, "send", "--dm", "dev2", "--re", first, "--re", aside, "KEEPSAFE")).toMatch(/--re was given more than once|--re <N>' cannot be used multiple times/);
+    expect(await fails(dev, "send", "--dm", "lead", "--dm", "dev2", "KEEPSAFE")).toMatch(/--dm was given more than once|cannot be used multiple times/);
+    expect(await fails(dev, "send", "--to", "#general", "--to", "@dev2", "KEEPSAFE")).toMatch(/--to was given more than once|cannot be used multiple times/);
     for (const gone of ["99999", `${aside},99999`]) {
       expect(await fails(dev, "send", "--dm", "dev2", "--re", gone, "KEEPSAFE")).toContain("#99999 can't be shown here");
       expect(await fails(dev, "send", "--re", gone, "KEEPSAFE")).toContain("#99999 can't be shown here");

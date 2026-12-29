@@ -9,6 +9,12 @@ export interface Where {
   to?: string[];
 }
 
+export function repeatedPlace(names: readonly string[]): string | null {
+  const twice = ["re", "to", "dm", "task", "room"].find((k) => names.filter((n) => n === k).length > 1);
+  if (twice === undefined) return null;
+  return `--${twice} was given more than once: ${twice === "re" ? "put the numbers together, like --re 7,10" : "say one place"}; nothing was sent`;
+}
+
 export function blankPlace(o: Readonly<{ to?: string; dm?: string; task?: string; room?: string }>): string | null {
   for (const k of ["to", "dm", "task", "room"] as const) {
     const words = o[k]?.split(",").map((w) => w.trim());

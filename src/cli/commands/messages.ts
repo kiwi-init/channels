@@ -50,8 +50,8 @@ import {
   type ChannelState,
 } from "@kiwi/core/state.ts";
 import { bareHandleNote } from "../handles.ts";
-import { args, opt, unexpectedOptions } from "../args.ts";
-import { blankPlace, parseWhere, replyNumbers } from "../where.ts";
+import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
+import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts";
 import { docPlaceOf } from "../../agent/docs.ts";
 import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
@@ -126,7 +126,7 @@ export const messageCommands: Record<string, Command> = {
         const s = yield* session();
         const body = yield* text(1);
         if (!body.trim()) return yield* die("empty message");
-        const blank = blankPlace(opt);
+        const blank = repeatedPlace(optionsInOrder.map((o) => o.name)) ?? blankPlace(opt);
         if (blank) return yield* die(blank);
         if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use only --to @NAME)");
         const where = parseWhere(opt.to);

@@ -339,6 +339,9 @@ function directFacts(s: ChannelState) {
   return { replied, direct, answering };
 }
 
+const file = Bun.file(new URL("state_c.json.gz", dir));
+const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
+const kept = new Set(recorded.states.map((s) => s.case));
 const states: ({ case: number } & Record<string, unknown>)[] = [];
 let budget = 0;
 for (let i = 0; i < cases.length; i++) {
@@ -353,16 +356,14 @@ for (let i = 0; i < cases.length; i++) {
   if (!interesting) continue;
   const facts = stateFacts(s, c.now);
   const text = JSON.stringify(facts);
-  if (budget + text.length > 14_800_000) continue;
+  if (!kept.has(i) && budget + text.length > 14_800_000) continue;
   budget += text.length;
   states.push({ case: i, test: c.test, now: c.now, ...facts, ...directFacts(s) });
 }
 
-const file = Bun.file(new URL("state_c.json.gz", dir));
-const recorded: { states: { case: number }[] } = (await file.exists()) ? JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await file.bytes()))) : { states: [] };
-const fits = new Set(states.map((s) => s.case));
-const lost = recorded.states.map((s) => s.case).filter((id) => !fits.has(id));
-if (lost.length) throw new Error(`these recorded cases don't fit any more, so nothing was written: ${lost.join(", ")}`);
+const found = new Set(states.map((s) => s.case));
+const lost = [...kept].filter((id) => !found.has(id));
+if (lost.length) throw new Error(`these recorded cases have nothing to record any more, so nothing was written: ${lost.join(", ")}`);
 
 await Bun.write(new URL("state_c.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(JSON.stringify({ titles, parse, places, dms, rooms, specText, handed, snapshots, states })), { level: 9 }));
 console.log(`${titles.length} title pairs, ${states.length} states, ${budget} bytes of state facts`);
