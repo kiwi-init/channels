@@ -101,7 +101,7 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
-import { asideIn, type AsideOf } from "~/live/aside"
+import { asideIn, writtenAside, type AsideOf } from "~/live/aside"
 import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
 import { seenAt } from "@kiwi/app/threads.ts"
@@ -298,7 +298,17 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf): Room[] {
+export function asideReadIn(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asidesFrom: number): (m: Wire) => number | undefined {
+  const writer = writtenAside(state, messages)
+  const me = rootOf(seat, state.members)
+  return (m) => {
+    const agent = writer(m)
+    return agent === undefined ? undefined : Math.max(seenAt(seen, placeKey(dmPlace(me, agent))), asidesFrom)
+  }
+}
+
+export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf, asideRead?: (m: Wire) => number | undefined): Room[] {
+  const skipped: number[] = []
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
   for (const m of messages) {
@@ -307,7 +317,10 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
     if (room?.dm || room?.self || asideOf?.(m)) continue
-    if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) continue
+    if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) {
+      if (m.seq <= (asideRead?.(m) ?? Number.POSITIVE_INFINITY)) continue
+      skipped.push(m.seq)
+    }
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
   }
@@ -319,6 +332,7 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     unread: unread.get(r.id) ?? 0,
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
+    ...(r.id === GENERAL_ROOM && skipped.length ? { skipped } : {}),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
   }))
 }

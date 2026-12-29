@@ -9,6 +9,8 @@ import * as channels from "@kiwi/channel/use-channel.ts"
 import { markSeenIn } from "@kiwi/app/threads.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
+import { unreadIn } from "~/chat/conversation"
+import { makeActions } from "~/live/actions"
 import { OpenMember } from "~/live/channel"
 import { openedChannel } from "~/live/store"
 import type { Where } from "~/model"
@@ -17,7 +19,7 @@ const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" },
-  { name: "owl", pk: "pk-owl", owner: false, at: 0, active: true, kind: "agent" },
+  { name: "owl", pk: "pk-owl", owner: false, at: 0, active: true, kind: "agent", role: "lead" },
   { name: "win", pk: "pk-win", owner: false, at: 0, active: true, kind: "agent" },
 ]
 const said = (seq: number, from = "win"): Wire => ({ v: 1, id: `w${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body: `said ${seq}`, ts: NOW + seq, rts: NOW + seq }) as Wire
@@ -120,6 +122,12 @@ async function opened(room: string, first: Now) {
       await show(where)
     },
     win: () => openedChannel("kiwi")?.directs.find((d) => d.with === "win"),
+    one: () => {
+      const channel = openedChannel("kiwi")
+      if (!channel) return undefined
+      const fresh = unreadIn(channel, general, null)
+      return { unread: channel.rooms.find((r) => r.id === "general")?.unread, fresh: channel.messages.filter(fresh).map((m) => m.seq) }
+    },
   }
 }
 
@@ -155,14 +163,27 @@ test("an agent's post stays unread when the orchestrator leaves and nobody opens
   const ch = await withUnread("split-elsewhere")
   await ch.show(null)
   await ch.now({ messages: ch.log, lead: null }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
   await ch.now({ messages: ch.log, lead: null }, { kind: "dm", with: "owl" })
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
   await ch.now({ messages: ch.log, lead: "owl" }, null)
   expect(ch.win()).toMatchObject({ unread: 1, asideSeen: 10 })
 })
 
 test("an agent's post is read once the one chat was open without an orchestrator, also when nothing new came", async () => {
   const ch = await withUnread("split-together")
-  await ch.now({ messages: ch.log, lead: null }, general)
+  await ch.now({ messages: ch.log, lead: null }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await ch.show(general)
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
   await ch.now({ messages: ch.log, lead: "owl" }, general)
   expect(ch.win()).toMatchObject({ unread: 0, asideSeen: 30 })
+})
+
+test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {
+  const ch = await withUnread("split-menu")
+  await ch.now({ messages: ch.log, lead: null }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await act(async () => makeActions().markRead("kiwi", general))
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
 })

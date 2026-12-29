@@ -25,8 +25,7 @@ function ledIn(state: ChannelState, messages: readonly Wire[]): ReadonlySet<stri
   return led
 }
 
-export function asideIn(state: ChannelState, messages: readonly Wire[]): AsideOf {
-  if (!state.lead) return () => undefined
+export function writtenAside(state: ChannelState, messages: readonly Wire[]): AsideOf {
   const led = ledIn(state, messages)
   const ruled = leadOnlyAt(state, messages)
   return (m) => {
@@ -36,3 +35,5 @@ export function asideIn(state: ChannelState, messages: readonly Wire[]): AsideOf
     return ruled(m.seq) && !m.esc && !m.permission ? undefined : rootOf(m.from, state.members)
   }
 }
+
+export const asideIn = (state: ChannelState, messages: readonly Wire[]): AsideOf => (state.lead ? writtenAside(state, messages) : () => undefined)

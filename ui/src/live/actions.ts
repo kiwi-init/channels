@@ -1,5 +1,5 @@
 import { cutText } from "@kiwi/core/whole-text.ts"
-import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
 import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } from "@kiwi/channel/store.ts"
@@ -35,6 +35,7 @@ const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
 import { asideIn, keepsApart } from "~/live/aside"
+import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
 import type { Actions } from "~/model"
@@ -103,7 +104,10 @@ export function makeActions(): Actions {
     markRead: (code, where) => {
       const run = need(code)
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
-      if (last) markSeenIn(run.roomId, { [seenKeyOf(run.state, where, run.me)]: last })
+      if (!last) return
+      markSeenIn(run.roomId, { [seenKeyOf(run.state, where, run.me)]: last })
+      const together = !keepsApart() || !run.state.lead
+      if (together && where.kind === "room" && where.room === GENERAL_ROOM) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
       const run = openedRun(code)

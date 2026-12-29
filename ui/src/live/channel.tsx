@@ -37,6 +37,7 @@ import {
   nextOf,
   peopleOf,
   prsOf,
+  asideReadIn,
   roomsOf,
   taskMentionsOf,
   theirsOf,
@@ -237,16 +238,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const { muted } = usePrefs()
   const [apart] = useState(keepsApart)
   const asideOf = useMemo(() => (apart ? asideIn(state, messages) : undefined), [apart, state, messages])
+  const split = apart && !!state.lead
+  const asidesAt = useAsidesFrom(roomId)
+  const asideRead = useMemo(() => (split || asidesAt === undefined ? undefined : asideReadIn(state, messages, me, seen, asidesAt)), [split, asidesAt, state, messages, me, seen])
   const rooms = useKept(
     useMemo(
-      () => roomsOf(state, messages, me, seen, from, asideOf).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
-      [state, messages, me, seen, from, asideOf, muted, code]
+      () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
+      [state, messages, me, seen, from, asideOf, asideRead, muted, code]
     ),
     idOf
   )
-  const split = apart && !!state.lead
-  const asidesAt = useAsidesFrom(roomId) ?? Number.POSITIVE_INFINITY
-  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt), [state, messages, me, seen, asideOf, asidesAt]))
+  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt ?? Number.POSITIVE_INFINITY), [state, messages, me, seen, asideOf, asidesAt]))
   const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const tasks = useMemo(
     () =>
