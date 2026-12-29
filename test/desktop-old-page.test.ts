@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { carriedInOf, carriedLine, carriedOf } from "../desktop/src/old-page-carry.ts";
 import { settingsIn } from "../desktop/src/old-page-in.ts";
-import { copyChromium, markDone, oldPlaces, partsLeft, readWebkit, type OpenFile } from "../desktop/src/old-page.ts";
+import { copyChromium, markStart, oldPlaces, partsLeft, readWebkit, type OpenFile } from "../desktop/src/old-page.ts";
 import type { SqlValue } from "../desktop/src/sqlite.ts";
 import { webkitValue } from "../desktop/src/webkit-value.ts";
 
@@ -185,12 +185,21 @@ describe("the older app's page storage", () => {
   test("comes over once, each part on its own", () => {
     const dir = temp();
     expect(partsLeft(dir)).toEqual(["settings", "images"]);
-    markDone(dir, ["settings"]);
+    markStart(dir, { done: ["settings"], late: false });
     expect(partsLeft(dir)).toEqual(["images"]);
-    markDone(dir, ["images"]);
+    markStart(dir, { done: ["images"], late: false });
     expect(partsLeft(dir)).toEqual([]);
     writeFileSync(join(dir, "old-page.json"), "{");
     expect(partsLeft(dir)).toEqual(["settings", "images"]);
+  });
+
+  test("that is slow to read is tried at three starts, then left alone", () => {
+    const dir = temp();
+    markStart(dir, { done: ["settings"], late: true });
+    markStart(dir, { done: [], late: true });
+    expect(partsLeft(dir)).toEqual(["images"]);
+    markStart(dir, { done: [], late: true });
+    expect(partsLeft(dir)).toEqual([]);
   });
 });
 

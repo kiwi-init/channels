@@ -4,11 +4,15 @@ import path from "node:path";
 import { BrowserWindow, session } from "electron";
 
 import { IMAGES, type Carried } from "./old-page-carry.ts";
-import { copyChromium, dropScratch, freshScratch, OLD_ORIGIN, partsLeft, readWebkit, reason, type OldPlace, type OldRead, type Part } from "./old-page.ts";
+import { copyChromium, dropScratch, freshScratch, OLD_ORIGIN, partsLeft, PARTS, readWebkit, reason, type OldPlace, type OldRead, type Part } from "./old-page.ts";
 import { openFile } from "./sqlite-node.ts";
 
 const ORIGIN = `${OLD_ORIGIN.scheme}://${OLD_ORIGIN.host}/`;
-const PATIENCE_MS = 5_000;
+const PATIENCE_MS = 10_000;
+
+class Late extends Error {
+  override name = "Late";
+}
 
 const SETTINGS = "Object.entries(localStorage)";
 
@@ -28,7 +32,7 @@ const IMAGE_ROWS = `(async () => {
 async function within<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, no) => {
-    timer = setTimeout(() => no(new Error("it took too long")), ms);
+    timer = setTimeout(() => no(new Late("it took too long")), ms);
   });
   try {
     return await Promise.race([work, late]);
@@ -40,17 +44,26 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T> {
 async function readChromium(dir: string, scratch: string, parts: readonly Part[]): Promise<OldRead> {
   const profile = path.join(scratch, "profile");
   fs.mkdirSync(profile, { recursive: true });
-  const read: OldRead = { settings: [], images: [], ...copyChromium(dir, profile, parts) };
+  const read: OldRead = { settings: [], images: [], late: false, ...copyChromium(dir, profile, parts) };
   const ses = session.fromPath(profile, { cache: false });
   ses.protocol.handle(OLD_ORIGIN.scheme, () => new Response("<!doctype html>", { headers: { "content-type": "text/html" } }));
   const win = new BrowserWindow({ show: false, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   const run = (script: string): Promise<unknown> => within(PATIENCE_MS, win.webContents.executeJavaScript(script));
+  const failed = (what: string, e: unknown, lost: readonly Part[]): void => {
+    const late = e instanceof Late;
+    if (late) {
+      read.late = true;
+      read.done = read.done.filter((p) => !lost.includes(p));
+    }
+    read.problems.push(`the old ${what} (${late ? "it took too long" : reason(e)})`);
+  };
   const part = async (name: Part, take: () => Promise<void>): Promise<void> => {
+    if (!parts.includes(name) || read.late) return;
     try {
       await take();
     } catch (e) {
-      // A copy Chromium can't read brings nothing over, and the app opens as it would without one.
-      read.problems.push(`the old ${name} can't be read (${reason(e)})`);
+      // A copy Chromium can't read brings nothing over, and the app opens as it would without one; one that was only slow is tried again at the next start.
+      failed(`${name} can't be read`, e, PARTS.slice(PARTS.indexOf(name)));
     }
   };
   try {
@@ -59,7 +72,7 @@ async function readChromium(dir: string, scratch: string, parts: readonly Part[]
     await part("images", async () => void (read.images = (await run(IMAGE_ROWS)) as Carried["images"]));
   } catch (e) {
     // Without a page there is nothing to ask; the app opens as it would without an older one.
-    read.problems.push(`the old page can't be opened (${reason(e)})`);
+    failed("page can't be opened", e, PARTS);
   } finally {
     win.destroy();
     void ses.clearStorageData().catch(() => {
@@ -76,7 +89,7 @@ export async function readOldPage(dataDir: string, places: readonly OldPlace[]):
     return null;
   }
   const place = places.find((p) => fs.existsSync(p.dir));
-  if (!place) return { settings: [], images: [], done: parts, problems: [] };
+  if (!place) return { settings: [], images: [], done: parts, late: false, problems: [] };
   const scratch = freshScratch(dataDir);
   if (place.engine === "chromium") return readChromium(place.dir, scratch, parts);
   try {

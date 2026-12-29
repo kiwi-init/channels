@@ -9,6 +9,10 @@ export function imagesIn(idb: IDBFactory, images: Carried["images"]): Promise<Ca
     open.onerror = refused;
     open.onsuccess = () => {
       const db = open.result;
+      if (!db.objectStoreNames.contains(IMAGES.store)) {
+        db.close();
+        return refused();
+      }
       const tx = db.transaction(IMAGES.store, "readwrite");
       const store = tx.objectStore(IMAGES.store);
       let brought = 0;
