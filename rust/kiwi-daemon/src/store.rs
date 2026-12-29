@@ -139,6 +139,7 @@ pub struct ImportReport {
 #[derive(Clone)]
 pub struct Store {
     db: Arc<Mutex<Connection>>,
+    pub(crate) waits: Arc<Mutex<crate::waits::Waits>>,
     pub path: PathBuf,
     pub(crate) reads: Arc<crate::session::shown::Reads>,
     forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
@@ -201,6 +202,7 @@ impl Store {
         }
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: path.to_owned(),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -213,6 +215,7 @@ impl Store {
         add_form(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
             path: PathBuf::from(":memory:"),
             reads: Arc::default(),
             forgotten: Arc::default(),
@@ -266,6 +269,13 @@ impl Store {
         self.with(|db| match self.has_left(room) {
             true => Ok(()),
             false => write_doc(db, ns, key, value),
+        })
+    }
+
+    pub fn drop_doc(&self, ns: &str, key: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute("DELETE FROM docs WHERE ns = ?1 AND key = ?2", [ns, key])
+                .map(|_| ())
         })
     }
 

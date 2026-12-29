@@ -53,6 +53,7 @@ pub mod sock;
 pub mod store;
 pub mod supervised;
 mod turn_reason;
+mod waits;
 pub mod wake_log;
 mod wake_pane;
 #[cfg(windows)]
@@ -471,6 +472,8 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
+    #[cfg(all(test, unix))]
+    clock: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) fn log(line: impl AsRef<str>) {
@@ -598,7 +601,7 @@ impl Daemon {
         }
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
-        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
         tokio::spawn(said::tend(Arc::downgrade(&shared)));
         drop(starting);
@@ -607,6 +610,8 @@ impl Daemon {
             sock,
             stopped,
             _lock: lock,
+            #[cfg(all(test, unix))]
+            clock: Some(_clock),
         })
     }
 

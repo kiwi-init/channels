@@ -208,6 +208,7 @@ interface RowProps {
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
   replyNext?: boolean
+  direct?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
@@ -226,7 +227,8 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
     a.inThread !== b.inThread ||
     a.quote !== b.quote ||
     a.onQuote !== b.onQuote ||
-    a.replyNext !== b.replyNext
+    a.replyNext !== b.replyNext ||
+    a.direct !== b.direct
   )
     return false
   const x = a.channel
@@ -242,7 +244,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext, direct }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -254,7 +256,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     },
     [onQuote, channel.code]
   )
-  const quoting = !!replying && m.where.kind !== "theirs"
+  const quoting = !!replying && m.where.kind !== "theirs" && !direct
   const who = memberOf(channel, m.from)
   const at = useContext(EditHere)
   const editing = useEditing(channel.code, m.seq, at)
@@ -323,6 +325,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             >
               {nickname(channel, m.from)}
             </button>
+            {direct && <span className="msg-said">{t("chat.message.direct")}</span>}
             {m.said && <span className={cx("msg-said", `is-${m.said.tone}`)}>{m.said.text}</span>}
             <time className="msg-time" dateTime={new Date(m.at).toISOString()}>
               {clock(m.at)}
@@ -455,7 +458,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             face={who}
             at={m.at}
             onSend={
-              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs"
+              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs" || direct
                 ? undefined
                 : (note, upload) => actions.send(channel.code, m.where, note || upload.name, { replyTo: m.seq, ...(m.inThread !== undefined ? { inThread: m.inThread } : {}), images: [upload] })
             }
