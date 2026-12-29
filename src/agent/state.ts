@@ -363,12 +363,12 @@ export class SessionState {
     }
     const log = this.log!;
     if (!(yield* this.noteWaiting())) return log;
-    yield* this.keepReopened(log);
     const unsaved = this.sharedForm(log, this.saved);
     if (unsaved.length) {
       yield* cache.append(this.cfg.roomId, unsaved);
       this.saved = Math.max(this.saved, lastSeq(unsaved));
     }
+    yield* this.keepReopened(log);
     return log;
   });
 

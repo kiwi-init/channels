@@ -423,6 +423,17 @@ test("a message the saved base covers is not noted, and whoever notes it is told
   expect(readUnopened(s.roomId)).toEqual([[last + 1, 9]]);
 });
 
+test("a noted message ahead of the saved history leaves no hole before it", async () => {
+  await s.ownerCh.send("one");
+  await reader(wren).read();
+  await s.ownerCh.send("two");
+  const three = await s.ownerCh.send("three");
+  noteUnopened(s.roomId, [[three, 0]], []);
+  expect(await reader(finch).read()).toEqual(["one", "two", "three"]);
+  expect(saved()).toEqual(["one", "two", "three"]);
+  expect(readUnopened(s.roomId)).toEqual([]);
+});
+
 test("an agent still running notes nothing for a channel that was left on this computer", () => {
   noteUnopened(s.roomId, [[1, 9]], []);
   expect(readUnopened(s.roomId)).toEqual([[1, 9]]);
