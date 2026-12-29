@@ -18,3 +18,12 @@ test("no ui style animates forever: an idle app draws nothing (#1379)", () => {
   );
   expect(forever).toEqual([]);
 });
+
+test("no spinner is remounted on a timer to bypass the finite animation cap", () => {
+  const remounted = files(UI).flatMap((f) =>
+    readFileSync(f, "utf8")
+      .split("\n")
+      .flatMap((line, i) => (/v2-lead-spin/.test(line) && /\bkey=\{/.test(line) ? [`${f.slice(UI.length + 1)}:${i + 1}: ${line.trim()}`] : [])),
+  );
+  expect(remounted).toEqual([]);
+});

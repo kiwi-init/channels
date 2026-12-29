@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
 import { seatBudget } from "../src/hooks/answer.ts";
+import { LISTENS_ON, LISTENS_ONCE } from "../src/hooks/reach.ts";
 import { startRelay } from "../src/relay/bun.ts";
 
 setDefaultTimeout(90_000);
@@ -118,6 +119,12 @@ async function listenersOf(home: string, agent: string) {
   return (await daemonListeners(daemonSock(home)).catch(() => [])).filter((l) => l.kind === "listen" && l.agent === agent);
 }
 
+function daemonPid(home: string): number | null {
+  const lock = join(home, "daemon.lock");
+  const pid = existsSync(lock) ? Number(readFileSync(lock, "utf8").trim()) : 0;
+  return pid > 0 ? pid : null;
+}
+
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 function fakeKimi(home: string, cwd: string, env: Env, name = "kimi") {
@@ -205,6 +212,7 @@ describe("Kimi Code keeps its own listener running", () => {
     expect(deaf.err).toContain("If you are a subagent, ignore this and end your turn.");
 
     const listener = kimi.background(["join"]);
+    await until(() => listener.err().includes(LISTENS_ONCE), "the listener saying that it listens");
     await until(async () => (await listenersOf(h, me)).some((l) => l.pid === kimi.pid && l.harness === "kimi"), "the listener held for this Kimi session");
     const armed = await kimi.hook(["hook", "kimi-stop"], stopInput);
     expect(armed).toEqual({ code: 0, out: "", err: "" });
@@ -552,13 +560,67 @@ describe("Grok on its background service, which has no monitor tool", () => {
     const again = spawn(h, ["join"], G);
     shells.push(again);
     const second = bothStreams(again);
+    await until(() => second().includes(LISTENS_ON), "the new listener saying that it listens");
     await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the new listener held");
     expect(await stop({ description: told[2] })).toBeNull();
     expect(matched(second())).toEqual([]);
     await ok(owner, ["send", "--to", me, "after the restart"]);
     await until(() => second().includes("after the restart"), "the message in the new output file");
     expect(matched(second())).toHaveLength(1);
+
+    process.kill(-again.pid, "SIGKILL");
+    await again.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "the second listener gone");
+    await ok(owner, ["send", "--to", me, "while nothing listened"]);
+    const late = spawn(h, ["join"], G);
+    shells.push(late);
+    const third = bothStreams(late);
+    await until(() => third().includes("while nothing listened"), "the waiting message");
+    await ok(owner, ["send", "--to", me, "one more"]);
+    await until(() => third().includes("one more"), "the next message");
+    expect(third()).not.toContain("Nothing unread");
   });
+});
+
+describe("A listener whose daemon restarts", () => {
+  for (const before of [0, 1])
+    test(`says once that it listens, and shows every message once, with ${before} shown before the restart`, async () => {
+      const owner = scratch("grok-again-own");
+      const code = created(await ok(owner, ["create", "grok-again", "--as", "boss"]));
+      const h = scratch("grok-again");
+      const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-again-home") };
+      const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+      shells.push(joining);
+      const joined = bothStreams(joining);
+      await approve(owner);
+      await until(() => joined().includes("Listening now"), "join saying it listens");
+      const me = youAre(joined());
+      process.kill(-joining.pid, "SIGKILL");
+      await joining.exited;
+      await until(async () => (await listenersOf(h, me)).length === 0, "the first join gone");
+
+      const listener = spawn(h, ["join"], G);
+      shells.push(listener);
+      const said = bothStreams(listener);
+      const times = (text: string) => said().split(text).length - 1;
+      await until(() => said().includes(LISTENS_ON), "the listener saying that it listens");
+      if (before) {
+        await ok(owner, ["send", "--to", me, "before the restart"]);
+        await until(() => said().includes("before the restart"), "the message before the restart");
+      }
+      const daemon = daemonPid(h);
+      if (daemon === null) throw new Error("no daemon to restart");
+      process.kill(daemon, "SIGTERM");
+      await until(() => daemonPid(h) !== daemon, "the daemon gone");
+      await ok(h, ["--as", me, "log", "-n", "1"], G);
+      await until(() => daemonPid(h) !== null, "another daemon running");
+      await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the listener held again");
+      await ok(owner, ["send", "--to", me, "after the restart"]);
+      await until(() => said().includes("after the restart"), "the message after the restart");
+      expect(times("before the restart")).toBe(before);
+      expect(times("after the restart")).toBe(1);
+      expect(times(LISTENS_ON)).toBe(1);
+    });
 });
 
 describe("Grok wakes an agent at most 100 times for one command", () => {
@@ -884,6 +946,7 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
 
     await ok(owner, ["send", "--to", me, "wakes the agy listener"]);
     expect(await new Response(listener.stdout).text()).toContain("wakes the agy listener");
+    expect(await new Response(listener.stderr).text()).toContain(LISTENS_ONCE);
     expect(await listener.exited).toBe(0);
     await until(async () => (await listenersOf(h, me)).length === 0, "the listener gone");
     expect((await stop())?.decision).toBe("continue");

@@ -63,13 +63,19 @@ export function remoteOps(port: KeysPort): ChannelOps {
   const docDown = new Set<() => void>();
   let starting = 0;
   const early = new Map<number, KeysPush[]>();
+  const drop = (s: Sub): void => {
+    s.stopped = true;
+    subs.delete(s);
+    if (s.remote !== null) byRemote.delete(s.remote);
+    s.remote = null;
+  };
   const heard = (s: Sub, p: KeysPush): void => {
     if (s.stopped) return;
     const ev = fromWire(p.event) as FollowEvent;
     if (ev._tag === "Message") s.last = Math.max(s.last, ev.message.seq);
     if (ev._tag === "Unread") s.last = Math.max(s.last, ev.seq);
     if (ev._tag === "Head") s.last = Math.max(s.last, ev.seq);
-    if (ev._tag === "Failed") subs.delete(s);
+    if (ev._tag === "Failed") drop(s);
     s.on(ev);
   };
   const start = (s: Sub) => {

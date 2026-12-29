@@ -5,10 +5,9 @@ use crate::format::{ago, marked_text, task_state_word};
 use crate::js;
 use crate::membership::inline_text;
 use crate::request::start_words;
-use crate::spec_lines::{comments_line, comments_waiting};
+use crate::spec_lines::{comments_line, comments_waiting, quoted_title};
 use crate::state::compact::{unnamed_asks, unnamed_tasks};
 use crate::state::lead::lead_checkpoint_key;
-use crate::state::specs::spec_title;
 use crate::state::tasks::{open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
 use crate::task_snapshot::{SnapshotFacts, snapshot_lines};
@@ -349,12 +348,9 @@ fn comment_blocks(state: &ChannelState, me: &str, mc: &str) -> Vec<Block> {
         .into_iter()
         .map(|(spec, seqs)| Block {
             text: format!(
-                "#{}'s spec “{}”: {}",
+                "#{}'s spec{}: {}",
                 spec.ask,
-                inline_text(
-                    &spec_title(spec.ask, &spec.text, state.ask_heads.get(&spec.ask)),
-                    120
-                ),
+                quoted_title(spec),
                 comments_line(spec.ask, &seqs, mc)
             ),
             on_spec: true,

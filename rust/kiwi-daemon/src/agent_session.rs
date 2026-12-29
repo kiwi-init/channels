@@ -6,6 +6,7 @@ use crate::joined_activity::Env;
 use crate::loops::claude::claude_dir;
 use crate::loops::codex::codex_home;
 use crate::loops::files::{json_line, names, tail_lines, uuid7_ms};
+use crate::said::book::Mark;
 use kiwi_harness::AgentEvent;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -930,18 +931,81 @@ fn read_back(file: &Path, format: Format, enough: impl Fn(&[Row]) -> bool) -> (V
     }
 }
 
+const MARK_SLACK_MS: i64 = 5_000;
+
+fn message_ids<'a>(rows: &[Row], marks: &'a [Mark]) -> Vec<Option<&'a str>> {
+    let mut ids: Vec<Option<&str>> = vec![None; rows.len()];
+    for m in marks.iter().rev() {
+        let said = clip(m.text.trim(), BODY_MAX).0;
+        let found = if m.prompt {
+            rows.iter().enumerate().position(|(i, r)| {
+                let same = matches!(&r.kind, Kind::Prompt(t) if told(t, &said));
+                same && ids[i].is_none() && r.at >= m.at - MARK_SLACK_MS
+            })
+        } else {
+            rows.iter().enumerate().rposition(|(i, r)| {
+                let same = matches!(&r.kind, Kind::Text(t) if said.ends_with(t.as_str()));
+                same && ids[i].is_none() && r.at <= m.at + MARK_SLACK_MS
+            })
+        };
+        if let Some(i) = found {
+            ids[i] = Some(&m.id);
+        }
+    }
+    ids
+}
+
+fn told(prompt: &str, said: &str) -> bool {
+    let words = prompt.replace("[image]", "");
+    let words = words.trim();
+    words == said || (!said.is_empty() && words.ends_with(&format!("\n\n{said}")))
+}
+
+pub fn was_told(home: &Path, env: &Env, seat: &Seat, said: &str, since: i64) -> bool {
+    let Some((file, format)) = source(home, env, seat) else {
+        return false;
+    };
+    let said = clip(said.trim(), BODY_MAX).0;
+    let old = |rows: &[Row]| rows.first().is_some_and(|r| r.at < since - MARK_SLACK_MS);
+    let (rows, _) = read_back(&file, format, old);
+    rows.iter().any(|r| {
+        r.at >= since - MARK_SLACK_MS && matches!(&r.kind, Kind::Prompt(t) if told(t, &said))
+    })
+}
+
 /// The newest `limit` rows of the session, or `same` while nothing was added since `seen`.
-pub fn read(home: &Path, env: &Env, seat: &Seat, limit: usize, seen: Option<&str>) -> Value {
+pub fn read(
+    home: &Path,
+    env: &Env,
+    seat: &Seat,
+    limit: usize,
+    seen: Option<&str>,
+    marks: &[Mark],
+) -> Value {
     let Some((file, format)) = source(home, env, seat) else {
         return json!({ "rows": [], "more": false });
     };
-    let at = format!("{}:{limit}", mark(&file));
+    let mut at = format!("{}:{limit}", mark(&file));
+    if let Some(newest) = marks.first() {
+        at.push_str(&format!(":{}:{}", marks.len(), newest.id));
+    }
     if seen == Some(at.as_str()) {
         return json!({ "same": true, "seen": at });
     }
     let (rows, cut) = read_back(&file, format, |rows| rows.len() >= limit);
     let from = rows.len().saturating_sub(limit);
-    let shown: Vec<Value> = rows[from..].iter().map(|r| r.to_json(&seat.dir)).collect();
+    let ids = message_ids(&rows[from..], marks);
+    let shown: Vec<Value> = rows[from..]
+        .iter()
+        .zip(ids)
+        .map(|(r, id)| {
+            let mut row = r.to_json(&seat.dir);
+            if let Some(id) = id {
+                row["message"] = json!(id);
+            }
+            row
+        })
+        .collect();
     json!({ "rows": shown, "more": cut || from > 0, "seen": at })
 }
 

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 
 import "~/styles/tokens.css"
 import "~/styles/base.css"
+import "~/styles/select.css"
 import "~/styles/shell.css"
 import "~/styles/chat.css"
 import { Boundary } from "~/kit/boundary"
@@ -111,7 +112,7 @@ const start = (prefs: ThemePrefs, app: ReactNode) => {
     bootTheme(prefs)
     render(app)
     warmColdOpen()
-    warmLater()
+    if (!demo || !params.has("frozen")) warmLater()
   }
   const ready = Promise.all([startLanguage(), wantsRex(prefs) ? loadRex() : undefined])
   void ready.then(go, go)

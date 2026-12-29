@@ -574,8 +574,10 @@ for await (const chunk of Bun.stdin.stream()) {
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
       }
     }
-    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }) + "\\n");
-    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
+    const told = /\\(#(\\d+)[^)]*\\): .*step \\d+: run the tests/.exec(content);
+    const text = told ? "done with #" + told[1] : "ok";
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text }) + "\\n");
   }
 }
 note({ ev: "exit" });
@@ -643,6 +645,16 @@ function refusingProxy(): { url: string; hosts: Set<string>; stop: () => void } 
 function git(cwd: string, ...args: string[]): void {
   const r = spawnSync("git", args, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: "u", GIT_AUTHOR_EMAIL: "u@example.com", GIT_COMMITTER_NAME: "u", GIT_COMMITTER_EMAIL: "u@example.com" } });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+}
+
+export function cpuPct(before: ReadonlyMap<number, Proc>, after: readonly Proc[], elapsedMs: number, kind: Proc["kind"], role?: string): number {
+  if (elapsedMs <= 0) return 0;
+  let ticks = 0;
+  for (const p of after) {
+    if (p.kind !== kind || (role && p.role !== role)) continue;
+    ticks += Math.max(0, p.ticks - (before.get(p.pid)?.ticks ?? p.ticks));
+  }
+  return Math.round(((ticks / TICK) * 1000 * 1000) / elapsedMs) / 10;
 }
 
 const mb = (bytes: number): number => Math.round((bytes / MB) * 10) / 10;
@@ -1093,7 +1105,9 @@ async function main(): Promise<void> {
         measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
       }, 15_000);
       const everyone = ["clever-fox", ...workers];
-      const workEnd = Date.now() + workMs;
+      const workBefore = new Map((await snap()).map((p) => [p.pid, p]));
+      const workStart = Date.now();
+      const workEnd = workStart + workMs;
       let sent = 0;
       while (Date.now() < workEnd) {
         const who = everyone[sent % everyone.length]!;
@@ -1101,11 +1115,16 @@ async function main(): Promise<void> {
         sent++;
         await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
       }
+      const workAfter = await snap();
+      const workElapsedMs = Date.now() - workStart;
+      measured["cpu.working_daemon_pct"] = cpuPct(workBefore, workAfter, workElapsedMs, "kiwi", "daemon");
+      if (app) measured["cpu.working_app_pct"] = cpuPct(workBefore, workAfter, workElapsedMs, "app");
       clearInterval(sampler);
       if (ports.length) notes.push(`The app or kiwi listened on TCP: ${ports.join(", ")}. Anything on this computer, or the network, can knock.`);
       clearInterval(diskSampler);
       await sample();
-      const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
+      const said = (await owner.ownerCh.history(0)).messages.flatMap((m) => (everyone.includes(m.from) ? [/^done with #(\d+)$/.exec(m.body)?.[1]] : []));
+      const replied = new Set(said.filter((n) => n !== undefined)).size;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
       if (replied < sent) {
         sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
@@ -1132,17 +1151,9 @@ async function main(): Promise<void> {
       const idleMs = 30_000;
       await Bun.sleep(idleMs);
       const after = await snap();
-      const cpu = (kind: Proc["kind"], role?: string): number => {
-        let ticks = 0;
-        for (const p of after) {
-          if (p.kind !== kind || (role && p.role !== role)) continue;
-          ticks += p.ticks - (before.get(p.pid)?.ticks ?? p.ticks);
-        }
-        return Math.round(((ticks / TICK) * 1000 * 1000) / idleMs) / 10;
-      };
-      measured["cpu.idle_kiwi_pct"] = cpu("kiwi");
-      measured["cpu.idle_daemon_pct"] = cpu("kiwi", "daemon");
-      if (app) measured["cpu.idle_app_pct"] = cpu("app");
+      measured["cpu.idle_kiwi_pct"] = cpuPct(before, after, idleMs, "kiwi");
+      measured["cpu.idle_daemon_pct"] = cpuPct(before, after, idleMs, "kiwi", "daemon");
+      if (app) measured["cpu.idle_app_pct"] = cpuPct(before, after, idleMs, "app");
 
       for (const h of workers) {
         const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);

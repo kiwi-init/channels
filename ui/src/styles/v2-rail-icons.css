@@ -1,0 +1,172 @@
+.v2-rail.v2-icons {
+  align-items: center;
+  gap: 24px;
+  padding: 8px 0 24px;
+  scrollbar-width: none;
+}
+
+.v2-body:has(> .v2-workspace > .v2-icons)::after {
+  top: var(--strip);
+}
+
+.v2-icons-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v2-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--ctl);
+  height: var(--ctl);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-row);
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--quick);
+}
+
+.v2-icon:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.v2-icon.is-current {
+  background: var(--wash-2);
+  box-shadow: var(--live-edge);
+  color: var(--ink);
+}
+
+.v2-icon-face {
+  display: grid;
+  place-items: center;
+}
+
+.v2-icon-face.is-off {
+  color: var(--ink-3);
+}
+
+.v2-icon-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 0.9375rem;
+  padding: 0 4px;
+  border-radius: 999px;
+  outline: 2px solid var(--frame);
+  background: var(--frame);
+  color: var(--ink-2);
+  font: 500 0.625rem / 0.9375rem var(--ui);
+  text-align: center;
+}
+
+.v2-icon-count.is-asking {
+  background: var(--decide);
+  color: var(--ground);
+  font-weight: 600;
+}
+
+.v2-icon-mark {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  outline: 2px solid var(--frame);
+  background: var(--frame);
+}
+
+.v2-icon-mark.is-working {
+  border: 2px solid var(--ink);
+  border-top-color: transparent;
+  rotate: 45deg;
+}
+
+.v2-icon-mark.is-off::before {
+  content: "";
+  width: 100%;
+  border-top: 2px solid var(--ink-3);
+}
+
+.v2-icon-mark.is-trouble {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  background: var(--decide);
+  color: var(--ground);
+  font: 700 0.625rem / 1 var(--ui);
+}
+
+.v2-icons .pip {
+  border-color: var(--frame);
+}
+
+.v2-icons .pip.is-away {
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1.5px var(--decide);
+}
+
+.v2-icons .pip.is-offline {
+  display: none;
+}
+
+.v2-icon-tip {
+  gap: 2px;
+  padding: 8px 12px;
+  translate: 0 -50%;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.v2-icon-tip-name {
+  color: var(--ink);
+  font: 500 var(--t-ui) / 1.4 var(--ui);
+}
+
+@media (forced-colors: active) {
+  .v2-icon.is-current {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .v2-icon-count,
+  .v2-icon-mark {
+    outline-color: Canvas;
+  }
+
+  .v2-icon-count.is-asking {
+    forced-color-adjust: none;
+    outline-color: Canvas;
+    background: CanvasText;
+    color: Canvas;
+  }
+
+  .v2-icon-mark.is-trouble {
+    border: 1px solid CanvasText;
+  }
+
+  .v2-icon-mark.is-working {
+    forced-color-adjust: none;
+    border-color: Canvas CanvasText CanvasText;
+    background: Canvas;
+  }
+
+  .v2-icons .pip {
+    forced-color-adjust: none;
+    border-color: Canvas;
+    background: CanvasText;
+  }
+
+  .v2-icons .pip.is-away {
+    background: Canvas;
+    box-shadow: inset 0 0 0 1.5px CanvasText;
+  }
+}

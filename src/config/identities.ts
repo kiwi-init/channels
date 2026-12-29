@@ -48,20 +48,38 @@ export function forgetIdentity(name: string, roomId: string): void {
   rmSync(join(identityDir(roomId), `${safe(name)}.json`), { force: true });
 }
 
-export function identitiesIn(roomId: string): string[] {
-  const dir = identityDir(roomId);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => {
-      try {
-        return (JSON.parse(readFileSync(join(dir, f), "utf8")) as Identity).name;
-      } catch {
-        return null;
-      }
-    })
-    .filter((n): n is string => !!n);
+export interface Keys {
+  names: string[];
+  unread: string[];
 }
+
+function nameIn(path: string): string | null {
+  try {
+    const key: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return key && typeof key === "object" && "name" in key && typeof key.name === "string" && key.name ? key.name : null;
+  } catch {
+    // Unreadable or torn: the caller counts it as somebody's key.
+    return null;
+  }
+}
+
+export function keysIn(roomId: string): Keys {
+  const dir = identityDir(roomId);
+  const keys: Keys = { names: [], unread: [] };
+  if (!existsSync(dir)) return keys;
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith(".json")) continue;
+    const path = join(dir, f);
+    const name = nameIn(path);
+    if (name) keys.names.push(name);
+    else if (existsSync(path)) keys.unread.push(path);
+  }
+  return keys;
+}
+
+export const identitiesIn = (roomId: string): string[] => keysIn(roomId).names;
+
+export const seatHere = (roomId: string): boolean => existsSync(identityDir(roomId)) && readdirSync(identityDir(roomId)).some((f) => f.endsWith(".json"));
 
 export function identitiesNear(roomId: string): string[] {
   const shared = join(home(), "identities");

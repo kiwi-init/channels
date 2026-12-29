@@ -6,10 +6,26 @@ import type { ChannelAccess } from "@kiwi/core/crypto.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { SigningBudget } from "@kiwi/core/sas.ts";
-import { appendCache, cacheAside, changeCache, fileAnswerMemory, fileBlobMemory, fileRecordMemory, loadCache, type CacheChange, type LoadedCache } from "./cache.ts";
+import {
+  appendCache,
+  cacheAside,
+  changeCache,
+  clearOutgrown,
+  fileAnswerMemory,
+  fileBlobMemory,
+  fileRecordMemory,
+  loadCache,
+  noteUnopened,
+  type Noted,
+  readUnopened,
+  type CacheChange,
+  type LoadedCache,
+  type Unopened,
+  type Writer,
+} from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, loadIdentity, saveIdentity } from "./identities.ts";
+import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
@@ -18,6 +34,7 @@ export interface KeystoreApi {
   readonly config: Effect.Effect<Config>;
   readonly update: (change: (cfg: Config) => void) => Effect.Effect<Config>;
   readonly identity: (name: string, roomId: string) => Effect.Effect<Identity>;
+  readonly keysIn: (roomId: string) => Effect.Effect<Keys>;
   readonly identitiesIn: (roomId: string) => Effect.Effect<string[]>;
   readonly hasIdentity: (name: string, roomId: string) => Effect.Effect<boolean>;
   readonly identitiesNear: (roomId: string) => Effect.Effect<string[]>;
@@ -40,8 +57,11 @@ export class Cache extends Context.Service<
   {
     readonly load: (roomId: string) => Effect.Effect<LoadedCache>;
     readonly aside: (roomId: string) => Effect.Effect<boolean>;
-    readonly append: (roomId: string, messages: Message[]) => Effect.Effect<void>;
-    readonly change: (roomId: string, change: CacheChange) => Effect.Effect<boolean>;
+    readonly append: (roomId: string, messages: Message[], by: Writer) => Effect.Effect<boolean>;
+    readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
+    readonly clearOutgrown: (roomId: string, by: Writer) => Effect.Effect<string | null>;
+    readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
+    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -59,6 +79,7 @@ const fileKeystore: KeystoreApi = {
   config: Effect.sync(loadConfig),
   update: (change) => Effect.sync(() => updateConfig(change)),
   identity: (name, roomId) => Effect.promise(() => loadIdentity(name, roomId)),
+  keysIn: (roomId) => Effect.sync(() => keysIn(roomId)),
   identitiesIn: (roomId) => Effect.sync(() => identitiesIn(roomId)),
   hasIdentity: (name, roomId) => Effect.sync(() => hasIdentity(name, roomId)),
   identitiesNear: (roomId) => Effect.sync(() => identitiesNear(roomId)),
@@ -79,8 +100,11 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
   Layer.succeed(Cache, {
     load: (roomId) => Effect.sync(() => loadCache(roomId)),
     aside: (roomId) => Effect.sync(() => cacheAside(roomId)),
-    append: (roomId, messages) => Effect.sync(() => appendCache(roomId, messages)),
-    change: (roomId, change) => Effect.sync(() => changeCache(roomId, change)),
+    append: (roomId, messages, by) => Effect.sync(() => appendCache(roomId, messages, by)),
+    change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
+    clearOutgrown: (roomId, by) => Effect.sync(() => clearOutgrown(roomId, by)),
+    unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
+    noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),

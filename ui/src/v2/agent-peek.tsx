@@ -4,11 +4,12 @@ import type { SessionRow, StepDoes } from "@kiwi/core/agent-session.ts"
 
 import { cx } from "~/kit/bits"
 import { Icon } from "~/kit/icons"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { useActions } from "~/nav"
 import { tally } from "~/v2/lead-state"
 import { stepWords, type NowLine } from "~/v2/now-line"
 import { lastRows } from "~/v2/session-rows"
+import { Spin } from "~/v2/spin"
 
 export const STEP_ICONS: Record<StepDoes, Parameters<typeof Icon>[0]["name"]> = {
   run: "agent",
@@ -74,25 +75,35 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
     let live = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let seen: string | undefined
+    let asks = 0
     const look = async () => {
+      clearTimeout(timer)
+      if (!live || document.hidden) return
+      const mine = ++asks
       try {
         const got = await ask(code, { agent, limit: ASKED, ...(seen ? { seen } : {}) })
-        if (!live) return
+        if (!live || mine !== asks) return
         if (got?.hosted && "rows" in got) {
           seen = got.seen ?? undefined
           setRows(got.rows)
         } else if (!got?.hosted) setRows((was) => was ?? [])
       } catch {
         // The daemon is restarting or busy: the card keeps what it has, and the next look asks again.
-        if (!live) return
+        if (!live || mine !== asks) return
         setRows((was) => was ?? [])
       }
-      timer = setTimeout(look, LOOK_MS)
+      if (!document.hidden) timer = setTimeout(look, LOOK_MS)
+    }
+    const back = () => {
+      if (document.hidden) clearTimeout(timer)
+      else void look()
     }
     void look()
+    document.addEventListener("visibilitychange", back)
     return () => {
       live = false
       clearTimeout(timer)
+      document.removeEventListener("visibilitychange", back)
     }
   }, [ask, code, agent, hosted])
   return rows
@@ -100,11 +111,12 @@ function useLastRows(code: string, agent: string, hosted: boolean): SessionRow[]
 
 export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: string; agent: string; hosted: boolean; line: NowLine; facts: string[]; box: DOMRect }) {
   const read = useLastRows(code, agent, hosted)
-  const now = useNow(1000)
-  if (!read) return null
-  const rows = lastRows(read)
+  const rows = read ? lastRows(read) : []
   const last = rows.at(-1)
   const running = line.busy && last?.kind === "tool" && last.state === "running"
+  const since = running ? last.at : line.at
+  const now = useElapsedNow(since, line.busy, null)
+  if (!read) return null
   const told = !running && ((line.busy && rows.length > 0) || line.text.length > CUT)
   if (!rows.length && !told && !facts.length) return null
   const below = box.top < innerHeight / 2
@@ -117,7 +129,7 @@ export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: str
       {rows.map((r) =>
         r.kind === "tool" ? (
           <p key={r.id} className={cx("v2-peek-step", running && r === last && "is-now")}>
-            {running && r === last ? <span className="v2-lead-spin" /> : <Icon name={STEP_ICONS[r.does]} size={12} />}
+            {running && r === last ? <Spin /> : <Icon name={STEP_ICONS[r.does]} size={12} />}
             <span className="v2-peek-words">{stepWords(r, running && r === last ? "now" : "did")}</span>
             {running && r === last && <span className="v2-step-end num">{tally(now - r.at)}</span>}
           </p>
@@ -129,7 +141,7 @@ export function AgentPeek({ code, agent, hosted, line, facts, box }: { code: str
       )}
       {told && (
         <p className="v2-peek-step is-now">
-          {line.busy && <span className="v2-lead-spin" />}
+          {line.busy && <Spin />}
           <span className="v2-peek-words">{line.text}</span>
           {line.busy && line.at && <span className="v2-step-end num">{tally(now - line.at)}</span>}
         </p>

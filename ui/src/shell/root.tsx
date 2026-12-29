@@ -22,6 +22,7 @@ import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
 import { PALETTE_TOGGLE, V2_PALETTE, v2Wanted } from "~/v2/flag"
+import { useOnePlace } from "~/v2/lead-place"
 import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
@@ -63,8 +64,9 @@ export function Root(props: RootProps) {
   )
 }
 
-function Shown({ app, nav, go, broken }: RootProps) {
+function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
   const [v2] = useState(v2Wanted)
+  const { nav, go } = useOnePlace(v2, app.channel, at, goTo)
   const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()
   const ctx = useMemo(() => ({ app, nav, go, toast }), [app, nav, go, toast])

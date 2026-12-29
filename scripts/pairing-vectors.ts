@@ -2,7 +2,7 @@ import { connect } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { certUntil, nextLink, readDeviceList, rootLink, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
+import { addBranch, certUntil, heldIn, nextLink, readDeviceList, rootLink, standingsIn, type DeviceLink, type DeviceLinkBody } from "@kiwi/core/devices.ts";
 import { generateIdentity, sign, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { certifyMachine } from "@kiwi/core/person.ts";
 
@@ -177,7 +177,7 @@ await adopt({}, { links: "not a list", cert, person: named(person) });
 await adopt({}, { person: named(person) });
 
 const unpairs: unknown[] = [];
-for (const start of [byCert, byList, byRenewed, seed]) {
+for (const start of [byCert, byList, byRenewed, seed, { ...seed, removedBy: person.pk }]) {
   writeFileSync(join(kiwiHome, "machine.json"), JSON.stringify(start, null, 2) + "\n");
   await daemonUnpair(sock);
   unpairs.push({ start, stored: fileNow() });
@@ -230,9 +230,112 @@ const past = await take(split, ownerNext);
 await take(past, lostBranch);
 await take(past, lostRemovesMachine);
 
+const spare = await id("spare");
+const withSpare = await grow(withLost, desk, addBody(spare, "desktop", true));
+const deskRenews = await grow(withSpare, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 });
+const lostRenews = await grow(withSpare, lost, { op: "renew", device: lost.pk, until: certUntil(at) + 1 });
+const deskRemovesMachine = await grow(withSpare, desk, { op: "revoke", device: machine.pk });
+const deskRemovesLost = await grow(withSpare, desk, { op: "revoke", device: lost.pk });
+const spareRemovesLost = await grow(withSpare, spare, { op: "revoke", device: lost.pk });
+const lostCutsMachine = await grow(withSpare, lost, { op: "revoke", device: machine.pk });
+const helper = await id("helper");
+const lostAddsHelper = await grow(lostRenews, lost, addBody(helper, "desktop", true));
+const helperCutsMachine = await grow(await grow(withSpare, lost, addBody(helper, "desktop", true)), helper, { op: "revoke", device: machine.pk });
+const lostAddedThenRemoved = await grow(lostAddsHelper, desk, { op: "revoke", device: lost.pk });
+
+await take(holding(lostRenews), deskRemovesMachine);
+await take(await take(holding(deskRenews), lostRenews), deskRemovesMachine);
+await take(await take(holding(deskRenews), lostRenews), lostCutsMachine);
+const heardLost = await take(await take(holding(lostRenews), deskRenews), deskRemovesLost);
+await take(heardLost, deskRemovesLost);
+await take(heardLost, lostAddsHelper);
+await take(heardLost, lostAddedThenRemoved);
+await take(heardLost, lostCutsMachine);
+await take(heardLost, helperCutsMachine);
+await take(await take(holding(deskRenews), lostRenews), helperCutsMachine);
+await take(await take(holding(deskRemovesLost), lostCutsMachine), spareRemovesLost);
+await take(await take(holding(deskRemovesLost), lostCutsMachine), deskRemovesMachine);
+await take(await take(byOldCert, revoked), links);
+await take(heardLost, await grow(lostRenews, lost, { op: "renew", device: lost.pk, until: certUntil(at) + 2 }));
+const lostCutsDesk = await grow(withSpare, lost, { op: "revoke", device: desk.pk });
+await take(await take(holding(deskRemovesLost), lostCutsDesk), await grow(deskRemovesLost, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 }));
+
+const extras = await Promise.all(Array.from({ length: 17 }, (_, i) => id(`extra ${i}`)));
+let crowded = withSpare;
+for (const x of extras) crowded = await grow(crowded, lost, addBody(x, "desktop", true));
+const crowdedKept = await grow(crowded, desk, { op: "renew", device: desk.pk, until: certUntil(at) + 1 });
+const cuts = (signer: Identity, targets: Identity[]) => Promise.all(targets.map((x) => grow(crowded, signer, { op: "revoke", device: x.pk })));
+const lostFull = { device: { person: named(person), links: crowdedKept, branches: await cuts(lost, extras.slice(0, 4)) } };
+await take(lostFull, (await cuts(lost, extras.slice(4, 5)))[0]!);
+await take(lostFull, await grow(crowded, desk, { op: "revoke", device: lost.pk }));
+await take(lostFull, (await cuts(person, extras.slice(4, 5)))[0]!);
+const allFull = { device: { person: named(person), links: crowdedKept, branches: (await Promise.all(extras.slice(0, 16).map((x, i) => cuts(x, [extras[i + 1]!])))).flat() } };
+await take(allFull, await grow(crowded, desk, { op: "revoke", device: lost.pk }));
+await take(allFull, await grow(crowded, extras[16]!, { op: "revoke", device: extras[0]!.pk }));
+const grown = await grow(lostFull.device.branches[0]!, lost, { op: "renew", device: machine.pk, until: certUntil(at) + 1 });
+await take(await take(lostFull, grown), await grow(grown, lost, { op: "revoke", device: extras[5]!.pk }));
+
+await adopt({ cert, person: named(person), removedBy: person.pk }, { links, person: named(person) });
+await adopt(heardLost, { links: deskRemovesLost, person: named(person) });
+await adopt(heardLost, { links: lostAddsHelper, person: named(person) });
+await adopt({ device: { person: named(person), links: withSpare, branches: [deskRemovesMachine] } }, { links: lostRenews, person: named(person) });
+
+const helperRemovesLost = await grow(lostAddsHelper, helper, { op: "revoke", device: lost.pk });
+const lostLeaves = await grow(lostAddsHelper, lost, { op: "revoke", device: lost.pk });
+await take(heardLost, helperRemovesLost);
+await take(heardLost, lostLeaves);
+await take(await take(holding(lostAddsHelper), deskRenews), deskRemovesLost);
+await take(await take(holding(lostLeaves), deskRenews), deskRemovesLost);
+const withoutBox = await grow(await grow(root, desk, addBody(lost, "desktop", true)), desk, addBody(spare, "desktop", true));
+const lostAddsMachine = await grow(withoutBox, lost, addBody(machine, "computer"));
+const boxHeld = await take(holding(lostAddsMachine), await grow(withoutBox, desk, { op: "revoke", device: lost.pk }));
+await take(boxHeld, await grow(lostAddsMachine, lost, { op: "revoke", device: lost.pk }));
+await take(boxHeld, await grow(lostAddsMachine, desk, { op: "revoke", device: lost.pk }));
+
+let state = 207;
+const pick = (n: number): number => {
+  state = (state * 48_271) % 2_147_483_647;
+  return state % n;
+};
+const bare = (tag: string, op: string, pk: string, device: string, approve: boolean) => ({ op, pk, device, person: "p", sig: tag, ...(op === "add" ? { approve } : {}) }) as unknown as DeviceLink;
+function wander(from: DeviceLink[], steps: number, tag: string): DeviceLink[] {
+  const list = [...from];
+  for (let i = 0; i < steps; i++) {
+    const here = new Map<string, boolean>();
+    const gone = new Set<string>();
+    for (const l of list) {
+      if (l.op === "add") here.set(l.device, l.approve);
+      if (l.op === "approve") here.set(l.device, true);
+      if (l.op === "revoke") gone.add(l.device);
+    }
+    const signers = ["p", ...[...here].flatMap(([pk, approves]) => (approves && !gone.has(pk) ? [pk, pk, pk] : []))];
+    const signer = signers[pick(signers.length)]!;
+    const fresh = [..."abcdefgh"].filter((x) => !here.has(x));
+    const listed = [...here.keys()].filter((x) => !gone.has(x));
+    const op = !listed.length || (fresh.length && pick(5) < 2) ? "add" : (["revoke", "revoke", "approve", "renew"] as const)[pick(4)]!;
+    if (op === "add" && !fresh.length) continue;
+    const on = op === "add" ? fresh[pick(fresh.length)]! : listed[pick(listed.length)]!;
+    list.push(bare(`${tag}.${list.length}`, op, signer, on, pick(3) > 0));
+  }
+  return list;
+}
+const judged = Array.from({ length: 80 }, (_, n) => {
+  const start = wander([bare(`${n}`, "add", "p", "a", true)], 2 + pick(3), `${n}`);
+  const kept = wander(start, 1 + pick(5), `${n}k`);
+  const given = Array.from({ length: 1 + pick(7) }, (_, b) => wander(kept.slice(0, 1 + pick(kept.length)), 1 + pick(4), `${n}b${b}`));
+  let branches: DeviceLink[][] = [];
+  const steps = given.map((g) => {
+    const next = addBranch(kept, branches, g, "a");
+    branches = next ?? branches;
+    return next && next.map((b) => given.indexOf(b));
+  });
+  const held = heldIn(kept, given);
+  return { kept, given, steps, standings: Object.fromEntries(standingsIn([kept, ...given])), devices: Object.fromEntries(held.devices), approvals: Object.fromEntries(held.approvals) };
+});
+
 await daemon.stop();
 rmSync(kiwiHome, { recursive: true, force: true });
 
 mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify({ at, relay, reads, adopts, unpairs, takes }) + "\n");
-console.log(`wrote ${out}: ${reads.length} lists, ${adopts.length} adopts, ${unpairs.length} unpairs, ${takes.length} takes`);
+writeFileSync(out, JSON.stringify({ at, relay, reads, adopts, unpairs, takes, judged }) + "\n");
+console.log(`wrote ${out}: ${reads.length} lists, ${adopts.length} adopts, ${unpairs.length} unpairs, ${takes.length} takes, ${judged.length} judged`);

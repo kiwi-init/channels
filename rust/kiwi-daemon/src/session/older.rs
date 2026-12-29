@@ -255,7 +255,7 @@ mod tests {
             keys: json!({"0": key}).as_object().cloned().unwrap(),
             id: wren,
         };
-        let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+        let mut session = Session::without_key_file("ch", dir.path().to_path_buf(), access);
         let view = session.state(&store, 5_000).await.unwrap();
         assert!(view.messages.iter().all(|m| m.seq > 500));
         unsealed.abort();

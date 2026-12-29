@@ -601,7 +601,7 @@ async fn old_hook_files_go_on_the_clock_but_not_a_listening_sessions() {
 async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
     let home = tempfile::tempdir().unwrap();
     let h = home.path();
-    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    let mut d = Daemon::start(h, Plugins::default()).await.unwrap();
     let dir = h.join("hook-state");
     std::fs::create_dir_all(&dir).unwrap();
     for n in 0..3 {
@@ -623,20 +623,27 @@ async fn a_stopped_daemon_keeps_its_lock_until_the_hook_file_clean_up_ends() {
     });
     is_held.recv().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let holders = Arc::strong_count(&d._lock);
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(601)).await;
     tokio::time::resume();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while Arc::strong_count(&d._lock) == holders {
+        while !hooks::prune::AT_A_FILE
+            .lock()
+            .unwrap()
+            .contains(&d.shared.home)
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
+    let clock = d.clock.take().unwrap();
     d.shared.stop();
     d.wait().await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::timeout(Duration::from_secs(10), clock)
+        .await
+        .unwrap()
+        .unwrap();
     let lock = paths::daemon_lock(h);
     assert!(lock.exists(), "the clean-up still runs");
     go.send(()).unwrap();
@@ -858,6 +865,423 @@ async fn it_gives_way_once_nothing_depends_on_it() {
     tokio::time::timeout(Duration::from_secs(5), d.wait())
         .await
         .unwrap();
+}
+
+type Reply = fn(&str) -> Option<&'static str>;
+
+fn on_the_daemons_stack(test: impl AsyncFnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(test())
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+struct FakeRelay {
+    at: std::net::SocketAddr,
+    asked: Arc<Mutex<Vec<String>>>,
+    serving: tokio::task::JoinHandle<()>,
+}
+
+impl FakeRelay {
+    fn url(&self) -> String {
+        format!("http://{}", self.at)
+    }
+    fn seat_calls(&self) -> Vec<String> {
+        let asked = self.asked.lock().unwrap();
+        let seats = asked.iter().filter(|head| !head.contains("/delegation"));
+        seats.cloned().collect()
+    }
+    async fn goes_away(&mut self) {
+        self.serving.abort();
+        let _ = (&mut self.serving).await;
+    }
+}
+
+async fn relay_that(replies: Reply) -> FakeRelay {
+    relay_on("127.0.0.1:0".parse().unwrap(), replies).await
+}
+
+async fn relay_on(at: std::net::SocketAddr, replies: Reply) -> FakeRelay {
+    use tokio::io::AsyncReadExt;
+    let l = tokio::net::TcpListener::bind(at).await.unwrap();
+    let at = l.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heads = asked.clone();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let head = head.lines().next().unwrap_or("");
+            heads.lock().unwrap().push(head.to_string());
+            if let Some(r) = replies(head) {
+                let _ = s.write_all(r.as_bytes()).await;
+            }
+        }
+    });
+    FakeRelay { at, asked, serving }
+}
+
+const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}";
+
+async fn in_channels(h: &Path, channels: &[(&str, &str, &[&str])]) -> Daemon {
+    let mut all = serde_json::Map::new();
+    for (alias, relay, agents) in channels {
+        let room = format!("room-{alias}");
+        let key = kiwi_proto::crypto::new_channel_key();
+        let owner = kiwi_proto::Identity::generate("boss");
+        for name in *agents {
+            let id = match *name {
+                "boss" => owner.clone(),
+                name => kiwi_proto::Identity::generate(name),
+            };
+            session::join::save_identity(h, &room, &id).unwrap();
+        }
+        all.insert(
+            alias.to_string(),
+            json!({ "roomId": room, "relay": relay, "ownerPk": owner.pk, "epoch": 0, "keys": { "0": key } }),
+        );
+    }
+    let config = json!({ "channels": all }).to_string();
+    std::fs::write(h.join("config.json"), config).unwrap();
+    let d = Daemon::start(h, Plugins::default()).await.unwrap();
+    for (alias, _, agents) in channels {
+        d.shared
+            .store
+            .log_append(
+                &format!("room-{alias}"),
+                &[json!({ "seq": 1, "body": "hi" })],
+            )
+            .unwrap();
+        for name in *agents {
+            d.shared.store.cursor_write(h, alias, name, 1).unwrap();
+        }
+    }
+    d
+}
+
+async fn asks_to_leave(h: &Path, channel: &str, name: &str, here: bool) -> Client {
+    let args = json!({ "channel": channel, "as": name, "here": here });
+    let ask =
+        json!({ "path": ["channel", "leave"], "args": args, "cwd": h, "env": {}, "json": true });
+    let mut c = Client::new(h).await;
+    c.send("cmd", ask).await;
+    c
+}
+
+async fn leaves(h: &Path, channel: &str, name: &str, here: bool) -> Value {
+    let mut c = asks_to_leave(h, channel, name, here).await;
+    loop {
+        let line = c.line().await;
+        if line.get("message").is_none() {
+            return line;
+        }
+    }
+}
+
+fn has_key(h: &Path, channel: &str, name: &str) -> bool {
+    h.join("identities")
+        .join(format!("room-{channel}"))
+        .join(format!("{name}.json"))
+        .exists()
+}
+
+#[test]
+fn a_channel_whose_relay_is_gone_is_forgotten_only_when_asked_and_no_longer_called() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let mut relay = relay_that(|_| None).await;
+        let url = relay.url();
+        let d = in_channels(
+            h,
+            &[
+                ("away", &url, &["ann", "bob"]),
+                ("near", "http://127.0.0.1:9", &["cat"]),
+            ],
+        )
+        .await;
+        let store = &d.shared.store;
+        let near = || {
+            let cfg = crate::hooks::config::load(h).unwrap();
+            (
+                crate::hooks::config::channel(&cfg, "near").cloned(),
+                store.log_last("room-near").unwrap(),
+                store.cursor_read(h, "near", "cat").unwrap(),
+                has_key(h, "near", "cat"),
+            )
+        };
+        let untouched = near();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!relay.seat_calls().is_empty(), "never called the relay");
+        relay.goes_away().await;
+
+        let plain = leaves(h, "away", "ann", false).await;
+        assert_eq!(plain["ok"], false, "{plain}");
+        let why = plain["error"].as_str().unwrap();
+        assert!(why.contains("nothing was forgotten"), "{why}");
+        assert!(
+            why.contains("`kiwi leave --here -c away --as ann`"),
+            "{why}"
+        );
+        assert!(has_key(h, "away", "ann"));
+        assert!(d.shared.agent("away", "ann").is_some());
+
+        let one = leaves(h, "away", "ann", true).await;
+        assert_eq!(one["data"]["stillHere"], json!(["bob"]), "{one}");
+        assert!(!has_key(h, "away", "ann") && has_key(h, "away", "bob"));
+        assert!(d.shared.agent("away", "ann").is_none());
+        assert_eq!(store.cursor_read(h, "away", "ann").unwrap(), None);
+        assert_eq!(store.log_last("room-away").unwrap(), 1);
+
+        let last = leaves(h, "away", "bob", true).await;
+        assert_eq!(last["data"]["forgotten"], "away", "{last}");
+        assert_eq!(store.log_last("room-away").unwrap(), 0);
+        let cfg = crate::hooks::config::load(h).unwrap();
+        assert!(crate::hooks::config::channel(&cfg, "away").is_none());
+        assert!(d.shared.agent("away", "bob").is_none());
+        assert_eq!(near(), untouched);
+        assert!(d.shared.agent("near", "cat").is_some());
+
+        let back = relay_on(relay.at, |_| None).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert_eq!(back.seat_calls(), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn leaving_a_gone_relay_keeps_only_the_private_messages_set_aside_and_says_so() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let gone = "http://127.0.0.1:9";
+        let d = in_channels(
+            h,
+            &[("away", gone, &["ann", "bob"]), ("near", gone, &["cat"])],
+        )
+        .await;
+        let store = &d.shared.store;
+        let private = json!({ "seq": 2, "body": "for ann only", "ev": { "op": "room.msg" } });
+        store
+            .older_version_wrote("room-away", &[private], None)
+            .unwrap();
+        for room in ["room-away", "room-near"] {
+            store
+                .put_doc(&format!("records:{room}"), "pk", &json!({}))
+                .unwrap();
+        }
+        let copy = || store.doc("log-aside", "room-away").unwrap();
+
+        let one = leaves(h, "away", "ann", true).await;
+        let said = one["text"].as_str().unwrap();
+        assert!(!said.contains(session::people::PRIVATE_LEFT), "{said}");
+        assert!(store.doc("records:room-away", "pk").unwrap().is_some());
+
+        let last = leaves(h, "away", "bob", true).await;
+        let said = last["text"].as_str().unwrap();
+        assert!(said.contains(session::people::PRIVATE_LEFT), "{said}");
+        assert!(copy().unwrap().to_string().contains("for ann only"));
+        assert_eq!(store.log_last("room-away").unwrap(), 0);
+        assert!(store.doc("records:room-away", "pk").unwrap().is_none());
+        assert_eq!(store.cursor_read(h, "away", "bob").unwrap(), None);
+        assert_eq!(store.log_last("room-near").unwrap(), 1);
+        assert!(store.doc("records:room-near", "pk").unwrap().is_some());
+        assert!(store.doc("log-aside", "room-near").unwrap().is_none());
+    });
+}
+
+#[test]
+fn a_relay_that_answers_is_not_gone_and_a_leave_that_fails_halfway_forgets_nothing() {
+    on_the_daemons_stack(async || {
+        let fails: Reply = |_| {
+            Some(
+                "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+            )
+        };
+        let drops_the_leave: Reply = |head| (!head.starts_with("DELETE")).then_some(OK);
+        let sign_in_page: Reply =
+            |_| Some("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n<html>");
+        for (relay, said) in [
+            (relay_that(fails).await.url(), "the relay returned 500"),
+            (relay_that(drops_the_leave).await.url(), "couldn't reach"),
+            (relay_that(|_| None).await.url(), "broke off"),
+            (relay_that(sign_in_page).await.url(), "is there, but"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &relay, &["ann"])]).await;
+            for here in [false, true] {
+                let left = leaves(h, "away", "ann", here).await;
+                assert_eq!(left["ok"], false, "{left}");
+                let why = left["error"].as_str().unwrap();
+                assert!(why.contains(said), "{why}");
+                assert!(!why.contains("--here"), "{why}");
+                assert!(has_key(h, "away", "ann"));
+            }
+        }
+    });
+}
+
+#[test]
+fn one_connection_is_enough_to_keep_the_channel_even_when_every_later_one_fails() {
+    on_the_daemons_stack(async || {
+        use tokio::io::AsyncReadExt;
+        for here in [false, true] {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let until_the_leave_connects = tokio::spawn(async move {
+                loop {
+                    let (mut s, _) = l.accept().await.unwrap();
+                    if s.read(&mut [0u8; 8192]).await.is_ok_and(|n| n == 0) {
+                        return;
+                    }
+                }
+            });
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let _d = in_channels(h, &[("away", &url, &["ann"])]).await;
+            let left = leaves(h, "away", "ann", here).await;
+            assert!(until_the_leave_connects.is_finished());
+            let why = left["error"].as_str().unwrap();
+            assert!(why.contains("is there, but"), "{why}");
+            assert!(!why.contains("--here"), "{why}");
+            assert!(has_key(h, "away", "ann"));
+        }
+    });
+}
+
+#[test]
+fn an_address_that_cannot_be_read_is_not_a_relay_that_is_gone() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let _d = in_channels(h, &[("away", "https://::1", &["ann"])]).await;
+        for here in [false, true] {
+            let left = leaves(h, "away", "ann", here).await;
+            let why = left["error"].as_str().unwrap();
+            assert!(why.contains("can't be read (https://::1)"), "{why}");
+            assert!(has_key(h, "away", "ann"));
+        }
+    });
+}
+
+#[test]
+fn a_relay_that_comes_back_in_time_and_a_caller_that_stops_both_keep_the_channel() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let mut relay = relay_that(|_| None).await;
+        let _d = in_channels(h, &[("away", &relay.url(), &["ann"])]).await;
+        relay.goes_away().await;
+
+        let mut stopped = asks_to_leave(h, "away", "ann", true).await;
+        let said = stopped.line().await["message"]["err"].to_string();
+        assert!(said.contains("nothing is forgotten"), "{said}");
+        drop(stopped);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(has_key(h, "away", "ann"));
+
+        let mut waiting = asks_to_leave(h, "away", "ann", true).await;
+        waiting.line().await;
+        let _back = relay_on(relay.at, |_| None).await;
+        let left = waiting.line().await;
+        assert_eq!(left["ok"], false, "{left}");
+        assert!(left["error"].as_str().unwrap().contains("is there, but"));
+        assert!(has_key(h, "away", "ann"));
+    });
+}
+
+#[test]
+fn a_key_that_cannot_be_read_stops_the_leave_before_anything_is_deleted() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let gone = "http://127.0.0.1:9";
+        let d = in_channels(
+            h,
+            &[("away", gone, &["ann"]), ("near", &relay.url(), &["cat"])],
+        )
+        .await;
+        for (channel, name) in [("away", "ann"), ("near", "cat")] {
+            let keys = h.join("identities").join(format!("room-{channel}"));
+            let theirs = keys.join("boss.json");
+            std::fs::write(&theirs, "{ torn").unwrap();
+            for here in [false, true] {
+                let left = leaves(h, channel, name, here).await;
+                let why = left["error"].as_str().unwrap();
+                assert!(why.contains(&theirs.display().to_string()), "{why}");
+                assert!(has_key(h, channel, name) && theirs.exists());
+                let log = d.shared.store.log_last(&format!("room-{channel}"));
+                assert_eq!(log.unwrap(), 1);
+            }
+        }
+        let calls = relay.seat_calls();
+        assert!(!calls.iter().any(|c| c.starts_with("DELETE")), "{calls:?}");
+    });
+}
+
+#[test]
+fn an_ordinary_leave_says_that_the_last_agents_messages_go_too() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let relay = relay_that(|_| Some(OK)).await;
+        let d = in_channels(h, &[("away", &relay.url(), &["ann", "bob"])]).await;
+        let deleted = "its messages and downloads are deleted on this computer too";
+        let one = leaves(h, "away", "ann", false).await;
+        assert!(!one["text"].as_str().unwrap().contains(deleted), "{one}");
+        let last = leaves(h, "away", "bob", true).await;
+        assert!(last["text"].as_str().unwrap().contains(deleted), "{last}");
+        assert_eq!(d.shared.store.log_last("room-away").unwrap(), 0);
+    });
+}
+
+#[test]
+fn the_owners_key_and_an_agent_the_daemon_runs_are_not_forgotten() {
+    on_the_daemons_stack(async || {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let d = in_channels(h, &[("away", "http://127.0.0.1:9", &["boss", "ann"])]).await;
+        let owner = leaves(h, "away", "boss", true).await;
+        let why = owner["error"].as_str().unwrap();
+        assert!(why.contains("can't be brought back"), "{why}");
+        assert!(has_key(h, "away", "boss"));
+
+        d.shared.host(&crate::store::AgentRow {
+            channel: "away".into(),
+            agent: "ann".into(),
+            dir: h.to_string_lossy().into_owned(),
+            harness: "claude".into(),
+            model: None,
+            effort: None,
+            session: None,
+            worktree: None,
+            relay: Some("http://127.0.0.1:9".into()),
+            room: Some("room-away".into()),
+            brief: None,
+            at: store::now_ms(),
+        });
+        let run = leaves(h, "away", "ann", true).await;
+        let why = run["error"].as_str().unwrap();
+        assert!(why.contains("`kiwi agent end ann -c away`"), "{why}");
+        assert!(has_key(h, "away", "ann"));
+        let ended = json!({ "_": ["ann"], "channel": "away" });
+        let ended = Client::new(h).await.cmd(&["agent", "end"], ended, h).await;
+        assert_eq!(ended["ok"], true, "{ended}");
+        let gone = leaves(h, "away", "ann", true).await;
+        assert_eq!(gone["data"]["member"], "ann", "{gone}");
+        assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
+    });
 }
 
 #[tokio::test(start_paused = true)]

@@ -99,6 +99,9 @@ describe("a snapshot on the board", () => {
   test("is a quiet event of its own, kept apart from the notes, and only the task's owner saves one", async () => {
     expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts })).toBe(true);
     expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts, path: "relative/path" })).toBe(false);
+    expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts, path: "D:/repo-T7" })).toBe(true);
+    expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts, path: "D:\\repo-T7" })).toBe(true);
+    expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts, path: "D:repo-T7" })).toBe(false);
     expect(wellFormedEvent({ op: "task.snapshot", task: 7, ...facts, head: "abc" })).toBe(false);
     const mine = await ev("bot", { op: "task.snapshot", task: 7, ...facts });
     const theirs = await ev("fox", { op: "task.snapshot", task: 7, ...facts, branch: "main" });

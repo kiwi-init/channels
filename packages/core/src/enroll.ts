@@ -1,3 +1,4 @@
+import { cutText } from "./whole-text.ts";
 import { b64url, fromB64url } from "./crypto.ts";
 import { readDeviceList, type DeviceLink } from "./devices.ts";
 import type { Identity } from "./identity.ts";
@@ -64,8 +65,8 @@ export async function askToEnroll(device: Identity, info: { label: string; os: s
   const ask: EnrollAsk = {
     device: device.pk,
     dxpk: device.xpk,
-    label: info.label.slice(0, LABEL_MAX),
-    os: info.os.slice(0, OS_MAX),
+    label: cutText(info.label, LABEL_MAX),
+    os: cutText(info.os, OS_MAX),
     as: info.as,
     at,
     commit: await enrollCommit(nonce, device.pk, device.xpk),

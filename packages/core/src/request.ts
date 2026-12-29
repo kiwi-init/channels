@@ -66,9 +66,8 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
 
 function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number): PersonWords {
   const said = messages.get(seq);
-  const by = said?.from ?? state.chatBy.get(seq);
-  if (state.deleted.has(seq) && by !== undefined) return { kind: "deleted", seq, by };
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
+  if (state.deleted.has(seq)) return { kind: "deleted", seq, by: said.from };
   const edit = state.edits.get(seq);
   return { kind: "said", seq, by: said.from, directs: directs(state, me, said.from), ts: said.rts ?? said.ts, text: edit?.body ?? String(said.body ?? ""), ...(edit ? { edited: true as const } : {}) };
 }

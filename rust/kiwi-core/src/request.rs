@@ -118,16 +118,15 @@ pub fn directs(state: &ChannelState, me: &str, by: &str) -> bool {
 
 fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64) -> PersonWords {
     let said = messages.get(&seq);
-    let by = said.map(|m| &m.from).or_else(|| state.chat_by.get(&seq));
-    if let Some(by) = by.filter(|_| state.deleted.contains_key(&seq)) {
-        return PersonWords::Deleted {
-            seq,
-            by: by.clone(),
-        };
-    }
     let Some(said) = said.filter(|_| !ignored(state.trust.get(&seq).copied())) else {
         return PersonWords::Closed { seq };
     };
+    if state.deleted.contains_key(&seq) {
+        return PersonWords::Deleted {
+            seq,
+            by: said.from.clone(),
+        };
+    }
     let edit = state.edits.get(&seq);
     PersonWords::Said {
         seq,

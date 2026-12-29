@@ -77,7 +77,7 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
         None => Ok(GENERAL_ROOM.into()),
         Some(n) => kiwi_core::state::rooms::find_room(state, n)
             .map(|r| r.id.clone())
-            .ok_or_else(|| format!("no room {n}: kiwi rooms lists them")),
+            .ok_or_else(|| kiwi_core::state::rooms::no_room(state, n)),
     }
 }
 
@@ -329,6 +329,12 @@ impl Session {
             sending.task = None;
             sending.dm = false;
         }
+        let about = match parent_place {
+            Some(Place::Task { task }) => Some(*task),
+            Some(_) => None,
+            None => sending.task,
+        };
+        sending.on = self.speaks_on(store, &state, about).await;
         sending.wake = Some(wake_list(&state, &me, &sending));
         self.post_payload(store, body, &sending).await
     }
@@ -380,6 +386,11 @@ impl Session {
         replying.kind = Some(kind.into());
         replying.re = Some(vec![seq]);
         replying.side = true;
+        let about = match state.place_of.get(&seq) {
+            Some(Place::Task { task }) => Some(*task),
+            _ => None,
+        };
+        replying.on = self.speaks_on(store, &state, about).await;
         replying.room = kiwi_core::state::rooms::wire_room(&state, room_of.as_deref()).room;
         replying.wake = Some(wake_list(&state, &me, &replying));
         let seat = state.members.get(&me);
