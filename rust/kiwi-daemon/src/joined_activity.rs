@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 pub type Env = BTreeMap<String, String>;
 
@@ -83,11 +83,12 @@ impl Activity {
     }
 }
 
-type Stamp = Option<(u64, SystemTime)>;
+type Stamp = Option<crate::keys::Stamp>;
 
 fn stamp(file: &Path) -> Stamp {
-    let meta = std::fs::metadata(file).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
+    std::fs::metadata(file)
+        .ok()
+        .map(|m| crate::keys::Stamp::of(&m))
 }
 
 struct Cached<T>(Mutex<HashMap<String, ([Stamp; 2], T)>>);
@@ -1052,6 +1053,30 @@ mod tests {
         save("changed");
         round();
         assert_eq!(reads.parsed.load(Relaxed), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_replaced_by_one_of_the_same_size_and_time_is_read_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("config.json");
+        let save = |note: &str| {
+            let cfg = json!({ "channels": {}, "note": note });
+            let next = tmp.path().join("next");
+            std::fs::write(&next, cfg.to_string()).unwrap();
+            next
+        };
+        std::fs::rename(save("a"), &file).unwrap();
+        let reads = Reads::default();
+        let note = || reads.config(tmp.path()).unwrap().cfg["note"].clone();
+        assert_eq!(note(), "a");
+        let at = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let next = save("b");
+        let handle = std::fs::File::options().write(true).open(&next).unwrap();
+        handle.set_modified(at).unwrap();
+        std::fs::rename(next, &file).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), at);
+        assert_eq!(note(), "b");
     }
 
     #[test]

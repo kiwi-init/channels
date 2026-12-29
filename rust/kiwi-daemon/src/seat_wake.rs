@@ -150,7 +150,7 @@ pub(crate) struct Ways {
 }
 
 impl Ways {
-    fn waits(&self, alias: &str, agent: &str) {
+    pub(crate) fn waits(&self, alias: &str, agent: &str) {
         if let Ok(mut waiting) = self.waiting.lock() {
             waiting.insert((alias.to_owned(), agent.to_owned()));
         }
@@ -974,6 +974,30 @@ mod tests {
         assert!(seats.opened().is_empty());
         seats.gets_a_way("gone", &url);
         seats.beacon("gone");
+        seats.beacon("gone");
+        woken_once(&posts).await;
+        seats.end().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_config_that_breaks_while_the_channel_is_read_keeps_the_message_for_later() {
+        let (url, posts) = webhook().await;
+        let mut seats = Seats::with(&["hello", "@gone look"]).await;
+        seats.reads_to("gone", 0);
+        seats.gets_a_way("gone", &url);
+        let seat = seats.daemon.shared.session("main", "gone").unwrap();
+        let held = seat.lock().await;
+        let before = Arc::strong_count(&seat);
+        seats.message_for("gone");
+        soon("nobody came to read the channel", || {
+            Arc::strong_count(&seat) > before
+        })
+        .await;
+        seats.save("{ half");
+        drop(held);
+        seats.waits("gone").await;
+        assert!(posts.lock().unwrap().is_empty());
+        seats.save(&seats.config.to_string());
         seats.beacon("gone");
         woken_once(&posts).await;
         seats.end().await;

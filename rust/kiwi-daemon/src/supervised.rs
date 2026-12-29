@@ -512,7 +512,9 @@ impl Supervised {
                     env,
                     crate::codex_queue::WAKE_RUN,
                 );
-                crate::seat_wake::wake(&live, &books, unread, 0).await;
+                if !crate::seat_wake::wake(&live, &books, unread, 0).await {
+                    ways.waits(&channel, &agent);
+                }
             }
         });
     }
