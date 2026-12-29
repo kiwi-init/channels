@@ -1076,6 +1076,31 @@ async fn a_hold_from_outside_git_learns_its_folder_later() {
 }
 
 #[tokio::test]
+async fn a_folder_another_computer_named_is_never_opened_here() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.starts(t).await;
+    let number = w.task(t).await.assigned.unwrap().seq;
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    w.commits("start");
+    w.git(&["checkout", "-q", "--detach"]);
+    w.commits("not this task's");
+    let facts = crate::hooks::snapshot::facts_at(&w.folder().to_string_lossy())
+        .await
+        .unwrap();
+    let mut told = crate::hooks::snapshot::event_of(t, &facts);
+    told["on"] = json!(number);
+    w.elsewhere().seat("ann2").sends(told).await.unwrap();
+    assert_eq!(w.task(t).await.snapshot.unwrap().path, facts.path);
+    w.give(t, Some("bob")).await;
+    ann.session.look_again();
+    ann.session.save_left_work(&w.store).await;
+    assert_eq!(w.git(&["for-each-ref", "refs/kiwi"]), "");
+}
+
+#[tokio::test]
 async fn a_task_held_on_another_computer_moves_here_with_the_two_steps_the_refusal_names() {
     let here = World::new().await;
     let there = here.elsewhere();

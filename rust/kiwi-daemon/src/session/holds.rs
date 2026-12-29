@@ -769,12 +769,7 @@ impl Session {
             .into_iter()
             .flatten()
             .find(|p| p.seq == left.number && p.owner == self.me());
-        let path = left
-            .path
-            .clone()
-            .or_else(|| Some(past?.snapshot.as_ref()?.path.clone()))
-            .filter(|p| Path::new(p).is_dir())?;
-        left.path = Some(path.clone());
+        let path = left.path.clone().filter(|p| Path::new(p).is_dir())?;
         let over = task.is_none_or(|t| t.state == TaskState::Done);
         let ended = over && self.has_ended(left.session.as_deref()).await;
         let Some(tree) = snapshot::tree_at(&path).await else {
