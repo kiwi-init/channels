@@ -115,6 +115,19 @@ for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. Th
 `com.kiwiinit.channels.dev` and its own data folder, so it never opens the installed app's store;
 `KIWI_EL_TEST_STORE=1` keeps a plain JSON store instead. The keys Worker runs in a utilityProcess.
 
+The page's own storage (drafts and their images, theme, language, layouts) comes over from the
+Electrobun app once, at the first start, before the page loads (`src/old-page*.ts`). Each system keeps
+it elsewhere: WebKit's SQLite files on a Mac and Linux, WebView2's profile on Windows, which a hidden
+Chromium window reads from a copy. The old files are never changed, a value the new app already has
+is never replaced, and `old-page.json` in the data folder says which parts are done. What came over, or
+didn't, is a line in `logs/main.log`. With `KIWI_EL_DATA` set nothing is looked for;
+`KIWI_EL_OLD_PAGE=<folder>` names an older page's storage to bring over instead, a WebKit
+`WebsiteDataStore/<id>` folder or a Chromium profile:
+
+```sh
+KIWI_EL_DATA=$(mktemp -d) KIWI_EL_OLD_PAGE=/tmp/old-profile bun run start:el
+```
+
 `bun scripts/el-keychain-acl.ts` (macOS, a Developer ID in the keychain) signs a keychain probe as the
 Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
 reads the other's item without a prompt, while another bundle id of the same team gets a prompt.
