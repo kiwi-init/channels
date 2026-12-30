@@ -115,6 +115,8 @@ export default {
   "chat.composer.key.runs.it": "{key} 运行",
   "chat.composer.back.from.stash": "已从暂存取回",
   "chat.composer.stashed": "已暂存",
+  "chat.composer.not.stashed": "未暂存：此电脑的存储空间已满。你写的内容仍在输入框中。",
+  "chat.stash.older.draft": "之前的草稿已暂存：{keys} 可取回",
   "chat.composer.left": "剩余 {count} 条",
   "chat.composer.key.brings.back": "{key} 取回",
   "chat.composer.lost.file": "其文件无法暂存",

@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-box"
 import { lazy, type KeyboardEvent, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
@@ -8,7 +9,7 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
-import { givenReplies, preview, useReplying } from "~/chat/reply"
+import { givenReplies, justChosen, preview, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
@@ -16,6 +17,7 @@ import { t } from "~/i18n/i18n"
 import { useLookup } from "~/kit/lookup"
 import { tr } from "~/i18n/rich"
 import { cx } from "~/kit/bits"
+import { onTouch } from "~/kit/touch"
 import { Icon } from "~/kit/icons"
 import { openMenu } from "~/kit/menu-open"
 import type { Channel, Upload, Where } from "~/model"
@@ -51,6 +53,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const toast = useToast()
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
+  const chosen = replying?.chosen ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
   const excerpt = quoting?.excerpt ?? null
   const key = composerKey(channel.code, where, inThread)
@@ -103,6 +106,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setSeenRestored(restored)
     const kept = files.length ? undefined : attached.get(key)
     if (kept) setFilesNow(kept)
+    const words = text ? undefined : drafts.get(key)
+    if (words) setText(words)
   }
   const stash = useStash(key)
   const [cueOf, setCue] = useState<Cue | null>(() => (STASH_SHOT === "stash" ? { key, back: false, left: stash.list.length } : null))
@@ -137,8 +142,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }, [text])
 
   useEffect(() => {
-    if (quoting || inThread !== undefined) area.current?.focus()
-  }, [quoting, inThread])
+    if (justChosen(chosen) || (inThread !== undefined && !onTouch())) area.current?.focus()
+  }, [chosen, inThread])
 
   useEffect(() => {
     const el = area.current
@@ -269,18 +274,20 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }
   const putAway = () => {
     if (busy || !text.trim()) return
-    stash.add(text)
+    if (!stash.add(text)) return toast(t("chat.composer.not.stashed"), "error")
     update("")
     forgetUndo(area.current)
     setCue({ key, back: false, left: stash.list.length + 1 })
   }
-  const bringBack = (i: number) => {
+  const bringBack = (id: string) => {
     if (busy) return
-    const got = stash.take(i, text.trim() ? text : undefined)
+    const got = stash.find(id)
     if (!got) return
+    if (text.trim() && !stash.swap(text)) return toast(t("chat.composer.not.stashed"), "error")
     setListOf(null)
     setCue({ key, back: true, left: stash.list.length - (text.trim() ? 0 : 1) })
     update(got.text)
+    if (drafts.isSaved(key) || !drafts.hasDisk()) stash.drop(id)
     requestAnimationFrame(() => {
       const el = area.current
       if (!el) return
@@ -432,8 +439,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
               if (composing(e)) return
               if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
                 e.preventDefault()
-                if (e.shiftKey) bringBack(0)
-                else putAway()
+                if (!e.shiftKey) putAway()
+                else if (stash.list[0]) bringBack(stash.list[0].id)
                 return
               }
               if (busy) return stopOnEscape(e)

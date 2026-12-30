@@ -34,15 +34,19 @@ try {
     { shot: "dm-current-agent", label: "atlas", human: false, left: false },
   ];
   for (const c of cases) {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${c.shot}`);
-    const intro = page.locator(".feed-start-title");
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${c.shot}&v2=1`);
+    const intro = page.locator(".feed-start-title", { hasText: c.label });
     await intro.waitFor();
-    const row = page.locator('.side .side-row[aria-current="page"]');
+    const more = page.locator(".v2-rail-more");
+    if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+    const row = page.locator('.v2-rail [aria-current="page"]');
     const expected = c.human ? `These are sent to you and ${c.label} alone.` : `Everyone in the channel can read your messages with ${c.label}.`;
     expect((await intro.innerText()).includes(expected), `${c.shot}: intro describes the human or agent conversation`);
-    expect((await row.innerText()).includes(c.label), `${c.shot}: the historical or current DM remains accessible by nickname`);
-    expect((await row.locator(".side-state", { hasText: /^left$/ }).count()) === Number(c.left), `${c.shot}: left state matches departure, including humans`);
-    expect(((await row.getAttribute("title")) === "Left the channel") === c.left, `${c.shot}: departure tooltip matches the left state`);
+    expect(
+      (await row.innerText()).includes(c.label) && (await page.locator(".v2-bar .v2-crumb-title").innerText()) === c.label,
+      `${c.shot}: the conversation is open under its nickname, and the side panel still lists it`,
+    );
+    expect((await row.locator(".v2-rail-meta:visible", { hasText: /left/i }).count()) === Number(c.left), `${c.shot}: left state matches departure, including humans`);
     if (shots && c.shot === "dm-departed-human") {
       await page.getByText("Now", { exact: true }).first().waitFor();
       await page.waitForTimeout(350);

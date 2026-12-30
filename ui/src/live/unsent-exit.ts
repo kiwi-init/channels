@@ -1,6 +1,6 @@
 import { EVERYONE, Marks } from "~/live/unsent-marks"
 import { Notes } from "~/live/unsent-notes"
-import { isOldRow, openShelf, placeOf, rowIn, storage, TextMap, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
+import { openShelf, storage, TextMap, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 
 interface Kept {
   shelf: RecordShelf | null
@@ -55,29 +55,19 @@ export function noteExit(owner?: Owner): boolean {
 }
 
 export async function finishExits(): Promise<boolean> {
-  const { shelf, text, old, notes, exits } = kept
+  const now = kept
+  const { shelf, exits } = now
   const asked = [...exits].flatMap(([who, at]): [string, number][] => (typeof at === "number" ? [[who, at]] : []))
   if (!asked.length) return true
   const isAsked = (owner: string, at: number): boolean => asked.some(([who, until]) => (who === EVERYONE || who === owner) && at <= until)
   try {
+    const { clearTexts } = await import("~/live/unsent-clear")
     await shelf?.clear(isAsked)
+    if (!clearTexts(now, asked, isAsked)) return false
   } catch {
-    // The database refused: the exit note stays, and the next start tries again.
+    // The database refused, or the part that clears didn't load: the exit note stays, and the next start tries again.
     return false
   }
-  notes.dropWhere((key, value) => {
-    const place = placeOf(key)
-    return !!place && isAsked(place.owner, rowIn(value)?.at ?? 0)
-  })
-  for (const [who, at] of asked)
-    for (const room of who === EVERYONE ? [...old.keys()] : [who.split("\n")[0] ?? ""]) {
-      const rows = old.get(room)
-      const later = Array.isArray(rows) ? rows.filter((p) => isOldRow(p) && p.at > at) : []
-      if (later.length) old.set(room, later)
-      else old.delete(room)
-    }
-  const cleared = text === null || old.save()
-  if (!cleared) return false
   for (const [who, at] of asked) if (exits.get(who) === at) exits.delete(who)
   exits.save()
   return true

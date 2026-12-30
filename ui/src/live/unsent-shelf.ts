@@ -1,6 +1,6 @@
 import { change, everyIn, hasDatabase, oneIn } from "~/chat/kept-db"
 import type { Pending } from "~/live/map"
-import { isUpload, type Lent, type Upload, type Where } from "~/model"
+import { DM_WAITS, isUpload, type DmAim, type Lent, type Upload, type Where } from "~/model"
 
 export type Owner = string & { readonly owner: unique symbol }
 
@@ -16,6 +16,8 @@ export interface RecordShelf {
 
 export type TextShelf = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">
 
+export const OLDER_NOTES = "kiwi:unsent:notes"
+
 export const keyOf = (owner: Owner, id: string): string => `${owner}\n${id}`
 
 export function placeOf(key: string): { owner: Owner; id: string } | null {
@@ -29,18 +31,6 @@ function takeFiles(files: IDBObjectStore, box: Lent): void {
   got.onsuccess = () => {
     const now: unknown = got.result
     if (typeof now === "object" && now !== null && "at" in now && now.at === box.files) files.delete(box.key)
-  }
-}
-
-function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean, alsoIn?: IDBObjectStore): void {
-  const keys = store.getAllKeys()
-  const values = store.getAll()
-  values.onsuccess = () => {
-    for (const [i, key] of keys.result.entries()) {
-      if (!isGone(String(key), values.result[i])) continue
-      store.delete(key)
-      alsoIn?.delete(key)
-    }
   }
 }
 
@@ -98,15 +88,7 @@ export const openShelf = (): RecordShelf | null =>
               pictures.delete(key)
             }
           }),
-        clear: (isOver) =>
-          change(({ rows, pictures, files }) => {
-            const isRowOver = (key: string, value: unknown): boolean => {
-              const place = placeOf(key)
-              return !!place && isOver(place.owner, rowIn(value)?.at ?? 0)
-            }
-            dropWhere(rows, isRowOver, pictures)
-            dropWhere(files, (_key, value) => isKeptFiles(value) && isOver(value.owner ?? "", value.at))
-          }),
+        clear: async (isOver) => (await import("~/live/unsent-clear")).clearRecords(isOver),
       }
     : null
 
@@ -153,6 +135,8 @@ const isWhere = (v: unknown): v is Where => {
   return v.kind === "task" && "task" in v && typeof v.task === "number"
 }
 
+const isAim = (v: unknown): v is DmAim => typeof v === "object" && v !== null && "pk" in v && typeof v.pk === "string" && "person" in v && typeof v.person === "boolean"
+
 const isLent = (v: unknown): v is Lent => typeof v === "object" && v !== null && "key" in v && typeof v.key === "string" && optional(v, "files", "number")
 
 const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
@@ -169,6 +153,9 @@ export function isOldRow(v: unknown): v is OldRow {
     !optional(v, "replyId", "string") ||
     !optional(v, "id", "string") ||
     !optional(v, "over", "string") ||
+    !optional(v, "dmRoom", "string") ||
+    ("aim" in v && !isAim(v.aim)) ||
+    ("waits" in v && !DM_WAITS.some((why) => why === v.waits)) ||
     ("box" in v && !isLent(v.box)) ||
     !optional(v, "first", "number")
   )

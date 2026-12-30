@@ -115,6 +115,8 @@ export default {
   "chat.composer.key.runs.it": "{key} 실행",
   "chat.composer.back.from.stash": "보관함에서 복원됨",
   "chat.composer.stashed": "보관됨",
+  "chat.composer.not.stashed": "보관하지 못함: 이 컴퓨터의 저장 공간이 가득 찼습니다. 쓴 내용은 입력란에 그대로 있습니다.",
+  "chat.stash.older.draft": "이전 초안은 보관함에 있습니다: {keys}로 다시 불러옵니다",
   "chat.composer.left": "{count}개 남음",
   "chat.composer.key.brings.back": "{key} 다시 불러오기",
   "chat.composer.lost.file": "파일은 보관함에 넣지 못했습니다",

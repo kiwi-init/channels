@@ -53,18 +53,17 @@ try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 850 }, reducedMotion: "reduce" });
   page.on("pageerror", (e) => fails.push(`page threw: ${e.message}`));
   await page.goto(`http://127.0.0.1:${server.port}/`);
-  const dialog = page.getByRole("dialog", { name: "Channel settings" });
-  const roomRow = dialog.locator(".ctl-row", { has: page.locator(".ctl-label", { hasText: /^launch-plan$/ }) });
-  const summary = roomRow.locator(".ctl-hint").first();
-  const change = dialog.getByRole("button", { name: "Change who's in" });
-  const pick = roomRow.locator(".ctl-below");
-  const checked = () => pick.getByRole("switch").evaluateAll((switches) => switches.filter((s) => s.getAttribute("aria-checked") === "true").map((s) => s.getAttribute("aria-label")));
-  const member = (name: string) => pick.getByRole("switch", { name, exact: true });
+  const summary = page.locator(".v2-sched-foot > span").first();
+  const change = page.getByRole("button", { name: "Change who's in #launch-plan" });
+  const pick = page.locator(".v2-room-members");
+  const rows = pick.locator(".room-member");
+  const checked = () => rows.evaluateAll((all) => all.filter((r) => r.querySelector("input")?.checked).map((r) => r.querySelector(".room-member-name")?.textContent));
+  const member = (name: string) => rows.filter({ has: page.locator(".room-member-name", { hasText: new RegExp(`^${name}$`) }) });
+  expect((await summary.innerText()) === "you, maya, atlas", "summary names the current members and excludes the departed stored agent");
   await change.click();
-  expect(!(await summary.innerText()).includes("scout"), "summary excludes the departed stored agent");
-  expect((await pick.locator(".ctl-row", { hasText: "scout" }).count()) === 0, "departed agent is absent from the picker");
+  expect((await member("pixel").count()) === 1 && (await member("scout").count()) === 0, "departed agent is absent from the picker");
   expect(JSON.stringify(await checked()) === JSON.stringify(["maya", "atlas"]), "opening normalizes the phone seat and checks current members");
-  await page.locator(".av-face svg").first().waitFor();
+  await pick.locator(".av-logo svg").first().waitFor();
   if (shots) await page.screenshot({ path: join(shots, `${before ? "before" : "after"}.png`) });
   if (before) {
     await page.evaluate(() => window.roomCheck.update(["jow", "maya-phone", "atlas", "win"]));

@@ -44,6 +44,7 @@ export function ThreadPanel({ channel, seq: opened, focus: asked }: { channel: C
     const to = (here && (here.to === seq ? root : replies.find((m) => m.seq === here.to))) ?? null
     return {
       quoting: to ? replyTo(to, here?.excerpt ?? null) : null,
+      chosen: to ? here : null,
       set: (quoting) => threadReply.set(quoting?.kind === "message" ? { code: channel.code, root: seq, to: quoting.to.seq, excerpt: quoting.excerpt } : null),
     }
   }, [reply, channel.code, seq, root, replies])

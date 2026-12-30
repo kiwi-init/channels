@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Message, type Trust } from "../protocol.ts";
+import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
@@ -23,6 +24,8 @@ export function dmPlace(a: string, b: string): Place {
   return { kind: "dm", with: a < b ? [a, b] : [b, a] };
 }
 
+type At<T> = Pick<ReadonlyMap<number, T>, "get">;
+
 const TASK_THREAD_OPS: ReadonlySet<string> = new Set(["task.update", "task.claim", "task.first", "task.landed", "task.nudge", "task.wake"]);
 
 export function placeParent(m: Pick<Message, "seq" | "kind" | "re" | "ev">): number | undefined {
@@ -42,7 +45,7 @@ export function ownPlace(state: Pick<ChannelState, "tasks" | "members">, m: Pick
   return a === b ? MAIN : dmPlace(a, b);
 }
 
-export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { placeOf: ReadonlyMap<number, Frozen<Place>> }, parent: number | undefined, named: number | undefined): string | undefined {
+export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { placeOf: At<Frozen<Place>> }, parent: number | undefined, named: number | undefined): string | undefined {
   const parentPlace = parent !== undefined ? state.placeOf.get(parent) : undefined;
   const task = parentPlace?.kind === "task" ? parentPlace.task : parent === undefined ? named : undefined;
   const talk =
@@ -52,7 +55,7 @@ export function specRoomOf(state: Pick<ChannelState, "tasks" | "specs"> & { plac
 }
 
 export function roomOfNew(
-  state: Pick<ChannelState, "tasks" | "specs" | "rooms"> & { placeOf: ReadonlyMap<number, Frozen<Place>>; roomOf: ReadonlyMap<number, string> },
+  state: Pick<ChannelState, "tasks" | "specs" | "rooms"> & { placeOf: At<Frozen<Place>>; roomOf: At<string> },
   m: Pick<Message, "seq" | "kind" | "re" | "ev" | "room" | "task">,
 ): { said: string; room: string } {
   const parent = placeParent(m);
@@ -63,11 +66,40 @@ export function roomOfNew(
 }
 
 export function placeOfMessage<P extends Frozen<Place>>(
-  state: Pick<ChannelState, "tasks" | "members"> & { placeOf: ReadonlyMap<number, P> },
+  state: Pick<ChannelState, "tasks" | "members"> & { placeOf: At<P> },
   m: Parameters<typeof placeParent>[0] & Parameters<typeof ownPlace>[1],
 ): P | Place {
   const parent = placeParent(m);
   return (parent !== undefined ? state.placeOf.get(parent) : undefined) ?? ownPlace(state, m);
+}
+
+const UNKNOWN_ROOM = "?";
+
+export interface Whereabouts {
+  place: Place;
+  room?: string | null | undefined;
+  root?: number | undefined;
+}
+
+const keyOf = ({ place, room, root }: Whereabouts): string => `${room === null ? UNKNOWN_ROOM : (room ?? "")} ${root ?? ""} ${placeKey(place)}`;
+
+function fromKey(key: string): Whereabouts | null {
+  const [, room, root, where] = /^(\S*) (\d*) (.+)$/.exec(key) ?? [];
+  const place = where === undefined ? null : placeFromKey(where);
+  return place && { place, ...(room ? { room: room === UNKNOWN_ROOM ? null : room } : {}), ...(root ? { root: Number(root) } : {}) };
+}
+
+export const packPlaces = (at: ReadonlyMap<number, Whereabouts>): Authors => packAuthors(new Map([...at].map(([seq, where]) => [seq, keyOf(where)])));
+
+export function unpackPlaces(packed: unknown): Map<number, Whereabouts> {
+  const read = new Map<string, Whereabouts | null>();
+  const at = new Map<number, Whereabouts>();
+  for (const [seq, key] of unpackAuthors(packed) ?? []) {
+    let where = read.get(key);
+    if (where === undefined) read.set(key, (where = fromKey(key)));
+    if (where) at.set(seq, where);
+  }
+  return at;
 }
 
 export function threadMembers(state: Pick<ChannelState, "members" | "tasks" | "lead">, place: Frozen<Place>): string[] {

@@ -27,7 +27,7 @@ import { checkAnswered, checkClosed, checkStep, migrateChecks, questionAnswered,
 import { choiceIn } from "../checks.ts";
 import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
-import { MAIN, placeOfMessage, roomOfNew, summarize } from "./places.ts";
+import { MAIN, packPlaces, placeOfMessage, roomOfNew, summarize, unpackPlaces, type Whereabouts } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
 import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
@@ -105,6 +105,7 @@ import { same } from "./same.ts";
 const STALE_MS = 24 * 3_600_000;
 const SENT_WINDOW_MS = 2 * STALE_MS;
 const KEEP_SEQS = 5_000;
+const LOST: Whereabouts = { place: MAIN, room: null };
 const SENT_CAP = 3_000;
 const RUN_RULES = 25;
 const STEP_RULES = 27;
@@ -486,9 +487,12 @@ export function cursor(
   const threadOf = shown<number, number>(from?.threadOf);
   const threadPeople = shown<number, Set<string>>(from?.threadPeople.map(([seq, people]) => [seq, new Set(people)]));
   const roomOf = shown<number, string>(from?.roomOf);
+  let unpacked: Map<number, Whereabouts> | undefined;
+  const older = (): Map<number, Whereabouts> => (unpacked ??= unpackPlaces(from?.olderPlaces));
+  const roomAt = (seq: number): string | undefined => roomOf.get(seq) ?? older().get(seq)?.room ?? undefined;
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
   const roomUnknown = new Set<number>(from?.roomUnknown);
-  const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq));
+  const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq) && (older().get(seq) ?? LOST).room === null);
   const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
@@ -513,9 +517,13 @@ export function cursor(
   }
   for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, namedByNumber(r));
   const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.spec === undefined && r.name.toLowerCase() === name.toLowerCase());
+  const talkOf = (seq: number): number | undefined => (specs.has(seq) ? seq : [...specs.values()].find((s) => s.comments?.some((c) => c.seq === seq))?.ask);
+  const placeAt = (seq: number): Place | undefined => placeOf.get(seq) ?? older().get(seq)?.place ?? (talkOf(seq) === undefined ? undefined : MAIN);
+  const topOf = (seq: number): number => threadOf.get(seq) ?? older().get(seq)?.root ?? (placeOf.has(seq) || older().has(seq) ? undefined : talkOf(seq)) ?? seq;
+  const filed = { askHeads, threadOf: { get: topOf }, placeOf: { get: placeAt }, tasks, specs };
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
-    if (!spec || spec.room || (roomOf.get(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeOf.get(ask) ?? MAIN).kind !== "main") return;
+    if (!spec || spec.room || (roomAt(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeAt(ask) ?? MAIN).kind !== "main") return;
     const room = rooms.get(specRoomId(ask)) ?? specRoom(ask, by, at);
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
@@ -789,7 +797,7 @@ export function cursor(
       }
       if (m.kind !== "event") {
         const parent = earlierParent(m);
-        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf, roomOf }, m);
+        const { said, room } = roomOfNew({ tasks, specs, rooms, placeOf: { get: placeAt }, roomOf: { get: roomAt } }, m);
         if (!rooms.has(said)) {
           trust.set(m.seq, "refused");
           rejected.set(m.seq, `no room ${said}`);
@@ -806,7 +814,7 @@ export function cursor(
           return;
         }
         if (ctx.mainLeadOnly && said === GENERAL_ROOM && !isPerson(member) && !m.esc && !m.permission && m.from !== leadNow()) {
-          const parentAt = parent !== undefined ? placeOf.get(parent) : undefined;
+          const parentAt = parent !== undefined ? placeAt(parent) : undefined;
           const toOne = m.to?.length === 1 ? m.to[0]! : undefined;
           const inMain = parentAt
             ? parentAt.kind === "main"
@@ -817,7 +825,7 @@ export function cursor(
             return;
           }
         }
-        if (parent !== undefined && lostRoom(parent)) roomUnknown.add(m.seq);
+        if (parent !== undefined && room === said && lostRoom(parent)) roomUnknown.add(m.seq);
         roomOf.set(m.seq, room);
         const superseded = openCheck(checks, m);
         if (superseded !== undefined) closedAsks.add(superseded);
@@ -850,7 +858,7 @@ export function cursor(
           for (const old of [...passedAsks.keys()].slice(0, Math.max(0, passedAsks.size - PASSED_ASKS_KEPT))) passedAsks.delete(old);
           for (const t of questionAnswered(tasks, r, first, { seq: m.seq, by: m.from, at, closed: closedNote })) if (t.state !== "landing") tickTask(t, m.seq, at);
         }
-        const place = placeOfMessage({ tasks, members, placeOf }, m);
+        const place = placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, m);
         placeOf.set(m.seq, place);
         if (editable(m)) chatBy.set(m.seq, m.from);
         if (m.kind === "done" && m.task !== undefined && tasks.get(m.task)?.state !== "done") rejected.set(m.seq, `${taskId(m.task)} isn't done here`);
@@ -924,7 +932,7 @@ export function cursor(
 
       if (m.kind !== "event") {
         const parent = earlierParent(m);
-        const root = parent === undefined ? m.seq : (threadOf.get(parent) ?? parent);
+        const root = parent === undefined ? m.seq : topOf(parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);
         if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, at, roomOf.get(m.seq)));
@@ -973,7 +981,7 @@ export function cursor(
         }
         return;
       }
-      placeOf.set(m.seq, placeOfMessage({ tasks, members, placeOf }, m));
+      placeOf.set(m.seq, placeOfMessage({ tasks, members, placeOf: { get: placeAt } }, m));
       if (ev.op === "ask.close") {
         const asker = askers.get(ev.ask);
         if (asker === undefined || !(ev.ask < m.seq)) reject(`#${ev.ask} isn't a question or a step waiting on someone`);
@@ -1042,7 +1050,7 @@ export function cursor(
       }
       if (ev.op === "task.add" && specsOnly !== null) {
         const re = earlierParent(m);
-        const ask = re !== undefined ? askOfMessage({ askHeads, threadOf, placeOf, tasks, specs }, re) : ev.from !== undefined ? tasks.get(ev.from)?.ask : undefined;
+        const ask = re !== undefined ? askOfMessage(filed, re) : ev.from !== undefined ? tasks.get(ev.from)?.ask : undefined;
         const why = specGate(specs, ask);
         if (why) {
           placeOf.set(m.seq, MAIN);
@@ -1096,7 +1104,7 @@ export function cursor(
       const added = ev.op === "task.add" && !rejected.has(m.seq) ? tasks.get(m.seq) : undefined;
       if (added) {
         const re = earlierParent(m);
-        const ask = fileTask({ askHeads, threadOf, placeOf, tasks, specs }, added, re, isPerson(member), at);
+        const ask = fileTask(filed, added, re, isPerson(member), at);
         if (ask !== undefined) added.ask = ask;
       }
       const evPlace = placeOf.get(m.seq);
@@ -1127,6 +1135,14 @@ export function cursor(
     };
     const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq" | "mergedAt">): boolean => p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || ofLiveTask(p);
     const mergedBefore = mergedBeforeOf(ctx.github, keepsPr);
+    const olderPlaces = (): Pick<FoldBase, "olderPlaces"> => {
+      const at = new Map(older());
+      for (const [seq, place] of placeOf) {
+        const root = threadOf.get(seq);
+        if (seq <= cut) at.set(seq, { place, room: roomUnknown.has(seq) ? null : roomOf.get(seq), root: root === seq ? undefined : root });
+      }
+      return at.size ? { olderPlaces: packPlaces(at) } : {};
+    };
     const recent = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => seq > cut);
     const keptThreads = recent(threadOf);
     const keptRoots = new Set(keptThreads.map(([, root]) => root));
@@ -1226,6 +1242,7 @@ export function cursor(
         roomOf: [...roomOf].filter(([seq]) => seq > cut || openSeqs.has(seq)),
         ...(keptUnknown.length ? { roomUnknown: keptUnknown } : {}),
         placeOf: recent(placeOf),
+        ...olderPlaces(),
         personaLeads: [...personaLead],
         powers: [...powers].map(([name, p]): [string, Partial<Record<Power, boolean>>] => [name, { ...p }]),
         folded: EVENT_OPS_VERSION,

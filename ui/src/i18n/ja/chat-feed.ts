@@ -59,6 +59,7 @@ export default {
   "chat.message.deleted": "メッセージは削除されました",
   "chat.message.not.sent": "送信できませんでした",
   "chat.message.not.sent.offline": "送信できませんでした: 接続がありません",
+  "chat.message.not.sent.why": "送信できませんでした: {why}",
   "chat.message.not.sent.limit": "送信できませんでした: 今日のメッセージを使い切りました",
   "chat.message.not.confirmed": "未確認: すでに届いている可能性があります",
   "chat.message.attachments.lost": "未確認です。添付ファイルを読み込めません",

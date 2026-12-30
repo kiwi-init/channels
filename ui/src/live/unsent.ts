@@ -1,19 +1,19 @@
 import { forgetSeen } from "@kiwi/app/threads.ts"
 import { forgetNews } from "@kiwi/channel/news.ts"
-import { whenForgotten, type StoredMember } from "@kiwi/channel/store.ts"
+import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
-import { blobId } from "@kiwi/core/crypto.ts"
 
-import { takeUnkept } from "~/chat/box-key"
+import { boxesOf, takeUnkept } from "~/chat/box-key"
 import { attached, drafts, forgetDrafts, wordsBack, type Loan } from "~/chat/drafts"
-import { forgetChannelStashes, stashText } from "~/chat/stash"
+import { dropOlder, takeNotice, takeOlder } from "~/chat/older"
+import { forgetStashes, stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { forgetAsides } from "~/live/asides-from"
-import { limitWords, refusal } from "~/live/refused"
+import { limitWords, notTheirs, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
-import { isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
+import { keyOf, OLDER_NOTES, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
@@ -56,9 +56,21 @@ function dropNote(key: string): void {
   kept.notes.delete(key)
 }
 
+async function takeNotes(): Promise<void> {
+  const { notes, text } = kept
+  try {
+    if (!text?.getItem(OLDER_NOTES)) return
+    const { takeOlderNotes } = await import("~/live/unsent-clear")
+    takeOlderNotes(notes, text)
+  } catch {
+    // Not readable now, or the part that reads them didn't load: they stay for the next start.
+  }
+}
+
 async function load(): Promise<void> {
   const { shelf, notes, marks } = kept
   await exitsFinished
+  await takeNotes()
   const rows = shelf ? await shelf.all().catch(() => null) : []
   if (shelf !== kept.shelf || notes !== kept.notes) return
   const all = new Map([...notes].map(([key, value]) => [key, { value, isStored: false }]))
@@ -121,9 +133,17 @@ export function restoreUnsent(on: RecordShelf | null, text: TextShelf | null = n
 }
 
 void start()
+export const olderTaken = takeOlder()
+function forgetBoxes({ code, identity }: Pick<StoredMember, "code" | "identity">): void {
+  const mine = boxesOf(code, identity.pk)
+  void forgetDrafts(mine)
+  forgetStashes(mine)
+  dropOlder(mine)
+}
+
+whenOut(forgetBoxes)
 whenForgotten((member) => {
-  void forgetDrafts(member.code)
-  forgetChannelStashes(member.code)
+  forgetBoxes(member)
   forgetNews(member.access.roomId)
   forgetSeen(member.access.roomId)
   forgetAsides(member.access.roomId)
@@ -145,7 +165,7 @@ export const newSendId = (): string => crypto.randomUUID().replaceAll("-", "")
 
 export const unsentIn = (owner: Owner): Pending[] => byOwner.get(owner) ?? NONE
 
-const holds = (owner: Owner, id: string): boolean => unsentIn(owner).some((p) => p.id === id)
+export const holds = (owner: Owner, id: string): boolean => unsentIn(owner).some((p) => p.id === id)
 
 function note(key: string, row: Pending, isNew: boolean): boolean {
   const { shelf, notes } = kept
@@ -335,6 +355,8 @@ export async function forgetUnsent(owner?: Owner): Promise<void> {
   if (owner === undefined) {
     byOwner.clear()
     void forgetDrafts()
+    forgetStashes()
+    dropOlder(() => true)
   } else byOwner.delete(owner)
   boxed = boxed.filter((x) => !isOver(x.owner, x.row.at))
   for (const [key, loan] of loans) if (owner === undefined || key.startsWith(`${owner}\n`)) loan.gone()
@@ -352,6 +374,8 @@ export function settleLeaving(isSignedOut: boolean): void {
 
 function tellUnkept(): void {
   if (takeUnkept()) announce(t("live.unsent.older.not.saved"), "error")
+  const notice = takeNotice()
+  if (notice) announce(notice)
 }
 
 export async function openUnsent(member: Pick<StoredMember, "access" | "identity" | "at">): Promise<void> {
@@ -359,34 +383,21 @@ export async function openUnsent(member: Pick<StoredMember, "access" | "identity
   const owner = ownerOf(room, member.identity.pk)
   await loaded
   tellUnkept()
-  void attached.settled().then(tellUnkept)
+  void Promise.all([attached.settled(), olderTaken]).then(tellUnkept)
   const mine = boxed.filter((x) => x.owner === owner)
   boxed = boxed.filter((x) => x.owner !== owner)
   for (const { row } of mine) {
     if (row.box && row.text) wordsBack(row.box.key, row.text, stashText)
     dropNote(keyOf(owner, row.id))
   }
-  const { old } = kept
-  const left = old.get(room)
-  if (!Array.isArray(left) || isClearing(room)) return
-  const before = left.filter((p) => isOldRow(p) && (p.first ?? p.at) < member.at)
-  const rows = await Promise.all(
-    left
-      .filter(isOldRow)
-      .filter((p) => !before.includes(p))
-      .map(async (p): Promise<Pending> => {
-        const id = p.id ?? (await blobId(new TextEncoder().encode(JSON.stringify([room, p]))))
-        return { ...p, id, key: nextUnsentKey(), failed: p.failed ?? t("chat.message.not.sent"), byHand: true }
-      })
-  )
-  if (old.get(room) !== left) return
-  const theirs = rows.filter((p) => !isOver(owner, p.at))
-  changeUnsent(owner, (now) => [...theirs, ...now.filter((p) => !theirs.some((x) => x.id === p.id))])
-  const saved = await Promise.all(theirs.map(async (p) => (await onRecord(owner, p.id)) || !holds(owner, p.id)))
-  if (!saved.every(Boolean) || old.get(room) !== left) return
-  if (before.length) old.set(room, before)
-  else old.delete(room)
-  old.save()
+  const left = kept.old.get(room)
+  if (!Array.isArray(left) || !left.length || isClearing(room)) return
+  try {
+    const { takeOldRows } = await import("~/live/unsent-older")
+    await takeOldRows(room, owner, member.at, left)
+  } catch {
+    // The part that reads them didn't load: they stay for the next start.
+  }
 }
 
 export const rowOf = (where: Where, text: string, id: string, key: number, opts: SendExtras): Pending => ({
@@ -404,6 +415,8 @@ export const rowOf = (where: Where, text: string, id: string, key: number, opts:
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
   ...(opts.box !== undefined ? { box: opts.box } : {}),
+  ...(opts.aim ? { aim: opts.aim } : {}),
+  ...(opts.dmRoom !== undefined ? { dmRoom: opts.dmRoom } : {}),
 })
 
 export const withRow = (list: Pending[], row: Pending): Pending[] => (list.some((p) => p.id === row.id) ? list.map((p) => (p.id === row.id ? row : p)) : [...list, row])
@@ -436,6 +449,8 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
   ...(p.box !== undefined ? { box: p.box } : {}),
+  ...(p.aim ? { aim: p.aim } : {}),
+  ...(p.dmRoom !== undefined ? { dmRoom: p.dmRoom } : {}),
   id: p.id,
   ...(p.direct ? { direct: true as const } : {}),
   first: p.first ?? p.at,
@@ -458,7 +473,7 @@ export function lateFrom(list: readonly Pending[]): number | null {
 
 export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
 
-const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
+const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !notTheirs(p) && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
 

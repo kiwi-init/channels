@@ -59,6 +59,7 @@ export default {
   "chat.message.deleted": "Mensagem excluída",
   "chat.message.not.sent": "Não foi enviada",
   "chat.message.not.sent.offline": "Não foi enviada: sem conexão",
+  "chat.message.not.sent.why": "Não foi enviada: {why}",
   "chat.message.not.sent.limit": "Não foi enviada: as mensagens de hoje acabaram",
   "chat.message.not.confirmed": "Não confirmada: pode já ter chegado",
   "chat.message.attachments.lost": "Não confirmada, e não foi possível ler os anexos",

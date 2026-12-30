@@ -70,8 +70,8 @@ fn found(
     let in_general = said.as_deref().is_none_or(|r| r == GENERAL_ROOM);
     let of_spec = in_general
         .then(|| {
-            let here: OMap<i64, Place> = [(seq, place.clone())].into_iter().collect();
-            spec_room_of(&here, &state.tasks, &state.specs, Some(seq), None)
+            let here = |_| Some(place.clone());
+            spec_room_of(here, &state.tasks, &state.specs, Some(seq), None)
         })
         .flatten();
     let above = (in_general && at_room.is_none() && place == Place::Main)
@@ -114,11 +114,16 @@ fn strays_to(
     let next: Message = serde_json::from_value(next).expect("an unsent message");
     let lands = real(
         state,
-        place_of_message(&state.place_of, &state.tasks, &state.members, &next),
+        place_of_message(
+            |p| state.place_of.get(&p).cloned(),
+            &state.tasks,
+            &state.members,
+            &next,
+        ),
     );
     let gets = room_of_new(
-        &state.place_of,
-        &state.room_of,
+        |p| state.place_of.get(&p).cloned(),
+        |p| state.room_of.get(&p).cloned(),
         &state.rooms,
         &state.tasks,
         &state.specs,

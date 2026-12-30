@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from "playwright-core";
+import { PLACE_BUTTONS } from "./perf-views.ts";
 
 export type LoadKind = "switch" | "reload" | "key";
 
@@ -16,7 +17,6 @@ export interface Loads {
 }
 
 const KEY = "__kiwiLoad";
-const SWITCH_BUTTONS = 'nav[aria-label="Views"] button, section[aria-label="Rooms"] button';
 
 function units(env: Record<string, string | undefined>, name: string, fallback: number): number {
   const raw = env[name]?.trim() ?? "";
@@ -66,7 +66,7 @@ export function loadInPage({ buttons, views, key, reload }: { buttons: string; v
 export async function installLoad(context: BrowserContext, loads: Loads, views: Record<string, string>): Promise<void> {
   if (!anyLoad(loads)) return;
   await context.addInitScript(loadInPage, {
-    buttons: SWITCH_BUTTONS,
+    buttons: PLACE_BUTTONS,
     views: Object.entries(views).map(([view, label]) => ({ view, label, units: loads.switch[view] ?? 0 })),
     key: loads.key,
     reload: loads.reload,

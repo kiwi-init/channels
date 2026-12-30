@@ -1,12 +1,15 @@
 //! Port of packages/core/src/state/places.ts.
 
 use indexmap::{IndexMap, IndexSet};
+use serde_json::Value;
 
 use crate::changes::mentions_of;
 use crate::js;
 use crate::js::digits_number as js_number;
 use crate::room_rules::root_of;
 use crate::serde_util::OMap;
+use crate::state::authors::{Authors, pack_authors, unpack_authors};
+use crate::state::specs::talk_of;
 use crate::state::tasks::task_id;
 use crate::state::types::{
     ChannelState, Member, MemberKind, Place, PlaceSummary, Room, Spec, Task,
@@ -103,22 +106,16 @@ pub fn own_place(tasks: &OMap<i64, Task>, members: &OMap<String, Member>, m: &Me
 }
 
 pub fn spec_room_of(
-    place_of: &OMap<i64, Place>,
+    place_at: impl Fn(i64) -> Option<Place>,
     tasks: &OMap<i64, Task>,
     specs: &OMap<i64, Spec>,
     parent: Option<i64>,
     named: Option<i64>,
 ) -> Option<String> {
-    let ask = match (parent, parent.and_then(|p| place_of.get(&p))) {
-        (_, Some(Place::Task { task })) => tasks.get(task)?.ask?,
+    let ask = match (parent, parent.and_then(place_at)) {
+        (_, Some(Place::Task { task })) => tasks.get(&task)?.ask?,
         (None, _) => tasks.get(&named?)?.ask?,
-        (Some(p), Some(Place::Main)) if specs.contains_key(&p) => p,
-        (Some(p), Some(Place::Main)) => {
-            specs
-                .values()
-                .find(|s| s.comments.iter().flatten().any(|c| c.seq == p))?
-                .ask
-        }
+        (Some(p), Some(Place::Main)) => talk_of(specs, p)?,
         _ => return None,
     };
     specs.get(&ask)?.room.clone()
@@ -130,16 +127,16 @@ pub struct NewRoom {
 }
 
 pub fn room_of_new(
-    place_of: &OMap<i64, Place>,
-    room_of: &OMap<i64, String>,
+    place_at: impl Fn(i64) -> Option<Place>,
+    room_at: impl Fn(i64) -> Option<String>,
     rooms: &OMap<String, Room>,
     tasks: &OMap<i64, Task>,
     specs: &OMap<i64, Spec>,
     m: &Message,
 ) -> NewRoom {
     let parent = place_parent(m);
-    let inherited = parent.and_then(|p| room_of.get(&p));
-    if let Some(room) = inherited
+    let inherited = parent.and_then(room_at);
+    if let Some(room) = &inherited
         && rooms.get(room).is_some_and(|r| r.spec.is_some())
     {
         return NewRoom {
@@ -148,10 +145,10 @@ pub fn room_of_new(
         };
     }
     let said = inherited
-        .or(m.room.as_ref())
-        .map_or_else(|| GENERAL_ROOM.to_owned(), Clone::clone);
+        .or_else(|| m.room.clone())
+        .unwrap_or_else(|| GENERAL_ROOM.to_owned());
     let of_spec = (said == GENERAL_ROOM)
-        .then(|| spec_room_of(place_of, tasks, specs, parent, m.task))
+        .then(|| spec_room_of(place_at, tasks, specs, parent, m.task))
         .flatten();
     NewRoom {
         room: of_spec.unwrap_or_else(|| said.clone()),
@@ -160,14 +157,77 @@ pub fn room_of_new(
 }
 
 pub fn place_of_message(
-    place_of: &OMap<i64, Place>,
+    place_at: impl Fn(i64) -> Option<Place>,
     tasks: &OMap<i64, Task>,
     members: &OMap<String, Member>,
     m: &Message,
 ) -> Place {
     place_parent(m)
-        .and_then(|p| place_of.get(&p).cloned())
+        .and_then(place_at)
         .unwrap_or_else(|| own_place(tasks, members, m))
+}
+
+const UNKNOWN_ROOM: &str = "?";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RoomThen {
+    None,
+    Unknown,
+    Known(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Whereabouts {
+    pub place: Place,
+    pub room: RoomThen,
+    pub root: Option<i64>,
+}
+
+impl Whereabouts {
+    pub fn known_room(&self) -> Option<&String> {
+        match &self.room {
+            RoomThen::Known(room) => Some(room),
+            RoomThen::None | RoomThen::Unknown => None,
+        }
+    }
+
+    fn key(&self) -> String {
+        let room = match &self.room {
+            RoomThen::None => "",
+            RoomThen::Unknown => UNKNOWN_ROOM,
+            RoomThen::Known(room) => room,
+        };
+        let root = self.root.map(|r| r.to_string()).unwrap_or_default();
+        format!("{room} {root} {}", place_key(&self.place))
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        let mut parts = key.splitn(3, ' ');
+        let (room, root, place) = (parts.next()?, parts.next()?, parts.next()?);
+        if !root.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Whereabouts {
+            place: place_from_key(place)?,
+            room: match room {
+                "" => RoomThen::None,
+                UNKNOWN_ROOM => RoomThen::Unknown,
+                room => RoomThen::Known(room.to_owned()),
+            },
+            root: Some(root).filter(|r| !r.is_empty()).map(js_number),
+        })
+    }
+}
+
+pub fn pack_places(at: &OMap<i64, Whereabouts>) -> Authors {
+    pack_authors(&at.iter().map(|(seq, w)| (*seq, w.key())).collect())
+}
+
+pub fn unpack_places(packed: &Value) -> OMap<i64, Whereabouts> {
+    let keyed = unpack_authors(packed).unwrap_or_default().into_iter();
+    keyed
+        .filter_map(|(seq, key)| Some((seq, Whereabouts::from_key(&key)?)))
+        .collect()
 }
 
 /// `threadMembers`: reads the state's members, tasks and lead.

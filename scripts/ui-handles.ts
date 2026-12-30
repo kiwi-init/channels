@@ -29,17 +29,17 @@ const SHOTS: Record<string, Screen> = {
   compact: { ready: FEED, mentions: true },
   "step-card": { ready: ".feed .ask", mentions: true },
   "handoff-card": { ready: ".feed .ask", mentions: true },
-  tasks: { ready: ".page.is-specs" },
-  task: { ready: ".task-page .pg-title" },
-  "task-working": { ready: ".task-page .pg-title", mentions: true },
-  "task-review": { ready: ".task-page .pg-title" },
-  "task-waiting": { ready: ".task-page .pg-title" },
-  "task-done": { ready: ".task-page .pg-title" },
+  tasks: { ready: ".v2-specs-page .v2-spec-line" },
+  task: { ready: ".v2-rail .panel .task-title" },
+  "task-working": { ready: ".v2-rail .panel .task-title", mentions: true },
+  "task-review": { ready: ".v2-rail .panel .task-title" },
+  "task-waiting": { ready: ".v2-rail .panel .task-title" },
+  "task-done": { ready: ".v2-rail .panel .task-title" },
   needs: { ready: ".page.is-needs .pg-card" },
   "needs-asked-of": { ready: ".page.is-needs .pg-card" },
   "needs-step": { ready: ".page.is-needs .pg-card .ask" },
   "needs-handoff": { ready: ".page.is-needs .pg-card .ask" },
-  specs: { ready: ".page.is-specs" },
+  specs: { ready: ".v2-specs-page .v2-spec-line" },
   "spec-draft": { ready: ".spec-page" },
   "spec-inside": { ready: ".spec-page" },
   "spec-result": { ready: ".spec-box" },
@@ -102,7 +102,7 @@ async function check(browser: Browser, shot: string, screen: Screen, sabotage?: 
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
   try {
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&handles=1`);
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&handles=1&v2=1`);
     const ready = await page
       .waitForSelector(screen.ready, { state: "visible", timeout: timeoutMs })
       .then(() => true)

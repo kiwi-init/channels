@@ -43,6 +43,7 @@ export const SHOTS: Record<string, Shot> = {
   "linux-floating": { ...kiwi(), wm: "floating" },
   "long-feed": { scenario: "long", channel: "kiwi" },
   "own-bubbles": { scenario: "own-bubbles", channel: "kiwi", nav: { where: { kind: "room", room: "design" } } },
+  "room-threads": { scenario: "room-threads", channel: "kiwi", nav: { where: { kind: "room", room: "design" } } },
   "markdown-nodes": { scenario: "markdown-nodes", channel: "kiwi" },
   "tabs-3": { scenario: "tabs-3", channel: "kiwi" },
   "tabs-8": { scenario: "tabs-8", channel: "kiwi" },
