@@ -21,6 +21,7 @@ use kiwi_core::room_rules::sent_to;
 use kiwi_core::wake::{as_option, channel_option};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -183,11 +184,20 @@ const MESSAGES_DELETED: &str =
 struct Forgotten {
     whole: bool,
     others: Vec<String>,
+    unread: Option<PathBuf>,
     after: Option<String>,
     kept: bool,
 }
 
 impl Forgotten {
+    fn unread_stays(&self, alias: &str) -> Option<String> {
+        let path = self.unread.as_ref().filter(|_| !self.whole)?;
+        Some(format!(
+            "\"{alias}\" and its messages stay on this computer, because {} can't be read and may be its owner's key",
+            path.display()
+        ))
+    }
+
     fn text(&self, me: &str, alias: &str) -> String {
         let said = if self.whole {
             let what = match &self.after {
@@ -204,9 +214,12 @@ impl Forgotten {
                 Some(after) => format!("what it had read is deleted here. Its key {after}"),
                 None => "its key and what it had read are deleted here".into(),
             };
+            let others = (!self.others.is_empty())
+                .then(|| format!("The channel stays here for {}", self.others.join(", ")));
+            let stays: Vec<String> = others.into_iter().chain(self.unread_stays(alias)).collect();
             format!(
-                "forgot {me} in \"{alias}\" on this computer: {what}. The channel stays here for {}",
-                self.others.join(", ")
+                "forgot {me} in \"{alias}\" on this computer: {what}. {}",
+                stays.join(". ")
             )
         };
         match self.kept {
@@ -242,8 +255,9 @@ fn forget_here(
     shared.store.forget_reads(alias, me).map_err(stays)?;
     let cfg = config::load(&shared.home).map_err(fail)?;
     let whole = config::channel(&cfg, alias).is_none();
-    let mut others = keys_in(&shared.home, room).names;
-    others.retain(|n| !whole && n != me);
+    let left = keys_in(&shared.home, room);
+    let mut others = left.names;
+    others.retain(|_| !whole);
     if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
         shared.store.forget_members(room).map_err(stays)?;
@@ -251,6 +265,7 @@ fn forget_here(
     Ok(Forgotten {
         whole,
         others,
+        unread: left.unread.into_iter().next(),
         after: key_after(&shared.home, me, seat),
         kept,
     })
@@ -396,12 +411,6 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
     }
-    if let Some(p) = keys.unread.first() {
-        return Err(fail(format!(
-            "couldn't read {}, which may be somebody's key for this channel, so nothing was forgotten and {me} is still in it",
-            p.display()
-        )));
-    }
     let relay = Url::parse(&s.access.relay).ok_or_else(|| {
         fail(format!(
             "the relay's address kept for \"{alias}\" can't be read ({}), so nothing was forgotten",
@@ -453,6 +462,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
     if gone.whole {
         lines.push(MESSAGES_DELETED.into());
     }
+    lines.extend(gone.unread_stays(&alias));
     if gone.kept {
         lines.push(PRIVATE_LEFT.into());
     }

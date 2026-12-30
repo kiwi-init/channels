@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { dropRoomKeys, keysIn, letGo, type SeatKey } from "./identities.ts";
+import { dropKey, dropRoomKeys, keysIn, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
 export const PRIVATE_LEFT = "Some older private messages from this channel are still on this computer, set aside.";
@@ -41,12 +41,11 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
   if (seat.pk === c.ownerPk) throw new Error(`${name}'s key owns "${alias}", so nothing was forgotten`);
-  letGo(cfg, name, seat);
+  dropKey(cfg, name, seat);
   rmSync(cursorPath(alias, name), { force: true });
   rmSync(seenPath(alias, name), { force: true });
   rmSync(docsDir(c.roomId, name), { recursive: true, force: true });
-  const { held, unread } = keysIn(c.roomId);
-  const names = held.filter((k) => k.name !== name || k.pk !== seat.pk).map((k) => k.name);
+  const { names, unread } = keysIn(c.roomId);
   if (!names.length && !unread.length) {
     dropChannel(cfg, alias, c.roomId);
     return true;

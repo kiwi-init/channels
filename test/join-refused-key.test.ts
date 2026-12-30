@@ -191,18 +191,18 @@ test("a key file that holds another name, or can't be read, is neither used nor 
 
 const ownsAnother = (home: string, pk: string) => writeFileSync(join(home, ".kiwi", "config.json"), JSON.stringify({ channels: {}, aside: { mine: { roomId: "another-room", relay, ownerPk: pk } } }));
 
-test("a denied key that owns another channel, and is nowhere else, stays", async () => {
+test("a denied key that owns another channel, and is nowhere else, is copied there before a new one takes its place", async () => {
   const theirs = await generateIdentity("dev");
   const { code, roomId } = await channelWithInvite();
   const home = scratch("home");
   const files = saved(home, roomId, { dev: theirs });
-  const before = files();
   ownsAnother(home, theirs.pk);
   const at = denying(1);
-  const { exit, err } = await join_(home, code, ["--model", "test-model", "--timeout", "3s"], { KIWI_RELAY: at.url.origin });
+  const { out } = await join_(home, code, ["--model", "test-model", "--timeout", "3s"], { KIWI_RELAY: at.url.origin });
   await at.stop(true);
-  expect([exit, err]).toEqual([1, expect.stringContaining("dev's key stays on this computer, because another channel uses it. Ask under another name")]);
-  expect(files()).toEqual(before);
+  expect(out).toContain("asked to join as dev");
+  expect(pkOf(files()["dev.json"]!)).not.toBe(theirs.pk);
+  expect(JSON.parse(readFileSync(join(home, ".kiwi", "identities", "another-room", "dev.json"), "utf8"))).toEqual(theirs);
 });
 
 test("a denied key from the older shared place stays there for the channel it owns", async () => {
@@ -250,7 +250,11 @@ test("a denied invite deletes only the key its own request made", async () => {
 test("a retry whose key file holds another key by now neither asks with it nor replaces it", async () => {
   const { owner, code, roomId } = await channelWithInvite();
   const invite = await mintInvite(owner, roomId, { handle: "swap-otter" });
-  for (const by of [["--invite", invite], []]) {
+  for (const [by, older] of [
+    [["--invite", invite], false],
+    [[], false],
+    [[], true],
+  ] as const) {
     const home = scratch("home");
     const same = scratch("work");
     const session = { CODEX_THREAD_ID: "one-thread" };
@@ -260,6 +264,11 @@ test("a retry whose key file holds another key by now neither asks with it nor r
     const path = join(home, ".kiwi", "identities", roomId, `${name}.json`);
     const other = JSON.stringify(await generateIdentity(name));
     writeFileSync(path, other);
+    if (older) {
+      const at = join(home, ".kiwi", "config.json");
+      writeFileSync(at, readFileSync(at, "utf8").replace(/,\s*"pk": "[^"]*"/, ""));
+      expect(readFileSync(at, "utf8")).toContain(`"as": "${name}"`);
+    }
     const asked: string[] = [];
     const at = denying(1, asked);
     const again = await join_(home, code, args, { ...session, KIWI_RELAY: at.url.origin }, same);

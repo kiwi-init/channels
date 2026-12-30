@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import { openSession } from "../../agent.ts";
 import { Channel, keepHeld, RelayError, type JoinStatus, type JoinWatch } from "@kiwi/core/client.ts";
 import { Cursor, isAside, Keystore, loadConfig, type Config } from "../../config.ts";
-import { dropKey, isOwners, keyFileHere, keyOfFile, keyStill, loadOrMakeIdentity, savedIdentityKey, saveIdentity, swapKey } from "../../config/identities.ts";
+import { dropKey, keyFileHere, keyOfFile, keyStill, loadOrMakeIdentity, savedIdentityKey, saveIdentity, swapKey } from "../../config/identities.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, ownerFingerprint, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
@@ -215,7 +215,7 @@ export const joinCommands: Record<string, Command> = {
           const now = Date.now();
           const asking = Object.fromEntries(Object.entries(c.asking ?? {}).filter(([, a]) => now - a.at < 7 * 86_400_000));
           const before = asker === null ? undefined : asking[askingKey];
-          const mine = before && local.includes(before.as) && (!before.pk || savedIdentityKey(before.as, roomId) === before.pk) ? before : undefined;
+          const mine = before && local.includes(before.as) && before.pk && savedIdentityKey(before.as, roomId) === before.pk ? before : undefined;
           const waiting = Object.entries(asking)
             .filter(([k]) => k.startsWith(`${roomId} `) && k !== askingKey)
             .map(([, a]) => ({ name: a.as }));
@@ -278,8 +278,7 @@ export const joinCommands: Record<string, Command> = {
       const loaded = yield* Effect.promise(() => loadOrMakeIdentity(name, roomId));
       let created = loaded.made;
       let id = loaded.id;
-      const expected = invitePath && !provenMember ? (askedPk ?? null) : (askedPk ?? id.pk);
-      if (!created && !provenMember && expected !== id.pk) {
+      if (!created && (auto || (invitePath && !provenMember)) && askedPk !== id.pk) {
         yield* doneAsking;
         return yield* die(becameTheirs, 2);
       }
@@ -403,10 +402,6 @@ export const joinCommands: Record<string, Command> = {
           Effect.catchIf(outForGood, (err) =>
             Effect.gen(function* () {
               if (yield* ownsChannel) return yield* die(`${err.message}. ${name}'s key owns this channel, so it stays and no new one was made`);
-              if (isOwners(yield* keys.config, { roomId, pk: id.pk })) {
-                yield* doneAsking;
-                return yield* die(`${err.message}. ${name}'s key stays on this computer, because another channel uses it. Ask under another name: kiwi join ${code} --as NAME`);
-              }
               const next = yield* Effect.promise(() => generateIdentity(name));
               yield* keys.update((c) => {
                 swapKey(c, { roomId, pk: id.pk }, next);

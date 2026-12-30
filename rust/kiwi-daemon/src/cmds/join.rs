@@ -24,9 +24,7 @@ use crate::hooks::procs::{self, Env, Tree};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
-use crate::session::key_files::{
-    add_key, drop_key, is_owners, is_there, key_still, not_theirs, swap_key,
-};
+use crate::session::key_files::{add_key, drop_key, is_there, key_still, not_theirs, swap_key};
 use crate::session::people::{SeatKey, held_at, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::store::now_ms;
@@ -1171,7 +1169,8 @@ async fn join_code(
                     has_asker
                         && as_of(a).is_some_and(|n| {
                             local2.iter().any(|l| l == n)
-                                && (pk.is_none() || saved_pk(home, &room, n).as_deref() == pk)
+                                && pk.is_some()
+                                && saved_pk(home, &room, n).as_deref() == pk
                         })
                 })
                 .cloned();
@@ -1355,11 +1354,8 @@ async fn join_code(
         die(e)
     })?;
     let mut created = !existed;
-    let ours = match asked_pk {
-        Some(pk) => pk == id.pk,
-        None => !invite_path,
-    };
-    if existed && !proven_member && !ours {
+    let needs_proof = auto || (invite_path && !proven_member);
+    if existed && needs_proof && asked_pk != Some(id.pk.as_str()) {
         done_asking();
         return Err(became_theirs());
     }
@@ -1498,14 +1494,6 @@ async fn join_code(
                     room: room.clone(),
                     pk: id.pk.clone(),
                 };
-                let cfg = config::load(home).map_err(die)?;
-                if is_owners(home, &cfg, &seat).map_err(die)? {
-                    done_asking();
-                    return Err(die(format!(
-                        "{}. {name}'s key stays on this computer, because another channel uses it. Ask under another name: kiwi join {code} --as NAME",
-                        e.text()
-                    )));
-                }
                 config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
                     .and_then(|swapped| swapped)
                     .map_err(die)?;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { joinedAlias } from "../src/cli/commands/join.ts";
@@ -97,23 +97,55 @@ test("a closed answer to a key that left meanwhile keeps the other keys", () => 
   expect(loadConfig().channels).toEqual({});
 });
 
-test("a member always leaves, and a key that owns another channel stays unless that one has its own", () => {
+const secret = (name: string, sk = `${name}-sk`) => ({ name, pk: `${name}-pk`, sk });
+
+test("a member always leaves, and a channel owned with that key has its own copy then", () => {
   const mine = { ...channel("r2"), ownerPk: ash.pk };
   for (const part of ["channels", "aside"] as const)
     for (const copy of [null, "r2/ash.json", "ash.json"])
       for (const how of ["leave", "removed", "closed"] as const) {
-        const cfg = kept("r1", { ash: ashKey });
+        const cfg = kept("r1", { ash: secret("ash") });
         saveConfig(part === "aside" ? { ...cfg, aside: { mine } } : { channels: { ...cfg.channels, mine } });
         mkdirSync(identityDir("r2"), { recursive: true });
-        if (copy) writeFileSync(join(home, "identities", copy), JSON.stringify(ashKey));
+        if (copy) writeFileSync(join(home, "identities", copy), JSON.stringify(secret("ash")));
         if (how === "leave") forgetMember("main", "ash", ash);
         else expect(forgetGone("main", "ash", ash, how).kind).toBe("forgotten");
         const left = loadConfig();
         expect(Object.keys(left.channels)).toEqual(part === "aside" ? [] : ["mine"]);
-        expect(existsSync(fileOf("r1", "ash"))).toBe(copy === null);
-        if (copy) expect(existsSync(join(home, "identities", copy))).toBe(true);
+        expect(existsSync(fileOf("r1", "ash"))).toBe(false);
+        expect(JSON.parse(readFileSync(join(home, "identities", copy ?? "r2/ash.json"), "utf8"))).toEqual(secret("ash"));
         expect(keyAfter(left, "ash", ash)).toContain("another channel uses it");
       }
+});
+
+test("two members leave one after the other, and nothing of the channel stays", () => {
+  const { channels } = kept("r1", { ash: secret("ash"), finch: secret("finch") });
+  saveConfig({ channels: { ...channels, mine: { ...channel("r2"), ownerPk: ash.pk } } });
+  forgetMember("main", "ash", ash);
+  expect([existsSync(fileOf("r1", "ash")), existsSync(fileOf("r2", "ash"))]).toEqual([false, true]);
+  expect(Object.keys(loadConfig().channels)).toEqual(["main", "mine"]);
+  forgetMember("main", "finch", { roomId: "r1", pk: "finch-pk" });
+  expect(Object.keys(loadConfig().channels)).toEqual(["mine"]);
+  expect(existsSync(identityDir("r1"))).toBe(false);
+});
+
+test("a file without the same secret part is no copy, and a key that can't be copied stays", () => {
+  const owns = (roomId: string) => ({ ...channel(roomId), ownerPk: ash.pk });
+  const other = { ash: ashKey, "ash-2": secret("ash", "another-sk") };
+  const { channels } = kept("r1", { ash: secret("ash") });
+  mkdirSync(identityDir("r2"), { recursive: true });
+  for (const [file, key] of Object.entries(other)) writeFileSync(fileOf("r2", file), JSON.stringify(key));
+  saveConfig({ channels: { ...channels, mine: owns("r2") } });
+  forgetMember("main", "ash", ash);
+  const read = (file: string) => JSON.parse(readFileSync(fileOf("r2", file), "utf8")) as object;
+  expect([read("ash"), read("ash-2"), read("ash-3")]).toEqual([other.ash, other["ash-2"], { ...secret("ash"), name: "ash-3" }]);
+
+  const cfg = { ...kept("r1", { ash: secret("ash") }), aside: { mine: owns("r3") } };
+  saveConfig(cfg);
+  writeFileSync(identityDir("r3"), "a file where a folder belongs");
+  expect(() => forgetMember("main", "ash", ash)).toThrow("couldn't copy ash's key");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
 });
 
 test("in a closed channel a file that holds another name stays, and the member still leaves", () => {

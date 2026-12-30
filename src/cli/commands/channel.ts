@@ -78,6 +78,11 @@ const ownerSetsAside = Effect.fn("kiwi.ownerSetsAside")(function* (s: Seated) {
   );
 });
 
+const staysFor = (alias: string, others: readonly string[], unread: string | undefined): string[] => [
+  ...(others.length ? [`The channel stays here for ${others.join(", ")}`] : []),
+  ...(unread ? [`"${alias}" and its messages stay on this computer, because ${unread} can't be read and may be its owner's key`] : []),
+];
+
 const isThere = (at: string, why: string) => `the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`;
 
 export const channelCommands: Record<string, Command> = {
@@ -93,8 +98,6 @@ export const channelCommands: Record<string, Command> = {
       const here = !!opt.here;
       if (s.identity.pk === s.cfg.ownerPk) return yield* here ? ownerSetsAside(s) : die(ownerCantLeave(`${channelOption(s.alias)} ${asOption(s.me)}`));
       const keys = yield* Keystore;
-      const unread = (yield* keys.keysIn(s.cfg.roomId)).unread[0];
-      if (unread) return yield* die(`couldn't read ${unread}, which may be somebody's key for this channel, so nothing was forgotten and ${s.me} is still in it`);
       if (!URL.canParse(s.cfg.relay)) return yield* die(`the relay's address kept for "${s.alias}" can't be read (${s.cfg.relay}), so nothing was forgotten`);
       const at = new URL(s.cfg.relay).origin;
       const proxied = throughProxy(at);
@@ -111,11 +114,12 @@ export const channelCommands: Record<string, Command> = {
         if (!(yield* keys.identitiesIn(s.cfg.roomId)).includes(s.me)) return yield* die(`${s.me} isn't in ${s.alias} on this computer`);
         const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
         const cfg = yield* keys.config;
-        const others = (yield* keys.identitiesIn(s.cfg.roomId)).filter((n) => n !== s.me);
+        const { names, unread } = yield* keys.keysIn(s.cfg.roomId);
+        const stays = staysFor(s.alias, names, unread[0]);
         const after = keyAfter(cfg, s.me, keyOf(s));
         out(
           cfg.channels[s.alias]
-            ? `forgot ${s.me} in "${s.alias}" on this computer: ${after ? `what it had read is deleted here. Its key ${after}` : "its key and what it had read are deleted here"}. The channel stays here for ${others.join(", ")}`
+            ? `forgot ${s.me} in "${s.alias}" on this computer: ${after ? `what it had read is deleted here. Its key ${after}` : "its key and what it had read are deleted here"}. ${stays.join(". ")}`
             : `forgot "${s.alias}" on this computer: ${after ? `the channel's messages and its downloads are deleted here. ${s.me}'s key ${after}` : `${s.me}'s key, the channel's messages and its downloads are deleted here`}`,
         );
         if (kept) out(PRIVATE_LEFT);
@@ -141,7 +145,9 @@ export const channelCommands: Record<string, Command> = {
       const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
       const cfg = yield* keys.config;
       out(`${s.me} left "${s.alias}"; its key ${keyAfter(cfg, s.me, keyOf(s)) ?? "is gone from this machine"}`);
+      const { unread } = yield* keys.keysIn(s.cfg.roomId);
       if (!cfg.channels[s.alias]) out("No other agent here is in it, so its messages and downloads are deleted on this computer too.");
+      else for (const line of staysFor(s.alias, [], unread[0])) out(line);
       if (kept) out(PRIVATE_LEFT);
     }),
 

@@ -16,11 +16,6 @@ const notTheirs = (path: string, name: string): Error => new Error(`${path} does
 
 const mayBeAKey = (path: string): Error => new Error(`couldn't read ${path}, which may be somebody's key, so nothing was changed`);
 
-interface Owners {
-  here: ReadonlySet<string>;
-  away: ReadonlySet<string>;
-}
-
 const entries = (cfg: Config, closed?: string): unknown[] => {
   const aside: unknown = cfg.aside ?? {};
   if (typeof aside !== "object" || aside === null || Array.isArray(aside)) throw new Error("the channels set aside in config.json can't be read, so nothing was changed");
@@ -37,21 +32,45 @@ const sameRoom = (a: string | null, b: string): boolean => a !== null && identit
 
 const fits = (k: Held): boolean => basename(k.path) === `${safe(k.name)}.json`;
 
-const hasCopy = (roomId: string, pk: string): boolean => [identityDir(roomId), join(home(), "identities")].some((dir) => keysAt(dir).held.some((k) => k.pk === pk && fits(k)));
-
-function ownersFor(cfg: Config, roomId: string, closed?: string): Owners {
-  const all = ownedIn(cfg, closed);
-  const here = all.filter((o) => sameRoom(o.roomId, roomId));
-  const away = all.filter((o) => !here.includes(o) && (o.roomId === null || !hasCopy(o.roomId, o.pk)));
-  return { here: new Set(here.map((o) => o.pk)), away: new Set(away.map((o) => o.pk)) };
-}
-
-const ownerKeys = (cfg: Config, roomId: string): ReadonlySet<string> => {
-  const { here, away } = ownersFor(cfg, roomId);
-  return new Set([...here, ...away]);
+const secretsIn = (path: string): { sk: string; xsk: string } => {
+  const key: unknown = JSON.parse(readFileSync(path, "utf8"));
+  const part = (k: "sk" | "xsk"): string => (key && typeof key === "object" ? (text(Reflect.get(key, k)) ?? "") : "");
+  return { sk: part("sk"), xsk: part("xsk") };
 };
 
-export const isOwners = (cfg: Config, seat: SeatKey): boolean => ownerKeys(cfg, seat.roomId).has(seat.pk);
+function sameKey(copy: Held, original: Held): boolean {
+  const [a, b] = [secretsIn(copy.path), secretsIn(original.path)];
+  return copy.pk === original.pk && a.sk === b.sk && (!b.xsk || a.xsk === b.xsk);
+}
+
+const ownersOf = (cfg: Config, roomId: string, closed?: string): ReadonlySet<string> =>
+  new Set(
+    ownedIn(cfg, closed)
+      .filter((o) => sameRoom(o.roomId, roomId))
+      .map((o) => o.pk),
+  );
+
+function keepCopies(cfg: Config, name: string, seat: SeatKey): void {
+  const path = keyPath(name, seat.roomId);
+  const key = heldAt(path);
+  if (!key || !secretsIn(path).sk) return;
+  for (const { pk, roomId } of ownedIn(cfg)) {
+    if (pk !== seat.pk || sameRoom(roomId, seat.roomId)) continue;
+    if (roomId === null) throw new Error(`${name}'s key owns a channel whose entry in config.json can't be read, so nothing was changed`);
+    const places = [identityDir(roomId), join(home(), "identities")];
+    if (places.some((dir) => keysAt(dir).held.some((k) => fits(k) && sameKey(k, key)))) continue;
+    let free = name;
+    let copy = keyPath(free, roomId);
+    try {
+      for (let n = 2; isThere(copy); n++) copy = keyPath((free = `${name.slice(0, 28)}-${n}`), roomId);
+      writePrivate(copy, JSON.stringify({ ...readKey(path, name), name: free }, null, 2) + "\n");
+    } catch (cause) {
+      throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
+    }
+    const saved = heldAt(copy);
+    if (saved?.name !== free || !sameKey(saved, key)) throw new Error(`the copy of ${name}'s key in ${copy} isn't the same key, so nothing was changed`);
+  }
+}
 
 export function keyAfter(cfg: Config, name: string, seat: SeatKey): string | null {
   if (ownedIn(cfg).some((o) => o.pk === seat.pk && !sameRoom(o.roomId, seat.roomId))) return "stays on this computer, because another channel uses it";
@@ -70,47 +89,41 @@ function holds(name: string, seat: SeatKey, owners: ReadonlySet<string>): boolea
   return true;
 }
 
-function changeKey(name: string, roomId: string, was: string | null, next: Identity | null, owners: ReadonlySet<string>): boolean {
+function changeKey(name: string, roomId: string, was: string | null, next: Identity | null, cfg: Config | null, closed?: string): boolean {
   const path = keyPath(name, roomId);
   if (was === null && isThere(path)) throw new Error(`this computer already has a key named ${name} in this channel`);
-  const found = was !== null && holds(name, { roomId, pk: was }, next?.pk === was ? nobody : owners);
+  const found = was !== null && holds(name, { roomId, pk: was }, cfg ? ownersOf(cfg, roomId, closed) : nobody);
+  if (found && cfg) keepCopies(cfg, name, { roomId, pk: was });
   if (next) writePrivate(path, JSON.stringify(next, null, 2) + "\n");
   else if (found) rmSync(path);
   return found;
 }
 
-export const keyStill = (cfg: Config, name: string, seat: SeatKey): boolean => holds(name, seat, ownerKeys(cfg, seat.roomId));
-
-export const keyHeld = (name: string, seat: SeatKey): boolean => holds(name, seat, nobody);
+export const keyStill = (cfg: Config, name: string, seat: SeatKey): boolean => holds(name, seat, ownersOf(cfg, seat.roomId));
 
 export const keysFit = (roomId: string): boolean => keysIn(roomId).held.every(fits);
 
-export const dropKey = (cfg: Config, name: string, seat: SeatKey): boolean => changeKey(name, seat.roomId, seat.pk, null, ownerKeys(cfg, seat.roomId));
+export const dropKey = (cfg: Config, name: string, seat: SeatKey): boolean => changeKey(name, seat.roomId, seat.pk, null, cfg);
 
-export const swapKey = (cfg: Config, seat: SeatKey, next: Identity): boolean => changeKey(next.name, seat.roomId, seat.pk, next, ownerKeys(cfg, seat.roomId));
-
-export function letGo(cfg: Config, name: string, seat: SeatKey): void {
-  const { here, away } = ownersFor(cfg, seat.roomId);
-  if (away.has(seat.pk) && !here.has(seat.pk)) holds(name, seat, nobody);
-  else changeKey(name, seat.roomId, seat.pk, null, here);
-}
+export const swapKey = (cfg: Config, seat: SeatKey, next: Identity): boolean => changeKey(next.name, seat.roomId, seat.pk, next, cfg);
 
 export function dropRoomKeys(cfg: Config, roomId: string, closed?: string): void {
   const { held, unread } = keysIn(roomId);
   if (unread[0]) throw mayBeAKey(unread[0]);
-  const { here, away } = ownersFor(cfg, roomId, closed);
+  const owners = ownersOf(cfg, roomId, closed);
   const checked = held.map((k) => {
     const { name, pk, path } = k;
     if (!fits(k)) throw notTheirs(path, basename(path, ".json"));
     if (!pk) throw mayBeAKey(path);
-    holds(name, { roomId, pk }, here);
+    holds(name, { roomId, pk }, owners);
     return { name, pk };
   });
-  for (const { name, pk } of checked) if (!away.has(pk)) changeKey(name, roomId, pk, null, here);
+  for (const { name, pk } of checked) keepCopies(cfg, name, { roomId, pk });
+  for (const { name, pk } of checked) changeKey(name, roomId, pk, null, cfg, closed);
   try {
     rmdirSync(identityDir(roomId));
   } catch {
-    // Something other than a key is in the folder, or there is no folder: either way every key that may go is gone.
+    // Something other than a key is in the folder, or there is no folder: either way no key of a member is left.
   }
 }
 
@@ -126,7 +139,7 @@ export async function loadOrMakeIdentity(name: string, roomId: string): Promise<
   if (keyFileHere(name, roomId)) {
     const stored = keyOfFile(name, roomId);
     const id = await withExchangeKey(stored);
-    if (id !== stored) lockedConfig(() => changeKey(name, roomId, stored.pk, id, nobody));
+    if (id !== stored) lockedConfig(() => changeKey(name, roomId, stored.pk, id, null));
     return { id, made: false };
   }
   const shared = sharedPath(name);
@@ -143,7 +156,7 @@ export async function loadOrMakeIdentity(name: string, roomId: string): Promise<
 export const loadIdentity = async (name: string, roomId: string): Promise<Identity> => (await loadOrMakeIdentity(name, roomId)).id;
 
 export function saveIdentity(id: Identity, roomId: string): void {
-  changeKey(id.name, roomId, null, id, nobody);
+  changeKey(id.name, roomId, null, id, null);
 }
 
 export function identityDir(roomId: string): string {
@@ -199,7 +212,14 @@ const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: fal
 function keysAt(dir: string): Keys {
   const keys: Keys = { names: [], held: [], unread: [] };
   if (!existsSync(dir)) return keys;
-  for (const f of readdirSync(dir)) {
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    // A folder that can't be listed may hold somebody's key.
+    return { ...keys, unread: [dir] };
+  }
+  for (const f of files) {
     if (!f.endsWith(".json")) continue;
     const path = join(dir, f);
     const held = heldAt(path);

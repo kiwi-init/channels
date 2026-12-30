@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{key_held, keys_fit, let_go};
+use super::key_files::{drop_key, key_still, keys_fit};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -377,17 +377,15 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
-    let_go(home, cfg, name, seat)?;
+    drop_key(home, cfg, name, seat)?;
     let cursor = cursor_dir(home, alias).join(safe(name));
     files.file(&cursor);
     files.file(&PathBuf::from(format!("{}.seen", cursor.display())));
     files.dir(&docs_dir(home, room).join(safe(name)));
-    let (held, unread) = held_in(home, room);
-    let held: Vec<String> = held
-        .into_iter()
-        .filter(|k| k.name != name || k.pk.as_deref() != Some(&seat.pk))
-        .map(|k| k.name)
-        .collect();
+    let Keys {
+        names: held,
+        unread,
+    } = keys_in(home, room);
     let left: Vec<String> = held
         .iter()
         .filter(|n| Some(n.as_str()) != owner.as_deref() && Some(n.as_str()) != person.as_deref())
@@ -468,7 +466,7 @@ pub fn forget_gone(
             OwnerKey::Named(owner) if owner == name => Ok(Forgot::OwnerStays),
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
             OwnerKey::NotHere
-                if closed && key_held(home, name, seat)? && keys_fit(home, &seat.room) =>
+                if closed && key_still(home, cfg, name, seat)? && keys_fit(home, &seat.room) =>
             {
                 drop_channel(home, store, cfg, alias, &mut files)?;
                 whole = true;
@@ -980,12 +978,11 @@ mod tests {
     }
 
     #[test]
-    fn a_member_always_leaves_and_a_key_that_owns_another_channel_stays_unless_that_one_has_its_own()
-     {
+    fn a_member_always_leaves_and_a_channel_owned_with_that_key_has_its_own_copy_then() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
         let store = Store::memory().unwrap();
-        let key = json!({"name": "ash", "pk": "ash-pk"});
+        let key = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
         let places = [
             None,
             Some("identities/r2/ash.json"),
@@ -1022,13 +1019,38 @@ mod tests {
                     );
                     assert!(cfg[part]["mine"].is_object());
                     let theirs = identity_dir(h, "r1").join("ash.json");
-                    assert_eq!(theirs.exists(), copy.is_none(), "{part} {copy:?} {how}");
-                    assert!(copy.is_none_or(|at| h.join(at).exists()));
+                    assert!(!theirs.exists(), "{part} {copy:?} {how}");
+                    let at = h.join(copy.unwrap_or("identities/r2/ash.json"));
+                    let kept = std::fs::read_to_string(at).unwrap();
+                    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), key);
                     let after = super::super::key_files::key_after(h, "ash", &ash());
                     assert!(after.unwrap().contains("another channel uses it"));
                 }
             }
         }
+    }
+
+    #[test]
+    fn two_members_leave_one_after_the_other_and_nothing_of_the_channel_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        let key = |n: &str| json!({"name": n, "pk": format!("{n}-pk"), "sk": format!("{n}-sk")});
+        owned(h, "r1", &[("ash", key("ash")), ("finch", key("finch"))]);
+        config::update(h, |cfg| {
+            cfg["channels"]["mine"] = json!({"roomId": "r2", "ownerPk": "ash-pk"});
+        })
+        .unwrap();
+        let finch = SeatKey {
+            room: "r1".into(),
+            pk: "finch-pk".into(),
+        };
+        assert_eq!(forget_member(h, &store, "Main", "ash", &ash()), Ok(false));
+        assert_eq!(identities_in(h, "r1"), vec!["finch".to_string()]);
+        forget_member(h, &store, "Main", "finch", &finch).unwrap();
+        assert!(config::channel(&config::load(h).unwrap(), "Main").is_none());
+        assert!(!identity_dir(h, "r1").exists());
+        assert_eq!(identities_in(h, "r2"), vec!["ash".to_string()]);
     }
 
     #[test]

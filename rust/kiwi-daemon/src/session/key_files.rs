@@ -42,13 +42,6 @@ fn owns(name: &str) -> String {
     format!("{name}'s key owns a channel on this computer, so it stays and {SO}")
 }
 
-/// The owner's keys this room may hold: of the room itself, and of other channels
-/// here that have no copy of their own.
-struct Owners {
-    here: HashSet<String>,
-    away: HashSet<String>,
-}
-
 fn owned(cfg: &Config) -> Result<Vec<(String, Option<String>)>, String> {
     let mut found = Vec::new();
     for part in ["channels", "aside"] {
@@ -68,38 +61,83 @@ fn fits(k: &Held) -> bool {
     k.path.file_name() == Some(format!("{}.json", safe(&k.name)).as_ref())
 }
 
-fn has_copy(home: &Path, room: &str, pk: &str) -> bool {
-    [identity_dir(home, room), home.join("identities")]
-        .iter()
-        .any(|dir| {
-            let held = held_at_dir(dir).0;
-            held.iter().any(|k| k.pk.as_deref() == Some(pk) && fits(k))
-        })
+fn owners_of(cfg: &Config, room: &str) -> Result<HashSet<String>, String> {
+    let of_room = |of: &Option<String>| of.as_deref().map(safe) == Some(safe(room));
+    let all = owned(cfg)?.into_iter();
+    Ok(all
+        .filter(|(_, of)| of_room(of))
+        .map(|(pk, _)| pk)
+        .collect())
 }
 
-fn owners_for(home: &Path, cfg: &Config, room: &str) -> Result<Owners, String> {
-    let mut owners = Owners {
-        here: HashSet::new(),
-        away: HashSet::new(),
+fn read(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn part<'a>(key: &'a Value, k: &str) -> &'a str {
+    key.get(k).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn same_key(copy: &Path, original: &Value) -> bool {
+    read(copy).is_some_and(|c| {
+        let same = |k: &str| part(&c, k) == part(original, k);
+        same("pk") && same("sk") && (part(original, "xsk").is_empty() || same("xsk"))
+    })
+}
+
+fn write(path: &Path, key: &impl serde::Serialize) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(key).map_err(|e| e.to_string())? + "\n";
+    crate::paths::write_private(path, text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Every other channel here that is owned with the key in `room` has its own copy
+/// afterwards, read back and compared.
+fn keep_copies(home: &Path, cfg: &Config, room: &str, name: &str) -> Result<(), String> {
+    let path = identity_path(home, room, name);
+    let Some(key) = read(&path).filter(|k| !part(k, "sk").is_empty()) else {
+        return Ok(());
     };
     for (pk, of) in owned(cfg)? {
-        match of {
-            Some(r) if safe(&r) == safe(room) => owners.here.insert(pk),
-            Some(r) if has_copy(home, &r, &pk) => false,
-            _ => owners.away.insert(pk),
-        };
+        if pk != part(&key, "pk") || of.as_deref().map(safe) == Some(safe(room)) {
+            continue;
+        }
+        let of = of.ok_or_else(|| {
+            format!("{name}'s key owns a channel whose entry in config.json can't be read, so {SO}")
+        })?;
+        let places = [identity_dir(home, &of), home.join("identities")];
+        if places.iter().any(|dir| {
+            let held = held_at_dir(dir).0;
+            held.iter().any(|k| fits(k) && same_key(&k.path, &key))
+        }) {
+            continue;
+        }
+        let base: String = name.chars().take(28).collect();
+        let free = std::iter::once(name.to_string())
+            .chain((2..100).map(|n| format!("{base}-{n}")))
+            .find(|n| !is_there(&identity_path(home, &of, n)))
+            .ok_or_else(|| {
+                format!(
+                    "couldn't copy {name}'s key for the channel it owns to {}, so {SO}",
+                    identity_dir(home, &of).display()
+                )
+            })?;
+        let copy = identity_path(home, &of, &free);
+        let mut next = key.clone();
+        next["name"] = Value::String(free.clone());
+        write(&copy, &next).map_err(|e| {
+            format!(
+                "couldn't copy {name}'s key for the channel it owns to {} ({e}), so {SO}",
+                copy.display()
+            )
+        })?;
+        if !same_key(&copy, &key) || held_at(&copy).is_none_or(|k| k.name != free) {
+            return Err(format!(
+                "the copy of {name}'s key in {} isn't the same key, so {SO}",
+                copy.display()
+            ));
+        }
     }
-    Ok(owners)
-}
-
-fn owner_keys(home: &Path, cfg: &Config, room: &str) -> Result<HashSet<String>, String> {
-    let Owners { mut here, away } = owners_for(home, cfg, room)?;
-    here.extend(away);
-    Ok(here)
-}
-
-pub fn is_owners(home: &Path, cfg: &Config, seat: &SeatKey) -> Result<bool, String> {
-    Ok(owner_keys(home, cfg, &seat.room)?.contains(&seat.pk))
+    Ok(())
 }
 
 /// Where `name`'s key still is after it left `seat.room`, as a sentence's end.
@@ -146,12 +184,18 @@ fn remove(path: &Path) -> Result<(), String> {
 }
 
 fn change(
-    path: &Path,
+    home: &Path,
+    room: &str,
     name: &str,
     was: Option<&str>,
     next: Option<&Identity>,
-    owners: &HashSet<String>,
+    cfg: Option<&Config>,
 ) -> Result<bool, String> {
+    let path = &identity_path(home, room, name);
+    let owners = match cfg {
+        Some(cfg) => owners_of(cfg, room)?,
+        None => HashSet::new(),
+    };
     let found = match was {
         None if is_there(path) => {
             return Err(format!(
@@ -159,14 +203,13 @@ fn change(
             ));
         }
         None => false,
-        Some(pk) => holds(path, name, pk, owners)?,
+        Some(pk) => holds(path, name, pk, &owners)?,
     };
+    if let (true, Some(cfg)) = (found, cfg) {
+        keep_copies(home, cfg, room, name)?;
+    }
     match next {
-        Some(id) => {
-            let text = serde_json::to_string_pretty(id).map_err(|e| e.to_string())? + "\n";
-            crate::paths::write_private(path, text.as_bytes())
-                .map_err(|e| format!("couldn't save {name}'s key: {e}"))?;
-        }
+        Some(id) => write(path, id).map_err(|e| format!("couldn't save {name}'s key: {e}"))?,
         None if found => remove(path).map_err(|e| format!("{e}, so {SO}"))?,
         None => {}
     }
@@ -175,51 +218,31 @@ fn change(
 
 pub fn key_still(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Result<bool, String> {
     let path = identity_path(home, &seat.room, name);
-    holds(&path, name, &seat.pk, &owner_keys(home, cfg, &seat.room)?)
-}
-
-pub fn key_held(home: &Path, name: &str, seat: &SeatKey) -> Result<bool, String> {
-    let path = identity_path(home, &seat.room, name);
-    holds(&path, name, &seat.pk, &HashSet::new())
+    holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?)
 }
 
 pub fn keys_fit(home: &Path, room: &str) -> bool {
     held_in(home, room).0.iter().all(fits)
 }
 
-/// The key of a member that leaves: it goes, unless another channel here is owned with it
-/// and has no copy of its own.
-pub fn let_go(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Result<(), String> {
-    let Owners { here, away } = owners_for(home, cfg, &seat.room)?;
-    if away.contains(&seat.pk) && !here.contains(&seat.pk) {
-        return key_held(home, name, seat).map(|_| ());
-    }
-    let path = identity_path(home, &seat.room, name);
-    change(&path, name, Some(&seat.pk), None, &here).map(|_| ())
-}
-
 pub fn drop_key(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Result<bool, String> {
-    let path = identity_path(home, &seat.room, name);
-    let owners = owner_keys(home, cfg, &seat.room)?;
-    change(&path, name, Some(&seat.pk), None, &owners)
+    change(home, &seat.room, name, Some(&seat.pk), None, Some(cfg))
 }
 
 pub fn swap_key(home: &Path, cfg: &Config, seat: &SeatKey, next: &Identity) -> Result<(), String> {
-    let path = identity_path(home, &seat.room, &next.name);
-    let owners = owner_keys(home, cfg, &seat.room)?;
-    change(&path, &next.name, Some(&seat.pk), Some(next), &owners).map(|_| ())
+    let was = Some(seat.pk.as_str());
+    change(home, &seat.room, &next.name, was, Some(next), Some(cfg)).map(|_| ())
 }
 
 pub fn add_key(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
-    let path = identity_path(home, room, &id.name);
-    change(&path, &id.name, None, Some(id), &HashSet::new()).map(|_| ())
+    change(home, room, &id.name, None, Some(id), None).map(|_| ())
 }
 
 /// A new key, or the same one written again (with the exchange key it lacked).
 pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
     let path = identity_path(home, room, &id.name);
     let was = is_there(&path).then_some(id.pk.as_str());
-    change(&path, &id.name, was, Some(id), &HashSet::new()).map(|_| ())
+    change(home, room, &id.name, was, Some(id), None).map(|_| ())
 }
 
 pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), String> {
@@ -227,17 +250,19 @@ pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), Strin
     if let Some(path) = unread.first() {
         return Err(may_be_a_key(path));
     }
-    let Owners { here, away } = owners_for(home, cfg, room)?;
+    let owners = owners_of(cfg, room)?;
     for k in &held {
         if !fits(k) {
             let file = k.path.file_stem().unwrap_or_default().to_string_lossy();
             return Err(not_theirs(&k.path, &file));
         }
         let pk = k.pk.as_deref().ok_or_else(|| may_be_a_key(&k.path))?;
-        holds(&k.path, &k.name, pk, &here)?;
+        holds(&k.path, &k.name, pk, &owners)?;
     }
-    let stays = |k: &&Held| k.pk.as_ref().is_some_and(|pk| away.contains(pk));
-    for k in held.iter().filter(|k| !stays(k)) {
+    for k in &held {
+        keep_copies(home, cfg, room, &k.name)?;
+    }
+    for k in &held {
         remove(&k.path)?;
     }
     let _ = std::fs::remove_dir(identity_dir(home, room));
@@ -267,7 +292,7 @@ mod tests {
             pk: id.pk.clone(),
         };
         let none = cfg(json!({"channels": {}}));
-        let owned = |part: &str| cfg(json!({part: {"other": {"ownerPk": ash.pk, "roomId": "r2"}}}));
+        let owned = |part: &str| cfg(json!({part: {"other": {"ownerPk": ash.pk, "roomId": "r1"}}}));
         let torn_aside = cfg(json!({"aside": 1}));
         let path = identity_path(h, "r1", "ash");
         let crossed = serde_json::to_string(&boss).unwrap();
@@ -305,7 +330,25 @@ mod tests {
         std::fs::write(&path, &mine).unwrap();
         swap_key(h, &none, &seat(&ash), &next).unwrap();
         assert_eq!(held_at(&path).unwrap().pk, Some(next.pk.clone()));
-        assert_eq!(drop_key(h, &none, "ash", &seat(&next)), Ok(true));
+        let away = cfg(json!({"channels": {"other": {"ownerPk": next.pk, "roomId": "r2"}}}));
+        let r2 = |name: &str| identity_path(h, "r2", name);
+        let public = json!({"name": "ash", "pk": next.pk}).to_string();
+        std::fs::create_dir_all(identity_dir(h, "r2")).unwrap();
+        std::fs::write(r2("ash"), &public).unwrap();
+        std::fs::create_dir_all(r2("ash-2")).unwrap();
+        assert_eq!(drop_key(h, &away, "ash", &seat(&next)), Ok(true));
+        let copy: Identity =
+            serde_json::from_str(&std::fs::read_to_string(r2("ash-3")).unwrap()).unwrap();
+        assert_eq!((&copy.sk, &copy.xsk), (&next.sk, &next.xsk));
+        assert_eq!(std::fs::read_to_string(r2("ash")).unwrap(), public);
+
+        add_key(h, "r1", &ash).unwrap();
+        let blocked = cfg(json!({"aside": {"other": {"ownerPk": ash.pk, "roomId": "r3"}}}));
+        std::fs::write(identity_dir(h, "r3"), "a file where a folder belongs").unwrap();
+        let said = drop_key(h, &blocked, "ash", &seat(&ash)).unwrap_err();
+        assert!(said.contains("couldn't copy ash's key"), "{said}");
+        assert!(path.exists());
+        assert_eq!(drop_key(h, &none, "ash", &seat(&ash)), Ok(true));
         assert_eq!(drop_key(h, &none, "ash", &seat(&next)), Ok(false));
     }
 

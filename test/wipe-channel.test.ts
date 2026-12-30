@@ -80,12 +80,7 @@ test("a channel's keys go only when each file holds the key it is named for, and
   rmSync(robin);
   expect(readdirSync(dir).sort()).toEqual(all.filter((f) => f !== "robin.json"));
   wipeChannel("mine", room);
-  expect(readdirSync(dir).sort()).toEqual(["boss.json", "notes.txt"]);
-  expect(Object.keys(loadConfig().channels)).toEqual(["other"]);
-
-  updateConfig((c) => {
-    c.channels = { mine: entry };
-  });
-  wipeChannel("mine", room);
   expect(readdirSync(dir)).toEqual(["notes.txt"]);
+  expect(await loadIdentity("boss", "room-other")).toEqual(boss);
+  expect(Object.keys(loadConfig().channels)).toEqual(["other"]);
 });
