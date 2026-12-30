@@ -1,8 +1,10 @@
 use std::io::Read;
 
 use kiwi_core::ChannelState;
+use kiwi_core::format::{Snapshot, format_status};
 use kiwi_core::reentry::reentry_text;
 use kiwi_core::request::{in_thread, request_lines, start_seqs, start_words, task_words};
+use kiwi_core::serde_util::OMap;
 use kiwi_core::task_show::format_task;
 use kiwi_core::wire::Message;
 use serde_json::{Value, json};
@@ -80,6 +82,28 @@ fn check(name: &str, from: &Value, case: &Value, maxes: &[usize], c: &mut Check)
     }
 }
 
+fn check_lists(one: &Value, c: &mut Check) {
+    let state: ChannelState = serde_json::from_value(one["state"].clone()).unwrap();
+    let now = one["now"].as_i64().unwrap();
+    for list in one["lists"].as_array().unwrap() {
+        let me = list["me"].as_str().unwrap();
+        let status = format_status(&Snapshot {
+            alias: "dev",
+            check: "kiwi/review/test",
+            me,
+            state: &state,
+            online: &OMap::new(),
+            local_seat_notes: None,
+            unread: 0,
+            now,
+            all: false,
+        });
+        c.eq(format!("{me} status"), json!(status), &list["status"]);
+        let board = reentry_text(&state, me, now, 6000, "kiwi", None);
+        c.eq(format!("{me} board"), json!(board), &list["board"]);
+    }
+}
+
 #[test]
 fn peoples_words_match_typescript() {
     let v = gunzip(include_bytes!("../vectors/request_q.json.gz"));
@@ -93,6 +117,7 @@ fn peoples_words_match_typescript() {
     assert_eq!(own.len(), 3);
     for one in own {
         check(one["name"].as_str().unwrap(), one, one, &maxes, &mut c);
+        check_lists(one, &mut c);
     }
     let recorded = v["recorded"].as_array().unwrap();
     assert!(recorded.len() >= 50);

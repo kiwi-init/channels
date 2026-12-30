@@ -1,5 +1,4 @@
 import type { Compacted, Message } from "~/model"
-import type { Comment } from "~/specs/read"
 import { wrote } from "~/words"
 
 type From = "atlas" | "win" | "pixel" | "maya" | "jow"
@@ -36,18 +35,6 @@ export function message({
       : {}),
     ...(replies > 0 ? { thread: { replies, last: at + 60_000, people: ["win", "jow"] } } : {}),
   }
-}
-
-export function comment({
-  text = "Own rows read better in Numbers than nesting.",
-  from = "pixel",
-  quote = "Subtasks as their own rows",
-}: {
-  text?: string
-  from?: From
-  quote?: string
-} = {}): Comment {
-  return { m: message({ text, from, reactions: false }), text, quote }
 }
 
 export function compacted({

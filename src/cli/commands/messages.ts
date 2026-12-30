@@ -50,6 +50,7 @@ import {
   wentTo,
   type ChannelState,
 } from "@kiwi/core/state.ts";
+import { unlessOutside } from "@kiwi/core/state/rooms.ts";
 import { bareHandleNote } from "../handles.ts";
 import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
 import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts";
@@ -428,7 +429,9 @@ export const messageCommands: Record<string, Command> = {
       const ids = [...new Set([...(task !== undefined ? [task] : []), ...(holds ?? [])])];
       const decidedBefore = (state: ChannelState, messages: readonly Message[]) => {
         for (const { ask, answer } of decidedOnWork(state, messages, ids))
-          out(`decided before on this work: #${ask.seq} ${ask.from}: ${firstLine(asKept(ask, state).body)} → ${answer.from}: ${firstLine(asKept(answer, state).body)}`);
+          out(
+            `decided before on this work: #${ask.seq} ${unlessOutside(state, [ask, answer], s.me, `${ask.from}: ${firstLine(asKept(ask, state).body)} → ${answer.from}: ${firstLine(asKept(answer, state).body)}`)}`,
+          );
       };
       const sameWork = (seq: number, to: readonly string[]) =>
         Effect.gen(function* () {
@@ -437,7 +440,7 @@ export const messageCommands: Record<string, Command> = {
           decidedBefore(state, messages);
           for (const a of asksOnSameWork(state, s.me, to, ids).filter((x) => x.seq !== seq)) {
             const shared = ids.filter((id) => a.task === id || a.holds?.includes(id)).map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
-            out(`also open on ${shared.join(", ")}: #${a.seq} ${a.from} → ${a.to?.join(", ")}: ${firstLine(a.body)}`);
+            out(`also open on ${shared.join(", ")}: #${a.seq} ${unlessOutside(state, [a], s.me, `${a.from} → ${a.to?.join(", ")}: ${firstLine(a.body)}`)}`);
             out(`  if it's the same decision, close yours: kiwi ask-human --close ${seq} "same as #${a.seq}"`);
           }
         });
@@ -458,7 +461,7 @@ export const messageCommands: Record<string, Command> = {
         const open = openAsksOnWork(state, ids).find((a) => a.seq !== re);
         if (open) {
           const shared = ids.filter((id) => open.task === id || open.holds?.includes(id)).map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
-          out(`already open on ${shared.join(", ")}: #${open.seq} ${open.from} → ${open.to?.join(", ")}: ${firstLine(open.body)}`);
+          out(`already open on ${shared.join(", ")}: #${open.seq} ${unlessOutside(state, [open], s.me, `${open.from} → ${open.to?.join(", ")}: ${firstLine(open.body)}`)}`);
           return yield* die(
             `one open decision per task: if it's the same question, wait for #${open.seq}'s answer; if it's another one on the same work, send it again with --also and it joins #${open.seq}'s card in Needs you`,
           );
