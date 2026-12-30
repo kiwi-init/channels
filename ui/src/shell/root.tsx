@@ -12,7 +12,7 @@ import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
-import { Palette } from "~/palette/palette"
+import "~/styles/palette.css"
 import { Content } from "~/shell/content"
 import { opening } from "~/shell/opening"
 import { useLimitHit } from "~/usage/store"
@@ -34,6 +34,7 @@ const EnrollDialog = later(() => import("~/settings/enroll").then((m) => m.Enrol
 const JoinDialog = later(() => import("~/start/join").then((m) => m.JoinDialog))
 const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRoomDialog))
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
+const Palette = later(() => import("~/palette/palette").then((m) => m.Palette))
 const Welcome = later(() => import("~/start/welcome").then((m) => m.Welcome))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
 const Frame = later(() => import("~/shell/frame").then((m) => m.Frame))
@@ -214,7 +215,11 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
             <EnrollDialog />
           </Suspense>
         )}
-        {!v2 && <PaletteOnce />}
+        {!v2 && (
+          <Suspense fallback={null}>
+            <PaletteOnce />
+          </Suspense>
+        )}
         <MenusOnce />
         <ImageViewsOnce />
         <Toasts toasts={toasts} onDismiss={dismissToast} />
