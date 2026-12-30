@@ -7,7 +7,7 @@
 use kiwi_core::harness_inventory::Row;
 use kiwi_daemon::cmds::ops::inventory_in;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn script(dir: &Path, name: &str, body: &str) {
     std::fs::create_dir_all(dir).unwrap();
@@ -32,13 +32,7 @@ fn finds_each_harness_with_its_version_and_lists_the_missing_ones() {
     std::fs::write(bins.join("gemini"), "not runnable").unwrap();
     script(&more, "agent", "echo '2026.01.02-abc123'");
 
-    let dirs = vec![
-        bins.clone(),
-        more.clone(),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-    ];
-    let rows = inventory_in(&dirs);
+    let rows = inventory_in(&[bins.clone(), more.clone()]);
     assert_eq!(rows.len(), 11);
 
     let claude = row(&rows, "claude");
