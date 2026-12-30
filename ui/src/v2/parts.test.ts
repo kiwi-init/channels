@@ -184,6 +184,8 @@ describe("a sidebar row says what its dot and count show", () => {
   test("what needs you wins over unread, and the working count follows", () => {
     expect(sideLabel({ ...card, needsYou: 3, unread: 9, working: 2 })).toBe("kiwi, 3 need you, 2 working")
     expect(sideLabel({ ...card, unread: 4 })).toBe("kiwi, 4 unread")
+    expect(sideLabel({ ...card, unread: "some" })).toBe("kiwi, new messages")
+    expect(sideLabel({ ...card, needsYou: 3, unread: "some" })).toBe("kiwi, 3 need you")
   })
   test("an offline orchestrator is said by name", () => {
     expect(sideLabel({ ...card, lead: "off" })).toBe("kiwi, atlas is offline")

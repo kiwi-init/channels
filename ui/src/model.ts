@@ -636,7 +636,7 @@ export interface ChannelTile {
   title: string
   icon?: string
   state: "member" | "waiting" | "gone"
-  unread: number
+  unread: number | "some"
   needsYou: number
   last: number
   muted?: true

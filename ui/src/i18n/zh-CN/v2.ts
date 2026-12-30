@@ -378,6 +378,7 @@ export default {
   "v2.side.read.one": "已标为已读",
   "v2.side.read.many": "已将 {count} 个频道标为已读",
   "v2.side.read.all": "全部标为已读",
+  "v2.side.new": "有新消息",
   "v2.side.unread": "{count} 条未读",
   "v2.lead.listening": "在听",
   "v2.lead.asleep": "休眠 · 你发消息时唤醒",
