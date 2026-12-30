@@ -1,6 +1,7 @@
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
 import { crewOf, type Crew } from "~/crew"
 import { t } from "~/i18n/i18n"
+import { needsYou } from "~/specs/read"
 import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
@@ -154,12 +155,10 @@ export interface SpecGroups {
   resolved: Spec[]
 }
 
-const waitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
-
 export function specGroupsOf(channel: Pick<Channel, "specs">): SpecGroups {
   const all = [...(channel.specs ?? [])].sort((a, b) => b.at - a.at)
-  const needs = all.filter(waitsOnYou)
-  const rest = all.filter((s) => !waitsOnYou(s))
+  const needs = all.filter(needsYou)
+  const rest = all.filter((s) => !needsYou(s))
   return {
     needs,
     working: rest.filter((s) => s.stage === "working" || s.stage === "draft" || s.stage === "delivered" || (s.stage === "queued" && !!s.planner)),
