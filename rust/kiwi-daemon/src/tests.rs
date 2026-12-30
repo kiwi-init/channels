@@ -1309,14 +1309,14 @@ fn an_owners_key_outlives_a_relay_that_forgot_the_channel_and_comes_back_when_as
         let before = kept();
         let ask = async |path: &[&str], args: Value| Client::new(h).await.cmd(path, args, h).await;
 
-        let owner = ask(&["status"], json!({ "channel": "away", "as": "boss" })).await;
+        let owner = ask(&[], json!({ "channel": "away", "as": "boss" })).await;
         let why = owner["error"].as_str().unwrap();
         assert!(why.contains("nothing was deleted here"), "{why}");
         assert!(
             why.contains("`kiwi leave --here -c away --as boss`"),
             "{why}"
         );
-        let agent = ask(&["status"], json!({ "channel": "away", "as": "ann" })).await;
+        let agent = ask(&[], json!({ "channel": "away", "as": "ann" })).await;
         let why = agent["error"].as_str().unwrap();
         assert!(why.contains("The owner's key of \"away\" stays"), "{why}");
         assert!(!has_key(h, "away", "ann") && has_key(h, "away", "boss"));
@@ -1349,7 +1349,7 @@ fn an_owners_channel_is_not_set_aside_while_its_relay_has_it() {
     on_the_daemons_stack(async || {
         let refuses: Reply = |_| {
             Some(
-                "HTTP/1.1 403 Forbidden\r\ncontent-length: 33\r\nconnection: close\r\n\r\n{\"error\":\"no\",\"tag\":\"Forbidden\"}",
+                "HTTP/1.1 403 Forbidden\r\ncontent-length: 32\r\nconnection: close\r\n\r\n{\"error\":\"no\",\"tag\":\"Forbidden\"}",
             )
         };
         let home = tempfile::tempdir().unwrap();
