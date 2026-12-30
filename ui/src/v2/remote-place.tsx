@@ -10,7 +10,7 @@ import { RemoteFolder, useOthers } from "~/v2/remote-folder"
 
 const HERE = "here"
 
-export function placeWords(place: Place | null, others: readonly { id: string; label: string }[]): string {
+function placeWords(place: Place | null, others: readonly { id: string; label: string }[]): string {
   if (!place) return t("v2.there.place.none")
   const folder = folderName(place.folder)
   if (place.on === undefined) return t("v2.there.place.here", { folder })

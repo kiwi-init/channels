@@ -34,7 +34,7 @@ const WHY: Record<RemoteRefusal | "not-registered" | "busy" | "no-answer", Key> 
   busy: "v2.there.why.busy",
 }
 
-export function thereWhy(got: { detail: string; why?: string }): string {
+function thereWhy(got: { detail: string; why?: string }): string {
   const key = got.why && got.why in WHY ? WHY[got.why as keyof typeof WHY] : undefined
   return key ? t(key) : got.detail
 }

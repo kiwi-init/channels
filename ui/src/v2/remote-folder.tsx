@@ -35,7 +35,7 @@ export function useOthers(): { id: string; label: string }[] {
   return otherComputers(app.account?.computers ?? [])
 }
 
-export const under = (path: string, name: string): string => {
+const under = (path: string, name: string): string => {
   const slash = path.includes("\\") ? "\\" : "/"
   return path.endsWith(slash) ? path + name : path + slash + name
 }

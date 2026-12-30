@@ -21,7 +21,7 @@ export interface RemoteHere {
   online: boolean;
 }
 
-export const REMOTE_REFUSALS = ["off", "folder", "taken", "invite", "harness", "unknown", "stale", "bad-args", "not-allowed", "reused", "unknown-verb"] as const;
+const REMOTE_REFUSALS = ["off", "folder", "taken", "invite", "harness", "unknown", "stale", "bad-args", "not-allowed", "reused", "unknown-verb"] as const;
 export type RemoteRefusal = (typeof REMOTE_REFUSALS)[number];
 
 export const isRemoteRefusal = (v: unknown): v is RemoteRefusal => (REMOTE_REFUSALS as readonly unknown[]).includes(v);
