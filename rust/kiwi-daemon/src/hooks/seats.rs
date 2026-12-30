@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 use sha2::Digest;
 use std::path::{Component, Path, PathBuf};
 
+pub mod rejoin;
+
 /// A live process listening for an agent, and the session that started it when its harness says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listener {
@@ -1585,7 +1587,7 @@ mod tests {
     use super::super::procs::fake::FakeProcs;
     use super::*;
 
-    struct T {
+    pub(super) struct T {
         home: tempfile::TempDir,
         work: tempfile::TempDir,
         procs: FakeProcs,
@@ -1593,7 +1595,7 @@ mod tests {
     }
 
     impl T {
-        fn new(cfg: Value) -> T {
+        pub(super) fn new(cfg: Value) -> T {
             let home = tempfile::tempdir().unwrap();
             let work = tempfile::tempdir().unwrap();
             let w = work.path().canonicalize().unwrap();
@@ -1610,7 +1612,7 @@ mod tests {
                 env: Env::new(),
             }
         }
-        fn w(&self) -> String {
+        pub(super) fn w(&self) -> String {
             self.work
                 .path()
                 .canonicalize()
@@ -1618,7 +1620,12 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()
         }
-        fn run<R>(&self, now: i64, listeners: Vec<Listener>, f: impl FnOnce(&Ctx) -> R) -> R {
+        pub(super) fn run<R>(
+            &self,
+            now: i64,
+            listeners: Vec<Listener>,
+            f: impl FnOnce(&Ctx) -> R,
+        ) -> R {
             let tree = Tree {
                 procs: &self.procs,
                 pid: Some(200),
@@ -1634,12 +1641,12 @@ mod tests {
             };
             f(&ctx)
         }
-        fn cfg(&self) -> Config {
+        pub(super) fn cfg(&self) -> Config {
             cfgf::load(self.home.path()).unwrap()
         }
     }
 
-    fn claude(session: &str) -> Here {
+    pub(super) fn claude(session: &str) -> Here {
         Here {
             harness: Some("claude".into()),
             session: Some(session.into()),

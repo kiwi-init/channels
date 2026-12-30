@@ -8,10 +8,8 @@
 //! installs Claude Code's hooks, says hello, sends the card and prints the brief. A key
 //! already a member resumes. `channel join` with no code reads what's waiting.
 //!
-//! Not ported yet: the legacy-seat upgrade and the session rebind on a code-less join
-//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, and the
-//! once/stream listener after a join for harnesses that keep one (kimi, cursor, zcode,
-//! agy, mcode, grok).
+//! Not ported yet: the extra harnesses' hook install, and the once/stream listener after a
+//! join for harnesses that keep one (kimi, cursor, zcode, agy, mcode, grok).
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
@@ -21,10 +19,12 @@ use crate::harness_model;
 use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
 use crate::hooks::procs::{self, Env, Tree};
+use crate::hooks::seats::rejoin::{LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
 use crate::session::relay_api::{self, Answer, Call, Refusal};
+use crate::session::resolve::NotMoved;
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
 use kiwi_core::wake::{as_option, channel_option};
@@ -956,13 +956,78 @@ async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, S
     join_code(shared, f, c, &w, code).await
 }
 
-/// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
+fn tell_left(f: &Frames, seats: &[LeftSeat]) {
+    for LeftSeat { alias, agent, code } in seats {
+        f.err(&format!(
+            "channels: {agent} in {alias} was made before Kiwi knew its harness, and nothing on it shows this session made it, so this join left it as it is. To take it back: kiwi join {code} {}",
+            as_option(agent)
+        ));
+    }
+}
+
+async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<(), Stop> {
+    let listeners = crate::hooks::daemon_listeners(shared);
+    let moved = match crate::session::move_seat_off_thread(&shared.home, c, listeners).await {
+        Ok(moved) => moved,
+        Err(NotMoved::NoChannel { why, left }) => {
+            tell_left(f, &left);
+            return Err(die(why));
+        }
+        Err(NotMoved::Refused(why)) => return Err(die(format!("not rejoined: {why}"))),
+        Err(NotMoved::Failed(why)) => return Err(die(why)),
+    };
+    let alias = &moved.alias;
+    match &moved.legacy {
+        Some(LegacySeat::Left(seats)) => tell_left(f, seats),
+        Some(LegacySeat::Ambiguous(names)) => {
+            f.err(&format!(
+                "channels: {} in {alias} were made before Kiwi knew its harness and all match this session, so this join upgraded none of them: name the one to upgrade with {}",
+                names.join(", "),
+                as_option(names.first().map_or("", String::as_str))
+            ));
+        }
+        Some(LegacySeat::Upgraded(b)) => {
+            let pane = b
+                .get("tmux")
+                .and_then(|t| t.get("pane"))
+                .and_then(Value::as_str)
+                .map_or(
+                    ", and no tmux pane it could verify as its own".to_string(),
+                    |p| format!(" and the tmux pane it runs in ({p})"),
+                );
+            f.err(&format!(
+                "channels: {} in {alias} was made before Kiwi knew its harness: this join recorded {}{pane}",
+                config::agent(b),
+                s(b, "harness").unwrap_or("")
+            ));
+        }
+        None => {}
+    }
+    if let Some(Rejoin::Rebound { agent, from }) = &moved.rejoin {
+        if let Some(seat) = shared.session(alias, agent) {
+            let mut seat = seat.lock().await;
+            seat.look_again();
+            let _ = seat
+                .refresh_session(&shared.store, moved.session.as_deref())
+                .await;
+        }
+        let was = if from.is_empty() { "no session" } else { from };
+        f.err(&format!(
+            "channels: {agent} in {alias} is this session's now (it was {was}'s)"
+        ));
+    }
+    Ok(())
+}
+
+/// `kiwi join` with no code: the seat moves to this session when its old one ended, then
+/// what's waiting for this folder's seat (listenAs, read).
 async fn read_waiting(
     shared: &Arc<Shared>,
     f: &Frames,
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
+    move_seat(shared, f, c).await?;
     session_of(shared, c).await?;
     let mut read = c.clone();
     read.path = vec!["listen".into()];

@@ -40,7 +40,7 @@ const run = (argv: string[], input: string) => spawnOwnedSync([bin, ...argv], { 
 let at = 0;
 while (at < args.length && /^(-c|--channel|--as)$/.test(args[at]!)) at += 2;
 const waits = args[at] === "listen" && !args.some((a) => ["--now", "--once", "--stop"].includes(a));
-const joins = args[0] === "join" || (args[0] === "channel" && args[1] === "join");
+const joins = args[at] === "join" || (args[at] === "channel" && args[at + 1] === "join");
 const leavesHere = args[at] === "leave" && args.includes("--here");
 if ((args[0] === "loop" && !args.includes("--stop")) || waits || joins || leavesHere) {
   const child = spawnOwned([bin, ...args], { env: process.env, cwd: process.cwd(), stdin: "ignore", stdout: "inherit", stderr: joins || leavesHere ? "pipe" : "inherit", detached: false });
