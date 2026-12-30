@@ -34,7 +34,7 @@ async function drive(keysJs: string, relay: string): Promise<string> {
         made.access = m.how?.access;
       }
       say({ to: "host", m: { type: "done", id: m.id, settled: !!made } });
-      if (m.type === "save" || m.type === "forget" || m.type === "settle") say({ to: "host", m: { type: "seats", relay, seats, person: null, mine: [] } });
+      if (m.type === "save" || m.type === "forget" || m.type === "settle") say({ to: "host", m: { type: "seats", relay, seats, person: null, mine: [], signedOut: false } });
       return;
     }
     if (d.from === "port" && d.data && "id" in d.data) waiting.get(d.data.id)?.answer(d.data);
@@ -60,7 +60,7 @@ async function drive(keysJs: string, relay: string): Promise<string> {
       });
       say({ to: "port", port: 1, data: { id, ...data } });
     });
-  say({ to: "host", m: { type: "init", relay, dir, seats: [], person: null, mine: [] } });
+  say({ to: "host", m: { type: "init", relay, dir, seats: [], person: null, mine: [], signedOut: false } });
   say({ to: "host", m: { type: "port" }, port: 1 });
   try {
     const made = await ask<{ code: string }>({ op: "create", name: "probe", token: null, me: { name: "Probe" } });

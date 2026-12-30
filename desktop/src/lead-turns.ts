@@ -23,19 +23,13 @@ import { EVENT_OPS_VERSION, PROTOCOL_VERSION, type ImageAttachment } from "@kiwi
 import { DaemonReplied, daemonAsk, daemonHello } from "./daemon-client.ts";
 import { asker, otherMachine } from "./ipc/machines.ts";
 import { askOnLine, closeLines, LineClosed } from "./machine-line.ts";
-import { personSigner, store } from "./store.ts";
+import { leaveRelay, personSigner, signedOut, store } from "./store.ts";
 
 const TURN_MS = 15_000;
 
 type Subject = { op: "submit" | "withdraw"; id: string; digest: string } | { op: "read"; nonce: string };
 
 export const digestOf = (payload: object): string => createHash("sha256").update(canonical(payload)).digest("hex");
-
-let left = false;
-
-export const signedInAgain = (): void => void (left = false);
-
-const signedOut = (): boolean => store.github?.token === "" || (left && !store.github);
 
 const newNonce = (): string => crypto.randomUUID().replaceAll("-", "");
 
@@ -110,7 +104,7 @@ async function sayWhichApp(held: unknown): Promise<boolean> {
 }
 
 export async function forgetThisApp(): Promise<void> {
-  left = true;
+  leaveRelay();
   closeLines();
   await daemonAsk("turn-app", { app: null }, TURN_MS);
 }

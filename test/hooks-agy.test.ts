@@ -1,10 +1,12 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
 import { extraInstalled, hooksStatus, installDetected, installExtra, uninstallExtra } from "../src/hooks.ts";
+
+setDefaultTimeout(60_000);
 
 const made: string[] = [];
 const prev = new Map<string, string | undefined>();

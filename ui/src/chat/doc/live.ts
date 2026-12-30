@@ -17,7 +17,7 @@ import { afterUploads, startUpload, uploading } from "~/chat/doc/uploads"
 import { postFinished, type Finished, type Posting } from "~/chat/doc/post"
 import { t } from "~/i18n/i18n"
 import { noteTyping, tracingTyping } from "~/kit/typing-hook"
-import type { BlockFiles } from "~/model"
+import type { BlockFiles, Held, Lent, Upload } from "~/model"
 
 export interface Shared {
   doc: Y.Doc
@@ -29,12 +29,19 @@ export type OpenDoc = (th: string | null, on: (e: DocEvent) => void) => PipeIn
 
 export type FindDoc = () => Promise<string | null>
 
+interface More {
+  held?: string
+  box?: Lent
+}
+
 export interface Poster {
   me: string
-  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles) => Promise<boolean>
+  post: (text: string, block: DocBlockRef, reply?: { re: number; quote?: string }, media?: BlockFiles, more?: More) => Promise<boolean>
   posted?: (block: string) => boolean
-  waits?: (text: string, block: string, reply?: { re: number; quote?: string }, media?: BlockFiles) => () => void
+  waits?: (text: string, block: string, reply?: { re: number; quote?: string }, media?: BlockFiles, more?: More & { uploads?: readonly Upload[] }) => Held | undefined
 }
+
+const moreOf = (held: Held | undefined, box: Lent | undefined): More => ({ ...(held ? { held: held.id } : {}), ...(box === undefined ? {} : { box }) })
 
 interface Changed {
   added: number[]
@@ -77,7 +84,7 @@ export class LiveDoc implements Shared {
   private readonly moved = new Map<string, string>()
   private moveTo: { from: string; to: string } | null = null
   private readonly waiting = new Set<() => void>()
-  private readonly unposted: { b: Finished; failed: () => void; drop: () => void }[] = []
+  private readonly unposted: { b: Finished; failed: () => void; more: More }[] = []
   private readonly posting: Posting | null
   private readonly floorOff: () => void
 
@@ -237,8 +244,7 @@ export class LiveDoc implements Shared {
       case "Open":
         this.opened = e.th
         for (const u of this.unposted.splice(0)) {
-          u.drop()
-          this.post(u.b, u.failed)
+          this.post(u.b, u.failed, u.more)
         }
         return
       case "Update":
@@ -263,25 +269,30 @@ export class LiveDoc implements Shared {
         this.pipe = null
         this.gaveUp = true
         this.onFail(whyNot(e.error))
-        for (const u of this.unposted.splice(0)) {
-          u.drop()
-          u.failed()
-        }
+        for (const u of this.unposted.splice(0)) u.failed()
         return this.isNowReady()
     }
   }
 
-  say(text: string, reply: { re: number; quote?: string } | null, back: (text: string) => void, media?: Promise<readonly BlockMedia[]>): boolean {
+  say(
+    text: string,
+    reply: { re: number; quote?: string } | null,
+    back: (text: string) => void,
+    media?: Promise<readonly BlockMedia[]>,
+    more: { uploads?: readonly Upload[]; box?: Lent } = {}
+  ): boolean {
     if (!this.poster || this.gaveUp || this.dead || writerFloor(this.doc) > DOC_LEVEL) return false
     const { id } = newBlock(this.doc, "text", this.poster.me, text)
     markPosted(this.doc, id)
-    const re = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : {}
+    const answered = reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : undefined
+    const held = media && this.poster.waits?.(text, id, answered, undefined, more)
     const failed = (): void => {
       if (!this.dead) removeBlock(this.doc, id)
-      back(text)
+      if (held) void held.giveBack(t("chat.message.not.sent"), () => back(text))
+      else back(text)
     }
     if (!media) {
-      this.post({ id, text, ...re }, failed)
+      this.post({ id, text, ...answered }, failed, moreOf(undefined, more.box))
       return true
     }
     const done = startUpload(id)
@@ -297,21 +308,21 @@ export class LiveDoc implements Shared {
                 blocksOf(this.doc)
                   .find((b) => b.id === id)
                   ?.text.trim() ?? text,
-              ...re,
+              ...answered,
             },
-            failed
+            failed,
+            moreOf(held, more.box)
           )
         },
         () => {
-          if (this.dead) return
-          failed()
+          if (!this.dead) failed()
         }
       )
       .finally(done)
     return true
   }
 
-  private post(b: Finished, failed: () => void = () => giveBackBlock(b.id, this.channel)): void {
+  private post(b: Finished, failed: () => void = () => giveBackBlock(b.id, this.channel), more: More = {}): void {
     if (!this.poster || this.dead) return
     if (this.gaveUp) return failed()
     const media = filesOf(this.doc, b.id)
@@ -319,11 +330,16 @@ export class LiveDoc implements Shared {
     const reply = b.re ? { re: b.re, ...(b.quote ? { quote: b.quote } : {}) } : undefined
     const files = media.imgs.length || media.files.length ? media : undefined
     if (this.opened === null) {
-      this.unposted.push({ b, failed, drop: this.poster.waits?.(text, b.id, reply, files) ?? (() => {}) })
+      const held = this.poster.waits?.(text, b.id, reply, files, more)
+      const back = (): void => {
+        if (held && held.id !== more.held) void held.giveBack(t("chat.message.not.sent"), failed)
+        else failed()
+      }
+      this.unposted.push({ b, failed: back, more: held ? moreOf(held, more.box) : more })
       return
     }
     void this.poster
-      .post(text, { th: this.opened, id: b.id }, reply, files)
+      .post(text, { th: this.opened, id: b.id }, reply, files, more)
       .then((went) => {
         if (!went) failed()
       })

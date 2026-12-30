@@ -1,8 +1,11 @@
 import { t } from "~/i18n/i18n"
 
+export class BackInBox extends Error {}
+
 const FINAL = /^(?:BadRequest|TooLarge|ReadOnly|Denied|Forbidden)$/
 
 export function refusal(err: unknown): string | null {
+  if (err instanceof BackInBox) return err.message
   if (typeof err !== "object" || err === null || !("_tag" in err)) return null
   const message = "message" in err && typeof err.message === "string" ? err.message : t("live.refused.relay")
   if (err._tag === "Rejected") return message

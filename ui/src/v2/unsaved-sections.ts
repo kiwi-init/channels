@@ -6,6 +6,7 @@ import { store } from "~/live/value"
 import type { Channel } from "~/model"
 import type { ChannelTab } from "~/nav"
 import { caughtUp, type Draft, drafts, keeper, unsaved } from "~/v2/kept-words"
+import { NEW_ROLE, newRoles } from "~/v2/role-draft"
 import { type ScheduleDraft, scheduleDrafts, settled, unsavedSchedule } from "~/v2/schedule-drafts"
 
 export interface NewNote {
@@ -52,6 +53,17 @@ export function scheduleSeen(code: string, sent: Schedule, wait = SEEN_MS): Prom
     const now = scheduleNow(code, sent.name)
     return !!now && scheduleText(now) === text
   }
+  return until(there, wait)
+}
+
+export function factNow(code: string, key: string): string | null | undefined {
+  const now = open.get()
+  return now?.code === code ? (now.facts?.find((f) => f.key === key)?.value ?? null) : undefined
+}
+
+export const factSeen = (code: string, key: string, text: string | null): Promise<boolean> => until(() => factNow(code, key) === text, SEEN_MS)
+
+function until(there: () => boolean, wait: number): Promise<boolean> {
   if (there()) return Promise.resolve(true)
   return new Promise((done) => {
     const end = (seen: boolean) => {
@@ -79,19 +91,20 @@ function catchUp(code: string, notes: readonly MemoryNote[], goal: string): void
   }
 }
 
-export function catchUpOn({ code, facts, goal, loading }: Pick<Channel, "code" | "facts" | "goal" | "loading">): void {
+export function catchUpOn({ code, facts, goal, loading, behind }: Pick<Channel, "code" | "facts" | "goal" | "loading" | "behind">): void {
   if (loading) return showing(null)
   showing({ code, facts })
+  if (behind) return
   if (drafts.in(code).size) catchUp(code, notesOf(facts), goal ?? "")
   if (scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
 }
 
 export function useCatchUp(channel: Channel | null): void {
-  const { code, facts, goal, loading } = channel ?? {}
+  const { code, facts, goal, loading, behind } = channel ?? {}
   useEffect(() => {
-    if (code !== undefined) catchUpOn({ code, facts, goal, loading })
+    if (code !== undefined) catchUpOn({ code, facts, goal, loading, behind })
     return () => showing(null)
-  }, [code, facts, goal, loading])
+  }, [code, facts, goal, loading, behind])
 }
 
 export function useUnsavedSections(channel: Channel): ReadonlySet<ChannelTab> {
@@ -99,11 +112,13 @@ export function useUnsavedSections(channel: Channel): ReadonlySet<ChannelTab> {
   const kept = drafts.useIn(code)
   const note = newNotes.useIn(code).get(NEW_NOTE)
   const schedules = scheduleDrafts.useIn(code)
+  const role = newRoles.useIn(code).get(NEW_ROLE)
   return useMemo(() => {
     const marks = new Set<ChannelTab>()
     if (youOwn && unsaved(kept.get(GOAL), goal ?? "")) marks.add("overview")
     if ((youOwn || youTrusted) && (note?.name.trim() || note?.text.trim() || (kept.size && unsavedNotes(kept, notesOf(facts)).length))) marks.add("memory")
     if ((youOwn || youTrusted) && schedules.size && unsavedSchedules(schedules, schedulesIn(facts)).length) marks.add("schedules")
+    if ((youOwn || youTrusted) && role?.text.trim()) marks.add("routing")
     return marks
-  }, [kept, note, schedules, facts, goal, youOwn, youTrusted])
+  }, [kept, note, schedules, role, facts, goal, youOwn, youTrusted])
 }

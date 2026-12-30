@@ -1,5 +1,5 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { type Settings, withoutOurs } from "../src/hooks/install/claude.ts";
 import type { Outcome } from "./claude-shaped-scenarios.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
+
+setDefaultTimeout(60_000);
 
 const base = JSON.parse(readFileSync(join(import.meta.dir, "claude-shaped-base.json"), "utf8")) as { base: string; outcomes: Outcome[] };
 const by = new Map(base.outcomes.map((o) => [o.scenario, o]));

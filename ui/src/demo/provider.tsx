@@ -17,6 +17,7 @@ import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
 import { withMarkdownNodes } from "~/demo/markdown-nodes.ts"
+import { attached } from "~/chat/drafts"
 import { withSigns } from "~/demo/signs"
 import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
@@ -1048,7 +1049,10 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       channels,
       prefs,
       seq: 1000,
-      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com", here: true }],
+      unmade: [
+        { code: "plans", title: "plans", relay: "https://relay.example.com", here: true },
+        { code: "sketches", title: "sketches", relay: "https://relay.example.com", here: true, unanswered: true },
+      ],
       aside: [
         { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
         { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
@@ -1233,6 +1237,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
     const built: Actions = {
       send: (code, where, text, opts) => {
+        if (opts?.box !== undefined) attached.sent(opts.box.key)
         let sent = 0
         edit(code, (c, seq) => {
           sent = seq
@@ -1730,6 +1735,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => c.code !== code) }))
         return true
       },
+      finishCreating: async () => setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => !c.unanswered) })),
       bringBack: async (code) => {
         setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
         return true

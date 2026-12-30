@@ -9,6 +9,7 @@ import { postDevicesNow } from "~/live/devices"
 import { endSignIn, signInTurn } from "~/live/sign-in"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
+import { forgetUnsent, leaveUnsent } from "~/live/unsent"
 import { forgetKeptWords } from "~/v2/kept-words"
 import type { KeptAgent, LaunchedAgent } from "~/model"
 
@@ -278,13 +279,21 @@ export async function signOut(): Promise<void> {
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
   const turn = await stopGithub()
   endSignIn()
-  await b.signOut()
+  const stay = await leaveUnsent()
+  try {
+    await b.signOut()
+  } catch (err) {
+    // Still signed in: what waits to go out stays.
+    stay()
+    throw err
+  }
   if (latest === turn) {
     github.set(null)
     if (githubGate.get() === "signed-in") githubGate.set("needed")
   }
   forgetAccount()
   forgetKeptWords()
+  void forgetUnsent()
   announce(t("live.account.signed.out"))
   await showWhatIsLinked(turn)
 }

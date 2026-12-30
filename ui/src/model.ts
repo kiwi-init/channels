@@ -468,6 +468,8 @@ export interface Message {
   pending?: boolean
   failed?: string
   unsure?: true
+  lostImages?: "choice" | "unwritten"
+  preparing?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string
@@ -856,8 +858,21 @@ export interface Sign {
   ask?: { to: string; name: string; about: string }
 }
 
+export interface Lent {
+  key: string
+  files?: number
+}
+
+export interface Held {
+  id: string
+  giveBack: (why: string, place: () => void) => Promise<void>
+}
+
 export interface SendExtras {
   replyTo?: number
+  replyId?: string
+  held?: string
+  box?: Lent
   inThread?: number
   side?: true
   images?: Upload[]
@@ -879,7 +894,7 @@ export interface Folder {
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
-  holdLine?(code: string, where: Where, text: string, opts: SendExtras): () => void
+  holdLine?(code: string, where: Where, text: string, opts: SendExtras): Held | undefined
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void
@@ -963,6 +978,7 @@ export interface Actions {
   setAside(code: string): Promise<AsideAnswer>
   bringBack(code: string): Promise<boolean>
   deleteUnmade(code: string): Promise<boolean>
+  finishCreating(): Promise<void>
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
@@ -1085,6 +1101,7 @@ export interface AsideChannel {
   title: string
   relay: string
   here: boolean
+  unanswered?: true
 }
 
 export interface App {

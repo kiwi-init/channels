@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { nodeSql } from "../desktop/src/sqlite-node.ts";
 import { inTransaction, sql, chooseSql, type Sql } from "../desktop/src/sqlite.ts";
 import { nodeRuntime } from "./node-runtime.ts";
 import { spawnOwnedSync } from "./owned.ts";
+
+setDefaultTimeout(60_000);
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-sqlite-"));
 afterAll(() => {

@@ -27,7 +27,7 @@ function start() {
       workers.push(w);
       return w;
     },
-    init: () => ({ type: "init", relay: "https://relay.invalid", dir, seats: [], person: null, mine: [] }),
+    init: () => ({ type: "init", relay: "https://relay.invalid", dir, seats: [], person: null, mine: [], signedOut: false }),
     answer: (_m, done) => done(),
     trouble: () => {},
     toPage: (f) => void frames.push(f),

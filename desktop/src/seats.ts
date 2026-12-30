@@ -78,15 +78,20 @@ export const STILL_MAKING = "you made this channel in this app and it isn't fini
 
 export const isMaking = (c: ChannelIdentityView): boolean => !!c.creating && !c.access;
 
-export type Settled = { kind: "made"; pk: string; relay: string; access: ChannelAccess } | { kind: "unmade"; pk: string; relay: string } | { kind: "drop" };
+export type Settled =
+  | { kind: "made"; pk: string; relay: string; access: ChannelAccess }
+  | { kind: "unmade"; pk: string; relay: string }
+  | { kind: "unanswered"; pk: string; relay: string }
+  | { kind: "drop" };
 
 export function settleSeat(stored: ChannelIdentityView[], code: string, how: Settled, relay: string): ChannelIdentityView[] | null {
   const seat = stored.find((c) => c.code === code && isMaking(c));
   if (!seat) return null;
   if (how.kind === "drop") return seat.unmade ? stored.filter((c) => c !== seat) : null;
   if (seat.pk !== how.pk || (seat.relay ?? relay) !== how.relay) return null;
-  if (how.kind === "unmade") return stored.map((c) => (c === seat ? { ...seat, unmade: true } : c));
-  return acceptSeat(stored, { ...omit(seat, "creating", "unmade"), access: how.access });
+  if (how.kind === "unanswered") return seat.unmade ? null : stored.map((c) => (c === seat ? { ...seat, unanswered: true } : c));
+  if (how.kind === "unmade") return stored.map((c) => (c === seat ? { ...omit(seat, "unanswered"), unmade: true } : c));
+  return acceptSeat(stored, { ...omit(seat, "creating", "unmade", "unanswered"), access: how.access });
 }
 
 export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentityView, approvedRequest?: string): ChannelIdentityView[] {

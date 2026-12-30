@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 
+import { moveOver, ownKey } from "~/chat/box-key"
 import { store } from "~/live/value"
 
 export type Stashed = { text: string; at: number }
@@ -23,24 +24,30 @@ function read(): Stashes {
   try {
     const got: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}")
     if (typeof got !== "object" || got === null) return {}
-    return Object.fromEntries(
-      Object.entries(got).flatMap(([k, v]: [string, unknown]) => {
+    const all: Stashes = Object.fromEntries(
+      Object.entries(got).flatMap(([was, v]: [string, unknown]) => {
+        const k = ownKey(was)
         const list = Array.isArray(v) ? v.filter(isStashed).slice(0, KEEP) : []
-        return list.length ? [[k, list]] : []
+        return k !== null && list.length ? [[k, list]] : []
       })
     )
+    if (Object.keys(got).some((key) => ownKey(key) !== key)) moveOver(localStorage, KEY, () => keep(all))
+    return all
   } catch {
     // Storage can be off or hold junk: start with no stashes.
     return {}
   }
 }
 
-function keep(all: Stashes): void {
-  if (STASH_SHOT) return
+function keep(all: Stashes): boolean {
+  if (STASH_SHOT) return true
   try {
-    localStorage.setItem(KEY, JSON.stringify(all))
+    if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all))
+    else localStorage.removeItem(KEY)
+    return true
   } catch {
     // Storage can be off or full: the stash lasts until the window reloads.
+    return false
   }
 }
 

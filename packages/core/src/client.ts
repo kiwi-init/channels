@@ -267,8 +267,8 @@ export class Channel {
    * the same key, e.g. after the config was lost): nothing new is granted.
    * Throws a RelayError 403 when the key isn't a member.
    */
-  static resume(relay: string, code: string, id: Identity): Promise<ChannelAccess> {
-    return run(Channel.fx.resume(relay, code, id));
+  static resume(relay: string, code: string, id: Identity, signal?: AbortSignal): Promise<ChannelAccess> {
+    return run(Channel.fx.resume(relay, code, id), signal);
   }
 
   /** Fetch this member's wrapped keys (after a rotation) and unwrap them. */
