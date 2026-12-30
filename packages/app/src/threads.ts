@@ -54,13 +54,14 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
   if (Object.entries(updates).every(([k, v]) => (was[k] ?? 0) >= v)) return;
   const next = { ...was };
   for (const [k, v] of Object.entries(updates)) next[k] = Math.max(next[k] ?? 0, v);
-  const entries = Object.entries(next).filter(([k]) => !k.startsWith(asideKey("")));
-  if (entries.length > SEEN_KEEP)
-    for (const [k] of entries
-      .filter(([k]) => k !== READ_FLOOR)
-      .sort((a, b) => a[1] - b[1])
-      .slice(0, entries.length - SEEN_KEEP))
-      delete next[k];
+  const all = Object.entries(next);
+  for (const entries of [all.filter(([k]) => !ofAsides(k)), all.filter(([k]) => ofAsides(k))])
+    if (entries.length > SEEN_KEEP)
+      for (const [k] of entries
+        .filter(([k]) => k !== READ_FLOOR)
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, entries.length - SEEN_KEEP))
+        delete next[k];
   seenCache.set(room, next);
   writeLater(seenKey(room), JSON.stringify(next));
   for (const l of seenListeners) l();
@@ -68,6 +69,7 @@ export function markSeenIn(room: string, updates: Record<string, number>): void 
 
 export const READ_FLOOR = "floor";
 export const asideKey = (agent: string): string => `aside:${agent}`;
+const ofAsides = (key: string): boolean => key.startsWith(asideKey(""));
 
 export const seenAt = (seen: Readonly<Record<string, number>>, key: string, unseen = 0): number => Math.max(seen[key] ?? unseen, seen[READ_FLOOR] ?? 0);
 
