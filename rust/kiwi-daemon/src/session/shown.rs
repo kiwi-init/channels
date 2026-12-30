@@ -57,6 +57,7 @@ pub(super) struct Looks {
     steps: BTreeMap<i64, Vec<StepLook>>,
     own: Vec<Own>,
     made: i64,
+    unprinted: BTreeSet<i64>,
 }
 
 #[derive(Default)]
@@ -200,7 +201,21 @@ impl Reads {
     }
 
     pub(super) fn looks(&self, key: &str) -> Looks {
-        self.counted().looks.get(key).cloned().unwrap_or_default()
+        let unprinted = self.unprinted_tasks(key);
+        let known = self.counted().looks.get(key).cloned().unwrap_or_default();
+        Looks { unprinted, ..known }
+    }
+
+    fn unprinted_tasks(&self, key: &str) -> BTreeSet<i64> {
+        let waiting = self.unprinted();
+        let reads = waiting.iter().flat_map(|(_, reads)| reads);
+        reads
+            .filter(|r| r.key == key)
+            .flat_map(|r| {
+                let looks = r.looks.iter().map(|(id, _)| *id);
+                looks.chain(r.step.iter().map(|(id, _)| *id))
+            })
+            .collect()
     }
 
     fn keep(
@@ -330,7 +345,12 @@ impl Looks {
             steps: BTreeMap::from([(task, vec![step])]),
             own: vec![],
             made: 0,
+            unprinted: BTreeSet::new(),
         }
+    }
+
+    pub(super) fn printed(&self, task: i64) -> bool {
+        !self.unprinted.contains(&task)
     }
 
     pub(super) fn any(&self, task: i64, started: i64) -> bool {

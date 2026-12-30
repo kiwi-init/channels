@@ -453,6 +453,15 @@ enum Known {
     Nothing,
 }
 
+impl Known {
+    fn printed(&self, task: i64) -> bool {
+        match self {
+            Known::Read { looks, .. } => looks.printed(task),
+            Known::Now | Known::Nothing => true,
+        }
+    }
+}
+
 fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
     let open = round_of(task);
     let read = match known {
@@ -460,6 +469,7 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
         Known::Now => open.clone(),
         Known::Read { looks, reads } => looks.round(task.id, *reads),
     };
+    let printed = known.printed(task.id);
     ev["seen"] = json!(seen_by(numbered, task));
     if !judges(&ev) || (open.is_none() && task.review.is_none()) {
         return Ok(ev);
@@ -474,7 +484,7 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
             ),
             None => format!("{id} has no review round open"),
         };
-        return Err(reread(SESSION, &what, task.id));
+        return Err(reread(SESSION, &what, task.id, printed));
     };
     ev["round"] = json!(round.n);
     if let Some(at) = round.at {
@@ -499,13 +509,14 @@ fn at_step(task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError
         Known::Now => open.map(|s| s.id.as_str()),
         Known::Read { looks, reads } => looks.landing_shown(task.id, *reads).flatten(),
     };
+    let printed = known.printed(task.id);
     if shown != open.map(|s| s.id.as_str()) {
         let id = task_id(task.id);
         let what = match open {
             Some(step) => format!("{id} is at step {} now", words_of(step)),
             None => format!("{id} has no landing step open now"),
         };
-        return Err(reread(SESSION, &what, task.id));
+        return Err(reread(SESSION, &what, task.id, printed));
     }
     if let Some(step) = shown {
         ev["step"] = json!(step);
@@ -545,8 +556,21 @@ pub(super) fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> Send
     })
 }
 
-pub(super) fn reread(who: &str, what: &str, task: i64) -> SendError {
+pub(super) fn never_printed(task: i64) -> String {
+    format!(
+        "Kiwi never heard that {} was printed here, so it doesn't count as read. This `kiwi` command is older than the running daemon, or its output was cut off: update `kiwi` first",
+        task_id(task)
+    )
+}
+
+pub(super) fn reread(who: &str, what: &str, task: i64, printed: bool) -> SendError {
     let id = task_id(task);
+    if !printed {
+        return rejected(format!(
+            "{what}, and nothing was sent. {}, then read {id} with `kiwi task show {id}` and decide again",
+            never_printed(task)
+        ));
+    }
     rejected(format!(
         "{what}. {who} read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
     ))
@@ -761,6 +785,7 @@ impl Session {
             let step = said.or_else(|| open.map(|s| s.id.as_str()));
             return step.map(str::to_string).ok_or_else(none_left);
         }
+        let mut printed = true;
         let read = match said {
             Some(_) => None,
             None => {
@@ -773,6 +798,7 @@ impl Session {
                     (Who::Loop, _) => open.map(|s| s.id.clone()),
                     (Who::Session { id: session, .. }, Started::After(reads)) => {
                         let looks = self.looks(store, session);
+                        printed = looks.printed(task.id);
                         let shown = looks.step_shown(task.id, reads).flatten();
                         shown.map(str::to_string)
                     }
@@ -796,11 +822,17 @@ impl Session {
             if endable.is_none() {
                 return Ok(open.id.clone());
             }
-            return Err(rejected(format!(
-                "{id} is at step {} and this command doesn't come from a session that read it, so nothing was sent. {}",
-                words_of(open),
-                go_on(open, SaidFor::ThisStep)
-            )));
+            let now = format!("{id} is at step {}", words_of(open));
+            let go_on = go_on(open, SaidFor::ThisStep);
+            return Err(rejected(match printed {
+                true => format!(
+                    "{now} and this command doesn't come from a session that read it, so nothing was sent. {go_on}"
+                ),
+                false => format!(
+                    "{now}, and nothing was sent. {}. {go_on}",
+                    never_printed(task.id)
+                ),
+            }));
         };
         let step = step_by_id(steps, &named);
         let ended = step.and_then(ended_by);
@@ -843,7 +875,11 @@ impl Session {
                 };
                 match saw {
                     true => Ok(Known::Read { looks, reads }),
-                    false => Err(reread(SESSION, &with_whom(task, numbered), task.id)),
+                    false => {
+                        let printed = looks.printed(task.id);
+                        let what = with_whom(task, numbered);
+                        Err(reread(SESSION, &what, task.id, printed))
+                    }
                 }
             }
             (Who::Session { .. }, Started::Unknown(why)) => {

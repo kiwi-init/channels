@@ -1,14 +1,16 @@
-use super::holds::{Caller, caller, reread, started, unknown_start, with_whom, words_of};
+use super::holds::{
+    Caller, caller, never_printed, reread, started, unknown_start, with_whom, words_of,
+};
 use super::send::SendError;
 use super::shown::{Looks, Round, Started, UnknownStart, round_of};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
-use kiwi_core::prs::open_heads;
+use kiwi_core::prs::{open_heads, pr_of_task};
 use kiwi_core::state::assignments::{ends, first_approval, landing_step, seen_by};
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::{ChannelState, LandingStep, Task};
+use kiwi_core::state::types::{ChannelState, LandingStep, PrState, Task};
 use kiwi_core::steps::{current_step, well_formed_step_id};
 use kiwi_ipc::Question;
 use serde_json::{Value, json};
@@ -214,11 +216,20 @@ impl Commit {
 fn commit_of(
     id: &str,
     heads: &[String],
+    ended: Option<PrState>,
     said: Option<&str>,
     at: Option<&str>,
 ) -> Result<Commit, SendError> {
     let clash = said.is_some() && at.is_some() && said != at;
     match (said.or(at), heads) {
+        (Some(c), []) if at.is_none() => Err(rejected(format!(
+            "{id} was shown at {c}, and its pull request {}, so nothing was sent: look at it again with `kiwi task show {id}`, then decide",
+            match ended {
+                Some(PrState::Closed) => "is closed now",
+                Some(PrState::Merged) => "has merged since",
+                Some(PrState::Open) | None => "isn't open there any more",
+            }
+        ))),
         (Some(c), []) if !clash => Ok(Commit::Named(c.to_string())),
         (Some(c), []) => Ok(Commit::Other(c.to_string())),
         (Some(c), _) if !clash && heads.iter().any(|h| h == c) => Ok(Commit::Named(c.to_string())),
@@ -262,16 +273,19 @@ impl Session {
         };
         let commit = match first {
             true => {
-                let heads = open_heads(&state.github, state.branch_prefix.as_deref(), task);
+                let prefix = state.branch_prefix.as_deref();
+                let heads = open_heads(&state.github, prefix, task);
+                let ended = pr_of_task(&state.github, prefix, task).map(|pr| pr.state);
                 let said = match &stated {
                     Some((_, Target::Head(head))) => Some(head.as_str()),
                     _ => None,
                 };
-                Some(commit_of(&id, &heads, said, at.as_deref())?)
+                Some(commit_of(&id, &heads, ended, said, at.as_deref())?)
             }
             false => None,
         };
         let head = commit.as_ref().map(Commit::text);
+        let mut printed = true;
         let shown = match stated {
             Some((seen, target)) => {
                 let stepless = !matches!(target, Target::Step(_));
@@ -298,6 +312,7 @@ impl Session {
                 }
                 (Some(terminal), Started::After(reads)) => {
                     let looks = self.looks(store, &terminal);
+                    printed = looks.printed(task.id);
                     shown(&ev, numbered, task, &looks, reads)
                 }
                 (None, _) | (_, Started::Unknown(_)) => Shown::Never,
@@ -315,12 +330,17 @@ impl Session {
                     "You haven't",
                     &standing(&ev, numbered, task, head),
                     task.id,
+                    printed,
                 ));
             }
             Shown::Never => {
                 let question = question(&ev, numbered, task, head);
+                let read = match printed {
+                    true => "Read".to_string(),
+                    false => format!("{}. Then read", never_printed(task.id)),
+                };
                 let text = format!(
-                    "this terminal hasn't shown {id} as it is now, so nothing was sent. {}. Read it with `kiwi task show {id}` and decide again here, or say that this is what you decide on: `--seen {}`",
+                    "this terminal hasn't shown {id} as it is now, so nothing was sent. {}. {read} it with `kiwi task show {id}` and decide again here, or say that this is what you decide on: `--seen {}`",
                     standing(&ev, numbered, task, head),
                     question.seen
                 );

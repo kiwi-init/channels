@@ -2069,3 +2069,65 @@ async fn twelve_steps_in_a_row_each_end_from_their_own_read() {
 fn verdict_event(task: i64) -> Value {
     json!({ "op": "task.update", "task": task, "state": "done", "verdict": "approved" })
 }
+
+#[tokio::test]
+async fn a_read_the_command_never_reported_as_printed_says_to_update_it_first() {
+    let update = "update `kiwi` first";
+    for numbered in [true, false] {
+        let w = World::with(numbered).await;
+        let t = Box::pin(landing_by_two(&w)).await;
+        let mut rev = w.seat("rev1");
+        let never = lands(&mut rev, t, None).await.0.unwrap_err();
+        assert!(!never.contains(update), "{never}");
+        let caller = rev.loads(t).await;
+        let reads = &w.store.reads;
+        let token = reads.hand_out(caller.looked().unwrap()).unwrap();
+        let why = lands(&mut rev, t, None).await.0.unwrap_err();
+        assert!(why.contains(update), "{why}");
+        assert_eq!(why.contains("--step s1 "), !numbered, "{why}");
+        reads.printed(&token);
+        assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), "s1");
+    }
+    let w = World::new().await;
+    let t = Box::pin(in_review_twice(&w)).await;
+    for name in ["jon3", "rev1"] {
+        let mut seat = w.seat(name);
+        let caller = seat.loads(t).await;
+        let token = w.store.reads.hand_out(caller.looked().unwrap()).unwrap();
+        let why = seat.sends(done(t)).await.unwrap_err();
+        assert!(why.contains(update), "{why}");
+        w.store.reads.printed(&token);
+        if name == "rev1" {
+            seat.sends(done(t)).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_yes_to_a_pull_request_that_was_closed_since_is_refused() {
+    let w = World::new().await;
+    let t = Box::pin(never_in_review(&w)).await;
+    pull_request_at(&w, t, HEAD).await;
+    let mut a = w.seat("jon1");
+    a.reads(t).await;
+    let question = approves(&mut a, t, None).await.1.unwrap();
+    let report = |state: &str, sha: &str| {
+        let note = json!({
+            "event": "pull_request", "repo": "o/r", "number": 7, "state": state, "merged": false,
+            "branch": format!("T{t}-ship"), "sha": sha, "at": 2,
+        });
+        json!({ "op": "github", "items": [note] })
+    };
+    w.seat("jon").sends(report("closed", HEAD)).await.unwrap();
+    let before = w.head().await;
+    a.states = Some(question.seen);
+    let (refused, asked) = approves(&mut a, t, None).await;
+    let why = refused.unwrap_err();
+    assert!(why.contains("its pull request is closed now"), "{why}");
+    assert_eq!(asked, None);
+    assert_eq!(w.head().await, before, "nothing was sent");
+    a.states = None;
+    a.reads(t).await;
+    approves(&mut a, t, Some(HEAD)).await.0.unwrap();
+    assert_eq!(w.task(t).await.rounds[0].at.as_deref(), Some(HEAD));
+}

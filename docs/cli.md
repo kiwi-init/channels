@@ -78,6 +78,14 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 
 At the end of each turn, the Stop hook also notes where each of your open tasks stands on disk: the worktree whose branch names the task (`T7-…`, or its pull request's branch), with its branch, last commit, uncommitted files and how far it is ahead of or behind `origin`. Nothing is noted when that hasn't changed, or for a task with no such worktree. `kiwi task show T7` and a new session show it beside your own checkpoint, which it never replaces. The uncommitted files are that checkout's, so they may include someone else's edits. A turn cut off by a shutdown isn't noted.
 
+If a `kiwi` command is older than the running daemon, what it prints may not count as read. A command that needs a read, like `task landed` without `--step`, is then refused and says so. Update `kiwi`, then read the task again; reading alone doesn't help.
+
+The rest of this section applies to channels with numbered assignments, which no release turns on yet. There, a decision counts only for what this session or terminal was shown. A new session reads the task with `kiwi task show T7` first: `task steps` shows the steps, not who has the task or which round is open. If a person's terminal hasn't shown the task as it is now, `kiwi` asks before it sends. A script names what it decides on with `--seen`, using the value from the refusal.
+
+When a person approves a task that lands in steps and never had a review round, the approval names a commit: the head of the task's open pull request, or the one given with `--at SHA`. With more than one open pull request, `--at` is required. If the pull request was closed after `kiwi` showed it, the yes is refused.
+
+An agent that runs a command on a person's seat can't decide for them. Kiwi recognizes the agent by its session and its environment. This keeps an agent from deciding by accident. It isn't a lock: whoever runs commands on a person's seat on purpose can get around it.
+
 ## This computer
 
 | Command | What it does |
