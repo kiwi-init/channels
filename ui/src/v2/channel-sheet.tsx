@@ -7,6 +7,7 @@ import { useRef, useState } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { useSayHeld } from "~/kit/held"
 import { Icon, type IconName } from "~/kit/icons"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
 import { End, General, GitHub, Tasks } from "~/modals/channel-settings"
@@ -18,6 +19,9 @@ import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
+import { awayFrom, isChannelHold, repoHold } from "~/v2/channel-holds"
+import { useHeld } from "~/v2/held"
+import { UndoBar } from "~/v2/undo-bar"
 
 import { SchedulesPage } from "~/v2/schedules"
 
@@ -42,6 +46,8 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const [ending, setEnding] = useState(!!end)
   const [picked, setPicked] = useState<ChannelTab>(tab === "notes" ? "memory" : (tab ?? "overview"))
   const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
+  const away = useHeld().filter((h) => awayFrom(channel.code, section, h.id))
+  useSayHeld((id) => isChannelHold(channel.code, id))
   const box = useRef<HTMLDivElement>(null)
   const typed = useRef(false)
   const pickSection = (next: ChannelTab) => {
@@ -126,6 +132,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               )}
             </div>
           </div>
+          <UndoBar held={away} tone={(h) => (h.id === repoHold(channel.code) ? "alert" : "live")} />
         </div>
       </div>
       <End

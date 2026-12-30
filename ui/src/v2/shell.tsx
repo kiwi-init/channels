@@ -259,7 +259,13 @@ export function V2Shell({ broken }: { broken?: Broken }) {
         <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
           <Suspense fallback={null}>
-            <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
+            <ChannelSheet
+              key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])}
+              channel={channel}
+              tab={channelModal.tab}
+              end={channelModal.end}
+              onClose={() => go({ to: "modal", modal: null })}
+            />
           </Suspense>
         )}
         {channel && !channelModal && (
@@ -287,8 +293,14 @@ interface Find {
 function useFind(code: string | null, visit: number): Find {
   const here = `${code ?? ""}:${visit}`
   const [searching, setSearching] = useState(false)
-  const [focusAsk, setFocusAsk] = useState(0)
   const [seed, setSeed] = useState("")
+  const [at, setAt] = useState(code)
+  if (at !== code) {
+    setAt(code)
+    setSearching(false)
+    setSeed("")
+  }
+  const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
   const open = useCallback((query = "") => {
     setSeed(query)
@@ -573,7 +585,16 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} places={placesIn(channel)} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox
+                key={JSON.stringify([channel.code, find.seed])}
+                channel={channel}
+                seed={find.seed}
+                focusAsk={find.focusAsk}
+                onJump={find.setJump}
+                places={placesIn(channel)}
+                onOlder={find.setOlder}
+                onClose={find.close}
+              />
             </Suspense>
           </div>
         )}

@@ -116,6 +116,7 @@ const words = {
   "v2.aside.back.named": "Bring back {name}",
   "v2.new.create": "Create channel",
   "v2.new.making": "Making the channel…",
+  "v2.new.not.made": "{name} was not made: {why}",
   "v2.new.starting.for": "Starting your orchestrator · {time}",
   "v2.new.first.queued": "Sends when it joins",
   "v2.start.failed": "The orchestrator didn't start.",

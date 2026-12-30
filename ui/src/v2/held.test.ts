@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { flushHeld, heldKey, heldNow, hold, holdInPalette, settleHeld, undoHeld } from "~/v2/held"
+import { flushHeld, heldKey, heldNow, hold, holdAgain, holdInPalette, holdValue, settleHeld, undoHeld } from "~/v2/held"
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -81,6 +81,29 @@ describe("an answer waits behind Undo before it goes", () => {
     expect(undone).toEqual([])
     undoHeld("a")
     expect(undone).toEqual(["a2"])
+  })
+
+  test("holding again starts the time over and keeps the change, its value and its Undo", async () => {
+    const said: string[] = []
+    hold(
+      "a",
+      "Yes",
+      () => said.push("sent"),
+      40,
+      () => said.push("undone")
+    )
+    await wait(25)
+    expect(holdAgain("a")?.label).toBe("Yes")
+    await wait(25)
+    expect(said).toEqual([])
+    undoHeld("a")
+    expect(said).toEqual(["undone"])
+    holdValue("b", "Removed", "kiwi/repo", () => said.push("removed"))
+    holdAgain("b")
+    expect(heldNow().map((h) => [h.id, h.value])).toEqual([["b", "kiwi/repo"]])
+    flushHeld()
+    expect(said).toEqual(["undone", "removed"])
+    expect(holdAgain("b")).toBeNull()
   })
 
   test("Undo with nothing held does nothing", () => {

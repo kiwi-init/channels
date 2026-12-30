@@ -115,6 +115,7 @@ export default {
   "v2.aside.back.named": "{name} 되돌리기",
   "v2.new.create": "채널 만들기",
   "v2.new.making": "채널를 만드는 중…",
+  "v2.new.not.made": "{name}을(를) 만들지 못했습니다: {why}",
   "v2.new.starting.for": "오케스트레이터를 시작하는 중 · {time}",
   "v2.new.first.queued": "참여하면 보냅니다",
   "v2.start.failed": "오케스트레이터가 시작되지 않았습니다.",

@@ -6,6 +6,8 @@ import { tr } from "~/i18n/rich"
 import { autofocus } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
+import { useStillHere } from "~/kit/still-here"
+import { announce } from "~/kit/toasts"
 import type { InviteInfo } from "~/model"
 import { useApp } from "~/nav"
 import { inviteCode } from "~/start/join"
@@ -28,6 +30,7 @@ export function JoinSheet() {
   const [naming, setNaming] = useState(mine.asks)
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
+  const here = useStillHere()
   const close = () => !busy && go({ to: "dialog", dialog: null })
   useEscape(true, close, { modal: true })
   const code = inviteCode(text)
@@ -38,6 +41,7 @@ export function JoinSheet() {
   const inspect = async (c: string) => {
     try {
       const info = await app.actions.inviteInfo(c)
+      if (!here.current) return
       if (info.state === "member") {
         keptText = ""
         return go({ to: "channel", code: info.code })
@@ -74,9 +78,11 @@ export function JoinSheet() {
     try {
       const joined = await app.actions.joinChannel(invite.code, name.trim())
       keptText = ""
-      go({ to: "channel", code: joined })
+      if (here.current) go({ to: "channel", code: joined })
     } catch (err) {
-      setFailed(`${t("start.join.send.failed")} ${plainWhy(err)}`)
+      const why = `${t("start.join.send.failed")} ${plainWhy(err)}`
+      if (!here.current) return announce(why, "error")
+      setFailed(why)
       setBusy(false)
     }
   }

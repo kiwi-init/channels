@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+
+import { sayHeld } from "~/kit/held"
+import { onAnnounce, type ToastAction } from "~/kit/toasts"
+import { awayFrom, isChannelHold, quietHold, repoHold } from "~/v2/channel-holds"
+import { heldNow, holdValue, settleHeld, undoHeld } from "~/v2/held"
+
+const id = repoHold("c")
+let said: { text: string; action: ToastAction | undefined }[] = []
+let removed: string[] = []
+let stop = () => {}
+const remove = (repo: string) => holdValue(id, `Removed ${repo}`, repo, () => removed.push(repo))
+
+beforeEach(() => {
+  said = []
+  removed = []
+  stop = onAnnounce((text, _tone, action) => said.push({ text, action }))
+})
+
+afterEach(() => {
+  stop()
+  for (const h of heldNow()) undoHeld(h.id)
+})
+
+describe("a sheet that closes says what it still holds", () => {
+  test("one message with Undo for each of its own changes, none for another channel's", () => {
+    remove("a/one")
+    holdValue(repoHold("d"), "Removed b/two", "b/two", () => removed.push("b/two"))
+    sayHeld((held) => isChannelHold("c", held))
+    expect(said.map((s) => s.text)).toEqual(["Removed a/one"])
+    said[0]?.action?.run()
+    expect(heldNow().map((h) => h.value)).toEqual(["b/two"])
+    expect(removed).toEqual([])
+  })
+
+  test("two changes held at once each get a message, and each Undo works", () => {
+    remove("a/one")
+    holdValue(quietHold("c"), "Quiet for 30 min", "30", () => removed.push("quiet"))
+    sayHeld((held) => isChannelHold("c", held))
+    expect(said.map((s) => s.text)).toEqual(["Removed a/one", "Quiet for 30 min"])
+    said[0]?.action?.run()
+    expect(heldNow().map((h) => h.id)).toEqual([quietHold("c")])
+    said[1]?.action?.run()
+    expect(heldNow()).toEqual([])
+    expect(removed).toEqual([])
+  })
+
+  test("its Undo never takes back a later change of the same kind", () => {
+    remove("a/one")
+    sayHeld((held) => isChannelHold("c", held))
+    settleHeld(id)
+    remove("a/two")
+    said[0]?.action?.run()
+    expect(removed).toEqual(["a/one"])
+    expect(heldNow().map((h) => h.value)).toEqual(["a/two"])
+  })
+})
+
+test("a held change shows in the bar on every page but its own", () => {
+  expect(awayFrom("c", "tasks", repoHold("c"))).toBe(true)
+  expect(awayFrom("c", "github", repoHold("c"))).toBe(false)
+  expect(awayFrom("c", "tasks", quietHold("c"))).toBe(false)
+  expect(awayFrom("c", "tasks", repoHold("d"))).toBe(false)
+})

@@ -1,29 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 
+import "~/i18n/en/settings"
+import { t } from "~/i18n/i18n"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
-import { hold as holdIn, settleHeld, undoHeld, useHeld as useHeldStore } from "~/v2/held"
+import { announce } from "~/kit/toasts"
+import { heldNow, holdAgain, holdValue, settleHeld, undoHeld, useHeld as useHeldStore } from "~/v2/held"
 
-export interface Held<T> {
-  value: T | null
+export interface Held {
+  value: string | null
   at: number
-  hold: (value: T, label: string) => void
+  hold: (value: string, label: string) => void
   undo: () => void
   flush: () => void
 }
 
-export function useHeld<T>(id: string, commit: (value: T) => void): Held<T> {
+export function useHeld(id: string, commit: (value: string) => void): Held {
   const live = useHeldStore().find((h) => h.id === id)
-  const [value, setValue] = useState<T | null>(null)
   const sending = useRef(commit)
   useEffect(() => {
     sending.current = commit
   }, [commit])
   const hold = useCallback(
-    (next: T, label: string) => {
+    (next: string, label: string) => {
       haptic("generic")
-      setValue(next)
-      holdIn(id, label, () => {
+      holdValue(id, label, next, () => {
         haptic("levelChange")
         sending.current(next)
       })
@@ -34,7 +35,25 @@ export function useHeld<T>(id: string, commit: (value: T) => void): Held<T> {
     if (undoHeld(id)) haptic("alignment")
   }, [id])
   const flush = useCallback(() => settleHeld(id), [id])
-  return { value: live ? value : null, at: live?.until ?? 0, hold, undo, flush }
+  return { value: live?.value ?? null, at: live?.until ?? 0, hold, undo, flush }
+}
+
+export function sayHeld(mine: (id: string) => boolean): void {
+  for (const { id } of heldNow().filter((h) => mine(h.id))) {
+    const held = holdAgain(id)
+    if (held)
+      announce(held.label, "info", {
+        label: t("settings.undo"),
+        run: () => {
+          if (heldNow().includes(held) && undoHeld(id)) haptic("levelChange")
+        },
+      })
+  }
+}
+
+export function useSayHeld(mine: (id: string) => boolean): void {
+  const say = useEffectEvent(() => sayHeld(mine))
+  useEffect(() => () => say(), [])
 }
 
 function HeldFill({ at }: { at: number }) {

@@ -10,7 +10,8 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Presses the real Undo buttons of the v2 look on the demo (no relay): a change of access can't be undone into another
-channel, the palette takes back only an answer picked in the palette, and an answer you typed comes back to the text box.
+channel, the palette takes back only an answer picked in the palette, an answer you typed comes back to the text box, a
+sheet that closes keeps the Undo of what it still holds, and a channel made after its sheet closed doesn't open by itself.
 
   bun scripts/ui-v2-undo.ts --dist ui/dist         SMOKE_CHROMIUM=<path> to use another Chromium`);
   process.exit(0);
@@ -157,8 +158,106 @@ async function typed(): Promise<void> {
   await page.close();
 }
 
+async function repos(): Promise<void> {
+  const page = await open("channel-settings-github");
+  const sheet = page.getByRole("dialog", { name: "Channel settings" });
+  const strip = sheet.locator(".held-strip");
+  const bar = sheet.locator(".v2-set-undo");
+  const toast = page.locator(".toast.has-action");
+  const remove = sheet.locator("button[aria-label^='Remove']");
+  const tab = (name: string) => sheet.locator(".v2-sheet-side").getByRole("button", { name, exact: true }).click();
+  const listed = async (name: string) => (await sheet.getByText(name, { exact: true }).count()) > 0;
+  const first = "kiwi-init/channels";
+  const second = "kiwi-init/electrobun-livewire";
+
+  await remove.first().click();
+  await strip.waitFor();
+  await tab("Tasks");
+  expect((await shows(bar)) && (await bar.innerText()).includes(first), "a repo being removed keeps its Undo on the sheet's other pages");
+  await tab("GitHub");
+  expect(await shows(strip), "and shows it in its row again when the page comes back");
+  expect(!(await bar.isVisible()), "one Undo at a time: the page that shows it has no bar");
+  await strip.getByRole("button", { name: "Undo" }).click();
+  await strip.waitFor({ state: "detached" });
+
+  await remove.first().click();
+  await strip.waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  expect((await shows(toast)) && (await toast.innerText()).includes(first), "closing the sheet keeps Undo in a message");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.waitForTimeout(HELD_MS + 300);
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await tab("GitHub");
+  expect(await listed(first), "and that Undo keeps the repo");
+
+  await remove.first().click();
+  await strip.waitFor();
+  await remove.first().click();
+  await sheet.getByText(first, { exact: true }).waitFor({ state: "detached" });
+  expect((await strip.innerText()).includes(second), "removing a second repo sends the first one and holds the second");
+  await page.close();
+}
+
+async function devices(): Promise<void> {
+  const page = await open("settings-computers");
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  const undo = sheet.locator(".held-strip").getByRole("button", { name: "Undo" });
+  const toast = page.locator(".toast.has-action");
+  const forget = sheet.getByRole("button", { name: /^Forget/ });
+  await forget.first().waitFor();
+  for (let i = (await forget.count()) - 1; i >= 0 && !(await undo.isVisible()); i--) {
+    await forget.nth(i).click();
+    await shows(undo, 400);
+  }
+  expect(await undo.isVisible(), "forgetting a computer offers Undo");
+  await sheet.locator(".v2-sheet-close").click();
+  await sheet.waitFor({ state: "detached" });
+  expect(await shows(toast), "closing Settings keeps the Undo of a computer being forgotten");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.waitForTimeout(HELD_MS + 300);
+  expect(!(await toast.isVisible()), "and taking it back ends the message");
+  await page.close();
+}
+
+async function away(): Promise<void> {
+  const page = await open("two-channels");
+  const title = page.locator(".v2-bar-title");
+  const channel = (name: string) =>
+    page
+      .getByRole("navigation", { name: "Channels" })
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click();
+  await page.keyboard.press(`${mod}+f`);
+  await page.locator(".v2-find input").fill("relay");
+  await channel("Reedy");
+  await page.locator(".v2-bar-title", { hasText: "Reedy" }).waitFor();
+  expect((await page.locator(".v2-find").count()) === 0, "a search ends when the channel changes");
+  await channel("kiwi");
+  await page.locator(".v2-bar-title", { hasText: "kiwi" }).waitFor();
+  expect((await page.locator(".v2-find").count()) === 0, "and doesn't come back with its channel");
+
+  const leave = async () => {
+    await page.keyboard.press(`${mod}+k`);
+    const box = page.getByRole("dialog", { name: "Search" });
+    await box.getByRole("combobox").fill("Reedy");
+    await page.keyboard.press("Enter");
+    await page.locator(".v2-bar-title", { hasText: "Reedy" }).waitFor();
+  };
+  await page.getByRole("button", { name: "New channel" }).first().click();
+  const sheet = page.locator(".v2-new");
+  await sheet.locator("input").first().fill("slow one");
+  await sheet.getByRole("button", { name: "Invite one" }).click();
+  await sheet.locator("button[type='submit']").click();
+  await leave();
+  await page.waitForTimeout(2000);
+  expect((await title.innerText()).includes("Reedy"), "a channel that is made after its sheet closed doesn't pull the person away");
+  expect(await shows(page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: /^slow one/ })), "and is in the sidebar");
+  await page.close();
+}
+
 try {
-  const runs = await Promise.allSettled([access(), palette(), typed()]);
+  const runs = await Promise.allSettled([access(), palette(), typed(), repos(), devices(), away()]);
   for (const run of runs) if (run.status === "rejected") fails.push(String(run.reason));
 } finally {
   await browser.close();

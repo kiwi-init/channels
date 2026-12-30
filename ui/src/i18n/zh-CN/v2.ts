@@ -115,6 +115,7 @@ export default {
   "v2.aside.back.named": "恢复 {name}",
   "v2.new.create": "创建频道",
   "v2.new.making": "正在创建频道…",
+  "v2.new.not.made": "未能创建 {name}：{why}",
   "v2.new.starting.for": "正在启动编排者 · {time}",
   "v2.new.first.queued": "它加入后发送",
   "v2.start.failed": "编排者没有启动。",

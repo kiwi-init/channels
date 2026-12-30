@@ -115,6 +115,7 @@ export default {
   "v2.aside.back.named": "Trazer de volta {name}",
   "v2.new.create": "Criar canal",
   "v2.new.making": "Criando o canal…",
+  "v2.new.not.made": "{name} não foi criado: {why}",
   "v2.new.starting.for": "Iniciando seu orquestrador · {time}",
   "v2.new.first.queued": "Vai quando ele entrar",
   "v2.start.failed": "O orquestrador não iniciou.",
