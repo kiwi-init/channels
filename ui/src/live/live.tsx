@@ -13,7 +13,8 @@ import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel
 import { isMuted } from "~/live/mute"
 import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
-import { bridge, useSecrets } from "@kiwi/secrets/secrets.ts"
+import { relayUrl } from "@kiwi/secrets/relay.ts"
+import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live/account"
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
@@ -129,13 +130,19 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   }, [person])
 }
 
+function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
+  const now = relayUrl()
+  return kept?.flatMap((c) => (c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now }] : []))
+}
+
 export function useLive(open: string | null): App {
   const account = useAccount()
   const rows = useChannelList()
   const prefs = usePrefs()
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
-  useDuties(rows, useSecrets().person?.pk)
+  const kept = useSecrets()
+  useDuties(rows, kept.person?.pk)
   useWaitingJoins()
   useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
@@ -149,9 +156,10 @@ export function useLive(open: string | null): App {
   const channel = opened && opened.code === open ? opened.channel : null
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
+  const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 

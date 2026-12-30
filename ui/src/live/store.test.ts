@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { makeActions } from "~/live/actions"
-import { cameBack, goneNow, leavingOnPurpose, markGone, publish, publishHome, runWhenOpened, whenLandedOrClosed, type Run } from "~/live/store"
+import { goneNow, leavingOnPurpose, markGone, publish, publishHome, runWhenOpened, staying, whenLandedOrClosed, type Run } from "~/live/store"
 
 const run = (code: string) => ({ code }) as Run
 const channel = (code: string) => ({ code }) as never
@@ -61,7 +61,7 @@ describe("being removed from a channel is said", () => {
     leavingOnPurpose("g")
     markGone({ code: "g", title: "Garden", why: "removed" })
     expect(goneNow()).toBeNull()
-    cameBack("g")
+    staying("g")
     markGone({ code: "g", title: "Garden", why: "removed" })
     expect(goneNow()?.why).toBe("removed")
     markGone({ code: "g", title: "Garden", why: "closed" })

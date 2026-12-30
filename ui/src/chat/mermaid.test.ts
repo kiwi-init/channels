@@ -12,7 +12,7 @@ Object.assign(globalThis, { __DEV__: false })
 const { parseMarkdown } = await import("react-native-enriched-markdown/lib/module/web/parseMarkdown.js")
 const { default: Markdown, mermaidSource } = await import("~/chat/markdown")
 const { keepParsed } = await import("~/chat/parsed")
-const { drawCached, errorLine, linksApart, picturesOff } = await import("~/chat/mermaid")
+const { drawCached, errorLine, linksApart, loadMermaid, picturesOff, themeFor } = await import("~/chat/mermaid")
 
 const FLAGS = { latexMath: false, underline: false, hardSoftBreaks: true }
 const fence = "```"
@@ -93,5 +93,54 @@ describe("drawing a Mermaid diagram", () => {
     expect(page).toContain(
       `<meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'" />`
     )
+  })
+
+  test("SVG link and image sanitization handles uppercase tags and attributes (#3589)", () => {
+    expect(linksApart('<A HREF="javascript:alert(1)" TARGET="_self" REL="opener">x</A>')).toBe('<a target="_blank" rel="noopener noreferrer">x</A>')
+    expect(linksApart('<A XLINK:HREF="https://ok.example">ok</A>')).toBe('<a XLINK:HREF="https://ok.example" target="_blank" rel="noopener noreferrer">ok</A>')
+    expect(picturesOff('<IMAGE HREF="https://evil.example/a.png" width="4"/><IMG SRC="https://evil.example/b.png">')).toBe('<IMAGE width="4"/><IMG>')
+  })
+
+  test("a failed Mermaid import or transient render rejection is not cached permanently and retries cleanly (#3589)", async () => {
+    const fake = { initialize: () => {}, parse: async () => {}, render: async () => ({ svg: "" }) } as unknown as Awaited<ReturnType<typeof loadMermaid>>
+    let loads = 0
+    const importer = async () => {
+      loads++
+      if (loads === 1) throw new Error("chunk failed")
+      return { default: fake }
+    }
+    await expect(loadMermaid(importer)).rejects.toThrow("chunk failed")
+    expect(await loadMermaid(importer)).toBe(fake)
+    expect(loads).toBe(2)
+
+    let attempts = 0
+    const flaky = async () => {
+      attempts++
+      if (attempts === 1) throw new Error("transient failure")
+      return { kind: "svg" as const, svg: "<svg>ok</svg>" }
+    }
+    expect(await drawCached("graph TD; X-->Y", "retry-scheme", flaky)).toEqual({ kind: "error", message: "transient failure" })
+    expect(await drawCached("graph TD; X-->Y", "retry-scheme", flaky)).toEqual({ kind: "svg", svg: "<svg>ok</svg>" })
+    expect(attempts).toBe(2)
+  })
+
+  test("flipping the live theme before a queued diagram runs never poisons the original scheme's cache (#3589)", () => {
+    let live = "flip-dark"
+    let builds = 0
+    const build = () => {
+      builds++
+      return { variables: { background: live === "flip-dark" ? "#111" : "#fff" }, font: "sans" }
+    }
+    const stale = themeFor("flip-light", () => live, build)
+    expect(stale.variables.background).toBe("#111")
+    expect(builds).toBe(1)
+    expect(themeFor("flip-dark", () => live, build).variables.background).toBe("#111")
+    expect(builds).toBe(1)
+    live = "flip-light"
+    const fresh = themeFor("flip-light", () => live, build)
+    expect(fresh.variables.background).toBe("#fff")
+    expect(builds).toBe(2)
+    expect(themeFor("flip-light", () => live, build)).toBe(fresh)
+    expect(builds).toBe(2)
   })
 })

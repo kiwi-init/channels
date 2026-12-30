@@ -1,5 +1,4 @@
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
-import { flushSync } from "react-dom"
 
 import { isGifReaction } from "@kiwi/core/protocol.ts"
 
@@ -7,6 +6,7 @@ import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
+import { earlierAnswer } from "~/chat/earlier"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -56,7 +56,7 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
     const due = [...clampDue]
     clampDue.clear()
     const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
-    flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
+    due.forEach(([, apply], i) => apply(over[i] ?? false))
   })
 }
 
@@ -67,11 +67,33 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   useLayoutEffect(() => {
     const el = box.current
     if (!on || !el) return
-    clampSoon(el, setOver)
-    const watch = new ResizeObserver(() => setOver(el.scrollHeight > CLAMP_PX + 44))
-    for (const child of el.children) watch.observe(child)
-    watch.observe(el)
-    return () => watch.disconnect()
+    const check = () => clampSoon(el, setOver)
+    check()
+    const observed = new WeakSet<Element>()
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check)
+    const observeChildren = () => {
+      if (!watch) return
+      for (const child of el.children) {
+        if (observed.has(child)) continue
+        observed.add(child)
+        watch.observe(child)
+      }
+    }
+    watch?.observe(el)
+    observeChildren()
+    const mutate =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            observeChildren()
+            check()
+          })
+    mutate?.observe(el, { childList: true, subtree: true })
+    return () => {
+      clampDue.delete(el)
+      watch?.disconnect()
+      mutate?.disconnect()
+    }
   }, [on])
   if (!on) return <>{children}</>
   return (
@@ -216,7 +238,20 @@ const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.prese
 
 const chip = (c: Channel, id: number | undefined): string => {
   const t = id === undefined ? undefined : c.tasks.find((t) => t.id === id)
-  return t ? [t.status, wordsRaw(t.title), t.owner, t.pr?.number].join("\n") : ""
+  return t ? [t.status, wordsRaw(t.title), t.owner, t.cancelled ? "1" : "", t.pr?.number, t.pr?.state, t.pr?.checks].join("\n") : ""
+}
+
+const readOnly = (c: Channel): boolean => !!c.people.find((p) => p.you)?.readOnly
+
+const sameAsk = (x: Channel, y: Channel, id: string | undefined): boolean => {
+  if (id === undefined) return true
+  const a = x.asks.find((k) => k.id === id)
+  const b = y.asks.find((k) => k.id === id)
+  if (a !== b) return false
+  if (a?.kind !== "question" || a.answer || a.closed) return true
+  const ea = earlierAnswer(x, a)
+  const eb = earlierAnswer(y, a)
+  return ea?.at === eb?.at && ea?.chose === eb?.chose && ea?.text === eb?.text
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
@@ -228,6 +263,7 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
     a.inThread !== b.inThread ||
     a.quote !== b.quote ||
     a.onQuote !== b.onQuote ||
+    a.older !== b.older ||
     a.replyNext !== b.replyNext ||
     a.apart !== b.apart
   )
@@ -235,12 +271,15 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
   const x = a.channel
   const y = b.channel
   if (x === y) return true
-  const { from, ask, task } = b.m
+  const { seq, from, ask, task } = b.m
   return (
     x.code === y.code &&
     x.you === y.you &&
+    x.connection === y.connection &&
+    readOnly(x) === readOnly(y) &&
     face(memberOf(x, from)) === face(memberOf(y, from)) &&
-    (ask === undefined || x.asks.find((k) => k.id === ask) === y.asks.find((k) => k.id === ask)) &&
+    x.specs?.find((s) => s.ask === seq) === y.specs?.find((s) => s.ask === seq) &&
+    sameAsk(x, y, ask) &&
     chip(x, task) === chip(y, task)
   )
 }

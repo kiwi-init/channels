@@ -12,6 +12,7 @@ import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, 
 import { forkStarted, noteFork } from "~/live/fork-starts"
 import { letIn } from "~/live/manage"
 import { giveRoles, seatRole } from "~/live/role-seats"
+import { agentAt, noteAgentAt, placeOf, startThere, stopThere } from "~/live/remote-places"
 import { forgetRole, noteRole } from "~/live/spawn-roles"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
@@ -27,6 +28,14 @@ export interface CoordinatorPick {
   harness: SpawnHarness
   model?: string
   effort?: string
+  on?: string
+}
+
+async function startAt(on: string | undefined, start: AgentStart): Promise<AgentStarted> {
+  if (on === undefined) return startHere(start)
+  noteAgentAt(start.code, start.handle, on)
+  const { handle } = await startThere(on, start)
+  return { handle, dir: start.folder, place: null }
 }
 
 async function startHere(start: AgentStart): Promise<AgentStarted> {
@@ -42,6 +51,8 @@ async function startHere(start: AgentStart): Promise<AgentStarted> {
 }
 
 export async function stopAgent(code: string, handle: string): Promise<AgentStopped> {
+  const on = agentAt(code, handle)
+  if (on !== null) return stopThere(on, code, handle)
   const b = bridge()
   if (b && typeof b.stopAgent === "function") return b.stopAgent({ code, handle })
   if (!b && import.meta.env.DEV) {
@@ -143,7 +154,8 @@ function lastFolder(): string {
 }
 
 export async function startRole(code: string, role: string, nick: string): Promise<AgentStarted> {
-  const folder = lastFolder()
+  const place = placeOf(code)
+  const folder = place?.folder ?? lastFolder()
   if (!folder) throw new Error(t("v2.spawn.no.folder"))
   const run = owner(code)
   const pref = prefFor(rolesOf(run.state.facts), role) ?? { harness: "claude" as const }
@@ -153,7 +165,7 @@ export async function startRole(code: string, role: string, nick: string): Promi
   if (!nonce) throw new Error(t("v2.spawn.failed"))
   noteFork(code, nonce)
   if (role !== "default") noteRole(nonce, role)
-  return startHere({
+  return startAt(place?.on, {
     code,
     handle,
     folder,
@@ -179,7 +191,7 @@ export async function startCoordinator(code: string, pick: CoordinatorPick, id: 
     if (!nonce) throw new Error(t("v2.start.failed"))
     noteNonce(code, id, nonce)
     if (!liveStart(code, id)) return null
-    return await startHere({
+    return await startAt(pick.on, {
       code,
       handle,
       folder: pick.folder,

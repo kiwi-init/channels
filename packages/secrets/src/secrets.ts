@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
 import type {
   ChannelIdentityView,
   ChannelView,
+  RelayHas,
   ComputerView,
   DeviceNewsView,
   GithubRepoView,
@@ -20,12 +21,12 @@ import type {
   UpdateCheckView,
   UpdateView,
 } from "../../../desktop/src/bridge.ts";
-import { publicChannel } from "../../../desktop/src/public-channel.ts";
+import { asideSeats, publicChannel } from "../../../desktop/src/public-channel.ts";
 import { onLocalChange, readLocal, sweepBrowserKeys, writeLocal, type Local } from "./local-store.ts";
 import { persistQueue } from "./persist-queue.ts";
 import { devBuild } from "./relay.ts";
 
-export type { ChannelView, ComputerView, DeviceNewsView, GithubRepoView, KeysAtRest, KiwiBridge, MovedView, PhoneView, PublicPerson, StoreSnapshot, UpdateCheckView, UpdateView };
+export type { ChannelView, RelayHas, ComputerView, DeviceNewsView, GithubRepoView, KeysAtRest, KiwiBridge, MovedView, PhoneView, PublicPerson, StoreSnapshot, UpdateCheckView, UpdateView };
 
 /** The desktop bridge, or null in a plain browser. */
 export function bridge(): KiwiBridge | null {
@@ -41,6 +42,7 @@ const publicOf = (l: Local): StoreSnapshot => ({
   relayUrl: "",
   person: l.person ? { name: l.person.name, pk: l.person.pk, xpk: l.person.xpk } : null,
   channels: l.channels.map(publicChannel),
+  aside: asideSeats(l.aside).map(publicChannel),
   computers: l.computers,
   phones: [],
   pending: l.pending,

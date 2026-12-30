@@ -325,6 +325,15 @@ impl Store {
         self.with(|db| write_doc(db, ns, key, value))
     }
 
+    pub(crate) fn put_receipt(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
+        self.with(|db| {
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let written = write_doc(db, ns, key, value);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            written
+        })
+    }
+
     pub(crate) fn put_doc_of(&self, room: &str, ns: &str, key: &str, value: &Value) -> Result<()> {
         self.with(|db| match self.has_left(room) {
             true => Ok(()),

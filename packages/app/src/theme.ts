@@ -11,8 +11,26 @@ export type Appearance = "system" | "light" | "dark";
 const KEY = "mc.appearance";
 const listeners = new Set<() => void>();
 
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    // Private or sandboxed storage: the look falls back to its default until it can be read.
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private or sandboxed storage, or a full disk: the look still changes for this load.
+  }
+}
+
 function read(): Appearance {
-  const v = localStorage.getItem(KEY);
+  const v = readStored(KEY);
   return v === "light" || v === "dark" ? v : "system";
 }
 
@@ -25,8 +43,7 @@ function apply(a: Appearance) {
 }
 
 export function setAppearance(a: Appearance) {
-  if (a === "system") localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, a);
+  writeStored(KEY, a === "system" ? null : a);
   apply(a);
   for (const l of listeners) l();
 }
@@ -36,7 +53,7 @@ const TEXT_SIZES: Record<Exclude<TextSize, "default">, number> = { small: 1, lar
 const SIZE_KEY = "mc.text-size";
 
 function readSize(): TextSize {
-  const v = localStorage.getItem(SIZE_KEY);
+  const v = readStored(SIZE_KEY);
   return v === "small" || v === "large" || v === "larger" || v === "largest" ? v : "default";
 }
 
@@ -53,8 +70,7 @@ function applySize(t: TextSize) {
 }
 
 export function setTextSize(t: TextSize) {
-  if (t === "default") localStorage.removeItem(SIZE_KEY);
-  else localStorage.setItem(SIZE_KEY, t);
+  writeStored(SIZE_KEY, t === "default" ? null : t);
   applySize(t);
   for (const l of listeners) l();
 }
@@ -68,7 +84,7 @@ export function parseTextFont(v: string | null): TextFont {
 }
 
 function readFont(): TextFont {
-  return parseTextFont(localStorage.getItem(FONT_KEY));
+  return parseTextFont(readStored(FONT_KEY));
 }
 
 function applyFont(f: TextFont) {
@@ -78,8 +94,7 @@ function applyFont(f: TextFont) {
 }
 
 export function setTextFont(f: TextFont) {
-  if (f === "system") localStorage.removeItem(FONT_KEY);
-  else localStorage.setItem(FONT_KEY, f);
+  writeStored(FONT_KEY, f === "system" ? null : f);
   applyFont(f);
   for (const l of listeners) l();
 }
@@ -113,12 +128,12 @@ const ACCENT_KEY = "mc.accent";
 const HEX = /^#[0-9a-f]{6}$/;
 
 function readTint(): string | null {
-  const v = localStorage.getItem(TINT_KEY);
+  const v = readStored(TINT_KEY);
   return v && (HEX.test(v) || v === ACCENT_TINT) ? v : null;
 }
 
 function readAccent(): string | null {
-  const v = localStorage.getItem(ACCENT_KEY);
+  const v = readStored(ACCENT_KEY);
   return v && HEX.test(v) ? v : null;
 }
 
@@ -135,15 +150,14 @@ function applyTint(t: string | null) {
 }
 
 export function setTint(t: string | null) {
-  if (t && (HEX.test(t) || t === ACCENT_TINT)) localStorage.setItem(TINT_KEY, t);
-  else localStorage.removeItem(TINT_KEY);
-  applyTint(readTint());
+  const kept = t && (HEX.test(t) || t === ACCENT_TINT) ? t : null;
+  writeStored(TINT_KEY, kept);
+  applyTint(kept);
   for (const l of listeners) l();
 }
 
 function setAccent(color: string | null) {
-  if (color && HEX.test(color)) localStorage.setItem(ACCENT_KEY, color);
-  else localStorage.removeItem(ACCENT_KEY);
+  writeStored(ACCENT_KEY, color && HEX.test(color) ? color : null);
   if (readTint() === ACCENT_TINT) applyTint(ACCENT_TINT);
   for (const l of listeners) l();
 }

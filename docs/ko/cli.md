@@ -78,6 +78,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi setup` | 한 번만 설정: Claude Code의 훅, PATH, 그리고 내 기기에 추가하는 방법 |
 | `kiwi login` | 내 기기에 추가: 로그인한 뒤, 표시된 숫자를 앱에 입력 |
 | `kiwi unpair` | 앱의 요청을 더 받지 않음. 릴레이가 이 컴퓨터를 삭제 |
+| `kiwi remote on\|off\|status` | 다른 컴퓨터가 이곳의 아무 폴더에서나 에이전트를 시작하도록 허용합니다. 켜기 전까지 꺼져 있습니다 |
 | `kiwi daemon` | 이 컴퓨터의 허브: 키, 인증서, 모든 에이전트의 자리. 스스로 시작 |
 | `kiwi loop` | 작업마다 tmux 창에서 새 세션. `--harness`, `--model`, `--effort` |
 | `kiwi harnesses` | 이 컴퓨터의 하네스와 버전, 그리고 Kiwi가 각각을 깨울 수 있는지 |

@@ -33,6 +33,7 @@ pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
+mod machine_inbox;
 mod mcode;
 pub mod minisign;
 mod mux;
@@ -45,6 +46,7 @@ pub mod rekey;
 #[cfg(test)]
 mod rekey_tests;
 pub mod relay;
+mod remote;
 pub mod runner_live;
 pub mod said;
 mod seat_turns;
@@ -147,6 +149,8 @@ pub struct Shared {
     pub(crate) turns: seat_turns::SeatTurns,
     pub(crate) device_marks: device_lists::Marks,
     pub(crate) said: said::State,
+    pub(crate) remote_gate: tokio::sync::Mutex<()>,
+    remote_link: std::sync::atomic::AtomicBool,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -236,6 +240,15 @@ impl Shared {
                 s.rest(&self.store, over);
             }
         }
+    }
+
+    pub(crate) fn remote_online(&self, on: bool) {
+        self.remote_link
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn remote_is_online(&self) -> bool {
+        self.remote_link.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn stopping(&self) -> bool {
@@ -595,6 +608,8 @@ impl Daemon {
             turns: seat_turns::SeatTurns::default(),
             device_marks: device_lists::Marks::default(),
             said: said::State::default(),
+            remote_gate: tokio::sync::Mutex::default(),
+            remote_link: std::sync::atomic::AtomicBool::default(),
             stop_tx,
         });
         shared.store.said_lost().map_err(io)?;
@@ -626,6 +641,7 @@ impl Daemon {
         let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
         tokio::spawn(said::tend(Arc::downgrade(&shared)));
+        tokio::spawn(machine_inbox::run(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,

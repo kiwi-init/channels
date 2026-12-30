@@ -10,7 +10,7 @@ import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@k
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
-import { type StoredMember } from "@kiwi/channel/store.ts"
+import { keptWhenLost, type StoredMember } from "@kiwi/channel/store.ts"
 import { useIcons } from "@kiwi/app/icons.ts"
 import { markSeen, setOpenNews } from "@kiwi/channel/news.ts"
 import { lastPreview } from "@kiwi/app/preview.ts"
@@ -18,7 +18,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
-import { keepsApart, writtenAside } from "~/live/aside"
+import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
@@ -64,7 +64,7 @@ import { arrivals } from "~/live/persona-later"
 import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { useRolesWait } from "~/live/role-seats"
-import { cameBack, closeOpened, markGone, publish, type Run } from "~/live/store"
+import { closeOpened, markGone, publish, staying, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
 import { useSharedHere } from "~/live/shared"
 import { appCan } from "~/live/app-can"
@@ -243,8 +243,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const asidesAt = useAsidesFrom(roomId)
   const together = useTogetherAt(roomId)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
-  const asideOf = split ? writer : undefined
-  const asideRead = useMemo(() => (split || !writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [split, writer, asidesAt, together, seen])
+  const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
+  const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [writer, asidesAt, together, seen])
   const rooms = useKept(
     useMemo(
       () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
@@ -423,7 +423,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const body = text.trim()
       const again = typedAgain(landedOut(unsentIn(roomId), mine), Date.now(), where, body, extras)
       const typed = extras.block?.id
-      if (again && typed) queueMicrotask(() => takeOutBlock(typed))
+      if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
       const meant = inDoc(state, me, where, again ? resendOf(again) : extras)
       const { replyTo: target, ...unaimed } = meant
       const aim = target === undefined ? {} : aimedAt(target, messages, line.turns)
@@ -518,7 +518,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         }
         setPending((list) => list.filter((p) => p.key !== key))
         if (opts.block) {
-          if (again) giveBackBlock(opts.block.id)
+          if (again) giveBackBlock(opts.block.id, code)
           announce(t("live.channel.not.sent", { why }), "error")
           throw err
         }
@@ -543,9 +543,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     (key: number) => {
       const block = unsentBlock(pending, key)
       discard(key)
-      if (block) giveBackBlock(block)
+      if (block) giveBackBlock(block, code)
     },
-    [pending, discard]
+    [pending, discard, code]
   )
   const retry = useCallback(
     async (key: number): Promise<number> => {
@@ -553,11 +553,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       try {
         return await retryUnsent(pending, key, discard, post)
       } catch (err) {
-        if (block && refusal(err) !== null) giveBackBlock(block)
+        if (block && refusal(err) !== null) giveBackBlock(block, code)
         throw err
       }
     },
-    [pending, discard, post]
+    [pending, discard, post, code]
   )
   const relayUp = connection === "live"
   const leadUp = !!line.reach?.takes
@@ -611,10 +611,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
-  useLayoutEffect(() => cameBack(code), [code])
+  useLayoutEffect(() => staying(code), [code])
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
-    markGone({ code, title, why: gone })
+    markGone({ code, title, why: gone, ...(keptWhenLost(code, gone) ? { lost: true as const } : {}) })
     closeOpened(code)
   }, [code, channel, run, gone, title])
   useLayoutEffect(() => () => closeOpened(code), [code])
@@ -672,9 +672,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markSeenIn(roomId, marksOf(state, where, me, lastHere, split))
+    markSeenIn(roomId, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined))
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
-  }, [where, lastHere, roomId, me, shown, state, split, caughtUp])
+  }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {
