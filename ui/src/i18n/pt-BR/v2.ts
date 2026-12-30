@@ -113,6 +113,8 @@ export default {
   "v2.unmade.why": "O relay em {relay} não tem este canal. A chave dele continua neste app, que tenta de novo a cada início.",
   "v2.unmade.delete": "Apagar chave",
   "v2.unmade.delete.named": "Apagar chave de {name}",
+  "v2.unmade.delete.ask": "Apagar a chave de {name}?",
+  "v2.unmade.delete.sub": "Sem esta chave, o canal nunca mais poderá ser aberto, em nenhum computador.",
   "v2.aside.title": "Postos de lado neste computador",
   "v2.aside.relay": "em {relay}",
   "v2.aside.elsewhere": "em {relay}. Para trazer de volta, mude para esse relay nas Configurações",

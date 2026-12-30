@@ -114,6 +114,8 @@ const words = {
   "v2.unmade.why": "The relay at {relay} doesn't have this channel. Its key is kept in this app, and each start tries again.",
   "v2.unmade.delete": "Delete key",
   "v2.unmade.delete.named": "Delete key of {name}",
+  "v2.unmade.delete.ask": "Delete the key of {name}?",
+  "v2.unmade.delete.sub": "Without this key, the channel can never be opened again, on any computer.",
   "v2.aside.title": "Set aside on this computer",
   "v2.aside.relay": "on {relay}",
   "v2.aside.elsewhere": "on {relay}. To bring it back, switch to that relay in Settings",

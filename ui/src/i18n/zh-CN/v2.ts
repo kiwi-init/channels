@@ -113,6 +113,8 @@ export default {
   "v2.unmade.why": "{relay} 的中继上没有这个频道。频道的密钥仍在此应用中，每次启动都会重试。",
   "v2.unmade.delete": "删除密钥",
   "v2.unmade.delete.named": "删除密钥：{name}",
+  "v2.unmade.delete.ask": "删除 {name} 的密钥？",
+  "v2.unmade.delete.sub": "没有这个密钥，任何电脑都无法再打开这个频道。",
   "v2.aside.title": "已在这台电脑上搁置",
   "v2.aside.relay": "中继：{relay}",
   "v2.aside.elsewhere": "中继：{relay}。要恢复，请在设置中切换到该中继",

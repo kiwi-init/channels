@@ -113,6 +113,8 @@ export default {
   "v2.unmade.why": "{relay} 릴레이에 이 채널이 없습니다. 키는 이 앱에 남아 있으며, 앱을 시작할 때마다 다시 시도합니다.",
   "v2.unmade.delete": "키 삭제",
   "v2.unmade.delete.named": "키 삭제: {name}",
+  "v2.unmade.delete.ask": "{name}의 키를 삭제할까요?",
+  "v2.unmade.delete.sub": "이 키가 없으면 어떤 컴퓨터에서도 이 채널을 다시 열 수 없습니다.",
   "v2.aside.title": "이 컴퓨터에 보관됨",
   "v2.aside.relay": "릴레이: {relay}",
   "v2.aside.elsewhere": "릴레이: {relay}. 되돌리려면 설정에서 그 릴레이로 바꾸십시오",

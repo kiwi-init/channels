@@ -113,6 +113,8 @@ export default {
   "v2.unmade.why": "{relay} のリレーにこのチャンネルはありません。鍵はこのアプリに残っており、起動するたびに再試行します。",
   "v2.unmade.delete": "鍵を削除",
   "v2.unmade.delete.named": "鍵を削除: {name}",
+  "v2.unmade.delete.ask": "{name} の鍵を削除しますか？",
+  "v2.unmade.delete.sub": "この鍵がないと、どのコンピューターでもこのチャンネルを二度と開けません。",
   "v2.aside.title": "このコンピューターで保管中",
   "v2.aside.relay": "リレー: {relay}",
   "v2.aside.elsewhere": "リレー: {relay}。元に戻すには、設定でそのリレーに切り替えてください",
