@@ -167,9 +167,9 @@ test("an answer from the relay the app has left finishes the channel there, and 
 
 test("a creation whose relay doesn't answer is listed, keeps its key, and is finished without a restart once the relay is back", async () => {
   let at = relay;
-  let answer = 503;
+  let answer = () => new Response("no", { status: 503 });
   const { host, store } = memHost({ relay: () => at });
-  const broken = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("no", { status: answer }) });
+  const broken = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => answer() });
   const { store: old, seat, code, appears } = await unmade();
   const asked = omit(seat, "unmade");
   store.seats = [asked];
@@ -183,10 +183,16 @@ test("a creation whose relay doesn't answer is listed, keeps its key, and is fin
     await expect(keyring.deleteUnmade(code)).rejects.toThrow("its key was kept");
     expect(store.seats).toHaveLength(1);
 
-    answer = 404;
+    for (const status of [403, 404]) {
+      answer = () => new Response("<h1>Sign in to this network</h1>", { status });
+      await keyring.finishCreating();
+      expect(store.seats).toEqual([{ ...asked, unanswered: true }]);
+    }
+
+    answer = () => Response.json({ error: "no such channel", tag: "ChannelGone" }, { status: 404 });
     await keyring.finishCreating();
     expect(store.seats).toEqual([{ ...asked, unmade: true }]);
-    answer = 503;
+    answer = () => new Response("no", { status: 503 });
     await keyring.finishCreating();
     expect(store.seats).toEqual([{ ...asked, unmade: true }]);
 
@@ -203,6 +209,27 @@ test("a creation whose relay doesn't answer is listed, keeps its key, and is fin
   } finally {
     keyring.stopAll();
     await broken.stop(true);
+  }
+});
+
+test("a creation refused by something between the app and its relay keeps the key, one the relay refuses doesn't", async () => {
+  let tagged = false;
+  const between = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => (tagged ? Response.json({ error: "not allowed", tag: "Forbidden" }, { status: 403 }) : new Response("<h1>Sign in to this network</h1>", { status: 403 })),
+  });
+  const { host, store } = memHost({ relay: () => between.url.origin });
+  const keyring = new Keyring(host);
+  try {
+    await expect(keyring.create("plans", null, null)).rejects.toThrow();
+    expect(store.seats).toMatchObject([{ creating: true, unanswered: true, name: "plans" }]);
+    tagged = true;
+    await expect(keyring.create("notes", null, null)).rejects.toThrow("not allowed");
+    expect(store.seats.map((s) => s.name)).toEqual(["plans"]);
+  } finally {
+    keyring.stopAll();
+    await between.stop(true);
   }
 });
 

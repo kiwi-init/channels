@@ -258,7 +258,7 @@ export class Keyring implements ChannelOps {
       await this.host.save({ ...seat, creating: true });
       const relay = this.host.relay();
       const made = await Channel.create(relay, owner, info, [], roomId, token, name).catch(async (e: unknown) => {
-        if (e instanceof RelayError && e.status >= 400 && e.status < 500) await this.host.forget(code);
+        if (e instanceof RelayError && e.tagged && e.status >= 400 && e.status < 500) await this.host.forget(code);
         else if (await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) this.finishLater();
         throw e;
       });
@@ -291,7 +291,7 @@ export class Keyring implements ChannelOps {
       const { pk } = seat;
       const how = await Channel.resume(relay, code, identityOf(seat)).then(
         (access): Settled => ({ kind: "made", pk, relay, access }),
-        (e: unknown): Settled => ({ kind: e instanceof RelayError && (e.status === 403 || e.status === 404) ? "unmade" : "unanswered", pk, relay }),
+        (e: unknown): Settled => ({ kind: e instanceof RelayError && e.tagged && (e.status === 403 || e.status === 404) ? "unmade" : "unanswered", pk, relay }),
       );
       if (how.kind === "unanswered" && !seat.unmade) unanswered = true;
       if (how.kind === "unmade" ? seat.unmade : how.kind === "unanswered" && (seat.unmade || seat.unanswered)) continue;
