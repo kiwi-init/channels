@@ -25,21 +25,24 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   const area = page.getByRole("textbox", { name: "Message" });
-  const room = (name: string) => page.locator(`.side-row:has-text("${name}")`).first();
+  const maya = page.locator(".v2-rail-row", { hasText: "maya" });
+  const channel = page.locator(".v2-bar-title.is-parent");
 
-  await room("atlas").click();
-  await area.fill("only for atlas");
-  await page.locator(".compose input[type=file]").setInputFiles({ name: "atlas.png", mimeType: "image/png", buffer: PNG });
+  await maya.click();
+  await page.getByRole("heading", { name: "maya" }).waitFor();
+  await area.fill("only for maya");
+  await page.locator(".compose input[type=file]").setInputFiles({ name: "maya.png", mimeType: "image/png", buffer: PNG });
   await page.locator(".compose-file").first().waitFor();
-  await room("releases").click();
-  await page.locator(".thread-doc").first().waitFor({ state: "attached" });
-  expect((await page.getByText("only for atlas").count()) === 0, "a room's doc doesn't pick up the DM's draft text");
+  await channel.click();
+  await page.getByRole("heading", { name: "maya" }).waitFor({ state: "detached" });
+  await area.waitFor();
+  expect((await area.inputValue()) === "", "the orchestrator's chat doesn't pick up a person's draft text");
   expect((await page.locator(".compose-file").count()) === 0, "nor the DM's images");
-  await room("atlas").click();
+  await maya.click();
   await page.waitForTimeout(200);
-  expect((await area.inputValue()) === "only for atlas", "back in the DM, its draft text is still there");
+  expect((await area.inputValue()) === "only for maya", "back in the DM, its draft text is still there");
   expect((await page.locator(".compose-file").count()) === 1, "back in the DM, its image is still attached");
 
   await area.fill("");
@@ -47,7 +50,7 @@ try {
   const last = page.locator("article.msg").last();
   await last.locator("img").first().waitFor();
   const said = (await last.locator(".msg-body").innerText()).toLowerCase();
-  expect(!said.includes("general.png"), "an image sent alone posts no file name as its text");
+  expect(!said.includes(".png"), "an image sent alone posts no file name as its text");
 } finally {
   await browser.close();
   await server.stop(true);

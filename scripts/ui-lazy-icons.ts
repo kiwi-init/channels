@@ -47,7 +47,7 @@ const settle = (page: Page) => page.evaluate(() => new Promise((done) => request
 async function visit(shot: string, checks: (page: Page) => Promise<void>) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`${shot}: page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
   await page.locator("svg.icon").first().waitFor();
   await settle(page);
   await checks(page);
@@ -60,10 +60,10 @@ await visit("settings-devices", async (page) => {
   await page.locator(".ctl-head > .ctl-mark svg.icon").first().waitFor();
   const devices = await drawn(page, ".ctl-head > .ctl-mark");
   expect(devices.all > 0 && devices.drawn === devices.all, `Settings, Computers: each computer and phone has its icon drawn (${devices.drawn} of ${devices.all})`);
-  const add = await drawn(page, ".pg-acts");
+  const add = await drawn(page, ".v2-sheet .btn");
   expect(add.all === 2 && add.drawn === 2, `the add-a-computer and link-a-phone buttons have theirs (${add.drawn} of ${add.all})`);
-  const sections = await drawn(page, ".side-icon");
-  expect(sections.all >= 5 && sections.drawn === sections.all, `every Settings section, Account and Computers included, has its icon (${sections.drawn} of ${sections.all})`);
+  const sections = await drawn(page, ".v2-sheet-row");
+  expect(sections.all === 5 && sections.drawn === sections.all, `every Settings section, Account and Computers included, has its icon (${sections.drawn} of ${sections.all})`);
 });
 
 await visit("github-pr", async (page) => {
@@ -73,7 +73,7 @@ await visit("github-pr", async (page) => {
 });
 
 await visit("welcome", async (page) => {
-  const join = page.locator("button", { hasText: /^Join/ }).first();
+  const join = page.getByRole("button", { name: "Join a channel" });
   await join.waitFor();
   const icons = await join.locator("svg.icon").evaluateAll((all) => all.map((i) => i.childElementCount));
   expect(icons.length === 1 && (icons[0] ?? 0) > 0, "Home's Join button has its link icon");
@@ -81,21 +81,21 @@ await visit("welcome", async (page) => {
 
 await visit("channel", async (page) => {
   await page.keyboard.press("Control+k");
-  const dialog = page.locator("dialog[open]").first();
+  const dialog = page.locator(".v2-scrim.is-palette");
   await dialog.waitFor();
   await page.keyboard.type("join");
   await settle(page);
-  const join = await drawn(page, "dialog[open]");
+  const join = await drawn(page, ".v2-scrim.is-palette");
   expect(join.all > 0 && join.drawn === join.all, `the palette's Join action has its link icon (${join.drawn} of ${join.all})`);
   await page.keyboard.press("Control+a");
   await page.keyboard.type("computers");
   await settle(page);
-  const computers = await drawn(page, "dialog[open]");
+  const computers = await drawn(page, ".v2-scrim.is-palette");
   expect(computers.all > 0 && computers.drawn === computers.all, `and its Computers action its computer icon (${computers.drawn} of ${computers.all})`);
 });
 
 await visit("channel", async (page) => {
-  const msg = page.locator(".main article.msg").last();
+  const msg = page.locator(".v2-main article.msg").last();
   await msg.hover();
   const gif = page.locator("[data-gif-toggle] svg.icon").first();
   await gif.waitFor();
@@ -103,9 +103,9 @@ await visit("channel", async (page) => {
 });
 
 await visit("channel-settings", async (page) => {
-  await page.locator("dialog[open]").first().waitFor();
-  const shown = await drawn(page, "dialog[open]");
-  expect(shown.drawn === shown.all, `channel settings: every icon drawn (${shown.drawn} of ${shown.all})`);
+  await page.locator(".v2-sheet").waitFor();
+  const shown = await drawn(page, ".v2-sheet");
+  expect(shown.all > 0 && shown.drawn === shown.all, `channel settings: every icon drawn (${shown.drawn} of ${shown.all})`);
 });
 
 try {
