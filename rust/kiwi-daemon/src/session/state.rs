@@ -9,7 +9,7 @@ use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use super::rows::{self, Pool, Row};
-use super::unopened::{Rest, Unopened};
+use super::unopened::{Owed, Rest, Unopened};
 use super::unsaved::Unsaved;
 use crate::store::Store;
 use kiwi_core::ChannelState;
@@ -151,7 +151,7 @@ pub struct Session {
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
     pub(super) unsaved: Unsaved,
-    pub(super) drop_owed: Option<i64>,
+    pub(super) owed_changes: Vec<Owed>,
     pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
@@ -240,7 +240,7 @@ impl Session {
             behind: Behind::default(),
             unopened: Unopened::default(),
             unsaved: Unsaved::default(),
-            drop_owed: None,
+            owed_changes: Vec::new(),
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -468,12 +468,13 @@ impl Session {
         for o in &page.opened {
             if let Some(m) = self.reader.message(o) {
                 out.push(self.reader.settle(&m));
-            } else if !self.reader.letters.contains_key(&o.seq) {
+            } else if !self.reader.letters.contains_key(&o.seq)
+                && self.reader.malformed.contains(&o.seq)
+            {
                 self.unopened.skip([o.seq]);
             }
         }
-        let closed = page.malformed.iter().chain(&page.unreadable);
-        self.unopened.skip(closed.copied());
+        self.unopened.skip(page.malformed.iter().copied());
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
@@ -621,10 +622,10 @@ impl Session {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
-                self.drop_owed = Some(first);
+                self.owed_changes.push(Owed::Drop { first });
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
-                let _ = store.log_change(&room, Change::KeepBase { base: &base });
+                self.owed_changes.push(Owed::Keep { base });
                 if self.base.is_none() {
                     self.partial |= covers_sealed(&f);
                     self.base = Some(one_copy(self.open_rooms(&f)));
@@ -646,7 +647,7 @@ impl Session {
             self.fetched = true;
         }
         let log = rows::messages(self.log.as_deref().unwrap_or_default());
-        if !self.drops_what_it_owes(store) {
+        if !self.settles_what_it_owes(store) {
             return Ok(log);
         }
         let above = match self.start_missing {

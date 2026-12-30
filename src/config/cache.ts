@@ -227,7 +227,7 @@ export const outgrownCache = (cached: readonly Message[], base: FoldBase | null)
 
 function removeSaved(path: string): void {
   if (savedBase(`${path}.base`) === UNREADABLE) moveAside(path, [".base"]);
-  for (const end of ["", ".seq", ".base", ".form", ".unopened", ".skipped"]) rmSync(path + end, { force: true });
+  for (const end of [".skipped", "", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
 }
 
 function newMark(path: string): string {
@@ -284,7 +284,7 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
     };
     const dropBase = (): true => {
       if (guarded) moveAside(path, [".base"]);
-      for (const end of [".base", ".skipped"]) rmSync(path + end, { force: true });
+      for (const end of [".skipped", ".base"]) rmSync(path + end, { force: true });
       return true;
     };
     switch (change.kind) {
@@ -358,7 +358,7 @@ function skippedAt(path: string, n: number): number[] | null {
   }
   try {
     const [of, seqs] = JSON.parse(text) as [number, number[]];
-    return n > 0 && of === n ? seqs.filter(Number.isSafeInteger) : [];
+    return of > 0 && of <= n ? seqs.filter((seq) => Number.isSafeInteger(seq) && seq > n) : [];
   } catch {
     // Missing or damaged: a skipped number then looks like a hole, and the history is fetched again.
     return [];

@@ -19,6 +19,7 @@ fn seq_of(m: &Value) -> Option<i64> {
 const ASIDE: &str = "log-aside";
 const UNOPENED: &str = "log-unopened";
 const SKIPPED: &str = "log-skipped";
+const UNKNOWN: &str = "unknown";
 
 fn is_private(m: &Value) -> bool {
     m.get("sealed").is_some()
@@ -265,11 +266,47 @@ fn read_skipped(db: &Connection, room: &str, n: i64) -> Result<BTreeSet<i64>> {
             |r| r.get(0),
         )
         .optional()?;
+    if n > 0 && kept.as_deref() == Some(UNKNOWN) {
+        let why = "the skipped numbers could not be read yet".into();
+        return Err(Error::ToSqlConversionFailure(why));
+    }
     let kept = kept.and_then(|t| serde_json::from_str::<(i64, BTreeSet<i64>)>(&t).ok());
     Ok(match kept {
-        Some((of, seqs)) if of == n && n > 0 => seqs,
+        Some((of, mut seqs)) if (1..=n).contains(&of) => seqs.split_off(&(n + 1)),
         _ => BTreeSet::new(),
     })
+}
+
+enum Left {
+    Read(Option<(i64, BTreeSet<i64>)>),
+    Unreadable,
+}
+
+fn skipped_in_files(home: &Path, room: &str) -> Left {
+    let path = home.join("cache").join(format!("{room}.jsonl.skipped"));
+    match std::fs::read(path) {
+        Ok(t) => Left::Read(serde_json::from_slice(&t).ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Left::Read(None),
+        Err(_) => Left::Unreadable,
+    }
+}
+
+fn import_skipped(db: &Connection, room: &str, left: &Left) -> Result<()> {
+    let n = saved_base(db, room)?;
+    let Left::Read(noted) = left else {
+        db.execute(
+            "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+            params![SKIPPED, room, UNKNOWN, crate::store::now_ms()],
+        )?;
+        return Ok(());
+    };
+    let mut skipped = read_skipped(db, room, n).unwrap_or_default();
+    if let Some((of, seqs)) = noted
+        && (1..=n).contains(of)
+    {
+        skipped.extend(seqs.range(n + 1..));
+    }
+    write_skipped(db, room, n, &skipped)
 }
 
 fn write_skipped(db: &Connection, room: &str, n: i64, seqs: &BTreeSet<i64>) -> Result<()> {
@@ -865,10 +902,28 @@ impl Store {
     }
 
     /// What the TypeScript kiwi cached for this room, once.
-    fn import_cache(&self, home: &Path, room: &str) -> Result<()> {
-        if self.imported(&format!("cache:{room}"))? {
-            return Ok(());
+    pub(super) fn import_cache(&self, home: &Path, room: &str) -> Result<()> {
+        let skipped_done = format!("imported:skipped:{room}");
+        let left = match self.meta(&skipped_done)? {
+            Some(_) => None,
+            None => Some(skipped_in_files(home, room)),
+        };
+        if !self.imported(&format!("cache:{room}"))? {
+            self.import_files(home, room, left.as_ref())?;
+        } else if let Some(left) = &left {
+            self.with(|db| {
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                import_skipped(&tx, room, left)?;
+                tx.commit()
+            })?;
         }
+        if let Some(Left::Read(_)) = left {
+            self.set_meta(&skipped_done, "1")?;
+        }
+        Ok(())
+    }
+
+    fn import_files(&self, home: &Path, room: &str, left: Option<&Left>) -> Result<()> {
         let read = |end: &str| {
             std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl{end}"))).ok()
         };
@@ -884,12 +939,6 @@ impl Store {
             None if holds_private(&log, base.as_ref()) => (log, base, vec![]),
             None => (vec![], None, vec![]),
         };
-        let n = base.as_ref().map_or(0, base_n);
-        let mut skipped = read(".skipped")
-            .and_then(|t| serde_json::from_str::<(i64, BTreeSet<i64>)>(&t).ok())
-            .filter(|(of, _)| *of == n)
-            .map(|(_, seqs)| seqs)
-            .unwrap_or_default();
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let last = last_saved(&tx, room)?;
@@ -906,9 +955,8 @@ impl Store {
                     params![room, base_n(b), b.to_string(), OTHERS],
                 )?;
             }
-            if !skipped.is_empty() && saved_base(&tx, room)? == n {
-                skipped.extend(read_skipped(&tx, room, n)?);
-                write_skipped(&tx, room, n, &skipped)?;
+            if let Some(left) = left {
+                import_skipped(&tx, room, left)?;
             }
             tx.commit()
         })
@@ -1127,9 +1175,9 @@ mod tests {
     }
 
     #[test]
-    fn a_number_skipped_on_purpose_is_no_gap_but_only_with_its_own_base() {
+    fn a_number_skipped_on_purpose_is_no_gap_with_its_own_base_or_a_later_one() {
         let s = Store::memory().unwrap();
-        let (first, next, other) = (json!({"n": 7}), json!({"n": 10}), json!({"n": 11}));
+        let (first, next, other) = (json!({"n": 7}), json!({"n": 10}), json!({"n": 6}));
         let drop = |first| s.log_change("R", Change::DropGapped { first }).unwrap();
         s.log_change("R", Change::KeepBase { base: &first })
             .unwrap();
@@ -1145,7 +1193,7 @@ mod tests {
         .unwrap();
         s.log_change("R", Change::KeepBase { base: &other })
             .unwrap();
-        assert!(save(&s, &rows(13, 13), &[], &[]));
+        assert!(save(&s, &[rows(7, 11), rows(13, 13)].concat(), &[], &[]));
         assert!(drop(14));
     }
 
@@ -1159,10 +1207,16 @@ mod tests {
         };
         write(".base", json!({"n": 7}));
         write("", json!({"seq": 8, "body": "m"}));
-        write(".skipped", json!([7, [9]]));
         let s = Store::memory().unwrap();
+        std::fs::create_dir(cache.join("R.jsonl.skipped")).unwrap();
         s.import_cache(home.path(), "R").unwrap();
         let drop = Change::DropGapped { first: 10 };
+        assert!(s.log_change("R", drop).is_err());
+        assert!(!save(&s, &rows(10, 10), &[], &[11]));
+        assert_eq!(saved(&s, "R"), (Some(7), 1));
+        std::fs::remove_dir(cache.join("R.jsonl.skipped")).unwrap();
+        write(".skipped", json!([6, [7, 9]]));
+        s.import_cache(home.path(), "R").unwrap();
         assert!(!s.log_change("R", drop).unwrap());
         s.log_forget(home.path(), "R").unwrap();
         assert!(!cache.join("R.jsonl.skipped").exists());

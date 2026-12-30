@@ -7,6 +7,11 @@ use crate::store::Store;
 use kiwi_core::wire::Message;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) enum Owed {
+    Drop { first: i64 },
+    Keep { base: serde_json::Value },
+}
+
 pub(super) enum Rest {
     Stays,
     Goes(Option<Part>),
@@ -31,12 +36,6 @@ impl Unopened {
         self.closed.extend(unopened.iter().map(|(seq, _)| *seq));
         self.waiting
             .extend(unopened.iter().filter(|(_, e)| *e > epoch).copied());
-        self.skip(
-            unopened
-                .iter()
-                .filter(|(_, e)| *e <= epoch)
-                .map(|(seq, _)| *seq),
-        );
     }
 
     pub(super) fn skip(&mut self, seqs: impl IntoIterator<Item = i64>) {
@@ -117,7 +116,7 @@ impl Session {
             || self.owed > self.held
             || !self.unopened.settled.is_empty()
             || !self.unopened.skipped.is_empty()
-            || self.drop_owed.is_some()
+            || !self.owed_changes.is_empty()
             || self.behind.owes()
     }
 
@@ -243,14 +242,14 @@ impl Session {
             for seq in wanted {
                 self.unopened.settle(*seq);
             }
-            let closed = page.malformed.iter().chain(&page.unreadable);
-            let closed = closed.copied().filter(|seq| wanted.contains(seq));
-            self.unopened.skip(closed);
+            let malformed = page.malformed.iter().filter(|seq| wanted.contains(seq));
+            self.unopened.skip(malformed.copied());
             for o in page.opened.iter().filter(|o| wanted.contains(&o.seq)) {
                 let opened = self.reader.message(o);
                 match self.reader.letters.get(&o.seq).cloned().or(opened) {
                     Some(m) => found.push(m),
-                    None => self.unopened.skip([o.seq]),
+                    None if self.reader.malformed.contains(&o.seq) => self.unopened.skip([o.seq]),
+                    None => {}
                 }
             }
         }
@@ -278,16 +277,21 @@ impl Session {
         self.log = Some(self.pool.rows(next));
     }
 
-    pub(super) fn drops_what_it_owes(&mut self, store: &Store) -> bool {
-        let Some(first) = self.drop_owed else {
-            return true;
-        };
-        let drop = Change::DropGapped { first };
-        let done = store.log_change(&self.access.room, drop).is_ok();
-        if done {
-            self.drop_owed = None;
+    pub(super) fn settles_what_it_owes(&mut self, store: &Store) -> bool {
+        while let Some(owed) = self.owed_changes.first() {
+            let change = match owed {
+                Owed::Drop { first } => Change::DropGapped { first: *first },
+                Owed::Keep { base } => Change::KeepBase { base },
+            };
+            let room = &self.access.room;
+            if store.import_cache(&self.home, room).is_err()
+                || store.log_change(room, change).is_err()
+            {
+                return false;
+            }
+            self.owed_changes.remove(0);
         }
-        done
+        true
     }
 
     pub(super) fn save_piece(
@@ -1013,7 +1017,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_that_cannot_be_read_is_remembered_as_skipped() {
+    async fn nothing_newer_is_saved_while_a_new_base_cannot_be_saved() {
+        let ch = Channel::new().await;
+        let mut wren = ch.seat(&ch.access.id, true);
+        ch.read(&mut wren).await;
+        let base = json!({"n": 3});
+        wren.owed_changes.push(Owed::Keep { base });
+        let key = ch.access.keys["0"].as_str().unwrap().to_string();
+        let four = envelope(&ch.ash, &key, 4, "@wren four");
+        ch.served.lock().unwrap().envs.push(four);
+        let stops =
+            "CREATE TRIGGER stops BEFORE INSERT ON log_base BEGIN SELECT RAISE(ABORT, 'x'); END";
+        ch.store.with(|db| db.execute_batch(stops)).unwrap();
+        for _ in 0..2 {
+            ch.read(&mut wren).await;
+            assert_eq!(ch.saved(), [1, 2, 3]);
+        }
+        assert!(!rests(&ch, &mut wren));
+        ch.store
+            .with(|db| db.execute_batch("DROP TRIGGER stops"))
+            .unwrap();
+        ch.read(&mut wren).await;
+        let kept = ch.store.base_read(ch.dir.path(), "ROOM").unwrap();
+        assert_eq!(kept.unwrap()["n"], 3);
+        assert_eq!(ch.saved().last(), Some(&4));
+    }
+
+    #[tokio::test]
+    async fn only_a_malformed_message_is_remembered_as_skipped() {
         let ch = Channel::new().await;
         let mut wren = ch.seat(&ch.access.id, true);
         ch.read(&mut wren).await;
@@ -1021,14 +1052,26 @@ mod tests {
         let keep = Change::KeepBase { base: &base };
         ch.store.log_change("ROOM", keep).unwrap();
         let key = ch.access.keys["0"].as_str().unwrap().to_string();
-        let mut torn = envelope(&ch.ash, &key, 4, "torn");
-        torn["ct"] = json!("AAAA");
-        let later = [torn, envelope(&ch.ash, &key, 5, "@wren five")];
+        let sealed = |seq: i64, payload: Value| {
+            let s = kiwi_proto::crypto::seal(&key, "ROOM", &payload, false).unwrap();
+            json!({"seq": seq, "ts": 1, "iv": s.iv, "ct": s.ct})
+        };
+        let later = [
+            sealed(4, json!("not a message")),
+            sealed(5, json!({"kind": "msg"})),
+            envelope(&ch.ash, &key, 6, "@wren six"),
+        ];
         ch.served.lock().unwrap().envs.extend(later);
-        assert_eq!(ch.read(&mut wren).await, [5]);
-        let drop = Change::DropGapped { first: 6 };
-        assert!(!ch.store.log_change("ROOM", drop).unwrap());
+        assert_eq!(ch.read(&mut wren).await, [6]);
+        let drop = |first| ch.store.log_change("ROOM", Change::DropGapped { first });
+        assert!(!drop(7).unwrap());
+        let mut closed = envelope(&ch.ash, &key, 7, "closed to this seat");
+        closed["ct"] = json!("AAAA");
+        let later = [closed, envelope(&ch.ash, &key, 8, "@wren eight")];
+        ch.served.lock().unwrap().envs.extend(later);
+        assert_eq!(ch.read(&mut wren).await, [8]);
         assert!(rests(&ch, &mut wren));
+        assert!(drop(9).unwrap());
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type { Channel } from "@kiwi/core/client.ts";
+import { seal } from "@kiwi/core/crypto.ts";
 import { ChannelGone } from "@kiwi/core/client/errors.ts";
 import type { ChannelFx } from "@kiwi/core/client/core.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
@@ -588,6 +589,7 @@ for (const step of [1, 2, 3, 4])
     await whole(["one", "two", "three", "four"]);
   });
 
+const notAMessage = () => seal(s.ownerCh.access.keys["0"]!, s.roomId, { kind: "msg" });
 const STOPS: Record<string, (piece: Piece) => Piece> = {
   "the new notes": (piece) => ({ ...piece, skipped: [], rows: [], settled: [] }),
   "the skipped numbers": (piece) => ({ ...piece, rows: [], settled: [] }),
@@ -610,7 +612,8 @@ for (const [step, upTo] of Object.entries(STOPS))
       const waits = place === "at the end of its page" ? seqs[2]! : seqs[1]!;
       const fx = late.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
       const { decrypt } = fx;
-      fx.decrypt = (env) => decrypt(env.seq === torn ? { ...env, ct: "AAAA" } : env.seq === waits ? { ...env, e: 9 } : env);
+      const malformed = await notAMessage();
+      fx.decrypt = (env) => decrypt(env.seq === torn ? { ...env, ...malformed } : env.seq === waits ? { ...env, e: 9 } : env);
       const cut = (part: (piece: Piece) => Piece, stops: boolean) =>
         Effect.updateService(Cache, (cache) => ({
           ...cache,
@@ -943,7 +946,31 @@ test("nothing newer is saved while the drop after a gap fails, and it is made up
   expect(readCache(s.roomId).at(-1)!.seq).toBe(held + 2);
 });
 
-test("a message that can't be read is remembered as skipped, together with the page it came in", async () => {
+test("nothing newer is saved while a new base can't be saved, also in the reads after it", async () => {
+  await s.ownerCh.send("one");
+  const made: { base?: FoldBase } = {};
+  const { messages } = await s.ownerCh.history(0);
+  fold(messages, rosterOf(await s.ownerCh.members()), Date.now(), undefined, undefined, null, (b) => void (made.base = b));
+  const n = made.base!.n;
+  await s.ownerCh.send("two");
+  const late = reader(wren);
+  const fx = late.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+  fx.relaySnapshot = () => Effect.succeed(made.base!);
+  const failing = Effect.updateService(Cache, (cache) => ({
+    ...cache,
+    change: (...a: Parameters<typeof cache.change>) => (a[1].kind === "keepBase" ? Effect.succeed(false) : cache.change(...a)),
+  }));
+  await runAgent(failing(late.session.state()));
+  await s.ownerCh.send("three");
+  await runAgent(failing(late.session.state()));
+  expect(readBase(s.roomId)).toBeNull();
+  expect(saved()).toEqual([]);
+  await late.read();
+  expect(readBase(s.roomId)?.n).toBe(n);
+  expect(readCache(s.roomId).map((m) => m.seq)).toEqual([n + 1, n + 2]);
+});
+
+test("only a malformed message is remembered as skipped, not one that didn't open here", async () => {
   await s.ownerCh.send("one");
   const first = reader(wren);
   await first.read();
@@ -951,7 +978,8 @@ test("a message that can't be read is remembered as skipped, together with the p
   changeCache(s.roomId, { kind: "keepBase", base: { n: held } as FoldBase });
   const fx = first.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
   const { decrypt } = fx;
-  fx.decrypt = (env) => decrypt(env.seq === held + 1 ? { ...env, ct: "AAAA" } : env);
+  const malformed = await notAMessage();
+  fx.decrypt = (env) => decrypt(env.seq === held + 1 ? { ...env, ...malformed } : env.seq === held + 3 ? { ...env, ct: "AAAA" } : env);
   await s.ownerCh.send("torn on the way");
   await s.ownerCh.send("two");
   expect(await first.read()).toContain("two");
@@ -959,4 +987,9 @@ test("a message that can't be read is remembered as skipped, together with the p
   expect(kept).toEqual([held + 2]);
   expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 3 })).toBe(true);
   expect(readBase(s.roomId)?.n).toBe(held);
+  await s.ownerCh.send("closed to this agent");
+  await s.ownerCh.send("four");
+  expect(await first.read()).toContain("four");
+  expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 5 })).toBe(true);
+  expect(readBase(s.roomId)).toBeNull();
 });

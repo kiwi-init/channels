@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import { Channel, downWhy, OfflineReads, relayDown, type Info, type MemberRow, type Refused, type Relay } from "@kiwi/core/client.ts";
 import { Cache, Cursor, docsDir, loadConfig, type ChannelConfig } from "../config.ts";
-import { outgrownCache, WAITS_BEHIND, type Writer } from "../config/cache.ts";
+import { outgrownCache, WAITS_BEHIND, type CacheChange, type Writer } from "../config/cache.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -77,7 +77,7 @@ export class SessionState {
   private held = 0;
   private outgrown = false;
   private refused = false;
-  private dropOwed: number | null = null;
+  private owedChanges: readonly Extract<CacheChange, { kind: "dropGapped" | "keepBase" }>[] = [];
   private readonly letters: ReadonlyMap<number, Message>;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
@@ -171,17 +171,18 @@ export class SessionState {
     yield* this.save([...log, ...this.unwritten.filter((h) => h.seq > end)], upto);
   });
 
-  private readonly dropsWhatItOwes = Effect.fn("AgentSession.dropsWhatItOwes")({ self: this }, function* (this: SessionState) {
-    if (this.dropOwed === null) return true;
+  private readonly settlesWhatItOwes = Effect.fn("AgentSession.settlesWhatItOwes")({ self: this }, function* (this: SessionState) {
     const cache = yield* Cache;
-    const done = yield* Effect.exit(cache.change(this.cfg.roomId, { kind: "dropGapped", first: this.dropOwed }, this.writer));
-    if (Exit.isFailure(done) || !done.value) return false;
-    this.dropOwed = null;
+    for (const owed of this.owedChanges) {
+      const done = yield* Effect.exit(cache.change(this.cfg.roomId, owed, this.writer));
+      if (Exit.isFailure(done) || !done.value) return false;
+      this.owedChanges = this.owedChanges.filter((c) => c !== owed);
+    }
     return true;
   });
 
   private readonly save = Effect.fn("AgentSession.save")({ self: this }, function* (this: SessionState, log: readonly Message[], upto: number) {
-    if (!(yield* this.dropsWhatItOwes())) return false;
+    if (!(yield* this.settlesWhatItOwes())) return false;
     const cache = yield* Cache;
     const above = this.startMissing ? (this.base?.n ?? 0) : this.saved;
     const rows = this.sharedForm(
@@ -381,9 +382,9 @@ export class SessionState {
         if (page.first !== null && page.first > from + 1) {
           this.partial = true;
           this.base = null;
-          this.dropOwed = page.first;
+          this.owedChanges = [...this.owedChanges, { kind: "dropGapped", first: page.first }];
         } else if (fetched) {
-          yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched }, this.writer);
+          this.owedChanges = [...this.owedChanges, { kind: "keepBase", base: fetched }];
           this.base ??= yield* this.ch.fx.openRooms(fetched);
           this.partial ||= coversSealed(fetched);
         }

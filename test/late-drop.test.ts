@@ -137,6 +137,17 @@ test("a message whose line was cut off by a full disk is saved when it is fetche
   expect(seqs()).toEqual([8, 9, 10]);
 });
 
+test("a stop between the base moving on and the skipped numbers after it loses none", () => {
+  change({ kind: "keepBase", base: base(7) });
+  save({ rows: [row(8), row(10)], skipped: [9] });
+  const file = `${cachePath(ROOM)}.skipped`;
+  const was = readFileSync(file, "utf8");
+  change({ kind: "trim", base: base(8) });
+  writeFileSync(file, was);
+  expect(dropsAt(11)).toBe(false);
+  expect(readBase(ROOM)?.n).toBe(8);
+});
+
 test("while the skipped numbers can't be read, the base stays and nothing is saved", () => {
   change({ kind: "keepBase", base: base(7) });
   save({ rows: [row(8), row(10)], skipped: [9] });
@@ -154,7 +165,7 @@ test("while the skipped numbers can't be read, the base stays and nothing is sav
   expect(dropsAt(11)).toBe(false);
 });
 
-test("a number skipped on purpose is no gap, but only with the base it was noted with", () => {
+test("a number skipped on purpose is no gap, with the base it was noted with or a later one", () => {
   change({ kind: "keepBase", base: base(7) });
   save({ rows: [row(8), row(10)], skipped: [9] });
   expect(dropsAt(11)).toBe(false);
@@ -165,8 +176,8 @@ test("a number skipped on purpose is no gap, but only with the base it was noted
   forgetCache(ROOM);
   expect(existsSync(`${cachePath(ROOM)}.skipped`)).toBe(false);
   writeFileSync(`${cachePath(ROOM)}.skipped`, left);
-  change({ kind: "keepBase", base: base(11) });
-  save({ rows: [row(13)] });
+  change({ kind: "keepBase", base: base(6) });
+  save({ rows: [...rows(7, 11), row(13)] });
   expect(dropsAt(14)).toBe(true);
 });
 
