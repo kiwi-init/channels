@@ -1,6 +1,5 @@
+import { EVERYONE, Marks } from "~/live/unsent-marks"
 import { isOldRow, openShelf, placeOf, rowIn, storage, TextMap, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
-
-const EVERYONE = ""
 
 interface Kept {
   shelf: RecordShelf | null
@@ -9,12 +8,13 @@ interface Kept {
   notes: TextMap
   exits: TextMap
   left: Map<string, number>
+  marks: Marks
 }
 
 const open = (shelf: RecordShelf | null, text: TextShelf | null): Kept => {
   const exits = new TextMap(text, "kiwi:unsent:exits")
   const left = new Map([...exits].flatMap(([who, at]): [string, number][] => (typeof at === "number" ? [[who, at]] : [])))
-  return { shelf, text, old: new TextMap(text, "kiwi:unsent"), notes: new TextMap(text, "kiwi:unsent:notes"), exits, left }
+  return { shelf, text, old: new TextMap(text, "kiwi:unsent"), notes: new TextMap(text, "kiwi:unsent:notes"), exits, left, marks: new Marks(text, shelf !== null) }
 }
 
 export let kept = open(openShelf(), storage())
@@ -31,16 +31,18 @@ export const isOver = (owner: string, at: number): boolean => at <= Math.max(kep
 export const isClearing = (room: string): boolean => [...kept.exits.keys()].some((who) => who === EVERYONE || who.startsWith(`${room}\n`))
 
 export function noteExit(owner?: Owner): { noted: boolean; undo: () => void } {
-  const { exits, left } = kept
+  const { exits, left, marks } = kept
   const who = owner ?? EVERYONE
   const was = left.get(who)
   const waiting = exits.get(who)
   const at = Math.max(Date.now(), was ?? 0)
   left.set(who, at)
   exits.set(who, at)
+  const out = marks.leave(who, at)
   return {
-    noted: exits.save(),
+    noted: exits.save() && out.noted,
     undo: () => {
+      out.undo()
       if (was === undefined) left.delete(who)
       else left.set(who, was)
       if (waiting === undefined) exits.delete(who)

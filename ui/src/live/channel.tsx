@@ -35,6 +35,7 @@ import {
   Pace,
   resendDue,
   resendOf,
+  stoppedBy,
   retryUnsent,
   returnUnsent,
   rowOf,
@@ -515,9 +516,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         setPending((list) => list.map((p) => (p.key === key ? { ...next, direct: true as const } : p)))
         if (opts.images?.length) attached.set(turnImages(code, id), opts.images)
         await keptOrBoxed(owner, next)
-        if (!holds(id)) {
+        const stopped = stoppedBy(owner, id)
+        if (stopped !== null) {
           attached.delete(turnImages(code, id))
-          throw new Error(t("live.channel.message.gone"))
+          throw new Error(stopped)
         }
         const sent = await line.send({ id, body, ...out })
         if (sent === "taken") {

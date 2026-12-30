@@ -8,7 +8,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import type { Pending } from "~/live/map"
 import { BackInBox, refusal } from "~/live/refused"
-import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, unsentIn } from "~/live/unsent"
+import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
 import type { SendExtras } from "~/model"
@@ -66,7 +66,8 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
   const { id, block, images = [] } = row
   const here = (): boolean => !hasLeft(owner, member.at) && unsentIn(owner).some((p) => p.id === id && !p.byHand)
   const stillGoes = (): void => {
-    if (!here()) throw new Error(t("live.channel.message.gone"))
+    const why = here() ? stoppedBy(owner, id) : t("live.channel.message.gone")
+    if (why !== null) throw new Error(why)
   }
   const change = (part: Partial<Pending>): void => void changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...part } : p)))
   await keptOrBoxed(owner, row)

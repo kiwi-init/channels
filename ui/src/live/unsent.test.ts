@@ -16,17 +16,19 @@ import {
   onRecord,
   openUnsent,
   ownMedia,
+  nextResend,
   resendDue,
   resendOf,
   restoreUnsent,
   retryUnsent,
   returnUnsent,
+  stoppedBy,
   unsentIn,
   withoutLost,
   withRow,
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
-import { GoneElsewhere, isGoneMark, ownerOf, placeOf, rowIn, withoutImages, type RecordShelf } from "~/live/unsent-shelf"
+import { ownerOf, placeOf, rowIn, withoutImages, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { SendExtras } from "~/model"
 
 const where: Pending["where"] = { kind: "room", room: "general" }
@@ -119,18 +121,28 @@ describe("retrying a comment that failed to send (T2680)", () => {
 
 const image = { name: "board.png", mime: "image/png", data: "iVBORw0KGgo=" }
 
+const textOn = (text: Map<string, string>, isFull: (key: string) => boolean = () => false): TextShelf => ({
+  get length() {
+    return text.size
+  },
+  key: (i) => [...text.keys()][i] ?? null,
+  getItem: (k) => text.get(k) ?? null,
+  setItem: (k, v) => {
+    if (isFull(k)) throw new Error("QuotaExceededError")
+    text.set(k, v)
+  },
+  removeItem: (k) => void text.delete(k),
+})
+
+const GONE = "kiwi:unsent:gone:"
+const markedElsewhere = (text: Map<string, string>, id: string, mark = "elsewhere") => text.set(GONE + id, JSON.stringify({ id: mark, at: Date.now() }))
+
 function disk() {
   const rows = new Map<string, unknown>()
   const steps: string[] = []
   const state = { refuses: false, unreadable: false, keepsAll: false, full: false }
   const text = new Map<string, string>()
-  const notes = {
-    getItem: (k: string) => text.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      if (state.full) throw new Error("QuotaExceededError")
-      text.set(k, v)
-    },
-  }
+  const notes = textOn(text, () => state.full)
   const shelf: RecordShelf = {
     all: async () => {
       if (state.unreadable) throw new Error("not readable")
@@ -146,6 +158,7 @@ function disk() {
       if (state.keepsAll) throw new Error("not now")
       rows.delete(`${owner}\n${id}`)
     },
+    tidy: async (owner, row) => void (rowIn(rows.get(`${owner}\n${row.id}`))?.over === row.over && rows.delete(`${owner}\n${row.id}`)),
     clear: async (isOver) => {
       steps.push("clear")
       if (state.keepsAll) throw new Error("not now")
@@ -275,53 +288,56 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
   })
 
   describe("another window has the same messages (#3688)", () => {
+    const me = seat("room-a")
+    const key = `${me}\np1`
     const shared = async () => {
-      const rows = new Map<string, unknown>()
-      const text = new Map<string, string>()
-      const waits: (() => void)[] = []
-      const state = { slow: false, refuses: false }
-      const shelf: RecordShelf = {
-        all: async () => [...rows],
-        put: async (owner, row, _box, _signal, overMark) => {
-          if (state.slow) await new Promise<void>((done) => void waits.push(done))
-          if (state.refuses) throw new Error("QuotaExceededError")
-          const key = `${owner}\n${row.id}`
-          if (!overMark && isGoneMark(rows.get(key))) throw new GoneElsewhere()
-          rows.set(key, structuredClone(row))
-        },
-        drop: async (owner, id) => void rows.set(`${owner}\n${id}`, { gone: 5 }),
-        clear: async (isOver) => {
-          for (const [key, value] of rows) if (isOver(placeOf(key)?.owner ?? "", rowIn(value)?.at ?? 0)) rows.set(key, { gone: 5 })
-        },
-      }
-      const open = async () => {
-        await restoreUnsent(shelf, { getItem: (k) => text.get(k) ?? null, setItem: (k, v) => void text.set(k, v) })
-        await settle()
-      }
-      const key = `${seat("room-a")}\np1`
-      rows.set(key, pending(1, "ship it"))
-      await open()
+      const on = disk()
+      on.rows.set(key, pending(1, "ship it"))
+      await on.open()
       expect(texts("room-a")).toEqual(["ship it"])
-      return { rows, text, state, waits, key, open }
+      return on
     }
-    const fails = (why: string) => changeUnsent(seat("room-a"), (list) => list.map((p) => ({ ...p, failed: why })))
+    const fails = (why: string) => changeUnsent(me, (list) => list.map((p) => ({ ...p, failed: why })))
+    const sent = () => changeUnsent(me, (list) => list.map((p) => ({ ...p, seq: 7 })))
+    const passes = async () => {
+      let posts = 0
+      await resendDue(me, 1, async () => ++posts)
+      return posts
+    }
 
     test("one that another window sent or deleted is let go here too, and no write brings it back, also not one that was waiting", async () => {
-      const { rows, state, waits, key } = await shared()
-      rows.set(key, { gone: 5 })
-      state.slow = true
+      const { rows, text, shelf } = await shared()
+      const waits: (() => void)[] = []
+      const { put } = shelf
+      shelf.put = async (...row) => {
+        await new Promise<void>((done) => void waits.push(done))
+        return put(...row)
+      }
       fails("offline")
       fails("still offline")
       await settle()
-      state.slow = false
+      rows.clear()
+      markedElsewhere(text, "p1")
       for (const done of waits.splice(0)) done()
       await settle()
+      expect(waits).toEqual([])
       expect(texts("room-a")).toEqual([])
-      expect(rows.get(key)).toEqual({ gone: 5 })
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("gone")
+    })
+
+    test("a mark counts more than a record, also at the next start, which tidies the record and the note away", async () => {
+      const { rows, text, open } = await shared()
+      markedElsewhere(text, "p1")
+      markedElsewhere(text, "p3")
+      text.set("kiwi:unsent:notes", JSON.stringify({ [`${me}\np3`]: pending(3, "sent elsewhere") }))
+      await open()
+      await settle()
+      expect(texts("room-a")).toEqual([])
+      expect([rows.size, text.get("kiwi:unsent:notes")]).toEqual([0, "{}"])
     })
 
     test("one whose record is simply missing stays and is written again", async () => {
-      const { rows, key } = await shared()
+      const { rows } = await shared()
       rows.clear()
       fails("offline")
       await settle()
@@ -329,62 +345,125 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       expect(rows.get(key)).toMatchObject({ text: "ship it", failed: "offline" })
     })
 
-    test("one that only this window's note holds is not sent once the mark is there, and the note goes", async () => {
-      const { rows, text, state } = await shared()
-      state.refuses = true
-      changeUnsent(seat("room-a"), (list) => [...list, pending(2, "only in the note")])
-      await settle()
-      expect(text.get("kiwi:unsent:notes")).toContain("only in the note")
-      state.refuses = false
-      rows.set(`${seat("room-a")}\np2`, { gone: 5 })
+    test("sending looks at the mark at once, however slow the database is", async () => {
+      const { text, shelf } = await shared()
+      shelf.put = () => new Promise(() => {})
       fails("offline")
-      expect(await onRecord(seat("room-a"), "p2")).toBe(false)
-      expect(texts("room-a")).toEqual(["ship it"])
-      expect(text.get("kiwi:unsent:notes")).toBe("{}")
+      expect(stoppedBy(me, "p1")).toBeNull()
+      markedElsewhere(text, "p1")
+      expect(stoppedBy(me, "p1")).toBe("that message is gone")
+      expect(texts("room-a")).toEqual([])
     })
 
-    test("a mark also ends a note at the next start", async () => {
+    test("without a database a message that is only a note leaves a mark too", async () => {
+      const text = new Map<string, string>()
+      await restoreUnsent(null, textOn(text))
+      changeUnsent(me, () => [pending(1, "ship it")])
+      sent()
+      expect([...text.keys()]).toContain(`${GONE}p1`)
+      expect(text.get(`${GONE}p1`)).not.toContain("ship it")
+    })
+
+    test("taken back into the box here it can go out again under the same id, and is still there after a restart; a later delete elsewhere counts", async () => {
       const { rows, text, open } = await shared()
-      text.set("kiwi:unsent:notes", JSON.stringify({ [`${seat("room-a")}\np3`]: pending(3, "sent elsewhere") }))
-      rows.set(`${seat("room-a")}\np3`, { gone: 5 })
+      let placed = 0
+      expect(await returnUnsent(me, "p1", "taken back", () => void placed++)).toBe("returned")
+      await settle()
+      expect([placed, rows.size, text.has(`${GONE}p1`)]).toEqual([1, 0, true])
+      changeUnsent(me, () => [pending(1, "ship it now")])
+      expect(await onRecord(me, "p1")).toBe(true)
+      expect(stoppedBy(me, "p1")).toBeNull()
       await open()
-      expect(texts("room-a")).toEqual(["ship it"])
-      expect(text.get("kiwi:unsent:notes")).toBe("{}")
+      expect(texts("room-a")).toEqual(["ship it now"])
+      expect(stoppedBy(me, "p1")).toBeNull()
+      markedElsewhere(text, "p1")
+      expect(stoppedBy(me, "p1")).toBe("that message is gone")
     })
 
-    test("taking it back into the box finds nothing to take back when it is gone; taken back here, it can go out again under the same id", async () => {
-      const { rows, key, open } = await shared()
-      rows.set(key, { gone: 5 })
-      let placed = 0
-      expect(await returnUnsent(seat("room-a"), "p1", "taken back", () => void placed++)).toBe("gone")
-      expect(placed).toBe(0)
-      rows.set(key, pending(1, "ship it"))
+    test("a start that tidies an old record leaves the one that was written over the mark since", async () => {
+      const { rows, text, shelf, open } = await shared()
+      const { tidy } = shelf
+      markedElsewhere(text, "p1", "first")
+      shelf.tidy = async (owner, row) => {
+        rows.set(key, { ...pending(1, "ship it now"), over: "first" })
+        return tidy(owner, row)
+      }
       await open()
-      expect(await returnUnsent(seat("room-a"), "p1", "taken back", () => void placed++)).toBe("returned")
       await settle()
-      expect([placed, rows.get(key)]).toEqual([1, { gone: 5 }])
-      changeUnsent(seat("room-a"), (list) => [...list, pending(1, "ship it now")])
-      expect(await onRecord(seat("room-a"), "p1")).toBe(true)
       expect(rows.get(key)).toMatchObject({ text: "ship it now" })
     })
 
-    test("a sign-out that fails gets everything back, although the marks were there already", async () => {
-      const { rows, key } = await shared()
+    test("a sign-out that fails takes back its own mark only: what another window deleted meanwhile stays deleted", async () => {
+      const { rows, text } = await shared()
+      changeUnsent(me, (list) => [...list, pending(2, "mine")])
+      await settle()
       const stay = await leaveUnsent()
-      rows.set(key, { gone: 5 })
+      expect([...text.keys()].filter((k) => k.startsWith("kiwi:unsent:out:"))).toHaveLength(1)
+      markedElsewhere(text, "p1")
+      rows.delete(key)
       stay()
       await settle()
-      expect(texts("room-a")).toEqual(["ship it"])
-      expect(rows.get(key)).toMatchObject({ text: "ship it" })
+      expect(texts("room-a")).toEqual(["mine"])
+      expect(rows.has(key)).toBe(false)
+      expect([...text.keys()].filter((k) => k.startsWith("kiwi:unsent:out:"))).toEqual([])
+      expect(text.has(`${GONE}p1`)).toBe(true)
     })
 
-    test("what this window still has of a member who signed out in the other one is not written back", async () => {
-      const { rows, key } = await shared()
-      rows.set(key, { gone: 5 })
+    test("while the person signs out in another window nothing of theirs is written or sent here, and nothing is thrown away", async () => {
+      const { rows, text } = await shared()
+      rows.clear()
+      text.set("kiwi:unsent:out:x", JSON.stringify({ id: "x", at: Date.now(), who: me }))
       fails("offline")
       await settle()
-      expect(rows.get(key)).toEqual({ gone: 5 })
-      expect(texts("room-a")).toEqual([])
+      expect(rows.size).toBe(0)
+      expect(stoppedBy(me, "p1")).toBe("Couldn't send")
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("kept")
+      changeUnsent(me, (list) => [...list, { ...pending(2, "joined again"), at: Date.now() + 5 }])
+      expect(stoppedBy(me, "p2")).toBeNull()
+      text.delete("kiwi:unsent:out:x")
+      expect(stoppedBy(me, "p1")).toBeNull()
+      expect(texts("room-a")).toEqual(["ship it", "joined again"])
+    })
+
+    test("a delete whose mark can't be written says that it failed; a sent message stays sent, with one notice", async () => {
+      const { rows, state } = await shared()
+      changeUnsent(me, (list) => [...list, pending(2, "and this")])
+      await settle()
+      state.full = true
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("kept")
+      expect(texts("room-a")).toEqual(["ship it", "and this"])
+      const said = spyOn(toasts, "announce").mockImplementation(() => {})
+      sent()
+      await settle()
+      expect(said.mock.calls.map(([words]) => words)).toEqual([expect.stringContaining("The message was sent")])
+      said.mockRestore()
+      expect(rows.size).toBe(0)
+    })
+
+    test("a mark that can't be read is not no mark: the app sends nothing by itself, the person can", async () => {
+      const { text, shelf } = await shared()
+      expect(await passes()).toBe(1)
+      const junk = textOn(text)
+      await restoreUnsent(shelf, {
+        ...junk,
+        getItem: (k) => {
+          if (k.startsWith(GONE)) throw new Error("not readable")
+          return junk.getItem(k)
+        },
+      })
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "Couldn't send" }])
+      expect([await passes(), nextResend(unsentIn(me), 1, () => 0)]).toEqual([0, null])
+      expect(stoppedBy(me, "p1")).toBeNull()
+    })
+
+    test("marks go after a week, and one from a clock that was ahead does not stop a person who is back", async () => {
+      const { text, open } = await shared()
+      text.set(`${GONE}old`, JSON.stringify({ id: "m", at: Date.now() - 8 * 24 * 60 * 60_000 }))
+      text.set(`${GONE}new`, JSON.stringify({ id: "m", at: Date.now() - 6 * 24 * 60 * 60_000 }))
+      text.set("kiwi:unsent:out:ahead", JSON.stringify({ id: "ahead", at: Date.now() + 60_000, who: "" }))
+      await open()
+      expect([...text.keys()].filter((k) => k.startsWith(GONE) || k.startsWith("kiwi:unsent:out:"))).toEqual([`${GONE}new`])
+      expect(texts("room-a")).toEqual(["ship it"])
     })
   })
 
@@ -392,6 +471,7 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
     const pictured = () => {
       const rows = new Map<string, unknown>()
       const pictures = new Map<string, unknown>()
+      const text = new Map<string, string>()
       const state = { unreadable: true, refuses: false, slow: false }
       const waits: (() => void)[] = []
       const shelf: RecordShelf = {
@@ -409,13 +489,14 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
           else if (!row.lostImages) pictures.delete(key)
         },
         drop: async () => {},
+        tidy: async () => {},
         clear: async () => {},
       }
       const key = `${seat("room-a")}\np1`
       rows.set(key, { ...pending(1, "see the board"), images: null })
       pictures.set(key, [image])
       const open = async () => {
-        await restoreUnsent(shelf)
+        await restoreUnsent(shelf, textOn(text))
         await settle()
       }
       const byItself = async () => {
@@ -731,7 +812,7 @@ describe("every way out clears what was waiting (#3603)", () => {
     const sent: number[] = []
     await resendDue(seat("room-a"), 1, async (key) => sent.push(key))
     expect(sent).toEqual([])
-    expect(unsentIn(seat("room-a"))).toMatchObject([{ text: "see the board", byHand: true }])
+    expect(unsentIn(seat("room-a"))).toEqual([])
   })
 
   test("a write still waiting when the member left is refused, and so is a late one; who joins again writes", async () => {
@@ -789,13 +870,9 @@ describe("rows an older version left (#3603)", () => {
   })
 
   test("one that another window sent already goes for good, and leaves the old store (#3688)", async () => {
-    const { shelf, open, text } = disk()
+    const { open, text } = disk()
     before(text, row(1, "sent there", { id: "a", failed: "offline" }), row(2, "still here", { id: "b", failed: "offline" }))
-    const put = shelf.put
-    shelf.put = async (owner, one, ...rest) => {
-      if (one.id === "a") throw new GoneElsewhere()
-      return put(owner, one, ...rest)
-    }
+    markedElsewhere(text, "a")
     await open()
     await openUnsent(member("room-a"))
     expect(texts("room-a")).toEqual(["still here"])

@@ -19,7 +19,7 @@ import { HomeMembers } from "~/live/home"
 import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
 import { forgetUnsent, restoreUnsent, returnUnsent, unsentIn } from "~/live/unsent"
-import { GoneElsewhere, isGoneMark, ownerOf, type RecordShelf } from "~/live/unsent-shelf"
+import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
 import type { SendExtras, Upload, Where } from "~/model"
 
 const NOW = 1_800_000_000_000
@@ -483,6 +483,7 @@ describe("one message, one record (#3603)", () => {
       all: async () => [...rows],
       put: (owner, row, _box, signal) => change("put", () => void rows.set(`${owner}\n${row.id}`, structuredClone(row)), signal),
       drop: (owner, id) => change("drop", () => void rows.delete(`${owner}\n${id}`)),
+      tidy: async () => {},
       clear: () => change("clear", () => rows.clear()),
     }
     return { shelf, rows, steps, saved: () => act(async () => waits.splice(0).forEach((done) => done())) }
@@ -505,7 +506,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a quit in the middle of the send brings it back with its pictures, under the same id", async () => {
     const { shelf, rows, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(() => new Promise(() => {}))
     await ch.say("see the board", { images: [image] })
@@ -513,7 +514,7 @@ describe("one message, one record (#3603)", () => {
     const id = ch.tried[0]?.id
     expect(rows.size).toBe(1)
     await act(async () => root?.unmount())
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const after = await opened()
     await after.live()
     await saved()
@@ -555,7 +556,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a held line whose record is gone is not posted", async () => {
     const { shelf, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live()
     const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
@@ -571,7 +572,7 @@ describe("one message, one record (#3603)", () => {
 
   test("Retry and a held doc line replace their record, they never leave a gap or a second one", async () => {
     const { shelf, steps, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(offline)
     const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
@@ -588,7 +589,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a reply to a message that isn't out yet still knows it after a restart, and finds it once it is", async () => {
     const { shelf, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(offline)
     const target = leadTurns.localSeq("the-first-one")
@@ -596,7 +597,7 @@ describe("one message, one record (#3603)", () => {
     await saved()
     await saved()
     await act(async () => root?.unmount())
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyId: "the-first-one" }])
 
     const after = await opened()
@@ -609,19 +610,19 @@ describe("one message, one record (#3603)", () => {
     const rows = new Map<string, unknown>()
     const shelf: RecordShelf = {
       all: async () => [...rows],
-      put: async (owner, row) => {
-        if (isGoneMark(rows.get(`${owner}\n${row.id}`))) throw new GoneElsewhere()
-      },
+      put: () => new Promise(() => {}),
       drop: async () => {},
+      tidy: async () => {},
       clear: async () => {},
     }
     for (const direct of [true, false]) {
       askedLead.length = 0
+      kept.delete("kiwi:unsent:gone:a")
       rows.set(`${me}\na`, { key: 1, where: general, text: "ship it", at: NOW, id: "a", failed: "no answer", byHand: true, ...(direct ? { direct: true } : {}) })
-      await restoreUnsent(shelf)
+      await restoreUnsent(shelf, storage)
       const ch = await opened()
       await ch.live()
-      rows.set(`${me}\na`, { gone: NOW })
+      kept.set("kiwi:unsent:gone:a", JSON.stringify({ id: "elsewhere", at: NOW }))
       expect(unsentIn(me)).toHaveLength(1)
       await ch.retry()
       await ch.pass(0)
@@ -632,7 +633,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a message deleted, or taken back into the box, while it waits its turn is not sent", async () => {
     const { shelf, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     let land: (seq: number) => void = () => {}
     await ch.live(() => new Promise((ok) => (land = ok)))
@@ -657,7 +658,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a held line goes out from Home under its own id, with its reply and its pictures, and is settled there", async () => {
     const { shelf, rows, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live()
     const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image], replyTo: 7 })
@@ -674,7 +675,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a held line that can't go from Home stays under its id with Retry, and its record is not made twice", async () => {
     const { shelf, rows, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(offline)
     const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
@@ -689,7 +690,7 @@ describe("one message, one record (#3603)", () => {
 
   test("a message written from Home is on disk before it goes out (#3660)", async () => {
     const { shelf, rows, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live()
     await ch.home()
@@ -703,7 +704,7 @@ describe("one message, one record (#3603)", () => {
 
   test("after a failed send from Home and a restart it still has its reply, its thread and its pictures, and Retry sends them (#3660)", async () => {
     const { shelf, rows, saved } = slow()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(offline)
     await ch.home()
@@ -714,7 +715,7 @@ describe("one message, one record (#3603)", () => {
     expect(unsentIn(me)).toMatchObject([whole])
     const id = unsentIn(me)[0]?.id
     ;(await quit())()
-    await restoreUnsent(shelf)
+    await restoreUnsent(shelf, storage)
     expect(unsentIn(me)).toMatchObject([{ ...whole, id }])
     const after = await opened()
     const re: SendOptions["re"][] = []
@@ -752,7 +753,7 @@ describe("one message, one record (#3603)", () => {
     const lost = async () => {
       const disk = slow()
       disk.rows.set(`${me}\nx`, { key: 1, where: general, text: "see the board", at: NOW, id: "x", images: null })
-      await restoreUnsent(disk.shelf)
+      await restoreUnsent(disk.shelf, storage)
       const ch = await opened()
       await ch.live()
       await disk.saved()
@@ -789,7 +790,10 @@ describe("one message, one record (#3603)", () => {
     const box = composerKey("kiwi", general)
     const full = async () => {
       const { shelf, saved } = slow(true)
-      await restoreUnsent(shelf)
+      const refuses = () => {
+        throw new Error("QuotaExceededError")
+      }
+      await restoreUnsent(shelf, { ...storage, setItem: refuses })
       drafts.delete(box)
       attached.delete(box)
       takeReturned(box)
