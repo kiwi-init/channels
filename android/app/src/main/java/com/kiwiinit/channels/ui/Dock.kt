@@ -284,9 +284,9 @@ fun Dock(
                 under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
             ) { setSendBack(null) }
         } else if (answering != null) {
-            Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, clearAnswer)
+            Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, cancel = clearAnswer)
         } else if (replyTo != null) {
-            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, clearReply)
+            Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalIconButton(

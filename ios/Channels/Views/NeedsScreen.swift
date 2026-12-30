@@ -63,7 +63,7 @@ struct NeedsScreen: View {
                     }
                 }
                 ForEach(room.reviews) { review in
-                    ReviewLine(review: review, room: room, open: open, run: quick).id(review.card("needs", room).place)
+                    ReviewNeed(review: review, room: room, open: open, run: quick)
                 }
             }
         }
@@ -106,7 +106,7 @@ extension View {
     }
 }
 
-private struct ReviewLine: View {
+private struct ReviewNeed: View {
     let review: ReviewView
     let room: RoomView
     let open: (Spot) -> Void
@@ -122,10 +122,11 @@ private struct ReviewLine: View {
         } label: {
             NeedsRow(
                 face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at,
-                shown: Shown(words: review.shown(room), card: card, sight: sight)
+                shown: ReviewWords(text: review.shown(room), card: card, sight: sight)
             )
             .pressed(sight, on: card)
         }
+        .id(card.place)
         .bare()
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button("Approve", systemImage: "checkmark", action: press)
@@ -143,8 +144,8 @@ private struct ReviewLine: View {
     }
 }
 
-private struct Shown {
-    let words: String
+private struct ReviewWords {
+    let text: String
     let card: WatchedCard
     let sight: Sight
 }
@@ -155,7 +156,7 @@ private struct NeedsRow: View {
     let kind: String
     let text: String
     let at: Double
-    var shown: Shown? = nil
+    var shown: ReviewWords? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -175,7 +176,7 @@ private struct NeedsRow: View {
                 }
                 Text(text).type(.ui).foregroundStyle(Tone.ink).lineLimit(3)
                 if let shown {
-                    Text(shown.words).type(.meta).foregroundStyle(Tone.ink3).fixedSize(horizontal: false, vertical: true).watched(shown.card, shown.sight)
+                    Text(shown.text).type(.meta).foregroundStyle(Tone.ink3).fixedSize(horizontal: false, vertical: true).watched(shown.card, shown.sight)
                 }
             }
         }

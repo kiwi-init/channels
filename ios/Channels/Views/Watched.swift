@@ -32,7 +32,7 @@ extension EnvironmentValues {
 }
 
 private struct Framing: ViewModifier {
-    static let space = "cards"
+    nonisolated static let space = "cards"
     @State private var size = CGSize.zero
 
     func body(content: Content) -> some View {
@@ -41,7 +41,11 @@ private struct Framing: ViewModifier {
                 .environment(\.uncovered, size)
                 .environment(\.bring) { place in withAnimation(Motion.ease) { proxy.scrollTo(place, anchor: .center) } }
                 .coordinateSpace(.named(Self.space))
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .onGeometryChange(for: CGSize.self) { frame in
+                    frame.size
+                } action: { now in
+                    size = now
+                }
         }
     }
 }
@@ -104,7 +108,11 @@ private struct Watching: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Framing.space)) } action: { line = $0 }
+            .onGeometryChange(for: CGRect.self) { text in
+                text.frame(in: .named(Framing.space))
+            } action: { now in
+                line = now
+            }
             .onChange(of: whole, initial: true) { _, now in sight.whole = now }
             .onAppear {
                 present = true
