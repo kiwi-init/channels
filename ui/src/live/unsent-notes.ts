@@ -1,9 +1,8 @@
 import { entriesUnder, type TextShelf } from "~/live/unsent-shelf"
 
 const NOTE = "kiwi:unsent:note:"
-const TOGETHER = "kiwi:unsent:notes"
 
-const parsed = (text: string | null): unknown => {
+export const parsed = (text: string | null): unknown => {
   try {
     return JSON.parse(text ?? "null")
   } catch {
@@ -13,6 +12,7 @@ const parsed = (text: string | null): unknown => {
 }
 
 export class Notes extends Map<string, unknown> {
+  retire: (key: string) => void = () => {}
   private readonly saved = new Set<string>()
 
   constructor(private readonly on: TextShelf | null) {
@@ -20,32 +20,6 @@ export class Notes extends Map<string, unknown> {
     for (const [key, value] of this.onDisk()) {
       super.set(key, value)
       this.saved.add(key)
-    }
-    this.takeOver()
-  }
-
-  private takeOver(): void {
-    this.changeTogether((all) => {
-      for (const [key, value] of all) {
-        if (this.has(key) || this.keep(key, value)) all.delete(key)
-        else this.saved.add(key)
-      }
-    })
-  }
-
-  private changeTogether(change: (all: Map<string, unknown>) => void): void {
-    try {
-      const read = this.on?.getItem(TOGETHER) ?? null
-      const value = parsed(read)
-      if (typeof value !== "object" || value === null) return
-      const all = new Map<string, unknown>(Object.entries(value))
-      const { size } = all
-      change(all)
-      if ((all.size && all.size === size) || this.on?.getItem(TOGETHER) !== read) return
-      if (all.size) this.on?.setItem(TOGETHER, JSON.stringify(Object.fromEntries(all)))
-      else this.on?.removeItem(TOGETHER)
-    } catch {
-      // Not readable now: what is in it stays there for the next start.
     }
   }
 
@@ -65,21 +39,17 @@ export class Notes extends Map<string, unknown> {
     return this.saved.has(key)
   }
 
+  noteSaved(key: string): void {
+    this.saved.add(key)
+  }
+
   override delete(key: string): boolean {
     if (this.saved.delete(key)) this.on?.removeItem(NOTE + key)
-    this.changeTogether((all) => void all.delete(key))
+    this.retire(key)
     return super.delete(key)
   }
 
-  dropWhere(isGone: (key: string, value: unknown) => boolean): void {
-    for (const [key, value] of [...this.onDisk(), ...this]) {
-      if (!isGone(key, value)) continue
-      this.saved.add(key)
-      this.delete(key)
-    }
-  }
-
-  private onDisk(): [string, unknown][] {
+  onDisk(): [string, unknown][] {
     try {
       return entriesUnder(this.on, NOTE).map((key) => [key.slice(NOTE.length), parsed(this.on?.getItem(key) ?? null)])
     } catch {

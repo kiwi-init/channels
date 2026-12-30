@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-message"
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
 

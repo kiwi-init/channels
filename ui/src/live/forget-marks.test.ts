@@ -21,6 +21,7 @@ const { markSeenIn, roomsFrom, seenIn } = await import("@kiwi/app/threads.ts")
 const { asidesFrom, readTogether, splitAsides, togetherAt } = await import("~/live/asides-from")
 const { forgetChannel } = await import("@kiwi/channel/store.ts")
 await import("~/live/unsent")
+const { finishExits } = await import("~/live/unsent-exit")
 
 afterAll(() => {
   for (const [name, had] of was) {
@@ -42,6 +43,7 @@ test("who joins a channel after somebody left it on this device starts with no c
   await forgetChannel(CODE).catch(() => {
     // This bridge can't forget a key: only what the page keeps is looked at here.
   })
+  await finishExits()
   flushWrites()
   const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room)]
   expect(left(ROOM)).toEqual([0, undefined, undefined, 0])

@@ -16,6 +16,8 @@ export interface RecordShelf {
 
 export type TextShelf = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">
 
+export const OLDER_NOTES = "kiwi:unsent:notes"
+
 export const keyOf = (owner: Owner, id: string): string => `${owner}\n${id}`
 
 export function placeOf(key: string): { owner: Owner; id: string } | null {
@@ -29,18 +31,6 @@ function takeFiles(files: IDBObjectStore, box: Lent): void {
   got.onsuccess = () => {
     const now: unknown = got.result
     if (typeof now === "object" && now !== null && "at" in now && now.at === box.files) files.delete(box.key)
-  }
-}
-
-function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean, alsoIn?: IDBObjectStore): void {
-  const keys = store.getAllKeys()
-  const values = store.getAll()
-  values.onsuccess = () => {
-    for (const [i, key] of keys.result.entries()) {
-      if (!isGone(String(key), values.result[i])) continue
-      store.delete(key)
-      alsoIn?.delete(key)
-    }
   }
 }
 
@@ -98,15 +88,7 @@ export const openShelf = (): RecordShelf | null =>
               pictures.delete(key)
             }
           }),
-        clear: (isOver) =>
-          change(({ rows, pictures, files }) => {
-            const isRowOver = (key: string, value: unknown): boolean => {
-              const place = placeOf(key)
-              return !!place && isOver(place.owner, rowIn(value)?.at ?? 0)
-            }
-            dropWhere(rows, isRowOver, pictures)
-            dropWhere(files, (_key, value) => isKeptFiles(value) && isOver(value.owner ?? "", value.at))
-          }),
+        clear: async (isOver) => (await import("~/live/unsent-clear")).clearRecords(isOver),
       }
     : null
 

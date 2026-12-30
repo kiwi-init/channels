@@ -110,6 +110,8 @@ export function keptWhenLost(code: string, why: "closed" | "removed"): boolean {
 
 export const isAside = (code: string): boolean => !!secrets().aside?.some((c) => c.code === code);
 
+export const seatsIn = (code: string): string[] => [...entries().filter((x) => x.access), ...(secrets().aside ?? [])].flatMap((c) => (c.code === code ? [c.pk] : []));
+
 export async function setAside(code: string): Promise<boolean> {
   const done = await ops().setAside(code);
   if (done) changed();
@@ -123,6 +125,9 @@ export async function bringBack(code: string): Promise<void> {
 
 const forgetters = new Set<(member: StoredMember) => Promise<void>>();
 export const whenForgotten = (forget: (member: StoredMember) => Promise<void>): void => void forgetters.add(forget);
+
+const sweepers = new Set<(member: StoredMember) => void>();
+export const whenOut = (sweep: (member: StoredMember) => void): void => void sweepers.add(sweep);
 
 export async function forgetChannel(code: string): Promise<void> {
   const member = loadMember(code);
@@ -138,4 +143,5 @@ export async function forgetChannel(code: string): Promise<void> {
   await Promise.all(forgetting);
   await ops().forget(code);
   changed();
+  if (member) for (const sweep of sweepers) sweep(member);
 }
