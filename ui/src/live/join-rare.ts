@@ -50,7 +50,7 @@ export async function newChannel(title: string): Promise<string> {
 }
 
 let lookups = 0
-const answered = new Map<string, number>()
+const named = new Map<string, number>()
 
 export async function lookUpInvite(typed: string): Promise<InviteInfo> {
   const code = joinCodeOf(typed)
@@ -62,9 +62,9 @@ export async function lookUpInvite(typed: string): Promise<InviteInfo> {
     throw err instanceof NoAnswer ? new Error(t("live.join.no.answer"), { cause: err }) : err
   })
   if (!info) return { code, owner: null, state: "gone" }
-  if (turn > (answered.get(code) ?? 0)) {
-    answered.set(code, turn)
-    if (info.ownerName) rememberOwner(code, info.ownerName)
+  if (info.ownerName && turn > (named.get(code) ?? 0)) {
+    named.set(code, turn)
+    rememberOwner(code, info.ownerName)
   }
   return { code, owner: info.ownerName, state: "ok" }
 }

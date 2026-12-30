@@ -55,7 +55,7 @@ test("an answer in time and a refusal stay what they are", async () => {
   expect(String(refused)).toContain("502")
 })
 
-const named = (ownerName: string) => Response.json({ ownerPk: owner.pk, ownerName })
+const named = (ownerName: string | null) => Response.json({ ownerPk: owner.pk, ownerName })
 
 async function lookUpHeld(): Promise<{ found: ReturnType<typeof lookUpInvite>; reply: (r: Response) => void }> {
   const asked = Promise.withResolvers<void>()
@@ -91,4 +91,14 @@ test("an older answer still counts when the newer lookup failed, and a later one
   answer = () => named("maya r")
   await lookUpInvite(code)
   expect(inviteOwner(code)).toBe("maya r")
+})
+
+test("a newer answer without a name does not keep an older one's name out", async () => {
+  const older = await lookUpHeld()
+  const newer = await lookUpHeld()
+  newer.reply(named(null))
+  expect(await newer.found).toMatchObject({ owner: null, state: "ok" })
+  older.reply(named("maya"))
+  await older.found
+  expect(inviteOwner(code)).toBe("maya")
 })
