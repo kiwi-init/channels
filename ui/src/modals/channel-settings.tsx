@@ -293,7 +293,7 @@ function Rooms({ channel }: { channel: Channel }) {
     }
     return join([
       people.map((person, i) => `- [${picked.includes(person.name) ? "x" : " "}] ${code(`cs:face:${i}`)} ${a.act(shown(person), () => flipOne(person.name))}`).join("\n"),
-      fine(say(out ? "modals.channel.settings.room.take.out" : "modals.channel.settings.room.add")),
+      fine(say(out ? "modals.channel.settings.room.out" : "modals.channel.settings.room.add")),
       `${a.act(t("modals.channel.settings.cancel"), () => !saving && setPicking(null))} ${main(a.act(t("modals.channel.settings.save"), () => void save()))}`,
     ])
   }

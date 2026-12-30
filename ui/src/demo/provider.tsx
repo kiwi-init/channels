@@ -1618,7 +1618,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, members } : r)) }))
         return true
       },
-      renameRoom: (code, id, name) => edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) })),
+      renameRoom: async (code, id, name) => {
+        edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) }))
+        return true
+      },
       setIcon: (code, file) => {
         const icon = file ? URL.createObjectURL(file) : undefined
         edit(code, (c) => ({ ...c, icon }))

@@ -23,6 +23,8 @@ interface Anchor {
 
 const gapIn = (box: HTMLElement): number => box.scrollHeight - box.scrollTop - box.clientHeight
 
+const footOf = (list: HTMLElement): number => Number.parseFloat(getComputedStyle(list).paddingBottom) || 0
+
 const laidOut = (el: Element): boolean => el.isConnected && el.getClientRects().length > 0
 
 const aside = (el: Element): boolean => el.hasAttribute("data-aside")
@@ -87,10 +89,10 @@ export function useStick(following = true, still = false) {
   }, [following])
   const anchor = useRef<Anchor | null>(null)
   const height = useRef(0)
-  const held = useRef(false)
   const touched = useRef(false)
   const room = useRef(0)
   const width = useRef(0)
+  const foot = useRef(Number.NaN)
   const seen = useRef(Number.NaN)
   const wheeled = useRef(Number.NEGATIVE_INFINITY)
   const reserve = useRef(0)
@@ -101,6 +103,7 @@ export function useStick(following = true, still = false) {
   const older = useRef(false)
   const acted = useRef(Number.NEGATIVE_INFINITY)
   const pressed = useRef(false)
+  const watched = useRef<{ list: HTMLElement; settle: () => void; stop: () => void } | null>(null)
   const reserveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const person = () => pressed.current || Date.now() - Math.max(acted.current, wheeled.current) < WHEEL_MS
   const clearReserveTimer = useCallback(() => {
@@ -121,6 +124,9 @@ export function useStick(following = true, still = false) {
       const list = content.current
       if (!box || !list) return
       height.current = list.offsetHeight
+      const under = footOf(list)
+      const lifted = Math.abs(under - foot.current) > 0.5
+      foot.current = under
       if (reflow && stuck.current && room.current > 0) {
         room.current = 0
         pad()
@@ -137,9 +143,9 @@ export function useStick(following = true, still = false) {
         }
       }
       const a = anchor.current
-      if (stuck.current && (reflow || !(still && a))) {
+      if (stuck.current && (reflow || lifted || !(still && a))) {
         box.scrollTop = bottom(box)
-        if (reflow) anchor.current = a && laidOut(a.el) ? spot(box, list, a.el, a.seq) : null
+        if (reflow || lifted) anchor.current = a && laidOut(a.el) ? spot(box, list, a.el, a.seq) : null
         return
       }
       if (!a) return
@@ -218,7 +224,7 @@ export function useStick(following = true, still = false) {
     if (up || down) parked.current = null
     going.current &&= !up && gap >= NEAR_BOTTOM
     const near = going.current || (!still ? gap < NEAR_BOTTOM : gap < NEAR_BOTTOM && !(up && person()) && (stuck.current || down))
-    stuck.current = live.current && !held.current && near
+    stuck.current = live.current && near
     const kept = placed.current && placed.current === anchor.current && Date.now() < holdUntil.current && anchor.current?.el.isConnected ? anchor.current : null
     const was = anchor.current
     const next = (still && touched.current ? docIn(box, list) : null) ?? (stuck.current ? null : (kept ?? anchorIn(box, list)))
@@ -231,10 +237,14 @@ export function useStick(following = true, still = false) {
   useLayoutEffect(() => {
     const box = scroller.current
     const list = content.current
+    if (watched.current?.list === list && watched.current?.settle === settle) return
+    watched.current?.stop()
+    watched.current = null
     if (!box || !list) return
     width.current = box.clientWidth
+    foot.current = footOf(list)
     const watch = new ResizeObserver(settle)
-    watch.observe(list)
+    watch.observe(list, { box: "border-box" })
     watch.observe(box)
     let on = true
     const forget = onRefit((rows) => {
@@ -242,15 +252,24 @@ export function useStick(following = true, still = false) {
       watch.unobserve(list)
       settle()
       requestAnimationFrame(() => {
-        if (on) watch.observe(list)
+        if (on) watch.observe(list, { box: "border-box" })
       })
     })
-    return () => {
+    const stop = () => {
       on = false
       forget()
       watch.disconnect()
     }
-  }, [settle])
+    watched.current = { list, settle, stop }
+  })
+
+  useLayoutEffect(
+    () => () => {
+      watched.current?.stop()
+      watched.current = null
+    },
+    []
+  )
 
   useLayoutEffect(() => {
     const box = scroller.current
@@ -387,19 +406,5 @@ export function useStick(following = true, still = false) {
     seen.current -= moved
   }, [])
 
-  const hold = useCallback(
-    (on: boolean) => {
-      if (held.current === on) return
-      held.current = on
-      if (on) {
-        const box = scroller.current
-        const list = content.current
-        unstick()
-        anchor.current = box && list ? anchorIn(box, list) : null
-      } else remember()
-    },
-    [remember, unstick]
-  )
-
-  return { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, hold, lift, prepended }
+  return { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, lift, prepended }
 }

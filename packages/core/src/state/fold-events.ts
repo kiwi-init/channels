@@ -20,7 +20,7 @@ import { cleanNeeds } from "../needs.ts";
 import { unnamedTasks } from "./compact.ts";
 import { leadCheckpointKey, leadCheckpointKeyRefusal } from "./lead.ts";
 import { addRelease, applyGithub, dropRelease, prKey, repoKey, type GithubPr, type GithubState } from "./github.ts";
-import { branchLinks, prLinks, prOfTask } from "../prs.ts";
+import { branchLinks, openHeads, prLinks, prOfTask } from "../prs.ts";
 import { recordedRuns } from "../review-check.ts";
 import { approvedAt, sameHead } from "../stage.ts";
 import { reposOf } from "./repos.ts";
@@ -67,7 +67,7 @@ import {
   verdictRefusal,
   worked,
 } from "./tasks.ts";
-import { claimRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
+import { claimRefusal, firstApprovalRefusal, holderRefusal, holdRefusal, judgeRefusal, moveRefusal, moves, reassign, saveSnapshot, takeHold } from "./assignments.ts";
 import { addResetRefusal, clearOnCard, markReset, resetRefusal } from "./reset.ts";
 import type { Charter, CheckpointAsk, Compact, DutyNote, Fact, FoldMember, Hold, LeadCheckpoint, Lease, Nickname, PersonaLead, Room, SecretRoom, Task } from "./types.ts";
 import { checkpointAskRefusal, keepAsk } from "./checkpoint-asks.ts";
@@ -906,7 +906,10 @@ export function applyEvent(c: FoldCtx, m: Message, ev: Event, member: FoldMember
         break;
       }
       const open = openRound(task);
-      const verdictWrong = (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ?? judgeRefusal(c.numbered, task, ev, sender);
+      const verdictWrong =
+        (ev.verdict ? verdictRefusal(task, ev.verdict, ev, mayFinish, open) : null) ??
+        judgeRefusal(c.numbered, task, ev, sender) ??
+        firstApprovalRefusal(c.numbered, task, ev, sender.person, () => openHeads(c.github, c.branchPrefix, task));
       if (verdictWrong) {
         reject(verdictWrong);
         break;

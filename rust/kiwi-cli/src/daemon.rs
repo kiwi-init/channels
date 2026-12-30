@@ -91,6 +91,25 @@ pub fn connect() -> Result<Conn, Error> {
     }
 }
 
+pub(crate) fn that_checks_seen(mut c: Conn) -> Result<Conn, Error> {
+    let said = c.call("hello", &Map::new())?;
+    if said.get(kiwi_ipc::CHECKS_SEEN) == Some(&Value::Bool(true)) {
+        return Ok(c);
+    }
+    Err(Error::Refused {
+        error: "the running daemon is older than this command and can't check what `--seen` names, so nothing was sent".into(),
+        fix: Some("channels daemon restart".into()),
+        exit: None,
+        ask: None,
+    })
+}
+
+pub(crate) fn tell_printed(token: &str) {
+    let said = Map::from_iter([("token".into(), Value::String(token.into()))]);
+    let _ =
+        Conn::open(Some(Duration::from_secs(2))).and_then(|mut c| c.call(kiwi_ipc::PRINTED, &said));
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Begun {
     Started,

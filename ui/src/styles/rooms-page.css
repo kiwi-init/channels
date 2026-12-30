@@ -1,0 +1,66 @@
+.v2-room-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.v2-room-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: var(--ink-3);
+  font: 400 var(--t-ui) var(--mono);
+}
+
+.v2-room-open {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--ink);
+  font: 600 var(--t-ui) var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v2-room-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.v2-room-acts {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin-left: auto;
+  gap: 4px;
+}
+
+.v2-sched-foot .v2-room-acts .v2-rail-act {
+  margin-left: 0;
+}
+
+.v2-room-members {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v2-room-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.5 var(--ui);
+}
+
+.v2-room-acts .v2-rail-act:disabled,
+.v2-room-members .v2-rail-act:disabled {
+  background: none;
+  color: var(--ink-3);
+  opacity: 0.35;
+  cursor: default;
+}

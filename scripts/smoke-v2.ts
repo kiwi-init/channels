@@ -132,10 +132,11 @@ try {
   await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
   step(at);
 
-  at = "no rooms in the side panel or in Channel settings";
+  at = "Channel settings has a Rooms page with the channel's rooms, and the side panel lists none";
   await page.getByRole("button", { name: "Channel settings" }).click();
-  await sheet.getByRole("button", { name: "Tasks", exact: true }).waitFor({ timeout: 5000 });
-  if (await sheet.getByRole("button", { name: "Rooms" }).count()) throw new Error("Channel settings still has a Rooms tab");
+  await sheet.getByRole("button", { name: "Rooms", exact: true }).click();
+  await sheet.getByRole("heading", { name: "Rooms", exact: true }).waitFor({ timeout: 5000 });
+  await sheet.getByRole("button", { name: "Open #general", exact: true }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached", timeout: 5000 });
   const rail = page.getByRole("complementary", { name: "Threads and agents" });

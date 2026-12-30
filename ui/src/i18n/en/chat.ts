@@ -105,7 +105,7 @@ export default {
   "chat.message.actions": "Message actions",
   "chat.message.react": "React {emoji}",
   "chat.message.reply": "Reply",
-  "chat.message.deleted.held": "Message deleted",
+  "chat.message.deleted.held": "Message deleted. Anyone who read it may still have it.",
   "chat.message.deleted.undo": "Undo",
   "chat.message.reply.thread": "Reply in thread",
   "chat.message.thread.replies": { one: "{count} reply", other: "{count} replies" },
