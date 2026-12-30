@@ -19,7 +19,7 @@ export function PanelView({ channel }: { channel: Channel }) {
         {nav.panel.kind === "thread" ? (
           <ThreadPanel channel={channel} seq={nav.panel.seq} focus={nav.panel.focus} />
         ) : nav.panel.kind === "task" ? (
-          <TaskPanel channel={channel} id={nav.panel.task} />
+          <TaskPanel key={`${channel.code}/${nav.panel.task}`} channel={channel} id={nav.panel.task} />
         ) : nav.panel.kind === "pr" ? (
           <PrPanel channel={channel} repo={nav.panel.repo} number={nav.panel.number} />
         ) : (
