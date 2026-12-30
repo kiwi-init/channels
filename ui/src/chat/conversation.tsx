@@ -415,7 +415,7 @@ function Feed({
   const start = firstAt >= 0 && firstAt < end ? firstAt : Math.max(0, end - FIRST)
   const following = end === list.length
   const latest = useRef(false)
-  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, hold, lift, prepended } = useStick(following, !!doc)
+  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, lift, prepended } = useStick(following, !!doc)
   const [DocNow] = useState(() => docViewNow() ?? LiveThreadDoc)
   const revealed = useRef(false)
   useLayoutEffect(() => {
@@ -875,7 +875,7 @@ function Feed({
             )}
             {doc && following && !channel.loading && (
               <Suspense fallback={<Wait />}>
-                <DocNow channel={channel} where={where} thread={doc} hold={hold} />
+                <DocNow channel={channel} where={where} thread={doc} />
               </Suspense>
             )}
             {!quiet && working.length > 0 && !channel.loading && <Working people={working} />}

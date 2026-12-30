@@ -9,6 +9,8 @@ import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { forgetChannelDrafts } from "~/chat/drafts"
+import { forgetChannelFeeds } from "~/chat/doc/finished"
+import { notifyForgetChannelDocs } from "~/chat/doc/give-back"
 import { askGateNow } from "~/live/account"
 import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -54,6 +56,8 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
 function forgetTyped(code: string): void {
   forgetChannelStashes(code)
   void forgetChannelDrafts(code)
+  forgetChannelFeeds(code)
+  notifyForgetChannelDocs(code)
 }
 
 function link(code: string): ChannelLink {

@@ -421,7 +421,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       const body = text.trim()
       const again = typedAgain(landedOut(unsentIn(roomId), mine), Date.now(), where, body, extras)
       const typed = extras.block?.id
-      if (again && typed) queueMicrotask(() => takeOutBlock(typed))
+      if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
       const meant = inDoc(state, me, where, again ? resendOf(again) : extras)
       const { replyTo: target, ...unaimed } = meant
       const aim = target === undefined ? {} : aimedAt(target, messages, line.turns)
@@ -516,7 +516,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         }
         setPending((list) => list.filter((p) => p.key !== key))
         if (opts.block) {
-          if (again) giveBackBlock(opts.block.id)
+          if (again) giveBackBlock(opts.block.id, code)
           announce(t("live.channel.not.sent", { why }), "error")
           throw err
         }
@@ -541,9 +541,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     (key: number) => {
       const block = unsentBlock(pending, key)
       discard(key)
-      if (block) giveBackBlock(block)
+      if (block) giveBackBlock(block, code)
     },
-    [pending, discard]
+    [pending, discard, code]
   )
   const retry = useCallback(
     async (key: number): Promise<number> => {
@@ -551,11 +551,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       try {
         return await retryUnsent(pending, key, discard, post)
       } catch (err) {
-        if (block && refusal(err) !== null) giveBackBlock(block)
+        if (block && refusal(err) !== null) giveBackBlock(block, code)
         throw err
       }
     },
-    [pending, discard, post]
+    [pending, discard, post, code]
   )
   const relayUp = connection === "live"
   const leadUp = !!line.reach?.takes
