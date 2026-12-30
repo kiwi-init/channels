@@ -265,6 +265,7 @@ export default {
   "live.rare.spec.too.long": "uma especificação tem no máximo {max} caracteres",
   "live.rare.spec.changed": "a especificação mudou enquanto você lia: leia de novo e depois aprove",
   "live.rare.spec.text.changed": "O texto da especificação mudou depois que você leu.",
+  "live.rare.spec.edit.kept": "O texto mudou enquanto isso, e o seu voltou ao editor.",
   "live.rare.spec.unticked": "Uma caixa da especificação foi desmarcada depois que você leu.",
   "live.rare.spec.was.accepted": "A especificação já tinha sido aceita.",
   "live.rare.spec.was.dropped": "A especificação já tinha sido cancelada.",

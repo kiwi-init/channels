@@ -15,6 +15,7 @@ import { viewImage as openImage } from "~/chat/image-view"
 import { keysHint } from "~/kit/keys"
 import { DiscardAsk, useDiscard } from "~/kit/discard"
 import { openMessage } from "~/live/open-message"
+import type { ReturnedEdit } from "~/v2/spec-holds"
 
 const DIFF_CONTEXT = 1
 
@@ -37,18 +38,20 @@ export function SpecDoc({
   editing,
   onEditing,
   onSave,
+  returned,
 }: {
   channel: Channel
   spec: Spec
   editing: boolean
   onEditing: (on: boolean) => void
   onSave?: ((text: string) => void) | undefined
+  returned?: ReturnedEdit | undefined
 }) {
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const [diff, setDiff] = useState(!!spec.changed)
 
-  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} />
+  if (editing) return <Editor channel={channel} spec={spec} onDone={() => onEditing(false)} onSave={onSave} returned={returned} />
 
   return (
     <div className="spec-doc-wrap">
@@ -103,10 +106,10 @@ export function SpecDiff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function Editor({ channel, spec, onDone, onSave }: { channel: Channel; spec: Spec; onDone: () => void; onSave?: ((text: string) => void) | undefined }) {
+function Editor({ channel, spec, onDone, onSave, returned }: { channel: Channel; spec: Spec; onDone: () => void; onSave?: ((text: string) => void) | undefined; returned?: ReturnedEdit | undefined }) {
   const { actions } = useAct()
-  const [text, setText] = useState(wordsRaw(spec.text))
-  const [base] = useState(spec.v)
+  const [text, setText] = useState(returned?.text ?? wordsRaw(spec.text))
+  const [base] = useState(returned?.v ?? spec.v)
   const moved = spec.v !== base
   const save = () => {
     if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {

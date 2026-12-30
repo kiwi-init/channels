@@ -261,7 +261,7 @@ export function makeActions(): Actions {
     setReviewer: (code, id, reviewer) => attempt(t("live.actions.reviewer.not.changed"), async () => (await rare()).setReviewer(code, id, reviewer)),
     nameGoal: (code, ask, name) => attempt(t("live.actions.goal.not.named"), async () => (await rare()).nameGoal(code, ask, name)),
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
-    writeSpec: (code, ask, text) => attempt(t("live.actions.spec.not.saved"), async () => (await rare()).writeSpec(code, ask, text)),
+    writeSpec: (code, ask, text, from) => worked(t("live.actions.spec.not.saved"), async () => (await rare()).saveSpec(code, ask, text, from)),
     approveSpec: (code, ask, v) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, ask, v)),
     judgeSpec: (code, ask, verdict, seen, note) =>
       worked(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>

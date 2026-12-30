@@ -1499,6 +1499,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               ?.slice(2) ?? words.slice(0, 80)
           const spec: Spec = {
             ask: seq,
+            born: seq,
             title: wrote(title),
             words: wrote(words.trim()),
             by: c.you,
@@ -1517,7 +1518,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         })
         return Promise.resolve(made)
       },
-      writeSpec: (code, ask, text) =>
+      writeSpec: async (code, ask, text) => {
         edit(code, (c, seq) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask && a.why !== "result")),
@@ -1541,7 +1542,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               ...(changed ? { changed: true as const } : { changed: undefined }),
             }
           }),
-        })),
+        }))
+        return true
+      },
       approveSpec: (code, ask, v) =>
         edit(code, (c) => ({
           ...c,

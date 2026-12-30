@@ -12,9 +12,11 @@ import {
   judging,
   requestNewSpec,
   resetSpecHoldsForTest,
+  sameWords,
   specQuickKind,
   specWaitsOnYou,
   takeRestoredBackNote,
+  takeReturnedEdit,
   toggleSpecBox,
   undoSpecAction,
   undoSpecBatch,
@@ -24,6 +26,7 @@ import { wordsRaw, wrote } from "~/words"
 
 const spec = (more: Partial<Spec> = {}): Spec => ({
   ask: 150,
+  born: 151,
   title: wrote("Export CSV"),
   words: wrote("export as csv"),
   by: "jow",
@@ -77,54 +80,133 @@ describe("spec holds and quick actions", () => {
   })
 
   test("undoing a send-back restores the typed note", () => {
-    holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row" }, () => {})
+    holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row", born: 151 }, () => {})
     undoSpecAction("kiwi", 150)
-    expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
-    expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
+    expect(takeRestoredBackNote("kiwi", spec())).toBe("missing header row")
+    expect(takeRestoredBackNote("kiwi", spec())).toBeNull()
   })
 
-  test("a decision keeps the text from the moment it was pressed, and the person's own held edit and ticks", async () => {
-    const seen: (readonly string[])[] = []
-    const actions = { judgeSpec: async (_code: string, _ask: number, _verdict: string, texts: readonly string[]) => (seen.push(texts), true) }
-    const shown = spec()
-    const text = wordsRaw(shown.text)
-    await judging(actions, "kiwi", shown, "accepted")()
-    expect(seen.at(-1)).toEqual([text, text])
-    toggleSpecBox(
-      "kiwi",
-      shown,
-      "First",
-      true,
-      "Ticked",
-      () => text,
-      () => {}
-    )
-    const send = judging(actions, "kiwi", shown, "accepted")
+  const mine = "# Export CSV\n\nMine.\n\n## Done when\n- [ ] First\n- [ ] Second"
+  const theirs = "# Export CSV\n\nTheirs.\n\n## Done when\n- [ ] First\n- [ ] Second"
+
+  function channel(shown = spec()) {
+    const now = { text: wordsRaw(shown.text), online: true }
+    const judged: string[] = []
+    const judgeSpec = async (_code: string, _ask: number, verdict: string, seen: string) => {
+      if (!now.online || !sameWords(seen, now.text)) return false
+      judged.push(verdict)
+      return true
+    }
+    const save = (text: string) =>
+      holdSpecSave(
+        "kiwi",
+        shown,
+        text,
+        "Saved",
+        () => now.text,
+        async (next, from) => {
+          await Promise.resolve()
+          if (!now.online || !sameWords(from, now.text)) return false
+          now.text = next
+          return true
+        }
+      )
+    const press = (verdict: "accepted" | "dropped", at: Partial<Spec> = {}) =>
+      holdSpecAction({ kind: verdict === "accepted" ? "accept" : "cancel", code: "kiwi", ask: 150, label: verdict }, judging({ judgeSpec }, "kiwi", { ...shown, ...at }, verdict))
+    return { now, judged, save, press, judgeSpec }
+  }
+  const settle = async () => {
     flushHeld()
-    await send()
-    expect(seen.at(-1)).toEqual([text, text.replace("[ ] First", "[x] First")])
-    holdSpecSave(
-      "kiwi",
-      150,
-      text,
-      "# Mine",
-      "Saved",
-      () => text,
-      () => {}
-    )
-    await judging(actions, "kiwi", shown, "accepted")()
-    expect(seen.at(-1)).toEqual([text, "# Mine"])
+    for (let i = 0; i < 12; i++) await Promise.resolve()
+  }
+
+  test("a decision over the person's own held edit goes once that edit is in", async () => {
+    const c = channel()
+    c.save(mine)
+    c.press("accepted")
+    await settle()
+    expect(c.now.text).toBe(mine)
+    expect(c.judged).toEqual(["accepted"])
   })
 
-  test("a send-back that didn't go out gives its note back, unless the person decided again meanwhile", async () => {
-    const back = (sent: boolean) => judging({ judgeSpec: async () => sent }, "kiwi", spec(), "back", "missing header row")
-    await back(true)()
-    expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
-    await back(false)()
-    expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
-    holdSpecAction({ kind: "accept", code: "kiwi", ask: 150, label: "Accepted" }, () => {})
-    await back(false)()
-    expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
+  test("somebody else's text before the press: the held edit is off the page, isn't written, and the decision counts for theirs", async () => {
+    const c = channel()
+    c.save(mine)
+    c.now.text = theirs
+    c.press("dropped", { text: wrote(theirs) })
+    await settle()
+    expect(c.now.text).toBe(theirs)
+    expect(c.judged).toEqual(["dropped"])
+    expect(takeReturnedEdit("kiwi", spec())).toEqual({ born: 151, v: 1, text: mine })
+    expect(takeReturnedEdit("kiwi", spec())).toBeNull()
+  })
+
+  test("somebody else's text after the press: neither the edit nor the decision goes out", async () => {
+    const c = channel()
+    c.save(mine)
+    c.press("dropped")
+    c.now.text = theirs
+    await settle()
+    expect(c.now.text).toBe(theirs)
+    expect(c.judged).toEqual([])
+    expect(takeReturnedEdit("kiwi", spec())?.text).toBe(mine)
+  })
+
+  test("undoing only the edit takes the decision along that was made on it", async () => {
+    const c = channel()
+    c.save(mine)
+    c.press("dropped")
+    undoSpecSave("kiwi", 150)
+    await settle()
+    expect(c.judged).toEqual([])
+  })
+
+  test("an edit that couldn't be sent comes back, but not to a new spec for the same request", async () => {
+    const c = channel()
+    c.now.online = false
+    c.save(mine)
+    await settle()
+    expect(takeReturnedEdit("kiwi", spec({ born: 400 }))).toBeNull()
+    expect(takeReturnedEdit("kiwi", spec())?.text).toBe(mine)
+  })
+
+  describe("the note of a send-back that didn't go out", () => {
+    const back = (sent: Promise<boolean> | boolean) => judging({ judgeSpec: async () => sent }, "kiwi", spec(), "back", "missing header row")
+
+    test("comes back once, and stays kept until its spec asks for it", async () => {
+      await back(true)()
+      expect(takeRestoredBackNote("kiwi", spec())).toBeNull()
+      await back(false)()
+      expect(takeRestoredBackNote("kiwi", spec({ born: 400 }))).toBeNull()
+      expect(takeRestoredBackNote("kiwi", spec())).toBe("missing header row")
+      expect(takeRestoredBackNote("kiwi", spec())).toBeNull()
+    })
+
+    test("never comes back after a newer decision, held, sent or a cancel", async () => {
+      for (const kind of ["accept", "cancel", "approve"] as const) {
+        for (const over of [true, false]) {
+          let fail: (sent: boolean) => void = () => {}
+          const late = back(new Promise((done) => (fail = done)))()
+          holdSpecAction({ kind, code: "kiwi", ask: 150, label: kind }, () => {})
+          if (over) flushHeld()
+          fail(false)
+          await late
+          expect(takeRestoredBackNote("kiwi", spec())).toBeNull()
+          if (over) continue
+          undoSpecAction("kiwi", 150)
+          expect(takeRestoredBackNote("kiwi", spec())).toBe("missing header row")
+        }
+      }
+    })
+
+    test("doesn't replace the note of a newer send-back", async () => {
+      let fail: (sent: boolean) => void = () => {}
+      const late = back(new Promise((done) => (fail = done)))()
+      await judging({ judgeSpec: async () => false }, "kiwi", spec(), "back", "and the footer")()
+      fail(false)
+      await late
+      expect(takeRestoredBackNote("kiwi", spec())).toBe("and the footer")
+    })
   })
 
   test("Undo all takes back only the batch it came from", () => {
@@ -220,10 +302,10 @@ describe("spec holds and quick actions", () => {
   })
 
   test("Undo from outside (the palette) clears the held decision and gives back the send-back note", () => {
-    holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row" }, () => {})
+    holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row", born: 151 }, () => {})
     expect(undoHeld("spec:kiwi:150")?.label).toBe("Sending back")
     expect(undoSpecAction("kiwi", 150)).toBeNull()
-    expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
+    expect(takeRestoredBackNote("kiwi", spec())).toBe("missing header row")
   })
 
   test("Undo from outside drops held ticks, so the next tick starts from the spec", () => {
@@ -307,7 +389,7 @@ describe("spec holds and quick actions", () => {
       latest = text
     }
     toggleSpecBox("kiwi", s, "First", true, "Done when", () => latest, write)
-    holdSpecSave("kiwi", 150, wordsRaw(s.text), "# Export CSV\n\nNow with headers.\n\n## Done when\n- [ ] First\n- [ ] Second", "Saved", () => latest, write)
+    holdSpecSave("kiwi", s, "# Export CSV\n\nNow with headers.\n\n## Done when\n- [ ] First\n- [ ] Second", "Saved", () => latest, write)
     expect(writes).toEqual(["# Export CSV\n\n## Done when\n- [x] First\n- [ ] Second"])
     jest.advanceTimersByTime(UNDO_HOLD_MS)
     expect(writes.at(-1)).toBe("# Export CSV\n\nNow with headers.\n\n## Done when\n- [x] First\n- [ ] Second")
@@ -317,8 +399,7 @@ describe("spec holds and quick actions", () => {
     const saved: string[] = []
     holdSpecSave(
       "kiwi",
-      150,
-      "# Export CSV",
+      spec({ text: wrote("# Export CSV") }),
       "# Updated",
       "Saved",
       () => "# Export CSV",

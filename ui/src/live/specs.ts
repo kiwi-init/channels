@@ -18,6 +18,7 @@ export function specsOf(state: ChannelState, me: string): Spec[] {
           : undefined
       return {
         ask: s.ask,
+        born: s.started.seq,
         title: wrote(specTitle(s)),
         words: words === null ? null : wrote(words),
         by: head?.by ?? s.started.by,

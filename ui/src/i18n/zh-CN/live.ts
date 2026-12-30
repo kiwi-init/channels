@@ -265,6 +265,7 @@ export default {
   "live.rare.spec.too.long": "规格最多 {max} 个字符",
   "live.rare.spec.changed": "你阅读时规格已更改：请重新阅读后再批准",
   "live.rare.spec.text.changed": "你阅读后，规格的内容已更改。",
+  "live.rare.spec.edit.kept": "期间内容已更改，你的文字已回到编辑器中。",
   "live.rare.spec.unticked": "你阅读后，规格中有一项被取消勾选。",
   "live.rare.spec.was.accepted": "该规格已被接受。",
   "live.rare.spec.was.dropped": "该规格已被取消。",

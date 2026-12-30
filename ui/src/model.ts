@@ -278,6 +278,7 @@ interface SpecMark {
 
 export interface Spec {
   ask: number
+  born: number
   title: Words
   words: Words | null
   by: string
@@ -934,9 +935,9 @@ export interface Actions {
   setReviewer(code: string, task: number, reviewer: string): void
   nameGoal(code: string, ask: number, name: string | null): void
   newSpec(code: string, words: string, text: string): Promise<number>
-  writeSpec(code: string, ask: number, text: string): void
+  writeSpec(code: string, ask: number, text: string, from?: string): Promise<boolean>
   approveSpec(code: string, ask: number, v: number): void
-  judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", seen: readonly string[], note?: string): Promise<boolean>
+  judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", seen: string, note?: string): Promise<boolean>
   deleteSpec(code: string, ask: number): void
   setSpecsOnly(code: string, on: boolean): void
   setRole(code: string, name: string, role: string | null): void

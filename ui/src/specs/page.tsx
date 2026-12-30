@@ -28,12 +28,15 @@ import {
   latestSpecText,
   undoSpecAction,
   undoSpecSave,
-  useRestoredBackNote,
+  takeRestoredBackNote,
+  takeReturnedEdit,
+  useReturned,
   useSpecHold,
   useSpecPulse,
   useSpecSaveHold,
   type SpecHold,
   type SpecHoldKind,
+  type ReturnedEdit,
 } from "~/v2/spec-holds"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 
@@ -91,6 +94,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
   }, [spec.ask])
   const [more, setMore] = useState<More | null>(MORE_OF[nav.part ?? "spec"])
   const [editing, setEditing] = useState(false)
+  const [returned, setReturned] = useState<ReturnedEdit>()
   const opened = `${spec.ask}:${nav.part ?? "spec"}`
   const [seen, setSeen] = useState(opened)
   if (seen !== opened) {
@@ -98,7 +102,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
     setMore(MORE_OF[nav.part ?? "spec"])
   }
   const activeHold = useSpecHold(channel.code, spec.ask)
-  const saveHold = useSpecSaveHold(channel.code, spec.ask)
+  const saveHold = useSpecSaveHold(channel.code, spec)
   const hold = tactile ? activeHold : null
   const saved = tactile ? saveHold : null
   const shown = tactile ? liveSpec(spec, saved?.text ?? null, hold?.meta.kind ?? null) : spec
@@ -112,8 +116,19 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
     setEditing(false)
     setMore(more === to ? null : to)
   }
+  const giveEdit = useCallback((back: ReturnedEdit) => {
+    setReturned(back)
+    setMore("text")
+    setEditing(true)
+  }, [])
+  useReturned(takeReturnedEdit, channel.code, spec, !!tactile && !editing && !removing && !spec.result, giveEdit)
+  const onEditing = (on: boolean) => {
+    setReturned(undefined)
+    setEditing(on)
+  }
   const edit = () => {
     if (tactile) haptic("alignment")
+    setReturned(undefined)
     setMore("text")
     setEditing(true)
   }
@@ -121,12 +136,11 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
     ? (text: string) =>
         holdSpecSave(
           channel.code,
-          spec.ask,
-          wordsRaw(spec.text),
+          spec,
           text,
           t("v2.specs.held.saved"),
           () => latestSpecText(now, channel.code, spec),
-          (nextText) => actions.writeSpec(channel.code, spec.ask, nextText)
+          (nextText, from) => actions.writeSpec(channel.code, spec.ask, nextText, from)
         )
     : undefined
   const gateHolds = !!hold && (hold.meta.kind === "approve" || hold.meta.kind === "back" || (hold.meta.kind === "accept" && spec.stage === "delivered"))
@@ -220,7 +234,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
 
       {more && (
         <div className={cx("spec-more", `is-${more}`)}>
-          {more === "work" ? <Progress channel={channel} spec={spec} bare /> : <SpecDoc channel={channel} spec={shown} editing={editing} onEditing={setEditing} onSave={onSave} />}
+          {more === "work" ? <Progress channel={channel} spec={spec} bare /> : <SpecDoc channel={channel} spec={shown} editing={editing} onEditing={onEditing} onSave={onSave} returned={returned} />}
         </div>
       )}
     </div>
@@ -338,6 +352,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
   const [showDiff, setShowDiff] = useState(true)
   const free = freeCount(channel)
   const judge = !!spec.canJudge
+  const canSendBack = judge && !!spec.approved && spec.stage === "delivered"
   const askChange = () => {
     replyNextTo(channel.code, spec.ask)
     openToType(channel.code, { kind: "room", room: "general" })
@@ -360,7 +375,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
     const trimmed = note.trim()
     if (!trimmed) return
     if (tactile) {
-      holdSpecAction({ kind: "back", code: channel.code, ask: spec.ask, label: t("v2.specs.held.back"), note: trimmed }, judging(actions, channel.code, spec, "back", trimmed))
+      holdSpecAction({ kind: "back", code: channel.code, ask: spec.ask, label: t("v2.specs.held.back"), note: trimmed, born: spec.born }, judging(actions, channel.code, spec, "back", trimmed))
       setSay(null)
       setNote("")
       return
@@ -373,7 +388,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
     setNote((typed) => (typed.trim() && typed.trim() !== restored ? `${restored}\n\n${typed}` : restored))
     setSay("back")
   }, [])
-  useRestoredBackNote(channel.code, spec.ask, !!hold, restore)
+  useReturned(takeRestoredBackNote, channel.code, spec, !hold && canSendBack, restore)
   if (hold) {
     return (
       <div className="spec-gate is-held">
@@ -485,7 +500,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
           <SpecDiff before={wordsPlain(spec.approved.text, channel.nicknames)} after={wordsPlain(spec.text, channel.nicknames)} />
         </div>
       )}
-      {say === "back" && (
+      {say === "back" && canSendBack && (
         <div className="result-back">
           <textarea
             className="textarea"
