@@ -22,7 +22,23 @@ import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
-import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
+import {
+  capUnsent,
+  changeUnsent,
+  landedOut,
+  newSendId,
+  nextUnsentKey,
+  owedAgain,
+  ownMedia,
+  RESEND_MOST_MS,
+  resendDue,
+  resendOf,
+  resendPause,
+  retryUnsent,
+  typedAgain,
+  unsentBlock,
+  unsentIn,
+} from "~/live/unsent"
 import {
   asksOf,
   directsOf,
@@ -92,7 +108,6 @@ export interface View {
 }
 
 const PENDING_MAX = 50
-const RESEND_EVERY_MS = 15_000
 
 const LEADING = /^(?:\s*@([\p{L}\p{N}_.-]+)[\s,]*)+/u
 
@@ -562,14 +577,29 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const relayUp = connection === "live"
   const leadUp = !!line.reach?.takes
   const canGo = (p: Pending): boolean => (p.direct ? leadUp : relayUp)
-  const resend = useEffectEvent(() => void resendDue(roomId, Date.now(), retry, mine, canGo))
+  const pace = useRef({ tries: 0, next: 0 })
+  const resend = useEffectEvent(() => {
+    const now = Date.now()
+    const tries = pace.current.tries + 1
+    pace.current = { tries, next: now + resendPause(tries) }
+    void resendDue(roomId, now, retry, mine, canGo).then(() => {
+      if (!unsentIn(roomId).some(owedAgain)) pace.current = { tries: 0, next: 0 }
+    })
+  })
   const owed = pending.some((p) => owedAgain(p) && canGo(p))
   useEffect(() => {
+    if (relayUp || leadUp) pace.current = { tries: 0, next: 0 }
+  }, [relayUp, leadUp])
+  useEffect(() => {
     if (!owed) return
-    resend()
-    const timer = setInterval(resend, RESEND_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [owed])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const turn = () => {
+      if (Date.now() >= pace.current.next) resend()
+      timer = setTimeout(turn, Math.min(pace.current.next - Date.now(), RESEND_MOST_MS))
+    }
+    turn()
+    return () => clearTimeout(timer)
+  }, [owed, relayUp, leadUp])
 
   const takeBack = useCallback(
     async (id: string): Promise<void> => {

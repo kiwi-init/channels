@@ -10,6 +10,8 @@ type Shelf = Pick<Storage, "getItem" | "setItem">
 
 const SAVED = "kiwi:unsent"
 const FRESH = 50 * 60_000
+const RESEND_FIRST_MS = 2_000
+export const RESEND_MOST_MS = 60_000
 
 let byRoom = new Map<string, Pending[]>()
 let lastKey = 0
@@ -179,6 +181,8 @@ export const typedAgain = (list: readonly Pending[], now: number, where: Where, 
           p.replyTo === extras.replyTo &&
           !!p.side === !!extras.side
       )
+
+export const resendPause = (tries: number): number => Math.min(RESEND_FIRST_MS * 2 ** (tries - 1), RESEND_MOST_MS)
 
 export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set(), due: (p: Pending) => boolean = () => true): Promise<void> {
   if (resending.has(room)) return

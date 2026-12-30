@@ -138,11 +138,63 @@ async function opened() {
       handle = handleOf("live", send)
       await draw()
     },
+    away: async () => {
+      handle = handleOf("reconnecting", send)
+      await draw()
+    },
     answers: (next: Answer) => void (answer = next),
     land,
     pass: (ms: number) => act(async () => void jest.advanceTimersByTime(ms)),
   }
 }
+
+describe("a send that fails at once while the connection is up (#3658)", () => {
+  test("is tried again after pauses that grow to a minute", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    const at: number[] = []
+    let seen = 0
+    for (let s = 0; s <= 300; s++) {
+      if (ch.tried.length > seen) at.push(s)
+      seen = ch.tried.length
+      await ch.pass(1_000)
+    }
+    expect(at).toEqual([0, 2, 6, 14, 30, 62, 122, 182, 242])
+    expect(ch.tried).toHaveLength(10)
+    expect(new Set(ch.tried.map((x) => x.id)).size).toBe(1)
+  })
+
+  test("goes at once when the connection comes back, however long the pause had become", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    await ch.pass(2_000)
+    for (let s = 0; s < 130; s++) await ch.pass(1_000)
+    const before = ch.tried.length
+    await ch.away()
+    await ch.pass(1_000)
+    expect(ch.tried).toHaveLength(before)
+    await ch.live()
+    expect(ch.tried).toHaveLength(before + 1)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("a message that got through starts the pauses over for the next one", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 70; s++) await ch.pass(1_000)
+    ch.answers(ch.land)
+    for (let s = 0; s < 60; s++) await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+    ch.answers(offline)
+    const before = ch.tried.length
+    await ch.say("and the notes")
+    for (let s = 0; s < 7; s++) await ch.pass(1_000)
+    expect(ch.tried).toHaveLength(before + 4)
+  })
+})
 
 describe("a message that couldn't be sent, then typed again", () => {
   test("arrives once when the connection is back", async () => {
