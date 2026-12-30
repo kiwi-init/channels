@@ -73,6 +73,7 @@ const words = {
   "v2.spawn.more": "With a command…",
   "v2.spawn.as": "Start a {role} on {harness}",
   "v2.spawn.failed": "Agent not started",
+  "v2.spawn.role.not.set": "{name} is in, but without the role {role}: {why}. Set it from {name}'s menu",
   "v2.spawn.no.folder": "Pick the project's folder first, in New channel.",
   "v2.role.default": "Any role",
   "v2.role.coder": "Coder",
