@@ -264,11 +264,18 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
         // Only the first connection starts a daemon: a listener that lost its own waits for it to
         // come back, so `daemon stop` holds.
         let mut first = true;
+        let stated = body["args"].get("seen").is_some_and(|s| !s.is_null());
         reconnect::run(
-            || match std::mem::take(&mut first) {
-                true if without == Missing::Start => daemon::open(),
-                true => daemon::connect(),
-                false => client::Conn::open(None),
+            || {
+                let conn = match std::mem::take(&mut first) {
+                    true if without == Missing::Start => daemon::open(),
+                    true => daemon::connect(),
+                    false => client::Conn::open(None),
+                }?;
+                match stated {
+                    true => daemon::that_checks_seen(conn),
+                    false => Ok(conn),
+                }
             },
             &sock,
             body,
@@ -566,10 +573,11 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
     let text = r.get("text").and_then(Value::as_str);
     let data = r.get("data").filter(|d| !d.is_null());
     let mut out = std::io::stdout().lock();
-    if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
+    let printed = if json && r.get("lines").and_then(Value::as_bool) == Some(true) {
         // JSON Lines: the reply's text is already one JSON value per line.
-        if let Some(t) = text.filter(|t| !t.is_empty()) {
-            let _ = writeln!(out, "{t}");
+        match text.filter(|t| !t.is_empty()) {
+            Some(t) => writeln!(out, "{t}"),
+            None => Ok(()),
         }
     } else if json {
         let v = match (data, text) {
@@ -577,22 +585,28 @@ fn print_reply(style: Style, json: bool, r: &Map<String, Value>) -> i32 {
             (None, Some(t)) => serde_json::json!({ "text": t }),
             (None, None) => serde_json::json!({}),
         };
-        let _ = writeln!(out, "{}", output::json(style, &v));
-    } else if let Some(t) = text {
-        if !t.is_empty() {
-            let t = output::paint_text(style, t);
-            let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
-            let _ = if raw || t.ends_with('\n') {
-                write!(out, "{t}")
-            } else {
-                writeln!(out, "{t}")
-            };
+        writeln!(out, "{}", output::json(style, &v))
+    } else if let Some(t) = text.filter(|t| !t.is_empty()) {
+        let t = output::paint_text(style, t);
+        let raw = r.get("raw").and_then(Value::as_bool) == Some(true);
+        if raw || t.ends_with('\n') {
+            write!(out, "{t}")
+        } else {
+            writeln!(out, "{t}")
         }
-    } else if let Some(d) = data {
-        let shown = output::render(style, d);
-        if !shown.is_empty() {
-            let _ = writeln!(out, "{shown}");
+    } else {
+        match data
+            .filter(|_| text.is_none())
+            .map(|d| output::render(style, d))
+        {
+            Some(shown) if !shown.is_empty() => writeln!(out, "{shown}"),
+            Some(_) | None => Ok(()),
         }
+    };
+    if printed.and_then(|()| out.flush()).is_ok()
+        && let Some(token) = r.get(kiwi_ipc::PRINTED).and_then(Value::as_str)
+    {
+        daemon::tell_printed(token);
     }
     if let Some(err) = r.get("stderr").and_then(Value::as_str)
         && !err.is_empty()

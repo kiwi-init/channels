@@ -8,6 +8,7 @@ import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { readSent } from "~/live/read-up-to"
 import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
@@ -337,7 +338,12 @@ export async function renameRoom(code: string, id: string, typed: string): Promi
 export async function setRoomMembers(code: string, id: string, members: string[]): Promise<void> {
   const run = setup(code)
   if (!run.state.rooms.get(id)?.members) throw new Error(t("live.manage.not.members.room"))
-  await run.ch.changeRoom(id, { members: picks(run, members) }).catch(updateFirst)
+  const sent: unknown = await run.ch.changeRoom(id, { members: picks(run, members) }).catch(updateFirst)
+  await readSent(
+    sent,
+    () => run.ch.head(),
+    () => openedRun(code)
+  )
 }
 
 export async function answerJoin(code: string, id: string, yes: boolean, choice?: JoinChoice): Promise<void> {

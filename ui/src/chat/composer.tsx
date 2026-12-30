@@ -136,14 +136,15 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     moved(el.value.length)
   }, [channel.code, where, inThread, posts, moved])
 
+  const measure = useCallback(() => {
+    const el = box.current
+    el?.parentElement?.style.setProperty("--compose-h", `${el.offsetHeight}px`)
+  }, [])
+  useLayoutEffect(measure)
   useLayoutEffect(() => {
     const el = box.current
     const host = el?.parentElement
     if (!el || !host) return
-    const measure = () => {
-      host.style.setProperty("--compose-h", `${el.offsetHeight}px`)
-    }
-    measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     watch.observe(host)
@@ -151,7 +152,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       watch.disconnect()
       host.style.removeProperty("--compose-h")
     }
-  }, [])
+  }, [measure])
 
   const commands = useCommands(channel, inThread !== undefined)
   const listed = s.quiet ? [] : matchCommands(commands, text)

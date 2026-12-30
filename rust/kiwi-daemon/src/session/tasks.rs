@@ -892,6 +892,14 @@ impl Session {
                 reviewer_title(gate.as_deref())
             )));
         }
+        if self.person
+            && state.numbered.is_some()
+            && change.verdict.is_some()
+            && t.rounds.is_empty()
+            && let Some(n) = change.round
+        {
+            return Err(rejected(format!("{tid} has no review round {n}")));
+        }
         let judged = if change.verdict.is_some() && !t.rounds.is_empty() {
             let asks_what_was_shown =
                 self.person && state.numbered.is_some() && change.at.is_none();
@@ -997,6 +1005,16 @@ impl Session {
             if let Some(a) = j.at.as_deref() {
                 ev.insert("at".into(), json!(a));
             }
+        } else if self.person
+            && state.numbered.is_some()
+            && change.verdict == Some(Verdict::Approved)
+            && let Some(at) = change
+                .at
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+        {
+            ev.insert("at".into(), json!(at));
         } else if let Some(r) = revised.filter(|_| not_reviewer) {
             ev.insert("round".into(), json!(r));
         }

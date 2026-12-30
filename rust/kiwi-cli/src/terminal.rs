@@ -1,15 +1,29 @@
 use std::io::{IsTerminal, Write};
 
 #[cfg(unix)]
-pub(crate) fn shown_on() -> Option<String> {
-    use std::os::fd::AsFd;
+fn device(of: &impl std::os::fd::AsFd) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
+    let open = std::fs::File::from(of.as_fd().try_clone_to_owned().ok()?);
+    Some(open.metadata().ok()?.rdev())
+}
+
+#[cfg(unix)]
+fn one_terminal(keys: &std::io::Stdin, screen: &std::io::Stderr) -> bool {
+    device(keys).is_some_and(|d| device(screen) == Some(d))
+}
+
+#[cfg(windows)]
+fn one_terminal(_: &std::io::Stdin, _: &std::io::Stderr) -> bool {
+    true
+}
+
+#[cfg(unix)]
+pub(crate) fn shown_on() -> Option<String> {
     let out = std::io::stdout();
     if !out.is_terminal() {
         return None;
     }
-    let screen = std::fs::File::from(out.as_fd().try_clone_to_owned().ok()?);
-    let device = screen.metadata().ok()?.rdev();
+    let device = device(&out)?;
     let session = rustix::process::getsid(None).ok()?.as_raw_nonzero();
     Some(format!("{device}-{session}"))
 }
@@ -26,7 +40,7 @@ pub(crate) fn shown_on() -> Option<String> {
 
 pub(crate) fn asks(question: &str) -> Option<bool> {
     let (keys, mut screen) = (std::io::stdin(), std::io::stderr());
-    if !keys.is_terminal() || !screen.is_terminal() {
+    if !keys.is_terminal() || !screen.is_terminal() || !one_terminal(&keys, &screen) {
         return None;
     }
     write!(screen, "{question} [y/N] ").ok()?;
