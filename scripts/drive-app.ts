@@ -1,0 +1,119 @@
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Page } from "playwright-core";
+import { isolatedHarnessEnv } from "./harness-env.ts";
+import { runCall } from "./smoke-calls.ts";
+
+const ROOT = resolve(import.meta.dir, "..");
+
+export const SEND = "ControlOrMeta+Enter";
+
+export type Kiwi = (args: string[], limitMs?: number) => Promise<string>;
+
+export function agentCli(folder: string): Kiwi {
+  const cli = join(folder, "cli");
+  mkdirSync(join(cli, "bin"), { recursive: true });
+  for (const opener of ["open", "xdg-open"]) {
+    writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(cli, "bin", opener), 0o755);
+  }
+  const env = {
+    KIWI_MODEL: "test-model",
+    ...isolatedHarnessEnv(process.env, join(cli, "harness")),
+    KIWI_HOME: join(cli, "home"),
+    CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
+    PATH: `${join(cli, "bin")}:${process.env.PATH}`,
+  };
+  return (args, limitMs = 30_000) => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env, limitMs, name: `kiwi ${args.join(" ")}` });
+}
+
+export const composer = (page: Page) => page.locator(".v2-main .composer textarea").first();
+
+export const sideRow = (page: Page, channel: string) =>
+  page
+    .getByRole("navigation", { name: "Channels" })
+    .getByRole("button", { name: new RegExp(`^${channel}`) })
+    .first();
+
+export async function openApp(page: Page, base: string): Promise<void> {
+  await page.goto(`${base}?v2=1`);
+  await page.locator(".v2").waitFor({ timeout: 15_000 });
+}
+
+export async function chatOpen(page: Page): Promise<void> {
+  await composer(page).waitFor({ timeout: 30_000 });
+  await page.locator(".v2-main .thread-doc").first().waitFor({ state: "attached", timeout: 30_000 });
+}
+
+export async function say(page: Page, text: string): Promise<void> {
+  const area = composer(page);
+  await area.fill(text);
+  await area.press(SEND);
+}
+
+async function switchTo(page: Page, channel: string): Promise<void> {
+  await sideRow(page, channel).click({ timeout: 15_000 });
+  await page.locator(".v2-bar-title", { hasText: channel }).waitFor({ timeout: 15_000 });
+}
+
+export async function ownName(page: Page): Promise<string> {
+  const name = await page.waitForFunction(() => (JSON.parse(localStorage.getItem("kiwi.secrets") ?? "null") as { person?: { name?: string } } | null)?.person?.name, undefined, { timeout: 10_000 });
+  return String(await name.jsonValue());
+}
+
+async function newChannel(page: Page, title: string, folder: string): Promise<void> {
+  await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "New channel" }).click();
+  const form = page.getByRole("dialog", { name: "New channel" });
+  await form.getByRole("textbox").first().fill(title);
+  await form.getByPlaceholder(/code/).fill(folder);
+  await form.getByRole("button", { name: "Create channel" }).click();
+  await form.waitFor({ state: "detached", timeout: 30_000 });
+  await page.locator(".v2-bar-title", { hasText: title }).waitFor({ timeout: 15_000 });
+}
+
+async function inviteCode(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
+  const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
+  await link.waitFor({ timeout: 15_000 });
+  const code = (await link.innerText()).trim().replace(/^.*#/, "");
+  await page.keyboard.press("Escape");
+  await link.waitFor({ state: "detached" });
+  return code;
+}
+
+export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: string): Promise<void> {
+  const code = await inviteCode(page);
+  const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
+  await page
+    .getByRole("button", { name: /^Needs you/ })
+    .first()
+    .click({ timeout: 60_000 });
+  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 60_000 });
+  await joining;
+}
+
+export async function handLead(page: Page, agent: string): Promise<void> {
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15_000 });
+  await page
+    .getByRole("button", { name: new RegExp(`^${agent}\\b`) })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "View profile" }).click();
+  const profile = page.getByRole("dialog").filter({ has: page.getByRole("switch", { name: "Standby lead" }) });
+  await profile.getByRole("switch", { name: "Standby lead" }).click();
+  await profile.getByRole("button", { name: "Hand the lead" }).click({ timeout: 15_000 });
+  await profile.getByRole("button", { name: "Hand the lead" }).waitFor({ state: "detached", timeout: 15_000 });
+  await page.keyboard.press("Escape");
+}
+
+export async function newChat(page: Page, channel: string, folder: string, agent = "bot"): Promise<Kiwi> {
+  const kiwi = agentCli(folder);
+  await newChannel(page, channel, folder);
+  await letIn(page, kiwi, channel, agent);
+  await kiwi(["-c", channel, "--as", agent, "send", "--to", `@${await ownName(page)}`, "ready to lead"]);
+  await handLead(page, agent);
+  await switchTo(page, channel);
+  await chatOpen(page);
+  return kiwi;
+}

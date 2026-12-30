@@ -5,7 +5,7 @@ import { join, normalize } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { docOpen, firstRun, newChannel, say } from "./perf-ui.ts";
+import { chatOpen, newChat, openApp, say } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
@@ -41,7 +41,7 @@ const check = (what: string, why: string | null): void => {
   console.log(`${why ? "✗" : "✓"} ${what}${why ? `: ${why}` : ""}`);
 };
 
-const rows = (page: Page, text: string) => page.locator(".main article.msg", { hasText: text });
+const rows = (page: Page, text: string) => page.locator(".v2-main article.msg", { hasText: text });
 const failed = (page: Page, text: string) => rows(page, text).locator(".msg-failed");
 
 async function settled(page: Page, text: string, ms: number): Promise<{ rows: number; failed: number }> {
@@ -132,9 +132,8 @@ try {
   await pageErrors(page, (e) => threw.push(e));
   page.on("console", (m) => void said.push(`${new Date().toISOString().slice(11, 19)} [${m.type()}] ${m.text().slice(0, 220)}`));
   page.on("requestfailed", (r) => void said.push(`${new Date().toISOString().slice(11, 19)} [request failed] ${r.method()} ${new URL(r.url()).pathname} ${r.failure()?.errorText ?? ""}`));
-  await page.goto(BASE);
-  await firstRun(page);
-  await newChannel(page, "send once");
+  await openApp(page, BASE);
+  await newChat(page, "send-once", data);
   await say(page, "sent while all was well");
   await rows(page, "sent while all was well").first().waitFor({ timeout: 30000 });
 
@@ -150,7 +149,7 @@ try {
   lost = false;
   const unsure = await settled(page, UNSURE, 60_000);
   check("it shows once with no Couldn't send, and is not sent again", unsure.rows === 1 && unsure.failed === 0 ? null : `${unsure.rows} rows, ${unsure.failed} failed`);
-  const left = await page.locator(".main .composer textarea").first().inputValue();
+  const left = await page.locator(".v2-main .composer textarea").first().inputValue();
   check("nothing came back into the composer", left === "" ? null : `it holds "${left}"`);
 
   down = true;
@@ -161,7 +160,7 @@ try {
   check("with the relay away the message says Couldn't send", (await rows(page, OFFLINE).count()) === 1 ? null : `${await rows(page, OFFLINE).count()} rows`);
 
   await page.reload();
-  await docOpen(page);
+  await chatOpen(page);
   const kept = await failed(page, OFFLINE)
     .first()
     .waitFor({ timeout: 30_000 })
@@ -191,7 +190,7 @@ try {
   check("with the app left open through a second outage, that message sends itself too, once", open.rows === 1 && open.failed === 0 ? null : `${open.rows} rows, ${open.failed} failed`);
 
   await page.reload();
-  await docOpen(page);
+  await chatOpen(page);
   await rows(page, "sent while all was well").first().waitFor({ timeout: 30000 });
   for (const text of ["sent while all was well", UNSURE, OFFLINE, AGAIN]) {
     const after = await settled(page, text, 15_000);
