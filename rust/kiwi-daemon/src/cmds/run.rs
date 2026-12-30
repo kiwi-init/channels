@@ -870,7 +870,7 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                     let messages = s.start_messages(&view.messages, &view.state).await;
                     let state = view.state;
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::hosted_briefing(
+                    let mut brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &req.name,
                         &req.alias,
@@ -886,6 +886,7 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                             messages: Some(&messages),
                         },
                     );
+                    Box::pin(crate::remote_ask::tell_lead(shared, lead, &mut brief.text)).await;
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }

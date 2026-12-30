@@ -2,6 +2,7 @@ use super::*;
 use crate::{Daemon, Plugins};
 use kiwi_proto::Identity;
 use kiwi_proto::crypto::{JoinCode, encode_join_code};
+use sha2::{Digest, Sha256};
 
 const ROOM: &str = "00112233445566778899aabbccddeeff";
 
@@ -71,6 +72,7 @@ impl World {
     fn ask(&self, verb: &str, id: &str, args: Map<String, Value>) -> Ask {
         Ask {
             signer: self.person.pk.clone(),
+            by: By::App,
             verb: verb.into(),
             args,
             id: id.into(),
@@ -196,6 +198,8 @@ async fn the_gate_shuts_when_the_switch_or_the_signer_goes() {
     let gate = Gate {
         signer: w.person.pk.clone(),
         folder: std::fs::canonicalize(w.work.path()).unwrap(),
+        led: None,
+        handle: "fox".into(),
     };
     assert_eq!(gate.open(shared).await, Ok(()));
     set(shared, false).await.unwrap();
@@ -216,4 +220,65 @@ async fn settings_have_the_shape_the_app_reads() {
         w.say("kitchen", "ask-0002", Map::new()).await["why"],
         "unknown-verb"
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn another_computer_starts_nothing_without_the_leads_word_and_a_folder_of_the_project() {
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    let me = crate::invite::machine_identity(w.home.path()).unwrap().pk;
+    let lead = Identity::generate("lead");
+    let mut args = w.args();
+    args.insert("invite".into(), json!(w.invite(&lead, "fox")));
+    let ask = |args: Map<String, Value>| Ask {
+        by: By::Computer,
+        signer: Identity::generate("studio").pk,
+        ..w.ask("start", "ask-0001", args)
+    };
+    assert_eq!(run(shared, &ask(args.clone())).await["why"], "not-allowed");
+    let mut proven = args.clone();
+    remote_lead::prove(&lead, &me, ROOM, "ask-0001", "start", &mut proven).unwrap();
+    assert_eq!(run(shared, &ask(proven.clone())).await["why"], "off");
+    set(shared, true).await.unwrap();
+    assert_eq!(run(shared, &ask(proven.clone())).await["why"], "not-lead");
+    proven.insert("folder".into(), json!("/tmp"));
+    assert_eq!(run(shared, &ask(proven)).await["why"], "not-allowed");
+
+    let led = Led {
+        room: ROOM.into(),
+        owner_fp: owner_fingerprint(&w.person.pk).unwrap(),
+        lead: lead.pk.clone(),
+    };
+    let now = crate::store::now_ms();
+    assert!(start_of(&args, now, Some(&led)).is_ok());
+    assert_eq!(start_of(&args, now, None).err(), Some("invite"));
+    let by_owner = w.args();
+    assert_eq!(start_of(&by_owner, now, Some(&led)).err(), Some("invite"));
+    let gate = Gate {
+        signer: w.person.pk.clone(),
+        folder: std::fs::canonicalize(w.work.path()).unwrap(),
+        led: Some(led),
+        handle: "fox".into(),
+    };
+    assert_eq!(gate.open(shared).await, Err("not-allowed"));
+
+    grant(shared, "/", ROOM, now);
+    assert_eq!(recent_folders(shared, Some(ROOM)), ["/"]);
+    assert!(recent_folders(shared, Some("another")).is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    let key = led_key(ROOM, "fox");
+    let by = json!({ "at": crate::store::now_ms(), "lead": "x", "by": "y" });
+    shared.store.put_receipt(LED, &key, &by).unwrap();
+    assert!(led_open(shared, ROOM, "Fox"));
+    let args = json!({ "handle": "fox" });
+    let said = led_stop(shared, args.as_object().unwrap(), ROOM).await;
+    assert_eq!(said["stopped"], "not-running");
+    assert!(!led_open(shared, ROOM, "fox"));
+    prune(shared, crate::store::now_ms());
+    assert!(shared.store.doc(LED, &key).unwrap().is_some());
 }

@@ -913,6 +913,8 @@ pub enum AgentCmd {
         code: Option<String>,
         #[arg(long)]
         folder: Option<String>,
+        #[arg(long, value_name = "COMPUTER")]
+        on: Option<String>,
         #[arg(long, value_name = "TOKEN")]
         invite: Option<String>,
         #[arg(long)]

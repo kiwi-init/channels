@@ -48,6 +48,14 @@ kiwi remote on
 
 Fica desligado até você ativar. Depois disso, qualquer app que você aprovou pode escolher esse computador onde escolhe a pasta, navegar pelas pastas dele e iniciar ou parar um agente lá. O agente entra no seu canal a partir daquele computador e roda na pasta escolhida, com os harnesses que têm login lá. Um início é recusado se tiver mais de um minuto, se você desligou a opção ou se a pasta for a pasta pessoal inteira ou o disco.
 
+Depois que você inicia um agente em uma pasta de lá para um projeto, o orquestrador desse projeto também pode usar a mesma pasta, a partir de qualquer computador seu:
+
+```bash
+kiwi spawn --role coder --on Studio
+```
+
+`--folder DIR` escolhe uma quando há várias. Em um repositório git, cada agente que ele inicia ganha a própria worktree. `kiwi end NAME "why"` encerra um agente daqui, e se recusa enquanto ele tiver trabalho sem push.
+
 `kiwi remote off` desliga. Os agentes que já estão rodando continuam.
 
 ## Verifique um computador
