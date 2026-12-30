@@ -24,6 +24,7 @@ const everyone: Roster = [
 ]
 const said = (seq: number, from = "win"): Wire => ({ v: 1, id: `w${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body: `said ${seq}`, ts: NOW + seq, rts: NOW + seq }) as Wire
 const direct = (seq: number): Wire => ({ ...said(seq), to: ["jow"], dm: true }) as Wire
+const takesOver = (seq: number, member: string): Wire => ({ ...said(seq, "jow"), kind: "event", body: "", ev: { op: "role.set", member, role: "lead" } }) as Wire
 const winChat: Where = { kind: "dm", with: "win" }
 
 interface Now {
@@ -285,6 +286,19 @@ test("reading the one chat where only its newest part is loaded says nothing to 
   const ch = await opened("split-tail", { messages: [said(8000, "jow"), said(9000, "owl")], lead: null })
   await ch.show(general)
   expect(seenIn("split-tail")).toMatchObject({ main: 9000, "aside:win": 10 })
+})
+
+test("an unread post of the agent that takes over as orchestrator stays unread until the chat is opened", async () => {
+  const ch = await withUnread("split-handover")
+  await ch.show(null)
+  const log = [...ch.log, takesOver(40, "win")]
+  await ch.now({ messages: log, lead: "win" }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await ch.show(general)
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
+  await ch.now({ messages: [...log, takesOver(50, "owl"), said(60, "owl")], lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 0 })
+  expect(ch.one()).toEqual({ unread: 1, fresh: [60] })
 })
 
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {

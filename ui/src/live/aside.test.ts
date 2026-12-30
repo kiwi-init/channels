@@ -66,6 +66,14 @@ describe("what another agent posted where the orchestrator reads is in that agen
     expect(inLead([await ev("jon", { op: "role.set", member: "owl", role: "lead" }), await put("owl", { body: "the plan" })], "win")).toEqual(["the plan"])
   })
 
+  test("what a new orchestrator wrote before stays the kind it was: in the orchestrator's chat now, in its own chat again afterwards", async () => {
+    const before = await put("win", { body: "found it" })
+    const log = [before, await ev("jon", { op: "role.set", member: "win", role: "lead" }), await put("win", { body: "my plan" })]
+    expect(inLead(log, "win")).toEqual(["found it", "my plan"])
+    expect(inLead(log, "owl")).toEqual(["my plan"])
+    expect(asides(log, "owl")).toEqual([["win", "found it"]])
+  })
+
   test("it counts as unread in that agent's chat alone, and reading one chat leaves the other", async () => {
     const log = [await put("win", { body: "old" }), await put("win", { body: "new" }), await put("owl", { body: "ok" })]
     const state = { ...fold(log, roster), lead: "owl" }
