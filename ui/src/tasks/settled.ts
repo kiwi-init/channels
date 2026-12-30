@@ -2,9 +2,12 @@ import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 
 import { SETTLE_MS } from "~/kit/hold"
+import type { Seen } from "~/model"
+import type { Displayed } from "~/tasks/displayed"
 
 type Now = ReadonlyMap<string, OnScreen | undefined>
-type Send = (on: OnScreen | undefined) => boolean
+type Held = ReadonlyMap<string, Seen>
+type Send = (on: Seen) => boolean
 
 function onVisible(changed: () => void): () => void {
   document.addEventListener("visibilitychange", changed)
@@ -15,13 +18,20 @@ const visible = (): boolean => typeof document === "undefined" || document.visib
 
 type Arriving = "opened" | "unseen"
 
-const markOf = (on: OnScreen | undefined): string => JSON.stringify(on ?? null)
+const markOf = (on: Seen): string => JSON.stringify(on ?? null)
 
-const sameKeys = (a: Now, b: Now): boolean => a.size === b.size && [...a.keys()].every((key) => b.has(key))
+const sameHeld = (a: Held, b: Held): boolean => a.size === b.size && [...b].every(([key, on]) => a.has(key) && a.get(key) === on)
 
-export function useSettled(now: Now, arriving: Arriving): { on: (key: string) => OnScreen | undefined; press: (key: string, send: Send) => boolean } {
-  const [held, hold] = useState((): Now => (visible() ? now : new Map([...now.keys()].map((key) => [key, undefined]))))
-  if (!sameKeys(held, now)) hold(new Map([...now].map(([key, on]) => [key, held.has(key) ? held.get(key) : arriving === "opened" && visible() ? on : undefined])))
+export function useSettled(now: Now, arriving: Arriving, view?: Pick<Displayed, "displayed" | "missed">): { on: (key: string) => Seen; press: (key: string, send: Send) => boolean } {
+  const [held, hold] = useState((): Held => (visible() ? now : new Map([...now.keys()].map((key) => [key, "unseen"]))))
+  const keeps = (key: string, on: OnScreen | undefined): Seen => {
+    if (on === undefined) return undefined
+    if (view?.missed.has(key)) return "unseen"
+    if (held.has(key)) return held.get(key) ?? "unseen"
+    return arriving === "opened" && visible() ? on : "unseen"
+  }
+  const kept: Held = new Map([...now].map(([key, on]) => [key, keeps(key, on)]))
+  if (!sameHeld(held, kept)) hold(kept)
   const shown = useSyncExternalStore(onVisible, visible, () => true)
   const newest = useRef(now)
   const waits = useRef(new Map<string, { mark: string; timer: ReturnType<typeof setTimeout> }>())
@@ -32,9 +42,10 @@ export function useSettled(now: Now, arriving: Arriving): { on: (key: string) =>
       clearTimeout(waits.current.get(key)?.timer)
       waits.current.delete(key)
     }
-    for (const key of [...waits.current.keys()]) if (!shown || !now.has(key)) stop(key)
-    if (!shown) return
+    const seen = (key: string) => shown && now.has(key) && (!view || view.displayed.has(key))
+    for (const key of [...waits.current.keys()]) if (!seen(key)) stop(key)
     for (const [key, on] of now) {
+      if (!seen(key)) continue
       const mark = markOf(on)
       if (waits.current.get(key)?.mark === mark) continue
       stop(key)
@@ -53,7 +64,7 @@ export function useSettled(now: Now, arriving: Arriving): { on: (key: string) =>
       open.clear()
     }
   }, [])
-  const on = useCallback((key: string) => held.get(key), [held])
+  const on = useCallback((key: string): Seen => held.get(key), [held])
   const press = useCallback(
     (key: string, send: Send) => {
       if (send(on(key))) return true
@@ -66,7 +77,7 @@ export function useSettled(now: Now, arriving: Arriving): { on: (key: string) =>
 }
 
 export interface Live {
-  on: OnScreen | undefined
+  on: Seen
   press: (send: Send) => boolean
 }
 

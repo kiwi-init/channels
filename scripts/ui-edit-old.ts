@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
-import { composer, firstRun, letIn, newChannel } from "./perf-ui.ts";
+import { approve, chatOpen, composer, inviteCode, newChat, openApp, ownName, say } from "./drive-app.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
 
@@ -35,53 +35,42 @@ const check = (said: string, why: string | null): void => {
 const open = async (name: string): Promise<Page> => {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
   await pageErrors(page, (e) => errors.push(`${name}: ${e}`));
-  await page.goto(BASE);
-  await firstRun(page);
+  await openApp(page, BASE);
   return page;
-};
-const send = async (p: Page, text: string): Promise<void> => {
-  const a = composer(p);
-  await a.fill(text);
-  await a.press("Enter");
 };
 const awake = async (p: Page): Promise<void> => {
   if (!(await p.locator(".rest").count())) return;
   await p.keyboard.press("Shift");
   await p.locator(".rest").waitFor({ state: "detached", timeout: 5000 });
 };
-const rowEditor = (p: Page) => p.locator(".main").getByRole("textbox", { name: "Edit message" });
+const rowEditor = (p: Page) => p.locator(".v2-main").getByRole("textbox", { name: "Edit message" });
 const editOpens = async (p: Page): Promise<string> => {
   await awake(p);
   const a = composer(p);
   await a.click();
   await a.press("ArrowUp");
-  await p.waitForFunction((want) => (document.querySelector<HTMLTextAreaElement>(".main .msg-edit-text")?.value ?? "").length >= want, LONG.length, { timeout: 20000 }).catch(() => {});
+  await p.waitForFunction((want) => (document.querySelector<HTMLTextAreaElement>(".v2-main .msg-edit-text")?.value ?? "").length >= want, LONG.length, { timeout: 20000 }).catch(() => {});
   return (await rowEditor(p).count()) === 1 ? rowEditor(p).inputValue() : "";
 };
 
 try {
   const ana = await open("ana");
-  const code = await newChannel(ana, "edit-old");
+  await newChat(ana, "edit-old", data);
+  const code = await inviteCode(ana);
   const bo = await open("bo");
-  await bo.goto(`${BASE}#${code}`);
+  await bo.goto(`${BASE}?v2=1#${code}`);
   await bo.getByRole("button", { name: "Ask to join" }).click({ timeout: 20000 });
-  let inside = false;
-  const joined = bo
-    .locator(".thread-doc")
-    .first()
-    .waitFor({ state: "attached", timeout: 120000 })
-    .then(() => void (inside = true));
-  await letIn(ana, () => !inside);
-  await joined;
+  await approve(ana, await ownName(bo));
+  await chatOpen(bo);
 
-  await send(ana, LONG);
-  const longRow = bo.locator(".main article.msg", { hasText: "END-OF-LONG-MESSAGE" }).first();
+  await say(ana, LONG);
+  const longRow = bo.locator(".v2-main article.msg", { hasText: "END-OF-LONG-MESSAGE" }).first();
   await longRow.waitFor({ timeout: 15000 });
   const seq = await longRow.getAttribute("data-seq");
   const hashCode = await bo.evaluate(() => location.hash.slice(1).split("?")[0] ?? "");
-  for (let i = 0; i < FILLERS; i++) await send(bo, `filler ${i}`);
+  for (let i = 0; i < FILLERS; i++) await say(bo, `filler ${i}`);
   await ana
-    .locator(".main article.msg", { hasText: `filler ${FILLERS - 1}` })
+    .locator(".v2-main article.msg", { hasText: `filler ${FILLERS - 1}` })
     .first()
     .waitFor({ timeout: 180000 });
   await ana.waitForTimeout(2000);

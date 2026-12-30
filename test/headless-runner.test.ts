@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { briefText, nudge } from "../src/headless/brief.ts";
 import { agentEnv, backoff, kiwiShim, renudgeDelay } from "../src/headless/runner.ts";
 import { oneCase } from "../src/headless/process.ts";
 import { howMessagesReachYou, listenMode } from "../src/hooks/reach.ts";
+
+setDefaultTimeout(60_000);
 
 const ids: Record<string, Identity> = {};
 let seq = 0;

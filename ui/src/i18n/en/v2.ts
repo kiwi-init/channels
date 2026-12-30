@@ -219,6 +219,7 @@ const words = {
   "v2.sched.cancel": "Cancel",
   "v2.sched.save": "Save",
   "v2.sched.create": "Schedule",
+  "v2.sched.both": "Saved as {name}, but {was} wasn't removed. Both are there now.",
   "v2.ov.title": "Overview",
   "v2.ov.agents": "Agents",
   "v2.ov.agents.sub": "{working} working now",

@@ -51,7 +51,12 @@ export async function say(page: Page, text: string): Promise<void> {
   await area.press(SEND);
 }
 
-async function switchTo(page: Page, channel: string): Promise<void> {
+export async function goHome(page: Page): Promise<void> {
+  await page.getByRole("navigation", { name: "Channels" }).locator(".v2-side-head").click();
+  await page.locator(".v2-main .feed").waitFor({ state: "detached", timeout: 15_000 });
+}
+
+export async function switchTo(page: Page, channel: string): Promise<void> {
   await sideRow(page, channel).click({ timeout: 15_000 });
   await page.locator(".v2-bar-title", { hasText: channel }).waitFor({ timeout: 15_000 });
 }
@@ -61,7 +66,7 @@ export async function ownName(page: Page): Promise<string> {
   return String(await name.jsonValue());
 }
 
-async function newChannel(page: Page, title: string, folder: string): Promise<void> {
+export async function newChannel(page: Page, title: string, folder: string): Promise<void> {
   await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "New channel" }).click();
   const form = page.getByRole("dialog", { name: "New channel" });
   await form.getByRole("textbox").first().fill(title);
@@ -71,7 +76,7 @@ async function newChannel(page: Page, title: string, folder: string): Promise<vo
   await page.locator(".v2-bar-title", { hasText: title }).waitFor({ timeout: 15_000 });
 }
 
-async function inviteCode(page: Page): Promise<string> {
+export async function inviteCode(page: Page): Promise<string> {
   await page.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
   const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
@@ -82,14 +87,18 @@ async function inviteCode(page: Page): Promise<string> {
   return code;
 }
 
-export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: string): Promise<void> {
-  const code = await inviteCode(page);
-  const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
+export async function approve(page: Page, who: string): Promise<void> {
   await page
     .getByRole("button", { name: /^Needs you/ })
     .first()
     .click({ timeout: 60_000 });
-  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 60_000 });
+  await page.getByRole("button", { name: `It matches: let ${who} in` }).click({ timeout: 60_000 });
+}
+
+export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: string): Promise<void> {
+  const code = await inviteCode(page);
+  const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
+  await approve(page, agent);
   await joining;
 }
 

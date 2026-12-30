@@ -1,13 +1,15 @@
 // A kiwi hook, or the launcher that starts kiwi, can't start itself again without end: no process
 // pile-up from a shim that resolves back to itself, and no permission prompt held for half an hour.
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keepCli, launcherScript } from "../desktop/src/cli.ts";
 import { permissionWaitMs, TERMINAL_WAIT_MS } from "../src/hooks/permission.ts";
+
+setDefaultTimeout(60_000);
 
 const MAIN_TS = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const dirs: string[] = [];

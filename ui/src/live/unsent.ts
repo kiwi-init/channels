@@ -10,11 +10,13 @@ type Shelf = Pick<Storage, "getItem" | "setItem">
 
 const SAVED = "kiwi:unsent"
 const FRESH = 50 * 60_000
+const RESEND_FIRST_MS = 2_000
+const RESEND_MOST_MS = 60_000
 
 let byRoom = new Map<string, Pending[]>()
 let lastKey = 0
 let shelf: Shelf | null = null
-const resending = new Set<string>()
+const resending = new Map<string, Promise<void>>()
 
 function storage(): Shelf | null {
   try {
@@ -160,6 +162,15 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
 
 const fresh = (p: Pending, now: number): boolean => now - (p.first ?? p.at) < FRESH
 
+const waitsCutShort = (p: Pending): boolean => !!p.resend && p.failed === undefined
+
+export function lateFrom(list: readonly Pending[]): number | null {
+  const starts = list.filter(waitsCutShort).map((p) => p.first ?? p.at)
+  return starts.length ? Math.min(...starts) + FRESH : null
+}
+
+export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
+
 const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
@@ -180,21 +191,61 @@ export const typedAgain = (list: readonly Pending[], now: number, where: Where, 
           !!p.side === !!extras.side
       )
 
-export async function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set(), due: (p: Pending) => boolean = () => true): Promise<void> {
-  if (resending.has(room)) return
-  resending.add(room)
+type Route = "relay" | "lead"
+
+const routeOf = (p: Pending): Route => (p.direct ? "lead" : "relay")
+
+const resendPause = (tries: number): number => Math.min(RESEND_FIRST_MS * 2 ** (tries - 1), RESEND_MOST_MS)
+
+export class Pace {
+  private readonly own = new Map<string, { tries: number; due: number }>()
+  private readonly failedAt = new Map<Route, number>()
+
+  dueAt(p: Pending): number {
+    const last = this.failedAt.get(routeOf(p))
+    return last === undefined ? 0 : Math.max(last + RESEND_FIRST_MS, (p.id && this.own.get(p.id)?.due) || 0)
+  }
+
+  failed(p: Pending, now: number): void {
+    this.failedAt.set(routeOf(p), now)
+    if (!p.id) return
+    const tries = (this.own.get(p.id)?.tries ?? 0) + 1
+    this.own.set(p.id, { tries, due: now + resendPause(tries) })
+  }
+
+  landed(p: Pending): void {
+    if (p.id) this.own.delete(p.id)
+  }
+
+  cameBack(route: Route, list: readonly Pending[]): void {
+    this.failedAt.delete(route)
+    for (const p of list) if (routeOf(p) === route) this.landed(p)
+  }
+}
+
+export function nextResend(list: readonly Pending[], now: number, dueAt: (p: Pending) => number): number | null {
+  const next = Math.min(...list.filter((p) => dueAgain(p, now)).map(dueAt))
+  return Number.isFinite(next) ? Math.max(0, next - now) : null
+}
+
+export function resendDue(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string> = new Set(), dueAt: (p: Pending) => number = () => 0): Promise<void> {
+  const under = resending.get(room)
+  if (under) return under
+  const pass = resendPass(room, now, retry, landed, dueAt).finally(() => resending.delete(room))
+  resending.set(room, pass)
+  return pass
+}
+
+async function resendPass(room: string, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string>, dueAt: (p: Pending) => number): Promise<void> {
   changeUnsent(room, (list) => landedOut(list, landed))
-  try {
-    for (const { key } of unsentIn(room).filter((p) => dueAgain(p, now) && due(p))) {
-      if (!unsentIn(room).some((p) => p.key === key && owedAgain(p))) continue
-      try {
-        await retry(key)
-      } catch (err) {
-        // A refusal went back to the composer, so the next one may still pass; anything else means the connection is down again and the rest wait for the next reconnect.
-        if (refusal(err) === null) return
-      }
+  const due = unsentIn(room).filter((p) => dueAgain(p, now) && dueAt(p) <= now)
+  for (const { key } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
+    if (!unsentIn(room).some((p) => p.key === key && owedAgain(p))) continue
+    try {
+      await retry(key)
+    } catch (err) {
+      // A refusal went back to the composer, so the next one may still pass; anything else means the connection is down again and the rest wait for the next reconnect.
+      if (refusal(err) === null) return
     }
-  } finally {
-    resending.delete(room)
   }
 }

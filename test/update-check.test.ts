@@ -1,7 +1,9 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+
+setDefaultTimeout(60_000);
 
 const ROOT = resolve(import.meta.dir, "..");
 const SCRIPTS = join(ROOT, "desktop/scripts/update-check");

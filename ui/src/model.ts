@@ -22,6 +22,8 @@ import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/co
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
 import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
 
+export type Seen = OnScreen | "unseen" | undefined
+
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
 type Presence = "online" | "away" | "offline"
@@ -465,6 +467,7 @@ export interface Message {
   done?: true
   pending?: boolean
   failed?: string
+  unsure?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string
@@ -901,15 +904,15 @@ export interface Actions {
   overrule(code: string, id: string, text: string): void
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void
-  approveTask(code: string, task: number, approve: boolean, on: OnScreen | undefined, why?: string): boolean
-  endStep(code: string, task: number, step: string, on: OnScreen | undefined): boolean
+  approveTask(code: string, task: number, approve: boolean, on: Seen, why?: string): boolean
+  endStep(code: string, task: number, step: string, on: Seen): boolean
   addTask(code: string, ask: number, title: string): void
-  finishTask(code: string, task: number, on: OnScreen | undefined): boolean
+  finishTask(code: string, task: number, on: Seen): boolean
   reopenTask(code: string, task: number): void
-  cancelTask(code: string, task: number, why: string, on: OnScreen | undefined): boolean
-  closeTask(code: string, task: number, why: string, on: OnScreen | undefined): boolean
+  cancelTask(code: string, task: number, why: string, on: Seen): boolean
+  closeTask(code: string, task: number, why: string, on: Seen): boolean
   editTask(code: string, task: number, change: { title?: string; detail?: string }): void
-  deleteTask(code: string, task: number, on: OnScreen | undefined): boolean
+  deleteTask(code: string, task: number, on: Seen): boolean
   assignTask(code: string, task: number, to: string, why: string): void
   setReviewer(code: string, task: number, reviewer: string): void
   nameGoal(code: string, ask: number, name: string | null): void

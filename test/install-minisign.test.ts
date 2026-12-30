@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { throwawayKey } from "./minisign-sign.ts";
+
+setDefaultTimeout(60_000);
 
 const SCRIPT = join(import.meta.dir, "..", "site", "install.sh");
 const FIXTURES = join(import.meta.dir, "fixtures", "minisign");

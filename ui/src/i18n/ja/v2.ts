@@ -218,6 +218,7 @@ export default {
   "v2.sched.cancel": "キャンセル",
   "v2.sched.save": "保存",
   "v2.sched.create": "スケジュール",
+  "v2.sched.both": "{name} として保存しましたが、{was} は削除されていません。今は両方あります。",
   "v2.ov.title": "概要",
   "v2.ov.agents": "エージェント",
   "v2.ov.agents.sub": "{working} 件が作業中",
