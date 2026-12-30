@@ -22,14 +22,14 @@ const expect = (ok: boolean, what: string) => {
   if (!ok) fails.push(what);
 };
 
-const place = (page: Page): Promise<string> => page.evaluate(() => document.querySelector(".side [aria-current='page']")?.querySelector(".side-label, .side-name")?.textContent?.trim() ?? "");
+const place = (page: Page): Promise<string> => page.locator(".v2-bar .v2-crumb-title").innerText();
 const profile = (page: Page): Promise<boolean> => page.evaluate(() => !!document.querySelector("dialog[open]"));
 const settle = (page: Page) => page.waitForTimeout(500);
 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   await page.locator("article.msg").first().waitFor();
   await page.waitForTimeout(1200);
   const room = await place(page);
@@ -57,7 +57,7 @@ try {
   }
   expect(opened !== "", `a click on a mention of someone else opens the direct conversation with them (from ${room} to ${opened || "nowhere"})`);
   expect(!(await profile(page)), "and no profile opens on the way");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=dm`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=dm&v2=1`);
   await page.locator("article.msg").first().waitFor();
   await page.waitForTimeout(1200);
   const dm = await place(page);
