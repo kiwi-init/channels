@@ -38,6 +38,7 @@ function room() {
     roster: [owner] as Member[],
     requests: [request],
     refused: 0,
+    synced: true,
     chosen: new Map<string, { seq: number; role: string | null }>(),
     slow: null as Promise<void> | null,
     deny: async (id: string) => void denied.push(id),
@@ -58,6 +59,7 @@ function room() {
       roomId: "room",
       me: "jow",
       isOwner: true,
+      synced: it.synced,
       state: { lead: null, members: new Map(it.roster.map((m) => [m.name, m])), roleSets: it.chosen },
       messages: [{ seq: 10 }],
       roster: it.roster,
@@ -67,11 +69,12 @@ function room() {
       refreshRoster: async () => {},
       ch: { approve: async () => {}, members: async () => [], deny: (id: string) => it.deny(id) },
     }) as unknown as Run
-  const pass = () => {
+  const show = () => {
     const now = run()
-    publish({ code: "c", channel: { code: "c", connection: "live" } as never, run: now })
-    return admitSpawned(now)
+    publish({ code: "c", channel: { code: "c" } as never, run: now })
+    return now
   }
+  const pass = () => admitSpawned(show())
   const letIn = async () => {
     await pass()
     it.requests = []
@@ -79,7 +82,7 @@ function room() {
   }
   noteFork("c", nonce)
   noteRole(nonce, "coder")
-  return Object.assign(it, { pass, letIn })
+  return Object.assign(it, { show, pass, letIn })
 }
 
 const said: string[] = []
@@ -226,6 +229,36 @@ describe("a role a person chose always wins", () => {
     await Promise.all([pass, mine])
     await r.pass()
     expect(r.roles).toEqual([...coder, { member: "quill", role: "tester" }])
+  })
+
+  test("after a dropped connection it waits until the channel has caught up, and sees a role cleared elsewhere", async () => {
+    const r = room()
+    await r.letIn()
+    r.refused = 1
+    await r.pass()
+    r.synced = false
+    for (let i = 0; i < 25; i++) await r.pass()
+    expect(r.roles).toEqual([])
+    r.chosen.set("quill", { seq: 11, role: null })
+    r.synced = true
+    await r.pass()
+    expect(r.roles).toEqual([])
+    expect(said).toEqual([])
+  })
+
+  test("it goes to the agent the person picked, not to one that took the name while a send was out", async () => {
+    const r = room()
+    await r.letIn()
+    let go = () => {}
+    r.slow = new Promise((done) => (go = done))
+    const pass = r.pass()
+    const mine = setRole("c", "quill", "tester")
+    r.roster = [owner, { ...r.agent, pk: "someone-else" }]
+    r.show()
+    go()
+    await expect(mine).rejects.toThrow("quill isn't in this channel")
+    await pass
+    expect(r.roles).toEqual(coder)
   })
 
   test("one set on another computer ends it too", async () => {

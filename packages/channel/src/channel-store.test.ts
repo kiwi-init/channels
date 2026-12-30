@@ -1209,6 +1209,38 @@ describe("the channel is folded when something changed, not on a clock (T1787)",
   });
 });
 
+describe("synced: what the page shows is what this connection knows", () => {
+  test("only after the backlog is folded in and the members were read again, on every connection", async () => {
+    let hold: Promise<void> | null = null;
+    let list = [person("atlas", "pk-atlas")];
+    const r = relay(1, { answers: { members: async () => (await hold, list) } });
+    const { store, close } = await opened(r);
+    const synced = () => store.handle.value.synced;
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Message", message: msg(1), row: null });
+    expect(synced()).toBe(false);
+    r.say({ _tag: "Synced" });
+    expect(synced()).toBe(false);
+    await until(synced);
+    expect(store.handle.value.messages.at(-1)?.seq).toBe(1);
+
+    r.say({ _tag: "Down" });
+    expect(synced()).toBe(false);
+    let go = () => {};
+    hold = new Promise((done) => (go = done));
+    list = [person("atlas", "pk-other")];
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Synced" });
+    await sleep(60);
+    expect(store.handle.value.connection).toBe("live");
+    expect(synced()).toBe(false);
+    go();
+    await until(synced);
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-other");
+    close();
+  });
+});
+
 describe("the daily checkpoint signal", () => {
   const boss = { ...person("boss", "pk-owner"), owner: true, kind: "human" } as Member;
   const agent = (name: string): Member => ({ ...person(name, `pk-${name}`), kind: "agent" }) as Member;

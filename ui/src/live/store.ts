@@ -14,6 +14,7 @@ export interface Run {
   roomId: string
   me: string
   isOwner: boolean
+  synced: boolean
   ch: ChannelLink
   state: ChannelState
   messages: readonly Wire[]
@@ -40,6 +41,7 @@ interface Opened {
 
 let current: Opened | null = null
 const listeners = new Set<() => void>()
+const homeListeners = new Set<() => void>()
 
 const subscribe = (l: () => void) => {
   listeners.add(l)
@@ -50,6 +52,11 @@ export function publish(next: Opened | null): void {
   if (current === next) return
   current = next
   for (const l of listeners) l()
+}
+
+export function onRuns(l: () => void): void {
+  listeners.add(l)
+  homeListeners.add(l)
 }
 
 export function closeOpened(code: string): void {
@@ -66,7 +73,6 @@ export function useOpened(): Opened | null {
 
 const home = new Map<string, { channel: HomeChannel; run: Run }>()
 let homeList: HomeChannel[] = []
-const homeListeners = new Set<() => void>()
 
 export function publishHome(code: string, next: { channel: HomeChannel; run: Run } | null): void {
   if (next) home.set(code, next)

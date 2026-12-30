@@ -5,7 +5,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { event, say } from "~/live/run"
 import { startedAs } from "~/live/spawn-roles"
-import { openedChannel, openedRun, type Run } from "~/live/store"
+import { openedRun, type Run } from "~/live/store"
 import { store } from "~/live/value"
 
 const TRIES = 20
@@ -68,7 +68,7 @@ async function send(seat: RoleSeat, run: Run, m: Member): Promise<void> {
 export async function giveRoles(code: string): Promise<void> {
   for (const seat of [...seats.get().values()].filter((s) => s.code === code)) {
     const run = openedRun(code)
-    if (!run || openedChannel(code)?.connection !== "live") return
+    if (!run?.synced) return
     if (!waits(seat) || seat.sending) continue
     const m = run.roster.find((x) => x.pk === seat.pk && x.active && !x.unverified)
     const chosen = run.state.roleSets.get(m?.name ?? seat.name)

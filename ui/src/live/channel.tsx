@@ -151,6 +151,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     gone,
     ready,
     caughtUp,
+    synced,
     send,
     refreshRequests,
     refreshRoster,
@@ -589,6 +590,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       roomId,
       me,
       isOwner,
+      synced,
       ch,
       state,
       messages,
@@ -606,7 +608,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       older,
       keepDocLines,
     }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => cameBack(code), [code])
@@ -624,7 +626,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const admitSpawned = useEffectEvent(() => {
     void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
   })
-  const rolesWait = useRolesWait(code) && connection === "live"
+  const rolesWait = useRolesWait(code) && synced
   const spawning = isOwner && (rolesWait || requests.some((r) => r.kind === "agent"))
   useEffect(() => {
     if (!spawning || !ready) return

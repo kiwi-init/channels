@@ -90,8 +90,10 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 }
 
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
-  const { run, m } = agentManager(code, name)
+  const { m } = agentManager(code, name)
   await retireRole(code, m.pk)
+  const { run, m: now } = agentManager(code, name)
+  if (now.pk !== m.pk) throw new Error(t("live.run.not.member", { name }))
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
 }
 

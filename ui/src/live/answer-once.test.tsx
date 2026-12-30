@@ -11,7 +11,7 @@ import QuestionCard from "~/chat/question-card"
 import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
-import { forgetAnswers, waits } from "~/live/answering"
+import { answersTaken, forgetAnswers, waits } from "~/live/answering"
 import { asksOf } from "~/live/map"
 import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
@@ -219,6 +219,9 @@ describe("one pick sends one answer", () => {
     stop()
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
     expect(said).toEqual([t("live.answer.on.its.way"), t("live.answer.on.its.way")])
+    expect(answersTaken()).toBe(1)
+    r.land(reply(2, "A: yes"))
+    expect(answersTaken()).toBe(0)
   })
 
   test("a channel closed while the answer is still going frees the options once the relay took it", async () => {
