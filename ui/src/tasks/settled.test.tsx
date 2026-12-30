@@ -4,7 +4,9 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 
 import { SETTLE_MS } from "~/kit/hold"
+import type { HomeChannel } from "~/model"
 import { useSettled } from "~/tasks/settled"
+import { needsItems } from "~/v2/palette"
 
 const container = () => ({
   nodeType: 1,
@@ -84,6 +86,126 @@ test("a refusal that arrives late never brings back an older state", async () =>
   await view.close()
 })
 
+test("a row that is scrolled out keeps what it showed, and a change made meanwhile needs its own moment", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { now: OnScreen; displayed: string[] }) => {
+    live = useSettled(new Map([["t", p.now]]), "unseen", { displayed: new Set(p.displayed), missed: new Set() })
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (now: OnScreen, ...displayed: string[]) => act(async () => root.render(<Probe now={now} displayed={displayed} />))
+  const passes = (ms: number) => act(async () => void jest.advanceTimersByTime(ms))
+  await render(ONE, "t")
+  await render(ONE)
+  await render(ONE, "t")
+  expect(live?.on("t")).toEqual(ONE)
+  await render(ONE)
+  await render(TWO)
+  await passes(SETTLE_MS * 5)
+  expect(live?.on("t")).toEqual(ONE)
+  await render(TWO, "t")
+  await passes(SETTLE_MS - 1)
+  expect(live?.on("t")).toEqual(ONE)
+  await passes(1)
+  expect(live?.on("t")).toEqual(TWO)
+  await act(async () => root.unmount())
+})
+
+test("a row that is out of sight on opening is unseen until it was in view for a moment", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { displayed: string[]; missed: string[] }) => {
+    live = useSettled(
+      new Map([
+        ["top", ONE],
+        ["below", ONE],
+      ]),
+      "unseen",
+      { displayed: new Set(p.displayed), missed: new Set(p.missed) }
+    )
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (displayed: string[], missed: string[]) => act(async () => root.render(<Probe displayed={displayed} missed={missed} />))
+  await render([], [])
+  await render(["top"], ["below"])
+  expect([live?.on("top"), live?.on("below")]).toEqual([ONE, "unseen"])
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS * 5))
+  expect(live?.on("below")).toBe("unseen")
+  await render(["top", "below"], [])
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS - 1))
+  expect(live?.on("below")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(1))
+  expect(live?.on("below")).toEqual(ONE)
+  await act(async () => root.unmount())
+})
+
+test("with numbering off nothing is ever unseen", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { keys: string[] }) => {
+    live = useSettled(new Map(p.keys.map((key) => [key, undefined])), "unseen", { displayed: new Set(), missed: new Set(p.keys) })
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  await act(async () => root.render(<Probe keys={["a"]} />))
+  await act(async () => root.render(<Probe keys={["a", "b"]} />))
+  expect([live?.on("a"), live?.on("b")]).toEqual([undefined, undefined])
+  await act(async () => root.unmount())
+})
+
+test("numbered or not is decided for each row by its own channel, also after a search brought it back", async () => {
+  const channel = (code: string, on: OnScreen | undefined): HomeChannel => ({
+    code,
+    title: code,
+    lead: null,
+    leadName: null,
+    asks: [{ id: "1", at: 1, what: "Review T4", text: "Icons", act: { kind: "approve-task", task: 4, on } }],
+    doneToday: 0,
+    red: 0,
+    agents: [],
+  })
+  const answers = { answerQuestion: () => {}, answerPermission: () => {}, approveTask: () => true, approveSpec: () => {} }
+  const items = needsItems([channel("numbered", ONE), channel("plain", undefined)], "numbered", answers, () => {})
+  const [numbered = "", plain = ""] = items.map((item) => item.key)
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { keys: string[]; missed: string[] }) => {
+    const shown = items.filter((item) => p.keys.includes(item.key))
+    live = useSettled(new Map(shown.flatMap((item) => (item.decides ? [[item.key, item.decides.on] as const] : []))), "unseen", { displayed: new Set(), missed: new Set(p.missed) })
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (keys: string[], missed: string[] = []) => act(async () => root.render(<Probe keys={keys} missed={missed} />))
+  await render([numbered, plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual([ONE, undefined])
+  await render([numbered])
+  await render([numbered, plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual([ONE, undefined])
+  await render([plain])
+  await render([numbered, plain], [plain])
+  expect([live?.on(numbered), live?.on(plain)]).toEqual(["unseen", undefined])
+  await act(async () => root.unmount())
+})
+
+test("a row whose channel turns numbering on is unseen until it was on screen for a moment, and unnumbered again once it is off", async () => {
+  let live: ReturnType<typeof useSettled> | undefined
+  const Probe = (p: { now: OnScreen | undefined }) => {
+    live = useSettled(new Map([["t", p.now]]), "opened")
+    return null
+  }
+  const root = createRoot(container() as unknown as HTMLElement)
+  const render = (now: OnScreen | undefined) => act(async () => root.render(<Probe now={now} />))
+  await render(undefined)
+  expect(live?.on("t")).toBeUndefined()
+  await render(ONE)
+  expect(live?.on("t")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(SETTLE_MS - 1))
+  expect(live?.on("t")).toBe("unseen")
+  await act(async () => void jest.advanceTimersByTime(1))
+  expect(live?.on("t")).toEqual(ONE)
+  await render(undefined)
+  expect(live?.on("t")).toBeUndefined()
+  await act(async () => root.unmount())
+})
+
 test("a change that has been on screen for a moment needs no extra press", async () => {
   const view = await mounted({ t: ONE })
   await view.render({ t: TWO })
@@ -141,7 +263,7 @@ test("a new row in a list counts after a moment, what was there at the start at 
   const view = await mounted({ t: ONE }, "unseen")
   expect(view.on("t")).toEqual(ONE)
   await view.render({ t: ONE, u: TWO })
-  expect(view.on("u")).toBeUndefined()
+  expect(view.on("u")).toBe("unseen")
   await view.passes(SETTLE_MS)
   expect(view.on("u")).toEqual(TWO)
   await view.close()
@@ -150,7 +272,7 @@ test("a new row in a list counts after a moment, what was there at the start at 
 test("a screen that opens in a hidden window has shown nothing yet", async () => {
   await show("hidden")
   const view = await mounted({ t: ONE })
-  expect(view.on("t")).toBeUndefined()
+  expect(view.on("t")).toBe("unseen")
   await view.render({ v: ONE })
   await show("visible")
   expect(await view.press("v", ONE)).toBe(false)

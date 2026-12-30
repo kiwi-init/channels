@@ -1,6 +1,7 @@
 import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 
 import { t } from "~/i18n/i18n"
+import type { Seen } from "~/model"
 
 const COMMIT = /^[0-9a-f]{40}$/
 
@@ -16,9 +17,9 @@ interface Subject {
   step: string
 }
 
-function changes(who: Subject, now: OnScreen, on: OnScreen | undefined): string[] {
+function changes(who: Subject, now: OnScreen, on: Seen): string[] {
   const { task, name, step } = who
-  if (!on) return [t("live.decide.now.new", { task })]
+  if (on === undefined || on === "unseen") return [t("live.decide.now.new", { task })]
   return [
     now.seen === on.seen ? "" : t("live.decide.now.owner", { task, name }),
     now.round === on.round && now.at === on.at
@@ -30,5 +31,5 @@ function changes(who: Subject, now: OnScreen, on: OnScreen | undefined): string[
   ]
 }
 
-export const refusedWords = (how: "unsent" | "refused", who: Subject, now: OnScreen, on: OnScreen | undefined): string =>
+export const refusedWords = (how: "unsent" | "refused", who: Subject, now: OnScreen, on: Seen): string =>
   [t(how === "unsent" ? "live.decide.unsent" : "live.decide.refused"), ...changes(who, now, on), t("live.decide.again")].filter(Boolean).join(" ")

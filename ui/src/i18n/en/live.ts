@@ -15,6 +15,7 @@ export default {
   "live.decide.unsent": "nothing was sent.",
   "live.decide.refused": "it was sent, but the channel refused it.",
   "live.decide.now.new": "{task} has only just appeared here.",
+  "live.decide.now.gone": "{task} isn't here any more.",
   "live.decide.now.owner": "{task} was reassigned and is now with {name}.",
   "live.decide.now.round": "{task} is now in round {n} at {at}.",
   "live.decide.now.no.round": "{task} has no open review now.",
