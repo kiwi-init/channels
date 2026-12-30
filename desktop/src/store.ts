@@ -1,5 +1,6 @@
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
@@ -73,6 +74,7 @@ export function openStore(v: StoreVault): void {
   storeBroken = read.ok ? null : read.why || "an error with no message";
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
+  store.channels = store.channels.map((c) => (c.unanswered ? omit(c, "unmade") : c));
   const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
   if (read.ok && read.file && (staleVoice || read.resave)) {
     try {

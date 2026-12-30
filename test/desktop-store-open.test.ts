@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useHost } from "../desktop/src/host.ts";
+import { settleSeat } from "../desktop/src/seats.ts";
 import { brokenStore, mutate, openStore, store, type StoreFile } from "../desktop/src/store.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -116,4 +117,18 @@ test("a change that throws partway changes nothing", () => {
     }),
   ).toThrow("stopped halfway");
   expect(store.relayUrl).toBe("https://before.example");
+});
+
+test("a half-made channel an older app marked as missing while its relay hadn't answered opens as not known, so its key can't be deleted", () => {
+  const seat = { label: "human", pk: "pk", sk: "sk", code: "plans", creating: true as const };
+  const channels = [
+    { ...seat, unanswered: true as const, unmade: true as const },
+    { ...seat, code: "notes", unmade: true as const },
+  ];
+  openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: { channels }, resave: false }), save: () => {} });
+  expect(store.channels).toEqual([
+    { ...seat, unanswered: true },
+    { ...seat, code: "notes", unmade: true },
+  ]);
+  expect(settleSeat(store.channels, "plans", { kind: "drop" }, store.relayUrl)).toBeNull();
 });
