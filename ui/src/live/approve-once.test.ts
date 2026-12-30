@@ -1,7 +1,8 @@
 import "~/i18n/en/live"
 import { afterEach, describe, expect, test } from "bun:test"
 
-import { approveSpec, approveTask } from "~/live/rare"
+import { fold } from "@kiwi/core/state.ts"
+import { approveSeen, approveSpec } from "~/live/rare"
 import { publish, type Run } from "~/live/store"
 
 const sent: unknown[] = []
@@ -12,12 +13,12 @@ function open(state: object): void {
     sent.push([body, opts])
     return 9
   }
-  publish({ code: "c", channel: { code: "c" } as never, run: { code: "c", me: "jow", state, messages: [], roster: [], send } as unknown as Run })
+  publish({ code: "c", channel: { code: "c" } as never, run: { code: "c", me: "jow", state: { ...fold([], [], 0), ...state }, messages: [], roster: [], send } as unknown as Run })
 }
 
 afterEach(() => publish(null))
 
-describe("an approval still held isn't sent after somebody else approved", () => {
+describe("a held approval goes out only for what the person saw", () => {
   test("a spec: the same version goes once, a newer version can still be approved", async () => {
     open({ specs: new Map([[1, { v: 2, approved: { by: "maya", at: 1, v: 2, text: "x" } }]]) })
     await approveSpec("c", 1, 2)
@@ -27,9 +28,27 @@ describe("an approval still held isn't sent after somebody else approved", () =>
     expect(sent).toHaveLength(1)
   })
 
-  test("a task that is done already isn't approved again", async () => {
-    open({ tasks: new Map([[7, { id: 7, title: "x", state: "done" }]]) })
-    await approveTask("c", 7, true)
+  const review = (state: string, n: number, at: string, result = "open") => ({
+    tasks: new Map([[7, { id: 7, title: "x", state, owner: "maya", rounds: [{ n, at, by: "maya", seq: 1, ts: 1, result: { kind: result } }], notes: [], workedBy: [] }]]),
+  })
+  const seen = { n: 1, commit: "aaaaaaa" }
+
+  test("a review goes out at the round and commit the person saw", async () => {
+    open(review("review", 1, "aaaaaaa"))
+    await approveSeen("c", 7, seen)
+    expect(sent[0]).toEqual(["T7 approved", expect.objectContaining({ ev: expect.objectContaining({ verdict: "approved", round: 1, at: "aaaaaaa" }) })])
+  })
+
+  const cases: [string, object][] = [
+    ["a new round", review("review", 2, "bbbbbbb")],
+    ["another commit in the same round", review("review", 1, "bbbbbbb")],
+    ["work that lands already", review("landing", 1, "aaaaaaa", "approved")],
+    ["a task that is done", review("done", 1, "aaaaaaa", "approved")],
+    ["a task that was deleted", { tasks: new Map() }],
+  ]
+  test.each(cases)("%s isn't approved, and the person is told", async (_, state) => {
+    open(state)
+    await expect(approveSeen("c", 7, seen)).rejects.toThrow("T7 changed or closed after you saw it")
     expect(sent).toEqual([])
   })
 })

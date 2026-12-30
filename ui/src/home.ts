@@ -1,7 +1,7 @@
 import "~/i18n/en/live-later"
 import { crewOf, type Crew } from "~/crew"
 import { liveOf, restOf } from "~/doing"
-import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel } from "~/model"
+import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel, SeenRound, Task } from "~/model"
 import { nickname } from "~/names"
 import { openAsks } from "~/needs/open"
 import { nowOf, stageWords } from "~/now"
@@ -20,6 +20,11 @@ function clip(text: string, max = CLIP): string {
   return line.length <= max ? line : `${cutText(line, max - 1).trimEnd()}…`
 }
 
+function seenRound(task: Task): SeenRound | null {
+  const last = task.rounds.at(-1)
+  return last?.result === "open" ? { n: last.n, ...(last.commit ? { commit: last.commit } : {}) } : null
+}
+
 export function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
   switch (a.kind) {
     case "question": {
@@ -36,7 +41,7 @@ export function lineOf(c: Source, a: Ask): { what: string; text: string; act: Ho
       return {
         what: t("live.home.review", { id: String(a.task) }),
         text: clip(task ? wordsPlain(task.title, c.nicknames) : `T${a.task}`),
-        act: task ? { kind: "approve-task", task: a.task } : { kind: "open" },
+        act: task ? { kind: "approve-task", task: a.task, seen: seenRound(task) } : { kind: "open" },
       }
     }
     case "quiet": {

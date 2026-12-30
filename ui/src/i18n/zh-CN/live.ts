@@ -235,6 +235,7 @@ export default {
   "live.rare.spec.empty": "规格不能为空",
   "live.rare.spec.too.long": "规格最多 {max} 个字符",
   "live.rare.spec.changed": "你阅读时规格已更改：请重新阅读后再批准",
+  "live.rare.review.changed": "{id} 在你查看后已更改或已结束：请重新查看",
   "live.rare.approved": "已批准：有空闲的智能体时开始",
   "live.rare.say.missing": "请说明缺少什么，让智能体知道要修复哪里",
   "live.rare.accepted": "已接受",

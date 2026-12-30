@@ -165,9 +165,12 @@ export interface ReviewRound {
   by: string
   judge?: string
   at: number
+  commit?: string
   result: "open" | "approved" | "rejected" | "withdrawn"
   summary?: Words
 }
+
+export type SeenRound = Pick<ReviewRound, "n" | "commit">
 
 export type TaskMove =
   | "created"
@@ -593,7 +596,7 @@ export type HomeAct =
   | { kind: "options"; options: { shown: string; answer: string }[] }
   | { kind: "allow" }
   | { kind: "approve-spec"; ask: number; v: number }
-  | { kind: "approve-task"; task: number }
+  | { kind: "approve-task"; task: number; seen: SeenRound | null }
   | { kind: "open" }
 
 export interface HomeAsk {
@@ -890,6 +893,7 @@ export interface Actions {
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void
   approveTask(code: string, task: number, approve: boolean, why?: string): void
+  approveSeen(code: string, task: number, seen: SeenRound | null): void
   endStep(code: string, task: number, step: string): void
   addTask(code: string, ask: number, title: string): void
   setTaskStatus(code: string, task: number, status: TaskStatus): void

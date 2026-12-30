@@ -57,7 +57,7 @@ interface PaletteItem {
   run: () => void
 }
 
-type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
+type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveSeen" | "approveSpec">
 
 function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[] {
   switch (act.kind) {
@@ -69,7 +69,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
         { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveTask(code, act.task, true) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSeen(code, act.task, act.seen) }]
     case "approve-spec":
       return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
     case "open":

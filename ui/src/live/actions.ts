@@ -166,6 +166,7 @@ export function makeActions(): Actions {
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
     endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
     approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
+    approveSeen: (code, id, seen) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSeen(code, id, seen)),
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)

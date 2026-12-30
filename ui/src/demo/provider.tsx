@@ -1150,6 +1150,22 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         channels.set(code, f(c, s.seq + 1))
         return { ...s, channels, seq: s.seq + 1 }
       })
+    const approveTask: Actions["approveTask"] = (code, id, approve, why) =>
+      edit(code, (c) => ({
+        ...c,
+        asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
+        tasks: c.tasks.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                status: approve ? "done" : "doing",
+                youReview: undefined,
+                notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
+                rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
+              }
+            : t
+        ),
+      }))
     const editTask = (code: string, id: number, f: (t: Task) => Task) => edit(code, (c) => ({ ...c, tasks: c.tasks.map((t) => (t.id === id ? f(t) : t)) }))
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
     return {
@@ -1300,22 +1316,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return steps.every((s) => s.state === "done" || s.state === "skipped") ? { ...task, steps, status: "done" as const, mover: undefined, quiet: undefined } : { ...task, steps }
           }),
         })),
-      approveTask: (code, id, approve, why) =>
-        edit(code, (c) => ({
-          ...c,
-          asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
-          tasks: c.tasks.map((t) =>
-            t.id === id
-              ? {
-                  ...t,
-                  status: approve ? "done" : "doing",
-                  youReview: undefined,
-                  notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
-                  rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
-                }
-              : t
-          ),
-        })),
+      approveTask,
+      approveSeen: (code, id) => approveTask(code, id, true),
       addTask: (code, ask, title) =>
         edit(code, (c) => {
           const id = Math.max(0, ...c.tasks.map((t) => t.id)) + 1

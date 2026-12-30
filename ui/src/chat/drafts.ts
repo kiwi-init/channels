@@ -96,6 +96,13 @@ class Kept extends Map<string, string> {
     return { back: end, gone: () => void end() }
   }
 
+  forget(mine: (key: string) => boolean): void {
+    for (const key of [...this.keys()].filter(mine)) this.delete(key)
+    for (const loan of [...this.lent].filter(({ key }) => mine(key))) this.lent.delete(loan)
+    this.soon()
+    this.flush()
+  }
+
   private withLent(): Map<string, string> {
     const all = new Map<string, string>(this)
     for (const { key, text } of this.lent) all.set(key, [text, all.get(key) ?? ""].filter((words) => words.trim()).join("\n\n"))
@@ -125,7 +132,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Map<string, string> & { flush: () => void; lend: (key: string) => Loan }
+export type KeptDrafts = Map<string, string> & { flush: () => void; lend: (key: string) => Loan; forget: (mine: (key: string) => boolean) => void }
 
 export const keptDrafts = (on: Shelf | null, waitMs = WRITE_MS, before: Shelf | null = null): KeptDrafts => new Kept(on, waitMs, before)
 
@@ -263,8 +270,7 @@ const ofChannel =
 
 export function forgetChannelDrafts(code: string, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
   const mine = ofChannel(code)
-  for (const key of [...kept.keys()].filter(mine)) kept.delete(key)
-  kept.flush()
+  kept.forget(mine)
   return files.settled().then(() => {
     for (const key of [...files.keys()].filter(mine)) files.delete(key)
     return files.settled()

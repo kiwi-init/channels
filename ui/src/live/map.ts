@@ -1015,6 +1015,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
         n: r.n,
         by: r.by,
         ...(r.result.kind === "open" || r.result.kind === "withdrawn" ? { at: r.ts } : { judge: r.result.by, at: r.result.ts }),
+        ...(r.at ? { commit: r.at } : {}),
         result: r.result.kind,
         ...(r.summary ? { summary: wrote(r.summary) } : {}),
       })),

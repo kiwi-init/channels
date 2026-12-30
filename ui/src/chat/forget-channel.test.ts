@@ -32,6 +32,27 @@ test("leaving or closing a channel takes its unsent drafts and images off the di
   expect([...rows.keys()]).toEqual([other])
 })
 
+test("words lent to a held answer are forgotten with their channel, also when the answer ends later", async () => {
+  const box = new Map<string, string>()
+  const on = { getItem: (k: string) => box.get(k) ?? null, setItem: (k: string, v: string) => void box.set(k, v), removeItem: (k: string) => void box.delete(k) }
+  const gone = composerKey("ab12", general)
+  const other = composerKey("ab123", general)
+  const kept = keptDrafts(on, 0)
+  kept.set(gone, "typed for an answer")
+  kept.set(other, "another answer")
+  const loan = kept.lend(gone)
+  const stays = kept.lend(other)
+
+  await forgetChannelDrafts("ab12", kept, keptAttached(null))
+
+  expect([...keptDrafts(on)]).toEqual([[other, "another answer"]])
+  expect(loan.back()).toBe(false)
+  kept.set(other, "newer words")
+  kept.flush()
+  expect([...keptDrafts(on)]).toEqual([[other, "another answer\n\nnewer words"]])
+  expect(stays.back()).toBe(true)
+})
+
 test("its stashed drafts go too, and another channel's stay", () => {
   const box = new Map<string, string>()
   const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
