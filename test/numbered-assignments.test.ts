@@ -832,7 +832,7 @@ describe("a person's decision", () => {
       const good = await decision(yes(t, NEXT), seen);
       let base: FoldBase | undefined;
       fold(log.slice(0, cut), roster, clock + cut, undefined, undefined, undefined, (b) => (base = JSON.parse(JSON.stringify(b)) as FoldBase));
-      expect(base?.github?.prs.map((p) => p.number)).toEqual([8]);
+      expect(base?.github?.prs.map((p) => p.number)).toEqual([7, 8]);
       for (const from of [undefined, base]) {
         const now = fold(log, roster, clock + seq, undefined, undefined, from);
         expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
@@ -937,6 +937,56 @@ describe("a person's decision", () => {
       const [whole, resumed] = bothWays(cut);
       expect(whole!.github.prs.get("o/r#7")).toMatchObject({ state: "open", seq: log[first - 1]!.seq });
       expect(resumed!.github.prs.get("o/r#7")).toEqual(whole!.github.prs.get("o/r#7")!);
+    });
+
+    test("a pull request that opens again long after it closed, at the commit it had, takes no approval back", async () => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, NEXT, false);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const good = await decision(yes(t, HEAD), seenNow(t));
+      await head(t, NEXT);
+      for (const now of bothWays(cut)) {
+        expect(now.rejected.get(good)).toBeUndefined();
+        expect(now.tasks.get(t)!.state).toBe("landing");
+      }
+    });
+
+    test.each(["branch", "sha"] as const)("a pull request that opens again in a report without its %s still counts for its task", async (left) => {
+      const t = await landing();
+      const other = await add("ann");
+      await head(t, NEXT, false);
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const known = left === "branch" ? { sha: NEXT } : { branch: `T${t}-ship` };
+      await send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number: 7, state: "open", merged: false, at: clock + seq, ...known }] });
+      const old = await decision(yes(t, HEAD), seenNow(t));
+      for (const now of bothWays(cut)) expect(now.rejected.get(old)).toContain(`with its pull request at ${NEXT}`);
+    });
+
+    test("a live task keeps its merged pull request, and a task closed long ago only the fact that it merged", async () => {
+      const merged = (id: number, number: number) =>
+        send("jon", { op: "github", items: [{ event: "pull_request", repo: "o/r", number, state: "closed", merged: true, branch: `T${id}-ship`, sha: HEAD, at: clock + seq }] });
+      const t = await landing();
+      const other = await add("ann");
+      const closed = await add("ann");
+      await merged(t, 7);
+      await merged(closed, 8);
+      await decision({ op: "task.update", task: closed, state: "done", close: "later" }, seenNow(closed));
+      clock += GITHUB_CLOSED_KEEP_MS * 2;
+      await send("jon", { op: "task.update", task: other, note: "nice" });
+      await send("jon", { op: "task.update", task: t, note: "nice" });
+      const cut = log.length;
+      while (log.length < 2 * cut) await send("jon", { op: "task.update", task: other, note: "nice" });
+      const [whole, resumed] = bothWays(cut);
+      expect(resumed!.github.prs.get("o/r#7")).toEqual(whole!.github.prs.get("o/r#7")!);
+      expect(resumed!.github.prs.has("o/r#8")).toBe(false);
+      expect(resumed!.github.mergedBefore).toEqual(new Set(["o/r#8"]));
     });
 
     test("a pull request older than the task isn't its own after the cut either", async () => {

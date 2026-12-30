@@ -34,7 +34,8 @@ import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./a
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
-import { linkSafe, pastFrom, pastOf, prKey, releasesFrom, repoKey, runKey, type GithubPr } from "./github.ts";
+import { linkSafe, mergedBeforeFrom, mergedBeforeOf, prKey, releasesFrom, repoKey, runKey, type GithubPr } from "./github.ts";
+import { prLinks, taskOfPr } from "../prs.ts";
 import { reposOf } from "./repos.ts";
 import { namedByNumber, roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
@@ -560,7 +561,7 @@ export function cursor(
     repos: reposOf(from?.repos ?? []),
     github: {
       prs: shown(from?.github?.prs.map((p) => [prKey(p.repo, p.number), linkSafe(p)] as const)),
-      ...(from?.github?.past?.length ? { past: pastFrom(from.github.past) } : {}),
+      ...(from?.github?.mergedBefore?.length ? { mergedBefore: mergedBeforeFrom(from.github.mergedBefore) } : {}),
       checks: shown(from?.github?.checks.map(([k, runs]) => [k, new Map(runs.map((r) => [r.name, linkSafe(r)]))] as const)),
       issues: shown(from?.github?.issues?.map((i) => [prKey(i.repo, i.number), linkSafe(i)] as const)),
       rules: shown(from?.github?.rules?.map((r) => [repoKey(r.repo), r] as const)),
@@ -1112,8 +1113,14 @@ export function cursor(
     const keptSent = [...queue].map(([id, pk]): [string, number, number, number] => [id, sent.get(id)!, sentAt.get(id)!, keyIndex.get(pk) ?? keyIndex.set(pk, keyIndex.size).size - 1]);
     const carded = (t: Task) => (t.state === "done" || t.cancelled) && closedLongAgo(t.updatedAt, hw);
     const taskIssues = new Set([...tasks.values()].flatMap((t) => (t.issue && !carded(t) ? [prKey(t.issue.repo, t.issue.number)] : [])));
-    const keepsPr = (p: Pick<GithubPr, "state" | "at">) => p.state === "open" || !closedLongAgo(p.at, hw);
-    const past = pastOf(ctx.github, keepsPr);
+    const taskPrs = new Set([...tasks.values()].flatMap((t) => (carded(t) ? [] : (t.proof ?? []).flatMap((p) => prLinks(p.url).map((l) => prKey(l.repo, l.number))))));
+    const ofLiveTask = (p: Pick<GithubPr, "branch" | "seq" | "mergedAt">): boolean => {
+      const id = taskOfPr(p, { branchPrefix: ctx.branchPrefix, tasks });
+      const t = id === null ? undefined : tasks.get(id);
+      return !!t && !carded(t);
+    };
+    const keepsPr = (key: string, p: Pick<GithubPr, "state" | "at" | "branch" | "seq" | "mergedAt">): boolean => p.state !== "merged" || !closedLongAgo(p.at, hw) || taskPrs.has(key) || ofLiveTask(p);
+    const mergedBefore = mergedBeforeOf(ctx.github, keepsPr);
     const recent = <T>(pairs: Iterable<[number, T]>) => [...pairs].filter(([seq]) => seq > cut);
     const keptThreads = recent(threadOf);
     const keptRoots = new Set(keptThreads.map(([, root]) => root));
@@ -1147,8 +1154,8 @@ export function cursor(
         compactProposal: ctx.compactProposal,
         repos: ctx.repos,
         github: {
-          prs: [...ctx.github.prs.values()].filter(keepsPr),
-          ...(past.length ? { past } : {}),
+          prs: [...ctx.github.prs].flatMap(([key, p]) => (keepsPr(key, p) ? [p] : [])),
+          ...(mergedBefore.length ? { mergedBefore } : {}),
           checks: [...ctx.github.checks].map(([k, runs]) => [k, [...runs.values()]]),
           issues: [...ctx.github.issues.values()].filter((i) => i.state === "open" || !closedLongAgo(i.at, hw) || taskIssues.has(prKey(i.repo, i.number))),
           rules: [...ctx.github.rules.values()],

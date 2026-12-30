@@ -16,6 +16,7 @@ use crate::js;
 use crate::membership::{inline_text, inline_value};
 use crate::permission::permission_answer_in;
 use crate::personality::carried_persona;
+use crate::prs::{pr_links, task_of_pr};
 use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
@@ -35,7 +36,7 @@ use crate::state::duty_notes::{
     DELETED, DUTY_SAID_MAX, kept_off_duty, newly_ticked, without_deleted,
 };
 use crate::state::github::{
-    link_safe, past_from, past_of, pr_key, releases_from, repo_key, run_key,
+    link_safe, merged_before_from, merged_before_of, pr_key, releases_from, repo_key, run_key,
 };
 use crate::state::landing_steps::{
     StepMark, check_answered, check_closed, check_step, migrate_checks, question_answered,
@@ -1333,7 +1334,7 @@ impl Cursor {
                     .iter()
                     .map(|p| (pr_key(&p.repo, p.number), link_safe(p)))
                     .collect();
-                c.github.past = past_from(&g.past);
+                c.github.merged_before = merged_before_from(&g.merged_before);
                 c.github.checks = g
                     .checks
                     .iter()
@@ -3295,7 +3296,25 @@ impl Cursor {
             .filter(|t| !carded(t))
             .filter_map(|t| t.issue.as_ref().map(|i| pr_key(&i.repo, i.number)))
             .collect();
-        let keeps_pr = |p: &GithubPr| p.state == PrState::Open || !closed_long_ago(p.at, hw);
+        let task_prs: HashSet<String> = self
+            .tasks
+            .values()
+            .filter(|t| !carded(t))
+            .flat_map(|t| t.proof.iter().flatten())
+            .flat_map(|p| pr_links(&p.url))
+            .map(|l| pr_key(&l.repo, l.number))
+            .collect();
+        let of_live_task = |p: &GithubPr| {
+            task_of_pr(p, self.branch_prefix.as_deref(), &self.tasks)
+                .and_then(|id| self.tasks.get(&id))
+                .is_some_and(|t| !carded(t))
+        };
+        let keeps_pr = |key: &str, p: &GithubPr| {
+            p.state != PrState::Merged
+                || !closed_long_ago(p.at, hw)
+                || task_prs.contains(key)
+                || of_live_task(p)
+        };
         let kept_threads: Vec<(i64, i64)> = self
             .thread_of
             .iter()
@@ -3355,11 +3374,11 @@ impl Cursor {
                 prs: self
                     .github
                     .prs
-                    .values()
-                    .filter(|p| keeps_pr(p))
-                    .cloned()
+                    .iter()
+                    .filter(|(key, p)| keeps_pr(key, p))
+                    .map(|(_, p)| p.clone())
                     .collect(),
-                past: past_of(&self.github, keeps_pr),
+                merged_before: merged_before_of(&self.github, keeps_pr),
                 checks: self
                     .github
                     .checks

@@ -398,31 +398,18 @@ pub struct GithubRun {
     pub conclusion: Option<String>,
 }
 
-/// What is left of a pull request that closed long ago: enough to tell a late report.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "lowercase")]
-pub enum PastPr {
-    Merged,
-    Closed {
-        seq: i64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        happened: Option<i64>,
-    },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PastPrs {
+pub struct MergedBefore {
     pub repo: String,
-    pub merged: Vec<i64>,
-    pub closed: Vec<(i64, i64, Option<i64>)>,
+    pub numbers: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubState {
     pub prs: OMap<String, GithubPr>,
-    #[serde(default, skip_serializing_if = "indexmap::IndexMap::is_empty")]
-    pub past: OMap<String, PastPr>,
+    #[serde(default, skip_serializing_if = "indexmap::IndexSet::is_empty")]
+    pub merged_before: OSet<String>,
     pub checks: OMap<String, OMap<String, GithubCheck>>,
     pub issues: OMap<String, GithubIssue>,
     pub rules: OMap<String, GithubRules>,
@@ -1574,7 +1561,7 @@ pub struct BaseMember {
 pub struct BaseGithub {
     pub prs: Vec<GithubPr>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub past: Vec<PastPrs>,
+    pub merged_before: Vec<MergedBefore>,
     pub checks: Vec<(String, Vec<GithubCheck>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issues: Option<Vec<GithubIssue>>,

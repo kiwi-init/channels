@@ -4,13 +4,13 @@
 //! and workflow runs, folded from the owner's app's `github` notes. The record types live
 //! in `state::types` (`GithubState`, `GithubPr`, …).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::js;
-use crate::serde_util::OMap;
+use crate::serde_util::{OMap, OSet};
 use crate::state::types::{
     GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState,
-    IssueState, PastPr, PastPrs, PrState, RunAttempt,
+    IssueState, MergedBefore, PrState, RunAttempt,
 };
 use crate::wire::{GithubEvent, GithubNote, handoff_url};
 
@@ -38,66 +38,32 @@ pub fn pr_key(repo: &str, number: i64) -> String {
     format!("{}#{number}", js::lower(repo))
 }
 
-pub fn past_from(kept: &[PastPrs]) -> OMap<String, PastPr> {
-    let mut past = OMap::new();
-    for r in kept {
-        for &n in &r.merged {
-            past.insert(pr_key(&r.repo, n), PastPr::Merged);
-        }
-        for &(n, seq, happened) in &r.closed {
-            past.insert(pr_key(&r.repo, n), PastPr::Closed { seq, happened });
-        }
-    }
-    past
+pub fn merged_before_from(kept: &[MergedBefore]) -> OSet<String> {
+    kept.iter()
+        .flat_map(|r| r.numbers.iter().map(|&n| pr_key(&r.repo, n)))
+        .collect()
 }
 
-/// Every pull request a base leaves out, by repo, in order.
-pub fn past_of(g: &GithubState, keeps: impl Fn(&GithubPr) -> bool) -> Vec<PastPrs> {
-    let mut repos: BTreeMap<&str, BTreeMap<i64, PastPr>> = BTreeMap::new();
-    let known = g.past.iter().map(|(key, p)| (key, Some(p.clone())));
-    let now = g.prs.iter().map(|(key, p)| {
-        let past = (!keeps(p)).then_some(match p.state {
-            PrState::Merged => PastPr::Merged,
-            _ => PastPr::Closed {
-                seq: p.seq,
-                happened: p.happened,
-            },
-        });
-        (key, past)
-    });
-    for (key, past) in known.chain(now) {
-        let Some((repo, number)) = key.rsplit_once('#') else {
+pub fn merged_before_of(
+    g: &GithubState,
+    keeps: impl Fn(&str, &GithubPr) -> bool,
+) -> Vec<MergedBefore> {
+    let mut repos: BTreeMap<&str, BTreeSet<i64>> = BTreeMap::new();
+    for key in g.merged_before.iter().chain(g.prs.keys()) {
+        if g.prs.get(key).is_some_and(|pr| keeps(key, pr)) {
             continue;
-        };
-        let Ok(number) = number.parse::<i64>() else {
-            continue;
-        };
-        match past {
-            Some(p) => {
-                repos.entry(repo).or_default().insert(number, p);
-            }
-            None => {
-                if let Some(r) = repos.get_mut(repo) {
-                    r.remove(&number);
-                }
-            }
+        }
+        if let Some((repo, number)) = key.rsplit_once('#')
+            && let Ok(number) = number.parse()
+        {
+            repos.entry(repo).or_default().insert(number);
         }
     }
     repos
         .into_iter()
-        .filter(|(_, prs)| !prs.is_empty())
-        .map(|(repo, prs)| {
-            let mut kept = PastPrs {
-                repo: repo.to_string(),
-                ..PastPrs::default()
-            };
-            for (n, p) in prs {
-                match p {
-                    PastPr::Merged => kept.merged.push(n),
-                    PastPr::Closed { seq, happened } => kept.closed.push((n, seq, happened)),
-                }
-            }
-            kept
+        .map(|(repo, numbers)| MergedBefore {
+            repo: repo.to_string(),
+            numbers: numbers.into_iter().collect(),
         })
         .collect()
 }
@@ -265,21 +231,13 @@ pub fn succeeded_by(check: &GithubCheck, run: i64, x: i64) -> bool {
     })
 }
 
-/// The pull request as the channel last knew it: its state, first message and time.
-fn known_pr(g: &GithubState, key: &str) -> Option<(PrState, Option<i64>, Option<i64>)> {
-    if let Some(p) = g.prs.get(key) {
-        return Some((p.state, Some(p.seq), p.happened));
-    }
-    g.past.get(key).map(|p| match p {
-        PastPr::Merged => (PrState::Merged, None, None),
-        PastPr::Closed { seq, happened } => (PrState::Closed, Some(*seq), *happened),
-    })
+fn stale_pr(i: &GithubNote, was: Option<&GithubPr>) -> bool {
+    (was.is_some_and(|w| w.state == PrState::Merged) && i.merged != Some(true))
+        || older(i, was.and_then(|w| w.happened))
 }
 
-fn stale_pr(i: &GithubNote, was: Option<(PrState, Option<i64>, Option<i64>)>) -> bool {
-    was.is_some_and(|(state, _, happened)| {
-        (state == PrState::Merged && i.merged != Some(true)) || older(i, happened)
-    })
+fn reopens_merged(g: &GithubState, i: &GithubNote, key: &str) -> bool {
+    i.merged != Some(true) && g.merged_before.contains(key)
 }
 
 fn note_pr_state(i: &GithubNote) -> Option<PrState> {
@@ -304,14 +262,12 @@ fn note_issue_state(i: &GithubNote) -> Option<IssueState> {
 
 fn apply_pr(g: &mut GithubState, i: &GithubNote, number: i64, seq: i64) {
     let key = pr_key(&i.repo, number);
-    let known = known_pr(g, &key);
-    if stale_pr(i, known) {
+    let was = g.prs.get(&key);
+    if stale_pr(i, was) || reopens_merged(g, i, &key) {
         return;
     }
-    let was = g.prs.get(&key);
-    let state = note_pr_state(i).unwrap_or(known.map_or(PrState::Open, |(state, _, _)| state));
-    let happened = i.happened.or(known.and_then(|(_, _, happened)| happened));
-    let seq = known.and_then(|(_, first, _)| first).unwrap_or(seq);
+    let state = note_pr_state(i).unwrap_or(was.map_or(PrState::Open, |w| w.state));
+    let happened = i.happened.or(was.and_then(|w| w.happened));
     let merged_at = if i.merged == Some(true) {
         i.happened.or(was.and_then(|w| w.merged_at))
     } else {
@@ -511,10 +467,10 @@ pub fn github_news(g: &GithubState, notes: &[GithubNote]) -> Vec<GithubNote> {
             match i.event {
                 GithubEvent::PullRequest if number.is_some() => {
                     let key = pr_key(&i.repo, number.unwrap_or_default());
-                    if stale_pr(i, known_pr(g, &key)) {
+                    let was = g.prs.get(&key);
+                    if stale_pr(i, was) || reopens_merged(g, i, &key) {
                         return false;
                     }
-                    let was = g.prs.get(&key);
                     let state = note_pr_state(i).unwrap_or(PrState::Open);
                     match was {
                         None => true,
