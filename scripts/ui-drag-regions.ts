@@ -23,11 +23,11 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  const top = page.locator(".top");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  const top = page.locator(".v2-bar");
   await top.waitFor();
-  await page.getByRole("button", { name: /Search this channel/ }).click();
-  await page.locator(".top-find input").fill("the");
+  await page.keyboard.press("ControlOrMeta+f");
+  await page.locator(".v2-bar .search-input").fill("the");
   await page.locator(".search-pop [role=option]").first().waitFor();
 
   const regions = await top.evaluate((bar, selector) => {

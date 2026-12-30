@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import { fetchRelay, Relay } from "@kiwi/core/client.ts";
 import { newChannelKey, seal, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { canonical, generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { decodedWhole, FOLD_RULES, MAX_SNAPSHOT_LENGTH, olderRules, SNAPSHOT_EVERY, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import { decodedWhole, FOLD_RULES, MAX_SNAPSHOT_LENGTH, olderRules, PLACES_RULES, SNAPSHOT_EVERY, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
 import { openOwnerSession } from "../src/owner.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
@@ -765,6 +765,28 @@ describe("a base folded under older fold rules is set aside wherever the log can
       const next = await runAgent(s.ownerCh.fx.snapshot());
       expect(next?.rules).toBe(FOLD_RULES);
       expect(next?.tasks.find((t) => t.id === task)?.title).toBe("as the log says");
+    } finally {
+      done();
+    }
+  });
+
+  test("a base too large with its list of old places goes out without it, as one of the rules before, and is made again from the whole log (#3553)", async () => {
+    const { s, done, olderBase } = await scene();
+    try {
+      await s.ownerCh.send("one");
+      const names = Array.from({ length: 30_000 }, () => `general  dm:${Buffer.from(crypto.getRandomValues(new Uint8Array(75))).toString("base64url")}~zed`);
+      const from: FoldBase = { ...(await olderBase()), rules: FOLD_RULES, olderPlaces: { names, runs: names.flatMap((_, i) => [1, 1, i]) } };
+      await s.ownerCh.send("two");
+      const { messages } = await s.ownerCh.history(from.n);
+      const roster = (await s.ownerCh.members()).map(toRoster);
+      expect(await sealSnapshot(s.owner, s.ownerCh.access, from)).toBeNull();
+      expect(await runAgent(s.ownerCh.fx.putSnapshot({ messages, roster, now: NOW, from }))).toBe(from.n + 1);
+      const given = (await runAgent(s.ownerCh.fx.snapshot()))!;
+      expect([given.olderPlaces, given.rules, olderRules(given)]).toEqual([undefined, PLACES_RULES - 1, true]);
+      expect(keptFrom(given).rules).toBe(PLACES_RULES - 1);
+      await s.ownerCh.send("three");
+      expect(await runAgent(s.ownerCh.fx.snapshotIfDue(1))).toBe(from.n + 2);
+      expect((await runAgent(s.ownerCh.fx.snapshot()))?.rules).toBe(FOLD_RULES);
     } finally {
       done();
     }
