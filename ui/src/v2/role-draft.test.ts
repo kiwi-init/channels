@@ -159,6 +159,14 @@ describe("what somebody else wrote into the role is not overwritten unseen", () 
     expect(kept()?.text).toBe(typed.text)
   })
 
+  test("a last write that does not show up in time: the role is saved, and no Undo is offered", async () => {
+    const c = channel()
+    c.after("brief", () => c.blind())
+    const wrote = await c.save([role, brief])
+    expect(wrote?.size).toBe(0)
+    expect(kept()).toBeUndefined()
+  })
+
   test("cancelled while the last write is still on its way to the page: no Undo is offered", async () => {
     const c = channel()
     c.after("brief", () => c.leaving())

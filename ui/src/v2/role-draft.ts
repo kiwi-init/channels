@@ -70,8 +70,8 @@ export async function saveRole(code: string, { text, named, begun }: NewRole, na
     wrote.set(part.key, { text: part.text, was: before && now === before.text ? before.was : (now ?? null) })
     last = part
   }
-  if (last) await facts.seen(last.key, last.text)
+  const shows = !last || (await facts.seen(last.key, last.text))
   if (!mine()) return null
   newRoles.drop(code, NEW_ROLE)
-  return wrote
+  return shows ? wrote : new Map()
 }
