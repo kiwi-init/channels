@@ -82,6 +82,7 @@ fn remove_unchanged(home: &Path, room: &str, files: &BTreeMap<String, String>) {
     }
     if !path("").exists() {
         let _ = std::fs::remove_file(path(".seq"));
+        let _ = std::fs::remove_file(path(".skipped"));
     }
 }
 
@@ -176,16 +177,6 @@ pub enum Change<'a> {
     KeepBase { base: &'a Value },
     DropGapped { first: i64 },
     DropWrong { wrong: &'a dyn Fn(&Value) -> bool },
-}
-
-#[derive(serde::Deserialize)]
-struct Begun {
-    n: i64,
-    mark: String,
-    rows: Vec<Value>,
-    waiting: Vec<(i64, i64)>,
-    settled: BTreeSet<i64>,
-    skipped: BTreeSet<i64>,
 }
 
 pub(super) struct Piece<'a> {
@@ -888,7 +879,7 @@ impl Store {
             Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),
             Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
         };
-        let (mut log, base, mut noted) = match noted {
+        let (log, base, noted) = match noted {
             Some(noted) => (log, base, noted),
             None if holds_private(&log, base.as_ref()) => (log, base, vec![]),
             None => (vec![], None, vec![]),
@@ -899,17 +890,6 @@ impl Store {
             .filter(|(of, _)| *of == n)
             .map(|(_, seqs)| seqs)
             .unwrap_or_default();
-        let mark = read(".mark").unwrap_or_default();
-        let begun = read(".piece")
-            .and_then(|t| serde_json::from_str::<Begun>(&t).ok())
-            .filter(|begun| begun.n == n && begun.mark == mark);
-        if let Some(begun) = begun {
-            log.extend(begun.rows);
-            log.sort_by_key(seq_of);
-            noted.extend(begun.waiting);
-            noted.retain(|(seq, _)| *seq > n && !begun.settled.contains(seq));
-            skipped.extend(begun.skipped);
-        }
         self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let last = last_saved(&tx, room)?;
@@ -1170,7 +1150,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_the_older_program_began_to_save_is_taken_over_whole() {
+    fn numbers_the_older_program_skipped_are_taken_over_and_go_when_the_channel_is_left() {
         let home = tempfile::tempdir().unwrap();
         let cache = home.path().join("cache");
         std::fs::create_dir_all(&cache).unwrap();
@@ -1179,16 +1159,13 @@ mod tests {
         };
         write(".base", json!({"n": 7}));
         write("", json!({"seq": 8, "body": "m"}));
-        write(".unopened", json!([[12, 1]]));
-        write(
-            ".piece",
-            json!({"n": 7, "mark": "", "rows": rows(9, 10), "over": false, "waiting": [[12, 1]], "settled": [], "skipped": [11]}),
-        );
+        write(".skipped", json!([7, [9]]));
         let s = Store::memory().unwrap();
         s.import_cache(home.path(), "R").unwrap();
-        assert_eq!(saved(&s, "R"), (Some(7), 3));
-        let drop = Change::DropGapped { first: 13 };
+        let drop = Change::DropGapped { first: 10 };
         assert!(!s.log_change("R", drop).unwrap());
+        s.log_forget(home.path(), "R").unwrap();
+        assert!(!cache.join("R.jsonl.skipped").exists());
     }
 
     #[test]

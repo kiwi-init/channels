@@ -1,3 +1,4 @@
+import { rosterOf, fold } from "@kiwi/core/state.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
 import { appendCache, Cache, forgetIdentity, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
-import { changeCache, clearOutgrown, forgetCache, loadCache, readBase, readUnopened, WAITS_BEHIND, savePiece, type Unopened, type Writer } from "../src/config/cache.ts";
+import { changeCache, clearOutgrown, forgetCache, loadCache, readBase, readUnopened, WAITS_BEHIND, savePiece, type Piece, type Unopened, type Writer } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -586,6 +587,49 @@ for (const step of [1, 2, 3, 4])
     await runAgent(stopping(step)(reader(wren).session.state())).catch(() => null);
     await whole(["one", "two", "three", "four"]);
   });
+
+const STOPS: Record<string, (piece: Piece) => Piece> = {
+  "the new notes": (piece) => ({ ...piece, skipped: [], rows: [], settled: [] }),
+  "the skipped numbers": (piece) => ({ ...piece, rows: [], settled: [] }),
+  "the messages": (piece) => ({ ...piece, settled: [] }),
+};
+for (const [step, upTo] of Object.entries(STOPS))
+  for (const place of ["inside its page", "at the end of its page", "from an earlier page"])
+    test(`a writer that stops after ${step} loses nothing, with a waiting message ${place}`, async () => {
+      await s.ownerCh.send("one");
+      const late = reader(wren);
+      await late.read();
+      const kept: { base?: FoldBase } = {};
+      const { messages } = await s.ownerCh.history(0);
+      fold(messages, rosterOf(await s.ownerCh.members()), Date.now(), undefined, undefined, null, (b) => void (kept.base = b));
+      const held = kept.base!.n;
+      expect(held).toBe(messages.at(-1)!.seq);
+      changeCache(s.roomId, { kind: "keepBase", base: kept.base! });
+      const torn = await s.ownerCh.send("torn on the way");
+      const seqs = [await s.ownerCh.send("two"), await s.ownerCh.send("three"), await s.ownerCh.send("four")];
+      const waits = place === "at the end of its page" ? seqs[2]! : seqs[1]!;
+      const fx = late.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+      const { decrypt } = fx;
+      fx.decrypt = (env) => decrypt(env.seq === torn ? { ...env, ct: "AAAA" } : env.seq === waits ? { ...env, e: 9 } : env);
+      const cut = (part: (piece: Piece) => Piece, stops: boolean) =>
+        Effect.updateService(Cache, (cache) => ({
+          ...cache,
+          save: (room: string, piece: Piece, by: Writer) => {
+            const waiting = piece.waiting.map(([seq]) => [seq, 0] as const);
+            const done = cache.save(room, part({ ...piece, waiting }), by);
+            return stops ? Effect.andThen(done, Effect.die(new Error("stopped"))) : done;
+          },
+        }));
+      const earlier = place === "from an earlier page";
+      await runAgent(cut(earlier ? (piece) => piece : upTo, !earlier)(late.session.state())).catch(() => null);
+      expect(readUnopened(s.roomId)).toEqual([[waits, 0]]);
+      if (earlier) await runAgent(cut(upTo, true)(reader(wren).session.state())).catch(() => null);
+      await reader(finch).read();
+      expect(saved()).toEqual(expect.arrayContaining(["two", "three", "four"]));
+      expect(readUnopened(s.roomId)).toEqual([]);
+      changeCache(s.roomId, { kind: "dropGapped", first: seqs[2]! + 1 });
+      expect(readBase(s.roomId)?.n).toBe(held);
+    });
 
 test("an agent still running notes nothing for a channel that was left on this computer", () => {
   noteUnopened(s.roomId, [[1, 9]], []);

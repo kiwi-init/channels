@@ -1,10 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
-import { cachePath, changeCache, clearOutgrown, forgetCache, loadCache, readBase, readCache, type CacheChange, savePiece, type Piece, type Unopened, type Writer } from "../src/config/cache.ts";
+import {
+  cachePath,
+  changeCache,
+  clearOutgrown,
+  forgetCache,
+  loadCache,
+  readBase,
+  readCache,
+  readUnopened,
+  savePiece,
+  type CacheChange,
+  type Piece,
+  type Unopened,
+  type Writer,
+} from "../src/config/cache.ts";
 import { identityDir } from "../src/config/identities.ts";
 
 const noteUnopened = (roomId: string, waiting: Unopened, settled: readonly number[], by?: Writer) => savePiece(roomId, { rows: [], over: false, waiting, settled, skipped: [] }, by);
@@ -73,28 +87,71 @@ test("a hole in the middle of the saved history is a gap too, also when what fol
   }
 });
 
-test("a page whose saving stopped halfway is finished whole by the next reader", () => {
+const asFolder = (end: string, run: () => void) => {
+  const file = `${cachePath(ROOM)}${end}`;
+  const kept = existsSync(file);
+  if (kept) renameSync(file, `${file}.kept`);
+  mkdirSync(file);
+  try {
+    run();
+  } finally {
+    rmSync(file, { recursive: true });
+    if (kept) renameSync(`${file}.kept`, file);
+  }
+};
+
+test("a page is saved in this order: new notes, skipped numbers, messages, and settled notes go last", () => {
   change({ kind: "keepBase", base: base(7) });
-  change({ kind: "merge", messages: [row(8)] });
-  const piece = { n: 7, mark: "", rows: rows(9, 10), over: false, waiting: [[12, 1]], settled: [], skipped: [11] };
-  writeFileSync(`${cachePath(ROOM)}.unopened`, JSON.stringify([[12, 1]]));
-  writeFileSync(`${cachePath(ROOM)}.piece`, JSON.stringify(piece));
-  const { log, unopened } = loadCache(ROOM);
-  expect(log.map((m) => m.seq)).toEqual([8, 9, 10]);
-  expect(unopened).toEqual([[12, 1]]);
-  expect(existsSync(`${cachePath(ROOM)}.piece`)).toBe(false);
+  save({ rows: [row(8)], waiting: [[9, 1]] });
+  const onDisk = (): { notes: Unopened | null; skipped: boolean; rows: number[] } => ({ notes: readUnopened(ROOM), skipped: existsSync(`${cachePath(ROOM)}.skipped`), rows: seqs() });
+  let before: unknown;
+  const stops = {
+    ...row(10),
+    toJSON: () => {
+      before = onDisk();
+      throw new Error("the disk is full");
+    },
+  };
+  const page = { waiting: [[12, 1]] as const, skipped: [11], settled: [9] };
+  expect(() => save({ ...page, over: true, rows: [row(9), stops as Message] })).toThrow("the disk is full");
+  const kept: ReturnType<typeof onDisk> = {
+    notes: [
+      [9, 1],
+      [12, 1],
+    ],
+    skipped: true,
+    rows: [8],
+  };
+  expect(before).toEqual(kept);
+  expect(onDisk()).toEqual(kept);
+  save({ ...page, over: true, rows: rows(9, 10) });
+  expect(onDisk()).toEqual({ notes: [[12, 1]], skipped: true, rows: [8, 9, 10] });
   expect(dropsAt(13)).toBe(false);
-  expect(readBase(ROOM)?.n).toBe(7);
 });
 
-test("a begun page of another base, or a damaged one, is thrown away", () => {
+test("a message whose line was cut off by a full disk is saved when it is fetched again", () => {
   change({ kind: "keepBase", base: base(7) });
-  const piece = { n: 5, mark: "", rows: rows(6, 9), over: false, waiting: [], settled: [], skipped: [] };
-  for (const text of [JSON.stringify(piece), JSON.stringify(piece).slice(0, 20)]) {
-    writeFileSync(`${cachePath(ROOM)}.piece`, text);
-    expect(loadCache(ROOM).log).toEqual([]);
-    expect(existsSync(`${cachePath(ROOM)}.piece`)).toBe(false);
-  }
+  save({ rows: [row(8)] });
+  appendFileSync(cachePath(ROOM), JSON.stringify(row(9)).slice(0, 12));
+  save({ rows: rows(9, 10) });
+  expect(seqs()).toEqual([8, 9, 10]);
+});
+
+test("while the skipped numbers can't be read, the base stays and nothing is saved", () => {
+  change({ kind: "keepBase", base: base(7) });
+  save({ rows: [row(8), row(10)], skipped: [9] });
+  asFolder(".skipped", () => {
+    for (const c of [
+      { kind: "dropGapped", first: 11 },
+      { kind: "trim", base: base(9) },
+      { kind: "keepBase", base: base(9) },
+    ] as CacheChange[])
+      expect(change(c)).toBe(false);
+    expect(save({ rows: [row(11)], skipped: [12] })).toEqual({ kind: "damaged" });
+  });
+  expect(readBase(ROOM)?.n).toBe(7);
+  expect(seqs()).toEqual([8, 10]);
+  expect(dropsAt(11)).toBe(false);
 });
 
 test("a number skipped on purpose is no gap, but only with the base it was noted with", () => {

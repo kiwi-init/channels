@@ -1,7 +1,7 @@
 import { whole } from "@kiwi/core/whole-text.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
@@ -156,8 +156,6 @@ export interface Piece {
   skipped: readonly number[];
 }
 
-type Begun = Piece & { n: number; mark: string };
-
 export type Writer = Pick<Identity, "name" | "pk"> & { mark: string };
 
 export const WAITS_BEHIND = 4_000;
@@ -196,10 +194,7 @@ function ours(path: string): boolean {
 function locked<T>(roomId: string, fn: (path: string) => T): T {
   const path = cachePath(roomId);
   mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  return withLock(`${path}.lock`, () => {
-    finishPiece(path);
-    return fn(path);
-  });
+  return withLock(`${path}.lock`, () => fn(path));
 }
 
 const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
@@ -232,7 +227,7 @@ export const outgrownCache = (cached: readonly Message[], base: FoldBase | null)
 
 function removeSaved(path: string): void {
   if (savedBase(`${path}.base`) === UNREADABLE) moveAside(path, [".base"]);
-  for (const end of ["", ".seq", ".base", ".form", ".unopened", ".skipped", ".piece"]) rmSync(path + end, { force: true });
+  for (const end of ["", ".seq", ".base", ".form", ".unopened", ".skipped"]) rmSync(path + end, { force: true });
 }
 
 function newMark(path: string): string {
@@ -243,7 +238,7 @@ function newMark(path: string): string {
 
 export function loadCache(roomId: string): LoadedCache {
   const path = cachePath(roomId);
-  if (["", ".base", ".unopened", ".piece"].every((end) => !existsSync(path + end))) return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark: readText(`${path}.mark`) };
+  if (["", ".base", ".unopened"].every((end) => !existsSync(path + end))) return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark: readText(`${path}.mark`) };
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
@@ -274,12 +269,18 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
     const log = parseLog(readText(path)).messages;
     const aside = asideFiles(roomId);
     const guarded = aside.length > 0 || holdsPrivate(log, base);
-    const putBase = (next: FoldBase): void => {
-      if ((base?.n ?? 0) >= next.n) return;
+    const skipped = skippedAt(path, base?.n ?? 0);
+    const putBase = (next: FoldBase): boolean => {
+      if ((base?.n ?? 0) >= next.n) return true;
+      if (!skipped) return false;
       if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
-      const skipped = skippedAt(path, base?.n ?? 0).filter((seq) => seq > next.n);
       writePrivate(`${path}.base`, JSON.stringify(next));
-      putSkipped(path, next.n, skipped);
+      putSkipped(
+        path,
+        next.n,
+        skipped.filter((seq) => seq > next.n),
+      );
+      return true;
     };
     const dropBase = (): true => {
       if (guarded) moveAside(path, [".base"]);
@@ -312,20 +313,19 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         const expired = (log.at(-1)?.seq ?? 0) - WAITS_BEHIND;
         const passed = coveredBy(change.base, waiting.keys());
         if (passed.some((seq) => seq >= expired)) return false;
-        putBase(change.base);
+        if (!putBase(change.base)) return false;
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
         if (passed.length) putWaiting(path, waiting, passed);
         return true;
       }
       case "keepBase":
-        putBase(change.base);
-        return true;
+        return putBase(change.base);
       case "dropGapped": {
         const waiting = unopenedAt(path);
-        if (!waiting) return false;
+        if (!waiting || !skipped) return false;
         const n = base?.n ?? 0;
-        const known = new Set([...log.map((m) => m.seq), ...waiting.keys(), ...skippedAt(path, n)]);
+        const known = new Set([...log.map((m) => m.seq), ...waiting.keys(), ...skipped]);
         for (let seq = n + 1; seq < change.first; seq++) if (!known.has(seq)) return dropBase();
         return true;
       }
@@ -348,9 +348,16 @@ function mergeRows(path: string, base: FoldBase | null, log: readonly Message[],
   );
 }
 
-function skippedAt(path: string, n: number): number[] {
+function skippedAt(path: string, n: number): number[] | null {
+  let text: string;
   try {
-    const [of, seqs] = JSON.parse(readText(`${path}.skipped`)) as [number, number[]];
+    text = readText(`${path}.skipped`);
+  } catch {
+    // There, but unreadable just now: which numbers were skipped is unknown, so nothing may be dropped for them.
+    return null;
+  }
+  try {
+    const [of, seqs] = JSON.parse(text) as [number, number[]];
     return n > 0 && of === n ? seqs.filter(Number.isSafeInteger) : [];
   } catch {
     // Missing or damaged: a skipped number then looks like a hole, and the history is fetched again.
@@ -363,55 +370,27 @@ function putSkipped(path: string, n: number, seqs: readonly number[]): void {
   else rmSync(`${path}.skipped`, { force: true });
 }
 
-function begunAt(file: string): Begun | null {
-  try {
-    return JSON.parse(readText(file)) as Begun;
-  } catch {
-    // Damaged: nothing of it is used, and what it held is fetched again.
-    return null;
-  }
-}
-
-function finishPiece(path: string): void {
-  const file = `${path}.piece`;
-  if (!existsSync(file)) return;
-  const begun = begunAt(file);
-  const base = savedBase(`${path}.base`);
-  if (base === UNREADABLE) return;
-  const waiting = unopenedAt(path);
-  if (waiting && begun && begun.n === (base?.n ?? 0) && begun.mark === readText(`${path}.mark`)) {
-    const trusted = ours(path);
-    if (begun.rows.length) {
-      const log = parseLog(readText(path)).messages;
-      const here = new Set(log.map((m) => m.seq));
-      const rows = begun.over ? begun.rows : begun.rows.filter((m) => !here.has(m.seq));
-      const guarded = asideFiles(basename(path, ".jsonl")).length > 0 || holdsPrivate(log, base);
-      mergeRows(path, base, log, rows, guarded);
-    }
-    for (const [seq, e] of begun.waiting) waiting.set(seq, e);
-    putWaiting(path, waiting, [...begun.settled, ...coveredBy(base, waiting.keys())]);
-    const skipped = begun.skipped.filter((seq) => seq > begun.n);
-    if (skipped.length) putSkipped(path, begun.n, [...skippedAt(path, begun.n), ...skipped]);
-    if (trusted) writePrivate(`${path}.form`, written(path));
-  }
-  rmSync(file, { force: true });
-}
-
 export function savePiece(roomId: string, piece: Piece, by?: Writer): Noted {
-  return locked(roomId, (path) => {
-    if (!mayWrite(roomId, path, by)) return { kind: "skipped" };
+  return writing<Noted>(roomId, by, { kind: "skipped" }, (path) => {
     const base = savedBase(`${path}.base`);
-    if (base === UNREADABLE || !unopenedAt(path)) return { kind: "damaged" };
-    const begun: Begun = { ...piece, n: base?.n ?? 0, mark: readText(`${path}.mark`) };
-    writePrivate(`${path}.piece`, JSON.stringify(begun));
-    finishPiece(path);
-    return {
-      kind: "noted",
-      covered: coveredBy(
-        base,
-        piece.waiting.map(([seq]) => seq),
-      ),
-    };
+    const waiting = unopenedAt(path);
+    const n = base === UNREADABLE ? 0 : (base?.n ?? 0);
+    const skipped = skippedAt(path, n);
+    if (base === UNREADABLE || !waiting || !skipped) return { kind: "damaged" };
+    const covered = coveredBy(
+      base,
+      piece.waiting.map(([seq]) => seq),
+    );
+    for (const [seq, e] of piece.waiting) if (seq > n) waiting.set(seq, e);
+    if (piece.waiting.length) putWaiting(path, waiting, []);
+    const passed = piece.skipped.filter((seq) => seq > n);
+    if (passed.length) putSkipped(path, n, [...skipped, ...passed]);
+    if (piece.over) {
+      const log = parseLog(readText(path)).messages;
+      mergeRows(path, base, log, piece.rows, asideFiles(roomId).length > 0 || holdsPrivate(log, base));
+    } else appendRows(path, n, piece.rows);
+    if (piece.settled.length) putWaiting(path, waiting, piece.settled);
+    return { kind: "noted", covered };
   });
 }
 
@@ -502,29 +481,46 @@ export function readCache(roomId: string): Message[] {
   return messages;
 }
 
+function endsTorn(path: string): boolean {
+  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (!size) return false;
+  const file = openSync(path, "r");
+  try {
+    const last = new Uint8Array(1);
+    readSync(file, last, 0, 1, size - 1);
+    return last[0] !== 10;
+  } finally {
+    closeSync(file);
+  }
+}
+
+function appendRows(path: string, n: number, messages: readonly Message[]): void {
+  const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
+  const above = messages.filter((m) => m.seq > n);
+  const fresh = above.filter((m) => m.seq > last);
+  if (fresh.length < above.length) {
+    const log = parseLog(readText(path)).messages;
+    const here = new Set(log.map((m) => m.seq));
+    const missing = above.filter((m) => m.seq <= last && !here.has(m.seq));
+    if (missing.length) {
+      writeLog(
+        path,
+        [...log, ...missing, ...fresh].sort((a, b) => a.seq - b.seq),
+      );
+      return;
+    }
+  }
+  if (!fresh.length) return;
+  appendFileSync(path, (endsTorn(path) ? "\n" : "") + rowsOf(fresh), { mode: 0o600 });
+  writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));
+}
+
 export function appendCache(roomId: string, messages: Message[], by?: Writer): boolean {
   if (!messages.length) return true;
   return writing(roomId, by, false, (path) => {
-    const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
     const n = baseEnd(`${path}.base`);
     if (n === null) return false;
-    const above = messages.filter((m) => m.seq > n);
-    const fresh = above.filter((m) => m.seq > last);
-    if (fresh.length < above.length) {
-      const log = parseLog(readText(path)).messages;
-      const here = new Set(log.map((m) => m.seq));
-      const missing = above.filter((m) => m.seq <= last && !here.has(m.seq));
-      if (missing.length) {
-        writeLog(
-          path,
-          [...log, ...missing, ...fresh].sort((a, b) => a.seq - b.seq),
-        );
-        return true;
-      }
-    }
-    if (!fresh.length) return true;
-    appendFileSync(path, rowsOf(fresh), { mode: 0o600 });
-    writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));
+    appendRows(path, n, messages);
     return true;
   });
 }
