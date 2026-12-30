@@ -32,7 +32,7 @@ interface Line {
 
 const lineUnder = (page: Page, said: string): Promise<Line | null> =>
   page.evaluate((said) => {
-    const row = [...document.querySelectorAll(".main article.msg")].find((a) => a.querySelector(".msg-text")?.textContent?.includes(said));
+    const row = [...document.querySelectorAll(".v2-main article.msg")].find((a) => a.querySelector(".msg-text")?.textContent?.includes(said));
     const line = row?.querySelector(".msg-receipt");
     if (!row || !line) return null;
     const gone = line.querySelector("span");
@@ -41,7 +41,7 @@ const lineUnder = (page: Page, said: string): Promise<Line | null> =>
     line.append(probe);
     const decide = getComputedStyle(probe).color;
     probe.remove();
-    const feed = document.querySelector(".main .feed");
+    const feed = document.querySelector(".v2-main .feed");
     const box = line.getBoundingClientRect();
     const room = feed?.getBoundingClientRect();
     return {
@@ -55,7 +55,7 @@ const lineUnder = (page: Page, said: string): Promise<Line | null> =>
 
 const sideways = (page: Page): Promise<number> =>
   page.evaluate(() => {
-    const feed = document.querySelector(".main .feed");
+    const feed = document.querySelector(".v2-main .feed");
     return feed ? feed.scrollWidth - feed.clientWidth : 0;
   });
 
@@ -63,8 +63,8 @@ try {
   for (const theme of ["dark", "light"]) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await pageErrors(page, (e) => fails.push(`page threw in ${theme}: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=signs&theme=${theme}`);
-    await page.locator(".main article.msg .msg-receipt").first().waitFor();
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=signs&v2=1&theme=${theme}`);
+    await page.locator(".v2-main article.msg .msg-receipt").first().waitFor();
     await page.waitForTimeout(600);
 
     const asleep = await lineUnder(page, "any news on the tabs?");
@@ -92,11 +92,11 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForTimeout(300);
 
-    const before = await page.locator(".main article.msg").count();
-    await page.locator(".main .msg-receipt button", { hasText: "Ask atlas" }).click();
+    const before = await page.locator(".v2-main article.msg").count();
+    await page.locator(".v2-main .msg-receipt button", { hasText: "Ask atlas" }).click();
     await page.waitForTimeout(600);
     const sent = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll(".main article.msg")];
+      const rows = [...document.querySelectorAll(".v2-main article.msg")];
       const last = rows.at(-1);
       return {
         rows: rows.length,

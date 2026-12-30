@@ -62,16 +62,17 @@ function written(name: Written): Message[] {
   ev("max", { op: "msg.delete", seq: gone });
   ev("ann", { op: "task.update", task: t2, state: "doing" });
   if (name === "noted") [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
+  const members = ["jon", "kim"].map((name) => ({ name, pk: pk(name) }));
+  ev("jon", { op: "room.create", id: "hutroom1", name: "hut", members });
+  const inside = say("kim", HUT, { room: "hutroom1" });
+  const erased = say("kim", HUT, { room: "hutroom1" });
+  ev("kim", { op: "msg.delete", seq: erased });
+  add("Asked in the hut", "ann", [inside]);
+  add("Taken back in the hut", "ann", [erased]);
   if (name === "linked") {
     const aside = say("jon", "By the way, the handle goes on the left.");
     const letter = say("kim", long.replaceAll("wish", "correction"));
-    const members = ["jon", "kim"].map((name) => ({ name, pk: pk(name) }));
-    ev("jon", { op: "room.create", id: "hutroom1", name: "hut", members });
-    const inside = say("kim", HUT, { room: "hutroom1" });
     const under = say("jon", HUT, { re: [inside], room: "hutroom1" });
-    const erased = say("kim", HUT, { room: "hutroom1" });
-    ev("kim", { op: "msg.delete", seq: erased });
-    add("Asked in the hut", "ann", [inside]);
     const links: [number, number][] = [
       [t1, inside],
       [t1, under],

@@ -917,6 +917,8 @@ pub enum AgentCmd {
         code: Option<String>,
         #[arg(long)]
         folder: Option<String>,
+        #[arg(long, value_name = "COMPUTER")]
+        on: Option<String>,
         #[arg(long, value_name = "TOKEN")]
         invite: Option<String>,
         #[arg(long)]
@@ -1209,10 +1211,12 @@ pub enum ChannelCmd {
     Join(AgentJoin),
     /// Leave it and forget it on this computer
     Leave {
-        /// Forget it here even when its relay can't be reached
+        /// Forget it here even when its relay can't be reached; the owner's is set aside, key kept
         #[arg(long)]
         here: bool,
     },
+    /// Bring back a channel that was set aside on this computer
+    Restore { name: String },
     /// Make it this folder's channel
     Use { alias: String },
     #[command(hide = true)]

@@ -50,6 +50,7 @@ const words = {
   "live.rare.spec.empty": "a spec needs words",
   "live.rare.spec.too.long": "a spec is at most {max} characters",
   "live.rare.spec.changed": "the spec changed while you read it: read it again, then approve",
+  "live.rare.review.changed": "{id} changed or closed after you saw it: look at it again",
   "live.rare.approved": "Approved: it starts when an agent is free",
   "live.rare.say.missing": "say what's missing, so the agents know what to fix",
   "live.rare.accepted": "Accepted",

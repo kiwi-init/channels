@@ -73,27 +73,28 @@ async function measure(width: number, height: number): Promise<void> {
     };
     requestAnimationFrame(tick);
   });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=dark`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=dark`);
   const area = page.getByRole("textbox", { name: "Message" });
   await area.waitFor();
   for (let i = 0; i < count; i++) {
     await area.fill(`${LINES[i % LINES.length]} (${i + 1})`);
     await area.press("Enter");
   }
-  await page.waitForFunction((n) => document.querySelectorAll(".main article.msg.is-mine").length >= n, count);
-  const grip = page.locator(".side-grip");
-  if (!(await grip.count())) await page.locator(".top-drawer").click();
+  await page.locator(".v2-main article.msg.is-mine", { hasText: `(${count})` }).waitFor();
+  const grip = page.getByRole("separator", { name: "Resize the panel" });
   await grip.waitFor();
   await page.waitForTimeout(500);
   const scene = await page.evaluate(() => {
-    const mine = [...document.querySelectorAll<HTMLElement>(".main article.msg.is-mine .msg-text")];
-    return { mine: mine.length, fitted: mine.filter((b) => b.style.width).length, rows: document.querySelectorAll(".main article.msg").length };
+    const mine = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine .msg-text")];
+    return { mine: mine.length, fitted: mine.filter((b) => b.style.width).length, rows: document.querySelectorAll(".v2-main article.msg").length };
   });
   const box = await grip.boundingBox();
-  if (!box) throw new Error("the sidebar's edge has no box");
-  const [least, most] = await grip.evaluate((el) => [Number(el.getAttribute("aria-valuemin")), Number(el.getAttribute("aria-valuemax"))]);
+  if (!box) throw new Error("the panel's edge has no box");
+  const [now, most] = await grip.evaluate((el) => [Number(el.getAttribute("aria-valuenow")), Number(el.getAttribute("aria-valuemax"))]);
   const y = box.y + box.height / 2;
   let x = box.x + box.width / 2;
+  const start = x;
+  const widest = start - ((most ?? 0) - (now ?? 0));
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.evaluate(() => {
@@ -108,8 +109,8 @@ async function measure(width: number, height: number): Promise<void> {
     }
   };
   for (let i = 0; i < sweeps; i++) {
-    await to(most ?? x);
-    await to(least ?? x);
+    await to(widest);
+    await to(start);
   }
   await page.mouse.up();
   const cost = await page.evaluate(() => (window as Window & { bubbleCost?: Cost }).bubbleCost ?? null);
@@ -118,7 +119,7 @@ async function measure(width: number, height: number): Promise<void> {
   const fits = cost.fits.map((f) => f.ms);
   const frames = cost.frames;
   console.log(
-    `\n${width}x${height}, ${engine}: ${scene.mine} of your bubbles (${scene.fitted} fitted to their text) among ${scene.rows} messages, the sidebar's edge dragged ${sweeps} times across its range`,
+    `\n${width}x${height}, ${engine}: ${scene.mine} of your bubbles (${scene.fitted} fitted to their text) among ${scene.rows} messages, the panel's edge dragged ${sweeps} times across its range`,
   );
   console.log(`  fits: ${fits.length}, about ${Math.round(mean(cost.fits.map((f) => f.rows)))} messages each, ${cost.writes} bubble widths written in all`);
   console.log(`  time in one fit: mean ${ms(mean(fits))}, median ${ms(at(fits, 0.5))}, p95 ${ms(at(fits, 0.95))}, longest ${ms(Math.max(0, ...fits))}`);
@@ -128,7 +129,7 @@ async function measure(width: number, height: number): Promise<void> {
 
 try {
   await measure(1440, 900);
-  await measure(1000, 760);
+  await measure(1200, 760);
 } finally {
   await browser.close();
   await server.stop(true);

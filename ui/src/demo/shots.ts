@@ -24,6 +24,7 @@ const kiwi = (nav: Partial<Nav> = {}): Shot => ({ scenario: "full", channel: "ki
 
 export const SHOTS: Record<string, Shot> = {
   channel: kiwi(),
+  "two-channels": { scenario: "home-calm", channel: "kiwi" },
   "lead-off": { scenario: "lead-off", channel: "kiwi", nav: { where: { kind: "task", task: 10 } } },
   "lead-stopped": { scenario: "lead-stopped", channel: "kiwi" },
   "agents-doing": { scenario: "agent-session", channel: "kiwi" },
@@ -41,7 +42,7 @@ export const SHOTS: Record<string, Shot> = {
   "channel-broken": { ...kiwi(), broken: true },
   "linux-floating": { ...kiwi(), wm: "floating" },
   "long-feed": { scenario: "long", channel: "kiwi" },
-  "own-bubbles": { scenario: "own-bubbles", channel: "kiwi" },
+  "own-bubbles": { scenario: "own-bubbles", channel: "kiwi", nav: { where: { kind: "room", room: "design" } } },
   "markdown-nodes": { scenario: "markdown-nodes", channel: "kiwi" },
   "tabs-3": { scenario: "tabs-3", channel: "kiwi" },
   "tabs-8": { scenario: "tabs-8", channel: "kiwi" },
@@ -238,6 +239,7 @@ export const SHOTS: Record<string, Shot> = {
   "github-gate": { scenario: "github-gate", channel: null },
   "github-unreachable": { scenario: "github-unreachable", channel: null },
   "github-checking": { scenario: "github-checking", channel: null },
+  "thread-open": kiwi({ panel: { kind: "thread", seq: 112 } }),
   "thread-fetching": { scenario: "thread-fetching", channel: "kiwi", nav: { panel: { kind: "thread", seq: 112 } } },
   "thread-unloaded": { scenario: "thread-unloaded", channel: "kiwi", nav: { panel: { kind: "thread", seq: 3 } } },
   welcome: { scenario: "no-channels", channel: null },

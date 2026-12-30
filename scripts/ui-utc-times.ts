@@ -25,7 +25,7 @@ const tipShown = (page: Page) =>
   );
 
 async function sendProbe(page: Page): Promise<void> {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general&v2=1`);
   await page.waitForSelector(".composer textarea, .composer [contenteditable]", { timeout: 60_000 });
   await page.waitForTimeout(800);
   const box = page.locator(".composer textarea, .composer [contenteditable]").first();

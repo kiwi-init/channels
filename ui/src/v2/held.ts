@@ -8,6 +8,7 @@ export interface Held {
   label: string
   until: number
   ms: number
+  inPalette?: true
 }
 
 interface Entry extends Held {
@@ -21,7 +22,7 @@ let shown: readonly Held[] = []
 const listeners = new Set<() => void>()
 
 function emit(): void {
-  shown = entries.map(({ id, label, until, ms }) => ({ id, label, until, ms }))
+  shown = entries.map(({ id, label, until, ms, inPalette }) => ({ id, label, until, ms, ...(inPalette ? { inPalette } : {}) }))
   for (const l of listeners) l()
 }
 
@@ -33,7 +34,8 @@ function take(id: string): Entry | undefined {
   return e
 }
 
-export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, undo?: () => void): void {
+function put(held: Omit<Held, "until">, run: () => void, undo?: () => void): void {
+  const { id, ms } = held
   const now = Date.now()
   take(id)
   const timer = setTimeout(() => {
@@ -42,16 +44,24 @@ export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_
       run()
     }
   }, ms)
-  entries = [...entries, { id, label, until: now + ms, ms, run, undo, timer }]
+  entries = [...entries, { ...held, until: now + ms, run, undo, timer }]
   emit()
+}
+
+export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, undo?: () => void): void {
+  put({ id, label, ms }, run, undo)
+}
+
+export function holdInPalette(id: string, label: string, run: () => void): void {
+  put({ id, label, ms: UNDO_HOLD_MS, inPalette: true }, run)
 }
 
 export function undoable(id: string, label: string, revert: () => void, ms = UNDO_HOLD_MS): void {
   hold(id, label, () => {}, ms, revert)
 }
 
-export function undoHeld(id?: string): Held | null {
-  const e = take(id ?? entries.at(-1)?.id ?? "")
+export function undoHeld(id: string): Held | null {
+  const e = take(id)
   if (!e) return null
   e.undo?.()
   emit()

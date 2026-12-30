@@ -6,7 +6,7 @@ import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission.ts"
 import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type StepReply } from "@kiwi/core/protocol.ts"
-import { taskId } from "@kiwi/core/state.ts"
+import { openRound, taskId } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
@@ -20,7 +20,7 @@ import { nameIn } from "~/live/map"
 import { muteKey } from "~/live/mute"
 import { event, memberOf, need, owner } from "~/live/run"
 import type { Run } from "~/live/store"
-import type { TaskStatus, UpdateCheck } from "~/model"
+import type { SeenRound, TaskStatus, UpdateCheck } from "~/model"
 import { SENT } from "~/sent"
 
 async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
@@ -128,6 +128,7 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
   const spec = run.state.specs.get(ask)
   if (!spec) throw new Error(t("live.rare.no.spec", { ask: String(ask) }))
   if (spec.v !== v) throw new Error(t("live.rare.spec.changed"))
+  if (spec.approved?.v === v) return
   await event(run, `approved the spec of #${ask}`, { op: "spec.approve", ask, v })
   announce(t("live.rare.approved"))
 }
@@ -194,6 +195,13 @@ export async function approveTask(code: string, id: number, approve: boolean, wh
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
   if (approve) await sends(run, approving(task), closedDigest(run.state, [...run.messages], task, { by: run.me }))
   else await sends(run, sendBackTask(task, why?.trim() || SENT.sentBack))
+}
+
+export async function approveSeen(code: string, id: number, seen: SeenRound | null): Promise<void> {
+  const task = need(code).state.tasks.get(id)
+  const open = task && openRound(task)
+  if (task?.state !== "review" || open?.n !== seen?.n || open?.at !== seen?.commit) throw new Error(t("live.rare.review.changed", { id: taskId(id) }))
+  await approveTask(code, id, true)
 }
 
 export async function endStep(code: string, id: number, step: string): Promise<void> {

@@ -4,7 +4,7 @@ use crate::relay::{Dial, LinkEvent, WS_PROTOCOL, jitter, open_room};
 use crate::remote;
 use crate::session::http;
 use kiwi_proto::Identity;
-use kiwi_proto::crypto::{hkdf, open_from, seal_with};
+use kiwi_proto::crypto::{hkdf, open_from, open_with, seal_with};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Weak};
@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 pub const ASK_MAX_BYTES: usize = 4_096;
 pub const ASK_FRESH_MS: i64 = 2 * 60_000;
-const ASK_INFO: &str = "kiwi-machine-ask";
+pub(crate) const ASK_INFO: &str = "kiwi-machine-ask";
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
@@ -23,9 +23,16 @@ const CLAIMS: &str = "machine-asks";
 const ASKS_AT_ONCE: usize = 16;
 const CLAIM_KEEP_MS: i64 = 15 * 60_000;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By {
+    App,
+    Computer,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Ask {
     pub signer: String,
+    pub by: By,
     pub verb: String,
     pub args: Map<String, Value>,
     pub id: String,
@@ -79,6 +86,7 @@ fn shaped(v: &Value) -> Option<(String, Ask)> {
         text("machine")?.to_string(),
         Ask {
             signer: text("pk")?.to_string(),
+            by: By::App,
             verb: text("verb")?.to_string(),
             args: o.get("args")?.as_object()?.clone(),
             id: id.to_string(),
@@ -98,12 +106,20 @@ pub(crate) fn read_ask(m: &Machine, id: &Identity, sealed: &str, now: i64) -> Re
         .and_then(|xsk| open_from(xsk, sealed, ASK_INFO))
         .ok_or(Refused::Unsealed)?;
     let raw: Value = serde_json::from_str(&opened).map_err(|_| Refused::Malformed)?;
-    let (machine, ask) = shaped(&raw).ok_or(Refused::Malformed)?;
+    let (machine, mut ask) = shaped(&raw).ok_or(Refused::Malformed)?;
     if !kiwi_proto::identity::verify(&raw) {
         return Err(Refused::Unsigned);
     }
-    if machine != id.pk || !pairing::app_may(m, &ask.signer, now) {
+    if machine != id.pk {
         return Err(Refused::NotYours);
+    }
+    if !pairing::app_may(m, &ask.signer, now) {
+        if !remote::COMPUTER_VERBS.contains(&ask.verb.as_str())
+            || !pairing::computer_may(m, &ask.signer, now)
+        {
+            return Err(Refused::NotYours);
+        }
+        ask.by = By::Computer;
     }
     if ask.at.abs_diff(now) > ASK_FRESH_MS.unsigned_abs() {
         return Err(Refused::Stale);
@@ -136,24 +152,41 @@ fn claim(shared: &Shared, id: &str, now: i64) -> Result<(), Refused> {
         .map_err(|_| Refused::Replayed)
 }
 
-fn mailbox_id(secret: &str) -> String {
+pub(crate) fn mailbox_id(secret: &str) -> String {
     let hash = Sha256::digest(format!("kiwi-mailbox-id\n{secret}").as_bytes());
     kiwi_proto::b64url(&hash)
 }
 
-fn seal_answer(secret: &str, answer: &Value) -> Option<(String, String)> {
-    let id = mailbox_id(secret);
-    let key = kiwi_proto::b64url(&hkdf(&kiwi_proto::from_b64url(secret)?, "kiwi-mailbox\nb"));
-    let sealed = seal_with(&key, &answer.to_string(), &format!("kiwi-mailbox\n{id}\nb"))?;
-    Some((id, sealed))
+fn answer_key(secret: &str) -> Option<(String, String)> {
+    let ikm = kiwi_proto::from_b64url(secret)?;
+    let key = kiwi_proto::b64url(&hkdf(&ikm, "kiwi-mailbox\nb"));
+    Some((key, format!("kiwi-mailbox\n{}\nb", mailbox_id(secret))))
 }
 
-fn identity_of(m: &Machine) -> Option<Identity> {
+fn seal_answer(secret: &str, answer: &Value) -> Option<(String, String)> {
+    let (key, ad) = answer_key(secret)?;
+    let sealed = seal_with(&key, &answer.to_string(), &ad)?;
+    Some((mailbox_id(secret), sealed))
+}
+
+pub(crate) fn open_answer(secret: &str, sealed: &str, machine: &str, id: &str) -> Option<Value> {
+    let (key, ad) = answer_key(secret)?;
+    let said: Value = serde_json::from_str(&open_with(&key, sealed, &ad)?).ok()?;
+    let text = |k: &str| said.get(k).and_then(Value::as_str);
+    let theirs = text("kind") == Some("kiwi-machine-answer")
+        && text("id") == Some(id)
+        && text("pk") == Some(machine)
+        && said.as_object().is_some_and(|o| o.len() == 6)
+        && kiwi_proto::identity::verify(&said);
+    theirs.then(|| said.get("result").cloned()).flatten()
+}
+
+pub(crate) fn identity_of(m: &Machine) -> Option<Identity> {
     let id: Identity = serde_json::from_value(m.get("identity")?.clone()).ok()?;
     id.xsk.is_some().then_some(id)
 }
 
-fn relay_of(m: &Machine) -> Option<String> {
+pub(crate) fn relay_of(m: &Machine) -> Option<String> {
     let relay = m.get("relay")?.as_str()?.trim_end_matches('/');
     (!relay.is_empty()).then(|| relay.to_string())
 }
@@ -188,7 +221,7 @@ fn paired(m: &Machine) -> Option<Paired> {
     })
 }
 
-async fn machine_now(shared: &Shared) -> Option<Machine> {
+pub(crate) async fn machine_now(shared: &Shared) -> Option<Machine> {
     let home = shared.home.clone();
     crate::codex_queue::on_blocking_pool(move || pairing::read_only(&home).ok().flatten())
         .await

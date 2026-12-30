@@ -22,6 +22,7 @@ if (engine !== "webkit" && engine !== "chromium") throw new Error(`--browser is 
 
 const FONT = "lato";
 const UP = 1500;
+const NARROW = { width: 480, height: 800 };
 const FACES = [
   '@font-face { font-family: "Wide"; src: url("/fonts/Atkinson.woff2"); size-adjust: 120%; }',
   '@font-face { font-family: "Wider"; src: url("/fonts/Atkinson.woff2"); size-adjust: 135%; }',
@@ -40,7 +41,7 @@ const expect = (ok: boolean, what: string) => {
 
 const font = (page: Page): Promise<{ loaded: boolean; family: string }> =>
   page.evaluate(() => {
-    const text = document.querySelector<HTMLElement>(".main .feed .msg-text") ?? document.body;
+    const text = document.querySelector<HTMLElement>(".v2-main .feed .msg-text") ?? document.body;
     return { loaded: [...document.fonts].some((face) => face.family.includes("Lato") && face.status === "loaded"), family: getComputedStyle(text).fontFamily.split(",")[0]?.trim() ?? "" };
   });
 
@@ -56,8 +57,8 @@ try {
       await held;
       await route.continue();
     });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
-    await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+    await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
     await page.evaluate((name) => document.documentElement.setAttribute("data-font", name), FONT);
     const opened = await rests(page, (p) => p.pill === "");
     if (mode === "scrolled up") await wheelUp(page, UP);
@@ -87,17 +88,17 @@ try {
     await page.close();
   }
   const fonts = async (page: Page): Promise<void> => {
-    await page.route("**/?shot=long-feed", async (route) => {
+    await page.route("**/?shot=long-feed&v2=1", async (route) => {
       const response = await route.fetch();
       await route.fulfill({ response, body: (await response.text()).replace("</head>", `<style>${FACES}</style></head>`) });
     });
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
-    await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+    await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
     await page.evaluate(() => Promise.all(["Wide", "Wider"].flatMap((name) => ["400", "700"].map((weight) => document.fonts.load(`${weight} 16px "${name}"`)))));
     await rests(page, () => true, 10_000);
   };
   for (const mode of ["at the bottom", "scrolled up"] as const) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const page = await browser.newPage({ viewport: NARROW });
     await pageErrors(page, (e) => fails.push(`page threw untold, ${mode}: ${e}`));
     await fonts(page);
     if (mode === "scrolled up") await wheelUp(page, UP);
@@ -106,9 +107,9 @@ try {
     const shown = await page.evaluate(
       ({ seq, bottom }) =>
         new Promise<{ off: number; bubble: number }[]>((done) => {
-          const feed = document.querySelector<HTMLElement>(".main .feed");
+          const feed = document.querySelector<HTMLElement>(".v2-main .feed");
           const row = feed?.querySelector<HTMLElement>(bottom ? ".feed-list > [data-seq]:last-of-type" : `.feed-list > [data-seq="${seq}"]`);
-          const own = [...document.querySelectorAll<HTMLElement>(".main article.is-mine")].find((r) => r.querySelector<HTMLElement>(".msg-text")?.style.width);
+          const own = [...document.querySelectorAll<HTMLElement>(".v2-main article.is-mine")].find((r) => r.querySelector<HTMLElement>(".msg-text")?.style.width);
           if (!feed || !row || !own) return done([]);
           const at = (): number => (bottom ? row.getBoundingClientRect().bottom - feed.getBoundingClientRect().bottom : row.getBoundingClientRect().top - feed.getBoundingClientRect().top);
           const from = at();
@@ -135,7 +136,7 @@ try {
     expect(new Set(shown.map((s) => s.bubble)).size === 1, `untold, ${mode}: your bubble has its final lines from the first of them (${[...new Set(shown.map((s) => px(s.bubble)))].join(", ")})`);
     await page.close();
   }
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await browser.newPage({ viewport: NARROW });
   await pageErrors(page, (e) => fails.push(`page threw one by one: ${e}`));
   const files = { first: Promise.withResolvers<void>(), last: Promise.withResolvers<void>() };
   await page.route("**/fonts/Lato-*.woff2", async (route) => {
@@ -143,15 +144,15 @@ try {
     await route.continue();
   });
   await fonts(page);
-  const fitted = (): Promise<number> => page.evaluate(() => document.querySelectorAll(".main article.is-mine .msg-text[style*='width']").length);
+  const fitted = (): Promise<number> => page.evaluate(() => document.querySelectorAll(".v2-main article.is-mine .msg-text[style*='width']").length);
   const wide = await fitted();
   await page.evaluate((name) => document.documentElement.setAttribute("data-font", name), FONT);
   await rests(page, () => true, 10_000);
   const wrapped = await page.evaluate(() => {
-    const own = [...document.querySelectorAll<HTMLElement>(".main article.is-mine")];
+    const own = [...document.querySelectorAll<HTMLElement>(".v2-main article.is-mine")];
     return own.find((row) => row.querySelector<HTMLElement>(".msg-text")?.style.width)?.dataset.seq ?? "";
   });
-  const tall = (): Promise<number> => page.evaluate((seq) => document.querySelector<HTMLElement>(`.main article[data-seq="${seq}"] .msg-text`)?.offsetHeight ?? 0, wrapped);
+  const tall = (): Promise<number> => page.evaluate((seq) => document.querySelector<HTMLElement>(`.v2-main article[data-seq="${seq}"] .msg-text`)?.offsetHeight ?? 0, wrapped);
   const latos = (): Promise<string> =>
     page.evaluate(() =>
       [...document.fonts]

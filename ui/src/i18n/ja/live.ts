@@ -239,6 +239,7 @@ export default {
   "live.rare.spec.empty": "仕様には内容が必要です",
   "live.rare.spec.too.long": "仕様は {max} 文字までです",
   "live.rare.spec.changed": "読んでいる間に仕様が変わりました。もう一度読んでから承認してください",
+  "live.rare.review.changed": "{id} は表示されたあとに変わったか、完了しました。もう一度確認してください",
   "live.rare.approved": "承認しました。エージェントの手が空くと始まります",
   "live.rare.say.missing": "エージェントが直せるように、足りないものを書いてください",
   "live.rare.accepted": "受け入れました",

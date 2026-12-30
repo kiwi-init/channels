@@ -116,12 +116,22 @@ async function decidingList(list: DeviceList, kept: DeviceLink[], vouched: reado
   return own?.person === list.person ? honouredList(own, links, branches) : list;
 }
 
+async function honouredFor(store: MachineStore, mpk: string, person: string): Promise<DeviceList | null> {
+  const list = await keptList(store, mpk, person);
+  return list ? decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(person)) : null;
+}
+
 async function speaksForMachine(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
   const bound = await store.binding(mpk);
   if (!bound) return false;
-  const list = await keptList(store, mpk, bound.person);
-  if (!list) return signer === bound.person;
-  return speaksForPerson(await decidingList(list, (await store.links(mpk)) as DeviceLink[], await store.vouched(bound.person)), signer, now);
+  const list = await honouredFor(store, mpk, bound.person);
+  return list ? speaksForPerson(list, signer, now) : signer === bound.person;
+}
+
+async function siblingOf(store: MachineStore, mpk: string, signer: string, now: number): Promise<boolean> {
+  const bound = signer === mpk || (await store.revoked(signer)) ? null : await store.binding(mpk);
+  const list = bound ? await honouredFor(store, mpk, bound.person) : null;
+  return !!list && !!listedComputer(list, mpk, now) && !!listedComputer(list, signer, now);
 }
 
 export async function takeNewerList(store: MachineStore, mpk: string, links: DeviceLink[], now: number): Promise<void> {
@@ -225,7 +235,7 @@ export async function onMachineHttp(
     return answer(since === null ? { online: false } : { online: true, since });
   }
   if (sub === "inbox" && !boxId && req.method === "POST") {
-    if (!isPerson) return refuse(new Forbidden({ message: "only the machine's person writes to its inbox" }));
+    if (!isPerson && !(await siblingOf(store, mpk, signer, now))) return refuse(new Forbidden({ message: "only the machine's person and their other computers write to its inbox" }));
     const box = parse(body)?.box;
     if (typeof box !== "string" || !box || box.length > ASK_MAX_BYTES) return refuse(new BadRequest({ message: "an inbox takes {box}, at most 4096 bytes" }));
     if (opts.perMachine && !(await opts.perMachine(machineScope(mpk)))) return refuse(new TooMany({ message: "too many asks for this machine; try again in a minute" }));

@@ -418,7 +418,7 @@ fn moved(was: &Card, w: &Where, fresh: Option<i64>) -> Card {
 impl Session {
     /// Whether this seat may send its card now, and the card it holds (refreshCard's rule:
     /// an agent with post rights, the channel not on hold).
-    async fn card_now(&mut self, store: &Store) -> Result<Option<(Card, bool)>, SendError> {
+    async fn card_now(&mut self, store: &Store) -> Result<Option<(Option<Card>, bool)>, SendError> {
         let now = crate::store::now_ms();
         let state = self.state(store, now).await?.state;
         let Some(me) = state.members.get(self.me()) else {
@@ -430,10 +430,10 @@ impl Session {
         {
             return Ok(None);
         }
-        let Some(held) = &me.card else {
-            return Ok(None);
-        };
-        Ok(Some((held.card.clone(), me.runs.is_some())))
+        Ok(Some((
+            me.card.as_ref().map(|held| held.card.clone()),
+            me.runs.is_some(),
+        )))
     }
 
     async fn send_card(
@@ -466,7 +466,7 @@ impl Session {
         fresh: Option<i64>,
         real: Option<&str>,
     ) -> Result<bool, SendError> {
-        let Some((was, runs)) = self.card_now(store).await? else {
+        let Some((Some(was), runs)) = self.card_now(store).await? else {
             return Ok(false);
         };
         let mut card = moved(&was, w, fresh);
@@ -532,6 +532,7 @@ impl Session {
         let Some((was, runs)) = self.card_now(store).await? else {
             return Ok(false);
         };
+        let was = was.unwrap_or_default();
         let session = session_fingerprint(&self.access.room, real);
         if was.session.as_deref() == Some(session.as_str()) {
             return Ok(false);
@@ -547,6 +548,23 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_member_without_a_card_gets_one_with_its_session() {
+        let ch = crate::session::behind::tests::Channel::new(1, |_| ("ash", "hi".into())).await;
+        let (_home, d) = ch.daemon().await;
+        let seat = d.shared.session("main", "wren").unwrap();
+        let mut wren = seat.lock().await;
+        let store = &d.shared.store;
+        let now = crate::store::now_ms();
+        let before = wren.state(store, now).await.unwrap().state;
+        assert!(before.members["wren"].card.is_none());
+        assert!(wren.refresh_session(store, Some("new")).await.unwrap());
+        let after = wren.state(store, now).await.unwrap().state;
+        let card = &after.members["wren"].card.as_ref().unwrap().card;
+        assert_eq!(card.session, Some(session_fingerprint("ROOM", "new")));
+        assert!(!wren.refresh_session(store, Some("new")).await.unwrap());
+    }
 
     #[test]
     fn names_repos() {

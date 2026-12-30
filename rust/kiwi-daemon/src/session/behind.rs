@@ -575,6 +575,9 @@ pub(crate) mod tests {
             if path.contains("/info") {
                 return Some((200, json!({ "blobs": true })));
             }
+            if path.contains("/messages") && asked("since=").is_none() {
+                return Some((200, json!({ "seq": head + 1, "ts": 2_000 })));
+            }
             let since = asked("since=").unwrap_or(0);
             let limit = asked("limit=");
             if let Some(limit) = limit {
@@ -621,6 +624,18 @@ pub(crate) mod tests {
                         }
                     }
                     let text = String::from_utf8_lossy(&raw).to_string();
+                    let (head, sent) = text.split_once("\r\n\r\n").unwrap();
+                    let size = head
+                        .to_lowercase()
+                        .split_once("content-length:")
+                        .and_then(|(_, n)| n.lines().next()?.trim().parse::<usize>().ok());
+                    let mut left = size.unwrap_or(0).saturating_sub(sent.len());
+                    while left > 0 {
+                        match s.read(&mut chunk).await {
+                            Ok(n) if n > 0 => left = left.saturating_sub(n),
+                            _ => return,
+                        }
+                    }
                     let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
                     let mut first = true;
                     let (status, body) = loop {

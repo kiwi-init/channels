@@ -47,6 +47,8 @@ pub mod rekey;
 mod rekey_tests;
 pub mod relay;
 mod remote;
+mod remote_ask;
+mod remote_lead;
 pub mod runner_live;
 pub mod said;
 mod seat_turns;

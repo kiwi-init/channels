@@ -44,7 +44,8 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
-| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then keeps trying for 30 seconds and, if no connection to the relay succeeds, forgets it on this computer only; the relay may still list you, and coming back needs a new join code |
+| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then keeps trying for 30 seconds and, if no connection to the relay succeeds, forgets it on this computer only; the relay may still list you, and coming back needs a new join code. The owner's channel is never forgotten: `--here` sets it aside when its relay is gone or no longer has the channel, and keeps its keys and messages on this computer. It counts as gone after 30 seconds without one good answer, whether it is silent or answers with errors |
+| `kiwi channel restore NAME` | Bring back a channel that was set aside on this computer, with the keys it had. `kiwi channels` lists them. Its name stays taken until then, so a new channel gets another one |
 
 ## Specs and tasks
 
@@ -87,7 +88,7 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi remote on\|off\|status` | Let your other computers start agents here, in any folder. Off until you turn it on |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
-| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
+| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder`, `--on COMPUTER` for [another of your computers](devices.md#start-agents-on-another-computer) ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
 | `kiwi run` | Run a seat headless: one long-lived Claude Code, Codex or Gemini session, sent each new message or task as its next turn. `--harness`, `--model`, `--effort` ([Headless](loop.md#headless)) |
 | `kiwi up` | After a restart, bring every seat here back, in the idle tmux pane it ran in or one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |
