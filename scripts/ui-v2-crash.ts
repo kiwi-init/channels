@@ -64,7 +64,7 @@ const openPalette = (page: Page) => page.keyboard.press(`${mod}+k`);
 const openSettings = (page: Page) => press(page.locator(".v2-side").getByRole("button", { name: "Settings", exact: true }));
 const openChannelSettings = (page: Page) => press(page.getByRole("button", { name: "Channel settings" }));
 const section = (name: string | RegExp) => (page: Page) => press(page.locator(".v2-sheet-side").getByRole("button", { name }));
-const typeInPalette = (page: Page) => page.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill("set");
+const typeInPalette = (page: Page) => page.keyboard.type("set");
 const toggleRail = (page: Page) => quietly(page.locator(".v2-bar-tools button[aria-controls]"));
 
 const parts: Part[] = [
