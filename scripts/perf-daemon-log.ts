@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { heapStats } from "bun:jsc";
 import { benchArgs, claimWork } from "./perf-daemon-log-args.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const args = benchArgs(process.argv);
@@ -43,7 +44,7 @@ const home = join(WORK, "home");
 const data = join(WORK, "relay");
 mkdirSync(home);
 mkdirSync(data);
-process.env.KIWI_HOME = home;
+Object.assign(process.env, ownHome({ KIWI_HOME: home }));
 
 const { Channel } = await import("@kiwi/core/client.ts");
 const { generateIdentity } = await import("@kiwi/core/identity.ts");

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ownHome } from "../../test/kiwi-home.ts";
 
 type Reply = { id: number; ok: boolean; value?: unknown; error?: unknown };
 type Seat = { code?: string; creating?: true; access?: unknown };
@@ -88,7 +89,7 @@ async function probe(bun: string, kiwiJs: string, keysJs: string): Promise<void>
   const home = mkdtempSync(join(tmpdir(), "kiwi-probe-home-"));
   const data = join(home, "relay");
   const port = await freePort();
-  const env = { ...process.env, KIWI_HOME: home };
+  const env = ownHome({ ...process.env, KIWI_HOME: home });
   const onBun = bun.endsWith("/bun");
   const relayCmd = onBun ? [bun, kiwiJs, "relay"] : [process.execPath, join(import.meta.dir, "..", "..", "src", "relay", "bun.ts")];
   const relay = Bun.spawn([...relayCmd, "--port", String(port), "--hostname", "127.0.0.1", "--data", data, "--no-web"], { env, stdout: "pipe", stderr: "pipe" });

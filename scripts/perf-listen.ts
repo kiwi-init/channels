@@ -8,6 +8,7 @@ import { startRelay } from "../src/relay/bun.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { SOURCE_HOOKS_ENV } from "../src/hooks/source-hooks.ts";
 import { noteText, patiently, say, TEXTS } from "./perf-seed.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`One Claude seat's \`kiwi hook listen\` start, measured on a scratch relay and channel.
@@ -203,7 +204,7 @@ const cmd = (args: string[], profileDir?: string) => {
 function spawnKiwi(home: string, args: string[], extra: Record<string, string> = {}, stdin?: string, profileDir?: string) {
   return Bun.spawn(cmd(args, profileDir), {
     cwd: home,
-    env: {
+    env: ownHome({
       ...process.env,
       KIWI_HOME: home,
       KIWI_RELAY: relay,
@@ -215,7 +216,7 @@ function spawnKiwi(home: string, args: string[], extra: Record<string, string> =
       ...(profileDir && BIN ? { BUN_OPTIONS: `--cpu-prof --cpu-prof-dir ${profileDir}` } : {}),
       ...(process.env.PERF_CHILD_PROFILE ? { BUN_OPTIONS: `--cpu-prof --cpu-prof-dir ${process.env.PERF_CHILD_PROFILE}` } : {}),
       ...extra,
-    },
+    }),
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
@@ -273,7 +274,7 @@ async function setup() {
   if (!me) throw new Error("agent did not print its joined name");
   log(`joined as ${me}`);
 
-  process.env.KIWI_HOME = owner;
+  Object.assign(process.env, ownHome({ KIWI_HOME: owner }));
   process.env.KIWI_RELAY = relay;
   const seeder = await AgentSession.open("bench", loadConfig().channels["bench"]!, "boss");
   boss = seeder;
@@ -341,7 +342,7 @@ async function oneStart(profileDir?: string): Promise<Start> {
 async function hookRun(bin: string, event: "prompt" | "stop", expect: string | null): Promise<number> {
   const child = Bun.spawn([bin, "hook", event], {
     cwd: agent,
-    env: { ...process.env, KIWI_HOME: agent, KIWI_RELAY: relay, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "", KIWI_MODEL: "test-model", ...claudeEnv },
+    env: ownHome({ ...process.env, KIWI_HOME: agent, KIWI_RELAY: relay, CLAUDE_CONFIG_DIR: claudeDir, CLAUDE_PROJECT_DIR: "", KIWI_MODEL: "test-model", ...claudeEnv }),
     stdin: new TextEncoder().encode(input),
     stdout: "pipe",
     stderr: "pipe",

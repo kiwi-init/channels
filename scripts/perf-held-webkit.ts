@@ -12,6 +12,7 @@ import { approveSpec, firstRun, letIn, newChannel, view, writeBlock } from "./pe
 import { harnessDist } from "./ui-harness.ts";
 import { cliIn, say, SEEDED, seedChannel, TEXTS } from "./perf-seed.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const AGENTS = Number(process.env.PERF_AGENTS ?? 10);
 const TASKS = Number(process.env.PERF_TASKS ?? 600);
@@ -24,7 +25,7 @@ mkdirSync(OUT, { recursive: true });
 const data = mkdtempSync(join(tmpdir(), "kiwi-perf-held-"));
 const cli = cliIn(join(data, "cli"), "scale");
 mkdirSync(join(data, "relay"));
-process.env.KIWI_HOME = cli.home;
+Object.assign(process.env, ownHome({ KIWI_HOME: cli.home }));
 const { kiwi } = cli;
 const log = (...xs: unknown[]) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...xs);
 const later = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

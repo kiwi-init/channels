@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ownHome, PERSON_ENV, runsKiwi } from "./kiwi-home.ts";
@@ -15,6 +15,16 @@ test("a command gets the test's home under both names, whatever the session arou
   expect(ownHome({ KIWI_HOME: "/tmp/scratch" })).toEqual(both);
   expect(ownHome({ CHANNELS_HOME: "/tmp/scratch" })).toEqual(both);
   expect(process.env["CHANNELS_HOME"]).toBeUndefined();
+});
+
+test("every script that names a home gives it under both names", () => {
+  const scripts = join(import.meta.dir, "..", "scripts");
+  const named = readdirSync(scripts)
+    .filter((name) => name.endsWith(".ts"))
+    .map((name) => ({ name, text: readFileSync(join(scripts, name), "utf8") }))
+    .filter(({ text }) => /\bKIWI_HOME(: (?!undefined)| (\?\?)?= )/.test(text));
+  expect(named.length).toBeGreaterThan(20);
+  expect(named.filter(({ text }) => !text.includes("ownHome({") && !text.includes("CHANNELS_HOME: ")).map(({ name }) => name)).toEqual([]);
 });
 
 test("a command never starts in the person's own home", () => {
