@@ -262,6 +262,10 @@ fn is_ask(m: &Message) -> bool {
     m.kind == "ask" || m.kind == "blocking"
 }
 
+pub fn starts_after(base: Option<&FoldBase>) -> i64 {
+    base.map_or(-1, |b| b.n)
+}
+
 pub fn is_question(m: &Message) -> bool {
     is_ask(m) && m.permission().is_none()
 }
@@ -666,7 +670,7 @@ impl Cursor {
     ) -> Cursor {
         let now = 0;
         let from = given.cloned();
-        let after = from.as_ref().map_or(-1, |f| f.n);
+        let after = starts_after(given);
         let ahead = |since: i64| since >= after;
         let mut members: OMap<String, Member> = OMap::new();
         let signed: HashSet<String> = roster

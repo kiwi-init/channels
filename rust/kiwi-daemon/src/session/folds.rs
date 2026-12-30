@@ -1,6 +1,6 @@
 use super::rows::{Pool, Row};
 use kiwi_core::ChannelState;
-use kiwi_core::state::fold::is_question;
+use kiwi_core::state::fold::{is_question, starts_after};
 use kiwi_core::state::fold_on::OpenFold;
 use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
 use kiwi_core::wire::Message;
@@ -17,7 +17,7 @@ pub(super) struct Inputs<'a> {
 
 impl<'a> Inputs<'a> {
     fn split(&self) -> (Vec<&'a Message>, &'a [Message]) {
-        let floor = self.base.map_or(0, |b| b.n);
+        let floor = starts_after(self.base.map(|b| &**b));
         let at = self.messages.partition_point(|m| m.seq <= floor);
         let (below, above) = self.messages.split_at(at);
         (below.iter().filter(|m| is_question(m)).collect(), above)
@@ -309,6 +309,23 @@ mod tests {
         assert!(Arc::ptr_eq(&nothing_unread, &said_unread));
         assert!(!Arc::ptr_eq(&nothing_unread, &ask_unread));
         assert!(Arc::ptr_eq(&ask_unread, &look(&pool, &with(&all))));
+    }
+
+    #[test]
+    fn without_a_base_a_damaged_row_at_zero_parts_agents_too() {
+        let pool = Pool::default();
+        let (all, people) = (log(3), roster("post"));
+        let mut damaged = all.clone();
+        damaged.insert(0, message(0, json!({})));
+        let with = |messages| Inputs {
+            messages,
+            roster: &people,
+            rooms_floor: None,
+            guard_floor: None,
+            base: None,
+        };
+        let whole = look(&pool, &with(&all));
+        assert!(!Arc::ptr_eq(&whole, &look(&pool, &with(&damaged))));
     }
 
     #[test]
