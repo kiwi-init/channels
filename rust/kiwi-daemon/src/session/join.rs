@@ -13,7 +13,7 @@ use kiwi_proto::Identity;
 use kiwi_proto::crypto::{request_info, seal_to};
 use kiwi_proto::sas;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(1_000);
@@ -135,11 +135,7 @@ pub struct Joined {
     pub resumed: bool,
 }
 
-pub fn identity_path(home: &Path, room: &str, name: &str) -> PathBuf {
-    home.join("identities")
-        .join(crate::keys::safe(room))
-        .join(format!("{}.json", crate::keys::safe(name)))
-}
+pub use super::key_files::{identity_path, save_identity};
 
 /// identities.ts loadIdentity: the seat's key, made and saved when it has none.
 pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
@@ -154,19 +150,23 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         }
         return Ok((id, true));
     }
+    if let Some(path) = keys.identity_file(room, name) {
+        return Err(super::key_files::not_theirs(&path, name));
+    }
     let id = Identity::generate(name);
     save_identity(home, room, &id)?;
     Ok((id, false))
 }
 
-pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(id).map_err(|e| e.to_string())? + "\n";
-    crate::paths::write_private(&identity_path(home, room, &id.name), text.as_bytes())
-        .map_err(|e| format!("couldn't save {}'s key: {e}", id.name))
-}
-
-pub fn forget_identity(home: &Path, room: &str, name: &str) {
-    let _ = std::fs::remove_file(identity_path(home, room, name));
+/// Drops a key this join made. When the file holds another one by now, it stays.
+pub fn drop_made(home: &Path, room: &str, id: &Identity) {
+    let seat = super::people::SeatKey {
+        room: room.into(),
+        pk: id.pk.clone(),
+    };
+    let _ = crate::hooks::config::update(home, |cfg| {
+        super::key_files::drop_key(home, cfg, &id.name, &seat)
+    });
 }
 
 pub struct Pinned {
@@ -430,13 +430,13 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
             match st {
                 "denied" => {
                     if !had {
-                        forget_identity(home, room, name);
+                        drop_made(home, room, &id);
                     }
                     return Err("the owner denied this request".into());
                 }
                 "refused" => {
                     if !had {
-                        forget_identity(home, room, name);
+                        drop_made(home, room, &id);
                     }
                     let why = r.get("reason").and_then(Value::as_str).unwrap_or("invalid");
                     return Err(format!(
@@ -611,6 +611,26 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const ROOM: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_key_file_with_another_name_or_no_key_is_neither_used_nor_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let owner = serde_json::to_string(&Identity::generate("boss")).unwrap();
+        let path = identity_path(h, ROOM, "ash");
+        for text in [owner.as_str(), "{"] {
+            crate::paths::write_private(&path, text.as_bytes()).unwrap();
+            let why = load_identity(h, ROOM, "ash").unwrap_err();
+            assert!(why.contains("doesn't hold ash's key"), "{why}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        let (finch, existed) = load_identity(h, ROOM, "finch").unwrap();
+        assert!(!existed);
+        assert_eq!(
+            load_identity(h, ROOM, "finch").map(|(k, e)| (k.pk, e)),
+            Ok((finch.pk, true))
+        );
+    }
 
     fn wrap_for(owner: &Identity, room: &str, e: &str, member: &Identity, key: &str) -> String {
         let b = seal_to(

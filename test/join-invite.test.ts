@@ -237,8 +237,8 @@ test("a key kept in the older shared layout counts as an existing member: an inv
   expect(refused.exit).toBe(1);
   expect(refused.err).toContain("the owner's side refused this request");
   const kept = [join(home, "identities", access.roomId, "old-otter.json"), legacy].filter((f) => existsSync(f));
-  expect(kept).toHaveLength(1);
-  expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
+  expect(kept).toContain(legacy);
+  for (const f of kept) expect((JSON.parse(readFileSync(f, "utf8")) as { pk: string }).pk).toBe(old.pk);
 });
 
 test("a member whose key sits in the older shared layout resumes with --as, without a new request (#20527)", async () => {
@@ -287,8 +287,8 @@ test("the owner denying a request made with a key from the older shared layout k
   expect(denied.exit).toBe(1);
   expect(denied.err).toContain("the owner denied this request");
   const kept = [join(home, "identities", access.roomId, "kept-otter.json"), legacy].filter((f) => existsSync(f));
-  expect(kept).toHaveLength(1);
-  expect((JSON.parse(readFileSync(kept[0]!, "utf8")) as { pk: string }).pk).toBe(old.pk);
+  expect(kept).toContain(legacy);
+  for (const f of kept) expect((JSON.parse(readFileSync(f, "utf8")) as { pk: string }).pk).toBe(old.pk);
 });
 
 test("a bare join from a session with a proven seat resumes it while its key sits in the older shared layout (#20527)", async () => {

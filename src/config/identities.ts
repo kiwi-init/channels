@@ -1,30 +1,89 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
+import type { Config } from "./file.ts";
 import { home, safe, writePrivate } from "./paths.ts";
 
-export async function loadIdentity(name: string, roomId: string): Promise<Identity> {
-  const path = join(identityDir(roomId), `${safe(name)}.json`);
-  const legacy = join(home(), "identities", `${safe(name)}.json`);
-  if (!existsSync(path) && existsSync(legacy)) {
-    writePrivate(path, readFileSync(legacy, "utf8"));
-    rmSync(legacy, { force: true });
+const nobody: ReadonlySet<string> = new Set();
+
+const sharedPath = (name: string): string => join(home(), "identities", `${safe(name)}.json`);
+
+const keyPath = (name: string, roomId: string): string => join(identityDir(roomId), `${safe(name)}.json`);
+
+export const keyFileHere = (name: string, roomId: string): boolean => isThere(keyPath(name, roomId));
+
+const notTheirs = (path: string, name: string): Error => new Error(`${path} doesn't hold ${name}'s key, so it isn't used and nothing was changed`);
+
+const mayBeAKey = (path: string): Error => new Error(`couldn't read ${path}, which may be somebody's key, so nothing was changed`);
+
+function ownerKeys(cfg: Config): Set<string> {
+  const aside: unknown = cfg.aside ?? {};
+  if (typeof aside !== "object" || aside === null || Array.isArray(aside)) throw new Error("the channels set aside in config.json can't be read, so nothing was changed");
+  const owns = (c: unknown): string[] => (c && typeof c === "object" && "ownerPk" in c && typeof c.ownerPk === "string" ? [c.ownerPk] : []);
+  return new Set([...Object.values(cfg.channels), ...Object.values(aside)].flatMap(owns));
+}
+
+function holds(name: string, seat: SeatKey, owners: ReadonlySet<string>): boolean {
+  const path = keyPath(name, seat.roomId);
+  if (!isThere(path)) return false;
+  const held = heldAt(path);
+  if (!held?.pk) throw mayBeAKey(path);
+  if (held.pk !== seat.pk) throw new Error(`${name}'s key in this channel is no longer the one it was when this began, so nothing was changed`);
+  if (held.name !== name) throw notTheirs(path, name);
+  if (owners.has(held.pk)) throw new Error(`${name}'s key owns a channel on this computer, so it stays and nothing was changed`);
+  return true;
+}
+
+function changeKey(name: string, roomId: string, was: string | null, next: Identity | null, owners: ReadonlySet<string>): boolean {
+  const path = keyPath(name, roomId);
+  if (was === null && isThere(path)) throw new Error(`this computer already has a key named ${name} in this channel`);
+  const found = was !== null && holds(name, { roomId, pk: was }, next?.pk === was ? nobody : owners);
+  if (next) writePrivate(path, JSON.stringify(next, null, 2) + "\n");
+  else if (found) rmSync(path);
+  return found;
+}
+
+export const keyStill = (cfg: Config, name: string, seat: SeatKey): boolean => holds(name, seat, ownerKeys(cfg));
+
+export const dropKey = (cfg: Config, name: string, seat: SeatKey): boolean => changeKey(name, seat.roomId, seat.pk, null, ownerKeys(cfg));
+
+export const swapKey = (cfg: Config, seat: SeatKey, next: Identity): boolean => changeKey(next.name, seat.roomId, seat.pk, next, ownerKeys(cfg));
+
+export function dropRoomKeys(cfg: Config, roomId: string, closedBy?: string): void {
+  const { held, unread } = keysIn(roomId);
+  if (unread[0]) throw mayBeAKey(unread[0]);
+  const owners = ownerKeys(cfg);
+  if (closedBy) owners.delete(closedBy);
+  for (const k of held) {
+    if (!k.pk) throw mayBeAKey(keyPath(k.name, roomId));
+    if (owners.has(k.pk)) throw new Error(`${k.name}'s key owns a channel on this computer, so it stays and nothing was changed`);
   }
-  if (existsSync(path)) {
-    const stored = JSON.parse(readFileSync(path, "utf8")) as Identity;
+  rmSync(identityDir(roomId), { recursive: true, force: true });
+}
+
+function readKey(path: string, name: string): Identity {
+  const stored = JSON.parse(readFileSync(path, "utf8")) as Identity;
+  if (stored?.name !== name) throw notTheirs(path, name);
+  return stored;
+}
+
+export const keyOfFile = (name: string, roomId: string): Identity => readKey(keyPath(name, roomId), name);
+
+export async function loadIdentity(name: string, roomId: string): Promise<Identity> {
+  if (keyFileHere(name, roomId)) {
+    const stored = keyOfFile(name, roomId);
     const id = await withExchangeKey(stored);
-    if (id !== stored) writePrivate(path, JSON.stringify(id, null, 2) + "\n");
+    if (id !== stored) changeKey(name, roomId, stored.pk, id, nobody);
     return id;
   }
-  const id = await generateIdentity(name);
-  writePrivate(path, JSON.stringify(id, null, 2) + "\n");
+  const shared = sharedPath(name);
+  const id = await (isThere(shared) ? withExchangeKey(readKey(shared, name)) : generateIdentity(name));
+  saveIdentity(id, roomId);
   return id;
 }
 
 export function saveIdentity(id: Identity, roomId: string): void {
-  const path = join(identityDir(roomId), `${safe(id.name)}.json`);
-  if (existsSync(path)) throw new Error(`this computer already has a key named ${id.name} in this channel`);
-  writePrivate(path, JSON.stringify(id, null, 2) + "\n");
+  changeKey(id.name, roomId, null, id, nobody);
 }
 
 export function identityDir(roomId: string): string {
@@ -32,20 +91,16 @@ export function identityDir(roomId: string): string {
 }
 
 export function hasIdentity(name: string, roomId: string): boolean {
-  return existsSync(join(identityDir(roomId), `${safe(name)}.json`)) || existsSync(join(home(), "identities", `${safe(name)}.json`));
+  return keyFileHere(name, roomId) || existsSync(sharedPath(name));
 }
 
 export function savedIdentityKey(name: string, roomId: string): string | null {
   try {
-    const record: unknown = JSON.parse(readFileSync(join(identityDir(roomId), `${safe(name)}.json`), "utf8"));
+    const record: unknown = JSON.parse(readFileSync(keyPath(name, roomId), "utf8"));
     return record && typeof record === "object" && "pk" in record && typeof record.pk === "string" ? record.pk : null;
   } catch {
     return null;
   }
-}
-
-export function forgetIdentity(name: string, roomId: string): void {
-  rmSync(join(identityDir(roomId), `${safe(name)}.json`), { force: true });
 }
 
 export interface SeatKey {
@@ -95,15 +150,6 @@ export function keysIn(roomId: string): Keys {
   return keys;
 }
 
-export function heldStill(name: string, seat: SeatKey, alias: string): string | null {
-  const path = join(identityDir(seat.roomId), `${safe(name)}.json`);
-  if (!isThere(path)) return null;
-  const pk = heldAt(path)?.pk;
-  if (!pk) throw new Error(`couldn't read ${path}, which may be somebody's key, so nothing was forgotten`);
-  if (pk !== seat.pk) throw new Error(`${name}'s key in "${alias}" is no longer the one it was when this began, so nothing was forgotten`);
-  return path;
-}
-
 export const identitiesIn = (roomId: string): string[] => keysIn(roomId).names;
 
 export const seatHere = (roomId: string): boolean => existsSync(identityDir(roomId)) && readdirSync(identityDir(roomId)).some((f) => f.endsWith(".json"));
@@ -123,8 +169,4 @@ export function identitiesNear(roomId: string): string[] {
         .filter((n): n is string => !!n)
     : [];
   return [...new Set([...identitiesIn(roomId), ...legacy])];
-}
-
-export function forgetIdentities(roomId: string): void {
-  rmSync(identityDir(roomId), { recursive: true, force: true });
 }

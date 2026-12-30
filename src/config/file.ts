@@ -100,7 +100,7 @@ export interface Config {
   channels: Record<string, ChannelConfig>;
   aside?: unknown;
   pending?: Record<string, PendingJoin>;
-  asking?: Record<string, { as: string; at: number }>;
+  asking?: Record<string, { as: string; at: number; pk?: string }>;
   bindings?: Record<string, SeatRecord | SeatRecord[]>;
   taken?: SeatTaken[];
   took?: SeatTook[];

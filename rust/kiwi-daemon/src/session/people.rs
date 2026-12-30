@@ -3,6 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
+use super::key_files::{drop_key, key_still};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -44,10 +45,7 @@ pub enum Leaving {
     NotReached(Unreachable),
 }
 
-/// identities.ts identityDir.
-pub fn identity_dir(home: &Path, room: &str) -> PathBuf {
-    home.join("identities").join(safe(room))
-}
+pub use super::key_files::identity_dir;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Keys {
@@ -61,12 +59,12 @@ pub struct SeatKey {
     pub pk: String,
 }
 
-struct Held {
-    name: String,
-    pk: Option<String>,
+pub struct Held {
+    pub name: String,
+    pub pk: Option<String>,
 }
 
-fn held_at(path: &Path) -> Option<Held> {
+pub fn held_at(path: &Path) -> Option<Held> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     let part = |k: &str| {
         v.get(k)
@@ -80,7 +78,7 @@ fn held_at(path: &Path) -> Option<Held> {
     })
 }
 
-fn held_in(home: &Path, room: &str) -> (Vec<Held>, Vec<PathBuf>) {
+pub fn held_in(home: &Path, room: &str) -> (Vec<Held>, Vec<PathBuf>) {
     let at = identity_dir(home, room);
     let dir = match std::fs::read_dir(&at) {
         Ok(dir) => dir,
@@ -317,21 +315,29 @@ fn docs_dir(home: &Path, room: &str) -> PathBuf {
 pub const PRIVATE_LEFT: &str =
     "Some older private messages from this channel are still on this computer, set aside.";
 
-fn drop_channel(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: &mut Deleting) {
-    let room = cfg
-        .get_mut("channels")
-        .and_then(Value::as_object_mut)
-        .and_then(|chs| chs.shift_remove(alias))
-        .and_then(|c| Some(c.get("roomId")?.as_str()?.to_string()));
+fn drop_channel(
+    home: &Path,
+    store: &Store,
+    cfg: &mut Config,
+    alias: &str,
+    files: &mut Deleting,
+) -> Result<(), String> {
+    let room = config::channel(cfg, alias)
+        .and_then(|c| config::s(c, "roomId"))
+        .map(str::to_string);
+    if let Some(room) = room {
+        super::key_files::drop_room_keys(home, cfg, &room)?;
+    }
+    if let Some(chs) = cfg.get_mut("channels").and_then(Value::as_object_mut) {
+        chs.shift_remove(alias);
+    }
     if cfg.get("default").and_then(Value::as_str) == Some(alias) {
         cfg.shift_remove("default");
     }
     drop_seats(cfg, |b| config::alias(b) == alias);
-    if let Some(room) = room {
-        files.dir(&identity_dir(home, &room));
-    }
     files.dir(&cursor_dir(home, alias));
     store.drop_waits(alias, None);
+    Ok(())
 }
 
 fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bool {
@@ -347,27 +353,6 @@ fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bo
     files.dir(&home.join("cache").join(format!("{}.blobs", safe(room))));
     files.dir(&docs_dir(home, room));
     kept
-}
-
-fn key_path(home: &Path, room: &str, name: &str) -> PathBuf {
-    identity_dir(home, room).join(format!("{}.json", safe(name)))
-}
-
-fn still_held(path: &Path, alias: &str, name: &str, seat: &SeatKey) -> Result<bool, String> {
-    let so = "nothing was forgotten";
-    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
-        return Ok(false);
-    }
-    match held_at(path).and_then(|k| k.pk) {
-        None => Err(format!(
-            "couldn't read {}, which may be somebody's key, so {so}",
-            path.display()
-        )),
-        Some(pk) if pk != seat.pk => Err(format!(
-            "{name}'s key in \"{alias}\" is no longer the one it was when this began, so {so}"
-        )),
-        Some(_) => Ok(true),
-    }
 }
 
 fn drop_member(
@@ -387,12 +372,7 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
-    let path = key_path(home, room, name);
-    if still_held(&path, alias, name, seat)? {
-        let mut deleting = Deleting::default();
-        deleting.file(&path);
-        deleting.all_gone().map_err(|e| format!("{e}, so {so}"))?;
-    }
+    drop_key(home, cfg, name, seat)?;
     let cursor = cursor_dir(home, alias).join(safe(name));
     files.file(&cursor);
     files.file(&PathBuf::from(format!("{}.seen", cursor.display())));
@@ -407,7 +387,7 @@ fn drop_member(
         .cloned()
         .collect();
     if held.is_empty() && unread.is_empty() {
-        drop_channel(home, store, cfg, alias, files);
+        drop_channel(home, store, cfg, alias, files)?;
         return Ok(true);
     }
     drop_seats(cfg, |b| {
@@ -480,10 +460,8 @@ pub fn forget_gone(
             _ if owns => Ok(Forgot::OwnerStays),
             OwnerKey::Named(owner) if owner == name => Ok(Forgot::OwnerStays),
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
-            OwnerKey::NotHere
-                if closed && still_held(&key_path(home, &seat.room, name), alias, name, seat)? =>
-            {
-                drop_channel(home, store, cfg, alias, &mut files);
+            OwnerKey::NotHere if closed && key_still(home, cfg, name, seat)? => {
+                drop_channel(home, store, cfg, alias, &mut files)?;
                 whole = true;
                 Ok(Forgot::Channel(false))
             }
@@ -802,7 +780,7 @@ mod tests {
         std::fs::remove_file(&key).unwrap();
         std::fs::create_dir(&key).unwrap();
         let why = forget_member(h, &store, "Main", "ash", &ash()).unwrap_err();
-        assert!(why.ends_with("so nothing was forgotten"), "{why}");
+        assert!(why.ends_with("so nothing was changed"), "{why}");
         assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
     }
 

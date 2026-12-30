@@ -24,7 +24,8 @@ use crate::hooks::procs::{self, Env, Tree};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
-use crate::session::people::is_aside;
+use crate::session::key_files::{add_key, drop_key, is_there, key_still, not_theirs, swap_key};
+use crate::session::people::{SeatKey, is_aside};
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
@@ -518,7 +519,7 @@ fn has_identity(home: &Path, room: &str, name: &str) -> bool {
     crate::keys::ProtoKeys {
         home: home.to_path_buf(),
     }
-    .identity(room, name)
+    .identity_file(room, name)
     .is_some()
 }
 
@@ -1211,18 +1212,16 @@ async fn join_code(
         )));
     }
     let invite_path = explicit.is_none() && Some(&name) == invited_as.as_ref();
-    let owns_pending = invite_path
-        && asker.is_some()
-        && config::load(home)
-            .ok()
-            .and_then(|c| {
-                asking_of(&c, now_ms())
-                    .get(&asking_key)
-                    .and_then(as_of)
-                    .map(str::to_string)
-            })
-            .as_deref()
-            == Some(name.as_str());
+    let pending = (invite_path && asker.is_some())
+        .then(|| config::load(home).ok())
+        .flatten()
+        .and_then(|c| asking_of(&c, now_ms()).get(&asking_key).cloned())
+        .filter(|a| as_of(a) == Some(name.as_str()));
+    let owns_pending = pending.is_some();
+    let pending_pk = pending
+        .as_ref()
+        .and_then(|a| a.get("pk"))
+        .and_then(Value::as_str);
     let invited_member = invite_path && has_identity(home, &room, &name);
     if invited_member
         && !owns_pending
@@ -1340,8 +1339,28 @@ async fn join_code(
             }
         }
     };
-    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
+    let (mut id, existed) = j::load_identity(home, &room, &name).map_err(|e| {
+        done_asking();
+        die(e)
+    })?;
     let mut created = !existed;
+    let note_made = |id: &Identity| {
+        if !invite_path {
+            return;
+        }
+        let _ = config::update(home, |cfg| {
+            if let Some(a) = cfg
+                .get_mut("asking")
+                .and_then(|a| a.get_mut(&asking_key))
+                .filter(|a| as_of(a) == Some(id.name.as_str()))
+            {
+                a["pk"] = json!(id.pk);
+            }
+        });
+    };
+    if created {
+        note_made(&id);
+    }
     let unpinned = model == "default";
     let harness = detect_harness(&w.env, who, &w.host);
     let detected = Detected::here(w.env.clone(), Some(cwd.to_path_buf()), harness).await;
@@ -1400,13 +1419,9 @@ async fn join_code(
             }
         };
     let forget_our_key = |id: &Identity, created: bool| {
-        let still = crate::keys::ProtoKeys {
-            home: home.to_path_buf(),
-        }
-        .identity(&room, &name)
-        .is_some_and(|k| k.pk == id.pk);
-        if (created || owns_pending) && still {
-            j::forget_identity(home, &room, &name);
+        let made = created || (owns_pending && pending_pk == Some(id.pk.as_str()));
+        if made && id.pk != pinned.owner_pk {
+            j::drop_made(home, &room, id);
         }
     };
     let mut admitted: Option<(i64, Map<String, Value>, bool)> = None;
@@ -1456,9 +1471,23 @@ async fn join_code(
         let req = match asked {
             Ok(r) => r,
             Err(e) if out_for_good(&e) => {
-                j::forget_identity(home, &room, &name);
-                id = j::load_identity(home, &room, &name).map_err(die)?.0;
+                if id.pk == pinned.owner_pk {
+                    return Err(die(format!(
+                        "{}. {name}'s key owns this channel, so it stays and no new one was made",
+                        e.text()
+                    )));
+                }
+                let next = Identity::generate(&name);
+                let seat = SeatKey {
+                    room: room.clone(),
+                    pk: id.pk.clone(),
+                };
+                config::update(home, |cfg| swap_key(home, cfg, &seat, &next))
+                    .and_then(|swapped| swapped)
+                    .map_err(die)?;
+                id = next;
                 created = true;
+                note_made(&id);
                 request_join(
                     home,
                     &relay,
@@ -1638,7 +1667,7 @@ async fn join_code(
             .find(|m| m.active && m.pk == id.pk && !m.name.starts_with("unverified-"))
         {
             if me.name != name {
-                rename_key(home, &room, &id, &name, &me.name).map_err(die)?;
+                rename_key(home, &room, &id, &me.name).map_err(die)?;
                 id = Identity {
                     name: me.name.clone(),
                     ..id
@@ -1858,56 +1887,58 @@ pub(crate) fn join_slack_ms(env: &Env) -> i64 {
 }
 
 /// join.ts renameKey: the key this join made, kept under the name the owner let in.
-fn rename_key(home: &Path, room: &str, id: &Identity, from: &str, to: &str) -> Result<(), String> {
-    let names = crate::session::people::identities_in(home, room);
+fn rename_key(home: &Path, room: &str, id: &Identity, to: &str) -> Result<(), String> {
     let keys = crate::keys::ProtoKeys {
         home: home.to_path_buf(),
     };
-    let ours: Vec<String> = names
-        .iter()
-        .filter(|n| keys.identity(room, n).is_some_and(|k| k.pk == id.pk))
-        .cloned()
-        .collect();
-    if names.iter().any(|n| n == to) && !ours.iter().any(|n| n == to) {
-        if let Some(other) = keys.identity(room, to) {
+    let seat = |pk: &str| SeatKey {
+        room: room.into(),
+        pk: pk.into(),
+    };
+    let named = |name: &str, id: Identity| Identity {
+        name: name.into(),
+        ..id
+    };
+    config::update(home, |cfg| {
+        let names = crate::session::people::identities_in(home, room);
+        let mine = seat(&id.pk);
+        let ours: Vec<&String> = names
+            .iter()
+            .filter(|n| keys.identity(room, n).is_some_and(|k| k.pk == id.pk))
+            .collect();
+        for n in &ours {
+            key_still(home, cfg, n, &mine)?;
+        }
+        let taken = !ours.iter().any(|n| *n == to);
+        let path = j::identity_path(home, room, to);
+        if taken && is_there(&path) {
+            let other = keys
+                .identity(room, to)
+                .ok_or_else(|| not_theirs(&path, to))?;
+            let theirs = seat(&other.pk);
+            key_still(home, cfg, to, &theirs)?;
             let aside = kiwi_core::handles::free_agent_name(to, &names);
-            j::save_identity(
-                home,
-                room,
-                &Identity {
-                    name: aside.clone(),
-                    ..other
-                },
-            )?;
-            j::forget_identity(home, room, to);
+            add_key(home, room, &named(&aside, other))?;
+            drop_key(home, cfg, to, &theirs)?;
             let room_p = format!("{room} ");
-            config::update(home, |cfg| {
-                if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
-                    for (k, v) in a.iter_mut() {
-                        if k.starts_with(&room_p) && as_of(v) == Some(to) {
-                            v["as"] = json!(aside);
-                        }
+            if let Some(a) = cfg.get_mut("asking").and_then(Value::as_object_mut) {
+                for (k, v) in a.iter_mut() {
+                    if k.starts_with(&room_p) && as_of(v) == Some(to) {
+                        v["as"] = json!(aside);
                     }
                 }
-            })?;
+            }
         }
-    }
-    if !ours.iter().any(|n| n == to) {
-        j::save_identity(
-            home,
-            room,
-            &Identity {
-                name: to.to_string(),
-                ..id.clone()
-            },
-        )?;
-    }
-    for n in ours.iter().chain(std::iter::once(&from.to_string())) {
-        if n != to {
-            j::forget_identity(home, room, n);
+        if taken {
+            add_key(home, room, &named(to, id.clone()))?;
         }
-    }
-    Ok(())
+        for n in ours {
+            if n != to {
+                drop_key(home, cfg, n, &mine)?;
+            }
+        }
+        Ok(())
+    })?
 }
 
 /// info.ts title: the owner-signed channel title, when the channel has one.

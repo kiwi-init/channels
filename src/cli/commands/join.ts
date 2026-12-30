@@ -10,8 +10,9 @@ import * as Option from "effect/Option";
 import { openSession } from "../../agent.ts";
 import { Channel, keepHeld, RelayError, type JoinStatus, type JoinWatch } from "@kiwi/core/client.ts";
 import { Cursor, isAside, Keystore, loadConfig, type Config } from "../../config.ts";
+import { dropKey, keyFileHere, keyOfFile, keyStill, savedIdentityKey, saveIdentity, swapKey } from "../../config/identities.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
-import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
+import { decodeJoinCode, ownerFingerprint, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
 import { freeHandle } from "@kiwi/core/handles.ts";
 import { canonicalHarness, baseName, legacyRejoins, provenSeat, rejoinSeat, seatsNear, shellKey, tooBroad, upgradeLegacySeat } from "../../seats.ts";
@@ -19,7 +20,7 @@ import { liveListeners, refreshListeners } from "../../hooks/listeners.ts";
 import { asOption, channelOption } from "@kiwi/core/wake.ts";
 import { cardLine, charterLines, holdLine, leadLine, parseDuration } from "@kiwi/core/format.ts";
 import { canPost, SCOPES } from "@kiwi/core/scopes.ts";
-import { fingerprint } from "@kiwi/core/identity.ts";
+import { fingerprint, generateIdentity } from "@kiwi/core/identity.ts";
 import { humanOf } from "@kiwi/core/state.ts";
 import { kimiSessionHere } from "../../kimi-server.ts";
 import { computerClaimFor } from "../../machine.ts";
@@ -227,7 +228,8 @@ export const joinCommands: Record<string, Command> = {
       });
       if (name === OWNER_NAME) return yield* die(`"${OWNER_NAME}" is reserved for the channel owner; pick an agent name with --as`);
       const invitePath = !explicit && name === invitedAs;
-      const ownsPending = invitePath && asker !== null && (yield* keys.config).asking?.[askingKey]?.as === name;
+      const pending = invitePath && asker !== null ? (yield* keys.config).asking?.[askingKey] : undefined;
+      const ownsPending = pending?.as === name;
       const invitedMember = invitePath && (yield* keys.hasIdentity(name, roomId));
       if (invitedMember && !ownsPending && !seatsNear(process.cwd()).some((b) => b.as === name && channels[b.alias]?.roomId === roomId && provenSeat(b, who)))
         return yield* die(
@@ -275,6 +277,11 @@ export const joinCommands: Record<string, Command> = {
       const pin = opt.persona === undefined ? undefined : yield* tokenRead(opt.persona, MAX_PIN, (t) => pinFits(t, decodeJoinCode(code)), doneAsking);
       let created = !(yield* keys.hasIdentity(name, roomId));
       let id = yield* keys.identity(name, roomId);
+      const noteMade = keys.update((c) => {
+        const a = invitePath ? c.asking?.[askingKey] : undefined;
+        if (a?.as === name) a.pk = id.pk;
+      });
+      if (created) yield* noteMade;
       const known = model === UNPINNED_MODEL ? {} : { model };
       const detected = detectCard();
       const started = canonicalHarness(opt.harness?.trim().toLowerCase() || process.env.KIWI_HARNESS?.trim().toLowerCase());
@@ -285,22 +292,24 @@ export const joinCommands: Record<string, Command> = {
       const renameKey = (to: string) =>
         Effect.gen(function* () {
           const names = yield* keys.identitiesIn(roomId);
-          const ours: string[] = [];
-          for (const n of names) if ((yield* keys.identity(n, roomId)).pk === id.pk) ours.push(n);
-          if (names.includes(to) && !ours.includes(to)) {
-            const other = yield* keys.identity(to, roomId);
-            const aside = freeAgentName(
-              to,
-              names.map((n) => ({ name: n })),
-            );
-            yield* keys.saveIdentity({ ...other, name: aside }, roomId);
-            yield* keys.forgetIdentity(to, roomId);
-            yield* keys.update((c) => {
+          const ours = names.filter((n) => savedIdentityKey(n, roomId) === id.pk);
+          yield* keys.update((c) => {
+            for (const n of ours) keyStill(c, n, { roomId, pk: id.pk });
+            if (keyFileHere(to, roomId) && !ours.includes(to)) {
+              const other = keyOfFile(to, roomId);
+              const seat = { roomId, pk: other.pk };
+              keyStill(c, to, seat);
+              const aside = freeAgentName(
+                to,
+                names.map((n) => ({ name: n })),
+              );
+              saveIdentity({ ...other, name: aside }, roomId);
+              dropKey(c, to, seat);
               for (const [k, a] of Object.entries(c.asking ?? {})) if (k.startsWith(`${roomId} `) && a.as === to) c.asking![k] = { ...a, as: aside };
-            });
-          }
-          if (!ours.includes(to)) yield* keys.saveIdentity({ ...id, name: to }, roomId);
-          for (const n of ours) if (n !== to) yield* keys.forgetIdentity(n, roomId);
+            }
+            if (!ours.includes(to)) saveIdentity({ ...id, name: to }, roomId);
+            for (const n of ours) if (n !== to) dropKey(c, n, { roomId, pk: id.pk });
+          });
           id = { ...id, name: to };
           name = to;
         });
@@ -364,9 +373,13 @@ export const joinCommands: Record<string, Command> = {
       const wait = opt.timeout ?? "30m";
       const deadline = startedAt + parseDuration(wait) * 1000;
       let shown: string | null = null;
+      const ownsChannel = Effect.promise(async () => (await ownerFingerprint(id.pk)) === decodeJoinCode(code).ownerFp);
       const forgetOurKey = Effect.gen(function* () {
-        const stillOurs = (yield* keys.identitiesIn(roomId)).includes(name) && (yield* keys.identity(name, roomId)).pk === id.pk;
-        if ((created || ownsPending) && stillOurs) yield* keys.forgetIdentity(name, roomId);
+        const made = created || (ownsPending && pending?.pk === id.pk);
+        if (!made || savedIdentityKey(name, roomId) !== id.pk || (yield* ownsChannel)) return;
+        yield* keys.update((c) => {
+          dropKey(c, name, { roomId, pk: id.pk });
+        });
       });
       const admission = Effect.gen(function* () {
         if (hadKey) {
@@ -381,11 +394,16 @@ export const joinCommands: Record<string, Command> = {
         }
         const claims = () => Effect.promise(async () => ({ ...(await computerClaimFor(roomId, id.pk)), card, ...(pin ? { pin } : {}), ...(invite ? { invite } : {}) }));
         const req = yield* Channel.fx.requestJoin(relay, code, id, info, yield* claims()).pipe(
-          Effect.catchIf(outForGood, () =>
+          Effect.catchIf(outForGood, (err) =>
             Effect.gen(function* () {
-              yield* keys.forgetIdentity(name, roomId);
-              id = yield* keys.identity(name, roomId);
+              if (yield* ownsChannel) return yield* die(`${err.message}. ${name}'s key owns this channel, so it stays and no new one was made`);
+              const next = yield* Effect.promise(() => generateIdentity(name));
+              yield* keys.update((c) => {
+                swapKey(c, { roomId, pk: id.pk }, next);
+              });
+              id = next;
               created = true;
+              yield* noteMade;
               return yield* Channel.fx.requestJoin(relay, code, id, info, yield* claims());
             }),
           ),

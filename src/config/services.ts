@@ -25,7 +25,7 @@ import {
 } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys, type SeatKey } from "./identities.ts";
+import { hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, type Keys, type SeatKey } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
 import { forgetGone, type Forgotten } from "./aside.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
@@ -39,9 +39,6 @@ export interface KeystoreApi {
   readonly identitiesIn: (roomId: string) => Effect.Effect<string[]>;
   readonly hasIdentity: (name: string, roomId: string) => Effect.Effect<boolean>;
   readonly identitiesNear: (roomId: string) => Effect.Effect<string[]>;
-  readonly forgetIdentity: (name: string, roomId: string) => Effect.Effect<void>;
-  readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
-  readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
   readonly forgetMember: (alias: string, name: string, seat: SeatKey) => Effect.Effect<boolean>;
   readonly wipeChannel: (alias: string, roomId: string) => Effect.Effect<boolean>;
@@ -85,9 +82,6 @@ const fileKeystore: KeystoreApi = {
   identitiesIn: (roomId) => Effect.sync(() => identitiesIn(roomId)),
   hasIdentity: (name, roomId) => Effect.sync(() => hasIdentity(name, roomId)),
   identitiesNear: (roomId) => Effect.sync(() => identitiesNear(roomId)),
-  forgetIdentity: (name, roomId) => Effect.sync(() => forgetIdentity(name, roomId)),
-  saveIdentity: (id, roomId) => Effect.sync(() => saveIdentity(id, roomId)),
-  forgetIdentities: (roomId) => Effect.sync(() => forgetIdentities(roomId)),
   saveAccess: (alias, access) => Effect.sync(() => saveAccess(alias, access)),
   forgetMember: (alias, name, seat) => Effect.sync(() => forgetMember(alias, name, seat)),
   wipeChannel: (alias, roomId) => Effect.sync(() => wipeChannel(alias, roomId)),
