@@ -1,16 +1,14 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type BrowserContext, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName } from "./perf-ui.ts";
+import { chatOpen, composer, newChat, openApp, ownName, type Kiwi } from "./drive-app.ts";
 import { inOrder } from "./doc-oracle.ts";
 import { pageErrors } from "./page-errors.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const num = (name: string, fallback: number): number => Number(arg(name) ?? fallback);
 const DIST = harnessDist(arg("dist"));
@@ -18,7 +16,6 @@ const ENGINE = process.argv.includes("--chromium") ? "chromium" : "webkit";
 const SEED = num("seed", Math.floor(Math.random() * 2 ** 31));
 const STEPS = num("steps", 200);
 const WINDOWS = num("windows", 3);
-const AGENTS = num("agents", 2);
 const MAX_LAG = num("max-lag", 2000);
 const KEY_MIN = num("key-min", 5);
 const KEY_MAX = num("key-max", 10);
@@ -44,23 +41,7 @@ const LETTERS = "abcdefghijklmnopqrstuvwxyz      ";
 const word = (n: number): string => Array.from({ length: n }, () => pick([...LETTERS])).join("");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-fuzz-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-for (const opener of ["open", "xdg-open"]) {
-  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(cli, "bin", opener), 0o755);
-}
-const cliEnv = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-
-const kiwi = (args: string[]): Promise<string> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args.join(" ").slice(0, 60)} exited ${code}: ${out.trim().split("\n").pop()}`)))));
-};
 
 const trace: string[] = [];
 const LIVE = process.argv.includes("--live");
@@ -204,17 +185,9 @@ async function windowOf(label: string, from?: BrowserContext): Promise<Win> {
     },
     { observers: false },
   );
-  await page.goto(BASE);
-  if (!from) {
-    await firstRun(page);
-    me = await ownName(page);
-  }
+  await openApp(page, BASE);
+  if (!from) me = await ownName(page);
   return { label, page, lag, want: "", sent: [] };
-}
-
-async function general(w: Win): Promise<void> {
-  await w.page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
-  await w.page.locator(".thread-doc").first().waitFor({ state: "attached", timeout: 30000 });
 }
 
 let failed: string | null = null;
@@ -400,30 +373,24 @@ function nextOp(): Op {
 
 let agentsOn = true;
 let live = true;
-const traffic = new Map<string, { sends: number; edits: number }>();
-async function agent(name: string): Promise<void> {
-  const did = { sends: 0, edits: 0 };
-  traffic.set(name, did);
-  const refused = (what: string) => (e: unknown) => void (agentsOn && errors.push(`${name} ${what}: ${String(e)}`));
+let agentSends = 0;
+async function agent(kiwi: Kiwi): Promise<void> {
+  const refused = (what: string) => (e: unknown) => void (agentsOn && errors.push(`bot ${what}: ${String(e)}`));
   let n = 0;
   while (agentsOn) {
     n++;
-    const sent = await kiwi(["-c", "fuzz", "--as", name, "send", "--to", "#general", `${name} line ${n}: building`]).catch(refused("send"));
+    const sent = await kiwi(["-c", "fuzz", "--as", "bot", "send", "--to", "#general", `bot line ${n}: building`]).catch(refused("send"));
     const seq = sent ? /#(\d+)/.exec(sent)?.[1] : undefined;
-    if (sent && !seq && agentsOn) errors.push(`${name} send said no #seq: ${JSON.stringify(sent.trim())}`);
-    if (seq) did.sends++;
+    if (sent && !seq && agentsOn) errors.push(`bot send said no #seq: ${JSON.stringify(sent.trim())}`);
+    if (seq) agentSends++;
     for (let k = 1; seq && agentsOn && k <= 3; k++) {
-      const edited = await kiwi(["-c", "fuzz", "--as", name, "edit", seq, `${name} line ${n}: building, step ${k} of 3`]).then(
-        () => true,
-        (e: unknown) => (refused("edit")(e), false),
-      );
-      if (edited) did.edits++;
+      await kiwi(["-c", "fuzz", "--as", "bot", "edit", seq, `bot line ${n}: building, step ${k} of 3`]).catch(refused("edit"));
     }
   }
 }
 
-async function docText(): Promise<string> {
-  return kiwi(["-c", "fuzz", "--as", "bot1", "show", "general"]);
+async function docText(kiwi: Kiwi): Promise<string> {
+  return kiwi(["-c", "fuzz", "--as", "bot", "show", "general"]);
 }
 
 async function dump(w: Win): Promise<string> {
@@ -444,21 +411,15 @@ async function shown(w: Win): Promise<string[]> {
   );
 }
 
-console.log(`seed ${SEED}: ${WINDOWS} windows of one person + ${AGENTS} agents, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
+console.log(`seed ${SEED}: ${WINDOWS} windows of one person + the orchestrator, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
 const wins: Win[] = [];
 try {
   const first = await windowOf("w1");
-  const code = await newChannel(first.page, "fuzz");
-  for (let i = 1; i <= AGENTS; i++) {
-    let joined = false;
-    const joining = kiwi(["join", code, "fuzz", "--relay", BASE, "--as", `bot${i}`]).then(() => void (joined = true));
-    await letIn(first.page, () => !joined);
-    await joining;
-  }
+  const kiwi = await newChat(first.page, "fuzz", data);
   wins.push(first);
   for (let i = 2; i <= WINDOWS; i++) wins.push(await windowOf(`w${i}`, first.page.context()));
-  for (const w of wins) await general(w);
-  for (let i = 1; i <= AGENTS; i++) void agent(`bot${i}`);
+  for (const w of wins) await chatOpen(w.page);
+  void agent(kiwi);
   await Bun.sleep(1500);
   for (let step = 1; step <= STEPS && !failed; step++) {
     const w = pick(wins);
@@ -483,11 +444,11 @@ try {
     agentsOn = false;
     const until = Date.now() + 30_000;
     let docs = await Promise.all(wins.map(shown));
-    let out = await docText();
+    let out = await docText(kiwi);
     while (Date.now() < until && (docs.some((d) => JSON.stringify(d) !== JSON.stringify(docs[0])) || wins.some((w) => inOrder(out, w.sent, me)))) {
       await Bun.sleep(1000);
       docs = await Promise.all(wins.map(shown));
-      out = await docText();
+      out = await docText(kiwi);
     }
     live = false;
     log(
@@ -496,7 +457,7 @@ try {
         .map((l) => `      ${l}`)
         .join("\n")}`,
     );
-    const said = (await kiwi(["-c", "fuzz", "--as", "bot1", "log", "--json", "-n", "300"]).catch((e: unknown) => String(e))).split("\n").filter((l) => l.includes(`"from":"${me}"`));
+    const said = (await kiwi(["-c", "fuzz", "--as", "bot", "log", "--json", "-n", "300"]).catch((e: unknown) => String(e))).split("\n").filter((l) => l.includes(`"from":"${me}"`));
     log(`drained: ${me}'s messages in the log\n${said.map((l) => `      ${l.slice(0, 240)}`).join("\n")}`);
     for (const w of wins) log(`drained: ${w.label} doc lines\n${await dump(w)}`);
     for (const w of wins)
@@ -527,12 +488,11 @@ try {
 }
 for (const e of errors.slice(0, 10)) log(`error: ${e}`);
 if (!failed && errors.length) fail(`${errors.length} error(s) while the windows and agents ran, first: ${errors[0]}`);
-for (const [name, did] of traffic) if (!failed && did.sends === 0) fail(`${name} never got a line into #general, so the run had no agent traffic`);
-if (!failed && traffic.size < AGENTS) fail(`only ${traffic.size} of ${AGENTS} agents ran`);
+if (!failed && agentSends === 0) fail("the orchestrator never got a line into #general, so the run had no agent traffic");
 writeFileSync(TRACE, `seed ${SEED}\n${failed ?? "pass"}\n\n${trace.join("\n")}\n`);
 if (failed) {
   console.error(
-    `✗ seed ${SEED}: ${failed}\n  trace: ${TRACE}\n  replay: bun scripts/ui-doc-fuzz.ts --seed=${SEED} --steps=${STEPS} --windows=${WINDOWS} --agents=${AGENTS} --max-lag=${MAX_LAG}${ENGINE === "chromium" ? " --chromium" : ""}`,
+    `✗ seed ${SEED}: ${failed}\n  trace: ${TRACE}\n  replay: bun scripts/ui-doc-fuzz.ts --seed=${SEED} --steps=${STEPS} --windows=${WINDOWS} --max-lag=${MAX_LAG}${ENGINE === "chromium" ? " --chromium" : ""}`,
   );
   process.exitCode = 1;
 } else console.log(`✓ seed ${SEED}: ${STEPS} steps, every window's composer kept what it typed and every sent line is in the doc, in order`);
