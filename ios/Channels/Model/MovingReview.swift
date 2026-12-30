@@ -10,6 +10,14 @@
 
         static func start(_ model: AppModel, _ engine: Engine) {
             guard var room = model.rooms.values.first else { return }
+            if UserDefaults.standard.bool(forKey: "messageByCard") {
+                let words = "The faces are ready"
+                room.messages.append(
+                    MessageView(
+                        seq: (room.messages.map(\.seq).max() ?? 0) + 1, from: room.lead ?? room.me, at: Date.now.timeIntervalSince1970 * 1000 - 1000, kind: "msg",
+                        body: words, event: false, mine: false, quote: nil, choices: [], chosen: nil, waiting: false, images: 0, task: nil, reactions: [],
+                        shown: words, plain: words))
+            }
             var now = before
             var fresh = UserDefaults.standard.bool(forKey: "reviewNew")
             func show(_ reviews: [ReviewView]) {

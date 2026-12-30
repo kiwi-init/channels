@@ -254,20 +254,21 @@ final class DemoTests: XCTestCase {
     func testAMenuOverTheCardCoversIt() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
-        let app = try reviewThatMoves(log)
-        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
-        field.tap()
-        field.typeText("hello there")
-        app.buttons["Send"].firstMatch.tap()
-        let message = app.staticTexts["hello there"].firstMatch
+        let app = try reviewThatMoves(log, ["-messageByCard", "YES"])
+        let message = app.staticTexts["The faces are ready"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(reports(log, 1, "card thread 1 shown"))
+        RunLoop.current.run(until: Date.now.addingTimeInterval(1))
         XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+        let before = try reported(log).count
         message.press(forDuration: 1.2)
         let copy = app.buttons["Copy"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu")
+        XCTAssertTrue(reports(log, before + 1), "the menu covers the card")
         XCTAssertEqual(try reported(log).last, "card thread 1 hidden")
         copy.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(reports(log, before + 2), "the card is back")
         RunLoop.current.run(until: Date.now.addingTimeInterval(1))
         XCTAssertEqual(try reported(log).last, "card thread 1 shown")
     }
