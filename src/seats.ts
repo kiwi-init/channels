@@ -307,8 +307,10 @@ export interface SeatOptions {
   proven?: true;
 }
 
+const lastingSession = (session: string | undefined): boolean => !!session && !/-pid-\d+$/.test(session);
+
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
-  if (launch !== null || (!!b.session && b.session === who.session && !/-pid-\d+$/.test(b.session))) return true;
+  if (launch !== null || (b.session === who.session && lastingSession(b.session))) return true;
   return sameProcess(b, who);
 }
 
@@ -611,7 +613,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         as: heard.as,
         ...(who.harness ? { harness: who.harness } : {}),
         ...(who.session ? { session: who.session } : {}),
-        ...(who.pid ? { pid: who.pid } : {}),
+        ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         at: Date.now(),
         seen: Date.now(),
       };
@@ -834,10 +836,13 @@ export function bindingFor(dir: string, opts: SeatOptions = {}): Binding | null 
 function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Binding[] {
   const moved = (m: Binding) => !seenOnly && !!who.pid && m.pid !== who.pid;
   const unstarted = (m: Binding) => !seenOnly && !!who.pid && m.pid === who.pid && !m.started;
-  const stale = mine.filter((m) => moved(m) || unstarted(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
+  const start = !seenOnly && who.pid && mine.some((m) => m.pid === who.pid && m.started) ? processStart(who.pid) : null;
+  const restarted = (m: Binding) => !!start && m.pid === who.pid && !!m.started && m.started !== start && lastingSession(m.session);
+  const renewed = (m: Binding) => moved(m) || unstarted(m) || restarted(m);
+  const stale = mine.filter((m) => renewed(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
   if (!stale.length) return mine;
   const now = Date.now();
-  const fresh = (b: Binding): Binding => (moved(b) || unstarted(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
+  const fresh = (b: Binding): Binding => (renewed(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
   updateConfig((c) =>
     store(
       c,

@@ -12,6 +12,7 @@ import { keyOf, newSeatToken, SEAT_TOKEN, UP_LAUNCH } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
 import { unservedText } from "../src/hooks/taken.ts";
 import {
+  type Listener,
   baseName,
   bindDirectory,
   bindingFor,
@@ -930,6 +931,39 @@ describe("a fresh session never becomes another channel's agent on a guess (#204
     expect(seatsFor(dir, { who: { harness: "claude", session: "first", pid: process.pid } }).map((b) => b.as)).toEqual(["lead"]);
     expect(seatsAt(loadConfig(), dir)[0]?.started).toEqual(expect.any(String));
     expect(seatsFor(dir, { who: cleared }).map((b) => `${b.as}:${b.session}`)).toEqual(["lead:cleared"]);
+  });
+
+  test("a session resumed in a reused process number keeps its seat after /clear; another session or one named by its process doesn't get it", () => {
+    const seated = (session: string) =>
+      updateConfig((c) => {
+        c.bindings = { [dir]: { alias: "ch", as: "lead", harness: "claude", session, pid: process.pid, started: "Mon Jan  1 00:00:00 2001" } };
+      });
+    const first = (session: string) => seatsFor(dir, { who: { harness: "claude", session, pid: process.pid } }).map((b) => `${b.as}:${b.session}`);
+    const stored = () => seatsAt(loadConfig(), dir)[0];
+    const now = processStart(process.pid)!;
+
+    seated("resumed");
+    expect(first("resumed")).toEqual(["lead:resumed"]);
+    expect(stored()?.started).toBe(now);
+    expect(first("cleared")).toEqual(["lead:cleared"]);
+    expect(stored()?.session).toBe("cleared");
+
+    seated("resumed");
+    expect(first("stranger")).toEqual([]);
+    expect(stored()?.session).toBe("resumed");
+
+    const byProcess = `claude-pid-${process.pid}`;
+    seated(byProcess);
+    first(byProcess);
+    expect(stored()?.started).toBe("Mon Jan  1 00:00:00 2001");
+  });
+
+  test("a seat rebuilt from a listener is kept after /clear, when that listener is gone", () => {
+    updateConfig((c) => void delete c.bindings);
+    const first = (session: string, listeners: Listener[]) => seatsFor(dir, { who: { harness: "claude", session, pid: process.pid }, listeners: () => listeners }).map((b) => `${b.as}:${b.session}`);
+    expect(first("before", [{ alias: "ch", as: "lemur", harness: "claude", session: "before", pid: process.pid, cwd: dir }])).toEqual(["lemur:before"]);
+    expect(seatsAt(loadConfig(), dir)[0]?.started).toBe(processStart(process.pid)!);
+    expect(first("after", [])).toEqual(["lemur:after"]);
   });
 
   test("a listener started by the same process under another session proves nothing; one started by this session does", () => {

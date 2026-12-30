@@ -797,6 +797,42 @@ mod tests {
     }
 
     #[test]
+    fn a_first_claim_that_could_not_be_written_takes_no_seat() {
+        let up = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": key_of("t") });
+        let plain = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        for listens in [false, true] {
+            let t = if listens {
+                seat(plain.clone())
+            } else {
+                started_by_up(seat(up.clone()))
+            };
+            let l = Listener {
+                alias: "main".into(),
+                agent: "wren".into(),
+                session: Some("new".into()),
+                cwd: Some(t.w()),
+                ..Default::default()
+            };
+            let procs = Meanwhile {
+                procs: FakeProcs::default().with(100, 1, "claude"),
+                once: AtomicBool::new(false),
+                at_start: false,
+                does: || {
+                    t.run(4_000, vec![], |c| {
+                        std::fs::write(c.home.join("config.json"), "not json").unwrap()
+                    })
+                },
+            };
+            let found = t.run_on(&procs, 5_000, if listens { vec![l] } else { vec![] }, |c| {
+                let opts = SeatOptions::default();
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            });
+            assert!(procs.once.load(Ordering::Relaxed));
+            assert_eq!(found, vec![]);
+        }
+    }
+
+    #[test]
     fn two_first_commands_of_one_session_after_a_clear_both_find_its_seat() {
         let t =
             seat(json!({ "harness": "claude", "session": "old", "pid": 100, "started": "s100" }));
