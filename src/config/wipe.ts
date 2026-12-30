@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { dropKey, dropRoomKeys, keysIn, type SeatKey } from "./identities.ts";
+import { dropRoomKeys, keysIn, letGo, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
 export const PRIVATE_LEFT = "Some older private messages from this channel are still on this computer, set aside.";
@@ -14,8 +14,8 @@ export function entryOf(cfg: Config, alias: string, roomId: string, so: string):
   return c;
 }
 
-export function dropChannel(cfg: Config, alias: string, roomId: string, closedBy?: string): void {
-  dropRoomKeys(cfg, roomId, closedBy);
+export function dropChannel(cfg: Config, alias: string, roomId: string, closed?: string): void {
+  dropRoomKeys(cfg, roomId, closed);
   delete cfg.channels[alias];
   if (cfg.default === alias) delete cfg.default;
   dropSeats(cfg, (b) => b.alias === alias);
@@ -32,8 +32,8 @@ export function dropRoom(roomId: string): boolean {
 
 export function wipeChannel(alias: string, roomId: string): boolean {
   updateConfig((cfg) => {
-    const { ownerPk } = entryOf(cfg, alias, roomId, "nothing was forgotten");
-    dropChannel(cfg, alias, roomId, ownerPk);
+    entryOf(cfg, alias, roomId, "nothing was forgotten");
+    dropChannel(cfg, alias, roomId, alias);
   });
   return dropRoom(roomId);
 }
@@ -41,11 +41,12 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
   if (seat.pk === c.ownerPk) throw new Error(`${name}'s key owns "${alias}", so nothing was forgotten`);
-  dropKey(cfg, name, seat);
+  letGo(cfg, name, seat);
   rmSync(cursorPath(alias, name), { force: true });
   rmSync(seenPath(alias, name), { force: true });
   rmSync(docsDir(c.roomId, name), { recursive: true, force: true });
-  const { names, unread } = keysIn(c.roomId);
+  const { held, unread } = keysIn(c.roomId);
+  const names = held.filter((k) => k.name !== name || k.pk !== seat.pk).map((k) => k.name);
   if (!names.length && !unread.length) {
     dropChannel(cfg, alias, c.roomId);
     return true;

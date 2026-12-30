@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendCache, fileBlobs, loadIdentity, updateConfig, wipeChannel } from "../src/config.ts";
+import { appendCache, fileBlobs, loadConfig, loadIdentity, updateConfig, wipeChannel } from "../src/config.ts";
 import { fileAnswerMemory, fileRecordMemory } from "../src/config/cache.ts";
+import { generateIdentity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
 
 let home = "";
@@ -58,4 +59,33 @@ test("what a read still wants to save after the channel is gone is not saved", a
   wipeChannel("gone", room);
   save();
   expect(saved()).toEqual([]);
+});
+
+test("a channel's keys go only when each file holds the key it is named for, and what isn't a key stays", async () => {
+  const room = "r".repeat(32);
+  const boss = await loadIdentity("boss", room);
+  await loadIdentity("ash", room);
+  const entry = { roomId: room, ownerPk: boss.pk, ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-a" };
+  updateConfig((c) => {
+    c.channels["mine"] = entry;
+    c.channels["other"] = { ...entry, roomId: "room-other" };
+  });
+  const dir = join(home, "identities", room);
+  const robin = join(dir, "robin.json");
+  writeFileSync(robin, JSON.stringify(await generateIdentity("finch")));
+  writeFileSync(join(dir, "notes.txt"), "not a key");
+  const all = readdirSync(dir).sort();
+
+  expect(() => wipeChannel("mine", room)).toThrow("doesn't hold robin's key");
+  rmSync(robin);
+  expect(readdirSync(dir).sort()).toEqual(all.filter((f) => f !== "robin.json"));
+  wipeChannel("mine", room);
+  expect(readdirSync(dir).sort()).toEqual(["boss.json", "notes.txt"]);
+  expect(Object.keys(loadConfig().channels)).toEqual(["other"]);
+
+  updateConfig((c) => {
+    c.channels = { mine: entry };
+  });
+  wipeChannel("mine", room);
+  expect(readdirSync(dir)).toEqual(["notes.txt"]);
 });

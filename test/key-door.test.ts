@@ -7,7 +7,7 @@ const ROOT = join(import.meta.dir, "..");
 const DOORS = ["src/config/identities.ts", "rust/kiwi-daemon/src/session/key_files.rs"];
 const NAMES_A_KEY = /["'`]identities\b|\b(identityDir|identity_dir|identity_path|identity_file|keyPath|sharedPath)\(/;
 const CHANGES =
-  /\b(rm|rmSync|unlink|unlinkSync|rename|renameSync|writeFile|writeFileSync|writePrivate|copyFile|copyFileSync|cp|cpSync|remove_file|remove_dir|remove_dir_all|write_private|copy|hard_link|write)\(|\bfiles\.(file|dir)\(/;
+  /\b(rm|rmSync|rmdir|rmdirSync|unlink|unlinkSync|rename|renameSync|writeFile|writeFileSync|writePrivate|copyFile|copyFileSync|cp|cpSync|remove_file|remove_dir|remove_dir_all|write_private|copy|hard_link|write)\(|\bfiles\.(file|dir)\(/;
 
 function changesKeys(text: string): string[] {
   const code = text.split(/^#\[cfg\(test\)\]\n(?:pub(?:\(\w+\))? )?mod \w+ \{/m)[0]!;

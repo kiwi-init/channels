@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { joinedAlias } from "../src/cli/commands/join.ts";
 import { loadConfig, restoreAside, saveConfig, setAside, type Config } from "../src/config.ts";
 import { forgetGone } from "../src/config/aside.ts";
-import { identityDir } from "../src/config/identities.ts";
+import { identityDir, keyAfter } from "../src/config/identities.ts";
 import { forgetMember } from "../src/config/wipe.ts";
 
 let home = "";
@@ -95,6 +95,31 @@ test("a closed answer to a key that left meanwhile keeps the other keys", () => 
   kept("r1", {});
   expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
   expect(loadConfig().channels).toEqual({});
+});
+
+test("a member always leaves, and a key that owns another channel stays unless that one has its own", () => {
+  const mine = { ...channel("r2"), ownerPk: ash.pk };
+  for (const part of ["channels", "aside"] as const)
+    for (const copy of [null, "r2/ash.json", "ash.json"])
+      for (const how of ["leave", "removed", "closed"] as const) {
+        const cfg = kept("r1", { ash: ashKey });
+        saveConfig(part === "aside" ? { ...cfg, aside: { mine } } : { channels: { ...cfg.channels, mine } });
+        mkdirSync(identityDir("r2"), { recursive: true });
+        if (copy) writeFileSync(join(home, "identities", copy), JSON.stringify(ashKey));
+        if (how === "leave") forgetMember("main", "ash", ash);
+        else expect(forgetGone("main", "ash", ash, how).kind).toBe("forgotten");
+        const left = loadConfig();
+        expect(Object.keys(left.channels)).toEqual(part === "aside" ? [] : ["mine"]);
+        expect(existsSync(fileOf("r1", "ash"))).toBe(copy === null);
+        if (copy) expect(existsSync(join(home, "identities", copy))).toBe(true);
+        expect(keyAfter(left, "ash", ash)).toContain("another channel uses it");
+      }
+});
+
+test("in a closed channel a file that holds another name stays, and the member still leaves", () => {
+  kept("r1", { ash: ashKey, robin: { name: "finch", pk: "finch-pk" } });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("others-stay");
+  expect([existsSync(fileOf("r1", "ash")), existsSync(fileOf("r1", "robin"))]).toEqual([false, true]);
 });
 
 test("a torn file beside the owner's key keeps the agent's key too", () => {

@@ -136,9 +136,13 @@ export function saveConfig(cfg: Config): void {
   writePrivate(join(home(), "config.json"), JSON.stringify(cfg, null, 2) + "\n");
 }
 
-export function updateConfig(change: (cfg: Config) => void): Config {
+export function lockedConfig<T>(fn: () => T): T {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
-  return withLock(join(home(), "config.lock"), () => {
+  return withLock(join(home(), "config.lock"), fn);
+}
+
+export function updateConfig(change: (cfg: Config) => void): Config {
+  return lockedConfig(() => {
     const cfg = loadConfig();
     change(cfg);
     saveConfig(cfg);

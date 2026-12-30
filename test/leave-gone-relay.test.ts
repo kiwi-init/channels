@@ -123,7 +123,7 @@ beforeAll(async () => {
   const second = await codeOf(kept.url, "near");
   for (const name of ["ann", "bob", "cat"]) await admit(gone.url, "away", first, name);
   await admit(gone.url, "away", first, "eve", single);
-  await admit(kept.url, "near", second, "dan");
+  for (const name of ["dan", "gil"]) await admit(kept.url, "near", second, name);
   tap = await tapped(kept.server.port!);
   await admit(tap.url, "near", second, "fay", single);
   await ok(kept.url, agent, "-c", "near", "--as", "dan", "send", "hello");
@@ -134,6 +134,17 @@ afterAll(() => {
   tap?.stop();
   kept?.server.stop(true);
   for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+
+test("an agent whose key owns another channel leaves, and is told that the key stays", async () => {
+  const path = join(agent, "config.json");
+  const { roomId } = config().channels["near"]!;
+  const key = JSON.parse(readFileSync(join(agent, "identities", roomId, "gil.json"), "utf8")) as { pk: string };
+  const cfg = JSON.parse(readFileSync(path, "utf8")) as object;
+  writeFileSync(path, JSON.stringify({ ...cfg, aside: { mine: { ...config().channels["near"], roomId: "another-room", ownerPk: key.pk } } }));
+  expect(await ok(kept.url, agent, "-c", "near", "--as", "gil", "leave")).toContain('gil left "near"; its key stays on this computer, because another channel uses it');
+  expect(existsSync(join(agent, "identities", roomId, "gil.json"))).toBe(true);
+  rmSync(join(agent, "identities", roomId, "gil.json"));
 });
 
 test("with its relay up, leave --here is an ordinary leave", async () => {

@@ -135,6 +135,8 @@ pub struct Joined {
     pub resumed: bool,
 }
 
+use crate::hooks::config::locked;
+
 pub use super::key_files::{identity_path, save_identity};
 
 /// identities.ts loadIdentity: the seat's key, made and saved when it has none.
@@ -146,7 +148,7 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         let had_x = id.xpk.is_some() && id.xsk.is_some();
         let id = id.with_exchange_key();
         if !had_x {
-            save_identity(home, room, &id)?;
+            locked(home, || save_identity(home, room, &id))??;
         }
         return Ok((id, true));
     }
@@ -154,8 +156,14 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         return Err(super::key_files::not_theirs(&path, name));
     }
     let id = Identity::generate(name);
-    save_identity(home, room, &id)?;
-    Ok((id, false))
+    let made = locked(home, || match keys.identity_file(room, name) {
+        Some(_) => Ok(false),
+        None => save_identity(home, room, &id).map(|()| true),
+    })??;
+    match made {
+        true => Ok((id, false)),
+        false => load_identity(home, room, name),
+    }
 }
 
 /// Drops a key this join made. When the file holds another one by now, it stays.

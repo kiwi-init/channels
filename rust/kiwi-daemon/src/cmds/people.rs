@@ -4,9 +4,11 @@
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
+use crate::hooks::config;
 use crate::session::http::{Url, connects};
+use crate::session::key_files::key_after;
 use crate::session::people::{
-    Keys, Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
     owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
@@ -179,20 +181,33 @@ const MESSAGES_DELETED: &str =
     "No other agent here is in it, so its messages and downloads are deleted on this computer too.";
 
 struct Forgotten {
+    whole: bool,
     others: Vec<String>,
+    after: Option<String>,
     kept: bool,
 }
 
 impl Forgotten {
     fn text(&self, me: &str, alias: &str) -> String {
-        let said = match self.others.as_slice() {
-            [] => format!(
-                "forgot \"{alias}\" on this computer: {me}'s key, the channel's messages and its downloads are deleted here"
-            ),
-            others => format!(
-                "forgot {me} in \"{alias}\" on this computer: its key and what it had read are deleted here. The channel stays here for {}",
-                others.join(", ")
-            ),
+        let said = if self.whole {
+            let what = match &self.after {
+                Some(after) => format!(
+                    "the channel's messages and its downloads are deleted here. {me}'s key {after}"
+                ),
+                None => {
+                    format!("{me}'s key, the channel's messages and its downloads are deleted here")
+                }
+            };
+            format!("forgot \"{alias}\" on this computer: {what}")
+        } else {
+            let what = match &self.after {
+                Some(after) => format!("what it had read is deleted here. Its key {after}"),
+                None => "its key and what it had read are deleted here".into(),
+            };
+            format!(
+                "forgot {me} in \"{alias}\" on this computer: {what}. The channel stays here for {}",
+                self.others.join(", ")
+            )
         };
         match self.kept {
             true => format!("{said}\n{PRIVATE_LEFT}"),
@@ -221,19 +236,24 @@ fn forget_here(
     let mut kept = deleted.map_err(fail)?;
     let stays = |e: rusqlite::Error| {
         fail(format!(
-            "{me}'s key is deleted, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
+            "{me} is forgotten here, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
         ))
     };
     shared.store.forget_reads(alias, me).map_err(stays)?;
-    let Keys {
-        names: others,
-        unread,
-    } = keys_in(&shared.home, room);
-    if others.is_empty() && unread.is_empty() {
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let whole = config::channel(&cfg, alias).is_none();
+    let mut others = keys_in(&shared.home, room).names;
+    others.retain(|n| !whole && n != me);
+    if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
         shared.store.forget_members(room).map_err(stays)?;
     }
-    Ok(Forgotten { others, kept })
+    Ok(Forgotten {
+        whole,
+        others,
+        after: key_after(&shared.home, me, seat),
+        kept,
+    })
 }
 
 async fn gone_for_good(
@@ -428,10 +448,9 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             ids.join(", ")
         ));
     }
-    lines.push(format!(
-        "{me} left \"{alias}\"; its key is gone from this machine"
-    ));
-    if gone.others.is_empty() {
+    let after = gone.after.as_deref().unwrap_or("is gone from this machine");
+    lines.push(format!("{me} left \"{alias}\"; its key {after}"));
+    if gone.whole {
         lines.push(MESSAGES_DELETED.into());
     }
     if gone.kept {

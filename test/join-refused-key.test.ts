@@ -112,13 +112,14 @@ test("a refused join keeps an identity that was already on disk, unchanged", asy
   expect(readFileSync(join(home, ".kiwi", "identities", roomId, "dev.json"), "utf8")).toBe(key);
 });
 
-function denying(times: number) {
+function denying(times: number, asked: string[] = []) {
   let left = times;
   return Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
       const url = new URL(req.url);
+      if (/\/(keys|requests)$/.test(url.pathname)) asked.push(`${req.method} ${url.pathname}`);
       if (req.method === "GET" && url.pathname.endsWith("/keys")) return Response.json({ error: "forbidden" }, { status: 403 });
       if (req.method === "POST" && url.pathname.endsWith("/requests") && left-- > 0) return Response.json({ error: "the owner denied this key", tag: "Denied" }, { status: 403 });
       return fetch(relay + url.pathname + url.search, { method: req.method, headers: req.headers, body: req.body });
@@ -188,11 +189,28 @@ test("a key file that holds another name, or can't be read, is neither used nor 
   await at.stop(true);
 });
 
-test("a denied key from the older shared place stays there for the other channels it may own", async () => {
+const ownsAnother = (home: string, pk: string) => writeFileSync(join(home, ".kiwi", "config.json"), JSON.stringify({ channels: {}, aside: { mine: { roomId: "another-room", relay, ownerPk: pk } } }));
+
+test("a denied key that owns another channel, and is nowhere else, stays", async () => {
+  const theirs = await generateIdentity("dev");
+  const { code, roomId } = await channelWithInvite();
+  const home = scratch("home");
+  const files = saved(home, roomId, { dev: theirs });
+  const before = files();
+  ownsAnother(home, theirs.pk);
+  const at = denying(1);
+  const { exit, err } = await join_(home, code, ["--model", "test-model", "--timeout", "3s"], { KIWI_RELAY: at.url.origin });
+  await at.stop(true);
+  expect([exit, err]).toEqual([1, expect.stringContaining("dev's key stays on this computer, because another channel uses it. Ask under another name")]);
+  expect(files()).toEqual(before);
+});
+
+test("a denied key from the older shared place stays there for the channel it owns", async () => {
   const theirs = await generateIdentity("dev");
   const { code, roomId } = await channelWithInvite();
   const home = scratch("home");
   const path = sharedIn(home, theirs);
+  ownsAnother(home, theirs.pk);
   const at = denying(1);
   const { out } = await join_(home, code, ["--model", "test-model", "--timeout", "3s"], { KIWI_RELAY: at.url.origin });
   await at.stop(true);
@@ -218,19 +236,41 @@ test("a denied invite deletes only the key its own request made", async () => {
   const same = scratch("work");
   const invite = (handle: string) => mintInvite(owner, roomId, { handle });
   const session = { CODEX_THREAD_ID: "one-thread" };
-  for (const swap of [false, true]) {
+  const home = scratch("home");
+  const args = ["--no-as", "--invite", await invite("made-otter"), "--model", "test-model"];
+  expect((await join_(home, code, [...args, "--timeout", "4s"], session, same)).out).toContain("asked to join as made-otter");
+  const path = join(home, ".kiwi", "identities", roomId, "made-otter.json");
+  const made = pkOf(readFileSync(path, "utf8"));
+  const again = join_(home, code, [...args, "--timeout", "40s"], session, same);
+  await ch.deny((await requestOf(ch, "made-otter", made)).id);
+  expect((await again).err).toContain("the owner denied this request");
+  expect(existsSync(path)).toBe(false);
+});
+
+test("a retry whose key file holds another key by now neither asks with it nor replaces it", async () => {
+  const { owner, code, roomId } = await channelWithInvite();
+  const invite = await mintInvite(owner, roomId, { handle: "swap-otter" });
+  for (const by of [["--invite", invite], []]) {
     const home = scratch("home");
-    const name = swap ? "swap-otter" : "made-otter";
-    const args = ["--no-as", "--invite", await invite(name), "--model", "test-model"];
-    expect((await join_(home, code, [...args, "--timeout", "4s"], session, same)).out).toContain(`asked to join as ${name}`);
+    const same = scratch("work");
+    const session = { CODEX_THREAD_ID: "one-thread" };
+    const args = ["--no-as", ...by, "--model", "test-model", "--timeout", "4s"];
+    const { out } = await join_(home, code, args, session, same);
+    const name = /asked to join as ([\w-]+)/.exec(out)![1]!;
     const path = join(home, ".kiwi", "identities", roomId, `${name}.json`);
-    const made = pkOf(readFileSync(path, "utf8"));
-    const other = await generateIdentity(name);
-    if (swap) writeFileSync(path, JSON.stringify(other));
-    const again = join_(home, code, [...args, "--timeout", "40s"], session, same);
-    const req = await requestOf(ch, name, swap ? other.pk : made);
-    await ch.deny(req.id);
-    expect((await again).err).toContain("the owner denied this request");
-    expect(existsSync(path)).toBe(swap);
+    const other = JSON.stringify(await generateIdentity(name));
+    writeFileSync(path, other);
+    const asked: string[] = [];
+    const at = denying(1, asked);
+    const again = await join_(home, code, args, { ...session, KIWI_RELAY: at.url.origin }, same);
+    await at.stop(true);
+    if (by.length) {
+      expect([again.exit, again.err]).toEqual([2, expect.stringContaining("the invite names swap-otter, who is already a member")]);
+      expect(asked).toEqual([]);
+    } else {
+      expect(again.out).toContain("asked to join as ");
+      expect(again.out).not.toContain(`asked to join as ${name}.`);
+    }
+    expect(readFileSync(path, "utf8")).toBe(other);
   }
 });
