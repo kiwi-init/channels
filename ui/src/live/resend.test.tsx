@@ -651,6 +651,23 @@ describe("one message, one record (#3603)", () => {
     expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyTo: 5 }])
   })
 
+  test("a reply whose record is written only after the channel closed goes to nobody and stays (#3669)", async () => {
+    const { shelf, steps, saved } = slow()
+    await restoreUnsent(shelf, storage)
+    turnsNow = [taken("the-target")]
+    const ch = await opened()
+    await ch.live()
+    await ch.say("thanks", { replyTo: leadTurns.localSeq("the-target") })
+    expect(steps).toContain("put")
+    expect(ch.tried).toEqual([])
+    await act(async () => root?.unmount())
+    root = null
+    await saved()
+    await ch.pass(70_000)
+    expect(ch.tried).toEqual([])
+    expect(unsentIn(me)).toMatchObject([{ text: "thanks", failed: "Couldn't send", replyId: "the-target", replyFrom: "jow" }])
+  })
+
   test("a retry of one that another window sent or deleted goes to nobody, neither the channel nor the orchestrator's computer (#3688)", async () => {
     const rows = new Map<string, unknown>()
     const shelf: RecordShelf = {
