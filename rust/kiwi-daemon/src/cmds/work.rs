@@ -1583,7 +1583,7 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             return Err(fail(format!("no task {}", task_id(id))));
         };
         let s = seat.lock().await;
-        s.read_task(&shared.store, &view.state, task).await;
+        s.read_steps(&shared.store, &view.state, task).await;
         return done(shown_steps(&view.state, id), Value::Null);
     }
     let edit = step_edit_from_args(c).map_err(fail)?;
@@ -1594,7 +1594,7 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .await
         .map_err(|e| fail(e.text()))?;
     if let Some(task) = state.tasks.get(&id) {
-        s.read_task(&shared.store, &state, task).await;
+        s.read_steps(&shared.store, &state, task).await;
     }
     done(shown_steps(&state, id), Value::Null)
 }

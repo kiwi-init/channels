@@ -264,6 +264,14 @@ impl Seat<'_> {
         called_by(self.caller(self.world.reads()), read).await;
     }
 
+    async fn reads_the_steps(&mut self, task: i64) {
+        self.session.look_again();
+        let store = &self.world.store;
+        let state = self.session.state(store, now_ms()).await.unwrap().state;
+        let read = self.session.read_steps(store, &state, &state.tasks[&task]);
+        called_by(self.caller(self.world.reads()), read).await;
+    }
+
     async fn sees_the_board(&mut self, task: i64) {
         self.session.look_again();
         let store = &self.world.store;
@@ -1761,4 +1769,81 @@ async fn with_numbering_on_a_script_can_not_land_and_is_told_who_can() {
         assert!(why.contains(who), "{why}");
     }
     assert_eq!(w.head().await, before, "nothing was sent");
+}
+
+#[tokio::test]
+async fn reading_the_steps_never_counts_for_a_newer_round_or_another_owner() {
+    let w = World::new().await;
+    let t = Box::pin(in_review_twice(&w)).await;
+    let (mut rev, mut jon) = (w.seat("rev1"), w.seat("jon1"));
+    let newer = w.task(t).await.rounds.last().unwrap().n + 1;
+    for seat in [&mut rev, &mut jon] {
+        seat.reads(t).await;
+    }
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    assert_eq!(w.task(t).await.rounds.last().unwrap().n, newer);
+    let before = w.head().await;
+    for seat in [&mut rev, &mut jon] {
+        seat.reads_the_steps(t).await;
+        let why = seat.sends(verdict_event(t)).await.unwrap_err();
+        assert!(why.contains(&format!("round {newer}")), "{why}");
+    }
+    let mut fresh = w.seat("jon3");
+    fresh.reads_the_steps(t).await;
+    fresh.sends(verdict_event(t)).await.unwrap_err();
+    assert!(fresh.question.is_some(), "steps alone show no owner");
+    assert_eq!(w.head().await, before, "nothing was sent");
+    rev.reads(t).await;
+    rev.sends(verdict_event(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_landed_prints_counts_for_the_next_step_and_for_nothing_else() {
+    for who in ["rev1", "jon1"] {
+        let w = World::new().await;
+        let t = Box::pin(landing_by_two(&w)).await;
+        let mut seat = w.seat(who);
+        seat.reads(t).await;
+        assert_eq!(lands(&mut seat, t, None).await.0.unwrap(), "s1");
+        w.seat("jon3").reads(t).await;
+        let mut other = w.seat("jon3");
+        other
+            .sends(json!({ "op": "task.update", "task": t, "state": "doing" }))
+            .await
+            .unwrap();
+        let mut ann = w.seat("ann1");
+        ann.reads(t).await;
+        ann.sends(review(t, HEAD)).await.unwrap();
+        seat.reads_the_steps(t).await;
+        let before = w.head().await;
+        let why = seat.sends(verdict_event(t)).await.unwrap_err();
+        assert!(why.contains("round 2"), "{why}");
+        assert_eq!(w.head().await, before, "nothing was sent");
+    }
+}
+
+#[tokio::test]
+async fn twelve_steps_in_a_row_each_end_from_their_own_read() {
+    let w = World::new().await;
+    let steps: Vec<_> = (1..=12)
+        .map(|n| json!({ "words": format!("step {n}"), "by": "rev" }))
+        .collect();
+    let ev = json!({ "op": "task.add", "title": "Work", "owner": "ann", "review": "rev", "steps": steps });
+    let t = w.seat("jon").sends(ev).await.unwrap();
+    let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    rev.reads(t).await;
+    rev.sends(approve(t, 1, HEAD)).await.unwrap();
+    for n in 1..=12 {
+        rev.reads_the_steps(t).await;
+        assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), format!("s{n}"));
+    }
+    assert_eq!(w.task(t).await.state, TaskState::Done);
+}
+
+fn verdict_event(task: i64) -> Value {
+    json!({ "op": "task.update", "task": task, "state": "done", "verdict": "approved" })
 }

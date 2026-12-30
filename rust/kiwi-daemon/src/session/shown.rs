@@ -21,20 +21,20 @@ pub(super) struct Round {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct InFull {
-    round: Option<Round>,
+enum Source {
+    Board,
+    Task(Option<Round>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StepLook {
+    at: i64,
     step: Option<String>,
     landing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Source {
-    Board,
-    Task(InFull),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Look {
+struct Look {
     seen: i64,
     number: Option<i64>,
     at: i64,
@@ -50,6 +50,7 @@ struct Own {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Looks {
     tasks: BTreeMap<i64, Vec<Look>>,
+    steps: BTreeMap<i64, Vec<StepLook>>,
     own: Vec<Own>,
 }
 
@@ -129,17 +130,12 @@ impl Reads {
     }
 }
 
-impl Look {
-    pub(super) fn stated(seen: i64, round: Option<Round>, step: Option<String>) -> Look {
-        Look {
-            seen,
-            number: None,
+impl StepLook {
+    fn of(task: &Task) -> StepLook {
+        StepLook {
             at: 0,
-            source: Source::Task(InFull {
-                round,
-                step,
-                landing: true,
-            }),
+            step: current_step(task.steps.as_deref()).map(|s| s.id.clone()),
+            landing: task.state == TaskState::Landing,
         }
     }
 }
@@ -151,6 +147,19 @@ impl Looks {
             (l.seen, l.number) == (look.seen, look.number)
                 && (l.source == look.source || look.source == Source::Board)
         }) {
+            return;
+        }
+        looks.push(look);
+        let over = looks.len().saturating_sub(LOOKS_KEPT);
+        looks.drain(..over);
+    }
+
+    fn note_step(&mut self, task: i64, look: StepLook) {
+        let looks = self.steps.entry(task).or_default();
+        if looks
+            .last()
+            .is_some_and(|l| (&l.step, l.landing) == (&look.step, look.landing))
+        {
             return;
         }
         looks.push(look);
@@ -188,9 +197,26 @@ impl Looks {
                 .is_some_and(|l| l.number == Some(now))
     }
 
-    pub(super) fn stated(task: i64, look: Look) -> Looks {
+    pub(super) fn stated(
+        task: i64,
+        seen: i64,
+        round: Option<Round>,
+        step: Option<String>,
+    ) -> Looks {
+        let look = Look {
+            seen,
+            number: None,
+            at: 0,
+            source: Source::Task(round),
+        };
+        let step = StepLook {
+            at: 0,
+            step,
+            landing: true,
+        };
         Looks {
             tasks: BTreeMap::from([(task, vec![look])]),
+            steps: BTreeMap::from([(task, vec![step])]),
             own: vec![],
         }
     }
@@ -204,28 +230,27 @@ impl Looks {
     }
 
     pub(super) fn round_shown(&self, task: i64, started: i64) -> Option<Option<Round>> {
-        Some(self.task_shown(task, started)?.round.clone())
+        let looks = self.tasks.get(&task)?.iter().rev();
+        looks
+            .filter(|l| l.at <= started)
+            .find_map(|l| match &l.source {
+                Source::Task(round) => Some(round.clone()),
+                Source::Board => None,
+            })
     }
 
     pub(super) fn step_shown(&self, task: i64, started: i64) -> Option<Option<&str>> {
-        Some(self.task_shown(task, started)?.step.as_deref())
+        Some(self.last_step(task, started)?.step.as_deref())
     }
 
     pub(super) fn landing_shown(&self, task: i64, started: i64) -> Option<Option<&str>> {
-        let shown = self.task_shown(task, started)?;
+        let shown = self.last_step(task, started)?;
         Some(shown.step.as_deref().filter(|_| shown.landing))
     }
 
-    fn task_shown(&self, task: i64, started: i64) -> Option<&InFull> {
-        self.tasks
-            .get(&task)?
-            .iter()
-            .rev()
-            .filter(|l| l.at <= started)
-            .find_map(|l| match &l.source {
-                Source::Task(shown) => Some(shown),
-                Source::Board => None,
-            })
+    fn last_step(&self, task: i64, started: i64) -> Option<&StepLook> {
+        let looks = self.steps.get(&task)?;
+        looks.iter().rev().find(|l| l.at <= started)
     }
 }
 
@@ -276,25 +301,26 @@ impl Session {
         store: &Store,
         state: &ChannelState,
         mut seen: Vec<(&Task, Source)>,
+        steps: Option<&Task>,
     ) {
+        let mut steps = steps.map(|t| (t.id, StepLook::of(t)));
         if state.numbered.is_none() {
-            seen.retain(|(_, source)| {
-                !self.person && matches!(source, Source::Task(InFull { step: Some(_), .. }))
-            });
+            seen.clear();
+            steps = steps.filter(|(_, look)| !self.person && look.step.is_some());
         }
-        if seen.is_empty() {
+        if seen.is_empty() && steps.is_none() {
             return;
         }
         let Some(session) = self.calling_session().await else {
             return;
         };
         self.keep_read(store, &session, |looks, at| {
-            looks.tasks.retain(|id, _| {
-                state
-                    .tasks
-                    .get(id)
-                    .is_some_and(|t| t.archived != Some(true))
-            });
+            let there = |id: &i64| {
+                let task = state.tasks.get(id);
+                task.is_some_and(|t| t.archived != Some(true))
+            };
+            looks.tasks.retain(|id, _| there(id));
+            looks.steps.retain(|id, _| there(id));
             for (task, source) in seen {
                 let look = Look {
                     seen: seen_by(state.numbered.unwrap_or_default(), task),
@@ -304,16 +330,19 @@ impl Session {
                 };
                 looks.note(task.id, look);
             }
+            if let Some((task, look)) = steps {
+                looks.note_step(task, StepLook { at, ..look });
+            }
         });
     }
 
     pub async fn read_task(&self, store: &Store, state: &ChannelState, task: &Task) {
-        let source = Source::Task(InFull {
-            round: round_of(task),
-            step: current_step(task.steps.as_deref()).map(|s| s.id.clone()),
-            landing: task.state == TaskState::Landing,
-        });
-        self.note_looks(store, state, vec![(task, source)]).await;
+        let seen = vec![(task, Source::Task(round_of(task)))];
+        self.note_looks(store, state, seen, Some(task)).await;
+    }
+
+    pub async fn read_steps(&self, store: &Store, state: &ChannelState, task: &Task) {
+        self.note_looks(store, state, vec![], Some(task)).await;
     }
 
     pub async fn read_board(&self, store: &Store, state: &ChannelState, text: &str) {
@@ -322,7 +351,7 @@ impl Session {
             .filter_map(row_task)
             .filter_map(|id| Some((state.tasks.get(&id)?, Source::Board)))
             .collect();
-        self.note_looks(store, state, rows).await;
+        self.note_looks(store, state, rows, None).await;
     }
 }
 

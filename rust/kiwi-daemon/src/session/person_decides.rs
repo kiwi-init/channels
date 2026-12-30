@@ -1,6 +1,6 @@
 use super::holds::{Caller, caller, reread, started, unknown_start, with_whom, words_of};
 use super::send::SendError;
-use super::shown::{Look, Looks, Round, Started, UnknownStart, round_of};
+use super::shown::{Looks, Round, Started, UnknownStart, round_of};
 use super::state::Session;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
@@ -213,7 +213,7 @@ impl Session {
                     Target::Round(r) => (Some(r), None),
                     Target::Step(s) => (None, Some(s)),
                 };
-                let looks = Looks::stated(task.id, Look::stated(seen, round, step));
+                let looks = Looks::stated(task.id, seen, round, step);
                 match shown(&ev, numbered, task, &looks, 0) {
                     Shown::Older if stepless && step_now(&ev, task).is_some() => Shown::Never,
                     other => other,

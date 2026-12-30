@@ -1343,8 +1343,6 @@ impl Session {
         self.confirm(store, seq).await
     }
 
-    /// tasks.ts taskLanded: end landing step `step` (when None, the one the caller was shown)
-    /// of task `id`, with a link or note. The state after, and the step ended.
     pub async fn task_landed(
         &mut self,
         store: &Store,

@@ -1434,7 +1434,7 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .tasks
         .get(&id)
         .ok_or_else(|| fail(format!("no task {tid}")))?;
-    s.read_task(&shared.store, &state, t).await;
+    s.read_steps(&shared.store, &state, t).await;
     let mut lines = vec![landed_line(t, &done_step)];
     lines.extend(step_lines(&state, t, now_ms()));
     done(lines.join("\n"), Value::Null)
