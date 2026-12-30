@@ -211,7 +211,8 @@ export function owedLater(member: Pick<StoredMember, "access" | "identity">, id:
 }
 
 export async function returnUnsent(owner: Owner, id: string, why: string, place?: () => void): Promise<"returned" | "gone" | "kept"> {
-  changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, byHand: true } : p)))
+  if (unsentIn(owner).some((p) => p.id === id && p.lostImages && !p.byHand)) void onlyByHand(owner, id)
+  else changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why, byHand: true } : p)))
   const marked = await onRecord(owner, id)
   if (!holds(owner, id)) return "gone"
   const key = keyOf(owner, id)
