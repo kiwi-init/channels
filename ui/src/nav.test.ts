@@ -283,6 +283,15 @@ describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => 
     expect(fromSettings.page).toBe("channel")
   })
 
+  test("each invite link opened is told apart from the one before, the same link too", () => {
+    const first = run(startNav("a"), { to: "invite", code: "abc" })
+    const second = run(first, { to: "invite", code: "xyz" })
+    const again = run(second, { to: "invite", code: "xyz" })
+    expect(again.invite).toBe("xyz")
+    expect(new Set([first.invited, second.invited, again.invited]).size).toBe(3)
+    expect(run(again, { to: "dialog", dialog: null }, { to: "dialog", dialog: "join" }).invite).toBeUndefined()
+  })
+
   test("opening an invite clears any open modal and exits settings", () => {
     const fromSettings = run(startNav("a"), { to: "settings" }, { to: "invite", code: "abc" })
     expect([fromSettings.page, fromSettings.dialog, fromSettings.invite, fromSettings.modal]).toEqual(["channel", "join", "abc", null])

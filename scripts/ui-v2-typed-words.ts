@@ -308,6 +308,21 @@ async function joining(browser: Browser) {
   await page.locator(".v2-new-failed").waitFor();
   await page.keyboard.type("9");
   expect((await name.inputValue()) === "kiwi://join/slow-silent9", "joining: a relay that doesn't answer gives the field back");
+
+  const link = (invite: string) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("demo:invite-link", { detail })), invite);
+  const asked = page.locator(".v2-new-mono");
+  await link("kiwi://join/slow-first");
+  await link("kiwi://join/second-link");
+  await page.locator(".v2-join-change").waitFor();
+  await page.waitForTimeout(1700);
+  await page.locator(".v2-new-foot .v2-new-quiet").click();
+  expect((await asked.inputValue()) === "kiwi://join/second-link", "joining: a second invite link takes the place of the first, also when the first answers last");
+  await asked.fill("kiwi://join/other");
+  await link("kiwi://join/second-link");
+  await page.locator(".v2-join-change").waitFor();
+  await page.locator(".v2-new-go").click();
+  expect(await gone(page, ".v2-new"), "joining: the same link opened again counts, and asking closes the sheet");
+  expect((await page.locator(".v2-side-row").filter({ hasText: "maya's channel" }).count()) === 1, "joining: and only that channel was asked");
   await page.close();
 }
 
