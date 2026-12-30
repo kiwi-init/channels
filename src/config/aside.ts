@@ -1,5 +1,5 @@
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { keysFit, keysIn, keyStill, type SeatKey } from "./identities.ts";
+import { keysFit, keysIn, keyStays, keyStill, type SeatKey } from "./identities.ts";
 import { dropChannel, dropMember, dropRoom, entryOf } from "./wipe.ts";
 
 type OwnerKey = { kind: "named"; name: string } | { kind: "unread" } | { kind: "not-here" };
@@ -26,7 +26,7 @@ export function forgetGone(alias: string, name: string, seat: SeatKey, why: "clo
     }
     if (owner.kind === "unread") return;
     const closed = owner.kind === "not-here" && why === "closed";
-    if (closed && keyStill(cfg, name, seat) && keysFit(seat.roomId)) {
+    if (closed && !keyStays(cfg, name, seat) && keyStill(cfg, name, seat) && keysFit(seat.roomId)) {
       dropChannel(cfg, alias, seat.roomId);
       whole = true;
     } else whole = dropMember(cfg, alias, name, seat);

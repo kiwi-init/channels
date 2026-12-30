@@ -42,27 +42,52 @@ fn owns(name: &str) -> String {
     format!("{name}'s key owns a channel on this computer, so it stays and {SO}")
 }
 
-fn owned(cfg: &Config) -> Result<Vec<(String, Option<String>)>, String> {
+struct Owned {
+    alias: String,
+    pk: String,
+    room: Option<String>,
+}
+
+fn entry_named(alias: &str) -> String {
+    format!("the entry \"{alias}\" in config.json")
+}
+
+/// The channels here that name an owner, or what in config.json can't be read.
+fn owned_or_unread(cfg: &Config) -> Result<Vec<Owned>, String> {
     let mut found = Vec::new();
-    for part in ["channels", "aside"] {
+    for (part, list) in [
+        ("channels", "the list of channels in config.json"),
+        ("aside", "the list of channels set aside in config.json"),
+    ] {
         match cfg.get(part) {
             None | Some(Value::Null) => {}
             Some(Value::Object(m)) => {
-                for c in m.values() {
+                for (alias, c) in m {
                     let pk = c.get("ownerPk").filter(|pk| !pk.is_null());
                     if !c.is_object() || pk.is_some_and(|pk| !pk.is_string()) {
-                        return Err(format!("a channel in config.json can't be read, so {SO}"));
+                        return Err(entry_named(alias));
                     }
-                    let of = c.get("roomId").and_then(Value::as_str);
                     if let Some(pk) = pk.and_then(Value::as_str) {
-                        found.push((pk.to_string(), of.map(str::to_string)));
+                        found.push(Owned {
+                            alias: alias.clone(),
+                            pk: pk.to_string(),
+                            room: c.get("roomId").and_then(Value::as_str).map(str::to_string),
+                        });
                     }
                 }
             }
-            Some(_) => return Err(format!("{part} in config.json can't be read, so {SO}")),
+            Some(_) => return Err(list.into()),
         }
     }
     Ok(found)
+}
+
+fn owned(cfg: &Config) -> Result<Vec<Owned>, String> {
+    owned_or_unread(cfg).map_err(|odd| format!("{odd} can't be read, so {SO}"))
+}
+
+fn same_room(of: Option<&str>, room: &str) -> bool {
+    of.map(safe) == Some(safe(room))
 }
 
 fn fits(k: &Held) -> bool {
@@ -70,11 +95,10 @@ fn fits(k: &Held) -> bool {
 }
 
 fn owners_of(cfg: &Config, room: &str) -> Result<HashSet<String>, String> {
-    let of_room = |of: &Option<String>| of.as_deref().map(safe) == Some(safe(room));
     let all = owned(cfg)?.into_iter();
     Ok(all
-        .filter(|(_, of)| of_room(of))
-        .map(|(pk, _)| pk)
+        .filter(|o| same_room(o.room.as_deref(), room))
+        .map(|o| o.pk)
         .collect())
 }
 
@@ -92,20 +116,62 @@ fn write(path: &Path, key: &impl serde::Serialize) -> Result<(), String> {
     crate::paths::write_private(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
+fn secret(key: &Value) -> bool {
+    !part(key, "sk").is_empty() || !part(key, "xsk").is_empty()
+}
+
+fn stays_put(cfg: &Config, room: &str, held: &Held) -> Option<String> {
+    let at = held.path.display();
+    let unread =
+        |entry: String| format!("stays in {at}, because {entry} can't be read and may need it");
+    let mut away = match owned_or_unread(cfg) {
+        Ok(owned) => owned,
+        Err(odd) => return Some(unread(odd)),
+    };
+    away.retain(|o| {
+        secret(&held.key) && o.pk == part(&held.key, "pk") && !same_room(o.room.as_deref(), room)
+    });
+    if let Some(lost) = away.iter().find(|o| o.room.is_none()) {
+        return Some(unread(entry_named(&lost.alias)));
+    }
+    (!away.is_empty() && part(&held.key, "sk").is_empty())
+        .then(|| format!("stays in {at}, because it is incomplete and another channel uses it"))
+}
+
+/// Why `name`'s key file has to stay when `name` leaves, as a sentence's end.
+pub fn key_stays(
+    home: &Path,
+    cfg: &Config,
+    name: &str,
+    seat: &SeatKey,
+) -> Result<Option<String>, String> {
+    let path = identity_path(home, &seat.room, name);
+    let held = holds(&path, name, &seat.pk, &HashSet::new())?;
+    Ok(held.and_then(|k| stays_put(cfg, &seat.room, &k)))
+}
+
 /// Every other channel here that is owned with the key in `room` has its own copy
 /// afterwards, read back and compared.
 fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(), String> {
     let Held { name, key, .. } = held;
-    if part(key, "sk").is_empty() {
+    if !secret(key) {
         return Ok(());
     }
-    for (pk, of) in owned(cfg)? {
-        if pk != part(key, "pk") || of.as_deref().map(safe) == Some(safe(room)) {
+    for o in owned(cfg)? {
+        if o.pk != part(key, "pk") || same_room(o.room.as_deref(), room) {
             continue;
         }
-        let of = of.ok_or_else(|| {
-            format!("{name}'s key owns a channel whose entry in config.json can't be read, so {SO}")
+        let of = o.room.ok_or_else(|| {
+            format!(
+                "{} can't be read, and {name}'s key owns it, so {SO}",
+                entry_named(&o.alias)
+            )
         })?;
+        if part(key, "sk").is_empty() {
+            return Err(format!(
+                "{name}'s key is incomplete and another channel uses it, so {SO}"
+            ));
+        }
         let places = [identity_dir(home, &of), home.join("identities")];
         if places.iter().any(|dir| {
             let held = held_at_dir(dir).0;
@@ -145,10 +211,15 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(),
 /// Where `name`'s key still is after it left `seat.room`, as a sentence's end.
 pub fn key_after(home: &Path, name: &str, seat: &SeatKey) -> Option<String> {
     let cfg = crate::hooks::config::load(home).unwrap_or_default();
+    let here = held_at(&identity_path(home, &seat.room, name))
+        .filter(|k| k.pk.as_deref() == Some(&seat.pk));
+    if let Some(stays) = here.and_then(|k| stays_put(&cfg, &seat.room, &k)) {
+        return Some(stays);
+    }
     let elsewhere = owned(&cfg)
         .unwrap_or_default()
         .iter()
-        .any(|(pk, of)| *pk == seat.pk && of.as_deref().map(safe) != Some(safe(&seat.room)));
+        .any(|o| o.pk == seat.pk && !same_room(o.room.as_deref(), &seat.room));
     if elsewhere {
         return Some("stays on this computer, because another channel uses it".into());
     }

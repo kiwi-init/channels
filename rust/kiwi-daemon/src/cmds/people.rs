@@ -241,6 +241,15 @@ impl Forgotten {
     }
 }
 
+fn partly_left(me: &str, alias: &str, why: &str) -> String {
+    let why = [", so", " and"]
+        .iter()
+        .flat_map(|by| ["changed", "forgotten"].map(|what| format!("{by} nothing was {what}")))
+        .find_map(|end| why.strip_suffix(end.as_str()))
+        .unwrap_or(why);
+    format!("{me} left \"{alias}\" on the relay, but something stayed on this computer: {why}")
+}
+
 fn forget_here(
     shared: &Shared,
     alias: &str,
@@ -269,7 +278,7 @@ fn forget_here(
     let whole = config::channel(&cfg, alias).is_none();
     let left = keys_in(&shared.home, room);
     let mut others = left.names;
-    others.retain(|_| !whole);
+    others.retain(|n| !whole && n != me);
     if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
         shared.store.forget_members(room).map_err(stays)?;
@@ -460,7 +469,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
         Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
     };
     let gone = forget_here(shared, &alias, &me, &key)
-        .map_err(|e| fail(format!("{me} left \"{alias}\". {}", e.error)))?;
+        .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {
         let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();

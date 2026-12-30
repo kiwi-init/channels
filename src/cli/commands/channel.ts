@@ -1,5 +1,6 @@
 import { LIST_NOTE_WORDS } from "@kiwi/core/list-notes.ts";
 import { listNotesHere } from "../../list-notes.ts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
@@ -83,6 +84,9 @@ const staysFor = (alias: string, others: readonly string[], unread: string | und
   ...(unread ? [`"${alias}" and its messages stay on this computer, because ${unread} can't be read and may be its owner's key`] : []),
 ];
 
+const partlyLeft = (me: string, alias: string, why: string): string =>
+  `${me} left "${alias}" on the relay, but something stayed on this computer: ${why.replace(/(, so| and) nothing was (changed|forgotten)$/, "")}`;
+
 const isThere = (at: string, why: string) => `the relay at ${at} is there, but this went wrong (${why}), so nothing was forgotten: try again in a moment`;
 
 export const channelCommands: Record<string, Command> = {
@@ -115,7 +119,11 @@ export const channelCommands: Record<string, Command> = {
         const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
         const cfg = yield* keys.config;
         const { names, unread } = yield* keys.keysIn(s.cfg.roomId);
-        const stays = staysFor(s.alias, names, unread[0]);
+        const stays = staysFor(
+          s.alias,
+          names.filter((n) => n !== s.me),
+          unread[0],
+        );
         const after = keyAfter(cfg, s.me, keyOf(s));
         out(
           cfg.channels[s.alias]
@@ -142,7 +150,7 @@ export const channelCommands: Record<string, Command> = {
       );
       if (back.length) out(`back on the board, the lead told: ${back.map(taskId).join(", ")}`);
       yield* s.ch.fx.leave();
-      const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s));
+      const kept = yield* keys.forgetMember(s.alias, s.me, keyOf(s)).pipe(Effect.catchCause((cause) => die(partlyLeft(s.me, s.alias, reason(Cause.squash(cause))))));
       const cfg = yield* keys.config;
       out(`${s.me} left "${s.alias}"; its key ${keyAfter(cfg, s.me, keyOf(s)) ?? "is gone from this machine"}`);
       const { unread } = yield* keys.keysIn(s.cfg.roomId);

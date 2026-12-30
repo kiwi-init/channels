@@ -16,20 +16,33 @@ const notTheirs = (path: string, name: string): Error => new Error(`${path} does
 
 const mayBeAKey = (path: string): Error => new Error(`couldn't read ${path}, which may be somebody's key, so nothing was changed`);
 
-const entries = (cfg: Config, closed?: string): unknown[] => {
-  const aside: unknown = cfg.aside ?? {};
-  if (typeof aside !== "object" || aside === null || Array.isArray(aside)) throw new Error("the channels set aside in config.json can't be read, so nothing was changed");
-  const open = Object.entries(cfg.channels).flatMap(([alias, c]) => (alias === closed ? [] : [c]));
-  return [...open, ...Object.values(aside)];
-};
+const isMap = (v: unknown): v is object => !!v && typeof v === "object" && !Array.isArray(v);
 
-function owned(c: unknown): { pk: string; roomId: string | null } | null {
-  if (!c || typeof c !== "object" || ("ownerPk" in c && c.ownerPk != null && typeof c.ownerPk !== "string")) throw new Error("a channel in config.json can't be read, so nothing was changed");
-  if (!("ownerPk" in c) || typeof c.ownerPk !== "string") return null;
-  return { pk: c.ownerPk, roomId: "roomId" in c && typeof c.roomId === "string" ? c.roomId : null };
+const entryNamed = (alias: string): string => `the entry "${alias}" in config.json`;
+
+const entries = (cfg: Config, closed?: string): [string, unknown][] => [...Object.entries(cfg.channels).filter(([alias]) => alias !== closed), ...Object.entries(cfg.aside ?? {})];
+
+const readable = (c: unknown): boolean => isMap(c) && (!("ownerPk" in c) || c.ownerPk == null || typeof c.ownerPk === "string");
+
+function unreadEntry(cfg: Config, closed?: string): string | null {
+  if (!isMap(cfg.aside ?? {})) return "the list of channels set aside in config.json";
+  const odd = entries(cfg, closed).find(([, c]) => !readable(c));
+  return odd ? entryNamed(odd[0]) : null;
 }
 
-const ownedIn = (cfg: Config, closed?: string) => entries(cfg, closed).flatMap((c) => owned(c) ?? []);
+interface Owned {
+  alias: string;
+  pk: string;
+  roomId: string | null;
+}
+
+function ownedIn(cfg: Config, closed?: string): Owned[] {
+  const odd = unreadEntry(cfg, closed);
+  if (odd) throw new Error(`${odd} can't be read, so nothing was changed`);
+  return entries(cfg, closed).flatMap(([alias, c]) =>
+    isMap(c) && "ownerPk" in c && typeof c.ownerPk === "string" ? [{ alias, pk: c.ownerPk, roomId: "roomId" in c && typeof c.roomId === "string" ? c.roomId : null }] : [],
+  );
+}
 
 const sameRoom = (a: string | null, b: string): boolean => a !== null && identityDir(a) === identityDir(b);
 
@@ -47,11 +60,28 @@ const ownersOf = (cfg: Config, roomId: string, closed?: string): ReadonlySet<str
       .map((o) => o.pk),
   );
 
+const secret = (key: object): boolean => !!(part(key, "sk") || part(key, "xsk"));
+
+function staysPut(cfg: Config, { path, pk: mine, key }: Held, from: string): string | null {
+  const odd = unreadEntry(cfg);
+  const away = odd || !secret(key) ? [] : ownedIn(cfg).filter((o) => o.pk === mine && !sameRoom(o.roomId, from));
+  const lost = away.find((o) => o.roomId === null);
+  const entry = odd ?? (lost ? entryNamed(lost.alias) : null);
+  if (entry) return `stays in ${path}, because ${entry} can't be read and may need it`;
+  return away.length && !part(key, "sk") ? `stays in ${path}, because it is incomplete and another channel uses it` : null;
+}
+
+export function keyStays(cfg: Config, name: string, seat: SeatKey): string | null {
+  const held = holds(name, seat, nobody);
+  return held && staysPut(cfg, held, seat.roomId);
+}
+
 function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): void {
-  if (!part(key, "sk")) return;
-  for (const { pk, roomId } of ownedIn(cfg)) {
+  if (!secret(key)) return;
+  for (const { alias, pk, roomId } of ownedIn(cfg)) {
     if (pk !== mine || sameRoom(roomId, from)) continue;
-    if (roomId === null) throw new Error(`${name}'s key owns a channel whose entry in config.json can't be read, so nothing was changed`);
+    if (roomId === null) throw new Error(`${entryNamed(alias)} can't be read, and ${name}'s key owns it, so nothing was changed`);
+    if (!part(key, "sk")) throw new Error(`${name}'s key is incomplete and another channel uses it, so nothing was changed`);
     const places = [identityDir(roomId), join(home(), "identities")];
     if (places.some((dir) => keysAt(dir).held.some((k) => fits(k) && sameKey(k.key, key)))) continue;
     let free = name;
@@ -68,7 +98,10 @@ function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): v
 }
 
 export function keyAfter(cfg: Config, name: string, seat: SeatKey): string | null {
-  if (ownedIn(cfg).some((o) => o.pk === seat.pk && !sameRoom(o.roomId, seat.roomId))) return "stays on this computer, because another channel uses it";
+  const here = heldAt(keyPath(name, seat.roomId));
+  const stays = here?.pk === seat.pk ? staysPut(cfg, here, seat.roomId) : null;
+  if (stays) return stays;
+  if (!unreadEntry(cfg) && ownedIn(cfg).some((o) => o.pk === seat.pk && !sameRoom(o.roomId, seat.roomId))) return "stays on this computer, because another channel uses it";
   const shared = sharedPath(name);
   return heldAt(shared)?.pk === seat.pk ? `stays in ${shared}, because other channels may use it` : null;
 }

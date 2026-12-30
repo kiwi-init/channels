@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{drop_key, key_still, keys_fit};
+use super::key_files::{drop_key, key_stays, key_still, keys_fit};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -335,6 +335,11 @@ fn drop_channel(
     if let Some(room) = room {
         super::key_files::drop_room_keys(home, cfg, &room)?;
     }
+    drop_entry(home, store, cfg, alias, files);
+    Ok(())
+}
+
+fn drop_entry(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: &mut Deleting) {
     if let Some(chs) = cfg.get_mut("channels").and_then(Value::as_object_mut) {
         chs.shift_remove(alias);
     }
@@ -344,7 +349,6 @@ fn drop_channel(
     drop_seats(cfg, |b| config::alias(b) == alias);
     files.dir(&cursor_dir(home, alias));
     store.drop_waits(alias, None);
-    Ok(())
 }
 
 fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bool {
@@ -379,22 +383,29 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
-    drop_key(home, cfg, name, seat)?;
+    let stays = key_stays(home, cfg, name, seat)?.is_some();
+    if !stays {
+        drop_key(home, cfg, name, seat)?;
+    }
     let cursor = cursor_dir(home, alias).join(safe(name));
     files.file(&cursor);
     files.file(&PathBuf::from(format!("{}.seen", cursor.display())));
     files.dir(&docs_dir(home, room).join(safe(name)));
     let Keys {
-        names: held,
+        names: mut held,
         unread,
     } = keys_in(home, room);
+    held.retain(|n| !stays || n != name);
     let left: Vec<String> = held
         .iter()
         .filter(|n| Some(n.as_str()) != owner.as_deref() && Some(n.as_str()) != person.as_deref())
         .cloned()
         .collect();
     if held.is_empty() && unread.is_empty() {
-        drop_channel(home, store, cfg, alias, files)?;
+        match stays {
+            true => drop_entry(home, store, cfg, alias, files),
+            false => drop_channel(home, store, cfg, alias, files)?,
+        }
         return Ok(true);
     }
     drop_seats(cfg, |b| {
@@ -468,7 +479,10 @@ pub fn forget_gone(
             OwnerKey::Named(owner) if owner == name => Ok(Forgot::OwnerStays),
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
             OwnerKey::NotHere
-                if closed && key_still(home, cfg, name, seat)? && keys_fit(home, &seat.room) =>
+                if closed
+                    && key_stays(home, cfg, name, seat)?.is_none()
+                    && key_still(home, cfg, name, seat)?
+                    && keys_fit(home, &seat.room) =>
             {
                 drop_channel(home, store, cfg, alias, &mut files)?;
                 whole = true;
@@ -769,6 +783,70 @@ mod tests {
             assert_eq!(store.log_last("r1").unwrap(), 1);
             let cfg = config::load(h).unwrap();
             assert!(config::channel(&cfg, "Main").is_some());
+        }
+    }
+
+    #[test]
+    fn a_key_another_channel_may_need_stays_in_its_file_and_the_member_still_leaves() {
+        use super::super::key_files::key_after;
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        let whole = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
+        let half = json!({"name": "ash", "pk": "ash-pk", "xsk": "ash-xsk"});
+        let odd = "the entry \"mine\" in config.json can't be read";
+        let cases = [
+            (json!("torn"), &whole, odd),
+            (json!({"roomId": "r2", "ownerPk": 1}), &whole, odd),
+            (json!({"roomId": 1, "ownerPk": "ash-pk"}), &whole, odd),
+            (
+                json!({"roomId": "r2", "ownerPk": "ash-pk"}),
+                &half,
+                "it is incomplete and another channel uses it",
+            ),
+        ];
+        let file = identity_dir(h, "r1").join("ash.json");
+        let finch = identity_dir(h, "r1").join("finch.json");
+        for (mine, key, why) in &cases {
+            for part in ["channels", "aside"] {
+                for others in [false, true] {
+                    for how in ["leave", "removed", "closed"] {
+                        let main = json!({"roomId": "r1", "ownerPk": "boss-pk", "as": "ash"});
+                        let mut cfg = json!({ "channels": {"Main": main} });
+                        cfg[part]["mine"] = mine.clone();
+                        write(&h.join("config.json"), cfg);
+                        let _ = std::fs::remove_dir_all(identity_dir(h, "r1"));
+                        write(&file, (*key).clone());
+                        if others {
+                            write(&finch, json!({"name": "finch", "pk": "finch-pk"}));
+                        }
+                        match how {
+                            "leave" => {
+                                forget_member(h, &store, "Main", "ash", &ash()).unwrap();
+                            }
+                            _ => {
+                                let closed = how == "closed";
+                                let said = forget_gone(h, &store, "Main", "ash", &ash(), closed);
+                                let expected = match closed && others {
+                                    true => Forgot::OthersStay,
+                                    false => Forgot::Channel(false),
+                                };
+                                assert_eq!(said, Ok(expected));
+                            }
+                        }
+                        let left = config::load(h).unwrap();
+                        let main = config::channel(&left, "Main");
+                        let next = main.and_then(|c| config::s(c, "as"));
+                        assert_eq!(next, others.then_some("finch"));
+                        assert_eq!(main.is_some(), others);
+                        assert_eq!(held_at(&file).unwrap().key, **key);
+                        assert!(!identity_dir(h, "r2").exists());
+                        let after = key_after(h, "ash", &ash()).unwrap();
+                        let expected = format!("stays in {}, because {why}", file.display());
+                        assert!(after.starts_with(&expected), "{after}");
+                    }
+                }
+            }
         }
     }
 

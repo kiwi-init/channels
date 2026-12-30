@@ -118,6 +118,37 @@ test("a member always leaves, and a channel owned with that key has its own copy
       }
 });
 
+test("a key that another channel may still need stays in its file, and the member still leaves", () => {
+  const mine = { ...channel("r2"), ownerPk: ash.pk };
+  const cases = [
+    { mine: "torn", key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine: { ...mine, ownerPk: 1 }, key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine: { ...mine, roomId: 1 }, key: secret("ash"), why: 'the entry "mine" in config.json can\'t be read' },
+    { mine, key: { ...ashKey, xsk: "ash-xsk" }, why: "it is incomplete and another channel uses it" },
+  ];
+  const beside: Record<string, object>[] = [{}, { finch: secret("finch") }];
+  for (const c of cases)
+    for (const part of ["channels", "aside"] as const)
+      for (const others of beside)
+        for (const how of ["leave", "removed", "closed"] as const) {
+          const { channels } = kept("r1", { ash: c.key, ...others });
+          const main = { ...channels["main"], as: "ash" };
+          writeFileSync(join(home, "config.json"), JSON.stringify(part === "aside" ? { channels: { main }, aside: { mine: c.mine } } : { channels: { main, mine: c.mine } }));
+          if (how === "leave") forgetMember("main", "ash", ash);
+          else expect(forgetGone("main", "ash", ash, how).kind).toBe(how === "closed" && "finch" in others ? "others-stay" : "forgotten");
+          const left = loadConfig();
+          expect(left.channels["main"]?.as).toBe("finch" in others ? "finch" : undefined);
+          expect(Object.hasOwn(left.channels, "main")).toBe("finch" in others);
+          expect(JSON.parse(readFileSync(fileOf("r1", "ash"), "utf8"))).toEqual(c.key);
+          expect(existsSync(identityDir("r2"))).toBe(false);
+          expect(keyAfter(left, "ash", ash)).toContain(`stays in ${fileOf("r1", "ash")}, because ${c.why}`);
+        }
+  const { channels } = kept("r1", { ash: ashKey });
+  saveConfig({ channels: { ...channels, mine } });
+  forgetMember("main", "ash", ash);
+  expect(existsSync(fileOf("r1", "ash"))).toBe(false);
+});
+
 test("two members leave one after the other, and nothing of the channel stays", () => {
   const { channels } = kept("r1", { ash: secret("ash"), finch: secret("finch") });
   saveConfig({ channels: { ...channels, mine: { ...channel("r2"), ownerPk: ash.pk } } });

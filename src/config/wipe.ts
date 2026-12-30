@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { dropKey, dropRoomKeys, keysIn, type SeatKey } from "./identities.ts";
+import { dropKey, dropRoomKeys, keysIn, keyStays, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
 export const PRIVATE_LEFT = "Some older private messages from this channel are still on this computer, set aside.";
@@ -16,6 +16,10 @@ export function entryOf(cfg: Config, alias: string, roomId: string, so: string):
 
 export function dropChannel(cfg: Config, alias: string, roomId: string, closed?: string): void {
   dropRoomKeys(cfg, roomId, closed);
+  dropEntry(cfg, alias);
+}
+
+function dropEntry(cfg: Config, alias: string): void {
   delete cfg.channels[alias];
   if (cfg.default === alias) delete cfg.default;
   dropSeats(cfg, (b) => b.alias === alias);
@@ -41,13 +45,16 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
   if (seat.pk === c.ownerPk) throw new Error(`${name}'s key owns "${alias}", so nothing was forgotten`);
-  dropKey(cfg, name, seat);
+  const stays = keyStays(cfg, name, seat);
+  if (!stays) dropKey(cfg, name, seat);
   rmSync(cursorPath(alias, name), { force: true });
   rmSync(seenPath(alias, name), { force: true });
   rmSync(docsDir(c.roomId, name), { recursive: true, force: true });
-  const { names, unread } = keysIn(c.roomId);
+  const { names: here, unread } = keysIn(c.roomId);
+  const names = here.filter((n) => !stays || n !== name);
   if (!names.length && !unread.length) {
-    dropChannel(cfg, alias, c.roomId);
+    if (stays) dropEntry(cfg, alias);
+    else dropChannel(cfg, alias, c.roomId);
     return true;
   }
   dropSeats(cfg, (b) => b.alias === alias && b.as === name);
