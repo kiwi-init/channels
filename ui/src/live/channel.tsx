@@ -176,6 +176,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     gone,
     ready,
     caughtUp,
+    arrived: allIn,
     synced,
     send,
     refreshRequests,
@@ -385,7 +386,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       docs,
       ...(ready ? {} : { loading: true }),
       ...(rosterIn ? {} : { rosterPending: true as const }),
-      ...(ready && !caughtUp ? { behind: true as const } : {}),
+      ...(ready && !allIn ? { behind: true as const } : {}),
     }),
     [
       code,
@@ -448,7 +449,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       docs,
       ready,
       rosterIn,
-      caughtUp,
+      allIn,
       trusted,
     ]
   )
@@ -759,7 +760,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const top = Math.max(live.head, messages.at(-1)?.seq ?? 0)
   const unreadHere = rooms.reduce((n, r) => n + (r.muted ? r.mentions : r.unread), 0) + directs.reduce((n, d) => n + d.unread, 0)
   const mentionsHere = rooms.reduce((n, r) => n + r.mentions, 0) + directs.reduce((n, d) => n + d.unread, 0) + [...taskMentions.values()].reduce((n, k) => n + k, 0)
-  useNewsHere({ room: roomId, unread: unreadHere, needs, mentions: mentionsHere, top, shown, whole: caughtUp })
+  useNewsHere({ room: roomId, unread: unreadHere, needs, mentions: mentionsHere, top, shown, whole: allIn })
 
   useEffect(() => {
     const last = lastPreview(messages, (seq) => state.trust.get(seq))

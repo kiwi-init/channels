@@ -14,7 +14,6 @@ import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import { Palette } from "~/palette/palette"
 import { Content } from "~/shell/content"
-import { Frame } from "~/shell/frame"
 import { opening } from "~/shell/opening"
 import { useLimitHit } from "~/usage/store"
 import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
@@ -24,7 +23,7 @@ import { closeFocused } from "~/panes/store"
 import { closeTopLayer } from "~/v2/dismiss"
 import { PALETTE_TOGGLE, V2_PALETTE, v2Wanted } from "~/v2/flag"
 import { useSaveOnLeave } from "~/v2/kept-words"
-import { useOnePlace } from "~/v2/lead-place"
+import { useOnePlace } from "~/v2/one-place"
 import { useNoMatch } from "~/start/no-match"
 
 const Settings = later(() => import("~/settings/settings").then((m) => m.Settings))
@@ -37,6 +36,7 @@ const NewRoomDialog = later(() => import("~/shell/new-room").then((m) => m.NewRo
 const BringBackDialog = later(() => import("~/shell/back-picker").then((m) => m.BringBackDialog))
 const Welcome = later(() => import("~/start/welcome").then((m) => m.Welcome))
 const Waiting = later(() => import("~/start/waiting").then((m) => m.Waiting))
+const Frame = later(() => import("~/shell/frame").then((m) => m.Frame))
 const Rail = later(() => import("~/shell/rail").then((m) => m.Rail))
 const ChannelScreen = later(() => import("~/shell/channel").then((m) => m.ChannelScreen))
 const V2Shell = later(() => import("~/v2/shell").then((m) => m.V2Shell))
@@ -235,20 +235,22 @@ function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
 function Plain({ title, bare, children }: { title?: string; bare?: boolean; children?: ReactNode }) {
   const empty = <div className="side" />
   return (
-    <Frame
-      title={title}
-      side={
-        bare ? (
-          empty
-        ) : (
-          <Suspense fallback={empty}>
-            <AppSide />
-          </Suspense>
-        )
-      }
-    >
-      <Content>{children}</Content>
-    </Frame>
+    <Suspense fallback={null}>
+      <Frame
+        title={title}
+        side={
+          bare ? (
+            empty
+          ) : (
+            <Suspense fallback={empty}>
+              <AppSide />
+            </Suspense>
+          )
+        }
+      >
+        <Content>{children}</Content>
+      </Frame>
+    </Suspense>
   )
 }
 

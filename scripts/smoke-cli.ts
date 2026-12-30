@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 
 import { startRelay } from "../src/relay/bun.ts";
 import { kiwiCmd } from "../test/owner.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const binary = resolve(process.argv[2] ?? "dist/kiwi");
 const made: string[] = [];
@@ -19,7 +20,7 @@ const owner = scratch("owner");
 const agent = scratch("agent");
 
 function spawn(cmd: string[], home: string) {
-  return Bun.spawn(cmd, { cwd: home, env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  return Bun.spawn(cmd, { cwd: home, env: ownHome({ ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, KIWI_NO_HOOKS: "1" }), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 }
 
 async function run(cmd: string[], home: string) {
