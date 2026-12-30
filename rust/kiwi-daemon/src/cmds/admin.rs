@@ -83,7 +83,7 @@ async fn hand(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .hand_lead(&shared.store, to, checkpoint.as_deref())
         .await
         .map_err(|e| fail(e.text()))?;
-    let lines = hand_lines(&after, to, seq, crate::store::now_ms());
+    let lines = hand_lines(&after, &agent, to, seq, crate::store::now_ms());
     done(lines.join("\n"), json!(lines))
 }
 
