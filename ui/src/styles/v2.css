@@ -7259,6 +7259,7 @@ button.v2-step-line:hover,
 }
 
 .v2-ov-instr-head .v2-rail-act {
+  flex: none;
   margin-left: auto;
 }
 
@@ -7444,6 +7445,16 @@ button.v2-step-line:hover,
 @container v2 (max-width: 56rem) {
   .v2-ov-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .v2-ov-instr-head {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .v2-ov-instr-head .v2-ov-quiet {
+    flex-basis: 100%;
+    order: 1;
   }
 }
 

@@ -44,6 +44,13 @@ describe("v2 shell follows tokens.css, window chrome and design rules", () => {
     expect(columns.map((r) => /grid-template-columns: ([^;]+);/.exec(r.body)?.[1])).toEqual(["15rem minmax(0, 1fr)", "minmax(0, 1fr)"])
   })
 
+  test("the Instructions button keeps its words, and in a narrow window the note goes under the heading (#3726)", () => {
+    const body = (selector: string) => rules.filter((r) => r.selector.trim().split("\n").at(-1)?.trim() === selector).map((r) => r.body)
+    expect(body(".v2-ov-instr-head .v2-rail-act").join()).toContain("flex: none")
+    expect(body(".v2-ov-instr-head .v2-ov-quiet").at(-1)).toMatch(/flex-basis: 100%;\s*order: 1;/)
+    expect(css).toMatch(/@container v2 \(max-width: 56rem\) \{\s*\.v2-ov-grid \{[^}]*\}\s*\.v2-ov-instr-head \{\s*flex-wrap: wrap;/)
+  })
+
   test("reduced motion honors both OS preference and Settings data-motion attribute", () => {
     expect(css).toContain("prefers-reduced-motion: reduce")
     expect(css).toContain(':root[data-motion="reduced"]')
