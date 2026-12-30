@@ -6,8 +6,8 @@
 
 import { wellFormedArtifact, wellFormedCheck, wellFormedRunId, type CheckArtifact, type CheckAsk } from "./checks.ts";
 import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
-import { wellFormedStepEdit, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
-import { DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
+import { wellFormedStepEdit, wellFormedStepId, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
+import { DEVICE_BRANCHES_MAX, DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
 import { wellFormedSnapshot, type SnapshotFacts } from "./task-snapshot.ts";
 import { isHoldId, isTaskPlace, type TaskPlace } from "./task-place.ts";
 import { cleanPersona, type Persona } from "./personality.ts";
@@ -310,8 +310,10 @@ export type Event =
       close?: string;
       runs?: number[];
       kept?: KeptEvidence;
+      link?: number;
       on?: number;
       seen?: number;
+      step?: string;
     }
   | { op: "task.first"; task: number; on?: number; seen?: number }
   | { op: "task.nudge"; task: number; mover: string; since: number; step: NudgeStep; day?: number; wake?: WakeSeen; waited?: string }
@@ -322,7 +324,7 @@ export type Event =
   | { op: "task.landed"; task: number; artifact: CheckArtifact; on?: number; seen?: number }
   | ({ op: "task.landed"; task: number; on?: number; seen?: number } & StepLanded)
   | { op: "task.steps"; task: number; edit: StepEdit; on?: number; seen?: number }
-  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number }
+  | { op: "task.delete"; task: number; why?: string; on?: number; seen?: number; round?: number; at?: string; step?: string }
   /** What a member is and has, said by itself: where it runs, what runs it, what it can use. Shown in People. */
   | ({ op: "card" } & Card)
   /** Claims are gone. Older clients still send these; they fold to nothing. */
@@ -395,7 +397,7 @@ export type Event =
   /** The goal a person's message #ask stands for, in plain words, as its tasks' header (null: their own words again). The lead, the owner or who asked names it. */
   | { op: "ask.name"; ask: number; name: string | null }
   | { op: "ask.close"; ask: number; why?: string }
-  | { op: "devices"; links: DeviceLink[]; keep?: DeviceKeep }
+  | { op: "devices"; links: DeviceLink[]; branches?: DeviceLink[][]; keep?: DeviceKeep }
   /**
    * A member's reaction to message #seq: one short emoji per member per message, the latest wins, null
    * takes it back. Not news: it's no unread, no notification, no line in a feed. Its body is throwaway
@@ -1080,7 +1082,7 @@ export function asSent(m: Message): Omit<Message, "newer" | "ev"> & { ev?: Event
 
 export const outgrown = (base: { folded?: number; skipped?: true }): boolean => base.skipped === true && (base.folded ?? 0) < EVENT_OPS_VERSION;
 
-export const FOLD_RULES = 36;
+export const FOLD_RULES = 38;
 
 export const olderRules = (base: { rules?: number }): boolean => (base.rules ?? 0) < FOLD_RULES;
 
@@ -1224,6 +1226,8 @@ const str = (x: unknown, max = 10_000): x is string => (typeof x === "string" &&
 const strs = (x: unknown, n: number): x is string[] => Array.isArray(x) && x.length <= n && x.every((y) => str(y, 512));
 const nums = (x: unknown, n: number): x is number[] => Array.isArray(x) && x.length <= n && x.every((y) => Number.isSafeInteger(y) && y >= 0);
 const opt = <T>(x: unknown, ok: (v: unknown) => v is T): boolean => x === undefined || ok(x);
+const isRoundNumber = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;
+const isRoundPin = (x: unknown): x is string => str(x, 204) && x.trim().length > 0 && !/[\r\n]/.test(x);
 const roomMembers = (e: Record<string, unknown>): boolean =>
   Array.isArray(e.members) &&
   e.members.length >= 1 &&
@@ -1239,6 +1243,10 @@ export interface DeviceKeep {
   device: string;
   agents: { pk: string; vouch: string }[];
 }
+
+const isDeviceLinks = (x: unknown): x is DeviceLink[] => Array.isArray(x) && x.length > 0 && x.length <= DEVICE_LIST_MAX && x.every((l: unknown) => !!l && typeof l === "object" && !Array.isArray(l));
+
+const isDeviceBranches = (x: unknown): x is DeviceLink[][] => Array.isArray(x) && x.length > 0 && x.length <= DEVICE_BRANCHES_MAX && x.every(isDeviceLinks);
 
 export function isDeviceKeep(x: unknown): x is DeviceKeep {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false;
@@ -1312,7 +1320,7 @@ function eventCheck(ev: unknown): boolean | null {
     case "task.steps":
       return n(e.task) && opt(e.on, n) && opt(e.seen, n) && wellFormedStepEdit(e.edit);
     case "task.delete":
-      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500));
+      return n(e.task) && opt(e.on, n) && opt(e.seen, n) && opt(e.why, (x): x is string => str(x, 500)) && opt(e.round, isRoundNumber) && opt(e.at, isRoundPin) && opt(e.step, wellFormedStepId);
     case "task.update":
       return (
         n(e.task) &&
@@ -1324,8 +1332,8 @@ function eventCheck(ev: unknown): boolean | null {
         (e.review === undefined || e.review === null || str(e.review, 64)) &&
         (e.claim === undefined || (e.claim === true && typeof e.review === "string")) &&
         (e.verdict === undefined || e.verdict === "approved" || e.verdict === "rejected") &&
-        (e.round === undefined || (Number.isSafeInteger(e.round) && (e.round as number) > 0)) &&
-        opt(e.at, (x): x is string => str(x, 204) && x.trim().length > 0 && !/[\r\n]/.test(x)) &&
+        opt(e.round, isRoundNumber) &&
+        opt(e.at, isRoundPin) &&
         opt(e.run, (x): x is { id: string; started?: number } => {
           const r = x as { id?: unknown; started?: unknown } | null;
           return (
@@ -1346,8 +1354,10 @@ function eventCheck(ev: unknown): boolean | null {
         (e.runs === undefined || (e.verdict === "approved" && Array.isArray(e.runs) && e.runs.length <= 50 && e.runs.every((r) => Number.isSafeInteger(r) && (r as number) > 0))) &&
         (e.close === undefined || (e.state === "done" && e.verdict === undefined && str(e.close, 500) && e.close.trim().length > 0)) &&
         opt(e.kept, isKeptEvidence) &&
+        (e.link === undefined || (Number.isSafeInteger(e.link) && (e.link as number) > 0)) &&
         opt(e.on, n) &&
         opt(e.seen, n) &&
+        opt(e.step, wellFormedStepId) &&
         opt(e.proof, (x): x is { url: string; label?: string } => {
           const p = x as { url?: unknown; label?: unknown } | null;
           return (
@@ -1554,7 +1564,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.verdict !== "back" || (typeof e.note === "string" && e.note.trim().length > 0))
       );
     case "devices":
-      return Array.isArray(e.links) && e.links.length > 0 && e.links.length <= DEVICE_LIST_MAX && e.links.every((l) => !!l && typeof l === "object" && !Array.isArray(l)) && opt(e.keep, isDeviceKeep);
+      return isDeviceLinks(e.links) && opt(e.branches, isDeviceBranches) && opt(e.keep, isDeviceKeep);
     default:
       return null;
   }

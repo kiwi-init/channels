@@ -50,3 +50,23 @@ fn a_read_that_could_not_be_published_does_not_count() {
         Started::Unknown(UnknownStart::Unreadable)
     );
 }
+
+#[test]
+fn steps_read_one_by_one_never_push_out_the_round_that_was_read() {
+    let round = Round {
+        n: 1,
+        at: Some("abc".into()),
+    };
+    let mut looks = Looks::stated(7, 3, Some(round.clone()), None);
+    for at in 1..=24 {
+        let look = StepLook {
+            at,
+            step: Some(format!("s{at}")),
+            landing: true,
+        };
+        looks.note_step(7, look);
+    }
+    assert_eq!(looks.round_shown(7, 99), Some(Some(round)));
+    assert_eq!(looks.step_shown(7, 99), Some(Some("s24")));
+    assert_eq!(looks.steps[&7].len(), LOOKS_KEPT);
+}

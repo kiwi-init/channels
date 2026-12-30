@@ -2,6 +2,7 @@
 //! so a TypeScript daemon and a Rust one never both run on the same home.
 
 use crate::hooks::procs::{Procs, System, start_now};
+use kiwi_harness::Quiet;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -293,6 +294,7 @@ fn holder_is_daemon(pid: u32) -> bool {
 
 fn tasklist(pid: u32) -> Option<String> {
     let out = std::process::Command::new("tasklist")
+        .quiet()
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -364,7 +366,7 @@ fn gone(pid: u32) -> bool {
     alive(pid) == Alive::Gone || zombie(pid)
 }
 
-fn zombie(pid: u32) -> bool {
+pub fn zombie(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
         .and_then(|stat| {
@@ -387,6 +389,7 @@ fn kill(pid: u32) {
     #[cfg(not(unix))]
     {
         let _ = std::process::Command::new("taskkill")
+            .quiet()
             .args(["/F", "/PID", &pid.to_string()])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())

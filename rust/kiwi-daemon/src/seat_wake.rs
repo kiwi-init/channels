@@ -5,9 +5,10 @@
 //! its tmux pane (wake_pane.rs) and Codex's queue (codex_queue.rs). Each wake is a wake.log row.
 
 use crate::agent::{JoinedActivity, WAKE_DELAY, WAKE_GAP};
+use crate::claude_bg::Look;
 use crate::codex_queue::{Books, Flight, World, key_of, ran_why};
 use crate::hooks::config::Config;
-use crate::hooks::procs::Env;
+use crate::hooks::procs::{Env, System};
 use crate::hooks::reach::kimi_server;
 use crate::joined_activity::{ReadConfig, Reads};
 use crate::wake_pane::{Typed, untyped};
@@ -151,10 +152,16 @@ async fn post_wake(hook: &Value, alias: &str, agent: &str, unread: usize, prompt
     }
 }
 
-fn has_way_with(read: &ReadConfig, alias: &str, agent: &str, env: impl FnOnce() -> Env) -> bool {
+fn has_way_with(
+    read: &ReadConfig,
+    alias: &str,
+    agent: &str,
+    look: Look,
+    env: impl Fn() -> Env,
+) -> bool {
     read.records
         .get(&(alias.to_owned(), agent.to_owned()))
-        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, env))
+        .and_then(|rec| prepared(&read.cfg, rec.clone(), alias, agent, look, env))
         .is_some_and(|p| matches!(p.path, WakePath::Command { .. }))
 }
 
@@ -198,7 +205,7 @@ impl Ways {
             && self
                 .reads
                 .config(home)
-                .is_some_and(|read| has_way_with(&read, alias, agent, daemon_env))
+                .is_some_and(|read| has_way_with(&read, alias, agent, Look::Known, daemon_env))
             && self.store.take_wait(alias, agent)
     }
 
@@ -208,7 +215,7 @@ impl Ways {
         crate::codex_queue::off_thread(move || {
             reads
                 .config(&home)
-                .is_some_and(|read| has_way_with(&read, &seat, &name, daemon_env))
+                .is_some_and(|read| has_way_with(&read, &seat, &name, Look::Now, daemon_env))
         })
         .await
         .unwrap_or(false)
@@ -287,12 +294,9 @@ pub(crate) async fn unread(
     alias: &str,
     agent: &str,
 ) -> Option<Vec<Unread>> {
-    let wanted = tokio::time::timeout(
-        crate::codex_queue::UNREAD_CHECK,
-        runners.wanted(alias, agent),
-    )
-    .await
-    .ok()??;
+    let wanted = runners
+        .wanted_within(alias, agent, crate::codex_queue::UNREAD_CHECK)
+        .await?;
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
     crate::codex_queue::off_thread(move || {
         let gone = wanted.ended.is_some_and(|at| {
@@ -407,7 +411,7 @@ async fn attempt<W: World>(
         return Attempt::Joined;
     }
     let count = unread.len();
-    let env = daemon_env();
+    let env = w.env();
     let prepared = {
         let (home, alias, agent, env) = (
             home.to_path_buf(),
@@ -479,22 +483,25 @@ async fn attempt<W: World>(
             )
             .await,
         ),
-        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping => {
+        WakeCommand::OpencodeApi | WakeCommand::TmuxTyping | WakeCommand::ClaudeResume => {
             let word = WakeVia::from(via).as_str();
             let to = format!("{word} {session}");
             if books.waits_to_be_read(&key, &to, &unread, w.now()) {
                 return Attempt::Later(WAKE_GAP);
             }
-            let tried = if via == WakeCommand::TmuxTyping {
-                match w.type_in(&record, &prompt).await {
+            let ran = |why: Option<String>| match why {
+                None => Ok(()),
+                Some(why) => untyped(why, false),
+            };
+            let tried = match via {
+                WakeCommand::TmuxTyping => match w.type_in(&record, &prompt).await {
                     Err(e) if e.retry => return Attempt::Later(TYPE_RETRY),
                     typed => typed,
+                },
+                WakeCommand::ClaudeResume => {
+                    crate::claude_bg::resume(w, env, &session, &prompt).await
                 }
-            } else {
-                match run_command(w, via, &session, &prompt).await {
-                    None => Ok(()),
-                    Some(why) => untyped(why, false),
-                }
+                _ => ran(run_command(w, via, &session, &prompt).await),
             };
             if !w.current() {
                 return Attempt::Done;
@@ -529,7 +536,7 @@ async fn run_command<W: World>(
     match w.exe(&argv[0]).await {
         Ok(exe) => {
             argv[0] = exe;
-            ran_why(&w.run(argv).await)
+            ran_why(&w.run(argv, None).await)
         }
         Err(why) => Some(why),
     }
@@ -557,7 +564,7 @@ fn pane_of(record: &Value) -> Option<String> {
 fn prepare(home: &std::path::Path, alias: &str, agent: &str, env: &Env) -> Option<Prepared> {
     let cfg = crate::hooks::config::load(home).ok()?;
     let rec = record_for(&cfg, alias, agent)?;
-    prepared(&cfg, rec, alias, agent, || env.clone())
+    prepared(&cfg, rec, alias, agent, Look::Now, || env.clone())
 }
 
 fn prepared(
@@ -565,7 +572,8 @@ fn prepared(
     rec: Value,
     alias: &str,
     agent: &str,
-    env: impl FnOnce() -> Env,
+    look: Look,
+    env: impl Fn() -> Env,
 ) -> Option<Prepared> {
     if !crate::hooks::reach::wake_on(cfg, alias, agent) {
         return None;
@@ -584,6 +592,7 @@ fn prepared(
         harness_session: s("harnessSession"),
         served: kimi.is_some(),
         held: false,
+        asleep: crate::claude_bg::asleep(&rec, look, &env, &System),
         tmux_pane: pane_of(&rec),
     };
     let hook = cfg
@@ -639,6 +648,7 @@ pub fn joined_path(shared: &crate::Shared, alias: &str, agent: &str) -> WakePath
             served: harness == Some(WakeHarness::Kimi)
                 && pid.is_some_and(|p| kimi_server(&env, p).is_some()),
             held: r.get("hold").is_some(),
+            asleep: crate::claude_bg::asleep(r, Look::Known, &|| env.clone(), &System),
             tmux_pane: pane_of(r),
         }
     });
@@ -799,7 +809,7 @@ mod tests {
             let config = json!({ "channels": {}, "bindings": { "/w": seat }, "wakeHooks": hooks, "wakeOff": off });
             std::fs::write(h.join("config.json"), config.to_string()).unwrap();
             let read = Reads::default().config(h).unwrap();
-            has_way_with(&read, "main", "wren", || env.clone())
+            has_way_with(&read, "main", "wren", Look::Now, || env.clone())
         };
         let ways = [
             json!({ "harness": "codex", "session": "t1" }),
@@ -1173,7 +1183,9 @@ mod tests {
     async fn a_seat_that_left_or_ended_keeps_no_note() {
         let seats = Seats::noted(&["hello"], &["gone", "wayless", "codex"]).await;
         let (home, shared) = (seats.home.path(), seats.daemon.shared.clone());
-        crate::session::people::forget_member(home, &shared.store, "main", "gone").unwrap();
+        use crate::session::people::{Forgot, forget_gone, forget_member, seat_here};
+        let gone = seat_here(home, "ROOM", "gone");
+        forget_member(home, &shared.store, "main", "gone", &gone).unwrap();
         assert_eq!(
             seats.saved(),
             [r#"["main","codex"]"#, r#"["main","wayless"]"#]
@@ -1192,7 +1204,9 @@ mod tests {
         assert!(seats.saved().is_empty());
         ways.waits(home, "main", "codex", ways.clock()).await;
         assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
-        crate::session::people::wipe_channel(home, &shared.store, "main").unwrap();
+        let codex = seat_here(home, "ROOM", "codex");
+        let forgot = forget_gone(home, &shared.store, "main", "codex", &codex, true);
+        assert!(matches!(forgot, Ok(Forgot::Channel(_))), "{forgot:?}");
         assert!(seats.saved().is_empty());
         seats.end().await;
     }

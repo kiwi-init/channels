@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { bunSearchWorker } from "../desktop/src/search-host.ts";
-import { acceptSeat, withAccess } from "../desktop/src/seats.ts";
+import { acceptSeat, settleSeat, withAccess } from "../desktop/src/seats.ts";
 import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { memoryBudget } from "./check.ts";
@@ -33,6 +33,11 @@ function keyring(): Keyring {
     save: async (entry) => void (seats = acceptSeat(seats, entry)),
     access: async (code, pk, access) => void (seats = withAccess(seats, code, pk, access)),
     forget: async (code) => void (seats = seats.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(seats, code, how, server.url.origin);
+      if (next) seats = next;
+      return !!next;
+    },
     prove: async () => null,
     githubToken: async () => null,
     person: () => null,

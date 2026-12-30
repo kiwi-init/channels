@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { useHost } from "../desktop/src/host.ts";
+import { settleSeat } from "../desktop/src/seats.ts";
 import { brokenStore, mutate, openStore, store, type StoreFile } from "../desktop/src/store.ts";
 import { fakeHost } from "./fake-host.ts";
 
@@ -57,6 +58,28 @@ test("a store that opens after a broken one is writable again", () => {
   expect(saved.map((f) => f.relayUrl)).toEqual(["https://r.example"]);
 });
 
+test("a readable store opens when removing an obsolete field cannot be saved", () => {
+  const saved: StoreFile[] = [];
+  const old = { relayUrl: "https://before.example", voice: {} };
+  let full = true;
+  openStore({
+    where: () => "/data/kiwi-store.bin",
+    load: () => ({ ok: true, file: old, resave: false }),
+    save: (file) => {
+      if (full) throw new Error("ENOSPC: could not save obsolete field cleanup");
+      saved.push(structuredClone(file));
+    },
+  });
+  expect(brokenStore()).toBeNull();
+  expect(store.relayUrl).toBe(old.relayUrl);
+  expect(store).not.toHaveProperty("voice");
+  expect(mainLog()).toContain("ENOSPC: could not save obsolete field cleanup");
+  full = false;
+  mutate((s) => (s.relayUrl = "https://after.example"));
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).not.toHaveProperty("voice");
+});
+
 test("a save that fails leaves the store as it was: nothing half-changed in memory, nothing pushed, and the next save doesn't carry it (T1777)", () => {
   const saved: StoreFile[] = [];
   let full = true;
@@ -94,4 +117,18 @@ test("a change that throws partway changes nothing", () => {
     }),
   ).toThrow("stopped halfway");
   expect(store.relayUrl).toBe("https://before.example");
+});
+
+test("a half-made channel an older app marked as missing while its relay hadn't answered opens as not known, so its key can't be deleted", () => {
+  const seat = { label: "human", pk: "pk", sk: "sk", code: "plans", creating: true as const };
+  const channels = [
+    { ...seat, unanswered: true as const, unmade: true as const },
+    { ...seat, code: "notes", unmade: true as const },
+  ];
+  openStore({ where: () => "/data/kiwi-store.bin", load: () => ({ ok: true, file: { channels }, resave: false }), save: () => {} });
+  expect(store.channels).toEqual([
+    { ...seat, unanswered: true },
+    { ...seat, code: "notes", unmade: true },
+  ]);
+  expect(settleSeat(store.channels, "plans", { kind: "drop" }, store.relayUrl)).toBeNull();
 });

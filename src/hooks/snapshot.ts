@@ -1,3 +1,4 @@
+import { cutText } from "@kiwi/core/whole-text.ts";
 import type { Frozen } from "@kiwi/core/state.ts";
 import * as Effect from "effect/Effect";
 import { prOfTask, taskOfBranch } from "@kiwi/core/prs.ts";
@@ -69,8 +70,8 @@ export const factsOf = (tree: Worktree): Effect.Effect<SnapshotFacts | null> =>
       path: tree.path,
       branch: tree.branch,
       head: tree.head,
-      subject: subject.slice(0, 200),
-      dirty: dirty.slice(0, SNAPSHOT_DIRTY_SHOWN).map((f) => f.slice(0, 300)),
+      subject: cutText(subject, 200),
+      dirty: dirty.slice(0, SNAPSHOT_DIRTY_SHOWN).map((f) => cutText(f, 300)),
       ...(dirty.length > SNAPSHOT_DIRTY_SHOWN ? { more: dirty.length - SNAPSHOT_DIRTY_SHOWN } : {}),
       ...(base ? { base } : {}),
     };

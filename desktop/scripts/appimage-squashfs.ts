@@ -14,7 +14,7 @@ function read(fd: number, at: number, length: number): Buffer {
   return buf;
 }
 
-function squashfs(path: string): { compressor: string; block: number } {
+function squashfs(path: string): { compressor: string; block: number; fuse2: boolean } {
   const fd = openSync(path, "r");
   try {
     const elf = read(fd, 0, 64);
@@ -23,7 +23,7 @@ function squashfs(path: string): { compressor: string; block: number } {
     const sb = read(fd, offset, 24);
     if (sb.toString("latin1", 0, 4) !== "hsqs") throw new Error(`no squashfs superblock at ${offset}`);
     const id = sb.readUInt16LE(20);
-    return { compressor: COMPRESSORS[id] ?? `unknown (${id})`, block: sb.readUInt32LE(12) };
+    return { compressor: COMPRESSORS[id] ?? `unknown (${id})`, block: sb.readUInt32LE(12), fuse2: read(fd, 0, offset).includes("libfuse.so.2") };
   } finally {
     closeSync(fd);
   }
@@ -37,12 +37,13 @@ if (!images.length) {
 let bad = 0;
 for (const name of images) {
   try {
-    const { compressor, block } = squashfs(join(dir, name));
+    const { compressor, block, fuse2 } = squashfs(join(dir, name));
     const ok = FAST.has(compressor) && block <= MAX_BLOCK;
     console.log(
       `${name}: ${compressor}, ${block / KiB} KiB blocks${ok ? "" : ` (needs gzip, lz4 or zstd with blocks up to ${MAX_BLOCK / KiB} KiB: the app pages in from this image at every launch)`}`,
     );
-    if (!ok) bad++;
+    if (fuse2) console.error(`${name}: its runtime needs libfuse.so.2, so it never opens on a computer without it`);
+    if (!ok || fuse2) bad++;
   } catch (err) {
     console.error(`appimage: ${name}: ${err instanceof Error ? err.message : String(err)}`);
     bad++;

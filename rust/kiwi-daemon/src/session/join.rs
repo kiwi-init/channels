@@ -13,7 +13,8 @@ use kiwi_proto::Identity;
 use kiwi_proto::crypto::{request_info, seal_to};
 use kiwi_proto::sas;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(1_000);
@@ -120,6 +121,8 @@ pub struct Ask<'a> {
     /// wait also runs this computer's admitter (`kiwi run` pokes the daemon's for that).
     pub store: Option<&'a crate::store::Store>,
     pub say: &'a (dyn Fn(String) + Sync),
+    /// Holds the key as soon as this join creates its file, also when the join then fails.
+    pub made: &'a OnceLock<Identity>,
 }
 
 /// A seat let in: its key and the channel's access, as config.json keeps it.
@@ -135,11 +138,9 @@ pub struct Joined {
     pub resumed: bool,
 }
 
-pub fn identity_path(home: &Path, room: &str, name: &str) -> PathBuf {
-    home.join("identities")
-        .join(crate::keys::safe(room))
-        .join(format!("{}.json", crate::keys::safe(name)))
-}
+use crate::hooks::config::locked;
+
+pub use super::key_files::{identity_path, save_identity};
 
 /// identities.ts loadIdentity: the seat's key, made and saved when it has none.
 pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, bool), String> {
@@ -150,23 +151,40 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
         let had_x = id.xpk.is_some() && id.xsk.is_some();
         let id = id.with_exchange_key();
         if !had_x {
-            save_identity(home, room, &id)?;
+            locked(home, || save_identity(home, room, &id))??;
         }
         return Ok((id, true));
     }
+    if let Some(path) = keys.identity_file(room, name) {
+        return Err(super::key_files::not_theirs(&path, name));
+    }
     let id = Identity::generate(name);
-    save_identity(home, room, &id)?;
-    Ok((id, false))
+    let made = locked(home, || match keys.identity_file(room, name) {
+        Some(_) => Ok(false),
+        None => save_identity(home, room, &id).map(|()| true),
+    })??;
+    match made {
+        true => Ok((id, false)),
+        false => load_identity(home, room, name),
+    }
 }
 
-pub fn save_identity(home: &Path, room: &str, id: &Identity) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(id).map_err(|e| e.to_string())? + "\n";
-    crate::paths::write_private(&identity_path(home, room, &id.name), text.as_bytes())
-        .map_err(|e| format!("couldn't save {}'s key: {e}", id.name))
+/// Drops a key this join made. When the file holds another one by now, it stays.
+pub fn drop_made(home: &Path, room: &str, id: &Identity) {
+    drop_made_if(home, room, id, || true);
 }
 
-pub fn forget_identity(home: &Path, room: &str, name: &str) {
-    let _ = std::fs::remove_file(identity_path(home, room, name));
+/// `unused` is asked while nobody else can change a key file or a seat's hold.
+pub fn drop_made_if(home: &Path, room: &str, id: &Identity, unused: impl FnOnce() -> bool) {
+    let seat = super::people::SeatKey {
+        room: room.into(),
+        pk: id.pk.clone(),
+    };
+    let _ = crate::hooks::config::update(home, |cfg| {
+        if unused() {
+            let _ = super::key_files::drop_key(home, cfg, &id.name, &seat);
+        }
+    });
 }
 
 pub struct Pinned {
@@ -241,6 +259,8 @@ pub fn computer_claims(
     }
     let links = m
         .get("device")
+        .and_then(Value::as_object)
+        .filter(|d| !crate::pairing::paused_or_removed(d, &machine.pk))
         .and_then(|d| d.get("links"))
         .filter(|l| l.as_array().is_some_and(|a| !a.is_empty()));
     if let Some(links) = links {
@@ -274,6 +294,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         wait,
         store,
         say,
+        made,
     } = ask;
     let pinned = crate::timed(
         say,
@@ -282,6 +303,9 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
     )
     .await?;
     let (id, had) = load_identity(home, room, name)?;
+    if !had {
+        let _ = made.set(id.clone());
+    }
     let joined = |epoch, keys, resumed| Joined {
         id: id.clone(),
         owner_pk: pinned.owner_pk.clone(),
@@ -428,13 +452,13 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
             match st {
                 "denied" => {
                     if !had {
-                        forget_identity(home, room, name);
+                        drop_made(home, room, &id);
                     }
                     return Err("the owner denied this request".into());
                 }
                 "refused" => {
                     if !had {
-                        forget_identity(home, room, name);
+                        drop_made(home, room, &id);
                     }
                     let why = r.get("reason").and_then(Value::as_str).unwrap_or("invalid");
                     return Err(format!(
@@ -603,12 +627,32 @@ pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const ROOM: &str = "0123456789abcdef0123456789abcdef";
+    pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_key_file_with_another_name_or_no_key_is_neither_used_nor_replaced() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let owner = serde_json::to_string(&Identity::generate("boss")).unwrap();
+        let path = identity_path(h, ROOM, "ash");
+        for text in [owner.as_str(), "{"] {
+            crate::paths::write_private(&path, text.as_bytes()).unwrap();
+            let why = load_identity(h, ROOM, "ash").unwrap_err();
+            assert!(why.contains("doesn't hold ash's key"), "{why}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        let (finch, existed) = load_identity(h, ROOM, "finch").unwrap();
+        assert!(!existed);
+        assert_eq!(
+            load_identity(h, ROOM, "finch").map(|(k, e)| (k.pk, e)),
+            Ok((finch.pk, true))
+        );
+    }
 
     fn wrap_for(owner: &Identity, room: &str, e: &str, member: &Identity, key: &str) -> String {
         let b = seal_to(
@@ -625,7 +669,7 @@ mod tests {
 
     /// A relay stand-in: `/info` for `owner`, `/requests` answered by an owner that checks
     /// the invite nonce, shows its half of the code, then lets the joiner in once it reveals.
-    async fn relay(
+    pub(crate) async fn relay(
         owner: Identity,
         key: String,
         nonce: String,
@@ -743,7 +787,19 @@ mod tests {
 
     #[tokio::test]
     async fn an_invite_lets_a_new_seat_in() {
+        an_invite_lets_a_seat_in(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_key_that_was_here_before_is_let_in_anew_and_was_not_made_by_this_join() {
+        an_invite_lets_a_seat_in(true).await;
+    }
+
+    async fn an_invite_lets_a_seat_in(kept_before: bool) {
         let home = tempfile::tempdir().unwrap();
+        if kept_before {
+            save_identity(home.path(), ROOM, &Identity::generate("fork-1")).unwrap();
+        }
         let owner = Identity::generate("owner");
         let lead = Identity::generate("lead");
         let key = kiwi_proto::crypto::new_channel_key();
@@ -765,6 +821,7 @@ mod tests {
             json!({"channels": {"main": {"relay": url, "roomId": ROOM, "ownerPk": owner.pk, "epoch": 0, "keys": {"0": key}, "as": "lead"}}}).to_string(),
         )
         .unwrap();
+        let made = OnceLock::new();
         let j = join(
             home.path(),
             Ask {
@@ -779,11 +836,16 @@ mod tests {
                 wait: Duration::from_secs(10),
                 store: None,
                 say: &|_| (),
+                made: &made,
             },
         )
         .await
         .unwrap();
         assert!(!j.resumed);
+        assert_eq!(
+            made.get().map(|id| &id.pk),
+            (!kept_before).then_some(&j.id.pk)
+        );
         assert_eq!(j.keys.get("0"), Some(&json!(key)));
         let saved = crate::keys::ProtoKeys {
             home: home.path().to_path_buf(),
@@ -803,6 +865,50 @@ mod tests {
                 .starts_with("POST /v1/rooms/0123456789abcdef0123456789abcdef/requests/r1/reveal")),
             "{lines:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_join_that_fails_still_names_the_key_it_made() {
+        let home = tempfile::tempdir().unwrap();
+        let (owner, lead) = (Identity::generate("owner"), Identity::generate("lead"));
+        let token = crate::invite::mint_invite(
+            &lead,
+            ROOM,
+            Some("fork-1"),
+            Some("Fork"),
+            None,
+            crate::store::now_ms(),
+        )
+        .unwrap();
+        let nonce = peek_invite(&token).unwrap().nonce;
+        let key = kiwi_proto::crypto::new_channel_key();
+        let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
+        for first in [true, false] {
+            let (url, _) = relay(owner.clone(), key.clone(), nonce.clone()).await;
+            let made = OnceLock::new();
+            join(
+                home.path(),
+                Ask {
+                    relay: &url,
+                    room: ROOM,
+                    owner_fp: &fp,
+                    name: "fork-1",
+                    nick: None,
+                    invite: Some(&token),
+                    runs: None,
+                    card: json!({}),
+                    wait: Duration::ZERO,
+                    store: None,
+                    say: &|_| (),
+                    made: &made,
+                },
+            )
+            .await
+            .unwrap_err();
+            let saved = load_identity(home.path(), ROOM, "fork-1").unwrap().0.pk;
+            let named = made.get().map(|id| id.pk.clone());
+            assert_eq!(named, first.then_some(saved));
+        }
     }
 
     #[test]

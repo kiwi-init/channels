@@ -6,45 +6,35 @@ import { createPortal } from "react-dom"
 import type { Node } from "prosemirror-model"
 import { EditorState, Plugin, type Transaction } from "prosemirror-state"
 import { Decoration, DecorationSet, EditorView, type DecorationSource, type NodeView } from "prosemirror-view"
-import { yCursorPlugin, ySyncPlugin, ySyncPluginKey, yUndoPlugin } from "y-prosemirror"
+import { yCursorPlugin, ySyncPlugin, ySyncPluginKey } from "y-prosemirror"
 import * as Y from "yjs"
 
-import { blockAt, caretAway, continues, dropEmptyOwn, emptyHidden, isEmpty, noteMade, unreply, type Made } from "~/chat/doc/blocks"
+import { blockAt, continues, emptyHidden, isEmpty, unreply, type Made } from "~/chat/doc/blocks"
 import { filesOf } from "~/chat/doc/files-of"
 import { caretAwareness, caretShown, toneOf } from "~/chat/doc/carets"
 import { writeOwnLinesOnly } from "~/chat/doc/own-writes"
-import { keepScreenSelection, withScreenSelection } from "~/chat/doc/screen-selection"
-import { docKeys, type CommandFor } from "~/chat/doc/keys"
-import { docTag, holdDoc, LiveDoc, type Shared } from "~/chat/doc/live"
+import { docTag, holdDoc, LiveDoc, type Poster, type Shared } from "~/chat/doc/live"
 import { noteTyping, setTypingFocus, tracingTyping, type TypingFocus } from "~/kit/typing-hook"
 import { linksPlugin } from "~/chat/doc/links"
-import { fileDrag, takeDropped } from "@kiwi/app/dropped.ts"
-import { fileView, filesIn, imageView, putAll, type DocMedia } from "~/chat/doc/media"
+import { fileView, imageView, putAll, type DocMedia } from "~/chat/doc/media"
 import { blocksOf, richBlocks } from "@kiwi/core/doc/blocks.ts"
 import { docFeed, oldestAt, setDocFeed } from "~/chat/doc/feed-of"
 import { postedBlocks } from "~/chat/doc/posted"
-import { markdownRules } from "~/chat/doc/rules"
 import { attrsOf, FRAGMENT, isBack, isSent, schema, type BlockAttrs } from "~/chat/doc/schema"
-import { dismiss, menuKey, suggestPlugin, type Query } from "~/chat/doc/suggest"
-import { frameOf, menuPlace, type Caret, type Place } from "~/chat/doc/menu-place"
-import { matchCommands, parseCommand, type Command } from "~/chat/commands"
-import { tooLong } from "~/chat/drafts"
 import { withNames } from "~/chat/linked"
-import { peopleMatches, specMatches, taskMatches } from "~/chat/matches"
 import { withExcerpt } from "~/chat/quote"
 import { preview } from "~/chat/reply"
 import { letSay } from "~/chat/doc/sayer"
 import { DOC_LEVEL, onWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts"
-import { useCommands } from "~/chat/use-commands"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
 import { Icon } from "~/kit/icons"
-import { Avatar, cx, Dot, STATUS_WORDS } from "~/kit/bits"
+import { cx } from "~/kit/bits"
 import { clock } from "~/kit/time"
 import { announce } from "~/kit/toasts"
-import type { Channel, Message, Person, QuestionAsk, Spec, Task, Where } from "~/model"
-import { nickname, Shown } from "~/names"
+import type { Channel, Message, QuestionAsk, Where } from "~/model"
+import { nickname } from "~/names"
 import { wordsRaw } from "~/words"
 import { useAct, useGo, useActions, useAppAccount } from "~/nav"
 import { keysHint } from "~/kit/keys"
@@ -299,17 +289,6 @@ function mentionView(name: (handle: string) => string): (node: Node) => NodeView
   }
 }
 
-function herePlugin(): Plugin {
-  return new Plugin({
-    props: {
-      decorations: (state) => {
-        const here = blockAt(state)
-        return here ? DecorationSet.create(state.doc, [Decoration.node(here.pos, here.pos + here.node.nodeSize, { class: "is-here" })]) : null
-      },
-    },
-  })
-}
-
 function remote(tr: Transaction): boolean {
   const meta: unknown = tr.getMeta(ySyncPluginKey)
   return !!meta && typeof meta === "object" && "isChangeOrigin" in meta && !!meta.isChangeOrigin
@@ -362,57 +341,6 @@ function noteEdit(before: EditorState, after: EditorState, tr: Transaction, doc:
   }))
 }
 
-function tidyPlugin(me: string, drafts: RefObject<Drafts>): Plugin {
-  return new Plugin({
-    appendTransaction(trs, _old, state) {
-      if (!trs.some((tr) => tr.selectionSet || tr.docChanged) || trs.some(remote)) return null
-      const tidy = dropEmptyOwn(state, me, blockAt(state)?.index ?? null, drafts.current.made)
-      if (tidy) noteTyping(() => ({ what: "tidy dropped empty lines", count: tidy.steps.length }))
-      return tidy
-    },
-  })
-}
-
-function caretTop(view: EditorView): number | null {
-  if (!view.hasFocus()) return null
-  try {
-    return view.coordsAtPos(view.state.selection.head).top
-  } catch {
-    // A caret in a node that isn't laid out (a hidden block, mid-render) has no coordinates: nothing to hold still.
-    return null
-  }
-}
-
-function steadyPlugin(scroller: () => HTMLElement | null, hold: (on: boolean) => void, me: string, drafts: RefObject<Drafts>): Plugin {
-  let before: number | null = null
-  let view: EditorView | null = null
-  const shown = (block: string): boolean => !drafts.current.posted(block) && !drafts.current.inFeed(block)
-  const away = (v: EditorView): boolean => v.hasFocus() && caretAway(v.state, me, shown)
-  return new Plugin({
-    filterTransaction: (tr) => {
-      if (remote(tr) && view && before === null) before = caretTop(view)
-      return true
-    },
-    view: (v) => {
-      view = v
-      return {
-        update: (now) => {
-          hold(away(now))
-          if (before === null) return
-          const after = caretTop(now)
-          const box = scroller()
-          if (box && after !== null && Math.abs(after - before) > 0.5) box.scrollTop += after - before
-          before = null
-        },
-        destroy: () => {
-          view = null
-          hold(false)
-        },
-      }
-    },
-  })
-}
-
 function caretBuilder(seen: Map<number, { key: string; at: number }>) {
   return (user: { name: string; color: string; tone?: string }, clientId: number): HTMLElement => {
     const el = document.createElement("span")
@@ -440,14 +368,8 @@ function shareSelection(view: EditorView, shared: Shared, me: string): void {
 
 interface ViewOpts {
   name: (handle: string) => string
-  onQuery: (q: Query | null, v: EditorView) => void
-  onKey: (e: KeyboardEvent) => boolean
-  scroller: () => HTMLElement | null
-  hold: (on: boolean) => void
   drafts: RefObject<Drafts>
   media: () => DocMedia | null
-  command: CommandFor
-  refuse: (line: string) => boolean
 }
 
 const openImage = viewImage
@@ -463,7 +385,6 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
     }
   }
   shared.awareness.on("change", watch)
-  const blur = { now: () => {} }
   const state = EditorState.create({
     schema,
     plugins: [
@@ -473,27 +394,9 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
         cursorBuilder: caretBuilder(seen),
         selectionBuilder: (u: { color: string; tone?: string }) => ({ class: "doc-sel", style: `--member: var(--c-${toneOf(u)})` }),
       }),
-      yUndoPlugin(),
-      suggestPlugin(opts.onQuery, opts.onKey),
-      markdownRules(),
-      ...docKeys(
-        me,
-        () => Date.now(),
-        () => blur.now(),
-        {
-          posted: (block) => opts.drafts.current.posted(block),
-          made: (block) => opts.drafts.current.made(block),
-          commandFor: opts.command,
-          refuse: opts.refuse,
-          sending: (block) => shared.made.add(block),
-        }
-      ),
       linksPlugin(),
-      herePlugin(),
       barePlugin(opts.drafts),
       runsPlugin(shown, me, opts.drafts),
-      tidyPlugin(me, opts.drafts),
-      steadyPlugin(opts.scroller, opts.hold, me, opts.drafts),
     ],
   })
   const own = writeOwnLinesOnly(state, () => (view.isDestroyed ? null : view))
@@ -507,26 +410,19 @@ function makeView(mount: HTMLElement, shared: Shared, me: string, heads: Heads, 
       image: imageView(opts.media, openImage),
       file: fileView(opts.media),
     },
-    dispatchTransaction(this: EditorView, sent) {
+    dispatchTransaction(this: EditorView, tr) {
       if (this.isDestroyed) return
-      const tr = withScreenSelection(this, sent)
       const before = this.state
       const next = this.state.apply(tr)
-      if (tr.docChanged && !remote(tr)) {
-        noteMade(before.doc, next.doc, me, shared.made)
-        own?.touched(before.doc, next.doc)
-      }
+      if (tr.docChanged && !remote(tr)) own?.touched(before.doc, next.doc)
       this.updateState(next)
       if (tr.docChanged && tracingTyping()) noteEdit(before, this.state, tr, shared.doc)
       if (tr.selectionSet || tr.docChanged) shareSelection(this, shared, me)
     },
   })
-  blur.now = () => view.dom.blur()
-  const unkeep = keepScreenSelection(view)
   return {
     view,
     stop: () => {
-      unkeep()
       own?.stop()
       shared.awareness.off("change", watch)
     },
@@ -551,14 +447,12 @@ function ReplyLine({ channel, to, quote, onClose }: { channel: Channel; to: Mess
   )
 }
 
-function Head({ channel, attrs, onUnreply }: { channel: Channel; attrs: BlockAttrs; onUnreply: (id: string) => void }) {
+function Head({ channel, attrs, replyTo, onUnreply }: { channel: Channel; attrs: BlockAttrs; replyTo: Message | undefined; onUnreply: (id: string) => void }) {
   const go = useGo()
   if (!attrs.author) return null
   return (
     <>
-      {attrs.re !== null && (
-        <ReplyLine channel={channel} to={channel.messages.find((m) => m.seq === attrs.re)} quote={attrs.quote} onClose={attrs.author === channel.you ? () => onUnreply(attrs.id) : null} />
-      )}
+      {attrs.re !== null && <ReplyLine channel={channel} to={replyTo} quote={attrs.quote} onClose={attrs.author === channel.you ? () => onUnreply(attrs.id) : null} />}
       <span className="blk-line">
         <button type="button" className="msg-name" title={clock(attrs.at)} onClick={() => go(personGo(channel, attrs.author))}>
           {nickname(channel, attrs.author)}
@@ -571,102 +465,19 @@ function Head({ channel, attrs, onUnreply }: { channel: Channel; attrs: BlockAtt
 
 const KINDS: Record<"tool" | "comment", Key> = { tool: "chat.doc.editor.kind.tool", comment: "chat.doc.editor.kind.comment" }
 
-type Option = { kind: "@"; person: Person } | { kind: "#"; task: Task } | { kind: "spec"; spec: Spec } | { kind: "/"; command: Command }
-
-function optionsFor(channel: Channel, commands: readonly Command[], q: Query | null): Option[] {
-  if (!q) return []
-  if (q.kind === "/") return matchCommands(commands, `/${q.text}`).map((command) => ({ kind: "/", command }))
-  if (q.kind === "@") return peopleMatches(channel.people, q.text).map((person) => ({ kind: "@", person }))
-  return [...taskMatches(channel.tasks, q.text).map((task): Option => ({ kind: "#", task })), ...specMatches(channel.specs ?? [], q.text).map((spec): Option => ({ kind: "spec", spec }))]
-}
-
-function choose(view: EditorView, q: Query, o: Option): void {
-  const tr = view.state.tr
-  if (o.kind === "/") tr.insertText(`/${o.command.name} `, q.from, q.to)
-  else if (o.kind === "@") tr.replaceWith(q.from, q.to, [schema.nodes.mention.create({ name: o.person.name }), schema.text(" ")])
-  else if (o.kind === "spec") tr.insertText(`#${o.spec.ask} `, q.from, q.to)
-  else tr.insertText(`T${o.task.id} `, q.from, q.to)
-  view.dispatch(tr.scrollIntoView())
-  view.focus()
-}
-
-function Suggest({ channel, query, options, pick, at, onPick }: { channel: Channel; query: Query; options: Option[]; pick: number; at: Caret; onPick: (i: number) => void }) {
-  const list = useRef<HTMLUListElement>(null)
-  const [place, setPlace] = useState<Place>({ left: at.left, top: at.top, maxHeight: undefined })
-  useLayoutEffect(() => {
-    const ul = list.current
-    const host = ul?.offsetParent
-    if (!ul || !(host instanceof HTMLElement)) return
-    setPlace(menuPlace(at, { width: ul.offsetWidth, height: ul.scrollHeight }, host.getBoundingClientRect(), frameOf(host)))
-  }, [at, options.length])
-  useLayoutEffect(() => {
-    const ul = list.current
-    const row = ul?.children[pick]
-    if (!ul || !(row instanceof HTMLElement)) return
-    if (row.offsetTop < ul.scrollTop) ul.scrollTop = row.offsetTop
-    else if (row.offsetTop + row.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = row.offsetTop + row.offsetHeight - ul.clientHeight
-  }, [pick, place])
-  if (options.length === 0) return null
-  return (
-    <ul
-      ref={list}
-      className="mentions doc-suggest"
-      role="listbox"
-      aria-label={query.kind === "@" ? t("chat.doc.editor.people") : query.kind === "/" ? t("chat.doc.editor.commands") : t("chat.suggest.tasks")}
-      style={place}
-    >
-      {options.map((o, i) => (
-        <li key={o.kind === "@" ? o.person.name : o.kind === "/" ? o.command.name : o.kind === "spec" ? `spec-${o.spec.ask}` : o.task.id} role="option" aria-selected={i === pick}>
-          {o.kind === "/" ? (
-            <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(i)}>
-              <span className="command-name">/{o.command.name}</span>
-              {o.command.args && <span className="task-row-id">{o.command.args}</span>}
-              <span className="task-row-title dim">{o.command.summary}</span>
-            </button>
-          ) : o.kind === "@" ? (
-            <button type="button" tabIndex={-1} className={cx("mention-row", i === pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(i)}>
-              <Avatar person={o.person} size="sm" pip />
-              <span className="mention-name">{nickname(channel, o.person.name)}</span>
-              {nickname(channel, o.person.name) !== o.person.name && <span className="dim">@{o.person.name}</span>}
-            </button>
-          ) : o.kind === "spec" ? (
-            <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(i)}>
-              <span className="task-row-id">#{o.spec.ask}</span>
-              <span className="task-row-title">
-                <Shown value={o.spec.title} />
-              </span>
-              <span className="dim">{t("chat.suggest.spec")}</span>
-            </button>
-          ) : (
-            <button type="button" tabIndex={-1} className={cx("mention-row task-row", i === pick && "is-on")} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(i)}>
-              <Dot status={o.task.status} />
-              <span className="task-row-id">T{o.task.id}</span>
-              <span className="task-row-title">
-                <Shown value={o.task.title} />
-              </span>
-              <span className="dim">{o.task.owner ? nickname(channel, o.task.owner) : STATUS_WORDS[o.task.status]}</span>
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-const within = (r: DOMRect, x: number, y: number): boolean => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
-
-function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; hold: (on: boolean) => void; media?: DocMedia | null }) {
+function ThreadDoc({ channel, where, thread, shared, media = null }: { channel: Channel; where: Where; thread: string; shared: Shared; media?: DocMedia | null }) {
   const mount = useRef<HTMLDivElement>(null)
-  const box = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [heads] = useState(() => new Heads())
   const list = useSyncExternalStore(heads.subscribe, heads.snapshot)
   const [feet] = useState(() => new Heads())
   const footList = useSyncExternalStore(feet.subscribe, feet.snapshot)
+  const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
   const asked = useMemo(() => {
     const out = new Map<string, QuestionAsk>()
+    const asksById = new Map(channel.asks.map((a) => [a.id, a]))
     for (const m of channel.messages) {
-      const ask = m.block && m.ask ? channel.asks.find((a) => a.id === m.ask) : undefined
+      const ask = m.block && m.ask ? asksById.get(m.ask) : undefined
       if (m.block && ask?.kind === "question") out.set(m.block, ask)
     }
     return out
@@ -680,14 +491,17 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
     () => writerFloor(shared.doc) > DOC_LEVEL
   )
   const latest = useRef(channel)
-  const holdRef = useRef(hold)
   const drafts = useRef<Drafts>({ posted: () => false, inFeed: () => false, made: (block) => shared.made.has(block), version: 0 })
   const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
   const feedKey = `${channel.code}\n${thread}`
   const since = useMemo(() => oldestAt(channel.messages), [channel.messages])
 
   useLayoutEffect(() => {
-    const publish = () => {
+    let active = true
+    let frame: number | null = null
+    let queued = false
+    const publish = (redraw: boolean) => {
+      if (!active) return
       const feed = docFeed(blocksOf(shared.doc), richBlocks(shared.doc), sent, since, (block) => filesOf(shared.doc, block))
       setDocFeed(feedKey, feed)
       actions.keepDocLines(channel.code, thread, feed.lines)
@@ -697,19 +511,37 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
         made: (block) => shared.made.has(block),
         version: drafts.current.version + 1,
       }
-      view.current?.setProps({})
+      if (redraw && view.current && !view.current.isDestroyed) view.current.setProps({})
     }
-    publish()
-    shared.doc.on("update", publish)
-    return () => shared.doc.off("update", publish)
+    const schedule = () => {
+      if (typeof requestAnimationFrame === "function") {
+        if (frame !== null) return
+        frame = requestAnimationFrame(() => {
+          frame = null
+          publish(true)
+        })
+        return
+      }
+      if (queued) return
+      queued = true
+      queueMicrotask(() => {
+        queued = false
+        publish(true)
+      })
+    }
+    publish(true)
+    shared.doc.on("update", schedule)
+    return () => {
+      const pending = frame !== null || queued
+      shared.doc.off("update", schedule)
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = null
+      queued = false
+      if (pending) publish(false)
+      active = false
+    }
   }, [sent, since, shared, feedKey, actions, channel.code, thread])
   const mediaRef = useRef(media)
-  const [query, setQuery] = useState<{ q: Query; at: Caret } | null>(null)
-  const [pick, setPick] = useState(0)
-  const commands = useCommands(channel)
-  const commandsRef = useRef(commands)
-  const options = optionsFor(channel, commands, query?.q ?? null)
-  const keys = useRef<(e: KeyboardEvent) => boolean>(() => false)
 
   const dropReply = (id: string) => {
     const v = view.current
@@ -719,32 +551,7 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
 
   useLayoutEffect(() => {
     latest.current = channel
-    holdRef.current = hold
     mediaRef.current = media
-    commandsRef.current = commands
-  })
-
-  useLayoutEffect(() => {
-    keys.current = (e) => {
-      const v = view.current
-      if (!v || !query || options.length === 0) return false
-      const does = menuKey(e)
-      if (does === "move") {
-        setPick((p) => (p + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length)
-        return true
-      }
-      if (does === "choose") {
-        const o = options[Math.min(pick, options.length - 1)]
-        if (e.key === "Enter" && o?.kind === "/" && o.command.name === query.q.text) return false
-        if (o) choose(v, query.q, o)
-        return true
-      }
-      if (does === "close") {
-        dismiss(v)
-        return true
-      }
-      return false
-    }
   })
 
   useLayoutEffect(() => {
@@ -752,36 +559,15 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
     if (!el) return
     const built = makeView(el, shared, me, heads, feet, {
       name: (handle) => nickname(latest.current, handle),
-      onQuery: (q, v) => {
-        setPick(0)
-        if (!q) return setQuery(null)
-        const host = box.current?.getBoundingClientRect()
-        const at = v.coordsAtPos(q.from)
-        setQuery({ q, at: { left: at.left - (host?.left ?? 0), top: at.bottom - (host?.top ?? 0) + 4, above: at.top - (host?.top ?? 0) - 4 } })
-      },
-      onKey: (e) => keys.current(e),
-      scroller: () => box.current?.closest<HTMLElement>(".feed") ?? null,
-      hold: (on) => holdRef.current(on),
       drafts,
       media: () => mediaRef.current,
-      refuse: (line) => {
-        const why = tooLong(line)
-        if (why) announce(why, "error")
-        return !!why
-      },
-      command: (line) => {
-        const found = parseCommand(commandsRef.current, line)
-        return found ? () => found.command.run(found.args) : null
-      },
     })
     const v = built.view
     view.current = v
     noteTyping(() => ({ what: "editor mounted" }))
     const unfocus = setTypingFocus(() => focusOf(v, shared.doc))
     return () => {
-      const tidy = dropEmptyOwn(v.state, me, null, drafts.current.made)
-      noteTyping(() => ({ what: "editor unmounted", count: tidy?.steps.length ?? 0 }))
-      if (tidy) v.dispatch(tidy)
+      noteTyping(() => ({ what: "editor unmounted", count: 0 }))
       unfocus()
       built.stop()
       v.destroy()
@@ -792,26 +578,6 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
   useEffect(() => {
     shared.awareness.setLocalStateField("user", { name: nickname(channel, me), color: you?.color ?? "blue" })
   }, [shared, channel, me, you?.color])
-
-  useEffect(() => {
-    const onDrag = (e: DragEvent) => {
-      const dt = e.dataTransfer
-      if (!dt || !fileDrag(dt)) return
-      const taken = e.defaultPrevented
-      e.preventDefault()
-      const el = box.current
-      if (e.type !== "drop" || taken || !view.current || !el || !within(el.getBoundingClientRect(), e.clientX, e.clientY) || filesIn(dt).length) return
-      void takeDropped(dt).then(({ refused }) => {
-        for (const why of refused) announce(why, "error")
-      })
-    }
-    window.addEventListener("dragover", onDrag)
-    window.addEventListener("drop", onDrag)
-    return () => {
-      window.removeEventListener("dragover", onDrag)
-      window.removeEventListener("drop", onDrag)
-    }
-  }, [])
 
   const place =
     where.kind === "room"
@@ -824,7 +590,7 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
   const prompt = where.kind === "dm" ? t("chat.doc.editor.write.to", { place }) : t("chat.doc.editor.write.in", { place })
 
   return (
-    <div ref={box} className="thread-doc is-read-only" style={{ "--place": JSON.stringify(t("chat.doc.editor.placeholder", { prompt, keys: keysHint("↩") })) } as CSSProperties}>
+    <div className="thread-doc is-read-only" style={{ "--place": JSON.stringify(t("chat.doc.editor.placeholder", { prompt, keys: keysHint("↩") })) } as CSSProperties}>
       {tooOld && (
         <p className="doc-old">
           {t("chat.doc.editor.too.old")}
@@ -836,20 +602,7 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
         </p>
       )}
       <div ref={mount} />
-      {query && (
-        <Suggest
-          channel={channel}
-          query={query.q}
-          options={options}
-          pick={Math.min(pick, Math.max(0, options.length - 1))}
-          at={query.at}
-          onPick={(i) => {
-            const o = options[i]
-            if (o && view.current) choose(view.current, query.q, o)
-          }}
-        />
-      )}
-      {list.map(([el, key, attrs]) => createPortal(<Head channel={channel} attrs={attrs} onUnreply={dropReply} />, el, String(key)))}
+      {list.map(([el, key, attrs]) => createPortal(<Head channel={channel} attrs={attrs} replyTo={attrs.re !== null ? bySeq.get(attrs.re) : undefined} onUnreply={dropReply} />, el, String(key)))}
       {footList.flatMap(([el, key, attrs]) => {
         const ask = asked.get(attrs.id)
         return ask
@@ -868,7 +621,7 @@ function ThreadDoc({ channel, where, thread, shared, hold, media = null }: { cha
   )
 }
 
-export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Channel; where: Where; thread: string; hold: (on: boolean) => void }) {
+export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; where: Where; thread: string }) {
   const { actions } = useAct()
   const th = channel.docs?.[thread]
   const first = useRef(th)
@@ -889,12 +642,27 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
   const sent = useMemo(() => postedBlocks(channel.messages), [channel.messages])
   const known = useRef(sent)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     here.current = where
     known.current = sent
   })
 
   useEffect(() => {
+    const poster: Poster = {
+      me,
+      post: (text, block, reply, media, more) =>
+        actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}), ...more }),
+      posted: (block) => known.current.has(block),
+      waits: (text, block, reply, media, more) =>
+        actions.holdLine?.(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
+          block: { th: "", id: block },
+          ...(reply ? { replyTo: reply.re } : {}),
+          ...(media ? { media } : {}),
+          ...(more?.uploads?.length ? { images: [...more.uploads] } : {}),
+          ...(more?.held ? { held: more.held } : {}),
+          ...(more?.box === undefined ? {} : { box: more.box }),
+        }),
+    }
     const held = holdDoc(
       `${code}\n${thread}`,
       () =>
@@ -902,20 +670,11 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
           (at, on) => actions.openDoc(code, thread, at, on),
           first.current,
           (why) => announce(t("chat.doc.editor.didnt.open", { why }), "error"),
-          {
-            me,
-            post: (text, block, reply, media) =>
-              actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}) }),
-            posted: (block) => known.current.has(block),
-            waits: (text, block, reply, media) =>
-              actions.holdLine?.(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
-                block: { th: "", id: block },
-                ...(reply ? { replyTo: reply.re } : {}),
-                ...(media ? { media } : {}),
-              }) ?? (() => {}),
-          },
-          () => actions.findDoc(code, thread)
-        )
+          poster,
+          () => actions.findDoc(code, thread),
+          code
+        ),
+      poster
     )
     setLive(held.live)
     const off = held.live.whenReady(bump)
@@ -933,7 +692,7 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
       live?.isReady
         ? letSay(
             `${code}\n${thread}`,
-            (text, reply, back, files) =>
+            (text, reply, back, files, box) =>
               live.say(
                 text,
                 reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
@@ -944,7 +703,8 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
                         announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
                         throw e
                       })
-                  : undefined
+                  : undefined,
+                { uploads: files, box }
               ),
             () => live.takes
           )
@@ -952,5 +712,5 @@ export function LiveThreadDoc({ channel, where, thread, hold }: { channel: Chann
     [live, live?.isReady, code, thread, media, actions]
   )
 
-  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} hold={hold} media={media} /> : null
+  return live?.isReady ? <ThreadDoc channel={channel} where={where} thread={thread} shared={live} media={media} /> : null
 }

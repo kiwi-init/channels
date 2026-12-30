@@ -6,10 +6,14 @@ import { join } from "node:path";
 import { Channel } from "@kiwi/core/client.ts";
 import { cutReason } from "@kiwi/core/client/members.ts";
 import { describeEvent } from "@kiwi/core/format.ts";
-import { certUntil, claimDevice, newestLists, nextLink, readDeviceList, rootLink, vouchKeep, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { certUntil, claimDevice, mergeLists, newestLists, nextLink, readDeviceList, rootLink, vouchKeep, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { startRelay } from "../src/relay/bun.ts";
-import { joinPerson, setupChannel, type OwnerSetup } from "./owner.ts";
+import { Keyring } from "../desktop/src/keyring.ts";
+import { fromWire, toWire } from "../desktop/src/wire.ts";
+import { claimComputer } from "@kiwi/core/person.ts";
+import { memoryBudget } from "./check.ts";
+import { joinPerson, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 
 setDefaultTimeout(30_000);
 
@@ -272,6 +276,67 @@ describe("a member's list posted into the channel cuts their forgotten phone (T1
     expect(lists.get(bobsPerson.pk)?.revoked).toEqual([phone.pk]);
     expect((await s.ownerCh.cutDevices(lists.get(bobsPerson.pk)!)).map((m) => m.name)).toEqual(["bob-2"]);
     expect((await s.ownerCh.members()).find((m) => m.pk === joiner.id.pk)?.active).toBe(false);
+    await s.ownerCh.close();
+  });
+});
+
+describe("the owner's app lets nobody in on its own against a list it heard", () => {
+  test("a device removed on a list beside the longest one waits, and so does a paused computer, however the page passes the lists", async () => {
+    const s = await setupChannel(relay);
+    const { links, desk, phone } = await listWithPhone(s.person);
+    const laptop = await device("laptop");
+    const box = await pairComputer(s.person, "box");
+    const until = certUntil(Date.now());
+    const both = await grow(await grow(links, desk, { op: "add", device: laptop.pk, dxpk: laptop.xpk!, label: "laptop", os: "", as: "desktop", approve: true, until }), desk, {
+      op: "add",
+      device: box.machine.pk,
+      dxpk: box.machine.xpk!,
+      label: "box",
+      os: "",
+      as: "computer",
+      approve: false,
+      until,
+    });
+    const longest = await grow(await grow(await grow(both, laptop, { op: "renew", device: laptop.pk, until: until + 1 }), laptop, { op: "revoke", device: box.machine.pk }), laptop, {
+      op: "renew",
+      device: laptop.pk,
+      until: until + 2,
+    });
+    const removal = await grow(both, desk, { op: "revoke", device: laptop.pk });
+    const lists = await mergeLists([longest, removal].map((l) => ({ links: l, branches: [] })));
+    const stolen = await ask(s, laptop, longest, "laptop-seat");
+    const good = await ask(s, phone, both, "phone-seat");
+    const agent = await generateIdentity("builder");
+    const { requestId } = await Channel.requestJoin(
+      relay,
+      s.code,
+      agent,
+      { name: "builder" },
+      { computer: await claimComputer(box.machine, box.cert, s.roomId, agent.pk), invite: await mintInvite(s.owner, s.roomId) },
+    );
+
+    const seat = { label: "general", idName: s.owner.name, pk: s.owner.pk, sk: s.owner.sk, xpk: s.owner.xpk!, xsk: s.owner.xsk!, code: s.code, roomId: s.roomId, access: s.access };
+    const nothing = async () => {};
+    const ring = new Keyring({
+      relay: () => relay,
+      seats: () => [seat],
+      save: nothing,
+      access: nothing,
+      forget: nothing,
+      settle: async () => false,
+      prove: async () => null,
+      githubToken: async () => null,
+      person: () => s.person.pk,
+      mine: () => [box.machine.pk],
+      budget: memoryBudget(),
+    });
+    const wired = fromWire(JSON.parse(JSON.stringify(toWire([s.person.pk, [], null, lists])))) as unknown[];
+    const pass = () => ring.callRaw(s.code, "autoApprove", wired) as Promise<{ pk: string }[]>;
+    await pass();
+    for (const j of [stolen, good, { id: agent, requestId }]) await Channel.joinStatus(relay, s.code, j.id, j.requestId);
+    expect((await pass()).map((m) => m.pk)).toEqual([good.id.pk]);
+    expect((await pass()).map((m) => m.pk)).toEqual([]);
+    ring.stopAll();
     await s.ownerCh.close();
   });
 });

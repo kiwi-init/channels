@@ -76,6 +76,7 @@ pub enum WakeCommand {
     Webhook,
     KimiServer,
     TmuxTyping,
+    ClaudeResume,
 }
 
 /// `WakeExtension`: a plugin inside the harness that wakes it.
@@ -99,10 +100,11 @@ pub enum WakeVia {
     Webhook,
     KimiServer,
     TmuxTyping,
+    ClaudeResume,
 }
 
 /// `WAKE_VIA`, in order.
-pub const WAKE_VIA: [WakeVia; 9] = [
+pub const WAKE_VIA: [WakeVia; 10] = [
     WakeVia::Hooks,
     WakeVia::PiExtension,
     WakeVia::MimoPlugin,
@@ -112,6 +114,7 @@ pub const WAKE_VIA: [WakeVia; 9] = [
     WakeVia::Webhook,
     WakeVia::KimiServer,
     WakeVia::TmuxTyping,
+    WakeVia::ClaudeResume,
 ];
 
 impl WakeVia {
@@ -126,6 +129,7 @@ impl WakeVia {
             WakeVia::Webhook => "webhook",
             WakeVia::KimiServer => "kimi-server",
             WakeVia::TmuxTyping => "tmux-typing",
+            WakeVia::ClaudeResume => "claude-resume",
         }
     }
 
@@ -141,6 +145,7 @@ impl WakeVia {
                 | WakeVia::Webhook
                 | WakeVia::KimiServer
                 | WakeVia::TmuxTyping
+                | WakeVia::ClaudeResume
         )
     }
 }
@@ -153,6 +158,7 @@ impl From<WakeCommand> for WakeVia {
             WakeCommand::Webhook => WakeVia::Webhook,
             WakeCommand::KimiServer => WakeVia::KimiServer,
             WakeCommand::TmuxTyping => WakeVia::TmuxTyping,
+            WakeCommand::ClaudeResume => WakeVia::ClaudeResume,
         }
     }
 }
@@ -195,6 +201,7 @@ pub fn wake_words(via: WakeVia) -> &'static str {
         WakeVia::Webhook => "its routine's webhook",
         WakeVia::KimiServer => "Kimi's server",
         WakeVia::TmuxTyping => "typing into its tmux pane",
+        WakeVia::ClaudeResume => "resuming its sleeping background session",
     }
 }
 
@@ -296,6 +303,8 @@ pub struct WakeRecord {
     pub harness_session: Option<String>,
     pub served: bool,
     pub held: bool,
+    /// A Claude Code background session its supervisor put to sleep: no process, still resumable.
+    pub asleep: bool,
     pub tmux_pane: Option<String>,
 }
 
@@ -347,7 +356,12 @@ pub fn wake_path(
     };
     match harness {
         WakeHarness::Claude => {
-            if claude_hooks {
+            if let Some(s) = session.filter(|_| record.asleep) {
+                WakePath::Command {
+                    via: WakeCommand::ClaudeResume,
+                    session: s.to_owned(),
+                }
+            } else if claude_hooks {
                 WakePath::Hooks
             } else {
                 none(
@@ -447,7 +461,7 @@ pub fn wake_path(
 }
 
 /// `shellWord`: the word as is when the shell leaves it alone, else single-quoted.
-fn shell_word(s: &str) -> String {
+pub fn shell_word(s: &str) -> String {
     let plain = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_.@%+=:,/-".contains(c));
@@ -632,6 +646,31 @@ mod tests {
                 "this MiMoCode session started before Kiwi's MiMoCode plugin was installed (restarting MiMoCode loads it)"
             )
         );
+    }
+
+    #[test]
+    fn a_sleeping_background_session_is_resumed() {
+        let asleep = WakeRecord {
+            asleep: true,
+            ..rec(WakeHarness::Claude, Some("c"))
+        };
+        for hooks in [true, false] {
+            assert_eq!(
+                wake_path(Some(&asleep), hooks, false, NO),
+                cmd(WakeCommand::ClaudeResume, "c")
+            );
+        }
+        let held = WakeRecord {
+            held: true,
+            ..asleep.clone()
+        };
+        assert!(is_none(&wake_path(Some(&held), true, false, NO)));
+        let nameless = WakeRecord {
+            session: None,
+            ..asleep
+        };
+        assert_eq!(wake_path(Some(&nameless), true, false, NO), WakePath::Hooks);
+        assert_eq!(WakeVia::parse("claude-resume"), Some(WakeVia::ClaudeResume));
     }
 
     // wake.test.ts: "a seat that pulls its wakes is woken via its listener only while one is attached"

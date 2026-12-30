@@ -1,5 +1,6 @@
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
+import "~/styles/panes.css"
 import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { Suspense, useCallback, useMemo, type ReactNode } from "react"
 

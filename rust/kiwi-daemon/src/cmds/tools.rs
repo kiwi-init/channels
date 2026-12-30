@@ -16,6 +16,7 @@ use crate::{Failure, Shared};
 use kiwi_core::claude_hooks::{self as ch, Settings, State};
 use kiwi_core::doctor::{self as dr, Finding, PathBin};
 use kiwi_core::extra_hooks as xh;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,9 @@ async fn answer(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Op
         ["hooks"] | ["hooks", "status"] => Some(status(home, c)),
         ["hooks", "install"] => Some(install(home, c)),
         ["hooks", "uninstall"] => Some(uninstall(home, c)),
+        ["doctor"] if c.args.get("oldPrivate").and_then(Value::as_bool) == Some(true) => {
+            Some(old_private(home, running, c).await)
+        }
         ["doctor"] => Some(doctor(home, c).await),
         ["update"] => Some(update(home, running).await),
         _ => None,
@@ -1111,6 +1115,7 @@ pub fn kiwis_on_path(path: &str) -> Vec<PathBin> {
 pub fn version_of_bin(bin: &str) -> Option<String> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(bin)
+        .quiet()
         .arg("version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1271,6 +1276,29 @@ fn hooks_finding(env: &Map<String, Value>, home: &Path) -> Finding {
         .map(|cfg| cfg.get("claudeHooks").and_then(Value::as_str) == Some("off"))
         .unwrap_or(false);
     dr::hooks(claude_dir_exists, unreadable, installed, config_off)
+}
+
+pub(super) async fn old_private(home: &Path, running: Option<&Arc<Shared>>, c: &CmdParams) -> Out {
+    let store = running.map(|shared| shared.store.clone());
+    let (home, c) = (home.to_path_buf(), c.clone());
+    tokio::task::spawn_blocking(move || {
+        let path = crate::paths::store_path(&home);
+        let by_agent = super::join::by_agent(&c);
+        let deletes = !by_agent && super::old_private::confirmed(&c);
+        let runs = match store {
+            Some(_) => super::old_private::Runs::InTheDaemon,
+            None => super::old_private::Runs::Alone,
+        };
+        let store = match store {
+            Some(store) => store,
+            None if path.exists() || deletes => crate::store::Store::open(&path)
+                .map_err(|e| fail(format!("can't open {}: {e}", path.display())))?,
+            None => crate::store::Store::memory().map_err(|e| fail(e.to_string()))?,
+        };
+        super::old_private::answer(&home, &store, &c, by_agent, runs)
+    })
+    .await
+    .map_err(|e| fail(format!("doctor --old-private: {e}")))?
 }
 
 async fn doctor(home: &Path, c: &CmdParams) -> Out {
@@ -1718,6 +1746,7 @@ fn platform_arch() -> Option<(&'static str, &'static str)> {
 fn run_version(bin: &Path, limit: std::time::Duration) -> Result<String, bool> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(bin)
+        .quiet()
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

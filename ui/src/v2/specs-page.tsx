@@ -3,8 +3,9 @@ import "~/styles/specs.css"
 
 import { useCallback, useState, type CSSProperties } from "react"
 
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
-import { autofocus, cx } from "~/kit/bits"
+import { cx } from "~/kit/bits"
 import { Failed, failure, type Failure } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
@@ -171,6 +172,7 @@ function InlineNewSpec({ channel, onClose }: { channel: Channel; onClose: () => 
         void submit()
       }}
       onKeyDown={(e) => {
+        if (composing(e)) return
         if (e.key === "Escape" && !busy) {
           e.preventDefault()
           onClose()
@@ -181,7 +183,7 @@ function InlineNewSpec({ channel, onClose }: { channel: Channel; onClose: () => 
       }}
     >
       <textarea
-        ref={autofocus}
+        autoFocus
         className="v2-spec-compose-words"
         rows={3}
         value={words}

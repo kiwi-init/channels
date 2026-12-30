@@ -1,3 +1,4 @@
+import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
@@ -15,10 +16,13 @@ import type { Reason } from "@kiwi/core/routing.ts"
 import type { Turn } from "@kiwi/core/turns.ts"
 import type { Frozen } from "@kiwi/core/state.ts"
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
+import type { OnScreen } from "@kiwi/channel/task-actions.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
 import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
+
+export type Seen = OnScreen | "unseen" | undefined
 
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
@@ -165,6 +169,7 @@ export interface ReviewRound {
   by: string
   judge?: string
   at: number
+  commit?: string
   result: "open" | "approved" | "rejected" | "withdrawn"
   summary?: Words
 }
@@ -261,6 +266,7 @@ export interface Task {
   leftBy?: string
   mentions?: number
   areas?: string[]
+  onScreen?: OnScreen
 }
 
 type SpecStage = "draft" | "queued" | "working" | "delivered" | "accepted" | "dropped"
@@ -273,7 +279,7 @@ interface SpecMark {
 export interface Spec {
   ask: number
   title: Words
-  words: Words
+  words: Words | null
   by: string
   at: number
   text: Words
@@ -302,7 +308,7 @@ export interface SpecAsk {
 }
 
 type TaskGroupHead =
-  | { kind: "ask"; id: number; by: string; words: string; goal?: string; mayName: boolean }
+  | { kind: "ask"; id: number; by: string; words: string | null; goal?: string; mayName: boolean }
   | { kind: "unfiled" }
   | { kind: "next"; name?: string }
   | { kind: "release"; tag: string; at: number }
@@ -328,6 +334,7 @@ export interface Room {
   unread: number
   mentions: number
   seen?: number
+  fresh?: readonly number[]
   members?: string[]
   muted?: true
 }
@@ -351,6 +358,7 @@ export interface Direct {
   unread: number
   last: number
   seen?: number
+  asideSeen?: number
   membersOnly?: true
   doc?: string
 }
@@ -422,8 +430,19 @@ export interface ThreadItem {
   people: string[]
 }
 
+export type LocalCopy = { state: "waiting" | "refused" | "unknown" | "published"; why?: string }
+
+export interface Local {
+  id: string
+  copy: LocalCopy
+  mine?: true
+  held?: true
+  unheard?: string
+}
+
 export interface Message {
   seq: number
+  local?: Local
   from: string
   at: number
   text: Words
@@ -448,9 +467,12 @@ export interface Message {
   done?: true
   pending?: boolean
   failed?: string
+  unsure?: true
+  lostImages?: "choice" | "unwritten"
+  preparing?: true
   mentionsYou?: boolean
   leftOut?: string
-  aside?: true
+  aside?: string
   forged?: true
   fromDoc?: true
   receipt?: string
@@ -493,7 +515,7 @@ export interface QuestionAsk {
   irreversible?: true
   options: Words[]
   holds: number[]
-  heads?: readonly ({ readonly id: number; readonly by: string; readonly words: string } | undefined)[]
+  heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
   typed?: { text: Words; by: string; at: number; seq: number }
@@ -581,7 +603,7 @@ export type HomeAct =
   | { kind: "options"; options: { shown: string; answer: string }[] }
   | { kind: "allow" }
   | { kind: "approve-spec"; ask: number; v: number }
-  | { kind: "approve-task"; task: number }
+  | { kind: "approve-task"; task: number; on?: OnScreen }
   | { kind: "open" }
 
 export interface HomeAsk {
@@ -612,6 +634,7 @@ export interface HomeChannel {
   red: number
   agents: HomeAgent[]
   loading?: true
+  behind?: true
 }
 
 export interface ChannelTile {
@@ -619,7 +642,7 @@ export interface ChannelTile {
   title: string
   icon?: string
   state: "member" | "waiting" | "gone"
-  unread: number
+  unread: number | "some"
   needsYou: number
   last: number
   muted?: true
@@ -669,6 +692,8 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  direct?: { images: boolean }
+  detour?: { code: string | null; why: string }
   starting?: number
   goal?: string
   facts?: Fact[]
@@ -720,6 +745,13 @@ export interface Channel {
   rosterPending?: true
   behind?: true
   waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
+}
+
+export interface RemoteLook {
+  on: boolean
+  home: string | null
+  recent: string[]
+  harnesses: App["harnesses"]
 }
 
 export interface Computer {
@@ -827,8 +859,21 @@ export interface Sign {
   ask?: { to: string; name: string; about: string }
 }
 
+export interface Lent {
+  key: string
+  files?: number
+}
+
+export interface Held {
+  id: string
+  giveBack: (why: string, place: () => void) => Promise<void>
+}
+
 export interface SendExtras {
   replyTo?: number
+  replyId?: string
+  held?: string
+  box?: Lent
   inThread?: number
   side?: true
   images?: Upload[]
@@ -836,7 +881,9 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
-  keptInBox?: true
+  direct?: true
+  inChannel?: true
+  byItself?: true
 }
 
 export interface Folder {
@@ -849,10 +896,11 @@ export interface Folder {
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
-  holdLine?(code: string, where: Where, text: string, opts: SendExtras): () => void
+  holdLine?(code: string, where: Where, text: string, opts: SendExtras): Held | undefined
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void
+  takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
   followThread(code: string, root: number, on: boolean): void
@@ -870,18 +918,19 @@ export interface Actions {
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
   answerPermission(code: string, id: string, allow: boolean): void
-  answerQuestion(code: string, id: string, text: string): void
+  answerQuestion(code: string, id: string, text: string): Promise<boolean>
   overrule(code: string, id: string, text: string): void
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void
-  approveTask(code: string, task: number, approve: boolean, why?: string): void
-  endStep(code: string, task: number, step: string): void
+  approveTask(code: string, task: number, approve: boolean, on: Seen, why?: string): boolean
+  endStep(code: string, task: number, step: string, on: Seen): boolean
   addTask(code: string, ask: number, title: string): void
-  setTaskStatus(code: string, task: number, status: TaskStatus): void
-  cancelTask(code: string, task: number, why: string): void
-  closeTask(code: string, task: number, why: string): void
+  finishTask(code: string, task: number, on: Seen): boolean
+  reopenTask(code: string, task: number): void
+  cancelTask(code: string, task: number, why: string, on: Seen): boolean
+  closeTask(code: string, task: number, why: string, on: Seen): boolean
   editTask(code: string, task: number, change: { title?: string; detail?: string }): void
-  deleteTask(code: string, task: number): void
+  deleteTask(code: string, task: number, on: Seen): boolean
   assignTask(code: string, task: number, to: string, why: string): void
   setReviewer(code: string, task: number, reviewer: string): void
   nameGoal(code: string, ask: number, name: string | null): void
@@ -906,8 +955,8 @@ export interface Actions {
   setRoomMembers(code: string, id: string, members: string[]): Promise<boolean>
   setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void
-  clearFact(code: string, key: string): void
-  setFact(code: string, key: string, value: string): void
+  clearFact(code: string, key: string): Promise<boolean>
+  setFact(code: string, key: string, value: string): Promise<boolean>
   setMainLeadOnly(code: string, on: boolean): void
   setGithubWrite(code: string, on: boolean): void
   setBranchPrefix(code: string, prefix: string | null): void
@@ -919,7 +968,7 @@ export interface Actions {
   setResetWaived(code: string, name: string, waived: boolean): void
   setLanding(code: string, then: string | null): void
   exportHistory(code: string, kind: "transcript" | "log"): Promise<void>
-  setGoal(code: string, goal: string): void
+  setGoal(code: string, goal: string): Promise<boolean>
   setHold(code: string, on: boolean, note?: string): void
   askCompact(code: string): void
   approveCompact(code: string, proposal: number): Promise<void>
@@ -928,9 +977,13 @@ export interface Actions {
   removeRepo(code: string, repo: string): void
   inviteLink(code: string): Promise<string>
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
-  leaveChannel(code: string): void
+  leaveChannel(code: string): Promise<Ended>
+  setAside(code: string): Promise<AsideAnswer>
+  bringBack(code: string): Promise<boolean>
+  deleteUnmade(code: string): Promise<boolean>
+  finishCreating(code?: string): Promise<boolean>
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
@@ -970,22 +1023,27 @@ export interface Actions {
   renewDevice(...ids: string[]): void
   startOver(): void
   cancelStartOver(id: string): void
-  enrollBegin(): void
+  enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
-  closeChannel(code: string): void
+  closeChannel(code: string): Promise<Ended>
   saveTheme(theme: CustomTheme): void
   deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
   deletePersonality(id: string): void
   setHooks(harness: HookHarness, on: boolean): Promise<void>
   checkComputer(): Promise<Finding[] | null>
+  oldPrivate(): Promise<OldPrivate | null>
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>
   bringAgentsBack(): Promise<BackRun>
   backChoices(): Promise<UpChoices>
   bringPickedBack(picks: readonly UpPick[]): Promise<BackRun>
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>
   setContextLine(on: boolean): void
   computerSettings(id: string): Promise<[string, string[]][]>
+  remoteHere(on?: boolean): Promise<RemoteHere>
+  placesOn(id: string): Promise<RemoteLook>
+  foldersOn(id: string, folder: string): Promise<RemoteFolders>
   launchedFrom(ids: string[]): Promise<LaunchedAgent[]>
   myUsage(): Promise<Usage | null>
 }
@@ -1003,6 +1061,18 @@ export interface Usage {
   billingUrl?: string | null
   people?: { total: number; today: number }
 }
+
+export interface OldPrivateCopy {
+  channel: string | null
+  messages: number
+  whole: number | null
+  first: number | null
+  last: number | null
+}
+
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" }
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown"
 
 export type Finding = { ok: true; what: string } | { ok: false; what: string; how: string }
 
@@ -1022,6 +1092,19 @@ export interface GoneChannel {
   code: string
   title: string
   why: "closed" | "removed"
+  lost?: true
+}
+
+export type Ended = "done" | "away" | "failed"
+
+type AsideAnswer = "aside" | "there" | "failed"
+
+export interface AsideChannel {
+  code: string
+  title: string
+  relay: string
+  here: boolean
+  unanswered?: true
 }
 
 export interface App {
@@ -1030,6 +1113,8 @@ export interface App {
   home: HomeChannel[]
   channel: Channel | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
+  unmade?: AsideChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]

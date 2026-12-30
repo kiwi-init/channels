@@ -7,13 +7,14 @@ import type { ChannelState, FoldBase } from "@kiwi/core/state.ts"
 import type { ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { OlderHistory } from "@kiwi/channel/channel-store.ts"
 import type { DocLine } from "@kiwi/channel/kept.ts"
-import type { Channel, GoneChannel, HomeChannel, SendExtras, Where } from "~/model"
+import type { Channel, GoneChannel, HomeChannel, Held, SendExtras, Where } from "~/model"
 
 export interface Run {
   code: string
   roomId: string
   me: string
   isOwner: boolean
+  synced: boolean
   ch: ChannelLink
   state: ChannelState
   messages: readonly Wire[]
@@ -21,9 +22,10 @@ export interface Run {
   requests: readonly JoinRequest[]
   send: (body: string, opts: SendOptions) => Promise<number>
   post: (where: Where, text: string, opts: SendExtras) => Promise<number>
-  hold?: (where: Where, text: string, opts: SendExtras) => () => void
+  hold?: (where: Where, text: string, opts: SendExtras) => Held
   retry: (key: number) => Promise<number>
-  discard: (key: number) => void
+  discard: (key: number) => Promise<void>
+  takeBack: (id: string) => Promise<void>
   refreshRequests: () => Promise<void>
   refreshRoster: () => Promise<void>
   foldFrom: (messages: Wire[], base: FoldBase | null) => ChannelState
@@ -39,6 +41,7 @@ interface Opened {
 
 let current: Opened | null = null
 const listeners = new Set<() => void>()
+const homeListeners = new Set<() => void>()
 
 const subscribe = (l: () => void) => {
   listeners.add(l)
@@ -49,6 +52,11 @@ export function publish(next: Opened | null): void {
   if (current === next) return
   current = next
   for (const l of listeners) l()
+}
+
+export function onRuns(l: () => void): void {
+  listeners.add(l)
+  homeListeners.add(l)
 }
 
 export function closeOpened(code: string): void {
@@ -65,7 +73,6 @@ export function useOpened(): Opened | null {
 
 const home = new Map<string, { channel: HomeChannel; run: Run }>()
 let homeList: HomeChannel[] = []
-const homeListeners = new Set<() => void>()
 
 export function publishHome(code: string, next: { channel: HomeChannel; run: Run } | null): void {
   if (next) home.set(code, next)
@@ -94,9 +101,10 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
-export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
+export function whenLandedOrClosed(code: string, seq: number, ms: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
+      clearTimeout(timer)
       listeners.delete(check)
       homeListeners.delete(check)
       resolve()
@@ -106,6 +114,7 @@ export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
       if (!run) queueMicrotask(() => openedRun(code) || done())
       else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
     }
+    const timer = setTimeout(done, ms)
     listeners.add(check)
     homeListeners.add(check)
     check()
@@ -130,18 +139,27 @@ export function leavingOnPurpose(code: string): void {
   leaving.add(code)
 }
 
+export function staying(code: string): void {
+  leaving.delete(code)
+}
+
+export function clearGone(code: string): void {
+  if (gone?.code !== code) return
+  gone = null
+  for (const l of goneListeners) l()
+}
+
 export function markGone(next: GoneChannel): void {
-  if (leaving.has(next.code) || gone?.code === next.code) return
+  if (leaving.has(next.code) || (gone?.code === next.code && gone.title === next.title && gone.why === next.why)) return
   gone = next
   for (const l of goneListeners) l()
 }
 
+export const goneNow = (): GoneChannel | null => gone
+
 export function useGone(): GoneChannel | null {
-  return useSyncExternalStore(
-    (l) => {
-      goneListeners.add(l)
-      return () => void goneListeners.delete(l)
-    },
-    () => gone
-  )
+  return useSyncExternalStore((l) => {
+    goneListeners.add(l)
+    return () => void goneListeners.delete(l)
+  }, goneNow)
 }

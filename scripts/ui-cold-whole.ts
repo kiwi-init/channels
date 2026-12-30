@@ -91,7 +91,7 @@ async function cold(scene: string, throttle: number, slow: boolean): Promise<Wat
     };
     requestAnimationFrame(tick);
   }, WATCH_MS);
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${scene}&v2=1`);
   await page.locator(".feed-list").first().waitFor({ state: "attached" });
   await page.waitForFunction((ms: number) => performance.now() > ms, WATCH_MS + 200, { timeout: 30_000 });
   const watched = await page.evaluate(() => (window as unknown as { __whole: Watched }).__whole);

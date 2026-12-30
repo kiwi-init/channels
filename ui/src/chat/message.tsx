@@ -7,6 +7,7 @@ import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
+import { earlierAnswer } from "~/chat/earlier"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -36,6 +37,7 @@ import { Wait } from "~/kit/wait"
 
 const Annotator = lazy(() => import("~/chat/annotator"))
 const Gifs = lazy(() => import("~/chat/gif-picker"))
+const LocalNote = lazy(() => import("~/chat/local-note").then((m) => ({ default: m.LocalNote })))
 const Changes = lazy(() => import("~/chat/changes"))
 const PermissionCard = lazy(() => import("~/chat/permission-card"))
 const QuestionCard = lazy(() => import("~/chat/question-card"))
@@ -45,6 +47,8 @@ const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.Bl
 const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
 
+const isOver = (el: HTMLElement): boolean => el.scrollHeight > CLAMP_PX + 44
+
 const clampDue = new Map<HTMLElement, (over: boolean) => void>()
 
 function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
@@ -52,9 +56,10 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
+    if (!clampDue.size) return
     const due = [...clampDue]
     clampDue.clear()
-    const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
+    const over = due.map(([box]) => box.isConnected && isOver(box))
     flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
   })
 }
@@ -66,11 +71,33 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   useLayoutEffect(() => {
     const el = box.current
     if (!on || !el) return
-    clampSoon(el, setOver)
-    const watch = new ResizeObserver(() => setOver(el.scrollHeight > CLAMP_PX + 44))
-    for (const child of el.children) watch.observe(child)
-    watch.observe(el)
-    return () => watch.disconnect()
+    const check = () => clampSoon(el, setOver)
+    check()
+    const observed = new WeakSet<Element>()
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => setOver(isOver(el)))
+    const observeChildren = () => {
+      if (!watch) return
+      for (const child of el.children) {
+        if (observed.has(child)) continue
+        observed.add(child)
+        watch.observe(child)
+      }
+    }
+    watch?.observe(el)
+    observeChildren()
+    const mutate =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            observeChildren()
+            check()
+          })
+    mutate?.observe(el, { childList: true, subtree: true })
+    return () => {
+      clampDue.delete(el)
+      watch?.disconnect()
+      mutate?.disconnect()
+    }
   }, [on])
   if (!on) return <>{children}</>
   return (
@@ -150,15 +177,23 @@ const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat
 
 function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
+  if (m.preparing)
+    return (
+      <p className="msg-failed is-preparing" role="status">
+        {t("chat.message.preparing")}
+      </p>
+    )
   if (m.failed === undefined) return null
   return (
     <p className="msg-failed" role="status" title={m.failed}>
-      {t(notSent(channel, m.failed))}
-      <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-        {t("chat.message.retry")}
-      </button>
+      {t(m.lostImages ? "chat.message.attachments.lost" : m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
+      {(!m.lostImages || (m.lostImages === "choice" && !!wordsRaw(m.text).trim())) && (
+        <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
+          {t(m.lostImages ? "chat.message.send.without" : "chat.message.retry")}
+        </button>
+      )}
       <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {m.block !== undefined ? t("chat.message.back.to.draft") : t("chat.message.delete")}
+        {t(m.lostImages ? "chat.message.remove" : m.block !== undefined ? "chat.message.back.to.draft" : "chat.message.delete")}
       </button>
     </p>
   )
@@ -208,14 +243,27 @@ interface RowProps {
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
   replyNext?: boolean
-  direct?: boolean
+  apart?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
 
 const chip = (c: Channel, id: number | undefined): string => {
   const t = id === undefined ? undefined : c.tasks.find((t) => t.id === id)
-  return t ? [t.status, wordsRaw(t.title), t.owner, t.pr?.number].join("\n") : ""
+  return t ? [t.status, wordsRaw(t.title), t.owner, t.cancelled ? "1" : "", t.pr?.number, t.pr?.state, t.pr?.checks].join("\n") : ""
+}
+
+const readOnly = (c: Channel): boolean => !!c.people.find((p) => p.you)?.readOnly
+
+const sameAsk = (x: Channel, y: Channel, id: string | undefined): boolean => {
+  if (id === undefined) return true
+  const a = x.asks.find((k) => k.id === id)
+  const b = y.asks.find((k) => k.id === id)
+  if (a !== b) return false
+  if (a?.kind !== "question" || a.answer || a.closed) return true
+  const ea = earlierAnswer(x, a)
+  const eb = earlierAnswer(y, a)
+  return ea?.at === eb?.at && ea?.chose === eb?.chose && ea?.text === eb?.text
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
@@ -227,24 +275,28 @@ export function sameRow(a: RowProps, b: RowProps): boolean {
     a.inThread !== b.inThread ||
     a.quote !== b.quote ||
     a.onQuote !== b.onQuote ||
+    a.older !== b.older ||
     a.replyNext !== b.replyNext ||
-    a.direct !== b.direct
+    a.apart !== b.apart
   )
     return false
   const x = a.channel
   const y = b.channel
   if (x === y) return true
-  const { from, ask, task } = b.m
+  const { seq, from, ask, task } = b.m
   return (
     x.code === y.code &&
     x.you === y.you &&
+    x.connection === y.connection &&
+    readOnly(x) === readOnly(y) &&
     face(memberOf(x, from)) === face(memberOf(y, from)) &&
-    (ask === undefined || x.asks.find((k) => k.id === ask) === y.asks.find((k) => k.id === ask)) &&
+    x.specs?.find((s) => s.ask === seq) === y.specs?.find((s) => s.ask === seq) &&
+    sameAsk(x, y, ask) &&
     chip(x, task) === chip(y, task)
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext, direct }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext, apart }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -256,7 +308,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     },
     [onQuote, channel.code]
   )
-  const quoting = !!replying && m.where.kind !== "theirs" && !direct
+  const quoting = !!replying && m.where.kind !== "theirs" && !apart
   const who = memberOf(channel, m.from)
   const at = useContext(EditHere)
   const editing = useEditing(channel.code, m.seq, at)
@@ -282,7 +334,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     )
 
   const onMenu = (e: MouseEvent<HTMLElement>) => {
-    if (m.pending || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
+    if (m.pending || m.local || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
     const target = e.target
     const reply = replying && quoting ? () => replying.set(replyTo(m)) : null
     showMenu(e, t("chat.message.menu"), (x) => x.messageGroups({ channel, go }, m, target, { openImage, reply, thread: threaded ? openThread : null, at }))
@@ -325,7 +377,6 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             >
               {nickname(channel, m.from)}
             </button>
-            {direct && <span className="msg-said">{t("chat.message.direct")}</span>}
             {m.said && <span className={cx("msg-said", `is-${m.said.tone}`)}>{m.said.text}</span>}
             <time className="msg-time" dateTime={new Date(m.at).toISOString()}>
               {clock(m.at)}
@@ -364,6 +415,11 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
+        {m.local && (
+          <Suspense fallback={null}>
+            <LocalNote key={m.local.copy.state} channel={channel} at={m.at} local={m.local} />
+          </Suspense>
+        )}
         {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
         {spec && !inThread && (
           <Suspense fallback={<Wait />}>
@@ -419,13 +475,14 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
       )}
       {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && !leaving && (
         <div className="msg-tools" role="toolbar" aria-label={t("chat.message.actions")}>
-          {m.where.kind !== "theirs" &&
+          {!m.local &&
+            m.where.kind !== "theirs" &&
             QUICK.map((e) => (
               <button key={e} type="button" className="msg-tool" aria-label={t("chat.message.react", { emoji: e })} onClick={() => actions.react(channel.code, m.seq, e)}>
                 {e}
               </button>
             ))}
-          {m.where.kind !== "theirs" && !older && (
+          {!m.local && m.where.kind !== "theirs" && !older && (
             <Suspense fallback={null}>
               <Gifs channel={channel} m={m} />
             </Suspense>
@@ -458,7 +515,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             face={who}
             at={m.at}
             onSend={
-              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs" || direct
+              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs" || apart
                 ? undefined
                 : (note, upload) => actions.send(channel.code, m.where, note || upload.name, { replyTo: m.seq, ...(m.inThread !== undefined ? { inThread: m.inThread } : {}), images: [upload] })
             }

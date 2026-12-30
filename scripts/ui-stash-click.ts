@@ -23,11 +23,10 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   const area = page.getByRole("textbox", { name: "Message" });
   const chip = page.locator(".stash-chip");
   const rows = page.locator(".stash-row");
-  await page.locator('.side-row:has-text("atlas")').first().click();
   await area.click();
   for (const text of ["first draft", "second draft"]) {
     await area.fill(text);

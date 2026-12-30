@@ -86,6 +86,7 @@ export default {
   "events.task.renamed": "{task}의 이름을 “{title}”(으)로 바꿨습니다",
   "events.task.rewrote": "{task}의 본문을 다시 썼습니다",
   "events.task.proof": "{task}에 증거를 추가했습니다: {proof} {url}{note}",
+  "events.task.linked": "{task}에 #{seq}을(를) 연결했습니다{note}",
   "events.task.noted": "{task}에 메모를 남겼습니다{note}",
   "events.review.anyone": "작업하지 않은 사람이 리뷰",
   "events.review.by": "{name}이(가) 리뷰",

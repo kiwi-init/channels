@@ -21,6 +21,14 @@ pub fn is_ended(state: &ChannelState, name: &str) -> bool {
     ended_at(state, name).is_some()
 }
 
+pub fn all_ended(state: &ChannelState) -> Vec<String> {
+    let names = state.facts.keys().filter_map(|k| k.strip_prefix("ended."));
+    names
+        .filter(|name| is_ended(state, name))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// `endWords`: what status says of an agent that was stopped or ended.
 pub fn end_words(state: &ChannelState, name: &str) -> Option<String> {
     ended_at(state, name)?;

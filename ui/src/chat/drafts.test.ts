@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
-import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf } from "~/chat/drafts"
+import { attached, backWords, composerKey, drafts, giveBack, keptAttached, keptDrafts, tooLong, type FileShelf, wordsBack } from "~/chat/drafts"
 import type { Upload } from "~/model"
 import { keysHint } from "~/kit/keys"
 
@@ -91,6 +91,23 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
     before.flush()
     expect(keptDrafts(on).has(key)).toBe(false)
     expect(on.box.size).toBe(0)
+  })
+
+  test("a typed answer that is only held is still saved, and leaves once it has gone out", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    const key = composerKey("c9", { kind: "room", room: "general" })
+    before.set(key, "only on the runner")
+    const loan = before.lend(key)
+    expect(before.get(key)).toBe("")
+    expect(keptDrafts(on).get(key)).toBe("only on the runner")
+    before.set(key, "and another thing")
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("only on the runner\n\nand another thing")
+    loan.gone()
+    before.flush()
+    expect(keptDrafts(on).get(key)).toBe("and another thing")
+    expect(loan.back()).toBe(false)
   })
 
   test("a sent draft doesn't come back when the page dies right after sending", () => {
@@ -245,11 +262,89 @@ describe("attached images survive a reload and a quit (T1756)", () => {
     expect(rows.size).toBe(20)
   })
 
+  test("they carry their owner, and nobody else in that channel gets them", async () => {
+    const { on, rows } = disk()
+    const as = (owner: string, since = 0) =>
+      keptAttached(
+        on,
+        () => {},
+        Promise.resolve(true),
+        () => ({ owner, since })
+      )
+    const maya = as("room\nmaya")
+    maya.set("k", [image])
+    await maya.settled()
+    expect(rows.get("k")).toMatchObject({ owner: "room\nmaya" })
+    const jow = as("room\njow")
+    await jow.settled()
+    expect(jow.has("k")).toBe(false)
+    const again = as("room\nmaya")
+    await again.settled()
+    expect(again.get("k")).toEqual([image])
+  })
+
+  test("those an older app saved without an owner are shown only to who was a member by then", async () => {
+    const { on, rows } = disk()
+    rows.set("k", { files: [image], at: 50 })
+    const since = async (at: number) => {
+      const kept = keptAttached(
+        on,
+        () => {},
+        Promise.resolve(true),
+        () => ({ owner: "room\njow", since: at })
+      )
+      await kept.settled()
+      return kept.has("k")
+    }
+    expect([await since(10), await since(60), await since(0)]).toEqual([true, false, true])
+  })
+
   test("a disk that refuses keeps the images in memory", async () => {
     const on: FileShelf = { all: () => Promise.reject(new Error("blocked")), put: () => Promise.reject(new Error("full")), drop: () => Promise.reject(new Error("full")) }
     const kept = keptAttached(on)
     kept.set("k", [image])
     await kept.settled()
     expect(kept.get("k")).toEqual([image])
+  })
+})
+
+describe("what a message takes along when it goes out (#3603)", () => {
+  const disk = () => {
+    const rows = new Map<string, unknown>()
+    const on: FileShelf = { all: async () => [...rows], put: async (key, kept) => void rows.set(key, kept), drop: async (key) => void rows.delete(key) }
+    return { on, rows }
+  }
+
+  test("lent images leave the box at once and the disk only when the message has them", async () => {
+    const { on, rows } = disk()
+    const kept = keptAttached(on)
+    kept.set("k", [image])
+    kept.lend("k")
+    await kept.settled()
+    expect([kept.has("k"), rows.has("k")]).toEqual([false, true])
+    kept.sent("k")
+    await kept.settled()
+    expect(rows.has("k")).toBe(false)
+  })
+
+  test("images attached after it stay", async () => {
+    const { on, rows } = disk()
+    const kept = keptAttached(on)
+    kept.set("k", [image])
+    kept.lend("k")
+    kept.set("k", [{ ...image, name: "next.png" }])
+    kept.sent("k")
+    await kept.settled()
+    expect([kept.get("k")?.[0]?.name, rows.has("k")]).toEqual(["next.png", true])
+  })
+
+  test("words that come back go into an empty box, else to the stash", () => {
+    const key = composerKey("back", { kind: "task", task: 1 })
+    const stashed: string[] = []
+    const stash = (_key: string, text: string) => void stashed.push(text)
+    wordsBack(key, "see the board", stash)
+    expect(drafts.get(key)).toBe("see the board")
+    wordsBack(key, "and the notes", stash)
+    expect([drafts.get(key), ...stashed]).toEqual(["see the board", "and the notes"])
   })
 })

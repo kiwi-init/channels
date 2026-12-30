@@ -1,6 +1,7 @@
 import type { Frozen } from "./types.ts";
 import { asksPeople } from "../personality.ts";
-import { ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
+import { GENERAL_ROOM, ignored, isDecisionKind, wellFormedArea, type DecisionKind, type Message, type Step } from "../protocol.ts";
+import { sentHere } from "../room-rules.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
@@ -12,7 +13,7 @@ type Lookup = Pick<ChannelState, "askHeads" | "threadOf" | "placeOf" | "tasks" |
 
 type Filing = Pick<ChannelStateDraft, "askHeads" | "threadOf" | "placeOf" | "tasks" | "specs">;
 
-export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number): AskHead {
+export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number, room: string | undefined): AskHead {
   return {
     id: m.seq,
     by: m.from,
@@ -20,11 +21,21 @@ export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number)
       .trim()
       .slice(0, ASK_WORDS_MAX),
     at,
+    ...(room !== undefined ? { room } : {}),
   };
 }
 
 export const tooOldToFileUnder = (seq: number): string =>
   `#${seq} is too old to file a task under: a channel lets go of an old ask that has no task or spec. Nothing was filed: use --from T7 or --issue N instead, or have it asked again`;
+
+export function withRoom(head: AskHead, look: { roomOf: ReadonlyMap<number, string>; tasks: ReadonlyMap<number, unknown> }): AskHead {
+  const room = look.roomOf.get(head.id) ?? (look.tasks.has(head.id) ? GENERAL_ROOM : head.room);
+  return room === undefined ? head : { ...head, room };
+}
+
+export function askWords(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead>, me: string | undefined): string | null {
+  return head.room !== undefined && me !== undefined && sentHere(state, head.room, me) ? head.words : null;
+}
 
 export function askOfMessage(look: Lookup, seq: number): number | undefined {
   const spec = commentedSpec(look.specs, seq);
@@ -45,7 +56,7 @@ export function fileTask(look: Filing, task: Task, re: number | undefined, byPer
   const fromParent = task.from !== undefined ? look.tasks.get(task.from)?.ask : undefined;
   if (fromParent !== undefined) return fromParent;
   if (!byPerson && !task.issue) return undefined;
-  look.askHeads.set(task.id, { id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at });
+  look.askHeads.set(task.id, { id: task.id, by: task.createdBy, words: task.title.slice(0, ASK_WORDS_MAX), at, room: GENERAL_ROOM });
   return task.id;
 }
 

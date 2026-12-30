@@ -119,7 +119,7 @@ describe("homeOf", () => {
     const h = homeOf(
       channel({
         specs: [spec(55, "Home steers every channel", 90)],
-        tasks: [task(94, "Home: one command bar")],
+        tasks: [{ ...task(94, "Home: one command bar"), rounds: [{ n: 2, by: "mole", at: 1, commit: "abc1234", result: "open" }] }],
         asks: [
           { kind: "spec", id: "s55", at: 1, ask: 55, why: "approve" },
           { kind: "review", id: "r94", at: 2, from: "mole", task: 94 },
@@ -130,6 +130,13 @@ describe("homeOf", () => {
     expect(h.asks.map((a) => a.what)).toEqual(["Approve spec #55", "Review T94", "Spec #56 is done: check it"])
     expect(h.asks.map((a) => a.text)).toEqual(["Home steers every channel", "Home: one command bar", "Spec #56"])
     expect(h.asks.map((a) => a.act)).toEqual([{ kind: "approve-spec", ask: 55, v: 90 }, { kind: "approve-task", task: 94 }, { kind: "open" }])
+  })
+
+  test("a review carries the owner and round the task showed, so a late press can be told apart", () => {
+    const on = { seen: 12, round: 2, at: "abc" }
+    const h = homeOf(channel({ tasks: [{ ...task(94, "Home"), owner: "mole", onScreen: on }], asks: [{ kind: "review", id: "r94", at: 2, from: "mole", task: 94 }] }))
+    expect(h.asks[0]?.act).toEqual({ kind: "approve-task", task: 94, on })
+    expect(h.asks[0]?.what).toBe("Review T94 · mole · round 2 at abc")
   })
 
   test("a spec to approve names agents by nickname in its title (#1763)", () => {
@@ -226,4 +233,9 @@ describe("takeTurns", () => {
     expect(takeTurns([["a1", "a2", "a3"], [], ["b1"], ["c1", "c2"]])).toEqual(["a1", "b1", "c1", "a2", "c2", "a3"])
     expect(takeTurns([])).toEqual([])
   })
+})
+
+test("a channel whose history is not all in says so, so its count is not taken as final", () => {
+  expect(homeOf(channel({ behind: true })).behind).toBe(true)
+  expect(homeOf(channel({})).behind).toBeUndefined()
 })

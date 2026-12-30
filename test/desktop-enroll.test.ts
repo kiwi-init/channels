@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/ide
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
 import type { ComputerView, PublicPerson } from "../desktop/src/bridge.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../desktop/src/devices.ts";
+import { signIns, type SignIns } from "../desktop/src/sign-ins.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { devHumanAuth } from "../src/relay/human.ts";
 
@@ -46,7 +47,7 @@ interface Enrolled {
   links: DeviceLink[];
 }
 
-async function app(opts: { fetchImpl?: typeof fetch; person?: Identity; enrolled?: Enrolled; token?: string; now?: () => number } = {}): Promise<App> {
+async function app(opts: { signIns?: SignIns; fetchImpl?: typeof fetch; person?: Identity; enrolled?: Enrolled; token?: string; now?: () => number } = {}): Promise<App> {
   const name = `desk${++users}`;
   const token = opts.token ?? `dev:${name}`;
   const person = opts.enrolled ? null : (opts.person ?? (await device("Jow")));
@@ -70,6 +71,7 @@ async function app(opts: { fetchImpl?: typeof fetch; person?: Identity; enrolled
       held.links = [];
       held.wiped = true;
     },
+    ...(opts.signIns ? { signIns: opts.signIns } : {}),
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   });
@@ -93,6 +95,14 @@ async function newDevice(a: App, as: "desktop" | "phone" | "computer" = "desktop
     return enrollDigits(e.ask, e.answer!, nonce);
   };
   return { laptop, ask, read, reveal };
+}
+
+async function until(done: () => Promise<boolean>): Promise<void> {
+  const end = Date.now() + 5_000;
+  while (!(await done())) {
+    if (Date.now() > end) throw new Error("waited too long");
+    await Bun.sleep(10);
+  }
 }
 
 const other = (digits: string) => String((Number(digits) + 1) % 1_000_000).padStart(6, "0");
@@ -551,6 +561,212 @@ describe("revoke, renew and wipe on the desktop (T1006)", () => {
     const news = (await c.host.news())!;
     expect(news.revokes.map((r) => [r.label, r.by, r.older])).toEqual([["desk", "studio", true]]);
     expect(news.links).toEqual(c.held.links);
+  });
+});
+
+describe("a sign-out ends all that was asked for before it (#3587)", () => {
+  const own = mkdtempSync(join(tmpdir(), "kiwi-desktop-signed-out-"));
+  let mine: ReturnType<typeof startRelay>;
+  let shared = "";
+  beforeEach(() => {
+    mine = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: mkdtempSync(join(own, "relay-")), human: devHumanAuth() });
+    shared = relay;
+    relay = mine.url.origin;
+  });
+  afterEach(() => {
+    relay = shared;
+    mine.stop(true);
+  });
+  afterAll(() => rmSync(own, { recursive: true, force: true }));
+
+  test("what the old account's relay still answers after a sign-out does nothing, also not remove this device", async () => {
+    const a = await app();
+    const c = await secondDesktop(a);
+    const gone = c.held.device!;
+    await a.host.forget(gone.pk);
+    const old = { who: c.who, device: gone, links: c.held.links };
+    for (const [ends, sameAccount] of [
+      ["the page's list", false],
+      ["a poll", false],
+      ["a renewal", false],
+      ["a poll", true],
+    ] as const) {
+      let signIn = "ada";
+      const turns = signIns(() => signIn);
+      let hold = true;
+      const waiting: (() => void)[] = [];
+      let asked: () => void = () => {};
+      const first = new Promise<void>((ok) => (asked = ok));
+      const fetchImpl = Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const res = await fetch(input, init);
+          if (hold) {
+            asked();
+            await new Promise<void>((ok) => waiting.push(ok));
+          }
+          return res;
+        },
+        { preconnect: fetch.preconnect },
+      );
+      const d = await app({ token: a.token, enrolled: old, fetchImpl, signIns: turns });
+      const late = ends === "a poll" ? d.host.poll() : ends === "the page's list" ? d.host.list() : d.host.renew(gone.pk);
+      const outcome = late.then(
+        () => "answered",
+        () => "refused",
+      );
+      await first;
+      if (sameAccount) turns.end();
+      else signIn = "";
+      hold = false;
+      const device2 = await enrolled(a, "desktop");
+      d.held.device = device2;
+      d.held.links = a.held.links;
+      if (!sameAccount) signIn = "grace";
+      expect((await d.host.list())?.find((x) => x.thisOne)?.id).toBe(device2.pk);
+      const kept = d.held.links;
+      for (const free of waiting) free();
+      expect(await outcome).toBe("refused");
+      expect([d.held.wiped, d.held.device, d.held.links]).toEqual([false, device2, kept]);
+      expect((await d.host.news())?.removed).toBeNull();
+    }
+  });
+
+  test("a request to become a device ends with the sign-in it was made for: no digits, and nothing is kept", async () => {
+    const a = await app();
+    await a.host.poll();
+    let signIn = "ada";
+    let kept = 0;
+    const e = createEnrollee({
+      relayUrl: () => relay,
+      signIns: signIns(() => signIn),
+      token: async () => a.token,
+      who: () => null,
+      enrolled: () => void kept++,
+      label: () => "studio",
+      os: () => "Linux",
+    });
+    await e.begin();
+    await e.status();
+    const { id } = (await a.host.poll())!;
+    await a.host.answer(id);
+    const shown = await e.status();
+    await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "");
+    expect((await e.status())?.stage).toBe("check");
+    signIn = "grace";
+    await expect(e.keep()).rejects.toThrow("check your person's key");
+    expect(await e.status()).toBeNull();
+    expect(kept).toBe(0);
+  });
+
+  test("signing out and in again as the same account brings no earlier request back: not one still being sent, not one ready to keep", async () => {
+    const a = await app();
+    await a.host.poll();
+    let hold: Promise<void> | null = null;
+    let kept = 0;
+    const turns = signIns();
+    const fetchImpl = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const res = await fetch(input, init);
+        if (init?.method === "POST") await hold;
+        return res;
+      },
+      { preconnect: fetch.preconnect },
+    );
+    const e = createEnrollee({ relayUrl: () => relay, signIns: turns, token: async () => a.token, who: () => null, enrolled: () => void kept++, label: () => "studio", os: () => "Linux", fetchImpl });
+    let free: () => void = () => {};
+    hold = new Promise((ok) => (free = ok));
+    const beginning = e.begin().then(
+      () => "asked",
+      (err: Error) => err.message,
+    );
+    await until(async () => (await a.host.poll()) !== null);
+    turns.end();
+    free();
+    expect(await beginning).toContain("sign-in changed");
+    expect(await e.status()).toBeNull();
+    expect(await a.host.poll()).toBeNull();
+
+    let holdRead = true;
+    const reads: (() => void)[] = [];
+    const three = createEnrollee({
+      relayUrl: () => relay,
+      signIns: turns,
+      token: async () => a.token,
+      who: () => null,
+      enrolled: () => {},
+      label: () => "studio",
+      os: () => "Linux",
+      fetchImpl: Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const res = await fetch(input, init);
+          if (holdRead) await new Promise<void>((ok) => reads.push(ok));
+          return res;
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const unsent = three.begin().then(
+      () => "asked",
+      (err: Error) => err.message,
+    );
+    await until(async () => reads.length === 1);
+    turns.end();
+    holdRead = false;
+    await three.begin();
+    const newer = (await a.host.poll())!.id;
+    for (const go of reads) go();
+    expect(await unsent).toContain("sign-in changed");
+    expect((await a.host.poll())?.id).toBe(newer);
+    expect(await three.status()).toEqual({ stage: "asking" });
+    await three.cancel();
+
+    let token: Promise<string> | string = new Promise<string>((ok) => (free = () => ok(a.token)));
+    const two = createEnrollee({ relayUrl: () => relay, token: async () => token, who: () => null, enrolled: () => {}, label: () => "studio", os: () => "Linux" });
+    const early = two.begin().then(
+      () => "asked",
+      (err: Error) => err.message,
+    );
+    token = a.token;
+    await two.begin();
+    free();
+    expect(await early).toContain("sign-in changed");
+    expect(await two.status()).toEqual({ stage: "asking" });
+    await two.cancel();
+
+    hold = null;
+    await e.begin();
+    await e.status();
+    const { id } = (await a.host.poll())!;
+    await a.host.answer(id);
+    const shown = await e.status();
+    await a.host.confirm(id, shown?.stage === "digits" ? shown.digits : "");
+    expect((await e.status())?.stage).toBe("check");
+    turns.end();
+    await expect(e.keep()).rejects.toThrow("check your person's key");
+    expect(kept).toBe(0);
+  });
+
+  test("a new sign-in starts over: a desktop that was removed and added again works at once, and one still removed hears it again", async () => {
+    const turns = signIns();
+    const a = await app({ signIns: turns });
+    const linked = await secondDesktop(a);
+    const c = await app({ token: a.token, enrolled: { who: linked.who, device: linked.held.device!, links: linked.held.links }, signIns: turns });
+    await c.host.poll();
+    await a.host.forget(c.held.device!.pk);
+    await c.host.poll();
+    c.held.device = await enrolled(a, "desktop");
+    c.held.links = a.held.links;
+    expect(await c.host.list()).toBeNull();
+    turns.end();
+    expect((await c.host.list())?.find((d) => d.thisOne)?.id).toBe(c.held.device.pk);
+    expect((await c.host.news())?.removed).toBeNull();
+
+    await c.host.forget(a.held.device!.pk);
+    await a.host.poll();
+    turns.end();
+    expect((await a.host.news())?.removed).toBeNull();
+    expect(await a.host.poll()).toBeNull();
+    expect((await a.host.news())?.removed).toEqual({ wiped: false, by: "laptop" });
   });
 });
 

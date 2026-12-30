@@ -50,8 +50,9 @@ globalThis.fetch = Object.assign(
 );
 
 const codes: string[] = [];
+const fake = fakeHost();
 const host: Host = {
-  ...fakeHost().host,
+  ...fake.host,
   push: (name, value) => {
     if (name === "githubCode" && value && typeof value === "object" && "code" in value) codes.push(value.code);
   },
@@ -263,5 +264,36 @@ describe("forgetting a computer", () => {
     expect(() => calls.forgetComputer("here")).toThrow("stays");
     await Bun.sleep(30);
     expect(unpaired).toEqual([]);
+  });
+});
+
+describe("the keys process hears whether the app is signed out", () => {
+  const heard = (): unknown => fake.told.findLast((m) => m.type === "seats")?.signedOut;
+
+  test("on a relay with GitHub sign-in, until it is signed in again", async () => {
+    open({ github: { login: "octocat", id: 7, token: "ghu_kept", at: 1, relay, clientId: CLIENT } });
+    await calls.signOut();
+    expect(heard()).toBe(true);
+    const { ended } = await linking(() => calls.signIn());
+    approve();
+    expect(await ended).toBe("linked");
+    expect(heard()).toBe(false);
+  });
+
+  test("on a dev relay, until it is signed in again", async () => {
+    dev = true;
+    await calls.devSignIn("Ana");
+    expect(heard()).toBe(false);
+    await calls.signOut();
+    expect(heard()).toBe(true);
+    await calls.devSignIn("Ana");
+    expect(heard()).toBe(false);
+  });
+
+  test("and signing out of one relay doesn't keep another one quiet", async () => {
+    open({ github: { login: "octocat", id: 7, token: "ghu_kept", at: 1, relay, clientId: CLIENT } });
+    await calls.signOut();
+    await calls.setRelayUrl(`https://relay-${++relays}.example`);
+    expect(heard()).toBe(false);
   });
 });

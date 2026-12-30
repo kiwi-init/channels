@@ -95,11 +95,14 @@ export class Thumbs {
 
 let worker: Worker | null = null
 let broken = false
+let ready = false
 let asked = 0
 let rest = 0
 const waiting = new Map<number, (reply: ShrinkReply) => void>()
 
 function stopWorker(): void {
+  window.clearTimeout(rest)
+  rest = 0
   worker?.terminate()
   worker = null
   for (const [id, done] of waiting) done({ id, failed: "the worker stopped" })
@@ -117,11 +120,12 @@ function startWorker(): Worker | null {
     return null
   }
   worker.addEventListener("message", (e: MessageEvent<ShrinkReply>) => {
+    ready = true
     waiting.get(e.data.id)?.(e.data)
     waiting.delete(e.data.id)
   })
   worker.addEventListener("error", () => {
-    broken = true
+    if (!ready) broken = true
     stopWorker()
   })
   return worker
@@ -173,11 +177,8 @@ async function shoot(url: string, box: number, scale: number): Promise<Shot> {
     try {
       return await inWorker(url, size.width, size.height)
     } catch {
-      // The worker couldn't make this copy: the page makes it, and if the page can, the worker's engine lacks something, so it isn't asked again.
-      const made = await shrink(url, size.width, size.height)
-      broken = true
-      stopWorker()
-      return made
+      // The worker couldn't make this copy: fall back to the page thread without disabling a working worker for later images.
+      return await shrink(url, size.width, size.height)
     }
   }).catch(() => null)
   return { ...natural, thumb }

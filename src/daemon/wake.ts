@@ -7,7 +7,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { commandOf, findOnPath, runnable } from "../harness-bin.ts";
 import { holderGone, seatHeldAway } from "../hold.ts";
-import { pinSeatBin, processGone } from "../seats.ts";
+import { paneOwnerGone, pinSeatBin } from "../seats.ts";
 import { listenHooksInstalled } from "../hooks/install/claude.ts";
 import { mimoInstalled } from "../hooks/install/mimo.ts";
 import { piInstalled } from "../hooks/install/pi.ts";
@@ -361,7 +361,7 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     const bin = process.env.KIWI_TMUX || "tmux";
     const typed = await typeSeatPane(record, pane, prompt, {
       server: (socket, target) => paneServer(socket, target, bin),
-      processGone,
+      processGone: paneOwnerGone,
       open: (place) => tmuxPane(place, bin),
     });
     return typed.ok ? { why: null, retry: false } : { why: typed.why, retry: typed.retry };
@@ -411,7 +411,9 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
             ? await wakeKimi(seat, path.session, prompt)
             : path.via === "tmux-typing"
               ? await typeInto(seat, path.session, prompt).then((t) => ((retry = t.retry), t.why))
-              : await runWake(seat, wakeArgv(path.via, path.session, prompt));
+              : path.via === "claude-resume"
+                ? "only the Rust daemon resumes a sleeping Claude Code session"
+                : await runWake(seat, wakeArgv(path.via, path.session, prompt));
       if (!current(seat)) return;
       if (retry) {
         seat.clock?.rearm(attempts);

@@ -24,6 +24,7 @@ export interface SaidRow extends RowBase {
   kind: "prompt" | "text" | "thought" | "failed";
   text: string;
   cut?: true;
+  message?: string;
 }
 
 export type SessionRow = ToolStep | SaidRow | (RowBase & { kind: "compacted" });
@@ -34,6 +35,7 @@ export interface SessionAsk {
   limit?: number;
   seen?: string;
   row?: string;
+  on?: string;
 }
 
 export interface StepBody {
@@ -94,8 +96,10 @@ function readRow(v: unknown): SessionRow | null {
     case "prompt":
     case "text":
     case "thought":
-    case "failed":
-      return { ...base, kind: r["kind"], text: text(r["text"]) ?? "", ...(r["cut"] === true ? { cut: true } : {}) };
+    case "failed": {
+      const message = text(r["message"]);
+      return { ...base, kind: r["kind"], text: text(r["text"]) ?? "", ...(r["cut"] === true ? { cut: true } : {}), ...(message ? { message } : {}) };
+    }
     default:
       return null;
   }
@@ -145,6 +149,6 @@ export function sessionAsk(v: unknown): SessionAsk | null {
   const r = raw(v);
   const [room, agent] = [text(r?.["room"]), text(r?.["agent"])];
   if (!r || !room || !agent) return null;
-  const [seen, row, limit] = [text(r["seen"]), text(r["row"]), r["limit"]];
-  return { room, agent, ...(seen ? { seen } : {}), ...(row ? { row } : {}), ...(typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? { limit } : {}) };
+  const [seen, row, on, limit] = [text(r["seen"]), text(r["row"]), text(r["on"]), r["limit"]];
+  return { room, agent, ...(on ? { on } : {}), ...(seen ? { seen } : {}), ...(row ? { row } : {}), ...(typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? { limit } : {}) };
 }

@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react"
+import { type ReactNode, useMemo, useRef, useState } from "react"
 import { memoryOf, summaryOf } from "@kiwi/core/memory.ts"
 import { roleModels, rolesOf } from "@kiwi/core/roles.ts"
 import { nextRun, schedulesOf } from "@kiwi/core/schedules.ts"
@@ -14,6 +14,11 @@ import type { Channel } from "~/model"
 import { shown } from "~/names"
 import { type ChannelTab, useApp } from "~/nav"
 import { shownAgents } from "~/v2/agents"
+import { composing } from "~/chat/send-keys"
+import { useStillHere } from "~/kit/still-here"
+import { DraftMoved } from "~/v2/draft-moved"
+import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
+import { GOAL } from "~/v2/unsaved-sections"
 
 const stamp = (at: number): string => dateFormat({ weekday: "short", hour: "2-digit", minute: "2-digit" }).format(at)
 
@@ -122,24 +127,35 @@ function Tile({ icon, title, big, sub, onOpen, children }: { icon: IconName; tit
 
 function Instructions({ channel }: { channel: Channel }) {
   const { app } = useApp()
-  const [draft, setDraft] = useState(channel.goal ?? "")
-  const [editing, setEditing] = useState(false)
+  const { code } = channel
+  const saved = channel.goal ?? ""
   const can = channel.youOwn
-  const changed = draft.trim() !== (channel.goal ?? "").trim()
+  const raw = drafts.useIn(code).get(GOAL)
+  const waiting = can ? unsaved(raw, saved) : undefined
+  const draft = wordsIn(raw, saved)
+  const moved = waiting ? movedOn(waiting, saved) : null
+  const [open, setOpen] = useState(!!waiting)
+  const busy = !!raw?.saving
+  const editing = open && can
+  const here = useStillHere()
+  const box = useRef<HTMLTextAreaElement>(null)
+  const stop = () => {
+    drafts.drop(code, GOAL)
+    setOpen(false)
+  }
+  const save = async () => {
+    if (busy) return
+    if (!waiting) return channel.loading || channel.behind ? undefined : stop()
+    const ok = await saveDraft(code, GOAL, waiting, (text) => app.actions.setGoal(code, text))
+    if (here.current && ok) setOpen(false)
+  }
   return (
     <section className={cx("v2-ov-instr", editing && "is-editing")}>
       <div className="v2-ov-instr-head">
         <span className="v2-ov-title">{t("v2.ov.instructions")}</span>
-        <span className="v2-ov-quiet">{t("v2.ov.instructions.sub")}</span>
+        <span className="v2-ov-quiet">{t(waiting && !editing ? "v2.kept.unsaved" : "v2.ov.instructions.sub")}</span>
         {can && !editing && (
-          <button
-            type="button"
-            className="v2-rail-act"
-            onClick={() => {
-              setDraft(channel.goal ?? "")
-              setEditing(true)
-            }}
-          >
+          <button type="button" className="v2-rail-act" onClick={() => setOpen(true)}>
             {t(channel.goal ? "v2.ov.edit" : "v2.ov.add")}
           </button>
         )}
@@ -149,43 +165,51 @@ function Instructions({ channel }: { channel: Channel }) {
           className="v2-ov-instr-form"
           onSubmit={(e) => {
             e.preventDefault()
-            if (changed) app.actions.setGoal(channel.code, draft.trim())
-            setEditing(false)
+            void save()
           }}
         >
+          {moved && (
+            <DraftMoved
+              how={saved.trim() ? "changed" : "gone"}
+              now={saved}
+              onDrop={() => {
+                drafts.drop(code, GOAL)
+                box.current?.focus()
+              }}
+            />
+          )}
           <textarea
+            ref={box}
+            readOnly={busy}
             className="v2-ov-text"
             autoFocus
             rows={Math.min(14, Math.max(5, draft.split("\n").length + 1))}
             aria-label={t("v2.ov.instructions")}
             placeholder={t("v2.ov.instructions.placeholder")}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              const next = typedOver(raw, saved, e.target.value)
+              if (next) drafts.keep(code, GOAL, next)
+              else drafts.drop(code, GOAL)
+            }}
             onKeyDown={(e) => {
+              if (composing(e)) return
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault()
                 e.currentTarget.form?.requestSubmit()
               }
               if (e.key === "Escape") {
                 e.stopPropagation()
-                setDraft(channel.goal ?? "")
-                setEditing(false)
+                setOpen(false)
               }
             }}
           />
           <div className="v2-ov-acts">
-            <button
-              type="button"
-              className="v2-rail-act"
-              onClick={() => {
-                setDraft(channel.goal ?? "")
-                setEditing(false)
-              }}
-            >
+            <button type="button" className="v2-rail-act" onClick={stop}>
               {t("v2.memory.cancel")}
             </button>
-            <button type="submit" className="v2-mem-save" disabled={!changed}>
-              {t("v2.memory.save")}
+            <button type="submit" className="v2-mem-save" disabled={!waiting || busy}>
+              {t(moved ? "v2.kept.save.mine" : "v2.memory.save")}
             </button>
           </div>
         </form>

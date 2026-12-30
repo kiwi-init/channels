@@ -17,6 +17,8 @@ export function holdShownInline(id: string, section: string): boolean {
 
 export const SETTINGS_CHANGE = settingsHoldId("change")
 
+export const isDestructive = (id: string): boolean => id.startsWith(SETTINGS_HOLD_PREFIX) && id !== SETTINGS_CHANGE
+
 export const changeUndoable = (label: string, revert: () => void): void => undoable(SETTINGS_CHANGE, label, revert)
 
 const landed = (run: () => void) => (): void => {

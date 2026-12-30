@@ -21,7 +21,7 @@ import { untilOpen } from "./until-open.ts";
 import type { Watches } from "./watch.ts";
 import { subscribeTick, tickOf } from "./clock.ts";
 import { noteAgentWorked } from "./recent.ts";
-import { forgetChannel, loadMember, renameChannel, type StoredMember } from "./store.ts";
+import { forgetChannel, keptWhenLost, loadMember, renameChannel, type StoredMember } from "./store.ts";
 import { asleepNames, hear, onlineByName, sharedOnline, type Online } from "./online.ts";
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts";
 import { CHECKPOINT_WINDOW_MS } from "@kiwi/core/checkpoint-schedule.ts";
@@ -69,6 +69,7 @@ const ANSWER_GAP_MS = 500;
 export const PRESENCE_SETTLE_MS = 3_000;
 export const PRESENCE_MISSING_MS = 7_000;
 const CHECKPOINT_RETRY_MS = 250;
+const ROSTER_RETRY_MS = 5_000;
 export interface ChannelHandle {
   ch: ChannelLink;
   connection: Connection;
@@ -94,6 +95,9 @@ export interface ChannelHandle {
   github: GithubHealth | null;
   ready: boolean;
   caughtUp: boolean;
+  arrived: boolean;
+  /** This connection's backlog is folded in and its member list was read again. False from the moment a connection opens or drops. */
+  synced: boolean;
   older: OlderHistory;
   docLines: DocLines;
   keepDocLines: (thread: string, lines: readonly DocLine[]) => void;
@@ -171,6 +175,8 @@ export class ChannelStore {
   private readonly roster: Signal<Member[]>;
   private readonly rosterIn = signal(false);
   private readonly rosterDue: ReadonlySignal<boolean>;
+  private readonly rosterFresh = signal(false);
+  private readonly replayed = signal(false);
   private readonly online = signal<ReadonlyMap<string, Online>>(new Map());
   private readonly answered = signal(false);
   private readonly marks: Signal<Marks>;
@@ -187,6 +193,7 @@ export class ChannelStore {
   private readonly keyOf: ReadonlySignal<Map<string, string>>;
   private readonly state: ReadonlySignal<ChannelState>;
   private readonly caughtUp: ReadonlySignal<boolean>;
+  private readonly arrived: ReadonlySignal<boolean>;
   private readonly partial: ReadonlySignal<boolean>;
   private readonly head: ReadonlySignal<number>;
   private readonly trimDue: ReadonlySignal<number>;
@@ -277,6 +284,10 @@ export class ChannelStore {
       const start = this.start.value;
       return !!start?.whole && (this.messages.value.at(-1)?.seq ?? 0) >= start.head;
     });
+    this.arrived = computed(() => {
+      const start = this.start.value;
+      return this.caughtUp.value || (!!start?.whole && Math.max(0, ...this.unread.value) >= start.head);
+    });
     this.partial = computed(() => {
       const start = this.start.value;
       return start ? !start.whole : !!was?.partial;
@@ -333,6 +344,8 @@ export class ChannelStore {
       github: this.ch.isOwner ? this.githubHealth.value : null,
       ready: this.ready.value,
       caughtUp: this.caughtUp.value,
+      arrived: this.arrived.value,
+      synced: this.connection.value === "live" && this.replayed.value && this.rosterFresh.value && this.rosterIn.value,
       older: this.older,
       docLines: this.docLines.value,
       keepDocLines: this.keepDocLines,
@@ -400,15 +413,19 @@ export class ChannelStore {
     }
   };
 
-  refreshRoster = async (): Promise<void> => {
+  refreshRoster = async (): Promise<void> => void (await this.readRoster());
+
+  private async readRoster(): Promise<boolean> {
     const from = this.opening();
-    if (!(await this.loadRoster()) || !this.ch.isOwner || from === null || this.opening() !== from) return;
+    if (!(await this.loadRoster())) return false;
+    if (!this.ch.isOwner || from === null || this.opening() !== from) return true;
     try {
       if (await this.ch.rotateIfDue()) await this.loadRoster();
     } catch (err) {
       if (this.opening() === from) this.onGone(err);
     }
-  };
+    return true;
+  }
 
   refreshRequests = async (): Promise<void> => {
     if (!this.ch.isOwner) return;
@@ -474,7 +491,7 @@ export class ChannelStore {
   private onGone(err: unknown): boolean {
     noteSignInGone(err);
     if (!(err instanceof ChannelGone)) return false;
-    void forgetChannel(this.code);
+    if (!keptWhenLost(this.code, err.why)) void forgetChannel(this.code);
     this.gone.value = err.why;
     return true;
   }
@@ -528,6 +545,7 @@ export class ChannelStore {
 
   private keepWarm(): void {
     if (this.gone.value) return dropWarm(this.code);
+    if (!this.ready.value) return;
     const state = this.state.value;
     const [messages, roster, guardFloor, roomsFloor, base] = [this.messages.value, this.roster.value, this.guardFloor.value, this.roomsFloor.value, this.base.value];
     keepWarm(
@@ -601,6 +619,7 @@ export class ChannelStore {
     const { ch, was } = this;
     const lent = this.lend(this.code);
     let pending: { message: Message; row: CachedRow | null }[] = [];
+    let unopened: number[] = [];
     let flush: ReturnType<typeof setTimeout> | undefined;
     let stopLive: (() => void) | null = null;
     let closed = false;
@@ -609,6 +628,24 @@ export class ChannelStore {
     let answeredAt = 0;
     let openedAt = 0;
     let synced = false;
+    let connected = 0;
+    let rosterRetry: ReturnType<typeof setTimeout> | undefined;
+    const readRosterFor = async (connection: number): Promise<void> => {
+      const read = await this.readRoster();
+      if (closed || connection !== connected) return;
+      clearTimeout(rosterRetry);
+      if (read) this.rosterFresh.value = true;
+      else if (!this.rosterFresh.peek()) rosterRetry = setTimeout(() => void readRosterFor(connection), ROSTER_RETRY_MS);
+    };
+    const unsync = () => {
+      connected++;
+      clearTimeout(rosterRetry);
+      synced = false;
+      batch(() => {
+        this.replayed.value = false;
+        this.rosterFresh.value = false;
+      });
+    };
     let owed: { occurrence: string; due: number } | null = null;
     let owedRetry: ReturnType<typeof setTimeout> | undefined;
     const answerWhenSynced = () => {
@@ -693,16 +730,25 @@ export class ChannelStore {
       answeredAt = Date.now();
       void ch.presence({ client: "app" }).catch(() => {});
     };
+    const landUnopened = () => {
+      if (!unopened.length) return;
+      this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
+      unopened = [];
+    };
     const enqueue = (message: Message, row: CachedRow | null) => {
       pending.push({ message, row });
       flush ??= setTimeout(() => {
         const batched = pending;
         pending = [];
         flush = undefined;
-        this.messages.value = merged(
-          this.messages.peek(),
-          batched.map((b) => holdImages(b.message)),
-        );
+        batch(() => {
+          this.messages.value = merged(
+            this.messages.peek(),
+            batched.map((b) => holdImages(b.message)),
+          );
+          landUnopened();
+        });
+        if (synced) this.replayed.value = true;
         lent.emit({ _tag: "Head", seq: Math.max(...batched.map((b) => b.message.seq)) });
         if (batched.some((b) => b.message.kind === "event" && b.message.ev?.op === "card")) noteAgentWorked();
         void rememberRows(
@@ -739,14 +785,14 @@ export class ChannelStore {
       switch (ev._tag) {
         case "Open":
           markOnce("kiwi:live");
+          unsync();
           this.connection.value = "live";
           lent.emit({ _tag: "Open" });
           if (ev.kind !== "page") {
             void this.refreshRequests();
-            void this.refreshRoster();
+            void readRosterFor(connected);
           }
           askWhoIsHere();
-          synced = false;
           waitForAnswers();
           here();
           beat ??= setInterval(here, APP_BEACON_MS);
@@ -754,7 +800,8 @@ export class ChannelStore {
         case "Message":
           return enqueue(ev.message, ev.row);
         case "Unread":
-          this.unread.value = [...this.unread.peek(), ev.seq].slice(-REACH);
+          unopened.push(ev.seq);
+          if (!pending.length) landUnopened();
           if (ev.row)
             void rememberRow(ch.roomId, ch.pk, ev.row).then(
               () => void index(),
@@ -767,7 +814,7 @@ export class ChannelStore {
           return;
         case "Roster":
           void this.refreshRequests();
-          return void this.refreshRoster();
+          return void readRosterFor(connected);
         case "Request":
           lent.emit({ _tag: "Request" });
           return void this.refreshRequests();
@@ -783,12 +830,13 @@ export class ChannelStore {
           return answerWhenSynced();
         case "Synced":
           synced = true;
+          if (!pending.length) this.replayed.value = true;
           return answerWhenSynced();
         case "Head":
         case "Status":
           return;
         case "Down":
-          synced = false;
+          unsync();
           this.connection.value = "reconnecting";
           return;
         case "Failed":
@@ -880,6 +928,7 @@ export class ChannelStore {
         if (opened.fresh)
           batch(() => {
             this.messages.value = [];
+            this.unread.value = [];
             this.base.value = null;
           });
         this.start.value = { head: opened.head, whole: opened.whole };
@@ -896,6 +945,7 @@ export class ChannelStore {
       clearTimeout(flush);
       clearTimeout(settling);
       clearTimeout(owedRetry);
+      clearTimeout(rosterRetry);
       clearInterval(beat);
       lent.release();
     };

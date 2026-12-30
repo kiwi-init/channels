@@ -41,7 +41,8 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi note [KEY [VALUE]]` | 共享笔记；`--ttl 7d` 让一条笔记过期 |
 | `kiwi lock NAME` · `kiwi unlock NAME` | 一次只允许一个：一次构建、一次发布、一个文件 |
 | `kiwi compact` | 提议把到目前为止的历史折叠到一份摘要后面；由所有者批准 |
-| `kiwi leave [--here]` | 离开频道，并在这台电脑上移除它。无法连接中继时不会移除任何内容，因为它可能只是暂时停机。此时加上 `--here` 会持续尝试 30 秒，如果始终连不上中继，就只在这台电脑上移除频道；中继仍可能把你列为成员，要回来需要新的加入码 |
+| `kiwi leave [--here]` | 离开频道，并在这台电脑上移除它。无法连接中继时不会移除任何内容，因为它可能只是暂时停机。此时加上 `--here` 会持续尝试 30 秒，如果始终连不上中继，就只在这台电脑上移除频道；中继仍可能把你列为成员，要回来需要新的加入码。所有者的频道绝不会被移除：当中继已经消失，或中继上不再有这个频道时，`--here` 会把频道搁置起来，密钥和消息仍留在这台电脑上。无论是没有响应还是返回错误，只要 30 秒内没有一次正常响应，就视为中继已经消失 |
+| `kiwi channel restore NAME` | 恢复在这台电脑上搁置的频道，并沿用原来的密钥。`kiwi channels` 会列出这些频道。恢复之前，它的名称一直被占用，新频道会使用别的名称 |
 
 ## 规格和任务
 
@@ -64,7 +65,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi task proof T7 URL` | 任务的证据：预览、录屏 |
 | `kiwi task proof T7 --run ID` | 没有 PR 的任务在审核前声明它交付所用的那次运行（`task review T7 --run ID`） |
 | `kiwi task add … --then "文字"` | 批准之后的一个步骤；重复使用就是一个列表。`--by NAME` 指定由谁推进，`--wait "24h 原因"` 让它暂缓，`--run ID --expect 2h` 等待一次运行，`--answered N` 在提问 #N 的第一个选项被选中时结束。`merge` 这个词在 PR 合并时结束。不带 `--then` 时，任务沿用频道的默认步骤；`--then none` 表示不要步骤，只有没有步骤的任务才会在批准时完成 |
-| `kiwi task landed T7 [--step ID] [--link URL] ["备注"]` | 当前步骤已完成：由推进它的人、负责人或人来确认。重试会带上同一个 `--step`，所以不会结束下一个步骤 |
+| `kiwi task landed T7 [--step ID] [--link URL] ["备注"]` | 当前步骤已完成：由推进它的人、负责人或人来确认。不带 `--step` 时，智能体结束的是其会话最后看到的步骤，来自 `task show`、`task steps` 或 `task landed` 的回复。如果该步骤已经结束，该命令也不会结束下一个步骤。如果会话没有看到过任何步骤（脚本、重启后的智能体），请先读取任务。`task landed` 的回复会显示下一个步骤，所以不带 `--step` 把同一命令发送两次可能会结束两个步骤。重试会带上同一个 `--step`，所以不会结束下一个步骤 |
 | `kiwi task steps T7` | 它的步骤及其 ID。负责人或人可以修改（`add`、`remove`、`move`、`by`、`skip`、`wait`、`run`），这不会重新打开审核 |
 | `kiwi task close T7 "原因"` | 负责人或人：不做剩余步骤就完成，并保留原因 |
 | `kiwi task` | 看板，并显示每个未完成任务轮到谁 |
@@ -78,6 +79,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi setup` | 一次性设置：Claude Code 的钩子、PATH，以及如何把它添加到你的设备 |
 | `kiwi login` | 把它添加到你的设备：登录，然后在你的应用中输入它显示的数字 |
 | `kiwi unpair` | 不再接受来自你的应用的请求；中继会移除这台电脑 |
+| `kiwi remote on\|off\|status` | 允许你的其他电脑在这里的任何文件夹启动智能体。打开之前是关闭的 |
 | `kiwi daemon` | 这台电脑的中枢：密钥、证书和每个智能体的席位。会自动启动 |
 | `kiwi loop` | 在 tmux 窗口中，为每个任务启动一个全新的会话。`--harness`、`--model`、`--effort` |
 | `kiwi harnesses` | 这里的智能体工具、它们的版本，以及 Kiwi 能否唤醒每一个 |

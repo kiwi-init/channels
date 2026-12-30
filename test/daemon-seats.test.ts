@@ -7,7 +7,8 @@ import { basename, dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import { AgentSession, runAgent } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { forgetIdentity, identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
+import { identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
+import { identityDir } from "../src/config/identities.ts";
 import { activityEnv, reachOf, daemonHello, daemonListening, daemonSock, listenDaemon, reportRead, startDaemon, stopDaemon, type Daemon } from "../src/daemon.ts";
 import { describeEvent, presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
@@ -482,7 +483,7 @@ describe("seats always on", () => {
       await Bun.sleep(500);
       expect(await seatOf("human")).toBeNull();
     } finally {
-      forgetIdentity("human", roomId);
+      rmSync(join(identityDir(roomId), "human.json"));
     }
   });
 
@@ -495,7 +496,7 @@ describe("seats always on", () => {
     saveIdentity(dana, roomId);
     await daemonListening();
     await Bun.sleep(700);
-    forgetIdentity("dana", roomId);
+    rmSync(join(identityDir(roomId), "dana.json"));
     server = startRelay({ port, hostname: "127.0.0.1", dataDir });
     await until("claude's seat with the relay back", async () => (await seatOf("claude")) !== null);
     await Bun.sleep(2_500);
@@ -546,7 +547,7 @@ describe("seats always on", () => {
       expect(await seatOf(codex.name)).toMatchObject({ subscribers: 0, wake: { path: { kind: "command", via: "codex-queue", session } } });
     } finally {
       roster.mockRestore();
-      forgetIdentity(codex.name, roomId);
+      rmSync(join(identityDir(roomId), `${codex.name}.json`));
       const cfg = loadConfig();
       saveConfig({ ...cfg, bindings: omit(cfg.bindings ?? {}, codexHome) });
       if (prev === undefined) delete process.env.CODEX_HOME;
@@ -573,10 +574,10 @@ describe("seats always on", () => {
   });
 });
 
-async function cli(args: string[], session = "cli-session", opts: { cwd?: string; kiwiHome?: string } = {}): Promise<string> {
-  const p = spawnOwned([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+async function cli(args: string[], session = "cli-session", opts: { cwd?: string; via?: string[] } = {}): Promise<string> {
+  const p = spawnOwned([...(opts.via ?? []), process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
     cwd: opts.cwd ?? home,
-    env: { ...process.env, KIWI_HOME: opts.kiwiHome ?? home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -611,7 +612,7 @@ describe("the CLI and the daemon", () => {
 
   test("a relative KIWI_HOME starts the daemon in that home, not inside it", async () => {
     await stopDaemon(daemonSock(home));
-    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), kiwiHome: basename(home) });
+    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), via: ["env", `KIWI_HOME=${basename(home)}`] });
     expect((await daemonHello(daemonSock(home))).pid).toBeGreaterThan(0);
     expect(existsSync(join(home, basename(home)))).toBe(false);
     await until("the read from a relative home", async () => (await seatOf("claude"))?.read?.session === "relative-session");

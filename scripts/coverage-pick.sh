@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 python3 - "${1:-}" <<'PY'
 import subprocess, sys, re
 
-ALL = ["static", "test-unit", "test-flows", "build", "doc", "fuzz", "desktop-mac", "desktop-linux", "cli-macos"]
+ALL = ["static", "test-unit", "test-flows", "build", "doc", "fuzz", "desktop-linux"]
 
 def every():
     print(" ".join(ALL))

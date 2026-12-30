@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 
 import "~/styles/tokens.css"
 import "~/styles/base.css"
+import "~/styles/select.css"
 import "~/styles/shell.css"
 import "~/styles/chat.css"
 import { Boundary } from "~/kit/boundary"
@@ -41,6 +42,7 @@ const demo = params.has("demo") || params.has("shot") || import.meta.env.VITE_KI
 
 if (hasBridge() && /Mac/.test(navigator.platform)) document.documentElement.dataset.shell = "mac"
 else if (hasBridge() && /Linux/.test(navigator.platform)) document.documentElement.dataset.shell = "linux"
+else if (hasBridge() && /Win/.test(navigator.platform)) document.documentElement.dataset.shell = "windows"
 if (hasBridge()) markWindowManager(location.search, document.documentElement)
 
 function LiveApp() {
@@ -111,7 +113,7 @@ const start = (prefs: ThemePrefs, app: ReactNode) => {
     bootTheme(prefs)
     render(app)
     warmColdOpen()
-    warmLater()
+    if (!demo || !params.has("frozen")) warmLater()
   }
   const ready = Promise.all([startLanguage(), wantsRex(prefs) ? loadRex() : undefined])
   void ready.then(go, go)

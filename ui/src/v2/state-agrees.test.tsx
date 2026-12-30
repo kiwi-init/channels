@@ -64,7 +64,7 @@ function shownIn(channel: Channel, node: React.ReactNode): string {
 
 const chipOf = (channel: Channel, listed = false) => shownIn(channel, <LeadChip channel={channel} agent={channel.people[0]} listed={listed} />)
 const railOf = (channel: Channel) => shownIn(channel, <AgentList channel={channel} />)
-const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", clear: () => {} }} />)
+const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", lend: () => ({ back: () => false, gone: () => {} }) }} />)
 const tile: ChannelTile = { code: "kiwi", title: "kiwi", state: "member", unread: 0, needsYou: 0, last: 0 }
 const cardOf = (channel: Channel) => projectCards([tile], [], channel)[0]
 
@@ -123,6 +123,12 @@ describe("the chip, the rail, the composer line and the card say the same about 
     }
     expect(at({ reach: "listening" })).toBe("")
     expect(at({ activity: { state: "waiting" } })).toContain("Waiting for a person")
+  })
+
+  test("an agent that left has no chip, so nothing offers to restart it", () => {
+    const gone = agent("scout", { presence: "offline", left: true })
+    expect(chipOf(channelOf({}, { people: [gone] }))).toBe("")
+    expect(chipOf(channelOf({}, { people: [{ ...gone, left: undefined }] }))).not.toBe("")
   })
 
   test("the rail keeps the limit and its harness beside a failed hook", () => {

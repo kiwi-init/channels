@@ -1,12 +1,11 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, say, switchTo } from "./perf-ui.ts";
+import { chatOpen, composer, newChat, openApp, say, switchTo } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
@@ -24,29 +23,12 @@ Needs bun scripts/ui-harness.ts first.`);
   process.exit(0);
 }
 
-const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const EDITS = 3;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-msg-edit-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-for (const opener of ["open", "xdg-open"]) {
-  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(cli, "bin", opener), 0o755);
-}
-const cliEnv = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-const kiwi = (args: string[]): Promise<string> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args.join(" ").slice(0, 60)} exited ${code}: ${out.trim().split("\n").pop()}`)))));
-};
-
 const { relay, port } = await startLocalRelay(join(data, "relay"), DIST, { rateLimits: false });
 const BASE = `http://127.0.0.1:${port}/`;
 const browser = ENGINE === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
@@ -133,13 +115,8 @@ try {
     caught.some((c) => c.startsWith("probe-grown")) && !caught.some((c) => c.startsWith("probe-scaled")) ? null : `it caught: ${caught.join("; ") || "nothing"}`,
   );
   await probe.close();
-  await page.goto(BASE);
-  await firstRun(page);
-  const code = await newChannel(page, "edits");
-  let joined = false;
-  const joining = kiwi(["join", code, "edits", "--relay", BASE, "--as", "bot"]).then(() => void (joined = true));
-  await letIn(page, () => !joined);
-  await joining;
+  await openApp(page, BASE);
+  const kiwi = await newChat(page, "edits", data);
   await page.evaluate(() => {
     const seen = { blanks: [] as string[] };
     (globalThis as unknown as { __edits: typeof seen }).__edits = seen;
@@ -195,7 +172,7 @@ try {
   const words = (word: string, n: number): string => Array.from({ length: n }, (_, i) => `${word}${i + 1}`).join(" ");
   const measured = (at: Page, text: string): Promise<{ text: number; room: number }> =>
     at.evaluate((line) => {
-      const row = document.querySelector<HTMLElement>(".main article.msg.is-mine");
+      const row = document.querySelector<HTMLElement>(".v2-main article.msg.is-mine");
       const bubble = row?.querySelector<HTMLElement>(".msg-text");
       const from = bubble?.querySelector<HTMLElement>("p");
       if (!row || !bubble || !from) throw new Error("no own line to measure against");
@@ -234,9 +211,9 @@ try {
   });
   const held = await second.newPage();
   await pageErrors(held, (e) => errors.push(`second window: ${e}`));
-  await held.goto(BASE, { waitUntil: "domcontentloaded" });
-  await held.locator('nav[aria-label="Channels"] button.tile').first().waitFor({ timeout: 30000 });
+  await held.goto(`${BASE}?v2=1`, { waitUntil: "domcontentloaded" });
   await switchTo(held, "edits");
+  await chatOpen(held);
   interface Line {
     plain: boolean;
     set: number;
@@ -246,7 +223,7 @@ try {
   }
   const line = (): Promise<Line | null> =>
     held.evaluate((at) => {
-      const bubble = document.querySelector<HTMLElement>(`.main article.msg[data-seq="${at}"] .msg-text`);
+      const bubble = document.querySelector<HTMLElement>(`.v2-main article.msg[data-seq="${at}"] .msg-text`);
       if (!bubble) return null;
       const range = document.createRange();
       const tops = new Set<number>();

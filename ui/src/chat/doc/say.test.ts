@@ -408,13 +408,14 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       () => {},
       {
         me: "jow",
-        post: (text) => {
+        post: (text, _block, _reply, _media, more) => {
+          if (more?.held === "h1") held.splice(held.indexOf(text), 1)
           posts.push(text)
           return Promise.resolve(true)
         },
         waits: (text) => {
           held.push(text)
-          return () => void held.splice(held.indexOf(text), 1)
+          return { id: "h1", giveBack: async (_why, place) => (place(), void held.splice(held.indexOf(text), 1)) }
         },
       }
     )
@@ -432,7 +433,7 @@ describe("the composer writes into the thread's doc (T5115)", () => {
       },
       undefined,
       () => {},
-      { me: "jow", post: () => Promise.resolve(true), waits: (text) => (held.push(text), () => void held.splice(held.indexOf(text), 1)) }
+      { me: "jow", post: () => Promise.resolve(true), waits: (text) => (held.push(text), { id: "h2", giveBack: async (_why, place) => (place(), void held.splice(held.indexOf(text), 1)) }) }
     )
     shut.say("into a doc that won't open", null, (t) => back.push(t))
     await wait(5)
@@ -452,6 +453,115 @@ describe("the composer writes into the thread's doc (T5115)", () => {
     await wait(0)
     expect(blocksOf(live.doc)).toEqual([])
     expect(posts).toEqual([])
+    live.destroy()
+  })
+})
+
+describe("a line whose files are still uploading (#3603)", () => {
+  const board: Upload = { name: "board.png", mime: "image/png", data: "iVBORw==" }
+  const watched = () => {
+    const steps: string[] = []
+    const kept = { here: true, takes: true }
+    const live = new LiveDoc(relayOf(new Y.Doc()), undefined, () => {}, {
+      me: "jow",
+      post: (_text, _block, _reply, imgs, more) => {
+        steps.push(`sent ${imgs?.imgs.length} picture as ${more?.held} from ${more?.box?.key}`)
+        return Promise.resolve(kept.takes)
+      },
+      waits: (text, _block, reply, _imgs, more) => {
+        steps.push(`kept ${text} re ${reply?.re} with ${more?.uploads?.map((u) => u.name).join()}`)
+        return {
+          id: "h1",
+          giveBack: async (_why, place) => {
+            if (!kept.here) return
+            place()
+            steps.push("let go")
+          },
+        }
+      },
+    })
+    return { live, steps, kept }
+  }
+
+  test("is kept at once, and the send takes over the same record", async () => {
+    const { live, steps } = watched()
+    const upload = Promise.withResolvers<readonly BlockMedia[]>()
+    await wait(0)
+    live.say(
+      "see the board",
+      { re: 7 },
+      () => {},
+      () => upload.promise,
+      { uploads: [board], box: { key: "k" } }
+    )
+    await wait(5)
+    expect(steps).toEqual(["kept see the board re 7 with board.png"])
+    upload.resolve([{ image: await media.putImage(board) }])
+    await wait(5)
+    expect(steps).toEqual(["kept see the board re 7 with board.png", "sent 1 picture as h1 from k"])
+    live.destroy()
+  })
+
+  test("goes back to the box before its record goes, when the upload fails", async () => {
+    const { live, steps } = watched()
+    await wait(0)
+    live.say(
+      "see the board",
+      null,
+      () => steps.push("back in the box"),
+      () => Promise.reject(new Error("offline")),
+      { uploads: [board] }
+    )
+    await wait(5)
+    expect(steps).toEqual(["kept see the board re undefined with board.png", "back in the box", "let go"])
+    live.destroy()
+  })
+
+  test("a send that is refused, or a doc that closes while it uploads, gives it back and lets its record go", async () => {
+    for (const how of ["refused", "closed"] as const) {
+      let on: ((e: DocEvent) => void) | null = null
+      const steps: string[] = []
+      const live = new LiveDoc(
+        (_th, take) => {
+          on = take
+          return heldPipe().pipe
+        },
+        undefined,
+        () => {},
+        { me: "jow", post: () => Promise.resolve(false), waits: () => ({ id: "h1", giveBack: async (_why, place) => (place(), void steps.push("let go")) }) }
+      )
+      const upload = Promise.withResolvers<readonly BlockMedia[]>()
+      live.say(
+        "see the board",
+        null,
+        () => steps.push("back in the box"),
+        () => upload.promise,
+        { uploads: [board] }
+      )
+      const tell = on as ((e: DocEvent) => void) | null
+      tell?.(how === "refused" ? { _tag: "Open", th: "th1" } : { _tag: "Failed", error: { kind: "gone", why: "closed" } as never })
+      upload.resolve([{ image: await media.putImage(board) }])
+      await wait(5)
+      expect(steps).toEqual(["back in the box", "let go"])
+      live.destroy()
+    }
+  })
+
+  test("one whose record was taken away meanwhile never comes back to the box", async () => {
+    const { live, steps, kept } = watched()
+    await wait(0)
+    const upload = Promise.withResolvers<readonly BlockMedia[]>()
+    live.say(
+      "see the board",
+      null,
+      () => steps.push("back in the box"),
+      () => upload.promise,
+      { uploads: [board] }
+    )
+    kept.here = false
+    upload.reject(new Error("offline"))
+    await wait(5)
+    expect(steps).not.toContain("back in the box")
     live.destroy()
   })
 })

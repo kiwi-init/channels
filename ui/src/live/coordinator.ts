@@ -1,3 +1,4 @@
+import { deniedComputer } from "@kiwi/app/forgotten-computers.ts"
 import type { AgentStart, AgentStarted, AgentStopped, AgentSwitched } from "@kiwi/core/agent-start.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { freeHandle } from "@kiwi/core/handles.ts"
@@ -5,15 +6,17 @@ import { peekInvite } from "@kiwi/core/invite.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
-import { bridge } from "@kiwi/secrets/secrets.ts"
+import { bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { forkStarted, noteFork } from "~/live/fork-starts"
-import { letIn, setRole } from "~/live/manage"
-import { forgetRole, noteRole, startedAs } from "~/live/spawn-roles"
+import { letIn } from "~/live/manage"
+import { giveRoles, seatRole } from "~/live/role-seats"
+import { agentAt, forgetAgentAt, noteAgentAt, placeOf, startThere, stopThere } from "~/live/remote-places"
+import { forgetRole, noteRole } from "~/live/spawn-roles"
 import { owner } from "~/live/run"
-import { runWhenOpened, type Run } from "~/live/store"
-import type { JoinRequest } from "@kiwi/core/membership.ts"
+import { openedRun, runWhenOpened, type Run } from "~/live/store"
+import type { JoinRequest, Member } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
 const DEV_STOP = "/__kiwi/stop"
@@ -25,6 +28,17 @@ export interface CoordinatorPick {
   harness: SpawnHarness
   model?: string
   effort?: string
+  on?: string
+}
+
+async function startAt(on: string | undefined, start: AgentStart): Promise<AgentStarted> {
+  if (on === undefined) {
+    forgetAgentAt(start.code, start.handle)
+    return startHere(start)
+  }
+  noteAgentAt(start.code, start.handle, on)
+  const { handle } = await startThere(on, start)
+  return { handle, dir: start.folder, place: null }
 }
 
 async function startHere(start: AgentStart): Promise<AgentStarted> {
@@ -39,7 +53,17 @@ async function startHere(start: AgentStart): Promise<AgentStarted> {
   throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
 }
 
+export function computerOf(member: Pick<Member, "from" | "device"> | undefined, computers: readonly { machinePk: string; own?: boolean }[]): { on: string | null } | null {
+  const pk = member?.from?.pk ?? (member?.device?.as === "computer" ? member.device.pk : undefined)
+  const found = computers.find((c) => c.machinePk === pk)
+  return found ? { on: found.own ? null : found.machinePk } : null
+}
+
 export async function stopAgent(code: string, handle: string): Promise<AgentStopped> {
+  const member = openedRun(code)?.roster.find((m) => m.active && m.name === handle)
+  const known = computerOf(member, secrets().computers)
+  const on = known ? known.on : agentAt(code, handle)
+  if (on !== null) return stopThere(on, code, handle)
   const b = bridge()
   if (b && typeof b.stopAgent === "function") return b.stopAgent({ code, handle })
   if (!b && import.meta.env.DEV) {
@@ -70,20 +94,25 @@ export function leadKey(run: Pick<Run, "roster" | "state">): string | null {
 
 export function spawnedByLead(r: JoinRequest, lead: string | null): boolean {
   if (!lead || r.kind !== "agent" || r.invite?.kind !== "live" || r.invite.invite.by !== lead || r.invite.invite.persona) return false
-  return !r.computer?.revoked && !r.computer?.forgotten
+  return !r.computer?.revoked && !r.computer?.forgotten && !(r.computer && deniedComputer(r.computer.person, r.computer.pk))
 }
 
 const admitting = new Set<string>()
 
 export async function admitSpawned(run: Run): Promise<number> {
   if (!run.isOwner) return 0
+  const roles = giveRoles(run.code)
   const lead = leadKey(run)
   const pass = leadPass(run.requests, ownerKey(run.roster), run.state.lead, startsOf(run.code))
-  for (const r of pass.deny) {
+  const deny = pass.deny.filter((r) => !admitting.has(r.id))
+  for (const r of deny) {
+    admitting.add(r.id)
     try {
       await run.ch.deny(r.id)
     } catch {
       // A start that can't be turned away now stays listed for the owner to answer.
+    } finally {
+      admitting.delete(r.id)
     }
   }
   if (run.state.lead) forgetStarts(run.code)
@@ -94,9 +123,8 @@ export async function admitSpawned(run: Run): Promise<number> {
     try {
       if (r.check === "unchecked") await run.ch.checkRequest(r)
       else if (r.check === "ready" && r.code) {
+        seatRole(run, r)
         await letIn(run, r, {})
-        const role = startedAs(r)
-        if (role) await setRole(run.code, r.name, role)
         forgetRole(r)
       }
     } catch {
@@ -105,8 +133,9 @@ export async function admitSpawned(run: Run): Promise<number> {
       admitting.delete(r.id)
     }
   }
-  if (ours.length || pass.deny.length) await run.refreshRequests().catch(() => {})
-  return ours.length + pass.deny.length
+  if (ours.length || deny.length) await run.refreshRequests().catch(() => {})
+  await roles
+  return ours.length + deny.length
 }
 
 export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRequests"> & { ch: Pick<Run["ch"], "deny"> }, code: string): Promise<void> {
@@ -136,7 +165,8 @@ function lastFolder(): string {
 }
 
 export async function startRole(code: string, role: string, nick: string): Promise<AgentStarted> {
-  const folder = lastFolder()
+  const place = placeOf(code)
+  const folder = place?.folder ?? lastFolder()
   if (!folder) throw new Error(t("v2.spawn.no.folder"))
   const run = owner(code)
   const pref = prefFor(rolesOf(run.state.facts), role) ?? { harness: "claude" as const }
@@ -146,7 +176,7 @@ export async function startRole(code: string, role: string, nick: string): Promi
   if (!nonce) throw new Error(t("v2.spawn.failed"))
   noteFork(code, nonce)
   if (role !== "default") noteRole(nonce, role)
-  return startHere({
+  return startAt(place?.on, {
     code,
     handle,
     folder,
@@ -172,7 +202,7 @@ export async function startCoordinator(code: string, pick: CoordinatorPick, id: 
     if (!nonce) throw new Error(t("v2.start.failed"))
     noteNonce(code, id, nonce)
     if (!liveStart(code, id)) return null
-    return await startHere({
+    return await startAt(pick.on, {
       code,
       handle,
       folder: pick.folder,

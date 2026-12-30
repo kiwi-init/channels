@@ -3,6 +3,7 @@
 //! Port of src/headless/worktrees.ts with the same safety rules. Kiwi never installs
 //! dependencies into them.
 
+use kiwi_harness::Quiet;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -17,6 +18,7 @@ const REBUILDABLE_FILE: &str = ".DS_Store";
 
 fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("git")
+        .quiet()
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -73,6 +75,91 @@ pub fn under_agents(dir: &Path, root: &Path) -> bool {
         },
         Err(_) => false,
     }
+}
+
+fn said_by(o: &std::process::Output) -> String {
+    let text = String::from_utf8_lossy(&o.stderr);
+    let first = text.trim().lines().next().unwrap_or_default();
+    match first.trim_start_matches("fatal: ") {
+        "" => "git failed".into(),
+        why => why.into(),
+    }
+}
+
+fn in_a_repo(dir: &Path) -> bool {
+    dir.ancestors().any(|d| {
+        !std::fs::symlink_metadata(d.join(".git"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// The top of the repository `dir` is in, or `None` when it is in none. When git can't say
+/// although there is a repository, that is an error.
+pub fn repo_top(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let why = match git(dir, &["rev-parse", "--show-toplevel"]) {
+        Ok(o) if o.status.success() => {
+            let top = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            return Ok((!top.is_empty()).then(|| PathBuf::from(top)));
+        }
+        Ok(o) => said_by(&o),
+        Err(e) => format!("git didn't run: {e}"),
+    };
+    match in_a_repo(dir) {
+        true => Err(format!(
+            "couldn't read the repository in {}: {why}",
+            dir.display()
+        )),
+        false => Ok(None),
+    }
+}
+
+/// What `dir` holds that is nowhere else yet, if anything.
+pub fn unpushed(dir: &Path) -> Result<Option<String>, String> {
+    if std::fs::symlink_metadata(dir).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        || repo_top(dir)?.is_none()
+    {
+        return Ok(None);
+    }
+    let dirty = lines_of(dir, &["status", "--porcelain"])?;
+    if dirty > 0 {
+        let files = counted(dirty, "file", "files");
+        return Ok(Some(format!("uncommitted changes ({files})")));
+    }
+    if lines_of(dir, &["remote"])? == 0 {
+        return Ok(None);
+    }
+    if no_commit_yet(dir)? {
+        return Ok(None);
+    }
+    let ahead = lines_of(dir, &["log", "--oneline", "HEAD", "--not", "--remotes"])?;
+    let commits = || format!("{} no remote has", counted(ahead, "commit", "commits"));
+    Ok((ahead > 0).then(commits))
+}
+
+fn no_commit_yet(dir: &Path) -> Result<bool, String> {
+    let head =
+        git(dir, &["symbolic-ref", "-q", "HEAD"]).map_err(|e| format!("git didn't run: {e}"))?;
+    let at = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    Ok(head.status.success() && lines_of(dir, &["for-each-ref", &at])? == 0)
+}
+
+fn lines_of(dir: &Path, args: &[&str]) -> Result<usize, String> {
+    match git(dir, args) {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).lines().count()),
+        Ok(o) => Err(format!("git {}: {}", args[0], said_by(&o))),
+        Err(e) => Err(format!("git didn't run: {e}")),
+    }
+}
+
+/// The branch of a worktree whose repository has no remote: its commits are only there.
+pub fn only_here(dir: &Path) -> Option<String> {
+    worktree_git_dir(&repo_top(dir).ok()??)?;
+    if lines_of(dir, &["remote"]) != Ok(0) {
+        return None;
+    }
+    let head = git(dir, &["symbolic-ref", "--short", "HEAD"]).ok()?;
+    let branch = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    (head.status.success() && !branch.is_empty()).then_some(branch)
 }
 
 /// The worktree's folder inside the main repository's `.git`, when `dir` is a linked worktree.
@@ -281,6 +368,7 @@ pub fn remove(dir: &Path, root: &Path, live: &[PathBuf]) -> Removal {
     });
     let removed = match &common {
         Some(c) => Command::new("git")
+            .quiet()
             .arg("--git-dir")
             .arg(c)
             .args(["worktree", "remove"])
@@ -466,6 +554,61 @@ mod tests {
             "first",
         ]);
         t
+    }
+
+    #[test]
+    fn a_folder_without_a_repository_differs_from_one_git_cannot_read() {
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(repo_top(plain.path()), Ok(None));
+        assert_eq!(unpushed(plain.path()), Ok(None));
+        assert_eq!(unpushed(&plain.path().join("gone")), Ok(None));
+        let repo = repo();
+        assert!(repo_top(repo.path()).unwrap().is_some());
+
+        std::fs::write(plain.path().join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+        let below = plain.path().join("api");
+        std::fs::create_dir(&below).unwrap();
+        for dir in [plain.path(), &below] {
+            assert!(repo_top(dir).is_err() && unpushed(dir).is_err());
+        }
+    }
+
+    #[test]
+    fn work_left_counts_files_and_commits_and_names_the_branch_without_a_remote() {
+        let repo = repo();
+        let home = tempfile::tempdir().unwrap();
+        let dir = create(repo.path(), home.path(), "main", "fox", "kiwi/fox", None).unwrap();
+        assert_eq!(unpushed(&dir), Ok(None));
+        assert_eq!(only_here(&dir).as_deref(), Some("kiwi/fox"));
+        let below = dir.join("api");
+        std::fs::create_dir(&below).unwrap();
+        assert_eq!(only_here(&below).as_deref(), Some("kiwi/fox"));
+        assert_eq!(only_here(repo.path()), None);
+        std::fs::write(dir.join("new.txt"), "x").unwrap();
+        let left = unpushed(&dir).unwrap().unwrap();
+        assert_eq!(left, "uncommitted changes (1 file)");
+        std::fs::remove_file(dir.join("new.txt")).unwrap();
+        let url = repo.path().to_string_lossy().into_owned();
+        assert!(
+            git(&dir, &["remote", "add", "origin", &url])
+                .unwrap()
+                .status
+                .success()
+        );
+        assert!(unpushed(&dir).unwrap().unwrap().ends_with("no remote has"));
+        assert_eq!(only_here(&dir), None);
+    }
+
+    #[test]
+    fn a_repository_without_a_commit_has_nothing_to_push() {
+        let new = tempfile::tempdir().unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", "/nowhere"],
+        ] {
+            assert!(git(new.path(), args).unwrap().status.success());
+        }
+        assert_eq!(unpushed(new.path()), Ok(None));
     }
 
     #[test]

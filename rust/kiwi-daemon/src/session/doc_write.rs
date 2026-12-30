@@ -428,6 +428,11 @@ impl Session {
         at: &DocPlace,
         opts: SendOptions,
     ) -> Result<i64, SendError> {
+        if opts.direct.is_some() || opts.dm {
+            return Err(rejected(
+                "a direct message never goes into a shared doc: nothing was sent",
+            ));
+        }
         self.may_post_in(store, at, opts.clone()).await?;
         let state = self.state(store, crate::store::now_ms()).await?.state;
         let me = self.me().to_string();

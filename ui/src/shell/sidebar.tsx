@@ -163,7 +163,7 @@ export function Sidebar({ channel }: { channel: Channel }) {
             own: channel.youOwn,
             invite: () => go({ to: "modal", modal: { kind: "invite" } }),
             end: () => go({ to: "modal", modal: { kind: "channel", end: true } }),
-            read: (tile?.unread ?? 0) > 0 ? (code) => actions.markChannelRead(code, tile?.head) : null,
+            read: (tile?.unread ?? 0) !== 0 ? (code) => actions.markChannelRead(code, tile?.head) : null,
           }
         )
       )

@@ -30,7 +30,8 @@ let relay: Promise<void>
 let took: (() => Promise<number>) | null
 
 function open(kept: readonly Wire[], back: readonly Wire[] = [], stored: readonly Wire[] = [], first: readonly Wire[] = base) {
-  const state = fold([...first, ...kept], roster, 0)
+  const folded = fold([...first, ...kept], roster, 0)
+  const state = { ...folded, openAsks: [...folded.openAsks, ...back.filter((m) => m.kind === "blocking")] }
   const run = {
     code: "c",
     roomId: "r",

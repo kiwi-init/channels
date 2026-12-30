@@ -5,15 +5,15 @@ import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
 import { parseHash } from "@kiwi/channel/hash.ts"
-import { loadMember, loadPending } from "@kiwi/channel/store.ts"
+import { allMembers, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
 import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel.ts"
-import { isMuted } from "~/live/mute"
-import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
+import { badgeTotal, newsTotal, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
-import { bridge, useSecrets } from "@kiwi/secrets/secrets.ts"
+import { relayUrl } from "@kiwi/secrets/relay.ts"
+import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live/account"
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
@@ -26,9 +26,11 @@ import { askAgain } from "~/live/paced"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { useWaitingJoins } from "~/live/pending-joins"
 import { usePrefs } from "~/live/prefs"
+import { useRowNews } from "~/live/question-count"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
+import { titleCount } from "~/kit/window-title"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
@@ -38,32 +40,17 @@ import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
 
+const OPEN_LINK = "kiwi://open/"
+
 const STATE: Record<ChannelRow["state"], ChannelTile["state"]> = { member: "member", pending: "waiting", agents: "gone", elsewhere: "gone" }
 
 function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly HomeChannel[]): ChannelTile[] {
-  const marks = useMarks()
-  const openNews = useOpenNews()
   const icons = useIcons()
   const owned = useOwned()
-  const waiting = useMemo(() => new Map(home.flatMap((h) => (h.loading ? [] : [[h.code, h.asks.length] as const]))), [home])
-  const news = useMemo(
-    () =>
-      rows.map((r) => {
-        const seen = rowNews(r, marks, openNews)
-        const live = seen.open ? undefined : waiting.get(r.code)
-        const n = live === undefined ? seen : { ...seen, needs: live }
-        return isMuted(muted, r.code) ? { ...n, fresh: false, count: n.mentions, muted: true } : n
-      }),
-    [rows, marks, openNews, muted, waiting]
-  )
-  useEffect(() => startMarks(rows), [rows])
-  useEffect(() => {
-    for (const r of rows) {
-      const live = waiting.get(r.code)
-      if (live !== undefined) markNeeds(r.room, live)
-    }
-  }, [rows, waiting, marks])
-  useTabNews(newsTotal(news), badgeTotal(news))
+  const news = useRowNews(rows, muted, home)
+  const total = newsTotal(news)
+  useTabNews(total, badgeTotal(news))
+  useEffect(() => titleCount(total), [total])
   return useMemo(
     () =>
       rows.map((r, i): ChannelTile => {
@@ -74,10 +61,10 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
           title: r.state === "pending" ? pendingTitle(r.code) : r.title,
           ...(icon ? { icon } : {}),
           state: STATE[r.state],
-          unread: n ? (n.open ? n.count : n.fresh ? 1 : 0) : 0,
+          unread: n ? (n.open ? n.count : n.fresh ? "some" : 0) : 0,
           needsYou: n?.needs ?? 0,
           last: r.ts,
-          ...(n && "muted" in n ? { muted: true as const } : {}),
+          ...(n?.muted ? { muted: true as const } : {}),
           ...(owned[r.code] === undefined ? {} : { own: owned[r.code] }),
           ...(r.head === undefined ? {} : { head: r.head }),
         }
@@ -124,13 +111,21 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   }, [person])
 }
 
+function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
+  const now = relayUrl()
+  return kept?.flatMap((c) =>
+    c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now, ...(c.unanswered ? { unanswered: true as const } : {}) }] : []
+  )
+}
+
 export function useLive(open: string | null): App {
   const account = useAccount()
   const rows = useChannelList()
   const prefs = usePrefs()
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
-  useDuties(rows, useSecrets().person?.pk)
+  const kept = useSecrets()
+  useDuties(rows, kept.person?.pk)
   useWaitingJoins()
   useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
@@ -144,15 +139,18 @@ export function useLive(open: string | null): App {
   const channel = opened && opened.code === open ? opened.channel : null
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
+  const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
+  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade || c.unanswered)) ?? [], [kept.channels])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 
 function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   const [taker] = useState(() => linkTaker((code) => !!loadMember(code) || !!loadPending(code)))
   const take = useRef<(code: string, jump?: true) => void>(() => {})
+  const reading = useRef(Promise.resolve())
   useEffect(() => {
     take.current = (code: string, jump?: true) => taker.take(go, code, jump)
   }, [go, taker])
@@ -174,19 +172,39 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   useEffect(() => {
     const b = bridge()
     if (!b || !ready) return
-    const pick = () =>
-      void b
-        .getDeepLink()
-        .then((url) => {
-          const code = url ? joinCodeFromLink(url) : null
-          if (!url || !code) return
-          const seq = messageOfLink(url)
-          if (seq) openFromNote(code, seq, (c) => take.current(c, true))
-          else take.current(code)
+    let listening = true
+    const open = async (url: string) => {
+      if (url.trim().startsWith(OPEN_LINK)) {
+        const { openLinkHere } = await import("~/live/open-link")
+        return openLinkHere(
+          url,
+          allMembers().map((x) => x.code),
+          (c) => take.current(c, true)
+        )
+      }
+      const code = joinCodeFromLink(url)
+      if (!code) return
+      const seq = messageOfLink(url)
+      if (seq) openFromNote(code, seq, (c) => take.current(c, true))
+      else take.current(code)
+    }
+    const pick = () => {
+      reading.current = reading.current
+        .then(async () => {
+          while (listening) {
+            const url = await b.getDeepLink()
+            if (!url) return
+            await open(url).catch(() => {})
+          }
         })
         .catch(() => {})
+    }
+    const unlisten = b.onDeepLink(pick)
     pick()
-    return b.onDeepLink(pick)
+    return () => {
+      listening = false
+      unlisten()
+    }
   }, [ready])
 }
 

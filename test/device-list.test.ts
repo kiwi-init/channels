@@ -167,6 +167,10 @@ describe("revocation and expiry (T641)", () => {
     for (const bad of [[], ["link"], [[1]], undefined]) expect(wellFormedEvent({ op: "devices", links: bad })).toBe(false);
     // An older app's seat proof rides along unread; it doesn't spoil the event.
     expect(wellFormedEvent({ op: "devices", links, device: "d".repeat(43), vouch: "v".repeat(86) })).toBe(true);
+    const branches = (b: unknown) => wellFormedEvent({ op: "devices", links, branches: b });
+    expect(branches([links])).toBe(true);
+    expect(branches(Array.from({ length: 16 }, () => links))).toBe(true);
+    for (const bad of [[], [[]], links, [["link"]], Array.from({ length: 17 }, () => links), "a"]) expect(branches(bad)).toBe(false);
     const keep = (agents: unknown, device: unknown = "k".repeat(43)) => wellFormedEvent({ op: "devices", links, keep: { device, agents } });
     expect(keep([{ pk: "a".repeat(43), vouch: "v".repeat(86) }])).toBe(true);
     expect(keep(Array.from({ length: 64 }, (_, i) => ({ pk: `${i}`.padEnd(43, "a"), vouch: "v".repeat(86) })))).toBe(true);

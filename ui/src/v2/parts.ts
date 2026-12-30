@@ -1,6 +1,7 @@
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
 import { crewOf, type Crew } from "~/crew"
 import { t } from "~/i18n/i18n"
+import { needsYou } from "~/specs/read"
 import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
@@ -54,13 +55,9 @@ export const answerKey = (e: Pick<KeyboardEvent, "code" | "altKey" | "metaKey" |
   return i >= 0 && i < options ? i : null
 }
 
-export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system" | "aside">) => boolean) => {
-  if (!channel.lead) return () => true
-  const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
-  return (m) => !m.aside || !!m.system || !agents.has(m.from)
-}
+export const leadChatKeeps = (m: Pick<Message, "system" | "aside">): boolean => !m.aside || !!m.system
 
-export const hasChat = (channel: Pick<Channel, "messages" | "partial">): boolean => !!channel.partial || channel.messages.some((m) => !m.system && isMainChat(m.where))
+export const hasChat = (channel: Pick<Channel, "messages" | "partial">): boolean => !!channel.partial || channel.messages.some((m) => !m.system && isLeadChat(m.where))
 
 export type LeadState = "working" | "deaf" | "stopped" | "off" | null
 
@@ -75,7 +72,7 @@ export interface ProjectCard {
   coordinator: string | null
   lead: LeadState
   needsYou: number
-  unread: number
+  unread: ChannelTile["unread"]
   working: number
   last: number
 }
@@ -138,6 +135,7 @@ export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread
   const parts = [card.title]
   const gone = leadGone(card)
   if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
+  else if (card.unread === "some") parts.push(t("v2.side.new"))
   else if (card.unread > 0) parts.push(t("v2.side.unread", { count: card.unread }))
   if (card.working > 0) parts.push(t("v2.channel.working", { count: card.working }))
   else if (gone) parts.push(gone)
@@ -149,7 +147,7 @@ export const roomNews = (r: Pick<Room, "mentions" | "muted" | "unread">): number
 export const roomsWithNews = (channel: Pick<Channel, "rooms">): Room[] =>
   channel.rooms.filter((r) => r.id !== "general" && roomNews(r) > 0).sort((a, b) => roomNews(b) - roomNews(a) || a.name.localeCompare(b.name))
 
-export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
+export const isLeadChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
 
 export interface SpecGroups {
   needs: Spec[]
@@ -158,12 +156,10 @@ export interface SpecGroups {
   resolved: Spec[]
 }
 
-const waitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
-
 export function specGroupsOf(channel: Pick<Channel, "specs">): SpecGroups {
   const all = [...(channel.specs ?? [])].sort((a, b) => b.at - a.at)
-  const needs = all.filter(waitsOnYou)
-  const rest = all.filter((s) => !waitsOnYou(s))
+  const needs = all.filter(needsYou)
+  const rest = all.filter((s) => !needsYou(s))
   return {
     needs,
     working: rest.filter((s) => s.stage === "working" || s.stage === "draft" || s.stage === "delivered" || (s.stage === "queued" && !!s.planner)),

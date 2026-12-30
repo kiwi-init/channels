@@ -63,7 +63,7 @@ function answeredOffDuty() {
   const question = c.say("ann", handedOver("ann", "Which database?", {}), { kind: "blocking", to: ["lead"] });
   const out = c.ev("lead", { op: "lead.duty", to: "spare", from: 0, checkpoint: "#2 is open" });
   const answer = c.say("spare", "sqlite, code 4711", { re: [question], to: ["ann"] });
-  const lines = (s: ChannelState) => offDutyLines(s, out, c.log.length).join("\n");
+  const lines = (s: ChannelState) => offDutyLines(s, "jon", out, c.log.length).join("\n");
   return { ...c, question, answer, lines };
 }
 
@@ -86,8 +86,9 @@ describe("the words of a deleted message leave the state", () => {
     expect(before.askHeads.get(c.ask)?.words).toBe("paint the shed green, code 4711");
     c.ev("jon", { op: "msg.delete", seq: c.ask });
     const s = everyWay(c.log);
-    expect(s.askHeads.get(c.ask)).toEqual({ id: c.ask, by: "jon", words: "[deleted]", at: 1, goal: "The shed", goalBy: "jon" });
-    expect(askLine(s.askHeads.get(c.ask) ?? null)).not.toContain("4711");
+    expect(s.askHeads.get(c.ask)).toEqual({ id: c.ask, by: "jon", words: "[deleted]", at: 1, room: "general", goal: "The shed", goalBy: "jon" });
+    expect(askLine(s, s.askHeads.get(c.ask) ?? null, "jon")).toContain("[deleted]");
+    expect(askLine(s, s.askHeads.get(c.ask) ?? null, "jon")).not.toContain("4711");
     expect(s.tasks.get(c.task)).toEqual(before.tasks.get(c.task)!);
   });
 
@@ -127,7 +128,7 @@ describe("the words of a deleted message leave the state", () => {
   });
 });
 
-describe("a spec's room is called spec-N once the message it was asked in is deleted", () => {
+describe("a spec's room is called spec-N, also once the message it was asked in is deleted", () => {
   test("deleted before the approval, after it, or with a title: the same name, and its talk stays in it", () => {
     for (const title of ["", "# Paint the shed\n"])
       for (const early of [true, false]) {
@@ -136,7 +137,7 @@ describe("a spec's room is called spec-N once the message it was asked in is del
         if (early) remove();
         approve();
         if (!early) {
-          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe(title ? "paint-the-shed" : "paint-code-4711");
+          expect(everyWay(c.log).rooms.get("spec:1")?.name).toBe("spec-1");
           remove();
         }
         const talk = c.say("ann", "which green?", { re: [ask] });
@@ -147,12 +148,7 @@ describe("a spec's room is called spec-N once the message it was asked in is del
       }
   });
 
-  test("a delete that isn't the author's leaves the name, and no rename can reach a spec's room", () => {
-    const c = specced();
-    const { ask, approve } = c.spec("paint the shed");
-    approve();
-    c.ev("ann", { op: "msg.delete", seq: ask });
-    expect(fold(c.log, roster, NOW).rooms.get("spec:1")?.name).toBe("paint-the-shed");
+  test("no rename can reach a spec's room", () => {
     expect(wellFormedEvent({ op: "room.rename", id: "shed", name: "The shed" })).toBe(true);
     expect(wellFormedEvent({ op: "room.rename", id: "spec:1", name: "The shed" })).toBe(false);
   });

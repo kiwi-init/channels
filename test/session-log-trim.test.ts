@@ -124,7 +124,7 @@ test("a long-lived session drops the messages its fold base covers, folds the sa
   expect(after.state.charter?.text).toBe("the charter from early on");
   expect(after.state.rooms.get(early.room)?.name).toBe("early room");
 
-  expect((await runAgent(session.message(early.root, after.messages)))?.body).toBe("an early question");
+  expect((await runAgent(session.message(early.root, after.messages, after.state)))?.body).toBe("an early question");
   const late = await ownerCh.send("a late answer", { re: [early.reply] });
   const now = await runAgent(session.state());
   const thread = await runAgent(session.threadMessages(early.root, now.messages, now.state));

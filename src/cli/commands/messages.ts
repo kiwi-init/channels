@@ -33,12 +33,29 @@ import {
   type Step,
 } from "@kiwi/core/protocol.ts";
 import { isEnded } from "@kiwi/core/finished.ts";
+import { inThread, threadForgotten } from "@kiwi/core/request.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";
-import { asksOnSameWork, decidedOnWork, openAsksOnWork, chooseThread, findRoom, longForGeneral, parseTaskId, taskId, wentTo, wireRoom, type ChannelState } from "@kiwi/core/state.ts";
+import {
+  asksOnSameWork,
+  decidedOnWork,
+  openAsksOnWork,
+  chooseThread,
+  findRoom,
+  longForGeneral,
+  notDirect,
+  parseTaskId,
+  repliedAt,
+  taskId,
+  wentTo,
+  wireRoom,
+  type ChannelState,
+} from "@kiwi/core/state.ts";
+import { unlessOutside } from "@kiwi/core/state/rooms.ts";
 import { bareHandleNote } from "../handles.ts";
-import { args, opt, unexpectedOptions } from "../args.ts";
-import { parseWhere, replyNumbers } from "../where.ts";
+import { args, opt, optionsInOrder, unexpectedOptions } from "../args.ts";
+import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts";
 import { docPlaceOf, goesToGeneral } from "../../agent/docs.ts";
+import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
 import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
@@ -108,6 +125,9 @@ export const messageCommands: Record<string, Command> = {
         if (opt.escalate) return yield* die("send --escalate is now kiwi ask-human: nothing was sent");
         if (opt.handoff !== undefined) return yield* die("--handoff goes with kiwi ask-human: nothing was sent");
         if (opt.option !== undefined) return yield* die("--option goes with kiwi ask-human");
+        const blank = repeatedPlace(optionsInOrder.map((o) => o.name)) ?? blankPlace(opt);
+        if (blank) return yield* die(blank);
+        if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use only --to @NAME)");
         const where = parseWhere(opt.to);
         if (typeof where === "string") return yield* die(where);
         const re = replyNumbers(opt.re, where.re);
@@ -115,16 +135,21 @@ export const messageCommands: Record<string, Command> = {
         const s = yield* session();
         const body = yield* text(1);
         if (!body.trim()) return yield* die("empty message");
-        if (opt.dm && opt.to) return yield* die("--dm NAME already says where it goes; leave out --to (or use --to @NAME alone)");
         const { messages, state } = yield* s.state();
         const named = opt.task === undefined ? where.task : (parseTaskId(opt.task) ?? (yield* die(`"${opt.task}" isn't a task id (like T12)`)));
-        const dm = opt.dm ?? where.dm;
+        const direct = opt.dm?.trim().replace(/^@/, "").trim();
+        const dm = direct ?? where.dm;
+        for (const n of re) {
+          const said = ignored(state.trust.get(n)) ? null : yield* s.message(n, messages, state);
+          if (!said) return yield* die(`${notShown(n)}; nothing was sent`);
+        }
         const room = opt.room ?? where.room;
         const chosen = chooseThread(state, s.me, {
           ...(named !== undefined ? { task: named } : {}),
           main: opt.main || where.main,
           ...(room ? { room } : {}),
           ...(dm ? { dm } : {}),
+          direct: direct !== undefined,
           reply: re.length > 0,
           body,
         });
@@ -132,11 +157,14 @@ export const messageCommands: Record<string, Command> = {
         const given = chosen.to ?? where.to;
         const kind = (opt.kind ?? "msg") as Kind;
         if (!CHAT_KINDS.includes(kind)) return yield* die(`kind must be one of: ${CHAT_KINDS.join(", ")}`);
-        const inGeneral = !!(opt.main || where.main);
-        const asked = inGeneral ? { id: GENERAL_ROOM, name: "general" } : chosen.room ? findRoom(state, chosen.room) : null;
+        const open = direct === undefined ? null : notDirect(state, s.me, direct, { ...chosen, re });
+        if (open) return yield* die(open);
+        const went = re.length ? repliedAt(state, s.me, re[0]!) : wentTo(chosen);
+        const toGeneral = !!(opt.main || where.main);
+        const asked = toGeneral ? { id: GENERAL_ROOM, name: "general" } : chosen.room ? findRoom(state, chosen.room) : null;
         const parent = yield* s.whereAll(re, messages, state);
         const parentRoom = parent?.room;
-        const compared = inGeneral && parent?.place.kind === "task" && parentRoom !== undefined ? (wireRoom(state, parentRoom).room ?? GENERAL_ROOM) : parentRoom;
+        const compared = toGeneral && parent?.place.kind === "task" && parentRoom !== undefined ? (wireRoom(state, parentRoom).room ?? GENERAL_ROOM) : parentRoom;
         if (asked && compared !== undefined && compared !== asked.id)
           return yield* die(
             `#${re[0]} is in #${findRoom(state, parentRoom ?? compared)?.name ?? parentRoom}, and a reply stays in its message's room: leave out --to '#${asked.name}' to answer there; nothing was sent`,
@@ -166,7 +194,7 @@ export const messageCommands: Record<string, Command> = {
             attach,
             ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           });
-          out(`sent #${seq}${wentTo(chosen)}, into its shared doc`);
+          out(`sent #${seq}${went}, into its shared doc`);
           for (const n of [...notes, ...(yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room: room ?? parentRoom, re: re[0] }))]) out(n);
           return;
         }
@@ -180,10 +208,11 @@ export const messageCommands: Record<string, Command> = {
           room,
           ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           ...(chosen.dm ? { dm: true } : {}),
+          ...(direct === undefined ? {} : { direct }),
         });
         const waits = yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room: room ?? parentRoom, re: re[0] });
         if (!asking || !opt.wait) {
-          out(`${asking ? "asked" : "sent"} #${seq}${wentTo(chosen)}`);
+          out(`${asking ? "asked" : "sent"} #${seq}${went}`);
           for (const n of [...notes, ...waits]) out(n);
           return;
         }
@@ -288,7 +317,7 @@ export const messageCommands: Record<string, Command> = {
       const s = yield* readSession(link?.code);
       const seq = link?.seq ?? (Number((args[1] ?? "").replace(/^#/, "")) || (yield* die("usage: kiwi show N|LINK [dir] | kiwi show N|LINK --raw")));
       const { messages, state } = yield* s.state();
-      const found = yield* s.message(seq, messages);
+      const found = yield* s.message(seq, messages, state);
       const said = found && !ignored(state.trust.get(seq)) ? asKept(found, state) : yield* die(notShown(seq));
       if (opt.raw) {
         process.stdout.write(String(said.body ?? ""));
@@ -326,6 +355,7 @@ export const messageCommands: Record<string, Command> = {
         const room = opt.room === undefined ? undefined : yield* s.roomId(opt.room, state);
         const task = opt.task === undefined ? undefined : (parseTaskId(opt.task) ?? (yield* die(`no task ${opt.task}`)));
         if (task !== undefined && !state.tasks.has(task)) return yield* die(`no task T${task}`);
+        const aged = task !== undefined && threadForgotten(state, task);
         const inTask = (m: Message) => {
           const place = state.placeOf.get(m.seq);
           return (place?.kind === "task" && place.task === task) || m.seq === task || (!!m.ev && "task" in m.ev && m.ev.task === task);
@@ -334,16 +364,18 @@ export const messageCommands: Record<string, Command> = {
         const compacted = `(history compacted through #${since}: kiwi compact shows the summary, kiwi log --all everything)`;
         if (since && opt.json) process.stderr.write(`${compacted}\n`);
         else if (since) out(compacted);
-        const visible = (m: Message) =>
+        const visible = (m: Message, here = inTask(m)) =>
           m.seq > since &&
           (opt.all || !isQuiet(m)) &&
           !ignored(state.trust.get(m.seq)) &&
           (room === undefined || (m.kind !== "event" && state.roomOf.get(m.seq) === room)) &&
-          (task === undefined || inTask(m));
+          (task === undefined || here);
         const n = Number(opt.n ?? 30);
         if (!Number.isInteger(n) || n < 0) return yield* die(`-n takes a number of messages, like -n 30`);
         if (n === 0) return;
-        const shown = (yield* s.earlier(held, n, visible)).filter(visible);
+        const read = yield* s.earlier(held, state, aged ? Infinity : n, (m) => visible(m), aged ? task - 1 : 0);
+        const thread = aged ? inThread(state, task, read) : null;
+        const shown = read.filter((m) => visible(m, thread?.has(m.seq)));
         for (const m of shown.slice(-n)) out(render(asKept(m, state), state));
         const at = room === undefined || room === GENERAL_ROOM ? docPlaceOf(state, task === undefined ? {} : { task }) : null;
         if (!at || opt.json) return;
@@ -373,6 +405,7 @@ export const messageCommands: Record<string, Command> = {
     Effect.gen(function* () {
       const gone = checkFlagsGone(opt);
       if (gone) return yield* die(gone);
+      if (opt.dm !== undefined) return yield* die(NOT_DIRECT_ASK);
       const answers = opt.re === undefined ? [] : replyNumbers(opt.re);
       if (typeof answers === "string") return yield* die(answers);
       if (answers.length > 1) return yield* die("ask-human --re takes one message number: nothing was sent");
@@ -402,13 +435,15 @@ export const messageCommands: Record<string, Command> = {
       const area = opt.area?.trim();
       if (area !== undefined && !wellFormedArea(area)) return yield* die(`--area takes the area's name, one line of up to ${AREA_MAX_LENGTH} characters, like --area "Tab strip"`);
       if (area !== undefined && (opt.step || opt.handoff !== undefined)) return yield* die("--area puts decisions on one area in one card; a step or a browser hand-off keeps its own card");
-      const hold = { ...(holds?.length ? { holds } : {}), ...(decision ? { decision } : {}), ...(area ? { area } : {}) };
+      const hold = { ...(holds?.length ? { holds } : {}), ...(decision ? { decision } : {}), ...(area ? { area } : {}), ...(opt.dm === undefined ? {} : { direct: opt.dm }) };
       const named = [...new Set([...(task !== undefined ? [`T${task}`] : []), ...(held?.map(([raw]) => raw) ?? [])])];
       const heldText = named.length ? `, holding ${named.join(", ")}` : "";
       const ids = [...new Set([...(task !== undefined ? [task] : []), ...(holds ?? [])])];
       const decidedBefore = (state: ChannelState, messages: readonly Message[]) => {
         for (const { ask, answer } of decidedOnWork(state, messages, ids))
-          out(`decided before on this work: #${ask.seq} ${ask.from}: ${firstLine(asKept(ask, state).body)} → ${answer.from}: ${firstLine(asKept(answer, state).body)}`);
+          out(
+            `decided before on this work: #${ask.seq} ${unlessOutside(state, [ask, answer], s.me, `${ask.from}: ${firstLine(asKept(ask, state).body)} → ${answer.from}: ${firstLine(asKept(answer, state).body)}`)}`,
+          );
       };
       const sameWork = (seq: number, to: readonly string[]) =>
         Effect.gen(function* () {
@@ -417,7 +452,7 @@ export const messageCommands: Record<string, Command> = {
           decidedBefore(state, messages);
           for (const a of asksOnSameWork(state, s.me, to, ids).filter((x) => x.seq !== seq)) {
             const shared = ids.filter((id) => a.task === id || a.holds?.includes(id)).map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
-            out(`also open on ${shared.join(", ")}: #${a.seq} ${a.from} → ${a.to?.join(", ")}: ${firstLine(a.body)}`);
+            out(`also open on ${shared.join(", ")}: #${a.seq} ${unlessOutside(state, [a], s.me, `${a.from} → ${a.to?.join(", ")}: ${firstLine(a.body)}`)}`);
             out(`  if it's the same decision, close yours: kiwi ask-human --close ${seq} "same as #${a.seq}"`);
           }
         });
@@ -442,7 +477,7 @@ export const messageCommands: Record<string, Command> = {
         const open = openAsksOnWork(state, ids).find((a) => a.seq !== re);
         if (open) {
           const shared = ids.filter((id) => open.task === id || open.holds?.includes(id)).map((id) => (state.tasks.has(id) ? taskId(id) : `#${id}`));
-          out(`already open on ${shared.join(", ")}: #${open.seq} ${open.from} → ${open.to?.join(", ")}: ${firstLine(open.body)}`);
+          out(`already open on ${shared.join(", ")}: #${open.seq} ${unlessOutside(state, [open], s.me, `${open.from} → ${open.to?.join(", ")}: ${firstLine(open.body)}`)}`);
           return yield* die(
             `one open decision per task: if it's the same question, wait for #${open.seq}'s answer; if it's another one on the same work, send it again with --also and it joins #${open.seq}'s card in Needs you`,
           );

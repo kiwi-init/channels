@@ -3,7 +3,7 @@ import type { Member as MemberRecord, Runs } from "../membership.ts";
 import type { LandingStep, StepSpec } from "../steps.ts";
 import type { ForkedFrom, Card, CheckpointOwed, Color, IssueRef, KeptHow, Landing, MemberPicture, Message, SpecVerdict, TaskState, Trust, Verdict } from "../protocol.ts";
 import type { CheckpointDaily } from "../checkpoint-schedule.ts";
-import type { GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState } from "./github.ts";
+import type { GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState, MergedBefore } from "./github.ts";
 import type { TaskSnapshot } from "../task-snapshot.ts";
 import type { TaskPlace } from "../task-place.ts";
 import type { Persona } from "../personality.ts";
@@ -199,6 +199,7 @@ export interface Task {
   from?: number;
   areas?: string[];
   needs?: string[];
+  links?: number[];
   touched?: Record<string, number>;
   clock?: TaskClock;
   workedBy: string[];
@@ -238,6 +239,7 @@ export interface AskHead {
   by: string;
   words: string;
   at: number;
+  room?: string;
   goal?: string;
   goalBy?: string;
 }
@@ -454,7 +456,7 @@ export interface LeadCheckpoint {
 }
 
 export type DutyNote =
-  | { kind: "answer"; ask: number; by: string; seq: number; said: string }
+  | { kind: "answer"; ask: number; by: string; seq: number; said: string; room?: string }
   | { kind: "hold"; task: number; step: string; by: string; seq: number; reason: string }
   | { kind: "unhold"; task: number; step: string; by: string; seq: number }
   | { kind: "ticked"; ask: number; boxes: number; seq: number }
@@ -504,6 +506,7 @@ export interface FoldBase {
   repos?: string[];
   github?: {
     prs: GithubPr[];
+    mergedBefore?: MergedBefore[];
     checks: [string, GithubCheck[]][];
     issues?: GithubIssue[];
     rules?: GithubRules[];
@@ -571,6 +574,7 @@ export interface FoldBase {
   rooms: Room[];
   secret?: [string, SecretRoom][];
   roomOf: [number, string][];
+  roomUnknown?: number[];
   placeOf: [number, Place][];
   folded?: number;
   rules?: number;

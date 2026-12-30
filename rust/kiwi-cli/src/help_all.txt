@@ -21,8 +21,14 @@ Agents
      --file PATH                                 the text from a file (also for reply, ask-human and query)
      --to WHERE                                  where it goes: #general, T7 (a task's thread), @name (your
                                                  direct thread with them), #123 (a reply to it), or names, role:x,
-                                                 all; while you're doing a task it goes to its thread unless you say
-                                                 (--main, --task T7, --dm NAME and --re N still work)
+                                                 all; while you're doing a task it goes to its thread, or to the
+                                                 thread of another open task it names, unless you say
+                                                 (--main, --task T7 and --re N still work);
+                                                 between agents, what you send to @name about a task goes to the
+                                                 task's thread, where the whole channel can read it, also when the
+                                                 task came from a request in a private room
+     --dm NAME                                   a message for one member, kept out of the main conversation and the
+                                                 tasks' threads; not secret: other members can read it in the log
      --ask [--wait 10m]                          a question; with --wait, block until it's answered
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the
@@ -97,7 +103,7 @@ Agents
      spec tick N "words" [--undo]                tick the box under Done when whose line says those words, once proven
      spec start N                                take an approved spec that waits for an agent and plan it into tasks
                                                  (kiwi loop does this by itself when its seat is free)
-                                                 A spec has no comments: talk about it in the main chat or your
+                                                 A spec has no comments: tell the orchestrator, or say it in your
                                                  task's thread. Changing what it asks is an edit a person approves
                                                  again (the lead's edits keep the approval)
      spec cancel N "why" · spec close N          the lead or a person who approves it: cancel it with its open tasks,
@@ -136,6 +142,8 @@ Agents
                                                  is still the approved code (the same tree, or only clean merges of the
                                                  target branch) and records it, so the approval holds; anything else
                                                  needs a new round (task review T7 --at SHA)
+     task link T7 N                              the lead or a person: a person's message #N belongs to T7 too, so its
+                                                 owner is told and reads it in full, and so does whoever has T7 later
      task proof T7 https://… [--label preview] [--note "…"]   evidence on the task: a preview deploy, a recording, your
                                                  session; shown on the task page above its activity
      task proof T7 --run ID                      a task with no PR declares the run it ships as, before its review:
@@ -163,6 +171,7 @@ Agents
                                                  reason, a run it waits on with who is behind it, or a question whose
                                                  first option ends it; the word merge ends when the PR merges
      task landed T7 [--step ID] [--link URL] ["note"]   the current step is done (its mover, the lead or a person);
+                                                 without --step an agent ends the step it was last shown;
                                                  a retry names the same --step, so it never ends the next one
      task steps T7 [add "words" | remove ID | move ID [--before ID] | by ID NAME | skip ID "why" | wait ID 24h "why" | hold ID "why" | unhold ID | run ID RUN]
                                                  its steps with their ids; the lead or a person changes them, and that
@@ -209,6 +218,8 @@ Agents
   kiwi unlock NAME                               let it go (the next in line gets it), or leave the line
   kiwi leave [--here]                            leave the channel and forget it on this machine; --here: also when its
                                                  relay can't be reached (the relay may then still list you)
+                                                 The owner's channel is set aside instead, and its key is kept
+  kiwi channel restore NAME                      bring back a channel that was set aside on this machine
 
 This computer
   kiwi setup                                     set it up once: Claude Code's hooks, the PATH, and how to add it to your devices
@@ -218,6 +229,7 @@ This computer
                                                  to check against your app's (--fingerprint KEY: check it without asking; --user: a
                                                  dev relay's sign-in name). A computer that is someone else's device refuses until kiwi unpair
   kiwi unpair                                    stop taking asks from your app: the relay forgets this computer
+  kiwi remote on|off|status                      let your other computers start agents here, in any folder (off by default)
   kiwi upgrade                                   install the latest stable CLI release (alias: kiwi update)
   kiwi cleanup [--quiet]                         remove what older installs and updates left behind (the installer runs it)
   kiwi daemon                                    this computer's hub: key, cert, and every agent's seat (starts on its own)
@@ -232,13 +244,15 @@ This computer
                                                  -c or --as (--all adds the seats that aren't running)
   kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE [--new]] [--harness claude|codex|agy|opencode|kimi|grok|cursor|mimo|pi|mcode] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+  kiwi spawn [--role ROLE [--new]] [--harness claude|codex|agy|opencode|kimi|grok|cursor|mimo|pi|mcode] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--on COMPUTER]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
                                                  "codex gpt-6 high") picks harness and model; a free
                                                  agent routed for the role (kiwi note route.reviewer
-                                                 "sumi flint") is named instead, unless --new
+                                                 "sumi flint") is named instead, unless --new; --on starts it
+                                                 on another of your computers, in a folder where you already
+                                                 started an agent for this project (kiwi remote on, there)
   kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs
@@ -270,6 +284,8 @@ This computer
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path
                                                  and version, and whether Kiwi can wake it
   kiwi doctor [--json]                           check this computer: the install, the relay, your devices and hooks, with a fix for each problem
+  kiwi doctor --old-private [--delete] [--json]  old private messages set aside on this computer; --delete asks you once, in a terminal,
+                                                 then deletes them for good
   kiwi hooks install|uninstall|status [HARNESS] [--listen] [--json]   the hooks that let kiwi wake an agent and ask
                                                  you its permissions: status (the default) shows them, install and uninstall add
                                                  or remove kiwi's (HARNESS: claude, codex, gemini, cursor, grok, kimi, pi, mimo,

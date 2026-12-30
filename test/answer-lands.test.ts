@@ -74,8 +74,8 @@ test("an answer to an event without a room and a message in a spec's room lands 
     expect([last.body, last.re, state.roomOf.get(last.seq)]).toEqual(["both", [comment, waits], `spec:${ask}`]);
   }
   const { seq } = (await now()).last;
-  const alone = await kiwi("send", "alone", "--re", String(waits), "--room", "a-list");
-  expect(alone.said).toContain("would land in #general, not in #a-list");
+  const alone = await kiwi("send", "alone", "--re", String(waits), "--room", `spec:${ask}`);
+  expect(alone.said).toContain(`would land in #general, not in #spec-${ask}`);
   expect(alone.code).not.toBe(0);
   expect((await now()).last.seq).toBe(seq);
 });

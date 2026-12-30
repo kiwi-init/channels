@@ -1,9 +1,10 @@
 import type { Frozen } from "./state/types.ts";
 import { ago, markedText, taskStateWord } from "./format.ts";
 import { inlineText } from "./membership.ts";
-import { CHECKPOINT_MAX_LENGTH } from "./protocol.ts";
-import { commentsLine, commentsWaiting } from "./spec-lines.ts";
-import { specTitle } from "./state/specs.ts";
+import { CHECKPOINT_MAX_LENGTH, type Message } from "./protocol.ts";
+import { startWords } from "./request.ts";
+import { commentsLine, commentsWaiting, quotedTitle } from "./spec-lines.ts";
+import { unlessOutside } from "./state/rooms.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { leadCheckpointKey, openRound, taskId, unnamedAsks, unnamedTasks, type ChannelState, type Fact, type Task } from "./state.ts";
 
@@ -11,6 +12,7 @@ export const REENTRY_MAX = 4_000;
 const CHECKPOINT_SHOWN = 1_500;
 const NOTE_SHOWN = 300;
 const FOOTER_IDS = 8;
+const WORDS_SHARE = 4;
 const COMMENTS_NAMED = 2;
 const pointer = (mc: string) => `Your open work: ${mc} task`;
 const HEADER = "Where your work stands, from the channel (this session starts without what an earlier one knew):";
@@ -116,7 +118,7 @@ function boardItems(state: ChannelState, me: string): Item[] {
     })),
     ...asks.map((a): Item => ({
       id: `#${a.seq}`,
-      line: `#${a.seq} question from ${inlineText(a.from, 40)} to ${a.to?.length ? inlineText(a.to.join(", "), 80) : "everyone"}: ${inlineText(a.body, 120)}`,
+      line: `#${a.seq} question ${unlessOutside(state, [a], me, `from ${inlineText(a.from, 40)} to ${a.to?.length ? inlineText(a.to.join(", "), 80) : "everyone"}: ${inlineText(a.body, 120)}`)}`,
       kind: "question",
     })),
   ];
@@ -152,7 +154,7 @@ function boardText(items: readonly Item[], room: number, mc: string): string | n
 function commentBlocks(state: ChannelState, me: string, mc: string): Block[] {
   return commentsWaiting(state, me).map(({ spec, seqs }) => ({
     comments: spec.ask,
-    text: `#${spec.ask}'s spec “${inlineText(specTitle(spec, state.askHeads.get(spec.ask)), 120)}”: ${commentsLine(spec.ask, seqs, mc)}`,
+    text: `#${spec.ask}'s spec${quotedTitle(spec)}: ${commentsLine(spec.ask, seqs, mc)}`,
     elsewhere: `comments on #${spec.ask}'s spec (${mc} show ${spec.ask})`,
   }));
 }
@@ -175,7 +177,14 @@ function assemble(header: string | null, shown: readonly Block[], left: readonly
   return [...(header && shown.length ? [header] : []), ...shown.map((b) => b.text), ...(left.length ? [footer(left, mc)] : [])].join("\n");
 }
 
-export function reentryText(state: ChannelState, me: string, now = Date.now(), max = REENTRY_MAX, mc = "kiwi"): string | null {
+export function reentryText(state: ChannelState, me: string, now = Date.now(), max = REENTRY_MAX, mc = "kiwi", messages?: readonly Message[]): string | null {
+  const work = openWork(state, me, now, max, mc);
+  if (work === null || !messages) return work;
+  const words = startWords(state, me, messages, now, Math.min(Math.floor(max / WORDS_SHARE), max - work.length - 1), mc);
+  return words === null ? work : `${work}\n${words}`;
+}
+
+function openWork(state: ChannelState, me: string, now: number, max: number, mc: string): string | null {
   const mine = [...state.tasks.values()]
     .map((t) => ({ t, part: partIn(t, me) }))
     .filter((x): x is { t: Task; part: Part } => x.part !== null)

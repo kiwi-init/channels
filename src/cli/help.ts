@@ -25,8 +25,14 @@ Agents
      --file PATH                                 the text from a file (also for reply, ask-human and query)
      --to WHERE                                  where it goes: #general, T7 (a task's thread), @name (your
                                                  direct thread with them), #123 (a reply to it), or names, role:x,
-                                                 all; while you're doing a task it goes to its thread unless you say
-                                                 (--main, --task T7, --dm NAME and --re N still work)
+                                                 all; while you're doing a task it goes to its thread, or to the
+                                                 thread of another open task it names, unless you say
+                                                 (--main, --task T7 and --re N still work);
+                                                 between agents, what you send to @name about a task goes to the
+                                                 task's thread, where the whole channel can read it, also when the
+                                                 task came from a request in a private room
+     --dm NAME                                   a message for one member, kept out of the main conversation and the
+                                                 tasks' threads; not secret: other members can read it in the log
      --ask [--wait 10m]                          a question; with --wait, block until it's answered
      --image f.png · --attach doc.pdf (any file, 25 MB) · --kind K
   kiwi ask-human "question"                      a decision you wait on a person for: to your own human and the
@@ -101,7 +107,7 @@ Agents
      spec tick N "words" [--undo]                tick the box under Done when whose line says those words, once proven
      spec start N                                take an approved spec that waits for an agent and plan it into tasks
                                                  (kiwi loop does this by itself when its seat is free)
-                                                 A spec has no comments: talk about it in the main chat or your
+                                                 A spec has no comments: tell the orchestrator, or say it in your
                                                  task's thread. Changing what it asks is an edit a person approves
                                                  again (the lead's edits keep the approval)
      spec cancel N "why" · spec close N          the lead or a person who approves it: cancel it with its open tasks,
@@ -140,6 +146,8 @@ Agents
                                                  is still the approved code (the same tree, or only clean merges of the
                                                  target branch) and records it, so the approval holds; anything else
                                                  needs a new round (task review T7 --at SHA)
+     task link T7 N                              the lead or a person: a person's message #N belongs to T7 too, so its
+                                                 owner is told and reads it in full, and so does whoever has T7 later
      task proof T7 https://… [--label preview] [--note "…"]   evidence on the task: a preview deploy, a recording, your
                                                  session; shown on the task page above its activity
      task proof T7 --run ID                      a task with no PR declares the run it ships as, before its review:
@@ -213,6 +221,8 @@ Agents
   kiwi unlock NAME                               let it go (the next in line gets it), or leave the line
   kiwi leave [--here]                            leave the channel and forget it on this machine; --here: also when its
                                                  relay can't be reached (the relay may then still list you)
+                                                 The owner's channel is set aside instead, and its key is kept
+  kiwi channel restore NAME                      bring back a channel that was set aside on this machine
 
 This computer
   kiwi setup                                     set it up once: Claude Code's hooks, the PATH, and how to add it to your devices

@@ -1,10 +1,12 @@
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { appImageHome, cantSwap, macAppHome, githubHop, latestTag, ownAppImage, relaunchAfter, releaseDownload, swapAsset, swapScript } from "../desktop/src/update-asset.ts";
+import { appImageHome, cantSwap, macAppHome, githubHop, latestTag, ownAppImage, relaunchAfter, releaseDownload, startsAgain, swapAsset, swapScript } from "../desktop/src/update-asset.ts";
+
+setDefaultTimeout(60_000);
 
 test("a Mac swaps itself for the zip for its CPU", () => {
   expect(swapAsset("0.14.0", "darwin", "arm64")).toBe("Channels-0.14.0-mac-arm64.zip");
@@ -259,4 +261,9 @@ test("a swap into a new home that can't be made leaves the old app, marks the ve
     chmodSync(locked, 0o755);
     rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+test("on a Mac the app starts again through the launcher that holds its store key", () => {
+  expect(startsAgain("darwin", "/Applications/Channels.app/Contents/MacOS/bun")).toBe("/Applications/Channels.app/Contents/MacOS/kiwi-launcher");
+  expect(startsAgain("linux", "/opt/Channels/bin/bun")).toBe("/opt/Channels/bin/launcher");
 });

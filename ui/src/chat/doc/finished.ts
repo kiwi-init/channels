@@ -52,6 +52,18 @@ export function withoutMediaNames(text: string, media: BlockFiles): string {
 
 export const docFeeds = store<ReadonlyMap<string, DocFeed>>(new Map())
 
+export function forgetChannelFeeds(code: string): void {
+  const prefix = `${code}\n`
+  const now = docFeeds.get()
+  let changed = false
+  const next = new Map<string, DocFeed>()
+  for (const [key, feed] of now) {
+    if (key.startsWith(prefix)) changed = true
+    else next.set(key, feed)
+  }
+  if (changed) docFeeds.set(next)
+}
+
 export function withLines(list: readonly Message[], lines: readonly Line[], where: Where): Message[] {
   if (!lines.length) return [...list]
   const sorted = [...lines].sort((a, b) => a.at - b.at)

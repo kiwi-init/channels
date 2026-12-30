@@ -6,7 +6,7 @@ use kiwi_core::ChannelState;
 use kiwi_core::agent_state::{Delivery, Standing, narrows, standing, wants};
 use kiwi_core::wire::{Message, ignored};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex, Semaphore};
@@ -44,6 +44,7 @@ struct Scan {
     to: i64,
     held: Option<i64>,
     found: Vec<Message>,
+    waits: BTreeMap<i64, i64>,
     gone: Option<Range>,
     running: Option<(u64, JoinHandle<()>)>,
     looked: Instant,
@@ -75,8 +76,17 @@ pub struct Handed {
 
 struct Piece {
     opened: Vec<Opened>,
+    waits: Vec<(i64, i64)>,
     gone: Option<Range>,
     to: i64,
+}
+
+struct Read {
+    messages: Vec<Message>,
+    waits: Vec<(i64, i64)>,
+    gone: Option<Range>,
+    to: i64,
+    most: usize,
 }
 
 enum Next {
@@ -103,6 +113,7 @@ impl Scan {
             to: since,
             held: None,
             found: vec![],
+            waits: BTreeMap::new(),
             gone: None,
             running: None,
             looked: Instant::now(),
@@ -132,6 +143,16 @@ impl Behind {
                 .max(read_to)
                 .max(dropped.unwrap_or(0)),
         );
+    }
+
+    pub(super) fn waits_for_a_key(&self) -> bool {
+        self.scans.iter().any(|(_, scan)| !scan.waits.is_empty())
+    }
+
+    pub(super) fn owes(&self) -> bool {
+        self.scans.iter().any(|(_, scan)| {
+            scan.runs() || !scan.found.is_empty() || !scan.waits.is_empty() || scan.gone.is_some()
+        })
     }
 
     pub(super) fn rebuilt(&mut self) {
@@ -174,6 +195,7 @@ async fn piece(a: &mut Access, ask: Ask) -> Result<Option<Piece>, Refusal> {
         let opened = page.opened.into_iter().filter(|o| o.seq <= to).collect();
         return Ok(Some(Piece {
             opened,
+            waits: page.unopened,
             gone: None,
             to,
         }));
@@ -185,6 +207,7 @@ async fn piece(a: &mut Access, ask: Ask) -> Result<Option<Piece>, Refusal> {
             let last = end.min(q - 1);
             Piece {
                 opened: vec![],
+                waits: vec![],
                 gone: Some((to + 1, last)),
                 to: last,
             }
@@ -265,7 +288,7 @@ impl Session {
         }
     }
 
-    fn open_through(&self) -> i64 {
+    pub(super) fn open_through(&self) -> i64 {
         match &self.base {
             Some(base) => self.behind.whole_from(base.n),
             None if self.partial() => self.log_first().map_or(0, |first| first - 1),
@@ -281,22 +304,31 @@ impl Session {
         d: &Delivery,
         fetches: bool,
     ) -> Older {
+        if !self.unsaved.is_empty()
+            && let Ok(Some(read_to)) = store.cursor_read(&self.home, &self.alias, self.me())
+        {
+            self.unsaved.read_to(read_to.min(since));
+        }
         let end = self.open_through();
         if since >= end {
             self.behind.scans.retain(|(of, _)| of != d);
             return Older::default();
         }
         let me = self.me().to_string();
-        let holds = self
-            .behind
-            .scan(d)
-            .is_some_and(|scan| scan.still_holds(state, &me, since));
+        let access = &self.access;
+        let holds = self.behind.scan(d).is_some_and(|scan| {
+            scan.waits
+                .retain(|_, e| *e > access.epoch || access.key(*e).is_some());
+            scan.still_holds(state, &me, since)
+                && scan.waits.values().all(|e| access.key(*e).is_none())
+        });
         if !holds {
             self.behind.put(d, Scan::new(state, &me, since));
         }
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
+        self.unsaved.seen(&seen);
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
@@ -304,10 +336,19 @@ impl Session {
         scan.found
             .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
         scan.gone = scan.gone.filter(|(_, last)| *last > since);
+        self.take_unsaved(state, d, end);
+        let Some(scan) = self.behind.scan(d) else {
+            return Older::default();
+        };
         let open = scan.to < end;
         let older = Older {
             messages: scan.found.clone(),
-            held: scan.held.or(open.then_some(scan.to + 1)),
+            held: scan
+                .held
+                .or(open.then_some(scan.to + 1))
+                .into_iter()
+                .chain(scan.waits.keys().next().copied())
+                .min(),
             gone: scan.gone,
             open,
         };
@@ -336,7 +377,7 @@ impl Session {
         }
         let ask = Ask {
             to: scan.to,
-            end,
+            end: self.unsaved.next_from(scan.to).unwrap_or(end).min(end),
             chunk: scan.chunk,
         };
         let task = tokio::spawn(fetch_older(
@@ -362,25 +403,73 @@ impl Session {
         if !self.still_fetches(id, d) {
             return Next::Over;
         }
-        let me = self.me().to_string();
-        let read: Vec<Message> = got
+        let messages: Vec<Message> = got
             .opened
             .iter()
             .filter_map(|o| self.reader.older(o))
             .collect();
-        let read: Vec<Message> = read
+        let read = Read {
+            messages,
+            waits: got.waits,
+            gone: got.gone,
+            to: got.to,
+            most: FOUND_KEPT,
+        };
+        self.take_read(state, d, read);
+        let end = self.open_through();
+        self.take_unsaved(state, d, end);
+        let Some(scan) = self.behind.scan(d) else {
+            return Next::Over;
+        };
+        let to = scan.to;
+        if scan.found.is_empty() && scan.gone.is_none() && to < end {
+            let end = self.unsaved.next_from(to).unwrap_or(end).min(end);
+            return Next::Fetch { to, end };
+        }
+        drop(scan.running.take());
+        match scan.found.is_empty() && scan.gone.is_none() && scan.waits.is_empty() {
+            true => Next::Over,
+            false => Next::Ready,
+        }
+    }
+
+    fn take_unsaved(&mut self, state: &ChannelState, d: &Delivery, end: i64) {
+        while let Some(scan) = self.behind.scan(d) {
+            let after = scan.to;
+            if after >= end || !scan.found.is_empty() || scan.gone.is_some() {
+                return;
+            }
+            let Some(part) = self.unsaved.after(after) else {
+                return;
+            };
+            let to = part.to.min(end);
+            let rows = part.rows.iter().filter(|m| m.seq > after && m.seq <= to);
+            let read = Read {
+                messages: rows.map(|m| Message::clone(m)).collect(),
+                waits: vec![],
+                gone: None,
+                to,
+                most: usize::MAX,
+            };
+            self.take_read(state, d, read);
+        }
+    }
+
+    fn take_read(&mut self, state: &ChannelState, d: &Delivery, got: Read) {
+        let me = self.me().to_string();
+        let read: Vec<Message> = got
+            .messages
             .into_iter()
             .filter(|m| self.shown_by(state, m))
             .collect();
-        let end = self.open_through();
         let all = Delivery::default();
         let Some(scan) = self.behind.scan(d) else {
-            return Next::Over;
+            return;
         };
         let mut to = got.to;
         for m in read {
             if wants(&me, &m, Some(state), d) {
-                if scan.found.len() == FOUND_KEPT {
+                if scan.found.len() == got.most {
                     to = m.seq - 1;
                     break;
                 }
@@ -389,17 +478,11 @@ impl Session {
                 scan.held = Some(m.seq);
             }
         }
+        scan.waits
+            .extend(got.waits.into_iter().filter(|(seq, _)| *seq <= to));
         scan.to = to;
         scan.gone = got.gone;
         scan.standing = standing(state, &me, to);
-        if scan.found.is_empty() && scan.gone.is_none() && to < end {
-            return Next::Fetch { to, end };
-        }
-        drop(scan.running.take());
-        match scan.found.is_empty() && scan.gone.is_none() {
-            true => Next::Over,
-            false => Next::Ready,
-        }
     }
 
     pub(super) fn handed_older(&mut self, store: &Store, gone: Option<Range>) {
@@ -412,6 +495,7 @@ impl Session {
             .ok()
             .flatten()
             .unwrap_or(0);
+        self.unsaved.seen(&seen);
         for (_, scan) in &mut self.behind.scans {
             scan.found
                 .retain(|m| m.seq > read_to && !seen.contains(&m.seq));
@@ -435,6 +519,12 @@ impl Session {
 
     pub(super) fn fetch_next(&mut self, state: &ChannelState, d: &Delivery) {
         let end = self.open_through();
+        let nothing = |s: &mut Session| s.behind.scan(d).is_some_and(|scan| scan.found.is_empty());
+        let empty = nothing(self);
+        self.take_unsaved(state, d, end);
+        if empty && !nothing(self) {
+            self.tell_older();
+        }
         self.fetch_more(state, d, end);
     }
 
@@ -485,6 +575,9 @@ pub(crate) mod tests {
             if path.contains("/info") {
                 return Some((200, json!({ "blobs": true })));
             }
+            if path.contains("/messages") && asked("since=").is_none() {
+                return Some((200, json!({ "seq": head + 1, "ts": 2_000 })));
+            }
             let since = asked("since=").unwrap_or(0);
             let limit = asked("limit=");
             if let Some(limit) = limit {
@@ -531,6 +624,18 @@ pub(crate) mod tests {
                         }
                     }
                     let text = String::from_utf8_lossy(&raw).to_string();
+                    let (head, sent) = text.split_once("\r\n\r\n").unwrap();
+                    let size = head
+                        .to_lowercase()
+                        .split_once("content-length:")
+                        .and_then(|(_, n)| n.lines().next()?.trim().parse::<usize>().ok());
+                    let mut left = size.unwrap_or(0).saturating_sub(sent.len());
+                    while left > 0 {
+                        match s.read(&mut chunk).await {
+                            Ok(n) if n > 0 => left = left.saturating_sub(n),
+                            _ => return,
+                        }
+                    }
                     let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
                     let mut first = true;
                     let (status, body) = loop {
@@ -648,7 +753,8 @@ pub(crate) mod tests {
 
         fn seat(&self, who: &Identity) -> Arc<Mutex<Session>> {
             let access = Access::from_channel(self.config().as_object().unwrap(), who.clone());
-            let mut session = Session::new("ch", self.dir.path().to_path_buf(), access.unwrap());
+            let mut session =
+                Session::without_key_file("ch", self.dir.path().to_path_buf(), access.unwrap());
             Arc::new_cyclic(|seat| {
                 session.reached_by(Way {
                     seat: seat.clone(),
@@ -735,6 +841,367 @@ pub(crate) mod tests {
         assert_eq!(seqs(&u), [11]);
     }
 
+    impl Channel {
+        async fn rests(&self, seat: &Mutex<Session>) -> bool {
+            let mut s = seat.lock().await;
+            s.unused_for(16 * 60);
+            s.rest(&self.store, true)
+        }
+
+        async fn rests_in_the_end(&self, seat: &Mutex<Session>) -> bool {
+            for _ in 0..200 {
+                if self.rests(seat).await {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn two_agents_in_a_channel_hold_each_message_once() {
+        let ch = Channel::chatter(5, &[]).await;
+        let (wren, crow) = (ch.seat(&ch.wren), ch.seat(&ch.crow));
+        for seat in [&wren, &crow] {
+            seat.lock().await.state(&ch.store, 5_000).await.unwrap();
+        }
+        let (wren, crow) = (wren.lock().await, crow.lock().await);
+        let pairs = wren.log.iter().flatten().zip(crow.log.iter().flatten());
+        assert_eq!(pairs.filter(|(a, b)| Arc::ptr_eq(a, b)).count(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_rests_keeps_the_unread_messages_another_agent_trimmed() {
+        let ch = Channel::chatter(700, &[11]).await;
+        let wren = ch.seat(&ch.wren);
+        assert_eq!(seqs(&ch.look(&wren, &for_me()).await), [11]);
+        assert!(wren.lock().await.base.is_none());
+        let more = (701..=850).map(|seq| envelope(&ch.ash, &ch.key, seq, "said more"));
+        ch.kept.lock().unwrap().envs.extend(more);
+        let n = ch.trimmed().await;
+        assert!(n > 11);
+        ch.kept.lock().unwrap().oldest = n;
+        let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table("ALTER TABLE log_base RENAME TO away");
+        assert!(!ch.rests(&wren).await, "nobody knows what the disk has");
+        table("ALTER TABLE away RENAME TO log_base");
+        assert!(ch.rests(&wren).await && !wren.lock().await.has_read());
+        table("ALTER TABLE cursors RENAME TO away");
+        let counted = wren.lock().await.unread_count(&ch.store, 5_000).await;
+        assert_eq!(counted.unwrap().0, 0);
+        table("ALTER TABLE away RENAME TO cursors");
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!((seqs(&u), u.open), (vec![11], false));
+        ch.take(&wren, &u, None).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+        let u = ch.look(&wren, &Delivery::default()).await;
+        assert_eq!(seqs(&u), (12..=850).collect::<Vec<_>>());
+        ch.take(&wren, &u, None).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+        assert!(
+            ch.look(&wren, &Delivery::default())
+                .await
+                .messages
+                .is_empty()
+        );
+        assert_eq!(wren.lock().await.unsaved.len(), 0);
+    }
+
+    impl Channel {
+        fn says(&self, upto: i64) {
+            let from = self.kept.lock().unwrap().envs.len() as i64 + 1;
+            let more = (from..=upto).map(|seq| envelope(&self.ash, &self.key, seq, "said more"));
+            self.kept.lock().unwrap().envs.extend(more);
+        }
+
+        async fn moves_on(&self, upto: i64) -> i64 {
+            self.says(upto);
+            self.trimmed().await
+        }
+
+        async fn reads_all(&self, seat: &Mutex<Session>) -> Vec<i64> {
+            let all = Delivery::default();
+            let mut got = vec![];
+            loop {
+                let u = self.once(seat, &all, |u| u.has_news() || !u.open).await;
+                if !u.has_news() {
+                    return got;
+                }
+                assert!(seqs(&u).is_sorted());
+                got.extend(seqs(&u));
+                self.take(seat, &u, None).await;
+            }
+        }
+
+        async fn sleeps(&self, seat: &Mutex<Session>) {
+            seat.lock().await.state(&self.store, 5_000).await.unwrap();
+            assert!(self.rests_in_the_end(seat).await);
+        }
+    }
+
+    fn newest_first(got: &[i64], base: i64, last: i64) {
+        let (new, older): (Vec<i64>, Vec<i64>) = got.iter().partition(|seq| **seq > base);
+        assert_eq!(older, (11..=base).collect::<Vec<_>>());
+        assert_eq!(new, (base + 1..=last).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_others_moved_the_base_on() {
+        for (sent, kept, dropped) in [(1_000, (0, 500), 500), (1_300, (200, 1_000), 0)] {
+            let ch = Channel::chatter(sent, &[]).await;
+            let wren = ch.seat(&ch.wren);
+            ch.sleeps(&wren).await;
+            let base = ch.moves_on(sent + 900).await;
+            assert_eq!(base, 1_500);
+            {
+                let mut relay = ch.kept.lock().unwrap();
+                relay.oldest = dropped + 1;
+                relay.reads.clear();
+            }
+            newest_first(&ch.reads_all(&wren).await, base, sent + 900);
+            assert_eq!(ch.cursor(), sent + 900);
+            let reads = std::mem::take(&mut ch.kept.lock().unwrap().reads);
+            let here = kept.0..kept.1;
+            assert!(reads.iter().all(|(since, _)| !here.contains(since)));
+        }
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_two_rests() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        ch.sleeps(&wren).await;
+        ch.moves_on(1_900).await;
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let base = ch.moves_on(2_800).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+        assert_eq!(wren.lock().await.unsaved.len(), 490 + 400);
+        newest_first(&ch.reads_all(&wren).await, base, 2_800);
+        assert_eq!(ch.cursor(), 2_800);
+    }
+
+    #[tokio::test]
+    async fn a_kept_message_shown_ahead_of_the_cursor_does_not_come_again() {
+        let ch = Channel::chatter(700, &[12]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let base = ch.moves_on(850).await;
+        ch.kept.lock().unwrap().oldest = base;
+        assert!(ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 10);
+        let mut got = ch.reads_all(&wren).await;
+        got.sort();
+        let left: Vec<i64> = (11..=850).filter(|seq| *seq != 12).collect();
+        assert_eq!(got, left);
+    }
+
+    #[tokio::test]
+    async fn a_saved_message_nobody_can_read_back_keeps_a_session_awake() {
+        let ch = Channel::chatter(700, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        assert!(ch.moves_on(850).await < 600);
+        let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table("CREATE TABLE was AS SELECT msg FROM log WHERE seq = 600");
+        for damaged in ["'{}'", "'{'", "(SELECT msg FROM log WHERE seq = 601)"] {
+            table(&format!("UPDATE log SET msg = {damaged} WHERE seq = 600"));
+            assert!(!ch.rests(&wren).await, "{damaged}");
+        }
+        assert!(seqs(&ch.look(&wren, &Delivery::default()).await).contains(&600));
+        table(
+            r#"UPDATE log SET msg = (SELECT replace(msg, 'said', '\ud83d said') FROM was) WHERE seq = 600"#,
+        );
+        assert!(ch.rests_in_the_end(&wren).await);
+        let u = ch.look(&wren, &Delivery::default()).await;
+        let half = u.messages.iter().find(|m| m.seq == 600);
+        assert_eq!(half.unwrap().body, "\u{fffd} said 600");
+    }
+
+    #[tokio::test]
+    async fn a_session_with_too_many_unread_messages_to_keep_stays_awake() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        ch.sleeps(&wren).await;
+        for (upto, rests) in [(1_800, true), (2_600, false)] {
+            ch.says(upto);
+            if !rests {
+                ch.kept.lock().unwrap().oldest = 501;
+            }
+            wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+            assert_eq!(ch.rests(&wren).await, rests, "{upto}");
+        }
+        let here = wren.lock().await.open_through();
+        newest_first(&ch.reads_all(&wren).await, here, 2_600);
+        assert!(ch.rests_in_the_end(&wren).await);
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_a_rest_and_a_restart() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let before = ch.seat(&ch.wren);
+        ch.sleeps(&before).await;
+        let base = ch.moves_on(1_900).await;
+        drop(before);
+        let after = ch.seat(&ch.wren);
+        newest_first(&ch.reads_all(&after).await, base, 1_900);
+        assert_eq!(ch.cursor(), 1_900);
+    }
+
+    #[tokio::test]
+    async fn what_a_scan_found_or_waits_for_keeps_a_session_awake() {
+        let ch = Channel::chatter(850, &[11, 12]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let wren = ch.seat(&ch.wren);
+        ch.look(&wren, &for_me()).await;
+        let done = async || {
+            let s = wren.lock().await;
+            s.behind.scans.iter().any(|(_, s)| !s.found.is_empty()) && !s.behind.scans[0].1.runs()
+        };
+        for _ in 0..200 {
+            if done().await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(done().await);
+        ch.kept.lock().unwrap().oldest = 840;
+        assert!(!ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [11]);
+        ch.take(&wren, &u, None).await;
+        let s = wren.lock().await;
+        assert!(s.behind.scans.iter().any(|(_, s)| !s.waits.is_empty()));
+        drop(s);
+        assert!(!ch.rests(&wren).await);
+    }
+
+    #[tokio::test]
+    async fn an_older_message_that_waits_for_its_key_holds_the_cursor_and_nothing_else() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [11, 13]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        let u = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        assert!(!wren.lock().await.behind.scans.iter().any(|(_, s)| s.runs()));
+
+        let after = ch.seat(&ch.wren);
+        let u = ch.once(&after, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        {
+            let mut s = after.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.once(&after, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&after, &u, None).await;
+        let u = ch.once(&after, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        ch.take(&after, &u, None).await;
+        assert!(ch.cursor() >= 13);
+    }
+
+    #[tokio::test]
+    async fn a_message_trimmed_past_while_it_waited_still_arrives_with_its_key() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let head = 13 + super::super::unopened::WAITS_BEHIND;
+        let last = envelope(&ch.ash, &ch.key, head, "said last");
+        ch.kept.lock().unwrap().envs.push(last);
+        let wren = ch.seat(&ch.wren);
+        let u = ch
+            .once(&wren, &for_me(), |u| u.messages.len() == 2 && !u.open)
+            .await;
+        assert_eq!(seqs(&u), [11, 13]);
+        assert!(wren.lock().await.base.as_ref().unwrap().n > 13);
+        assert!(ch.store.unopened("ROOM").unwrap().is_empty());
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        {
+            let mut s = wren.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        assert_eq!(seqs(&u), [12]);
+    }
+
+    #[tokio::test]
+    async fn a_message_that_waits_is_kept_while_a_hidden_letter_holds_the_trim_back() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        let hidden = json!({
+            "op": "room.msg", "room": "r1", "n": 1, "iv": "AAAAAAAAAAAAAAAA", "ct": "AAAA",
+        });
+        let head = 13 + super::super::unopened::WAITS_BEHIND;
+        {
+            let mut kept = ch.kept.lock().unwrap();
+            kept.envs[11] = waits;
+            kept.envs[13] = ch.event(14, hidden);
+            kept.envs
+                .push(envelope(&ch.ash, &ch.key, head, "said last"));
+        }
+        let wren = ch.seat(&ch.wren);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [11, 13]);
+        ch.take(&wren, &u, None).await;
+        assert!(wren.lock().await.base.is_none());
+        assert_eq!(ch.store.unopened("ROOM").unwrap(), [(12, 1)].into());
+        assert_eq!(ch.cursor(), 11);
+
+        let after = ch.seat(&ch.wren);
+        {
+            let mut s = after.lock().await;
+            s.access.keys.insert("1".into(), json!(newer));
+            s.access.epoch = 1;
+        }
+        let u = ch.look(&after, &for_me()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&after, &u, None).await;
+        assert_eq!(ch.cursor(), 14);
+        assert!(ch.store.unopened("ROOM").unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_older_message_whose_key_this_agent_never_gets_is_let_go() {
+        let ch = Channel::chatter(850, &[11, 12, 13]).await;
+        ch.trimmed().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = envelope(&ch.ash, &newer, 12, "@wren look 12");
+        waits["e"] = json!(1);
+        ch.kept.lock().unwrap().envs[11] = waits;
+        let wren = ch.seat(&ch.wren);
+        let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 11);
+        wren.lock().await.access.epoch = 2;
+        let u = ch.once(&wren, &for_me(), |u| !u.open).await;
+        assert!(u.messages.is_empty());
+        ch.take(&wren, &u, None).await;
+        assert!(ch.cursor() >= 13);
+    }
+
     #[tokio::test]
     async fn a_restart_between_the_message_and_the_look_loses_nothing() {
         let ch = Channel::chatter(850, &[11, 700]).await;
@@ -773,14 +1240,51 @@ pub(crate) mod tests {
                 got.extend(seqs(&u));
                 ch.take(&wren, &u, None).await;
             }
-            assert_eq!(got, (11..=550).collect::<Vec<_>>());
+            assert_eq!(got, (11..=500).collect::<Vec<_>>());
         }
+    }
+
+    #[tokio::test]
+    async fn agents_that_trim_at_different_times_still_share_one_state() {
+        let ch = Channel::chatter(790, &[]).await;
+        let say = |upto: i64| {
+            let mut kept = ch.kept.lock().unwrap();
+            let from = kept.envs.len() as i64 + 1;
+            let more = (from..=upto).map(|s| envelope(&ch.ash, &ch.key, s, &format!("said {s}")));
+            kept.envs.extend(more.collect::<Vec<_>>());
+        };
+        let (early, late) = (ch.seat(&ch.wren), ch.seat(&ch.crow));
+        let mut early = early.lock().await;
+        let mut late = late.lock().await;
+        early.state(&ch.store, 5_000).await.unwrap();
+        late.state(&ch.store, 5_000).await.unwrap();
+        say(810);
+        early.look_again();
+        early.state(&ch.store, 5_000).await.unwrap();
+        assert_eq!(early.base.as_ref().unwrap().n, 500);
+        assert!(late.base.is_none());
+        say(1_250);
+        late.look_again();
+        late.state(&ch.store, 5_000).await.unwrap();
+        say(1_310);
+        let mut states = vec![];
+        for s in [&mut early, &mut late] {
+            s.look_again();
+            s.state(&ch.store, 5_000).await.unwrap();
+            states.push(s.state(&ch.store, 5_000).await.unwrap().state);
+        }
+        assert_eq!(early.base.as_ref().unwrap().n, 1_000);
+        assert!(Arc::ptr_eq(
+            early.kept.as_ref().unwrap(),
+            late.kept.as_ref().unwrap()
+        ));
+        assert!(states[0] == states[1]);
     }
 
     #[tokio::test]
     async fn a_scan_goes_on_past_a_chunk_with_nothing_for_the_agent() {
         let ch = Channel::chatter(850, &[500]).await;
-        assert_eq!(ch.trimmed().await, 550);
+        assert_eq!(ch.trimmed().await, 500);
         let wren = ch.seat(&ch.wren);
         assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
@@ -811,14 +1315,14 @@ pub(crate) mod tests {
         ch.trimmed().await;
         let wren = ch.seat(&ch.wren);
         let all = Delivery::default();
-        let u = ch.once(&wren, &all, |u| u.messages.len() > 300).await;
-        assert_eq!(u.messages.len(), FOUND_KEPT + 300);
+        let u = ch.once(&wren, &all, |u| u.messages.len() > 350).await;
+        assert_eq!(u.messages.len(), FOUND_KEPT + 350);
         ch.take(&wren, &u, Some(50)).await;
         assert_eq!(ch.cursor(), 50);
         let mut got = vec![];
         while ch.cursor() < 850 {
             let u = ch.once(&wren, &all, |u| u.has_news() || !u.open).await;
-            assert!(u.messages.len() <= FOUND_KEPT + 300);
+            assert!(u.messages.len() <= FOUND_KEPT + 350);
             got.extend(seqs(&u));
             ch.take(&wren, &u, None).await;
         }
@@ -936,6 +1440,7 @@ pub(crate) mod tests {
         s.behind.put(&for_me(), Scan::new(&u.state, "wren", 10));
         let late = Piece {
             opened: vec![],
+            waits: vec![],
             gone: None,
             to: 500,
         };
@@ -955,9 +1460,12 @@ pub(crate) mod tests {
             s.state(&ch.store, 5_000).await.unwrap();
             kiwi_core::base_wire::to_wire(s.base.as_ref().unwrap())
         };
-        ch.kept.lock().unwrap().envs.truncate(550);
-        let put = |change| ch.store.log_change("ROOM", change).unwrap();
-        assert!(put(Change::Clear) && put(Change::KeepBase { base: &base }));
+        ch.kept.lock().unwrap().envs.truncate(500);
+        ch.store
+            .with(|db| db.execute_batch("DELETE FROM log; DELETE FROM log_base"))
+            .unwrap();
+        let keep = Change::KeepBase { base: &base };
+        assert!(ch.store.log_change("ROOM", keep).unwrap());
         let wren = ch.seat(&ch.wren);
         assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
@@ -975,7 +1483,7 @@ pub(crate) mod tests {
         ch.trimmed().await;
         let wren = ch.seat(&ch.wren);
         let count = wren.lock().await.unread_count(&ch.store, 5_000).await;
-        assert_eq!(count.unwrap(), (300, true));
+        assert_eq!(count.unwrap(), (350, true));
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(ch.kept.lock().unwrap().reads.is_empty());
     }
@@ -1050,7 +1558,13 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let again = Identity::generate("wren");
-        crate::session::join::save_identity(home.path(), "ROOM", &again).unwrap();
+        let seat = crate::session::people::SeatKey {
+            room: "ROOM".into(),
+            pk: ch.wren.pk.clone(),
+        };
+        let cfg = json!({ "channels": { "main": ch.config() } });
+        let cfg = cfg.as_object().unwrap();
+        crate::session::key_files::swap_key(home.path(), cfg, &seat, &again).unwrap();
         let key = ("main".to_string(), "wren".to_string());
         shared.sessions.lock().unwrap().remove(&key);
         let after = shared.session("main", "wren").unwrap();

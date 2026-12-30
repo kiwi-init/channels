@@ -9,18 +9,18 @@ import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
 import { haptic } from "~/kit/haptic"
 import { announce } from "~/kit/toasts"
-import { useApp, useGo, useNav } from "~/nav"
+import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
 import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { HistoryArrows } from "~/v2/history"
+import { SIDE_ID, SideToggle } from "~/v2/side-toggle"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
 const SIDE_KEY = "kiwi:v2:side"
-
-const SIDE_ID = "v2-side"
 
 const KEYS_AFTER_MS = 450
 
@@ -97,18 +97,10 @@ function keptSide(): boolean | null {
   }
 }
 
-export function SideToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const label = open ? t("v2.side.hide") : t("v2.side.show")
-  return (
-    <button type="button" className="v2-bar-btn" aria-label={label} title={label} aria-controls={SIDE_ID} aria-expanded={open} onClick={onToggle}>
-      <Icon name="sidebar" size={16} />
-    </button>
-  )
-}
-
 export function Sidebar({ over, close, onToggle }: { over: boolean; close: () => void; onToggle: () => void }) {
   const { app } = useApp()
   const go = useGo()
+  const open = useOpenToType()
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
   const all = projectCards(app.channels, app.home, app.channel)
@@ -116,7 +108,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   const current = nav.page === "channel" ? nav.channel : null
   const later = useReadLater(app)
   const cards = all.map((card) => (later.held.has(card.code) ? { ...card, unread: 0 } : card))
-  const unread = cards.filter((card) => card.unread > 0 && card.needsYou === 0 && card.code !== current).map((card) => card.code)
+  const unread = cards.filter((card) => card.unread !== 0 && card.needsYou === 0 && card.code !== current).map((card) => card.code)
   const after = (then: () => void) => {
     if (over) close()
     then()
@@ -135,7 +127,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
           title: () => tile.title,
           muted: (c) => app.prefs.muted.includes(c),
           setMute: (c, on) => app.actions.setMute(c, null, on),
-          read: tile.unread > 0 ? (c) => app.actions.markChannelRead(c, tile.head) : null,
+          read: tile.unread !== 0 ? (c) => app.actions.markChannelRead(c, tile.head) : null,
           settings: () => there({ to: "modal", modal: { kind: "channel" } }),
           own: tile.own,
           invite: () => there({ to: "modal", modal: { kind: "invite" } }),
@@ -150,6 +142,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   return (
     <nav className={cx("v2-side", over && "is-over")} id={SIDE_ID} ref={root} aria-label={t("v2.channels")}>
       <div className="v2-side-strip">
+        <HistoryArrows />
         <SideToggle open onToggle={onToggle} />
       </div>
       <div className="v2-side-acts">
@@ -185,9 +178,9 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
               card={card}
               keys={numbered && i < 9 ? { hint: keysHint(String(i + 1)), aria: `${onMac() ? "Meta" : "Control"}+${i + 1}`, shown: showKeys } : null}
               on={card.code === current}
-              pick={() => after(() => go({ to: "channel", code: card.code }))}
+              pick={() => after(() => open(card.code))}
               onMenu={(at) => channelMenu(card.code, at)}
-              onRead={card.unread > 0 && card.needsYou === 0 ? () => later.read([card.code]) : null}
+              onRead={card.unread !== 0 && card.needsYou === 0 ? () => later.read([card.code]) : null}
             />
           ))
         )}
@@ -256,7 +249,7 @@ function ChannelRow({
             {keys.hint}
           </kbd>
         ) : (
-          count > 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs")}>{count}</span>
+          count !== 0 && <span className={cx("v2-side-count num", card.needsYou > 0 && "is-needs", count === "some" && "is-some")}>{count === "some" ? null : count}</span>
         )}
       </button>
       {onRead && (

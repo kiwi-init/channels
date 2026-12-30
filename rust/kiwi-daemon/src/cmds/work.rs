@@ -18,6 +18,7 @@ use kiwi_core::memory::{
 };
 use kiwi_core::needs::{clean_needs_text, fits};
 use kiwi_core::outcomes::{outcomes_line, outcomes_of, scores_of, scores_text};
+use kiwi_core::request::{request_lines, task_words};
 use kiwi_core::routing::{pick_for, task_areas, task_candidates};
 use kiwi_core::routing_text::{format_candidates, reason_text};
 use kiwi_core::schedules::{
@@ -611,7 +612,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 arg(c, "owner")
             };
             let check = format!("{REVIEW_CHECK}/{room}");
-            let lines = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+            let lines = format_tasks(
+                &view.state,
+                &check,
+                flag(c, "all"),
+                owner,
+                now_ms(),
+                Some(&me),
+            );
             seat.lock()
                 .await
                 .read_board(&shared.store, &view.state, &lines)
@@ -641,7 +649,14 @@ async fn task_list(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         arg(c, "owner")
     };
     let check = format!("{REVIEW_CHECK}/{room}");
-    let text = format_tasks(&view.state, &check, flag(c, "all"), owner, now_ms());
+    let text = format_tasks(
+        &view.state,
+        &check,
+        flag(c, "all"),
+        owner,
+        now_ms(),
+        Some(&me),
+    );
     seat.lock()
         .await
         .read_board(&shared.store, &view.state, &text)
@@ -1564,9 +1579,11 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let seat = seat(shared, c).await?;
     if pos(c, 1).is_none() {
         let view = view_of(shared, &seat).await?;
-        if !view.state.tasks.contains_key(&id) {
+        let Some(task) = view.state.tasks.get(&id) else {
             return Err(fail(format!("no task {}", task_id(id))));
-        }
+        };
+        let s = seat.lock().await;
+        s.read_steps(&shared.store, &view.state, task).await;
         return done(shown_steps(&view.state, id), Value::Null);
     }
     let edit = step_edit_from_args(c).map_err(fail)?;
@@ -1576,6 +1593,9 @@ async fn task_steps(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .task_steps(&shared.store, id, edit)
         .await
         .map_err(|e| fail(e.text()))?;
+    if let Some(task) = state.tasks.get(&id) {
+        s.read_steps(&shared.store, &state, task).await;
+    }
     done(shown_steps(&state, id), Value::Null)
 }
 
@@ -1713,11 +1733,21 @@ async fn task_move(shared: &Arc<Shared>, c: &CmdParams, sub: &str) -> Out {
         .tasks
         .get(&id)
         .ok_or_else(|| fail(format!("no task {}", task_id(id))))?;
-    moved_text(t, id, sub)
+    let agent = !state.members.get(&me).is_none_or(is_person);
+    let mut said = Vec::new();
+    if matches!(sub, "start" | "claim")
+        && agent
+        && let Ok(view) = s.state(&shared.store, now_ms()).await
+    {
+        let known = s.words_for(t, &view.messages, &view.state).await;
+        let words = task_words(&view.state, t, &me, &known);
+        said = request_lines(&words, &view.state, &me, now_ms(), "kiwi");
+    }
+    moved_text(t, id, sub, said)
 }
 
 /// The line a task move ends with: `T7 doing @ann: title`, and for `done` the folders it changed.
-fn moved_text(t: &kiwi_core::state::types::Task, id: i64, sub: &str) -> Out {
+fn moved_text(t: &kiwi_core::state::types::Task, id: i64, sub: &str, said: Vec<String>) -> Out {
     let tid = kiwi_core::state::tasks::task_id(id);
     let owner = t
         .owner
@@ -1730,6 +1760,7 @@ fn moved_text(t: &kiwi_core::state::types::Task, id: i64, sub: &str) -> Out {
         task_state_word(t),
         kiwi_core::membership::inline_text(&t.title, 200)
     )];
+    lines.extend(said);
     if sub == "done" && !t.areas.as_ref().is_none_or(|a| a.is_empty()) {
         let areas = t.areas.clone().unwrap_or_default().join(", ");
         lines.push(format!("folders it changed (for kiwi task who): {areas}"));
@@ -1900,12 +1931,15 @@ async fn task_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .tasks
         .get(&id)
         .ok_or_else(|| fail(format!("no task {}", kiwi_core::state::tasks::task_id(id))))?;
-    let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &view.messages);
-    seat.lock()
-        .await
-        .read_task(&shared.store, &view.state, task)
-        .await;
-    done(text, serde_json::to_value(task).unwrap_or(Value::Null))
+    let mut s = seat.lock().await;
+    let me = s.me().to_string();
+    let known = s.words_for(task, &view.messages, &view.state).await;
+    s.read_task(&shared.store, &view.state, task).await;
+    drop(s);
+    let text = kiwi_core::task_show::format_task(&view.state, task, now_ms(), &known, Some(&me));
+    let mut data = serde_json::to_value(task).unwrap_or(Value::Null);
+    data["words"] = json!(task_words(&view.state, task, &me, &known));
+    done(text, data)
 }
 
 const SCHEDULE_USAGE: &str = "usage: kiwi schedule [NAME --when \"weekdays 09:00\" [--tz America/Sao_Paulo] \"what to do\" | NAME --tz ZONE | NAME --pause | NAME --resume | NAME --clear]";

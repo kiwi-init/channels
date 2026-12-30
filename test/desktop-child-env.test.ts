@@ -121,6 +121,7 @@ test("a child of the app gets only the names it keeps: never a loader, Bun or No
     KIWI_HOME: "/tmp/kiwi-home",
   });
   expect(from.KIWI_KEY_FD).toBe("3");
+  expect(childEnv({ CFFIXED_USER_HOME: "/tmp/home", KIWI_KEY_FD: "3" }, ["CFFIXED_USER_HOME", "KIWI_KEY_FD"])).toEqual({ CFFIXED_USER_HOME: "/tmp/home" });
   expect(childEnv({ Path: "C:\\Windows", SystemRoot: "C:\\Windows", ComSpec: "cmd.exe", USERPROFILE: "C:\\Users\\a", lc_ctype: "C" })).toEqual({
     Path: "C:\\Windows",
     SystemRoot: "C:\\Windows",

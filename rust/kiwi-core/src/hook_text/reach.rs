@@ -17,6 +17,11 @@ pub const GROK_SHOWS: usize = 90;
 
 pub const GROK_LISTENER_ENDS: &str = "This listener ends here: it has shown you 90 messages, and Grok wakes you at most 100 times for one command. Start it again the same way now. What comes in between stays unread and prints then.";
 
+pub const LISTENS_ON: &str =
+    "Nothing unread. Listening: each message for you prints here as it arrives.";
+pub const LISTENS_ONCE: &str =
+    "Nothing unread. Listening: this command ends when a message for you arrives.";
+
 const GROK_NOTIFY: &str =
     "{\"pattern\": \"^(#[0-9]+ |▸ |joined ).*\", \"reason\": \"kiwi messages\"}";
 

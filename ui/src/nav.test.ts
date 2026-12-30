@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Where } from "~/model"
-import { historyButton, historyCan, historyStep, navigate, startNav, type Go, type Nav } from "~/nav"
+import { historyButton, historyCan, historyStep, navigate, startNav, withoutGone, type Go, type Nav } from "~/nav"
 import { keepPlace, keepSpot, spotKey, whereOf } from "~/places"
 
 const room = (id: string): Where => ({ kind: "room", room: id })
@@ -262,10 +262,110 @@ describe("the top bar's Back and Forward arrows are on exactly when their histor
   })
 })
 
+describe("Back and Forward skip a channel that is gone", () => {
+  const listed = (...codes: string[]) => codes.map((code) => ({ code }))
+  const among = (nav: Nav, step: "back" | "forward", ...codes: string[]) => navigate(nav, { to: "history", step, among: listed(...codes) })
+
+  test("Back goes to the last place that is still there, and Forward doesn't lead to the gone one either", () => {
+    const nav = run(startNav("a"), { to: "channel", code: "b" }, { to: "channel", code: "c" })
+    const back = among(nav, "back", "a", "c")
+    expect(at(back).channel).toBe("a")
+    expect(at(among(back, "forward", "a", "c")).channel).toBe("c")
+    const first = run(nav, { to: "history", step: "back" }, { to: "history", step: "back" })
+    expect(at(among(first, "forward", "a", "c")).channel).toBe("c")
+  })
+
+  test("with only a gone channel behind, Back is off and the step changes nothing", () => {
+    const nav = run(startNav("b"), { to: "channel", code: "a" })
+    expect(historyCan(nav).back).toBe(true)
+    expect(historyCan(withoutGone(nav, listed("a")))).toEqual({ back: false, forward: false })
+    expect(at(among(nav, "back", "a"))).toEqual(at(nav))
+  })
+
+  test("the place before the gone channel isn't a step when it's where you already are", () => {
+    const nav = run(startNav("a"), { to: "channel", code: "b" }, { to: "channel", code: "a" })
+    expect(historyCan(withoutGone(nav, listed("a"))).back).toBe(false)
+    const longer = run(startNav("c"), { to: "channel", code: "a" }, { to: "channel", code: "b" }, { to: "channel", code: "a" })
+    expect(at(among(longer, "back", "a", "c")).channel).toBe("c")
+  })
+
+  test("places in Settings stay, and with every channel there the nav is the same one", () => {
+    const nav = run(startNav("b"), { to: "settings" }, { to: "channel", code: "a" })
+    expect(among(nav, "back", "a").page).toBe("settings")
+    expect(withoutGone(nav, listed("a", "b"))).toBe(nav)
+  })
+
+  test("a jump inside one conversation stays a step of its own beside a gone channel", () => {
+    const nav = run(startNav("b"), { to: "channel", code: "a" }, { to: "where", where: general, jump: true })
+    expect(historyCan(withoutGone(nav, listed("a"))).back).toBe(true)
+  })
+})
+
 describe("a mouse's back and forward buttons walk the same history", () => {
   test("button 3 steps back, button 4 forward, the rest do nothing", () => {
     expect(historyButton({ button: 3 })).toBe("back")
     expect(historyButton({ button: 4 })).toBe("forward")
     for (const button of [0, 1, 2]) expect(historyButton({ button })).toBeNull()
+  })
+})
+
+describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => {
+  test("opening a dialog clears any open modal and exits settings", () => {
+    const fromModal = run(startNav("a"), { to: "modal", modal: { kind: "channel" } }, { to: "dialog", dialog: "new-channel" })
+    expect(fromModal.dialog).toBe("new-channel")
+    expect(fromModal.modal).toBeNull()
+    expect(fromModal.page).toBe("channel")
+
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "dialog", dialog: "join" })
+    expect(fromSettings.dialog).toBe("join")
+    expect(fromSettings.modal).toBeNull()
+    expect(fromSettings.page).toBe("channel")
+  })
+
+  test("each invite link opened is told apart from the one before, the same link too", () => {
+    const first = run(startNav("a"), { to: "invite", code: "abc" })
+    const second = run(first, { to: "invite", code: "xyz" })
+    const again = run(second, { to: "invite", code: "xyz" })
+    expect(again.invite).toBe("xyz")
+    expect(new Set([first.invited, second.invited, again.invited]).size).toBe(3)
+    expect(run(again, { to: "dialog", dialog: null }, { to: "dialog", dialog: "join" }).invite).toBeUndefined()
+  })
+
+  test("opening an invite clears any open modal and exits settings", () => {
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "invite", code: "abc" })
+    expect([fromSettings.page, fromSettings.dialog, fromSettings.invite, fromSettings.modal]).toEqual(["channel", "join", "abc", null])
+
+    const fromModal = run(startNav("a"), { to: "modal", modal: { kind: "channel" } }, { to: "invite", code: "xyz" })
+    expect([fromModal.page, fromModal.dialog, fromModal.invite, fromModal.modal]).toEqual(["channel", "join", "xyz", null])
+  })
+
+  test("opening a modal clears any open dialog and exits settings", () => {
+    const fromDialog = run(startNav("a"), { to: "invite", code: "abc" }, { to: "modal", modal: { kind: "channel" } })
+    expect(fromDialog.modal).toEqual({ kind: "channel" })
+    expect(fromDialog.dialog).toBeNull()
+    expect(fromDialog.invite).toBeUndefined()
+
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "modal", modal: { kind: "channel" } })
+    expect(fromSettings.modal).toEqual({ kind: "channel" })
+    expect(fromSettings.page).toBe("channel")
+  })
+
+  test("opening settings clears any open modal and dialog", () => {
+    const nav = run(startNav("a"), { to: "invite", code: "abc" }, { to: "settings", section: "agents" })
+    expect([nav.page, nav.section, nav.modal, nav.dialog, nav.invite]).toEqual(["settings", "agents", null, null, undefined])
+  })
+
+  test("opening bring-back or palette from settings keeps settings open and returns to it on close", () => {
+    for (const dialog of ["bring-back", "palette"] as const) {
+      const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog })
+      expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", dialog, null])
+      const closed = navigate(opened, { to: "dialog", dialog: null })
+      expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
+    }
+  })
+
+  test("closing a dialog or modal does not disturb the rest of navigation", () => {
+    const onSettings = run(startNav("a"), { to: "settings" }, { to: "dialog", dialog: null }, { to: "modal", modal: null })
+    expect(onSettings.page).toBe("settings")
   })
 })

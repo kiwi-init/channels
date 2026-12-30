@@ -50,6 +50,7 @@ import {
   landingTouchedByClose,
   leadForAsk,
   nextIn,
+  notDirect,
   MAIN_LEAD_ONLY,
   mainChatReplyRefusal,
   ON_HOLD,
@@ -106,6 +107,9 @@ const offClock = new Rejected(`the relay's clock and this computer's differ by m
 const unconfirmed = (name: string) => new Rejected(`the renewal of ${name} is sent, but the relay is still limiting history reads, so it isn't confirmed: kiwi status shows whether you hold ${name}`);
 
 const answeringKey = (seq: number): string => `answering #${seq}`;
+
+export const NOT_DIRECT_ASK =
+  "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
 
 function inMainChat(state: ChannelState, seq: number): boolean {
   const kind = state.placeOf.get(seq)?.kind;
@@ -174,7 +178,7 @@ export class SessionMessaging extends SessionListen {
   private personOpened(at: Whereabouts, partner: string, messages: readonly Message[], state: ChannelState) {
     return Effect.gen({ self: this }, function* () {
       const { first, whole } = directThreadStart(state, at.start, at.place);
-      const by = whole ? state.members.get((yield* this.message(first, messages))?.from ?? "") : undefined;
+      const by = whole ? state.members.get((yield* this.message(first, messages, state))?.from ?? "") : undefined;
       if (by) return isPerson(by);
       return yield* new Rejected(
         `this can't tell any more who started the direct thread with @${partner}, so it can't tell whether the question goes to @${partner} or to the Lead: nothing was sent (write to @${partner} with kiwi send --to @${partner} "…", or ask without --re)`,
@@ -201,6 +205,9 @@ export class SessionMessaging extends SessionListen {
       const room = parent?.room ?? named;
       if (opts.task !== undefined && !state.tasks.has(opts.task)) return yield* new Rejected(`no task ${taskId(opts.task)}`);
       if (opts.dm && (to?.length !== 1 || to[0] === this.me || !state.members.get(to[0]!)?.active)) return yield* new Rejected("a direct message goes to exactly one other member: --to @name");
+      const only = opts.direct ?? (opts.dm && !opts.esc ? to?.[0] : undefined);
+      const open = only === undefined ? null : opts.esc || opts.ev ? NOT_DIRECT_ASK : notDirect(state, this.me, only, { ...opts, to });
+      if (open) return yield* new Rejected(open);
       const inThread = !!opts.re?.length;
       const wire = wireRoom(state, room);
       const aboutSpec = wire.spec !== undefined && !inThread && opts.task === undefined ? wire.spec : undefined;
@@ -230,6 +237,7 @@ export class SessionMessaging extends SessionListen {
   readonly sendToDoc = Effect.fn("AgentSession.sendToDoc")(
     { self: this },
     function* (this: SessionMessaging, text: string, at: DocPlace, { attach = [], ...opts }: SendOptions & Attaching = {}) {
+      if (opts.direct !== undefined || opts.dm) return yield* new Rejected("a direct message never goes into a shared doc: nothing was sent");
       const { state, parent } = yield* this.cleared(opts);
       if (parent && docPlaceOf(state, { parent, ...(opts.room === undefined ? {} : { room: opts.room }) })?.key !== at.key)
         return yield* new Rejected(`#${opts.re?.[0]} is in another conversation than this shared doc: nothing was sent`);
@@ -366,7 +374,7 @@ export class SessionMessaging extends SessionListen {
       intoDoc = false,
     ) {
       const { messages, state } = yield* this.state();
-      const orig = yield* this.message(seq, messages);
+      const orig = yield* this.message(seq, messages, state);
       if (!orig) return yield* new Rejected(notShown(seq));
       const lead = orig.from === this.me ? null : leadHoldsFor(state, this.me);
       if (lead !== null && handedToLead(state, seq))
@@ -424,7 +432,7 @@ export class SessionMessaging extends SessionListen {
     { self: this },
     function* (this: SessionMessaging, seq: number) {
       const { messages, state } = yield* this.state();
-      if (!(yield* this.message(seq, messages)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
+      if (!(yield* this.message(seq, messages, state)) || ignored(state.trust.get(seq))) return yield* new Rejected(notShown(seq));
       const sent = yield* this.event({ op: "fact.set", key: answeringKey(seq), value: this.me, ttl: ANSWERING_TTL / 1000 }, `answering #${seq}`, undefined, undefined, {
         slot: { name: `re:${seq}`, ttl: ANSWERING_TTL },
       }).pipe(this.taken((who) => `${who} is already answering #${seq}; a reply of yours still goes out, under theirs`));
@@ -512,14 +520,15 @@ export class SessionMessaging extends SessionListen {
         decision?: DecisionKind;
         area?: string;
         step?: Step;
-      } & Pick<SendOptions, "id" | "permission"> = {},
+      } & Pick<SendOptions, "id" | "permission" | "direct"> = {},
     ) {
+      if (ask.direct !== undefined) return yield* new Rejected(NOT_DIRECT_ASK);
       if (!body.trim()) return yield* new Rejected(`say what needs ${ask.step ? "doing" : "deciding"}: the text is empty`);
       const { messages, state } = yield* this.state();
       const me = state.members.get(this.me);
       if (me && isPerson(me)) return yield* new Rejected("escalating is for agents: you're a person, so you decide");
       if (handoff && handoff.expiresAt - Date.now() > HANDOFF_MAX_SECONDS * 1000 + 5000) return yield* new Rejected(`a browser handoff link lasts at most ${HANDOFF_MAX_SECONDS / 60} minutes`);
-      const asked = re === undefined ? undefined : yield* this.message(re, messages);
+      const asked = re === undefined ? undefined : yield* this.message(re, messages, state);
       if (re !== undefined && !asked) return yield* new Rejected(notShown(re));
       const parent = re === undefined ? undefined : yield* this.whereIs(re, messages, state);
       const people = escalationTargets(state, this.me);

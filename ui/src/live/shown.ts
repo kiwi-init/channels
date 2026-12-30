@@ -2,19 +2,26 @@ import { useSyncExternalStore } from "react"
 
 export function whileShown(run: () => void, every: number, hiddenEvery = Infinity): () => void {
   let last = Date.now()
+  let timer: ReturnType<typeof setInterval> | undefined
   const go = () => {
     last = Date.now()
     run()
   }
-  const timer = setInterval(() => {
+  const tick = () => {
     if (!document.hidden || Date.now() - last >= hiddenEvery) go()
-  }, every)
+  }
+  const arm = () => {
+    if (timer !== undefined) clearInterval(timer)
+    timer = document.hidden && !Number.isFinite(hiddenEvery) ? undefined : setInterval(tick, every)
+  }
   const back = () => {
     if (!document.hidden) go()
+    arm()
   }
+  arm()
   document.addEventListener("visibilitychange", back)
   return () => {
-    clearInterval(timer)
+    if (timer !== undefined) clearInterval(timer)
     document.removeEventListener("visibilitychange", back)
   }
 }

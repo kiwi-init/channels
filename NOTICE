@@ -42,3 +42,8 @@ licenses/simdutf-LICENSE-MIT, licenses/wuffs-LICENSE-MIT, licenses/translate_c-L
 licenses/uucode-LICENSE.md. scripts/build-ghostty-vt.ts takes Ghostty's release files,
 pinned by SHA-256 and checked against Ghostty's minisign key. The daemon reads every agent's
 terminal through it.
+
+The Linux builds of the channels binary (rust/channels) allocate memory with mimalloc
+(https://github.com/microsoft/mimalloc), Copyright (c) 2018-2025 Microsoft Corporation,
+Daan Leijen, licensed under the MIT License, through its Rust crates mimalloc and
+libmimalloc-sys. A copy of its license is in licenses/mimalloc-LICENSE.

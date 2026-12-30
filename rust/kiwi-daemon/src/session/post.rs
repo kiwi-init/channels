@@ -15,6 +15,7 @@ use kiwi_core::agent_state::EVERYONE;
 use kiwi_core::room_rules::{is_person, person_of, root_of};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::people::answers_decisions;
+use kiwi_core::state::places::{Outgoing, not_direct};
 use kiwi_core::state::types::{Member, Place};
 use kiwi_core::wire::{GENERAL_ROOM, Message};
 
@@ -92,7 +93,7 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
         None => Ok(GENERAL_ROOM.into()),
         Some(n) => kiwi_core::state::rooms::find_room(state, n)
             .map(|r| r.id.clone())
-            .ok_or_else(|| format!("no room {n}: kiwi rooms lists them")),
+            .ok_or_else(|| kiwi_core::state::rooms::no_room(state, n)),
     }
 }
 
@@ -148,6 +149,8 @@ pub struct Placed {
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
 pub const HANDOFF_MAX_SECONDS: i64 = 3600;
 
+pub const NOT_DIRECT_ASK: &str = "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
+
 /// What an escalation asks besides its text (messaging.ts escalate's `ask`, `handoff`).
 #[derive(Debug, Clone, Default)]
 pub struct EscalateAsk {
@@ -159,6 +162,7 @@ pub struct EscalateAsk {
     pub step: Option<kiwi_core::wire::Step>,
     pub id: Option<String>,
     pub permission: Option<serde_json::Value>,
+    pub direct: Option<String>,
     /// A browser handoff (`{url, vendor, expiresAt, …}`).
     pub handoff: Option<serde_json::Value>,
 }
@@ -361,6 +365,29 @@ impl Session {
                 return Err(rejected(
                     "a direct message goes to exactly one other member: --to @name",
                 ));
+            }
+        }
+        let only = opts.direct.as_deref().or_else(|| {
+            to.as_ref()
+                .filter(|_| opts.dm && !opts.esc)
+                .and_then(|t| t.first())
+                .map(String::as_str)
+        });
+        if let Some(name) = only {
+            let why = if opts.esc || opts.ev.is_some() {
+                Some(NOT_DIRECT_ASK.to_owned())
+            } else {
+                let out = Outgoing {
+                    to: to.as_deref(),
+                    re: &re,
+                    room: named_room,
+                    task: opts.task,
+                    dm: opts.dm,
+                };
+                not_direct(&state, &me, name, &out)
+            };
+            if let Some(why) = why {
+                return Err(rejected(why));
             }
         }
         let in_thread = !re.is_empty();
@@ -651,6 +678,9 @@ general,
         re: Option<i64>,
         ask: EscalateAsk,
     ) -> Result<Escalated, SendError> {
+        if ask.direct.is_some() {
+            return Err(rejected(NOT_DIRECT_ASK));
+        }
         use kiwi_core::state::asks::{HandedOver, handed_over, lead_for_ask};
         if body.trim().is_empty() {
             let what = if ask.step.is_some() {

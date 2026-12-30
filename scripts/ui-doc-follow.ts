@@ -1,14 +1,12 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
-import { composer, firstRun, letIn, newChannel, say, SEND } from "./perf-ui.ts";
+import { composer, newChat, openApp, say, SEND } from "./drive-app.ts";
 import { harnessDist } from "./ui-harness.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const BURST = 6;
 const MODES = (process.argv.find((a) => a.startsWith("--modes="))?.slice(8) ?? "idle,sent,busy").split(",");
 const ENGINES = (process.argv.find((a) => a.startsWith("--engines="))?.slice(10) ?? "chromium,webkit").split(",");
@@ -20,40 +18,20 @@ interface View {
 
 const view = (page: Page): Promise<View> =>
   page.evaluate(() => {
-    const box = document.querySelector(".main .feed");
+    const box = document.querySelector(".v2-main .feed");
     if (!box) throw new Error("no feed");
     return { top: Math.round(box.scrollTop), below: Math.round(box.scrollHeight - box.clientHeight - box.scrollTop) };
   });
 
 async function run(engine: string, browser: Browser): Promise<string[]> {
   const data = mkdtempSync(join(tmpdir(), "kiwi-doc-follow-"));
-  const cli = join(data, "cli");
-  mkdirSync(join(cli, "bin"), { recursive: true });
   mkdirSync(join(data, "relay"));
-  for (const opener of ["open", "xdg-open"]) {
-    writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
-    chmodSync(join(cli, "bin", opener), 0o755);
-  }
-  const env = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-  const kiwi = (args: string[]): Promise<string> => {
-    const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env });
-    let out = "";
-    const take = (d: Buffer) => void (out += d.toString("utf8"));
-    p.stdout.on("data", take);
-    p.stderr.on("data", take);
-    return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args[0]} exited ${code}: ${out.trim().split("\n").pop()}`)))));
-  };
   const { relay, port } = await startLocalRelay(join(data, "relay"), harnessDist(), { rateLimits: false });
   const failures: string[] = [];
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
-    await page.goto(`http://127.0.0.1:${port}/`);
-    await firstRun(page);
-    const code = await newChannel(page, "follow");
-    let joined = false;
-    const joining = kiwi(["join", code, "follow", "--relay", `http://127.0.0.1:${port}/`, "--as", "bot"]).then(() => void (joined = true));
-    await letIn(page, () => !joined);
-    await joining;
+    await openApp(page, `http://127.0.0.1:${port}/`);
+    const kiwi = await newChat(page, "follow", data);
     const burst = async (tag: string): Promise<void> => {
       for (let i = 0; i < BURST; i++) await kiwi(["-c", "follow", "--as", "bot", "send", "--to", "#general", `${tag} ${i}: the agent answers with a line long enough to take room`]);
     };
@@ -101,8 +79,8 @@ async function run(engine: string, browser: Browser): Promise<string[]> {
       const after = await view(page);
       const seen = await page.evaluate(
         (text) => {
-          const box = document.querySelector(".main .feed")?.getBoundingClientRect();
-          const row = [...document.querySelectorAll<HTMLElement>(".main .feed-list > [data-seq]")].findLast((r) => r.innerText.includes(text));
+          const box = document.querySelector(".v2-main .feed")?.getBoundingClientRect();
+          const row = [...document.querySelectorAll<HTMLElement>(".v2-main .feed-list > [data-seq]")].findLast((r) => r.innerText.includes(text));
           const at = row?.getBoundingClientRect();
           return { drawn: !!row, shown: !!box && !!at && at.bottom <= box.bottom + 1 && at.top >= box.top };
         },
@@ -117,7 +95,7 @@ async function run(engine: string, browser: Browser): Promise<string[]> {
         await page.screenshot({ path: join(tmpdir(), `ui-doc-follow-${engine}-${mode}.png`) });
       }
       await page.evaluate(() => {
-        const box = document.querySelector(".main .feed");
+        const box = document.querySelector(".v2-main .feed");
         if (box) box.scrollTop = box.scrollHeight;
       });
     }

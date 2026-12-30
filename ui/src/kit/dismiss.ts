@@ -17,6 +17,8 @@ interface Host {
   removeEventListener(type: "pointerdown", fn: (e: PointerEvent) => void, capture: boolean): void
 }
 
+export const onToast = (target: EventTarget | null): boolean => target instanceof Element && !!target.closest(".toasts")
+
 const ignores = (ignore: Ignore, target: EventTarget | null): boolean | undefined =>
   typeof ignore === "function" ? ignore(target) : !(target instanceof Element) || !!ignore.box.current?.contains(target) || !!target.closest(ignore.toggle)
 
@@ -33,7 +35,7 @@ export function useDismiss(onClose: () => void, { on, keys, escape, ignore, when
       close()
     }
     const outside = (e: PointerEvent) => {
-      if (!ignored(e.target)) close()
+      if (!onToast(e.target) && !ignored(e.target)) close()
     }
     at.addEventListener("keydown", esc, capture)
     at.addEventListener("pointerdown", outside, true)

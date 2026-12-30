@@ -1,4 +1,4 @@
-import { Suspense } from "react"
+import { type ReactNode, Suspense } from "react"
 
 import { Boundary } from "~/kit/boundary"
 import { later } from "~/kit/later"
@@ -11,14 +11,14 @@ const Invite = later(() => import("~/modals/invite").then((m) => m.Invite))
 const AddAgent = later(() => import("~/modals/add-agent").then((m) => m.AddAgent))
 const DocVersions = later(() => import("~/modals/doc-versions").then((m) => m.DocVersions))
 
-export function ModalView({ channel }: { channel: Channel }) {
+export function ModalView({ channel, frame }: { channel: Channel; frame?: (crashed: ReactNode) => ReactNode }) {
   const nav = useNav()
   const go = useGo()
   const modal = nav.modal
   if (!modal) return null
   const close = () => go({ to: "modal", modal: null })
   return (
-    <Boundary resetKey={JSON.stringify(modal)}>
+    <Boundary resetKey={JSON.stringify(modal)} {...(frame ? { frame } : {})}>
       <Suspense fallback={null}>
         {modal.kind === "person" ? (
           <Profile key={modal.name} channel={channel} name={modal.name} onClose={close} />

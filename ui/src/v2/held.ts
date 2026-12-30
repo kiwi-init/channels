@@ -8,9 +8,12 @@ export interface Held {
   label: string
   until: number
   ms: number
+  value?: string
+  inPalette?: true
 }
 
-interface Entry extends Held {
+interface Entry {
+  held: Held
   run: () => void
   undo: (() => void) | undefined
   timer: ReturnType<typeof setTimeout>
@@ -21,41 +24,60 @@ let shown: readonly Held[] = []
 const listeners = new Set<() => void>()
 
 function emit(): void {
-  shown = entries.map(({ id, label, until, ms }) => ({ id, label, until, ms }))
+  shown = entries.map((e) => e.held)
   for (const l of listeners) l()
 }
 
 function take(id: string): Entry | undefined {
-  const e = entries.find((x) => x.id === id)
+  const e = entries.find((x) => x.held.id === id)
   if (!e) return undefined
   clearTimeout(e.timer)
   entries = entries.filter((x) => x !== e)
   return e
 }
 
-export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, undo?: () => void): void {
-  const now = Date.now()
+function put(change: Omit<Held, "until">, run: () => void, undo?: () => void): Held {
+  const { id, ms } = change
   take(id)
+  const held = { ...change, until: Date.now() + ms }
   const timer = setTimeout(() => {
     if (take(id)) {
       emit()
       run()
     }
   }, ms)
-  entries = [...entries, { id, label, until: now + ms, ms, run, undo, timer }]
+  entries = [...entries, { held, run, undo, timer }]
   emit()
+  return held
+}
+
+export function hold(id: string, label: string, run: () => void, ms = UNDO_HOLD_MS, undo?: () => void): void {
+  put({ id, label, ms }, run, undo)
+}
+
+export function holdInPalette(id: string, label: string, run: () => void): void {
+  put({ id, label, ms: UNDO_HOLD_MS, inPalette: true }, run)
+}
+
+export function holdValue(id: string, label: string, value: string, run: () => void): void {
+  put({ id, label, ms: UNDO_HOLD_MS, value }, run)
 }
 
 export function undoable(id: string, label: string, revert: () => void, ms = UNDO_HOLD_MS): void {
   hold(id, label, () => {}, ms, revert)
 }
 
-export function undoHeld(id?: string): Held | null {
-  const e = take(id ?? entries.at(-1)?.id ?? "")
+export function undoHeld(id: string): Held | null {
+  const e = take(id)
   if (!e) return null
   e.undo?.()
   emit()
-  return { id: e.id, label: e.label, until: e.until, ms: e.ms }
+  return e.held
+}
+
+export function holdAgain(id: string): Held | null {
+  const e = take(id)
+  return e ? put(e.held, e.run, e.undo) : null
 }
 
 export function settleHeld(id: string): void {
@@ -63,6 +85,12 @@ export function settleHeld(id: string): void {
   if (!e) return
   emit()
   e.run()
+}
+
+export function whenOver(held: Held, done: () => void): () => void {
+  return subscribe(() => {
+    if (!shown.includes(held)) done()
+  })
 }
 
 export function flushHeld(): void {

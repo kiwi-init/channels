@@ -245,11 +245,11 @@ fn task_json(id: i64, owner: Option<&str>, state: &str) -> serde_json::Value {
 fn an_empty_board_says_no_tasks() {
     let state = ChannelState::default();
     assert_eq!(
-        format_tasks(&state, "kiwi/review/room", false, None, 0),
+        format_tasks(&state, "kiwi/review/room", false, None, 0, Some("bob")),
         "no tasks"
     );
     assert_eq!(
-        format_tasks(&state, "kiwi/review/room", true, None, 0),
+        format_tasks(&state, "kiwi/review/room", true, None, 0, Some("bob")),
         "no tasks"
     );
 }
@@ -263,13 +263,20 @@ fn the_board_leaves_done_tasks_out_unless_asked() {
         serde_json::from_value(task_json(8, Some("ann"), "done")).expect("a task");
     state.tasks.insert(7, open);
     state.tasks.insert(8, done);
-    let board = format_tasks(&state, "kiwi/review/room", false, None, 0);
+    let board = format_tasks(&state, "kiwi/review/room", false, None, 0, Some("bob"));
     assert!(board.contains("T7"), "{board}");
     assert!(!board.contains("T8"), "{board}");
-    let all = format_tasks(&state, "kiwi/review/room", true, None, 0);
+    let all = format_tasks(&state, "kiwi/review/room", true, None, 0, Some("bob"));
     assert!(all.contains("T8"), "{all}");
     assert_eq!(
-        format_tasks(&state, "kiwi/review/room", false, Some("bob"), 0),
+        format_tasks(
+            &state,
+            "kiwi/review/room",
+            false,
+            Some("bob"),
+            0,
+            Some("bob")
+        ),
         "no tasks"
     );
 }

@@ -52,7 +52,7 @@ const t2 = state().tasks.get(second.seq)!
 await event("jow", changeReviewer(t2, "atlas", "jow").opts.ev!)
 await event("jow", assignTask(t2, "atlas", "worked the avatars").opts.ev!)
 const t2b = state().tasks.get(second.seq)!
-await event("jow", cancelTask(t2b, "folded into the first one", "jow").opts.ev!)
+await event("jow", cancelTask(t2b, "folded into the first one", "jow", undefined).opts.ev!)
 const third = await event("jow", { op: "task.add", title: "Glass avatars on the board", from: first.seq })
 
 describe("a task's activity (T612)", () => {

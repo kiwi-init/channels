@@ -7,7 +7,7 @@ import { generateIdentity } from "@kiwi/core/identity.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
-import { fold, rosterOf, type FoldBase } from "@kiwi/core/state.ts";
+import { fold, rosterOf, type ChannelState, type FoldBase } from "@kiwi/core/state.ts";
 import { summarize } from "@kiwi/core/state/places.ts";
 import { AgentLive, AgentSession } from "../src/agent.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -30,7 +30,7 @@ interface Inside {
   base: FoldBase | null;
   log: Message[] | null;
   postedBlock: (body: string) => Effect.Effect<string>;
-  message: (seq: number, messages: readonly Message[]) => Effect.Effect<Message | null>;
+  message: (seq: number, messages: readonly Message[], state: ChannelState) => Effect.Effect<Message | null>;
 }
 
 async function seat(name: string, role?: "lead" | "builder"): Promise<AgentSession> {
@@ -46,7 +46,7 @@ async function savedAt(session: AgentSession, n: number, oldest: number, unread?
   const inside = session as unknown as Inside;
   const messages = (await s.ownerCh.history(0)).messages.filter((m) => m.seq !== unread);
   const open = inside.message;
-  inside.message = (seq, held) => (seq === unread ? Effect.succeed(null) : open(seq, held));
+  inside.message = (seq, held, state) => (seq === unread ? Effect.succeed(null) : open(seq, held, state));
   const early = messages.filter((m) => m.seq <= n);
   const kept: { base?: FoldBase } = {};
   const state = fold(early, rosterOf(await s.ownerCh.members()), Date.now(), null, null, null, (base) => void (kept.base = base));
@@ -271,7 +271,7 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
       await run(plover.send("both", { re }));
       expect(await landed()).toEqual({ re: [comment, event], room });
     }
-    await refused(plover.send("alone", { re: [event], room }), `would land in #general, not in #a-list`);
+    await refused(plover.send("alone", { re: [event], room }), `would land in #general, not in #spec-${ask}`);
   });
 
   test("once the request's place is gone, nothing goes out, by send, reply or ask-human, and no file is uploaded", async () => {
@@ -285,7 +285,7 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
     teal.ch.fx.putFile = (...given) => (uploads++, put.apply(teal.ch.fx, given));
     const attach = [{ name: "a.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) }];
     for (const seq of [ask, comment]) {
-      const words = `an answer to #${seq} would land in #general, not in #a-list`;
+      const words = `an answer to #${seq} would land in #general, not in #spec-${ask}`;
       await refused(teal.send("ok", { re: [seq], attach }), words);
       await refused(teal.replyPlaced(seq, "ok", "msg", undefined, { attach }, true), words);
       await refused(teal.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq], attach }), words);
@@ -305,7 +305,7 @@ describe("an answer reaches the room of a spec, or isn't sent", () => {
     const end = await s.ownerCh.send("something else");
     await savedAt(curlew, end, end);
     for (const seq of [comment, under]) {
-      const words = `an answer to #${seq} would land in #general, not in #a-list`;
+      const words = `an answer to #${seq} would land in #general, not in #spec-${ask}`;
       await refused(curlew.send("ok", { re: [seq] }), words);
       await refused(curlew.replyPlaced(seq, "ok"), words);
       await refused(curlew.sendToDoc("ok", { key: "main", th: "th" }, { re: [seq] }), words);

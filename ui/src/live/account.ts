@@ -6,14 +6,18 @@ import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedView, type PhoneView } from "@kiwi/secrets/secrets.ts"
 import { useUpdate } from "@kiwi/app/update.ts"
+import { clearUsage } from "~/usage/store"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { deviceNews } from "~/live/devices"
+import { deviceNews, postDevicesNow } from "~/live/devices"
 import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
+import { endSignIn, signInTurn } from "~/live/sign-in"
+import { settleLeaving } from "~/live/unsent"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
 import { useOwnAgents } from "~/live/wakes"
+import { forgetKeptWords } from "~/v2/kept-words"
 import type { Account, Computer, Device, EnrollAsk, Enrolling, GithubSignIn } from "~/model"
 import { version } from "../../../package.json"
 
@@ -59,6 +63,7 @@ export const enrollAsk = (() => {
   }
   let polling: Promise<void> | null = null
   const poll = async () => {
+    const signIn = signInTurn()
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
@@ -67,10 +72,13 @@ export const enrollAsk = (() => {
       return
     }
     try {
-      set(await b.enrollPoll())
+      const asks = await b.enrollPoll()
+      if (signIn.over()) return
+      set(asks)
       enrollTrouble.set(null)
     } catch (err) {
-      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile.
+      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile. After a sign-out this one's reason is nobody's.
+      if (signIn.over()) return
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
@@ -80,7 +88,12 @@ export const enrollAsk = (() => {
   // One poll at a time. Asked again while one is out (a focus, an answer), one more follows it, so the answer is fresh,
   // instead of a second chain of polls that never stops.
   const check = (): Promise<void> => {
-    if (!polling) return (polling = poll().finally(() => (polling = null)))
+    if (!polling) {
+      const mine = poll().finally(() => {
+        if (polling === mine) polling = null
+      })
+      return (polling = mine)
+    }
     return (next ??= polling.then(() => {
       next = null
       return check()
@@ -89,6 +102,15 @@ export const enrollAsk = (() => {
   return {
     get: () => value,
     check,
+    clear: () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      polling = null
+      next = null
+      set(null)
+      enrollTrouble.set(null)
+      if (started) void check()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -115,9 +137,10 @@ export const devices = (() => {
     const b = bridge()
     if (!b?.devices) return
     const mine = ++asked
+    const signIn = signInTurn()
     try {
       const got = await b.devices()
-      if (mine < shown) return
+      if (signIn.over() || mine < shown) return
       shown = mine
       value = got ? got.map((d) => ({ id: d.id, label: d.label, os: d.os, as: d.as, until: d.until, thisOne: d.thisOne, ...(d.app ? { app: d.app } : {}) })) : null
     } catch {
@@ -129,6 +152,10 @@ export const devices = (() => {
   return {
     get: () => value,
     load,
+    clear: () => {
+      value = null
+      for (const l of listeners) l()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -157,18 +184,55 @@ export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Accou
   return { githubSignIn: gate === "off" ? "no" : "yes" }
 }
 
+let typist: number | null = null
+
+export function wordsAreOf(person: number | null): void {
+  if (typist !== null && typist !== person) forgetKeptWords()
+  typist = person
+}
+
 export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
   const b = bridge()
   if (!b) {
     github.set(null)
+    relayMissed.set(false)
     return githubGate.set("off")
   }
   listenForCodes()
+  const signIn = signInTurn()
   const s = await b.githubStatus()
-  if (!still()) return
+  if (signIn.over() || !still()) return
   github.set(s.account ? { login: s.account.login } : null)
   if (s.unreachable) return relayMissed.set(true)
+  relayMissed.set(false)
+  wordsAreOf(s.account?.id ?? null)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
+  settleLeaving(githubGate.get() === "needed")
+}
+
+export function forgetAccount(): void {
+  endSignIn()
+  selfEnroll.set(null)
+  devices.clear()
+  deviceNews.set(null)
+  enrollAsk.clear()
+  clearUsage()
+  postDevicesNow()
+}
+
+function signInGone(): void {
+  if (githubGate.get() === "needed") return
+  forgetAccount()
+  forgetKeptWords()
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
+  githubGate.set("needed")
+  void bridge()
+    ?.signOut()
+    .catch(() => {
+      // The app couldn't let go of the lost sign-in: the page asks for a new one all the same, and that one replaces it.
+    })
 }
 
 async function askGate(): Promise<boolean> {
@@ -196,10 +260,12 @@ export function useGithubSignIn(): GithubSignIn | null {
     asking.now()
     window.addEventListener("focus", asking.now)
     window.addEventListener("online", asking.now)
+    window.addEventListener("mc:sign-in-gone", signInGone)
     return () => {
       asking.stop()
       window.removeEventListener("focus", asking.now)
       window.removeEventListener("online", asking.now)
+      window.removeEventListener("mc:sign-in-gone", signInGone)
     }
   }, [])
   return useMemo((): GithubSignIn | null => {

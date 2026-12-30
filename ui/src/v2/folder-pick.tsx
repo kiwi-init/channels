@@ -97,7 +97,7 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
           onChange={(e) => onChange(e.target.value)}
         />
         <Recent value={value} onChange={onChange} />
-        <Note note={note} folder={value} />
+        <FolderNote note={note} folder={value} />
       </label>
     )
   const choose = async () => {
@@ -131,12 +131,12 @@ export function FolderPick({ label, note, value, onChange, focus }: { label: str
         {chosen && <span className="v2-folder-change">{t("v2.new.folder.change")}</span>}
       </button>
       <Recent value={chosen} onChange={onChange} />
-      <Note note={note} folder={chosen} />
+      <FolderNote note={note} folder={chosen} />
     </div>
   )
 }
 
-function Note({ note, folder }: { note: string; folder: string }) {
+export function FolderNote({ note, folder }: { note: string; folder: string }) {
   if (!note && !wholeFolder(folder)) return null
   return wholeFolder(folder) ? (
     <small className="is-alert" role="alert">

@@ -12,6 +12,7 @@ export function Confirm({
   action,
   keep,
   ready = true,
+  calm,
   onConfirm,
   onClose,
   children,
@@ -22,6 +23,7 @@ export function Confirm({
   action: string
   keep?: string | undefined
   ready?: boolean
+  calm?: boolean
   onConfirm: () => void
   onClose: () => void
   children?: ReactNode
@@ -40,7 +42,7 @@ export function Confirm({
           <button type="button" className="btn is-quiet" onClick={onClose} ref={autofocus}>
             {keep ?? t("kit.context.menu.cancel")}
           </button>
-          <button type="submit" className="btn is-danger" disabled={!ready}>
+          <button type="submit" className={calm ? "btn is-primary" : "btn is-danger"} disabled={!ready}>
             {action}
           </button>
         </div>

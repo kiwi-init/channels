@@ -18,7 +18,7 @@ export interface Row {
 
 export const place = (page: Page): Promise<Place> =>
   page.evaluate(() => {
-    const feed = document.querySelector<HTMLElement>(".main .feed");
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
     const list = feed?.querySelector<HTMLElement>(".feed-list");
     if (!feed || !list) throw new Error("no feed on screen");
     const rows = [...list.querySelectorAll<HTMLElement>(":scope > [data-seq]")];
@@ -33,7 +33,7 @@ export const place = (page: Page): Promise<Place> =>
       room: feed.querySelector<HTMLElement>(".feed-room")?.getBoundingClientRect().height ?? 0,
       pill:
         document
-          .querySelector(".main .feed-jump")
+          .querySelector(".v2-main .feed-jump")
           ?.textContent?.replace(/\s*↓\s*$/, "")
           .trim() ?? "",
     };
@@ -41,7 +41,7 @@ export const place = (page: Page): Promise<Place> =>
 
 export const topRow = (page: Page, seq: number | null): Promise<Row> =>
   page.evaluate((seq) => {
-    const feed = document.querySelector<HTMLElement>(".main .feed");
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
     if (!feed) throw new Error("no feed on screen");
     const edge = feed.getBoundingClientRect().top;
     const rows = [...feed.querySelectorAll<HTMLElement>(".feed-list > [data-seq]")];
@@ -75,7 +75,7 @@ export async function rests(page: Page, want: (now: Place) => boolean, ms = 30_0
 }
 
 export async function wheelUp(page: Page, by: number): Promise<void> {
-  const box = await page.locator(".main .feed").boundingBox();
+  const box = await page.locator(".v2-main .feed").boundingBox();
   if (!box) throw new Error("no feed box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -by);

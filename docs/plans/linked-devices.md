@@ -147,8 +147,8 @@ takeover gets one pending ask at most. Approving it needs your app in your hand 
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /v1/account` | the session | `{user, links}`: the account's device list, empty at first |
-| `PUT /v1/account` `{links}` | the person key or an app that approves | binds the account to the list's person, then only accepts lists that extend it |
+| `GET /v1/account` | the session | `{user, links}`: the account's device list, empty at first, and `branches` when lists are kept beside it |
+| `PUT /v1/account` `{links, beside?}` | the person key or an app that approves | binds the account to the list's person, then a list that extends it becomes the kept one (204), one that removes a device beside it is kept next to it (202 with `beside: true`, else 409), and any other is refused (409) |
 | `POST /v1/account/ask` `{ask}` | the new device | the `EnrollAsk`; one per account for 10 minutes, 5 a minute |
 | `GET /v1/account/ask` | the asking device, an app that approves | the ask with its answer and reveal |
 | `PUT /v1/account/ask/<id>/answer` `{device, dxpk, nonce}` | an app that approves | once, with the app's own listed keys |
@@ -160,6 +160,21 @@ takeover gets one pending ask at most. Approving it needs your app in your hand 
 
 A key revoked in a published list is refused on every account route, can't ask again, and loses its
 computer inbox at once (`/v1/machine/<key>` answers 403 and its socket closes).
+
+**Lists beside the kept one.** Two apps can change the list at the same moment, so a removal can land
+on a list that doesn't continue the kept one. The relay keeps up to 16 such lists next to it, by the
+same rules as the daemons (`addBranch`, `standingsIn` and `heldIn` in `packages/core/src/devices.ts`),
+and never replaces the kept list with one. A device that all the lists together count as removed is
+refused like any removed device, on the person's computers too. One that is paused, or that waits on
+another device, can't change the list, answer an ask or reach the computers, but its inbox stays,
+because a revoked key can't be brought back. The person key is never refused. The person's apps post each of these lists in
+their channels, in the `branches` field of a `devices` event whose `links` is still the kept list, so
+an app or daemon that doesn't know the field reads the event as before. A start-over clears them.
+
+An app that knows about these lists sends `beside: true` in its PUT. Released apps read any 2xx as "my list
+is the kept one", so without that field the relay stores the list and still answers 409, as it did before:
+the app says that the change failed, reads the kept list at its next refresh, and trying again puts the
+removal on it.
 
 A computer can also register its inbox with the device list instead of a `MachineCert`
 (`PUT /v1/machine/<key>` `{links}`), when that list has it as a current computer. The person key, or
@@ -251,16 +266,39 @@ owner-signed **delegation** lets the `kiwi` daemon admit its own computer's agen
   - A desktop with no person key that sees itself revoked deletes its device key, its list, and the
     channels it joined. Channels it created stay, because their owner key exists nowhere else.
   - A desktop holding the person key is told and stops signing links, but keeps its keys.
+  - It counts removals by the daemon's rules below, from the list it keeps and the branches it
+    heard from the relay. Lists posted in a channel count for who an owner's app cuts and lets in.
+    If those can't be read, nobody is let in on their own until they can. Only a removal wipes it or cuts members. A paused or held
+    device isn't let in on its own, gets no channel book and no delegation, and signs no links.
+  - When the relay's list branches off the app's own, the app follows the one that's at least as long
+    and lists it, and keeps the other as a branch if it removes something. Settings shows the devices
+    of the followed list, so forgetting one there settles its removal.
+  - An owner's app judges a device claim with the claim's own list and every list it heard together, so
+    a longer list in a claim doesn't outweigh a removal.
 - In the `kiwi` daemon (T1007): when its seats read a `devices` event of this computer's person, a
   longer list replaces the one in `machine.json`. If the list revokes this computer, it drops
   `machine.device`, so its agents stop carrying a device claim. It keeps its seat keys: owners cut
   those. The daemon keeps no GitHub sign-in after `kiwi login`, so channel logs are its only source.
+  - A list that branches off the kept one doesn't replace it, but a removal in it counts, whichever
+    list came first. The daemon keeps the branches that remove something beside its list and works
+    out each device's standing from all of them, so a restart changes nothing.
+  - It keeps 16 branches at most, and 4 for each device that signs their removals. A signer added on
+    a branch counts as the device that added it, and only the person key's own removals have no such
+    limit. Past 16, the branch of the most recently added device makes room.
+  - A removal pauses its device instead when the one that signed it, or the one that added that
+    signer after the lists parted, is removed on another list. A paused computer makes no device
+    claim until it is unpaired and paired again.
+  - Devices that a removed or paused one added or approved after the lists parted are held, whichever
+    list came first: they don't speak for the person, and a held computer makes no device claim. That
+    ends when the kept list itself removes the one that added them, signed by a device that isn't
+    removed, paused or held. A device can't settle its own removal.
 - On phones (T1007, `ios/engine`, shared by iOS and Android): the same, from the channels the phone
   reads. A list that revokes the phone stops the engine, and the app wipes its vault (the device key,
   the links, the person and the channels it joined) and says on the sign-in screen which device
   removed it. The phone also gets the list with its channel book from the relay, when it opens and
-  every 25 seconds while it's open. From either source it takes only a list that continues the one it
-  holds. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
+  every 25 seconds while it's open. From either source it follows only a list that continues the one it
+  holds, and counts removals on any other by the daemon's rules. It reads no channel book from a
+  removed, paused or held device, and while it is paused or held itself it asks to join nothing. When the relay's list parts ways with it, it keeps its own, says so and asks to sign in again.
 
 **Expiry.**
 

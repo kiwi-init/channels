@@ -4,12 +4,12 @@ import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
 import { useCommands } from "~/chat/use-commands"
 import { EditHere, startEditing } from "~/chat/editing"
-import { lastOwn } from "~/chat/compose-edit"
+import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
 import { givenReplies, preview, useReplying } from "~/chat/reply"
-import { attached, composerKey, drafts, giveBack, tooLong, useGivenBack, useRestored } from "~/chat/drafts"
+import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -37,7 +37,7 @@ type Cue = { key: string; back: boolean; left: number; lost?: number }
 
 export interface Draft {
   text: string
-  clear: () => void
+  lend: () => Loan
 }
 
 type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null; deck?: ((draft: Draft) => ReactNode) | undefined }
@@ -65,13 +65,15 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const form = useRef<HTMLFormElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const [files, setFilesNow] = useState<Upload[]>(() => attached.get(key) ?? [])
-  const setFiles = (next: Upload[] | ((now: Upload[]) => Upload[])) =>
+  const setFiles = (next: Upload[] | ((now: Upload[]) => Upload[])) => {
+    takeReturned(key)
     setFilesNow((now) => {
       const list = typeof next === "function" ? next(now) : next
       if (list.length) attached.set(key, list)
       else attached.delete(key)
       return list
     })
+  }
   const back = useGivenBack(key)
   const seenBack = useRef(back)
   useEffect(() => {
@@ -81,7 +83,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setText(got)
     moved(got.length)
     setFilesNow(attached.get(key) ?? [])
-    area.current?.focus()
+    if (got) area.current?.focus()
   }, [back, key, moved])
   const takeReply = useEffectEvent(() => {
     const given = givenReplies.get(key)
@@ -171,9 +173,23 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   function update(value: string, at = value.length) {
     if (busy) return
+    takeReturned(key)
     setText(value)
     s.moved(at)
     drafts.set(key, value)
+  }
+  const lend = (): Loan => {
+    drafts.set(key, text)
+    const loan = drafts.lend(key)
+    update("")
+    return {
+      gone: loan.gone,
+      back: () => {
+        if (!loan.back()) return false
+        giveBack(key, text, [], stashText)
+        return true
+      },
+    }
   }
   const { attach, paste, reading, dropping, dropZone } = useAttach({
     files,
@@ -207,13 +223,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const sayer = () => (doc ? sayerAt(`${channel.code}\n${doc}`) : null)
+    const sayer = () => (doc && !goesStraight(channel.direct, where, files) ? sayerAt(`${channel.code}\n${doc}`) : null)
     const had = sayer()
-    const opts = {
-      ...(inThread !== undefined ? { inThread } : {}),
-      ...(replyTo ? { replyTo: replyTo.seq } : {}),
-      ...(files.length ? { images: files } : {}),
-    }
     const back = (t: string, f: readonly Upload[]) => {
       if (giveBack(key, t, f, stashText) === "stash") setCue({ key, back: false, left: 0, lost: f.length })
       else if (quoting) givenReplies.set(key, quoting)
@@ -221,10 +232,16 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     const go = () => {
       const say = sayer()
       if (had && !say) return toast(t("chat.composer.doc.closed"), "error")
-      if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files)) actions.send(channel.code, where, sent, Object.keys(opts).length ? opts : undefined)
+      const opts = {
+        ...(inThread !== undefined ? { inThread } : {}),
+        ...(replyTo ? { replyTo: replyTo.seq } : {}),
+        ...(files.length ? { images: files } : {}),
+        box: attached.lend(key),
+      }
+      if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files, opts.box)) actions.send(channel.code, where, sent, opts)
       s.forget()
       replying?.set(null)
-      setFiles([])
+      setFilesNow([])
       setCue(null)
       update("")
       forgetUndo(area.current)
@@ -275,7 +292,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   return (
     <div className="compose" ref={box}>
-      {deck?.({ text, clear: () => update("") })}
+      {deck?.({ text, lend })}
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (

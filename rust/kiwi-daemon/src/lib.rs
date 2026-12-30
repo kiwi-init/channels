@@ -12,6 +12,7 @@ mod blocked_config;
 mod builtin;
 pub use builtin::{Launch, Tree, end_agent, launch};
 mod admitter;
+mod claude_bg;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
@@ -32,6 +33,8 @@ pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
+mod machine_inbox;
+mod machine_line;
 mod mcode;
 pub mod minisign;
 mod mux;
@@ -44,7 +47,11 @@ pub mod rekey;
 #[cfg(test)]
 mod rekey_tests;
 pub mod relay;
+mod remote;
+mod remote_ask;
+mod remote_lead;
 pub mod runner_live;
+pub mod said;
 mod seat_turns;
 pub mod seat_wake;
 pub mod session;
@@ -143,7 +150,11 @@ pub struct Shared {
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
     pub(crate) turns: seat_turns::SeatTurns,
+    pub(crate) joining: seat_turns::Joining,
     pub(crate) device_marks: device_lists::Marks,
+    pub(crate) said: said::State,
+    pub(crate) remote_gate: tokio::sync::Mutex<()>,
+    remote_link: std::sync::atomic::AtomicBool,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -212,6 +223,40 @@ impl Shared {
                 .or_insert(s)
                 .clone(),
         )
+    }
+
+    pub(crate) fn rest_sessions(&self) {
+        let seats: Vec<SeatSession> = self.sessions.lock().unwrap().values().cloned().collect();
+        let mut ended: BTreeMap<String, (i64, Vec<String>)> = BTreeMap::new();
+        for seat in &seats {
+            if let Ok(s) = seat.try_lock() {
+                let (room, newest) = s.ended();
+                let known = ended.entry(room.to_owned()).or_default();
+                if newest.0 > known.0 {
+                    *known = newest.clone();
+                }
+            }
+        }
+        for seat in seats {
+            if let Ok(mut s) = seat.try_lock() {
+                let over = ended.get(s.ended().0);
+                let over = over.is_some_and(|(_, all)| all.iter().any(|name| name == s.me()));
+                s.rest(&self.store, over);
+            }
+        }
+    }
+
+    pub(crate) fn remote_online(&self, on: bool) {
+        self.remote_link
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn remote_is_online(&self) -> bool {
+        self.remote_link.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        *self.stop_tx.borrow()
     }
 
     pub fn stop(&self) {
@@ -532,6 +577,7 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
         }
@@ -565,9 +611,14 @@ impl Daemon {
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
             turns: seat_turns::SeatTurns::default(),
+            joining: seat_turns::Joining::default(),
             device_marks: device_lists::Marks::default(),
+            said: said::State::default(),
+            remote_gate: tokio::sync::Mutex::default(),
+            remote_link: std::sync::atomic::AtomicBool::default(),
             stop_tx,
         });
+        shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
@@ -595,6 +646,8 @@ impl Daemon {
         listen(shared.clone(), &sock)?;
         let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
+        tokio::spawn(said::tend(Arc::downgrade(&shared)));
+        tokio::spawn(machine_inbox::run(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,

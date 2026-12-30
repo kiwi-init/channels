@@ -10,6 +10,7 @@ import { fileMarker, GENERAL_ROOM, ignored, imageMarker, isRunning, powerChange,
 import type { Activity, Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
 import { describeScopes, presetOf, readScopes, SCOPE_LABELS, type Scope } from "./scopes.ts";
 import { rootOf, sentTo } from "./room-rules.ts";
+import { messageSentTo, OUTSIDE_ROOM, unlessOutside } from "./state/rooms.ts";
 import {
   askGroups,
   colorOf,
@@ -17,6 +18,7 @@ import {
   fullyTrusted,
   handedTo,
   heldBy,
+  askWords,
   holdsWork,
   askedOfPeopleByOthers,
   humanOf,
@@ -42,6 +44,7 @@ import { landingWaits, reviewStillRequired, rulesText } from "./prs.ts";
 import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type LandingStep, type StepEdit } from "./steps.ts";
 import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
+import { requestLines, taskWords } from "./request.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
 import { agentJson, agentStates, unplacedLine, unplacedTasks, waitingText } from "./agent-state.ts";
@@ -246,6 +249,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
       if (ev.title) return say("task.renamed", { task: taskId(ev.task), title: ev.title });
       if (ev.detail !== undefined) return say("task.rewrote", { task: t });
       if (ev.proof) return say("task.proof", { task: t, proof: proofLabel(ev.proof), url: ev.proof.url, note: note(ev.note) });
+      if (ev.link !== undefined) return say("task.linked", { seq: String(ev.link), task: t, note: note(ev.note) });
       return say("task.noted", { task: t, note: note(ev.note) });
     }
     // Older clients' claims: still said, though they hold nothing now.
@@ -642,15 +646,16 @@ export function reviewRuleWarning(state: ChannelState, check: string): string | 
     : null;
 }
 
-export function askLine(head: Frozen<AskHead> | null): string {
+export function askLine(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead> | null, me: string | undefined): string {
   if (!head) return "unfiled (no person's message holds these)";
-  const words = inlineText(head.words, head.goal ? 60 : 120);
-  const said = `#${head.id} ${inlineText(head.by, 40)}: ${words ? `“${words}”` : "(no text)"}`;
+  const kept = askWords(state, head, me);
+  const words = inlineText(kept ?? "", head.goal ? 60 : 120);
+  const said = `#${head.id} ${inlineText(head.by, 40)}: ${kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
   return head.goal ? `${inlineText(head.goal, 80)} (from ${said})` : said;
 }
 
-function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, indent: string, now?: number): string[] {
-  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(g.head)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
+function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, me: string | undefined, indent: string, now?: number): string[] {
+  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(state, g.head, me)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
 }
 
 /** `build.cmd = cargo test  (win, 2h ago, 5h left)`. A value with several lines keeps its tail marked. */
@@ -930,18 +935,18 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
       "",
       `decisions handed to you (${handed.length}), oldest first — decide one: kiwi reply <#> "…" · send it on to a person: kiwi ask-human --re <#> … (with --area NAME, the ones on one area share a card)`,
     );
-    for (const h of handed) out.push(...handedLines(h, now));
+    for (const h of handed) out.push(...(messageSentTo(state, h.ask, me) ? handedLines(h, now) : [`  #${h.ask.seq} ${OUTSIDE_ROOM}`]));
   }
-  const toMe = state.openAsks.filter((a) => a.from !== me && !handed.some((h) => h.ask === a) && (!a.to?.length || a.to.includes(me) || a.to.includes("*")));
+  const toMe = state.openAsks.filter((a) => a.from !== me && !handed.some((h) => h.ask === a) && (a.to?.includes(me) || ((!a.to?.length || a.to.includes("*")) && messageSentTo(state, a, me))));
   const self = state.members.get(me);
   const asks = self && isPerson(self) ? toMe.filter((a) => holdsWork(state, a)) : toMe;
   const digest = toMe.filter((a) => !asks.includes(a));
   if (asks.length) {
     out.push("", `waiting on you (${asks.length}) — answer with: kiwi reply <#> "…"`);
-    for (const a of asks) out.push(`  #${a.seq} ${a.from}${a.kind === "blocking" ? " [blocking]" : ""}${heldLine(state, a)}: ${inlineText(a.body, 140)}`);
+    for (const a of asks) out.push(`  #${a.seq} ${unlessOutside(state, [a], me, `${a.from}${a.kind === "blocking" ? " [blocking]" : ""}${heldLine(state, a)}: ${inlineText(a.body, 140)}`)}`);
   }
   if (digest.length) out.push("", `also asked, holding nothing up (${digest.length}): ${digest.map((a) => `#${a.seq}`).join(", ")}`);
-  const others = askedOfPeopleByOthers(state, me);
+  const others = askedOfPeopleByOthers(state, me).filter((a) => messageSentTo(state, a, me));
   if (others.length) {
     out.push("", `asked of people by others (${others.length}) — check these before asking the same:`);
     for (const a of others) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",")}${heldLine(state, a)}: ${inlineText(a.body, 140)}`);
@@ -955,7 +960,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   const between = state.lead === me ? state.openAsks.filter((a) => !listed.has(a.seq)) : [];
   if (between.length) {
     out.push("", `other open questions (${between.length}), as you are the lead — read one with: kiwi show N`);
-    for (const a of between) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
+    for (const a of between) out.push(`  #${a.seq} ${unlessOutside(state, [a], me, `${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`)}`);
   }
 
   const specs = [...state.specs.values()].filter((sp) => !sp.result).sort((a, b) => a.ask - b.ask);
@@ -979,7 +984,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   if (!active.length) out.push('  none — add one with: kiwi task add "…" --ask N');
   const order = ["doing", "review", "landing", "todo"];
   active.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.id - b.id);
-  out.push(...groupedLines(state, active, "  ", now));
+  out.push(...groupedLines(state, active, me, "  ", now));
   if (state.leases.size) {
     out.push("", "leases:");
     for (const l of [...state.leases.values()].sort((a, b) => a.name.localeCompare(b.name))) out.push(`  ${leaseLine(l, me, now)}`);
@@ -999,13 +1004,13 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   return out.join("\n");
 }
 
-export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number } = {}): string {
+export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number; me?: string } = {}): string {
   let tasks = [...state.tasks.values()];
   if (!opts.all) tasks = tasks.filter((t) => t.state !== "done" && !t.archived);
   if (opts.owner) tasks = tasks.filter((t) => t.owner === opts.owner);
   const warning = reviewRuleWarning(state, check);
   if (!tasks.length) return warning ? `${warning}\nno tasks` : "no tasks";
-  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, "", opts.now)].join("\n");
+  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, opts.me, "", opts.now)].join("\n");
 }
 
 export function roundTag(t: Frozen<Task> | undefined, seq: number, named: number | undefined, say: EventSay = sayEvent): string {
@@ -1035,7 +1040,7 @@ export function reviewBody(m: Message): string | null {
 }
 
 /** One task in full. `_state` is kept so callers needn't change (it used to resolve dependencies). */
-export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = []): string {
+export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = [], me?: string): string {
   const out = [
     `${taskId(t.id)} ${inlineText(t.title, 200)}`,
     `  status: ${statusWord(statusOf(state, t))} (${stateWord(t.state)})${t.owner ? ` · owner: ${inlineText(t.owner, 40)}` : t.leftBy ? ` · unassigned: ${inlineText(t.leftBy, 40)} left the channel` : " · unassigned"} · created by ${inlineText(t.createdBy, 40)} ${ago(t.createdAt, now)}`,
@@ -1050,7 +1055,8 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   if (stage.pr) out.push(...prLines(state, stage.pr));
   const evidence = evidenceOf(state, t, messages);
   if (evidence.length) out.push(`  evidence: ${evidence.map((r) => refText(state, r)).join(" · ")}`);
-  out.push(`  ask: ${askLine(t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null)}`);
+  out.push(`  ask: ${askLine(state, t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null, me)}`);
+  if (me) out.push(...requestLines(taskWords(state, t, me, messages), state, me, now, "kiwi"));
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);

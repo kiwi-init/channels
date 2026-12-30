@@ -100,10 +100,29 @@ const lastMessage = (page: Page) =>
     };
   }, TALK);
 
+const place = (page: Page) =>
+  page.evaluate((s: string) => {
+    const box = document.querySelector(s);
+    return box ? { top: Math.round(box.scrollTop), end: Math.round(box.scrollHeight - box.clientHeight) } : null;
+  }, `${PANEL} .task-body`);
+
+async function atRest(page: Page): Promise<void> {
+  let was = "";
+  for (let same = 0; same < 4;) {
+    await page.waitForTimeout(150);
+    const now = JSON.stringify(await place(page));
+    same = now === was ? same + 1 : 0;
+    was = now;
+  }
+}
+
 async function open(page: Page, shot: string): Promise<void> {
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
   await page.waitForSelector(`${DETAIL} .md, ${DETAIL} .md-plain`, { timeout: 60_000 });
-  await page.waitForTimeout(400);
+  await atRest(page);
+  await page.mouse.move(1230, 400);
+  await page.mouse.wheel(0, -200);
+  await atRest(page);
 }
 
 const settle = (page: Page) =>
@@ -227,6 +246,14 @@ async function run(browser: Browser): Promise<string | null> {
     if (!reopened) return "couldn't find T12 in the specs list to go back to it";
     await page.waitForSelector(".panel .task-detail[data-quote-task='12']", { timeout: 5_000 });
     if (await shown(page, BAR)) return "coming back to the task brings the old quote back";
+    await atRest(page);
+    const opened = await place(page);
+    if (!opened || opened.top !== opened.end) return `going from one task to another doesn't open it at its newest message (${JSON.stringify(opened)})`;
+    await page.mouse.move(1230, 400);
+    await page.mouse.wheel(0, -200);
+    await atRest(page);
+    const turned = await place(page);
+    if (turned?.top !== opened.end - 200) return `one turn of the wheel by 200 px moves the task from ${opened.end} to ${turned?.top}`;
 
     await select(page, { sel: DETAIL, from: "Toggles disabled", to: "give no reason." });
     if (!(await pickAppears(page))) return "selecting description text before a channel switch offers no Quote";
@@ -236,6 +263,11 @@ async function run(browser: Browser): Promise<string | null> {
     await page.waitForFunction(() => !document.querySelector(".panel .task-detail[data-quote-task='12']"), undefined, { timeout: 5_000 });
     if (!(await openChannel(page, "kiwi"))) return "couldn't find the kiwi channel to switch back to";
     if (!(await page.locator(".panel .task-detail[data-quote-task='12']").count())) {
+      await page
+        .locator(".v2-rail")
+        .getByRole("button", { name: /^Board/ })
+        .click();
+      await page.locator(".v2-spec-line", { hasText: "Channel settings: four save patterns" }).waitFor();
       const back = await page.evaluate(() => {
         const hit = [...document.querySelectorAll<HTMLElement>("button, a, [role=button]")].find(
           (el) => !el.closest(".panel") && (el.textContent ?? "").includes("Channel settings: four save patterns"),

@@ -250,12 +250,18 @@ fn recorded_states_match_typescript() {
             };
             assert_eq!(picked.len() as i64, i(&seat["picked"]));
             let docs = &doc_sets[seat["docs"].as_u64().unwrap() as usize];
+            let to = kiwi_core::request::Reader {
+                state: &state,
+                me,
+                now,
+                mc,
+            };
             for u in seat["unread"].as_array().unwrap() {
                 if u.is_null() {
                     continue;
                 }
                 let max = i(&u["max"]);
-                let got = unread_text(picked, docs, &state, me, mc, max, now);
+                let got = unread_text(picked, picked, docs, &to, max);
                 unread_checked += 1;
                 ck.eq(
                     || format!("{}: unreadText({max})", at()),
@@ -668,6 +674,7 @@ fn made_up_inputs_match_typescript() {
             harness_session: rec["harnessSession"].as_str().map(str::to_owned),
             served: rec["served"].as_bool().unwrap_or(false),
             held: rec["held"].as_bool().unwrap_or(false),
+            asleep: false,
             tmux_pane: rec["tmux"]["pane"].as_str().map(str::to_owned),
         });
         let ext = WakeExtensions {

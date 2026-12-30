@@ -113,6 +113,6 @@ export function allowedOnHold(m: Frozen<Pick<Message, "kind" | "to" | "ev">>, is
 }
 
 export const ON_HOLD = "the owner put the channel on hold: agents may only answer people until it's lifted";
-export const MAIN_LEAD_ONLY = "only the coordinator and people post in the main chat: write in your task's thread, or a DM";
+export const MAIN_LEAD_ONLY = "only the orchestrator and people post in the orchestrator's chat: write in your task's thread, or a DM";
 export const mainChatReplyRefusal = (asker: string | null): string =>
-  `only the coordinator and people post in the main chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 "…") or write to ${asker === null ? "the one it's for" : `@${asker}`} directly (kiwi send --to @${asker ?? "name"} "…")`;
+  `only the orchestrator and people post in the orchestrator's chat, so nothing was sent: answer in the task's thread (kiwi send --to T7 "…") or write to ${asker === null ? "the one it's for" : `@${asker}`} directly (kiwi send --to @${asker ?? "name"} "…")`;

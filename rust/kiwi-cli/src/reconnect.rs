@@ -32,6 +32,7 @@ pub struct Refusal {
     error: String,
     fix: Option<String>,
     exit: Option<i32>,
+    ask: Option<kiwi_ipc::Question>,
 }
 
 impl From<Refusal> for Error {
@@ -40,6 +41,7 @@ impl From<Refusal> for Error {
             error: r.error,
             fix: r.fix,
             exit: r.exit,
+            ask: r.ask,
         }
     }
 }
@@ -108,7 +110,8 @@ impl Plan {
 
     fn saw(&mut self, f: &Map<String, Value>) -> bool {
         match self {
-            Plan::OneShot | Plan::Listen { .. } => true,
+            Plan::OneShot => true,
+            Plan::Listen { .. } => f.get("message").and_then(|m| m.get("err")).is_none(),
             Plan::Join(j) => j.saw(f),
         }
     }
@@ -123,7 +126,7 @@ impl Plan {
             Plan::Listen { bounded: true } if heard > 0 => None,
             Plan::Listen { bounded } => Some((
                 Plan::Listen { bounded: *bounded },
-                having_shown(body.clone(), heard),
+                having_shown(resuming(body.clone()), heard),
             )),
             Plan::Join(Joining::Listening { bounded: true, .. }) if heard > 0 => None,
             Plan::Join(Joining::Listening {
@@ -177,6 +180,15 @@ fn seat_of(text: &str) -> Option<(String, String)> {
     Some((alias.to_string(), name.to_string()))
 }
 
+fn resuming(mut body: Map<String, Value>) -> Map<String, Value> {
+    if words(&body) == ["channel", "join"]
+        && let Some(Value::Object(args)) = body.get_mut("args")
+    {
+        args.insert("resuming".into(), Value::Bool(true));
+    }
+    body
+}
+
 fn having_shown(mut body: Map<String, Value>, heard: usize) -> Map<String, Value> {
     if let Some(Value::Object(args)) = body.get_mut("args").filter(|_| heard > 0) {
         let before = args.get("shown").and_then(Value::as_u64).unwrap_or(0);
@@ -224,7 +236,17 @@ pub fn attempt(
     });
     match answer {
         Ok(m) => Attempt::Finished(m),
-        Err(Error::Refused { error, fix, exit }) => Attempt::Refused(Refusal { error, fix, exit }),
+        Err(Error::Refused {
+            error,
+            fix,
+            exit,
+            ask,
+        }) => Attempt::Refused(Refusal {
+            error,
+            fix,
+            exit,
+            ask,
+        }),
         Err(why @ (Error::Io(_) | Error::Timeout | Error::NoDaemon(_) | Error::Busy(_))) => {
             Attempt::Lost { heard, why }
         }
@@ -345,6 +367,29 @@ mod tests {
         assert_eq!(again["args"], json!({"shown": 3}));
         let (_, third) = Plan::of(&again).after_loss(&again, 4).unwrap();
         assert_eq!(third["args"], json!({"shown": 7}));
+    }
+
+    #[test]
+    fn a_plain_join_says_that_it_resumes_even_with_nothing_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {"harness": "grok"}}));
+        let (plan, again) = Plan::of(&b).after_loss(&b, 0).unwrap();
+        assert_eq!(plan, Plan::Listen { bounded: false });
+        assert_eq!(again["path"], json!(["channel", "join"]));
+        assert_eq!(again["args"], json!({"harness": "grok", "resuming": true}));
+        let (_, third) = plan.after_loss(&again, 2).unwrap();
+        assert_eq!(
+            third["args"],
+            json!({"harness": "grok", "resuming": true, "shown": 2})
+        );
+    }
+
+    #[test]
+    fn a_status_line_is_not_a_message_the_listener_has_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {}}));
+        let mut plan = Plan::of(&b);
+        let f = |v: Value| body(json!({"id": 1, "message": v}));
+        assert!(!plan.saw(&f(json!({"err": "Nothing unread. Listening"}))));
+        assert!(plan.saw(&f(json!({"line": "#3 bob: hi"}))));
     }
 
     #[test]

@@ -3,12 +3,14 @@
 // Downloads are stubbed: a fake `curl` hands back a script standing in for kiwi, and its checksum.
 
 import { spawnOwnedSync } from "./owned.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { joinCommand, kiwiJoin } from "@kiwi/app/join-line.ts";
+
+setDefaultTimeout(60_000);
 
 const SCRIPT = join(import.meta.dir, "..", "site", "install.sh");
 

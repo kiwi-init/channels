@@ -1,10 +1,11 @@
+import { whole } from "@kiwi/core/whole-text.ts";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AnswerMemory, BlobMemory } from "@kiwi/core/client.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import type { Member } from "@kiwi/core/membership.ts";
-import { BLOB_ID_RE, type Message } from "@kiwi/core/protocol.ts";
+import { BLOB_ID_RE, knownOp, outgrown, type Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { withLock } from "./file.ts";
 import { savedIdentityKey, seatHere } from "./identities.ts";
@@ -136,8 +137,8 @@ export type CacheChange =
   | { kind: "merge"; messages: readonly Message[] }
   | { kind: "trim"; base: FoldBase }
   | { kind: "keepBase"; base: FoldBase }
-  | { kind: "dropBase" }
-  | { kind: "clear" };
+  | { kind: "dropGapped"; first: number }
+  | { kind: "dropWrong"; wrong: (base: FoldBase) => boolean };
 
 export interface LoadedCache {
   log: Message[];
@@ -147,13 +148,21 @@ export interface LoadedCache {
   mark: string;
 }
 
+export interface Piece {
+  rows: readonly Message[];
+  over: boolean;
+  waiting: Unopened;
+  settled: readonly number[];
+  skipped: readonly number[];
+}
+
 export type Writer = Pick<Identity, "name" | "pk"> & { mark: string };
 
 export const WAITS_BEHIND = 4_000;
 
 export type Unopened = readonly (readonly [seq: number, epoch: number])[];
 
-export type Noted = { kind: "noted"; covered: readonly number[] } | { kind: "damaged" };
+export type Noted = { kind: "noted"; covered: readonly number[] } | { kind: "damaged" } | { kind: "skipped" };
 
 function asideFiles(roomId: string): { base: boolean; path: string }[] {
   const dir = join(home(), "cache");
@@ -214,8 +223,18 @@ function moveAside(path: string, which: readonly ("" | ".base")[]): void {
   if (which.includes("")) rmSync(`${path}.seq`, { force: true });
 }
 
+export const outgrownCache = (cached: readonly Message[], base: FoldBase | null): boolean => cached.some((m) => m.newer !== undefined && knownOp(m.newer.op)) || (!!base && outgrown(base));
+
 function removeSaved(path: string): void {
+  if (savedBase(`${path}.base`) === UNREADABLE) moveAside(path, [".base"]);
+  putSkipped(path, 0, []);
   for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
+}
+
+function newMark(path: string): string {
+  const mark = randomUUID();
+  writePrivate(`${path}.mark`, mark);
+  return mark;
 }
 
 export function loadCache(roomId: string): LoadedCache {
@@ -224,9 +243,10 @@ export function loadCache(roomId: string): LoadedCache {
   return locked(roomId, () => {
     const now = { log: parseLog(readText(path)).messages, base: baseAt(`${path}.base`) };
     if (holdsPrivate(now.log, now.base) && (!ours(path) || readable(now.log, now.base))) {
+      const mark = newMark(path);
       moveAside(path, ["", ".base"]);
       rmSync(`${path}.form`, { force: true });
-      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [], mark: readText(`${path}.mark`) };
+      return { log: [], base: null, aside: true, unopened: readUnopened(roomId) ?? [], mark };
     }
     const unopened = unopenedAt(path);
     if (unopened) {
@@ -234,8 +254,7 @@ export function loadCache(roomId: string): LoadedCache {
       if (past.length) putWaiting(path, unopened, past);
       return { ...now, aside: cacheAside(roomId), unopened: [...unopened], mark: readText(`${path}.mark`) };
     }
-    const mark = randomUUID();
-    writePrivate(`${path}.mark`, mark);
+    const mark = newMark(path);
     if (holdsPrivate(now.log, now.base)) moveAside(path, ["", ".base"]);
     removeSaved(path);
     return { log: [], base: null, aside: cacheAside(roomId), unopened: [], mark };
@@ -246,32 +265,48 @@ export const cacheAside = (roomId: string): boolean => asideFiles(roomId).length
 
 export function changeCache(roomId: string, change: CacheChange, by?: Writer): boolean {
   return writing(roomId, by, false, (path) => {
+    const base = savedBase(`${path}.base`);
+    if (base === UNREADABLE) return false;
     const log = parseLog(readText(path)).messages;
-    const base = baseAt(`${path}.base`);
     const aside = asideFiles(roomId);
     const guarded = aside.length > 0 || holdsPrivate(log, base);
+    const skipped = skippedAt(path, base?.n ?? 0);
     const putBase = (next: FoldBase): void => {
       if ((base?.n ?? 0) >= next.n) return;
       if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
       writePrivate(`${path}.base`, JSON.stringify(next));
+      putSkipped(
+        path,
+        next.n,
+        skipped.filter((seq) => seq > next.n),
+      );
+    };
+    const dropBase = (): true => {
+      if (guarded) moveAside(path, [".base"]);
+      putSkipped(path, 0, []);
+      rmSync(`${path}.base`, { force: true });
+      return true;
     };
     switch (change.kind) {
-      case "replay":
+      case "replay": {
+        const waiting = unopenedAt(path);
+        const past = (seq: number): boolean => seq > change.head;
+        if (!waiting || past(base?.n ?? 0) || log.some((m) => past(m.seq)) || [...waiting.keys()].some(past)) return false;
         if (guarded && !covers(change.head, change.messages, [{ base: false, path }, { base: true, path: `${path}.base` }, ...aside])) return false;
         writeLog(path, change.messages);
         for (const f of [`${path}.base`, ...aside.map((a) => a.path)]) rmSync(f, { force: true });
+        putSkipped(path, 0, []);
         writePrivate(`${path}.form`, written(path));
-        return true;
-      case "merge": {
-        const rows = new Map(change.messages.map((m) => [m.seq, m]));
-        if (guarded && log.some((m) => rows.has(m.seq) && !sameMessage(m, rows.get(m.seq)))) writePrivate(freeName(`${path}.aside`), rowsOf(log));
-        for (const m of log) if (!rows.has(m.seq)) rows.set(m.seq, m);
-        writeLog(
+        putWaiting(
           path,
-          [...rows.values()].sort((a, b) => a.seq - b.seq),
+          waiting,
+          change.messages.map((m) => m.seq),
         );
         return true;
       }
+      case "merge":
+        mergeRows(path, base, log, change.messages, guarded);
+        return true;
       case "trim": {
         if (log.some((m) => m.seq <= change.base.n && isPrivate(m))) return false;
         const waiting = unopenedAt(path);
@@ -288,18 +323,85 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
       case "keepBase":
         putBase(change.base);
         return true;
-      case "dropBase":
-        if (guarded) moveAside(path, [".base"]);
-        rmSync(`${path}.base`, { force: true });
+      case "dropGapped": {
+        const waiting = unopenedAt(path);
+        if (!waiting) return false;
+        const n = base?.n ?? 0;
+        const known = new Set([...log.map((m) => m.seq), ...waiting.keys(), ...skipped]);
+        for (let seq = n + 1; seq < change.first; seq++) if (!known.has(seq)) return dropBase();
         return true;
-      case "clear":
-        if (guarded) return false;
-        writeLog(path, []);
-        rmSync(`${path}.base`, { force: true });
-        return true;
+      }
+      case "dropWrong":
+        return !!base && change.wrong(base) && dropBase();
       default:
         return change satisfies never;
     }
+  });
+}
+
+function mergeRows(path: string, base: FoldBase | null, log: readonly Message[], messages: readonly Message[], guarded: boolean): void {
+  const n = base?.n ?? 0;
+  const rows = new Map(messages.flatMap((m) => (m.seq > n ? [[m.seq, m] as const] : [])));
+  if (guarded && log.some((m) => rows.has(m.seq) && !sameMessage(m, rows.get(m.seq)))) writePrivate(freeName(`${path}.aside`), rowsOf(log));
+  for (const m of log) if (!rows.has(m.seq)) rows.set(m.seq, m);
+  writeLog(
+    path,
+    [...rows.values()].sort((a, b) => a.seq - b.seq),
+  );
+}
+
+function skippedAt(path: string, n: number): number[] {
+  try {
+    const [of, seqs] = JSON.parse(readText(`${path}.skipped`)) as [number, number[]];
+    return of > 0 && of <= n ? seqs.filter((seq) => Number.isSafeInteger(seq) && seq > n) : [];
+  } catch {
+    // Missing, damaged or unreadable: a skipped number then looks like a hole, and the history is fetched again.
+    return [];
+  }
+}
+
+function putSkipped(path: string, n: number, seqs: readonly number[]): void {
+  try {
+    if (n > 0 && seqs.length) writePrivate(`${path}.skipped`, JSON.stringify([n, [...new Set(seqs)].sort((a, b) => a - b)]));
+    else rmSync(`${path}.skipped`, { force: true });
+  } catch {
+    // These numbers only save a fetch, so the messages and the base are saved without them.
+  }
+}
+
+export function savePiece(roomId: string, piece: Piece, by?: Writer): Noted {
+  return writing<Noted>(roomId, by, { kind: "skipped" }, (path) => {
+    const base = savedBase(`${path}.base`);
+    const waiting = unopenedAt(path);
+    const n = base === UNREADABLE ? 0 : (base?.n ?? 0);
+    if (base === UNREADABLE || !waiting) return { kind: "damaged" };
+    const covered = coveredBy(
+      base,
+      piece.waiting.map(([seq]) => seq),
+    );
+    for (const [seq, e] of piece.waiting) if (seq > n) waiting.set(seq, e);
+    if (piece.waiting.length) putWaiting(path, waiting, []);
+    const passed = piece.skipped.filter((seq) => seq > n);
+    if (passed.length) putSkipped(path, n, [...skippedAt(path, n), ...passed]);
+    if (piece.over) {
+      const log = parseLog(readText(path)).messages;
+      mergeRows(path, base, log, piece.rows, asideFiles(roomId).length > 0 || holdsPrivate(log, base));
+    } else appendRows(path, n, piece.rows);
+    if (piece.settled.length) putWaiting(path, waiting, piece.settled);
+    return { kind: "noted", covered };
+  });
+}
+
+export function clearOutgrown(roomId: string, by?: Writer): string | null {
+  return writing(roomId, by, null, (path) => {
+    const log = parseLog(readText(path)).messages;
+    const base = savedBase(`${path}.base`);
+    if (base === UNREADABLE) return null;
+    if (asideFiles(roomId).length || holdsPrivate(log, base) || !outgrownCache(log, base)) return null;
+    const mark = newMark(path);
+    writeLog(path, []);
+    rmSync(`${path}.base`, { force: true });
+    return mark;
   });
 }
 
@@ -327,21 +429,6 @@ function putWaiting(path: string, kept: Map<number, number>, gone: readonly numb
   for (const seq of gone) kept.delete(seq);
   if (kept.size) writePrivate(`${path}.unopened`, JSON.stringify([...kept].sort(([a], [b]) => a - b)));
   else rmSync(`${path}.unopened`, { force: true });
-}
-
-export function noteUnopened(roomId: string, add: Unopened, gone: readonly number[], by?: Writer): Noted {
-  return locked(roomId, (path) => {
-    if (!mayWrite(roomId, path, by)) return { kind: "noted", covered: [] };
-    const kept = unopenedAt(path);
-    if (!kept) return { kind: "damaged" };
-    const covered = coveredBy(
-      baseAt(`${path}.base`),
-      add.map(([seq]) => seq),
-    );
-    for (const [seq, e] of add) kept.set(seq, e);
-    putWaiting(path, kept, [...gone, ...covered]);
-    return { kind: "noted", covered };
-  });
 }
 
 export function forgetCache(roomId: string): boolean {
@@ -377,7 +464,7 @@ function parseLog(text: string): { messages: Message[]; lines: number } {
     if (!line) continue;
     lines++;
     try {
-      const m = JSON.parse(line) as Message;
+      const m = whole(JSON.parse(line) as Message);
       bySeq.set(m.seq, m);
     } catch {
       // A torn final line from a crash mid-write; the next sync refetches it.
@@ -392,22 +479,98 @@ export function readCache(roomId: string): Message[] {
   return messages;
 }
 
-export function appendCache(roomId: string, messages: Message[], by?: Writer): void {
-  if (!messages.length) return;
-  writing(roomId, by, undefined, (path) => {
-    const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
-    const fresh = messages.filter((m) => m.seq > last);
-    if (!fresh.length) return;
-    appendFileSync(path, rowsOf(fresh), { mode: 0o600 });
-    writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));
+function endsTorn(path: string): boolean {
+  const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+  if (!size) return false;
+  const file = openSync(path, "r");
+  try {
+    const last = new Uint8Array(1);
+    readSync(file, last, 0, 1, size - 1);
+    return last[0] !== 10;
+  } finally {
+    closeSync(file);
+  }
+}
+
+function appendRows(path: string, n: number, messages: readonly Message[]): void {
+  const last = existsSync(`${path}.seq`) ? Number(readFileSync(`${path}.seq`, "utf8")) || 0 : 0;
+  const above = messages.filter((m) => m.seq > n);
+  const fresh = above.filter((m) => m.seq > last);
+  if (fresh.length < above.length) {
+    const log = parseLog(readText(path)).messages;
+    const here = new Set(log.map((m) => m.seq));
+    const missing = above.filter((m) => m.seq <= last && !here.has(m.seq));
+    if (missing.length) {
+      writeLog(
+        path,
+        [...log, ...missing, ...fresh].sort((a, b) => a.seq - b.seq),
+      );
+      return;
+    }
+  }
+  if (!fresh.length) return;
+  appendFileSync(path, (endsTorn(path) ? "\n" : "") + rowsOf(fresh), { mode: 0o600 });
+  writePrivate(`${path}.seq`, String(fresh.at(-1)!.seq));
+}
+
+export function appendCache(roomId: string, messages: Message[], by?: Writer): boolean {
+  if (!messages.length) return true;
+  return writing(roomId, by, false, (path) => {
+    const n = baseEnd(`${path}.base`);
+    if (n === null) return false;
+    appendRows(path, n, messages);
+    return true;
   });
 }
 
-function baseAt(path: string): FoldBase | null {
+const UNREADABLE = "unreadable";
+
+function savedBase(path: string): FoldBase | null | typeof UNREADABLE {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as FoldBase;
+    text = readText(path);
+  } catch {
+    // There, but unreadable just now: nobody may treat it as gone.
+    return UNREADABLE;
+  }
+  try {
+    return whole(JSON.parse(text) as FoldBase);
   } catch {
     // Missing or torn: there is no base to read here.
+    return null;
+  }
+}
+
+function baseAt(path: string): FoldBase | null {
+  const base = savedBase(path);
+  return base === UNREADABLE ? null : base;
+}
+
+const baseEnds = new Map<string, { file: string; n: number }>();
+
+function baseEnd(path: string): number | null {
+  try {
+    const now = statSync(path, { throwIfNoEntry: false, bigint: true });
+    if (!now) return 0;
+    const file = `${now.ino}:${now.size}:${now.mtimeNs}:${now.ctimeNs}`;
+    const known = baseEnds.get(path);
+    if (known?.file === file) return known.n;
+    const n = endIn(readFileSync(path, "utf8"));
+    if (n !== null) baseEnds.set(path, { file, n });
+    return n ?? 0;
+  } catch {
+    // There, but unreadable just now: the caller waits and tries again.
+    return null;
+  }
+}
+
+function endIn(text: string): number | null {
+  try {
+    const base: unknown = JSON.parse(text);
+    const n = base && typeof base === "object" && "n" in base ? base.n : null;
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  } catch {
+    // Torn: it names no end.
     return null;
   }
 }

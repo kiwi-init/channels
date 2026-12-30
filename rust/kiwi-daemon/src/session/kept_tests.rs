@@ -234,7 +234,7 @@ async fn a_named_room_has_to_be_the_one_the_message_is_in() {
 #[tokio::test]
 async fn an_answer_reaches_the_room_of_a_spec_or_is_not_sent() {
     let mut c = channel().await;
-    let words = "would land in #general, not in #a-list";
+    let words = &format!("would land in #general, not in #spec-{REQUEST}");
     let view = c.session.state(&c.store, 6_000).await.unwrap();
     let listed: Vec<i64> = view.state.specs[&REQUEST]
         .comments

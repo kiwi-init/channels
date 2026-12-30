@@ -23,6 +23,19 @@ describe("toasts (T1000)", () => {
     expect(kept([], { id: 1, text: "Marked read", tone: "info", action: { label: "Undo", run } })[0]?.action?.label).toBe("Undo")
   })
 
+  const held = (id: number, key: string, text = "Removed a/one"): Toast => ({ id, text, tone: "info", action: { label: "Undo", run: () => {}, lasts: { key, until: () => () => {} } } })
+
+  test("the same words for two held changes stay two toasts, and one held again replaces its own", () => {
+    expect(ids(kept([held(1, "repo:c")], held(2, "repo:d")))).toEqual([1, 2])
+    expect(ids(kept([held(1, "repo:c"), held(2, "repo:d")], held(3, "repo:c", "Removed a/two")))).toEqual([2, 3])
+    expect(ids(kept([held(1, "repo:c")], info(2, "Removed a/one")))).toEqual([1, 2])
+  })
+
+  test("a toast whose change is still held is never pushed out", () => {
+    expect(ids(kept([held(1, "a"), error(2), info(3)], info(4)))).toEqual([1, 2, 4])
+    expect(ids(kept([held(1, "a"), held(2, "b"), held(3, "c")], held(4, "d")))).toEqual([1, 2, 3, 4])
+  })
+
   test("a new toast still shows when three errors wait: the oldest error goes", () => {
     expect(ids(kept([error(1), error(2), error(3)], info(4)))).toEqual([2, 3, 4])
   })

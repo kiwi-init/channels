@@ -2,7 +2,7 @@
 
 use crate::kind::HarnessKind;
 use crate::protocol::{Harness, Out, Turns, obj, parse, s, tool_summary};
-use crate::spec::{AgentEvent, Capabilities, Permission, SessionSpec};
+use crate::spec::{AgentEvent, Capabilities, Permission, Said, SessionSpec};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -53,7 +53,7 @@ pub struct Pi {
 impl Pi {
     pub fn new(spec: &SessionSpec) -> Self {
         let mut turns = Turns::default();
-        turns.push(&spec.brief);
+        turns.push(spec.first());
         Pi {
             spec: spec.clone(),
             turns,
@@ -103,7 +103,7 @@ impl Pi {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(text) = self.turns.take() {
+        if let Some(Said { text, .. }) = self.turns.take() {
             let mut cmd = Map::new();
             cmd.insert("type".into(), json!("prompt"));
             cmd.insert("message".into(), json!(text));

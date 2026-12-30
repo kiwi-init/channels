@@ -15,6 +15,7 @@ use kiwi_core::mover::channel_owner;
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::tasks::task_id;
 use kiwi_core::state::types::MergeMethod;
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::json;
 use std::collections::HashSet;
@@ -60,6 +61,7 @@ async fn merge(repo: &str, number: i64, method: MergeMethod, head: &str) -> (boo
     let flag = format!("--{}", method.as_str());
     let out = tokio::task::spawn_blocking(move || {
         std::process::Command::new("gh")
+            .quiet()
             .args([
                 "pr",
                 "merge",

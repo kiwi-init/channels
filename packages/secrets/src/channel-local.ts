@@ -70,6 +70,26 @@ export function localOps(): ChannelOps {
       writeLocal({ channels: withAccess(seats(), code, pk, access) });
     },
     forget: async (code) => void writeLocal({ channels: seats().filter((c) => c.code !== code) }),
+    settle: async (code, how) => {
+      const { settleSeat } = await import("../../../desktop/src/seats.ts");
+      const channels = settleSeat(seats(), code, how, relayUrl());
+      if (channels) writeLocal({ channels });
+      return !!channels;
+    },
+    aside: {
+      put: async (code) => {
+        const { putAside } = await import("../../../desktop/src/seats.ts");
+        writeLocal(putAside(readLocal(), code, relayUrl()));
+      },
+      back: async (code) => {
+        const { takeBack } = await import("../../../desktop/src/seats.ts");
+        writeLocal(takeBack(readLocal(), code, relayUrl()));
+      },
+      closing: async (code, on) => {
+        const { withClosing } = await import("../../../desktop/src/seats.ts");
+        writeLocal({ channels: withClosing(seats(), code, on) });
+      },
+    },
     prove: async (code, memberPk) => {
       const p = readLocal().person;
       return p ? { person: await personClaimFor(p, code, memberPk) } : null;
@@ -80,5 +100,6 @@ export function localOps(): ChannelOps {
     budget,
   });
   void keyring.finishCreating().catch(() => {});
+  void keyring.settleClosing().catch(() => {});
   return keyring;
 }

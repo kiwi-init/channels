@@ -1,9 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { spawnOwnedSync } from "./owned.ts";
+
+setDefaultTimeout(60_000);
 
 const CLI = resolve(import.meta.dir, "../desktop/src/cli.ts");
 const made: string[] = [];

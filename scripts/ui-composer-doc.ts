@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, newChannel, say, SEND } from "./perf-ui.ts";
+import { composer, newChannel, newChat, openApp, say, SEND, switchTo } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
-  console.log(`The composer in a thread doc keeps what writing in the doc had (T5115). In a fresh channel's #general:
+  console.log(`The composer in a thread doc keeps what writing in the doc had (T5115). In a fresh channel's chat:
 refused sends that come back late and out of order never overwrite the draft being typed and wait in the stash, and one
 refused into an empty composer comes back with its image; a PDF goes out as a file of its line; Edit and ↑ open your
 line in the composer, Esc or leaving puts the draft back and saving changes the line in place; a pasted image goes out with its
@@ -86,29 +86,18 @@ interface Line {
 
 const lineOf = (page: Page, want: string): Promise<Line> =>
   page.evaluate((w) => {
-    const rows = [...document.querySelectorAll<HTMLElement>(".main article.msg, .main .thread-doc section.blk:not(.is-hidden)")].filter(
+    const rows = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg, .v2-main .thread-doc section.blk:not(.is-hidden)")].filter(
       (r) => r.getClientRects().length > 0 && r.innerText.includes(w),
     );
     const last = rows.at(-1);
     return { rows: rows.length, images: last?.querySelectorAll("img").length ?? 0, text: last?.innerText ?? "" };
   }, want);
 
-async function switchTo(page: Page, name: string): Promise<void> {
-  await page.evaluate((title) => {
-    const tile = [...document.querySelectorAll<HTMLElement>('nav[aria-label="Channels"] button.tile')].find((b) => (b.getAttribute("aria-label") ?? "").split(",")[0] === title);
-    if (!tile) throw new Error(`no ${title} tile in the rail`);
-    tile.click();
-  }, name);
-  await page.waitForFunction((title) => document.querySelector('nav[aria-label="Channels"] button.tile[aria-current="page"]')?.getAttribute("aria-label")?.split(",")[0] === title, name, {
-    timeout: 15000,
-  });
-}
-
 async function refusals(page: Page): Promise<void> {
   const area = composer(page);
-  const files = page.locator(".main .composer .compose-file");
+  const files = page.locator(".v2-main .composer .compose-file");
   await say(page, "the doc opens with this line");
-  const first = page.locator(".main article.msg", { hasText: "the doc opens with this line" }).last();
+  const first = page.locator(".v2-main article.msg", { hasText: "the doc opens with this line" }).last();
   await first.waitFor({ timeout: 15000 });
   await first.locator(".msg-body").hover();
   await first.getByRole("button", { name: "Edit" }).waitFor({ timeout: 15000 });
@@ -134,12 +123,12 @@ async function refusals(page: Page): Promise<void> {
   const value = await area.inputValue();
   check("refusals that come back late and out of order never overwrite the draft being typed", value === "C, being typed" ? null : `the composer holds ${JSON.stringify(value)}`);
   const chip = await page
-    .locator(".main .composer .stash-chip")
+    .locator(".v2-main .composer .stash-chip")
     .innerText()
     .catch(() => "no stash chip");
   check("both refused lines wait in the stash", /2\s*stashed/.test(chip) ? null : `the stash chip says ${JSON.stringify(chip)}`);
   const hint = await page
-    .locator(".main .compose-hint")
+    .locator(".v2-main .compose-hint")
     .innerText()
     .catch(() => "");
   check("the stash cue says the refused line's image didn't fit", hint.includes("didn't fit") ? null : `the cue says ${JSON.stringify(hint)}`);
@@ -172,9 +161,9 @@ async function refusals(page: Page): Promise<void> {
 
 async function pdf(page: Page): Promise<void> {
   await page
-    .locator(".main .composer input[type=file]")
+    .locator(".v2-main .composer input[type=file]")
     .setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n") });
-  const chip = page.locator(".main .composer .compose-file", { hasText: "notes.pdf" });
+  const chip = page.locator(".v2-main .composer .compose-file", { hasText: "notes.pdf" });
   const taken = await chip.waitFor({ timeout: 10000 }).then(
     () => true,
     () => false,
@@ -189,9 +178,9 @@ async function pdf(page: Page): Promise<void> {
 
 async function edits(page: Page): Promise<void> {
   const area = composer(page);
-  const editor = page.locator(".main").getByRole("textbox", { name: "Edit message" });
+  const editor = page.locator(".v2-main").getByRole("textbox", { name: "Edit message" });
   await say(page, "edit me once");
-  const row = page.locator(".main article.msg", { hasText: "edit me once" }).last();
+  const row = page.locator(".v2-main article.msg", { hasText: "edit me once" }).last();
   await row.waitFor({ timeout: 15000 });
   await area.fill("a half-typed draft");
   await row.locator(".msg-body").hover();
@@ -210,7 +199,7 @@ async function edits(page: Page): Promise<void> {
   await row.getByRole("button", { name: "Edit" }).click();
   await editor.waitFor({ timeout: 5000 }).catch(() => {});
   await switchTo(page, "away");
-  const elsewhere = await page.locator(".main").getByRole("textbox", { name: "Edit message" }).count();
+  const elsewhere = await page.locator(".v2-main").getByRole("textbox", { name: "Edit message" }).count();
   await switchTo(page, "composer");
   await composer(page).waitFor({ timeout: 30000 });
   const home = await area.inputValue();
@@ -239,7 +228,7 @@ async function pasted(page: Page): Promise<void> {
     };
   }, READ_MS);
   const area = composer(page);
-  const files = page.locator(".main .composer .compose-file");
+  const files = page.locator(".v2-main .composer .compose-file");
   const scenario = async (what: string, text: string, steps: () => Promise<void>): Promise<void> => {
     await area.click();
     await steps();
@@ -294,7 +283,7 @@ async function slashMenu(page: Page): Promise<void> {
     await area.fill("");
     await area.click();
     await page.keyboard.type("/");
-    const menu = page.locator('.main ul.mentions[aria-label="Commands"]');
+    const menu = page.locator('.v2-main ul.mentions[aria-label="Commands"]');
     const open = await menu.waitFor({ timeout: 5000 }).then(
       () => true,
       () => false,
@@ -320,12 +309,12 @@ async function sendOverMenu(): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   try {
     const page = await context.newPage();
-    await page.goto(`${BASE}?shot=channel`);
+    await page.goto(`${BASE}?shot=channel&v2=1`);
     const area = composer(page);
     await area.waitFor({ timeout: 30000 });
     await area.click();
     await page.keyboard.type("ping @");
-    const people = page.locator('.main ul.mentions[aria-label="People"]');
+    const people = page.locator('.v2-main ul.mentions[aria-label="People"]');
     const open = await people.waitFor({ timeout: 5000 }).then(
       () => true,
       () => false,
@@ -366,10 +355,9 @@ try {
   const page = await context.newPage();
   const errors: string[] = [];
   await pageErrors(page, (e) => errors.push(e));
-  await page.goto(BASE);
-  await firstRun(page);
-  await newChannel(page, "away");
-  await newChannel(page, "composer");
+  await openApp(page, BASE);
+  await newChannel(page, "away", data);
+  await newChat(page, "composer", data);
   await refusals(page);
   await edits(page);
   await pdf(page);

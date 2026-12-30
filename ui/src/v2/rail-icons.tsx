@@ -10,17 +10,17 @@ import { Avatar, cx } from "~/kit/bits"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { showMenu } from "~/kit/menu-open"
-import { useNow } from "~/kit/time"
+import { useElapsedNow } from "~/kit/time"
 import { useDoingNow } from "~/live/doing-now"
 import type { Channel, Person } from "~/model"
-import { sameWhere, useAct, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useGo, useNav, useGoToType } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { openAsks } from "~/needs/open"
 import { personGo } from "~/person-go"
 import { shownAgents } from "~/v2/agents"
 import { agentGo } from "~/v2/lead-place"
 import { lineOf, tally } from "~/v2/lead-state"
-import { nowLine } from "~/v2/now-line"
+import { busySince, nowLine } from "~/v2/now-line"
 import { specGroupsOf } from "~/v2/parts"
 import { githubOf, humansOf, presenceWord, showsPeople } from "~/v2/people"
 
@@ -148,10 +148,12 @@ const AGE_TICK_MS = 30_000
 
 function AgentIcon({ channel, person, doing }: { channel: Channel; person: Person; doing?: AgentDoing | undefined }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
-  const now = useNow(tickOf(person) ?? AGE_TICK_MS)
   const state = stateIn(channel, person)
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(person, doing), busy, tickOf(person) ?? AGE_TICK_MS)
   const at = nowLine(state, person, doing, now)
   const off = state.kind === "ended" || person.presence === "offline"
   const target = agentGo(channel, person.name)
@@ -166,7 +168,7 @@ function AgentIcon({ channel, person, doing }: { channel: Channel; person: Perso
       current={!!where && nav.tab === "chat" && sameWhere(nav.where, where)}
       count={unread}
       mark={at.trouble ? "trouble" : off ? "off" : at.busy ? "working" : undefined}
-      onClick={() => go(target)}
+      onClick={() => goToType(channel.code, target)}
       onContextMenu={(e) =>
         showMenu(e, shown(person), (x) => [unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, direct) }] : [], x.personItems({ channel, go }, person)])
       }
@@ -178,6 +180,7 @@ function AgentIcon({ channel, person, doing }: { channel: Channel; person: Perso
 
 function PersonIcon({ channel, person }: { channel: Channel; person: Person }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const target = personGo(channel, person.name)
@@ -189,7 +192,7 @@ function PersonIcon({ channel, person }: { channel: Channel; person: Person }) {
       line={said(person.you ? t("shell.sidebar.you") : presenceWord(person), unreadLine(unread))}
       current={!!where && nav.tab === "chat" && sameWhere(nav.where, where)}
       count={unread}
-      onClick={() => go(target)}
+      onClick={() => goToType(channel.code, target)}
       onContextMenu={(e) =>
         showMenu(e, shown(person), (x) => [
           unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],

@@ -108,7 +108,7 @@ const ask = (from: Identity, m: Identity) => call(from, m, "POST", `${base(m)}/i
 const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
 
 describe("a computer registered with its person's device list", () => {
-  test("takes asks from the person key and their approving desktops, and from nobody else", async () => {
+  test("takes asks from the person key and their approving desktops, and from no phone or stranger", async () => {
     const p = await people();
     expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(204);
     expect((await ask(p.person, p.box)).status).toBe(202);
@@ -116,8 +116,19 @@ describe("a computer registered with its person's device list", () => {
     expect((await ask(p.laptop, p.box)).status).toBe(202);
     expect((await call(p.laptop, p.box, "GET", base(p.box))).status).toBe(200);
     expect((await ask(p.phone, p.box)).status).toBe(403);
-    expect((await ask(p.other, p.box)).status).toBe(403);
     expect((await ask(await key("stranger"), p.box)).status).toBe(403);
+  });
+
+  test("takes asks from the person's other listed computers until they are removed, and lets them do nothing else", async () => {
+    const p = await people();
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(204);
+    expect((await ask(p.other, p.box)).status).toBe(202);
+    expect((await call(p.other, p.box, "GET", base(p.box))).status).toBe(403);
+    expect((await call(p.other, p.box, "GET", `${base(p.box)}/inbox`)).status).toBe(403);
+    expect((await call(p.other, p.box, "DELETE", base(p.box))).status).toBe(403);
+    const later = await grow(p.links, p.desk, { op: "revoke", device: p.other.pk });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: later })).status).toBe(204);
+    expect((await ask(p.other, p.box)).status).toBe(403);
   });
 
   test("is bound to the list's person with the label the list gave it", async () => {
@@ -265,7 +276,7 @@ describe("the account telling its computers", () => {
     expect((await ask(p.desk, old)).status).toBe(202);
     expect((await ask(p.laptop, old)).status).toBe(202);
     expect((await ask(p.phone, old)).status).toBe(403);
-    expect((await ask(p.box, old)).status).toBe(403);
+    expect((await ask(p.box, old)).status).toBe(202);
     const again = await call(old, old, "PUT", base(old), { cert });
     expect(again.status).toBe(200);
     expect(((await again.json()) as { links: unknown[] }).links).toEqual(named);

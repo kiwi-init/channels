@@ -10,7 +10,8 @@ const flag = (name: string): string | undefined => {
 
 if (process.argv.includes("--help")) {
   console.log(`Opens each of v2's sheets and dialogs on the demo (no relay) and checks how they close: Escape closes the one
-on top and nothing under it, a press on the backdrop closes it unless a name is typed in it, and nothing throws.
+on top and nothing under it, a press on the backdrop closes it unless a name is typed in it, and nothing throws. Then
+it runs ui-v2-undo.ts and ui-v2-crash.ts on the same build.
 
   bun scripts/ui-v2-escape.ts --dist ui/dist         SMOKE_CHROMIUM=<path> to use another Chromium`);
   process.exit(0);
@@ -158,3 +159,6 @@ if (fails.length) {
   process.exit(1);
 }
 console.log("\nv2 Escape check passed");
+
+await import("./ui-v2-undo.ts");
+await import("./ui-v2-crash.ts");

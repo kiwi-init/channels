@@ -137,8 +137,6 @@ export default {
   "chat.doc.editor.cancel.reply.esc": "Cancelar resposta (Esc)",
   "chat.doc.editor.kind.tool": "ferramenta",
   "chat.doc.editor.kind.comment": "comentário",
-  "chat.doc.editor.people": "Pessoas",
-  "chat.doc.editor.commands": "Comandos",
   "chat.doc.editor.write.to": "Escreva para {place}",
   "chat.doc.editor.write.in": "Escreva em {place}",
   "chat.doc.editor.placeholder": "{prompt} · {keys} envia",

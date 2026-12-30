@@ -318,7 +318,7 @@ describe("a log written under the ship gate folds to the same end (#3930 §6)", 
     const kept = baseAt(c.log, c.log.length);
     const older: FoldBase = {
       ...kept,
-      rules: FOLD_RULES - 1,
+      rules: 27,
       merges: "people",
       tasks: kept.tasks.map((x) => ({ ...x, then: "merge", landed: { key: "k" }, ...(x.run ? { run: { ...x.run, blind: true, reportedStart: at(1) } } : {}) })),
     } as FoldBase;

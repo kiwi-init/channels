@@ -80,8 +80,14 @@ export interface GithubRun {
   conclusion?: string;
 }
 
+export interface MergedBefore {
+  repo: string;
+  numbers: number[];
+}
+
 export interface GithubState {
   prs: Map<string, GithubPr>;
+  mergedBefore?: ReadonlySet<string>;
   checks: Map<string, Map<string, GithubCheck>>;
   issues: Map<string, GithubIssue>;
   rules: Map<string, GithubRules>;
@@ -98,6 +104,24 @@ const MAX_SHAS = 300;
 const MAX_RUNS = 500;
 
 export const prKey = (repo: string, number: number): string => `${repo.toLowerCase()}#${number}`;
+export const mergedBeforeFrom = (kept: readonly MergedBefore[]): Set<string> => new Set(kept.flatMap(({ repo, numbers }) => numbers.map((n) => prKey(repo, n))));
+
+export function mergedBeforeOf(g: Frozen<GithubState>, keeps: (key: string, pr: Frozen<GithubPr>) => boolean): MergedBefore[] {
+  const repos = new Map<string, number[]>();
+  const left = new Set(
+    [...(g.mergedBefore ?? []), ...g.prs.keys()].filter((key) => {
+      const pr = g.prs.get(key);
+      return !pr || !keeps(key, pr);
+    }),
+  );
+  for (const key of left) {
+    const split = key.lastIndexOf("#");
+    const repo = key.slice(0, split);
+    repos.set(repo, [...(repos.get(repo) ?? []), Number(key.slice(split + 1))]);
+  }
+  return [...repos].map(([repo, numbers]) => ({ repo, numbers: numbers.sort((a, b) => a - b) })).sort((a, b) => (a.repo < b.repo ? -1 : 1));
+}
+
 export const shaKey = (repo: string, sha: string): string => `${repo.toLowerCase()}@${sha}`;
 export const runKey = (repo: string, run: number): string => `${repo.toLowerCase()}/${run}`;
 
@@ -167,13 +191,15 @@ export function succeededBy(check: Frozen<GithubCheck>, run: number, x: number):
 
 const stalePr = (i: GithubNote, was: GithubPr | undefined): boolean => (was?.state === "merged" && !i.merged) || older(i, was);
 
+const reopensMerged = (g: Frozen<GithubState>, i: GithubNote, key: string): boolean => !i.merged && !!g.mergedBefore?.has(key);
+
 export function applyGithub(g: GithubState, items: readonly GithubNote[], seq: number): void {
   for (const i of items) {
     addRun(g, i, seq);
     if (i.event === "pull_request" && i.number) {
       const key = prKey(i.repo, i.number);
       const was = g.prs.get(key);
-      if (stalePr(i, was)) continue;
+      if (stalePr(i, was) || reopensMerged(g, i, key)) continue;
       const state = i.merged ? "merged" : i.state === "closed" ? "closed" : i.state === "open" ? "open" : (was?.state ?? "open");
       const happened = i.happened ?? was?.happened;
       const mergedAt = i.merged ? (i.happened ?? was?.mergedAt) : undefined;
@@ -251,8 +277,9 @@ export function applyGithub(g: GithubState, items: readonly GithubNote[], seq: n
 export function githubNews(g: Frozen<GithubState>, notes: readonly GithubNote[]): GithubNote[] {
   return notes.filter((i) => {
     if (i.event === "pull_request" && i.number) {
-      const was = g.prs.get(prKey(i.repo, i.number));
-      if (stalePr(i, was)) return false;
+      const key = prKey(i.repo, i.number);
+      const was = g.prs.get(key);
+      if (stalePr(i, was) || reopensMerged(g, i, key)) return false;
       const state = i.merged ? "merged" : i.state === "closed" ? "closed" : "open";
       return !was || was.state !== state || (!!i.title && was.title !== i.title) || (state === "open" && !!i.sha && was.sha !== i.sha);
     }

@@ -29,6 +29,7 @@ import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { motionOk } from "~/kit/motion"
 import { UNDO_HOLD_MS } from "~/kit/hold"
+import { useStillHere } from "~/kit/still-here"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { spawnChoices } from "~/live/harness-rows"
@@ -40,7 +41,10 @@ import { lineOf } from "~/v2/lead-state"
 import { rankMove } from "~/v2/arrows"
 import type { Chosen } from "~/v2/model-pick"
 import { RoleTune } from "~/v2/role-tune"
-import { customRoles, makeUndo, type Undoable } from "~/v2/route-undo"
+import { customRoles, makeUndo, stillOurs, type Undoable } from "~/v2/route-undo"
+import { NEW_ROLE, type NewRole, newRoles, type Part, saveRole, theirs } from "~/v2/role-draft"
+import { factNow, factSeen } from "~/v2/unsaved-sections"
+import { DraftMoved } from "~/v2/draft-moved"
 import { areasFrom, freeName, isSentence, nameFrom, roleSlug, suggestedRoles } from "~/v2/role-words"
 
 type RoleName = string
@@ -159,6 +163,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const [undoShown, setUndoShown] = useState<Undoable | null>(null)
   const [undo] = useState(() => makeUndo(UNDO_HOLD_MS, setUndoShown))
   useEffect(() => () => undo.drop(), [undo])
+  const here = useStillHere()
   const write = (key: string, text: string | null, label: string) => {
     const was = facts.get(key)?.value ?? null
     if (text === was) return
@@ -185,7 +190,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     const entry = undo.undo()
     if (!entry) return
     haptic("levelChange")
-    for (const { key, was } of [entry, ...(entry.also ?? [])]) {
+    for (const { key, was } of stillOurs(entry, (key) => factNow(channel.code, key))) {
       if (was === null) app.actions.clearFact(channel.code, key)
       else app.actions.setFact(channel.code, key, was)
     }
@@ -237,16 +242,27 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       role,
       modelsOf(role).map((m) => (m.harness === harness ? { harness, ...(m.max ? { max: m.max } : {}), ...next } : m))
     )
+  const roleParts = (name: string, brief: string, areas: readonly string[]): Part[] => [
+    { key: `${ROLE_FACT}${name}`, text: rolePrefText({ harness: base }), once: true },
+    { key: `${BRIEF_FACT}${name}`, text: readBrief(brief) || null },
+    { key: `${AREA_FACT}${name}`, text: areas.join(" ") || null },
+  ]
   const addRole = (name: string, brief: string, areas: readonly string[]) => {
     haptic("generic")
-    writeMany(
-      [
-        { key: `${ROLE_FACT}${name}`, text: rolePrefText({ harness: base }) },
-        { key: `${BRIEF_FACT}${name}`, text: readBrief(brief) || null },
-        { key: `${AREA_FACT}${name}`, text: areas.join(" ") || null },
-      ],
-      t("v2.route.role.added", { role: roleWord(name) })
-    )
+    writeMany(roleParts(name, brief, areas), t("v2.route.role.added", { role: roleWord(name) }))
+    setPicked(name)
+  }
+  const saveNewRole = async (draft: NewRole, name: string, parts: readonly Part[]) => {
+    haptic("generic")
+    const { code } = channel
+    const wrote = await saveRole(code, draft, name, parts, {
+      now: (key) => factNow(code, key),
+      seen: (key, text) => factSeen(code, key, text),
+      put: (key, text) => (text === null ? app.actions.clearFact(code, key) : app.actions.setFact(code, key, text)),
+    })
+    if (!wrote || !here.current) return
+    const [first, ...rest] = [...wrote].flatMap(([key, { text, was }]) => (text === was ? [] : [{ key, was, put: text }]))
+    if (first) undo.note(first.key, first.was, t("v2.route.role.added", { role: roleWord(name) }), rest, first.put)
     setPicked(name)
   }
   const removeRole = (name: string) => {
@@ -317,7 +333,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const still = !motionOk()
   const step = (now: number) => {
     const g = live.current
-    if (!g) return
+    if (!g || live.current !== g) return
     const dt = Math.min(2, (now - (g.last || now - 16.7)) / 16.7)
     g.last = now
     const r = g.over ? spots.current.find((x) => x.role === g.over) : undefined
@@ -341,12 +357,22 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     g.rot += (tilt - g.rot) * Math.min(1, 0.3 * dt)
     const el = ghost.current
     if (el) el.style.transform = `translate3d(${g.gx.toFixed(1)}px, ${g.gy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${g.rot.toFixed(2)}deg) scale(${g.s.toFixed(3)})`
+    if (live.current !== g) return
     g.frame = requestAnimationFrame(step)
   }
-  useEffect(() => () => cancelAnimationFrame(live.current?.frame ?? 0), [])
+  useEffect(
+    () => () => {
+      const g = live.current
+      live.current = null
+      if (g) cancelAnimationFrame(g.frame)
+    },
+    []
+  )
   const grab = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("select, button.v2-hand-x")) return
+    const grip = e.currentTarget as HTMLElement | null
     holdStill(e)
+    grip?.addEventListener("lostpointercapture", () => stop(), { once: true })
     measure()
     const box = hand.current!.getBoundingClientRect()
     const x = e.clientX - box.left
@@ -376,7 +402,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       setCard({ id: g.id, from: g.from, over, at })
     }
   }
-  const end = (): Live | null => {
+  const stop = (): Live | null => {
     const g = live.current
     live.current = null
     if (g) cancelAnimationFrame(g.frame)
@@ -390,14 +416,14 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       e.preventDefault()
       e.stopImmediatePropagation()
       haptic("alignment")
-      end()
+      stop()
     }
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
   }, [dragging])
   const [landed, setLanded] = useState<string | null>(null)
   const drop = () => {
-    const g = end()
+    const g = stop()
     if (!g) return
     const target = byId.get(g.id)
     if (!target) return
@@ -442,7 +468,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const fan = (i: number, n: number): CSSProperties => {
     const o = i - (n - 1) / 2
     const tilt = Math.min(3, 20 / Math.max(n, 1))
-    return { "--n": Math.max(n, 2), "--tilt": `${(o * tilt).toFixed(2)}deg`, "--drop": `${((o * o * tilt) / 3).toFixed(1)}px`, zIndex: i + 1 } as CSSProperties
+    return { "--n": Math.max(n, 2), "--tilt": `${(o * tilt).toFixed(2)}deg`, "--drop": `${((o * o * tilt) / 3).toFixed(1)}px`, "--card-z": i + 1 } as CSSProperties
   }
   const cardMeta = (target: Target): string => {
     if (target.kind === "harness") return target.installed ? t("v2.route.ondemand") : t("v2.agents.missing", { harness: targetName(target) })
@@ -453,7 +479,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const endGap = (role: RoleName, group: Group, i: number) => (gapAt(role, group, i) ? <li className="v2-hand-gap" aria-hidden="true" /> : null)
 
   return (
-    <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={move} onPointerUp={drop} onPointerCancel={end}>
+    <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => stop()} onLostPointerCapture={() => stop()}>
       <p className="v2-hand-hint">{t("v2.hand.hint")}</p>
       <div className="v2-hand-table">
         {roleNames.map((role) => {
@@ -516,6 +542,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         tabIndex={0}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
                         onKeyDown={rankKeys(role, target, `${role}|agent|${id}`, i, agents.length)}
+                        onBlur={() => setKeyed(null)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{i + 1}</span>
@@ -544,6 +571,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         tabIndex={0}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
                         onKeyDown={rankKeys(role, target, `${role}|harness|${id}`, i, models.length)}
+                        onBlur={() => setKeyed(null)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{agents.length + i + 1}</span>
@@ -564,7 +592,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
           )
         })}
         <div className="v2-hand-spot is-add">
-          <AddRole taken={roleNames} known={known} onAdd={addRole} />
+          <AddRole code={channel.code} taken={roleNames} known={known} partsOf={roleParts} factOf={(key) => facts.get(key)?.value ?? null} onAdd={saveNewRole} />
         </div>
         {suggested.map((x) => (
           <section key={x.area} className="v2-hand-spot is-suggested" aria-label={t("v2.route.suggest.label", { role: roleWord(x.name) })}>
@@ -636,30 +664,53 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   )
 }
 
-function AddRole({ taken, known, onAdd }: { taken: readonly string[]; known: readonly string[]; onAdd: (name: string, brief: string, areas: string[]) => void }) {
-  const [open, setOpen] = useState(false)
-  const [text, setText] = useState("")
-  const [named, setNamed] = useState<string | null>(null)
+function AddRole({
+  code,
+  taken,
+  known,
+  partsOf,
+  factOf,
+  onAdd,
+}: {
+  code: string
+  taken: readonly string[]
+  known: readonly string[]
+  partsOf: (name: string, brief: string, areas: readonly string[]) => Part[]
+  factOf: (key: string) => string | null
+  onAdd: (draft: NewRole, name: string, parts: readonly Part[]) => Promise<void>
+}) {
+  const draft = newRoles.useIn(code).get(NEW_ROLE) ?? { text: "", named: null }
+  const { text, named, begun } = draft
+  const busy = !!draft.saving
+  const [open, setOpen] = useState(!!text.trim())
   const [naming, setNaming] = useState(false)
   const said = text.trim()
   const wordy = isSentence(said)
-  const name = freeName(named ?? nameFrom(said), taken)
+  const name = begun?.name ?? freeName(named ?? nameFrom(said), taken)
   const areas = wordy ? areasFrom(said, known) : []
+  const parts = partsOf(name, wordy ? said : "", areas)
+  const clash = begun && !busy ? parts.filter((p) => theirs(p, factOf(p.key), begun.wrote)) : []
+  const moved = clash.length > 0
+  const type = (next: NewRole) => (next.text ? newRoles.keep(code, NEW_ROLE, next) : newRoles.drop(code, NEW_ROLE))
   const close = () => {
-    setText("")
-    setNamed(null)
     setNaming(false)
     setOpen(false)
   }
-  const add = () => {
-    if (!name) return
-    onAdd(name, wordy ? said : "", areas)
+  const drop = () => {
+    newRoles.drop(code, NEW_ROLE)
     close()
+  }
+  const add = async () => {
+    if (!name || busy) return
+    setNaming(false)
+    await onAdd(draft, name, parts)
+    if (!newRoles.get(code, NEW_ROLE)) close()
   }
   if (!open)
     return (
       <button type="button" className="v2-rail-more" onClick={() => setOpen(true)}>
         <span>{t("v2.route.add.role")}</span>
+        {said && <span>{t("v2.kept.unsaved")}</span>}
         <Icon name="plus" size={11} />
       </button>
     )
@@ -668,25 +719,34 @@ function AddRole({ taken, known, onAdd }: { taken: readonly string[]; known: rea
       className="v2-route-add"
       onSubmit={(e) => {
         e.preventDefault()
-        add()
+        void add()
       }}
     >
+      {moved && (
+        <DraftMoved
+          how={clash.every((p) => factOf(p.key) === null) ? "gone" : "changed"}
+          now={parts
+            .slice(1)
+            .flatMap((p) => factOf(p.key) ?? [])
+            .join("\n")}
+          onDrop={drop}
+        />
+      )}
       <textarea
         className="v2-route-add-input"
         autoFocus
+        readOnly={busy}
         rows={3}
         maxLength={600}
         placeholder={t("v2.route.role.placeholder")}
         aria-label={t("v2.route.role.describe")}
         value={text}
-        onChange={(e) => {
-          setText(e.target.value)
-          if (!e.target.value.trim()) setNamed(null)
-        }}
+        onChange={(e) => type({ ...draft, text: e.target.value, named: e.target.value.trim() ? named : null })}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (composing(e)) return
+          if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
-            add()
+            void add()
           }
           if (e.key === "Escape") {
             e.stopPropagation()
@@ -705,17 +765,20 @@ function AddRole({ taken, known, onAdd }: { taken: readonly string[]; known: rea
               taken={taken}
               onDone={(to) => {
                 setNaming(false)
-                if (to) setNamed(to)
+                if (to) type({ ...draft, named: to })
               }}
             />
           ) : (
-            <button type="button" className="v2-route-add-name" title={t("v2.route.role.rename")} onClick={() => setNaming(true)}>
+            <button type="button" className="v2-route-add-name" title={t("v2.route.role.rename")} disabled={!!begun} onClick={() => setNaming(true)}>
               {name ? roleWord(name) : t("v2.route.role.unnamed")}
             </button>
           )}
           {areas.length > 0 && <span className="v2-hand-areas">{areas.map((a) => `${a}/`).join("  ")}</span>}
-          <button type="submit" className="v2-rail-act is-keep" disabled={!name}>
-            {t("v2.route.role.add")}
+          <button type="button" className="v2-rail-act" onClick={drop}>
+            {t("v2.memory.cancel")}
+          </button>
+          <button type="submit" className="v2-rail-act is-keep" disabled={!name || busy}>
+            {t(moved ? "v2.kept.save.mine" : "v2.route.role.add")}
           </button>
         </div>
       )}
@@ -786,7 +849,8 @@ function RoleAbout({ brief, areas, open, onSay }: { brief: string | undefined; a
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (composing(e)) return
+            if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
               done(true)
             }

@@ -1,3 +1,4 @@
+use super::person_decides::Asked;
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
 use super::shown::round_of;
@@ -9,10 +10,14 @@ use crate::hooks::procs;
 use crate::hooks::seats;
 use crate::hooks::snapshot;
 use crate::store::Store;
-use kiwi_core::room_rules::is_person;
-use kiwi_core::state::assignments::{PAST_ASSIGNMENTS_KEPT, assignment_of, seen_by};
-use kiwi_core::state::tasks::task_id;
-use kiwi_core::state::types::{ChannelState, Task};
+use kiwi_core::membership::inline_text;
+use kiwi_core::state::assignments::{
+    PAST_ASSIGNMENTS_KEPT, assignment_of, ends, landing_step, seen_by,
+};
+use kiwi_core::state::fold::Ev;
+use kiwi_core::state::tasks::{lander_of, task_id};
+use kiwi_core::state::types::{ChannelState, LandingStep, StepEnd, StepProgress, Task};
+use kiwi_core::steps::{current_step, landed_step_refusal, step_by_id, step_text};
 use kiwi_core::task_place::{TaskPlace, is_task_place};
 use kiwi_core::wire::TaskState;
 use serde::{Deserialize, Serialize};
@@ -31,6 +36,8 @@ const NUMBERED_OPS: [&str; 9] = [
     "task.first",
     "task.delete",
 ];
+const SESSION: &str = "This session hasn't";
+const WORDS_SHOWN: i64 = 80;
 const NOTE_FIELDS: [&str; 3] = ["op", "task", "note"];
 
 #[derive(Clone, Debug)]
@@ -39,6 +46,8 @@ pub enum Caller {
         env: Map<String, Value>,
         cwd: PathBuf,
         reads: Option<String>,
+        stated: Option<String>,
+        asked: Asked,
     },
     Hook {
         session: Option<String>,
@@ -53,12 +62,44 @@ impl Caller {
             env: c.env.clone(),
             cwd: c.cwd.clone(),
             reads: reads.map(str::to_string),
+            stated: c
+                .args
+                .get("seen")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            asked: Asked::default(),
+        }
+    }
+
+    pub(super) fn stated(&self) -> Option<&str> {
+        match self {
+            Caller::Command { stated, .. } => stated.as_deref(),
+            Caller::Hook { .. } | Caller::Loop => None,
+        }
+    }
+
+    pub(super) fn terminal(&self) -> Option<String> {
+        let Caller::Command { env, .. } = self else {
+            return None;
+        };
+        let terminal = env.get(kiwi_ipc::TERMINAL)?.as_str()?;
+        Some(format!("terminal {terminal}"))
+    }
+
+    pub fn question(&self) -> Option<kiwi_ipc::Question> {
+        match self {
+            Caller::Command { asked, .. } => asked.take(),
+            Caller::Hook { .. } | Caller::Loop => None,
         }
     }
 }
 
 tokio::task_local! {
     static CALLER: Caller;
+}
+
+pub(super) fn caller() -> Option<Caller> {
+    CALLER.try_with(Clone::clone).ok()
 }
 
 pub async fn called_by<F: Future>(caller: Caller, work: F) -> F::Output {
@@ -252,7 +293,7 @@ fn shown_hold(task: &Task) -> Option<&str> {
     task.assigned.as_ref()?.hold.as_deref()
 }
 
-fn with_whom(task: &Task, numbered: i64) -> String {
+pub(super) fn with_whom(task: &Task, numbered: i64) -> String {
     let id = task_id(task.id);
     match task.owner.as_deref().filter(|o| !o.is_empty()) {
         Some(o) => format!(
@@ -372,7 +413,7 @@ fn speaks(holding: Option<&str>, who: &Who) -> bool {
     }
 }
 
-fn started(store: &Store) -> Started {
+pub(super) fn started(store: &Store) -> Started {
     CALLER
         .try_with(|c| match c {
             Caller::Command { reads, .. } => store.reads.started(reads.as_deref()),
@@ -423,7 +464,7 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
             ),
             None => format!("{id} has no review round open"),
         };
-        return Err(reread(&what, task.id));
+        return Err(reread(SESSION, &what, task.id));
     };
     ev["round"] = json!(round.n);
     if let Some(at) = round.at {
@@ -432,7 +473,53 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
     Ok(ev)
 }
 
-fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaidFor {
+    ThisStep,
+    EndedStep,
+}
+
+fn at_step(task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
+    if !ends(&Ev(&ev)) {
+        return Ok(ev);
+    }
+    let open = landing_step(task);
+    let shown = match known {
+        Known::Nothing => return Ok(ev),
+        Known::Now => open.map(|s| s.id.as_str()),
+        Known::Read { looks, reads } => looks.landing_shown(task.id, *reads).flatten(),
+    };
+    if shown != open.map(|s| s.id.as_str()) {
+        let id = task_id(task.id);
+        let what = match open {
+            Some(step) => format!("{id} is at step {} now", words_of(step)),
+            None => format!("{id} has no landing step open now"),
+        };
+        return Err(reread(SESSION, &what, task.id));
+    }
+    if let Some(step) = shown {
+        ev["step"] = json!(step);
+    }
+    Ok(ev)
+}
+
+pub(super) fn words_of(step: &LandingStep) -> String {
+    step_text(&step.id, &inline_text(&step.words, WORDS_SHOWN))
+}
+
+fn ended_by(step: &LandingStep) -> Option<(&str, bool)> {
+    let StepProgress::Ended { end } = &step.progress else {
+        return None;
+    };
+    Some(match end {
+        StepEnd::Said { by, .. } => (by, true),
+        StepEnd::Detected { by, .. } | StepEnd::Skipped { by, .. } | StepEnd::Landed { by, .. } => {
+            (by, false)
+        }
+    })
+}
+
+pub(super) fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
     let id = task_id(task);
     rejected(match start {
         UnknownStart::BeforeRestart => format!(
@@ -448,10 +535,10 @@ fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> SendError {
     })
 }
 
-fn reread(what: &str, task: i64) -> SendError {
+pub(super) fn reread(who: &str, what: &str, task: i64) -> SendError {
     let id = task_id(task);
     rejected(format!(
-        "{what}. This session hasn't read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
+        "{what}. {who} read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
     ))
 }
 
@@ -547,8 +634,17 @@ impl Session {
         let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
             return Ok(ev);
         };
-        if view.state.members.get(&me).is_some_and(is_person) || ev.get("on").is_some() {
+        if ev.get("on").is_some() || ev.get("seen").is_some() {
             return Ok(ev);
+        }
+        if self.person {
+            return self.person_decides(store, numbered, task, ev);
+        }
+        if caller().is_some_and(|c| c.stated().is_some()) {
+            return Err(rejected(format!(
+                "`--seen` is for what a person decides: read {id} with `kiwi task show {id}`, then run this without it",
+                id = task_id(id)
+            )));
         }
         let (who, cwd) = who_calls(&self.home, &self.alias, &me).await;
         let known = self.known(store, &who, numbered, task, &ev)?;
@@ -564,9 +660,10 @@ impl Session {
             }
             ev = seen(numbered, task, ev, &known)?;
             if op != "task.claim" || !free(task) {
-                return Ok(ev);
+                return at_step(task, ev, &known);
             }
         }
+        ev = at_step(task, ev, &known)?;
         let mut record = self.hold_record(store, id)?;
         let before = record.clone();
         let place = place_at(cwd.as_deref()).await;
@@ -606,8 +703,90 @@ impl Session {
     }
 
     pub(super) async fn calling_session(&self) -> Option<String> {
+        if self.person {
+            return caller()?.terminal();
+        }
         let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
         who.session().map(str::to_string)
+    }
+
+    pub(super) async fn step_to_end(
+        &self,
+        store: &Store,
+        numbered: Option<i64>,
+        task: &Task,
+        said: Option<&str>,
+        again: impl Fn(&str, SaidFor) -> String,
+    ) -> Result<String, SendError> {
+        let id = task_id(task.id);
+        let steps = task.steps.as_deref();
+        let open = current_step(steps);
+        let none_left = || rejected(format!("{id} has no step left to end"));
+        if self.person {
+            let step = said.or_else(|| open.map(|s| s.id.as_str()));
+            return step.map(str::to_string).ok_or_else(none_left);
+        }
+        let read = match said {
+            Some(_) => None,
+            None => {
+                let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
+                if let Some(numbered) = numbered {
+                    let landed = json!({ "op": "task.landed", "task": task.id });
+                    self.known(store, &who, numbered, task, &landed)?;
+                }
+                match (&who, started(store)) {
+                    (Who::Loop, _) => open.map(|s| s.id.clone()),
+                    (Who::Session { id: session, .. }, Started::After(reads)) => {
+                        let looks = self.looks(store, session);
+                        let shown = looks.step_shown(task.id, reads).flatten();
+                        shown.map(str::to_string)
+                    }
+                    (Who::Session { .. }, Started::Unknown(_)) | (Who::Unknown, _) => None,
+                }
+            }
+        };
+        let endable = open.filter(|s| {
+            task.state == TaskState::Landing && landed_step_refusal(task.id, steps, &s.id).is_none()
+        });
+        let go_on = |open: &LandingStep, words: SaidFor| match endable {
+            Some(_) => format!(
+                "Once {} is finished, end it with `{}`",
+                open.id,
+                again(&open.id, words)
+            ),
+            None => format!("Look at it with `kiwi task show {id}`"),
+        };
+        let Some(named) = said.map(str::to_string).or(read) else {
+            let open = open.ok_or_else(none_left)?;
+            if endable.is_none() {
+                return Ok(open.id.clone());
+            }
+            return Err(rejected(format!(
+                "{id} is at step {} and this command doesn't come from a session that read it, so nothing was sent. {}",
+                words_of(open),
+                go_on(open, SaidFor::ThisStep)
+            )));
+        };
+        let step = step_by_id(steps, &named);
+        let ended = step.and_then(ended_by);
+        let retry = ended.is_some_and(|(by, said)| said && by == self.me());
+        let moved = ended.is_some() || (said.is_none() && open.is_none_or(|s| s.id != named));
+        if !moved || retry {
+            return Ok(named);
+        }
+        let named = step.map_or(named, words_of);
+        let was = match ended {
+            Some((by, _)) => format!("step {named} of {id} has already ended (by {by})"),
+            None => format!("step {named} of {id}, the one this session read, isn't open now"),
+        };
+        Err(rejected(match open {
+            Some(open) => format!(
+                "{was}, so nothing was sent. The open step is {}. {}",
+                words_of(open),
+                go_on(open, SaidFor::EndedStep)
+            ),
+            None => format!("{was}, and no step is open now: nothing was sent"),
+        }))
     }
 
     fn known(
@@ -629,11 +808,20 @@ impl Session {
                 };
                 match saw {
                     true => Ok(Known::Read { looks, reads }),
-                    false => Err(reread(&with_whom(task, numbered), task.id)),
+                    false => Err(reread(SESSION, &with_whom(task, numbered), task.id)),
                 }
             }
             (Who::Session { .. }, Started::Unknown(why)) => {
                 Err(unknown_start(why, &self.home, task.id))
+            }
+            (Who::Unknown, _) if ev["op"] == "task.landed" => {
+                let mover = current_step(task.steps.as_deref())
+                    .and_then(|s| s.by.as_deref())
+                    .or_else(|| lander_of(task))
+                    .unwrap_or("the owner");
+                Err(rejected(format!(
+                    "this command doesn't come from an agent session, so Kiwi can't tell which work on {id} it means, and nothing was sent. {mover}'s own session, the lead's or a person can land it"
+                )))
             }
             (Who::Unknown, _) => Err(rejected(format!(
                 "this command doesn't say which agent session it comes from, so Kiwi can't tell what that session last read of {id}: run it from the agent's own session"

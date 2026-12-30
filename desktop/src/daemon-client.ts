@@ -55,7 +55,14 @@ export function daemonSocketPath(home: string = kiwiHome()): string {
 
 type Reply = { id: number; ok: boolean; error?: string } & Record<string, unknown>;
 
-class DaemonReplied extends Error {}
+export class DaemonReplied extends Error {
+  constructor(
+    message: string,
+    readonly code?: unknown,
+  ) {
+    super(message);
+  }
+}
 
 class DaemonUnreached extends Error {}
 
@@ -100,7 +107,7 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
         try {
           const res = JSON.parse(buf.slice(0, nl)) as Reply;
           if (res.ok) resolve(res);
-          else reject(new DaemonReplied(typeof res.error === "string" ? res.error : "the daemon refused"));
+          else reject(new DaemonReplied(typeof res.error === "string" ? res.error : "the daemon refused", res["code"]));
         } catch (err) {
           // A line that isn't JSON still came from a daemon that is there.
           reject(new DaemonReplied(err instanceof Error ? err.message : String(err)));
@@ -145,6 +152,8 @@ export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000):
   const probe = await probeDaemon(home, timeoutMs);
   return probe.kind === "hello" ? probe.hello : null;
 }
+
+export const daemonAsk = (verb: string, params: object, timeoutMs: number, home: string = kiwiHome()): Promise<Record<string, unknown>> => call(home, verb, params, timeoutMs);
 
 const SESSION_MS = 15_000;
 

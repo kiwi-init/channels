@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { firstRun, newChannel, say, switchTo } from "./perf-ui.ts";
+import { chatOpen, newChat, openApp, say, switchTo } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
@@ -32,7 +32,7 @@ const browser = ENGINE === "webkit" ? await webkit.launch() : await chromium.lau
 
 const rows = (from: number, to: number): string => Array.from({ length: to - from + 1 }, (_, i) => `row ${from + i} of the tall line below the fold`).join("\n");
 
-const shows = (page: Page, want: string): Promise<unknown> => page.waitForFunction((text) => document.querySelector(".main .feed-list")?.textContent?.includes(text), want, { timeout: 20000 });
+const shows = (page: Page, want: string): Promise<unknown> => page.waitForFunction((text) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(text), want, { timeout: 20000 });
 
 const height = (page: Page): Promise<number> =>
   page.evaluate(() => {
@@ -64,14 +64,14 @@ try {
   const reader = await browser.newContext({ viewport: { width: 1280, height: 700 } });
   const a = await reader.newPage();
   await pageErrors(a, (e) => errors.push(`reader: ${e}`));
-  await a.goto(BASE);
-  await firstRun(a);
-  await newChannel(a, "steady");
+  await openApp(a, BASE);
+  await newChat(a, "steady", data);
   const writer = await browser.newContext({ viewport: { width: 1280, height: 700 }, storageState: await reader.storageState({ indexedDB: true }) });
   const b = await writer.newPage();
   await pageErrors(b, (e) => errors.push(`writer: ${e}`));
-  await b.goto(BASE);
+  await openApp(b, BASE);
   await switchTo(b, "steady");
+  await chatOpen(b);
   for (let n = 1; n <= 36; n++) await say(a, `line ${n}, sent so the feed is taller than the window`);
   await say(b, `a tall line\n${rows(1, ROWS)}`);
   await shows(a, `row ${ROWS} of the tall line`);

@@ -204,6 +204,10 @@ html .day.is-members {
   font: var(--t-meta) var(--ui);
 }
 
+.msg-failed.is-preparing {
+  color: var(--ink-2);
+}
+
 .msg-failed-act {
   padding: 0;
   border: 0;
@@ -365,6 +369,7 @@ html .day.is-members {
 }
 
 .msg-text {
+  max-width: 100%;
   color: var(--ink);
   font: var(--t-body) / 1.375rem var(--sans);
   overflow-wrap: break-word;
@@ -561,7 +566,8 @@ html .day.is-members {
 .md-mermaid-drawn {
   margin: 0;
   padding: 12px;
-  overflow: hidden;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
   border-radius: var(--r-ctl);
   background: var(--raise);
   color: var(--ink);
@@ -870,6 +876,17 @@ button.msg-image-spot:hover {
 .ask-state {
   color: var(--ink-2);
   font: var(--t-meta) var(--ui);
+}
+
+.ask-note {
+  color: var(--ink-2);
+  font: var(--t-meta) var(--ui);
+}
+
+.ask-until {
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
 }
 
 .ask-earlier {

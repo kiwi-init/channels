@@ -1,7 +1,7 @@
 import { bookClient, BookRefused, followBooks, openBook, type BookAnswer, type ChannelBook } from "@kiwi/core/book.ts";
 import { Channel, ChannelGone, RelayError } from "@kiwi/core/client.ts";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
-import { claimDevice, continuesList, readDeviceList, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import { claimDevice, continuesList, deniedIn, joinList, readDeviceList, readListSet, standingIn, type DeviceLink, type ListSet } from "@kiwi/core/devices.ts";
 import type { EnrollGrant } from "@kiwi/core/enroll.ts";
 import type { Signed, SigningBudget } from "@kiwi/core/sas.ts";
 import { handleFor } from "@kiwi/core/membership.ts";
@@ -14,7 +14,7 @@ import { Keyring } from "../../desktop/src/keyring.ts";
 import { channelAccess } from "../../desktop/src/seats.ts";
 import { personMachines, type Asker, type PairedComputer } from "../../desktop/src/remote.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
-import { acceptSeat, withAccess } from "../../desktop/src/seats.ts";
+import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
@@ -132,9 +132,14 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
     forget: async (code) => {
       if (saved && keyring === ring) keep({ ...saved, seats: saved.seats.filter((c) => c.code !== code) });
     },
+    settle: async (code, how) => {
+      const next = saved && keyring === ring ? settleSeat(saved.seats, code, how, saved.relay) : null;
+      if (saved && next) keep({ ...saved, seats: next });
+      return !!next;
+    },
     prove: async (code, memberPk) => {
       const device = saved?.device;
-      return device ? { device: await claimDevice(device.key, device.links, decodeJoinCode(code).roomId, memberPk) } : null;
+      return device && !deniedIn(listsOf(device), device.key.pk) ? { device: await claimDevice(device.key, device.links, decodeJoinCode(code).roomId, memberPk) } : null;
     },
     githubToken: async () => null,
     person: personPk,
@@ -251,8 +256,17 @@ function sayTwoLists(on: boolean): void {
   post({ type: "twoLists", on });
 }
 
-const signerLabel = (list: DeviceList, pk: string): string =>
-  pk === list.person ? "your person key" : (list.devices.find((d) => d.device === pk)?.label ?? list.revokes.find((r) => r.device === pk)?.label ?? "another device");
+type EnrolledPhone = NonNullable<Saved["device"]>;
+
+const listsOf = (device: EnrolledPhone): ListSet => ({ links: device.links, branches: device.branches ?? [] });
+
+function removerIn(lists: readonly DeviceLink[][], person: string, pk: string): string {
+  const links = lists.flat();
+  const by = links.find((l) => l.op === "revoke" && l.device === pk)?.pk;
+  if (by === person) return "your person key";
+  const added = links.find((l) => l.op === "add" && l.device === by);
+  return added?.op === "add" ? added.label : "another device";
+}
 
 async function takeList(links: unknown, from: "relay" | "channel"): Promise<boolean> {
   const device = saved?.device;
@@ -263,20 +277,19 @@ async function takeList(links: unknown, from: "relay" | "channel"): Promise<bool
   }
   const read = await readDeviceList(links);
   if (!read.ok || read.list.person !== device.person.pk || saved?.device !== device) return false;
-  if (!continuesList(links, device.links)) {
-    if (from === "relay") sayTwoLists(true);
-    return false;
-  }
-  if (read.list.revoked.includes(device.key.pk)) {
-    const by = read.list.revokes.find((r) => r.device === device.key.pk)?.by ?? "";
+  const was = listsOf(device);
+  const lists = [links as DeviceLink[], was.links, ...was.branches];
+  if (standingIn(lists, device.key.pk) === "removed") {
     const relay = saved.relay;
     stopAll();
     saved = { relay, person: null, seats: [], device: null };
-    post({ type: "removed", by: signerLabel(read.list, by) });
+    post({ type: "removed", by: removerIn(lists, read.list.person, device.key.pk) });
     return false;
   }
-  if (from === "relay") sayTwoLists(false);
-  keep({ ...saved, device: { ...device, links: links as DeviceLink[] } });
+  if (from === "relay") sayTwoLists(!continuesList(links, device.links));
+  const set = joinList(was, links as DeviceLink[], device.key.pk);
+  if (set === was) return false;
+  keep({ ...saved, device: { ...device, links: set.links, ...(set.branches.length ? { branches: set.branches } : {}) } });
   return true;
 }
 
@@ -378,12 +391,14 @@ async function followBook(): Promise<void> {
   const device = saved?.device;
   if (!device) return;
   const sameList = () => here() && saved?.device === device;
-  const read = await during(sameList, readDeviceList(device.links));
-  if (!read.ok) return;
+  const lists = listsOf(device);
+  if (deniedIn(lists, device.key.pk)) return;
+  const list = await during(sameList, readListSet(lists.links, lists.branches));
+  if (!list) return;
   const books: ChannelBook[] = [];
   for (const slot of got.slots) {
     if ((bookSeen.get(slot.device) ?? -Infinity) > slot.at) continue;
-    const book = await during(sameList, openBook(device.key, slot, read.list));
+    const book = await during(sameList, openBook(device.key, slot, list));
     if (!book) continue;
     bookSeen.set(slot.device, book.at);
     books.push(book);

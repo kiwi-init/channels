@@ -22,6 +22,7 @@ pub mod crypto;
 pub mod doc;
 pub mod enroll;
 pub mod event;
+pub mod halves;
 pub mod identity;
 pub mod json;
 pub mod message;

@@ -45,6 +45,8 @@ export const LATE = "Channels got no answer from the part that holds your keys; 
 
 export const FLUSH_MS = 1_000;
 
+export const UNSAVED = "Error: no answer while quitting, so its last changes may not be saved";
+
 export const PULSE_MS = 15_000;
 
 export const SILENT_MS = 60_000;
@@ -202,7 +204,10 @@ export function keysController(deps: KeysDeps): Keys {
           w.kill();
           resolve();
         };
-        const timer = clock.later(finish, FLUSH_MS);
+        const timer = clock.later(() => {
+          deps.trouble(UNSAVED);
+          finish();
+        }, FLUSH_MS);
         flushed = finish;
         w.post({ to: "host", m: { type: "flush" } });
       });

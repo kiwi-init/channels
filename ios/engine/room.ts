@@ -346,7 +346,7 @@ export class Room {
     const task = this.reviewing(id);
     if (!state) throw new Error("this channel hasn't loaded yet");
     const digest = closedDigest(state, this.messages, task, { by: this.me });
-    const seq = await this.post(approveTask(task));
+    const seq = await this.post(approveTask(task, undefined));
     const outcome = this.outcome(seq);
     outcome
       .then((refused) => (refused === null ? this.post(digest) : null))
@@ -358,7 +358,7 @@ export class Room {
   }
 
   async sendBack(id: number, why: string): Promise<number> {
-    return this.post(sendBackTask(this.reviewing(id), why));
+    return this.post(sendBackTask(this.reviewing(id), why, undefined));
   }
 
   async allow(id: string, allow: boolean): Promise<number> {
@@ -509,7 +509,9 @@ export class Room {
         void this.refreshRequests();
         return;
       case "Message":
-        if (ev.message.sigOk && ev.message.kind === "event" && ev.message.ev?.op === "devices") this.hooks.devices(ev.message.ev.links);
+        if (ev.message.sigOk && ev.message.kind === "event" && ev.message.ev?.op === "devices") {
+          for (const links of [ev.message.ev.links, ...(ev.message.ev.branches ?? [])]) this.hooks.devices(links);
+        }
         this.messages = merged(this.messages, [ev.message]);
         this.took(ev.message.seq, ev.row);
         this.head = Math.max(this.head, ev.message.seq);
