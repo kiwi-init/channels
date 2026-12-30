@@ -19,6 +19,7 @@ import { tally } from "~/v2/lead-state"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
+import { useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
@@ -219,13 +220,7 @@ export function NewProjectSheet() {
   const close = () => !busy && go({ to: "dialog", dialog: null })
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy && !e.defaultPrevented) go({ to: "dialog", dialog: null })
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [busy, go])
+  useEscape(true, close, { modal: true })
   const title = name.trim()
   const ready = !!title && pickReady(pick) && !busy
   const create = async () => {

@@ -1,12 +1,22 @@
 import { type RefObject, useEffect, useState } from "react"
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+import { openMenu } from "~/kit/menu-open"
+
+const FOCUSABLE =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [contenteditable]:not([contenteditable="false"]), audio[controls], video[controls], iframe, [tabindex]:not([tabindex="-1"])'
 const traps: RefObject<HTMLElement | null>[] = []
+
+function isFocusable(n: HTMLElement): boolean {
+  if (n.getClientRects().length === 0) return false
+  if (n.closest("[inert]")) return false
+  const vis = getComputedStyle(n).visibility
+  return vis !== "hidden" && vis !== "collapse"
+}
 
 function onTab(e: KeyboardEvent) {
   const box = traps.at(-1)?.current
   if (e.key !== "Tab" || !box || document.querySelector("dialog[open]")) return
-  const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => n.getClientRects().length > 0)
+  const all = [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isFocusable)
   const first = all[0]
   const last = all.at(-1)
   const at = document.activeElement
@@ -22,6 +32,7 @@ const focused = (): HTMLElement | null => (typeof HTMLElement !== "undefined" &&
 export function useTrap(root: RefObject<HTMLElement | null>) {
   const [from] = useState(focused)
   useEffect(() => {
+    openMenu.set(null)
     const box = root.current
     if (box && !box.contains(document.activeElement)) {
       const wanted = box.querySelector<HTMLElement>("[autofocus]")
@@ -31,9 +42,12 @@ export function useTrap(root: RefObject<HTMLElement | null>) {
     traps.push(root)
     if (traps.length === 1) document.addEventListener("keydown", onTab, true)
     return () => {
-      traps.splice(traps.indexOf(root), 1)
+      const at = traps.indexOf(root)
+      if (at >= 0) traps.splice(at, 1)
       if (!traps.length) document.removeEventListener("keydown", onTab, true)
-      if (!box?.isConnected && from?.isConnected) from.focus()
+      const active = document.activeElement
+      const lost = !active || active === document.body || active === document.documentElement || (!!box && box.contains(active))
+      if (lost && from?.isConnected) from.focus({ preventScroll: true })
     }
   }, [root, from])
 }

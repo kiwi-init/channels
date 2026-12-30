@@ -46,7 +46,7 @@
 
 .v2-bar {
   position: relative;
-  z-index: 30;
+  z-index: var(--z-bar);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -157,7 +157,7 @@
 .v2-popover {
   position: absolute;
   top: calc(var(--ctl) + 6px);
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1233,7 +1233,7 @@ button.v2-step-line:hover,
 .v2-scrim {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: var(--z-scrim);
   display: flex;
   justify-content: center;
   align-items: flex-start;
@@ -1245,6 +1245,10 @@ button.v2-step-line:hover,
 .v2-scrim.is-center {
   align-items: center;
   padding-top: 0;
+}
+
+.v2-scrim.is-palette {
+  z-index: var(--z-palette);
 }
 
 .v2-palette {
@@ -2545,7 +2549,7 @@ button.v2-step-line:hover,
     top: 0;
     right: var(--card-gap);
     bottom: var(--card-gap);
-    z-index: 25;
+    z-index: var(--z-rail);
     width: min(var(--rail-w, var(--column)), calc(100% - 4 * var(--card-gap)));
     padding-left: 12px;
     border-radius: var(--r-card-v2);
@@ -2795,7 +2799,7 @@ button.v2-step-line:hover,
 .v2-side.is-over {
   position: absolute;
   inset: 0 auto 0 0;
-  z-index: 40;
+  z-index: var(--z-side);
   width: min(var(--side-w), calc(100% - 48px));
   background: var(--side-ground);
   box-shadow: var(--shadow-pop);
@@ -5115,7 +5119,7 @@ button.v2-step-line:hover,
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: 30;
+  z-index: var(--z-drawer);
   display: flex;
   flex-direction: column;
   width: min(30rem, calc(100% - 2rem));
@@ -7323,6 +7327,7 @@ button.v2-step-line:hover,
 
 .v2-hand {
   position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -7668,6 +7673,7 @@ button.v2-step-line:hover,
 
 .v2-hand-card {
   position: relative;
+  z-index: var(--card-z, 0);
   display: flex;
   flex: none;
   flex-direction: column;
@@ -7701,7 +7707,7 @@ button.v2-step-line:hover,
 
 .v2-hand-card:hover,
 .v2-hand-card:focus-visible {
-  z-index: 100 !important;
+  z-index: 50;
   transform: translateY(calc(var(--drop) - 16px)) rotate(var(--tilt));
 }
 
@@ -7756,7 +7762,7 @@ button.v2-step-line:hover,
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 200;
+  z-index: var(--z-drag);
   display: flex;
   flex-direction: column;
   gap: 4px;

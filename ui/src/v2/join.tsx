@@ -10,6 +10,7 @@ import type { InviteInfo } from "~/model"
 import { useApp } from "~/nav"
 import { inviteCode } from "~/start/join"
 import { joinName, nameProblemOf } from "~/start/join-name"
+import { useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
@@ -27,18 +28,11 @@ export function JoinSheet() {
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEscape(true, close, { modal: true })
   const code = inviteCode(text)
   const bad = text.trim() !== "" && !code
   const problem = nameProblemOf(name)
   const nameProblem = problem === "allowed" ? t("start.join.name.allowed", { max: 32 }) : problem === "reserved" ? t("start.join.name.reserved") : null
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy && !e.defaultPrevented) go({ to: "dialog", dialog: null })
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [busy, go])
 
   const inspect = async (c: string) => {
     try {

@@ -2,7 +2,7 @@ import "~/i18n/en/modals"
 import "~/i18n/en/settings"
 import "~/styles/settings.css"
 
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
@@ -16,6 +16,7 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
+import { useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 
 import { SchedulesPage } from "~/v2/schedules"
@@ -39,14 +40,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return
-      onClose()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onClose])
+  useEscape(true, onClose, { modal: true })
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={cx("v2-sheet", section === "routing" && "is-wide")} ref={box} role="dialog" aria-modal="true" aria-label={t("modals.channel.settings.label")}>

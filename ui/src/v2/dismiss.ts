@@ -1,36 +1,93 @@
-import { type RefObject, useEffect } from "react"
+import { type RefObject, useEffect, useEffectEvent } from "react"
 
-const dismissing: (() => void)[] = []
+import { dialogOpen } from "~/kit/keys"
+
+const NATIVE_OVERLAY = "dialog[open], [popover]:popover-open"
+const FLOATING_OVERLAY = ".rail-menu, .menu, .v2-scrim, .toasts, dialog, [popover]:popover-open"
+
+type Layer = { close: () => void; modal: boolean }
+
+const layers: Layer[] = []
+
+function topLayer(): Layer | null {
+  for (let i = layers.length - 1; i >= 0; i--) {
+    if (layers[i]!.modal) return layers[i]!
+  }
+  return layers.at(-1) ?? null
+}
+
+function nativeOverlayOpen(): boolean {
+  return !!document.querySelector(NATIVE_OVERLAY)
+}
+
+function escapeId(id: string): string {
+  return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(id) : id
+}
+
+function elementOf(target: EventTarget | null): Element | null {
+  if (!target) return null
+  if (typeof Element !== "undefined" && target instanceof Element) return target
+  if (typeof Node !== "undefined" && target instanceof Node) return target.parentElement
+  return typeof (target as { closest?: unknown }).closest === "function" ? (target as Element) : null
+}
+
+export function closeTopLayer(): boolean {
+  if (nativeOverlayOpen()) return false
+  const top = topLayer()
+  if (!top) return false
+  if (!top.modal && dialogOpen()) return false
+  top.close()
+  return true
+}
 
 function escapeTop(e: KeyboardEvent) {
-  const top = dismissing.at(-1)
-  if (e.key !== "Escape" || e.defaultPrevented || !top) return
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || nativeOverlayOpen()) return
+  const top = topLayer()
+  if (!top) return
+  if (!top.modal && dialogOpen()) return
   e.preventDefault()
-  top()
+  top.close()
 }
 
-export function useEscape(open: boolean, close: () => void) {
+export function pushLayer(close: () => void, modal = false): () => void {
+  const layer: Layer = { close, modal }
+  layers.push(layer)
+  if (layers.length === 1) window.addEventListener("keydown", escapeTop)
+  return () => {
+    const at = layers.indexOf(layer)
+    if (at >= 0) layers.splice(at, 1)
+    if (!layers.length) window.removeEventListener("keydown", escapeTop)
+  }
+}
+
+export function shouldDismissTarget(target: EventTarget | null, root: HTMLElement | null, ignore?: string): boolean {
+  const el = elementOf(target)
+  if (!root || !el) return false
+  if (root.contains(el)) return false
+  if (root.id && el.closest(`[aria-controls="${escapeId(root.id)}"]`)) return false
+  if (ignore && el.closest(ignore)) return false
+  if (el.closest(FLOATING_OVERLAY)) return false
+  return true
+}
+
+export function useEscape(open: boolean, close: () => void, options?: { modal?: boolean }) {
+  const modal = !!options?.modal
+  const onClose = useEffectEvent(close)
   useEffect(() => {
     if (!open) return
-    const mine = () => close()
-    dismissing.push(mine)
-    if (dismissing.length === 1) window.addEventListener("keydown", escapeTop)
-    return () => {
-      dismissing.splice(dismissing.indexOf(mine), 1)
-      if (!dismissing.length) window.removeEventListener("keydown", escapeTop)
-    }
-  }, [open, close])
+    return pushLayer(() => onClose(), modal)
+  }, [open, modal])
 }
 
-export function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+export function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>, ignore?: string) {
   useEscape(open, close)
+  const onClose = useEffectEvent(close)
   useEffect(() => {
     if (!open) return
     const down = (e: PointerEvent) => {
-      const target = e.target as Element
-      if (root.current && !root.current.contains(target) && !target.closest?.(`[aria-controls="${root.current.id}"]`)) close()
+      if (shouldDismissTarget(e.target, root.current, ignore)) onClose()
     }
     window.addEventListener("pointerdown", down)
     return () => window.removeEventListener("pointerdown", down)
-  }, [open, close, root])
+  }, [open, root, ignore])
 }
