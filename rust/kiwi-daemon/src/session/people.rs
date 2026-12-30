@@ -299,10 +299,6 @@ impl Deleting {
         self.note(p, std::fs::remove_dir_all(p));
     }
 
-    fn file(&mut self, p: &Path) {
-        self.note(p, std::fs::remove_file(p));
-    }
-
     fn held(&mut self, p: &Path, remove: fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
         config::last_look()?;
         let done = remove(p);
