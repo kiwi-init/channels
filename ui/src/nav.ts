@@ -151,7 +151,7 @@ function step(nav: Nav, go: Exclude<Go, { to: "history" }>): Nav {
     case "where":
       if (go.person !== undefined && nav.page === "channel" && nav.tab === "chat" && sameWhere(nav.where, go.where))
         return { ...nav, modal: { kind: "person", name: go.person }, dialog: null, invite: undefined }
-      return { ...nav, page: "channel", where: go.where, tab: "chat", panel: nav.panel?.kind === "thread" ? null : nav.panel, modal: null }
+      return { ...nav, page: "channel", where: go.where, tab: "chat", panel: nav.panel?.kind === "thread" ? null : nav.panel, modal: go.replace ? nav.modal : null }
     case "tab":
       return { ...nav, page: "channel", tab: go.tab }
     case "github":

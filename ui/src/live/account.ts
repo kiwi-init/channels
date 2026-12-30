@@ -16,6 +16,7 @@ import { endSignIn, signInTurn } from "~/live/sign-in"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
 import { useOwnAgents } from "~/live/wakes"
+import { forgetKeptWords } from "~/v2/kept-words"
 import type { Account, Computer, Device, EnrollAsk, Enrolling, GithubSignIn } from "~/model"
 import { version } from "../../../package.json"
 
@@ -182,6 +183,13 @@ export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Accou
   return { githubSignIn: gate === "off" ? "no" : "yes" }
 }
 
+let typist: number | null = null
+
+export function wordsAreOf(person: number | null): void {
+  if (typist !== null && typist !== person) forgetKeptWords()
+  typist = person
+}
+
 export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
   const b = bridge()
   if (!b) {
@@ -196,6 +204,7 @@ export async function refreshGithub(still: () => boolean = () => true): Promise<
   github.set(s.account ? { login: s.account.login } : null)
   if (s.unreachable) return relayMissed.set(true)
   relayMissed.set(false)
+  wordsAreOf(s.account?.id ?? null)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
 }
 
@@ -212,6 +221,7 @@ export function forgetAccount(): void {
 function signInGone(): void {
   if (githubGate.get() === "needed") return
   forgetAccount()
+  forgetKeptWords()
   github.set(null)
   githubCode.set(null)
   githubBusy.set(null)
