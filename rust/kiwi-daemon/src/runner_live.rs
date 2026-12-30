@@ -1287,11 +1287,10 @@ mod tests {
     }
 
     fn led(lead: &str, asks: Vec<kiwi_core::wire::Message>) -> kiwi_core::ChannelState {
-        kiwi_core::ChannelState {
-            lead: Some(lead.into()),
-            open_asks: asks,
-            ..Default::default()
-        }
+        let mut state = kiwi_core::state::fold::fold(&[], &vec![], 1, None, None);
+        state.lead = Some(lead.into());
+        state.open_asks = asks;
+        state
     }
 
     #[test]
