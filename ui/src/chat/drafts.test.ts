@@ -204,6 +204,27 @@ describe("saved drafts stay within a cap", () => {
     expect(after.get("k59")).toBe("draft 59")
   })
 
+  test("what was just written is never the one that goes, also when the clock went back", () => {
+    const on = shelf()
+    const ahead = Date.now() + 86_400_000
+    for (let i = 0; i < 50; i++) on.setItem(`kiwi:draft:k${i}`, JSON.stringify({ text: `draft ${i}`, at: ahead + i }))
+    const kept = keptDrafts(on)
+    kept.set("new", "typed now")
+    expect(kept.isSaved("new")).toBe(true)
+    kept.set("newer", "typed after it")
+    expect(kept.isSaved("newer")).toBe(true)
+    const after = keptDrafts(on)
+    expect([after.size, after.get("new"), after.has("k0"), after.has("k1"), after.has("k2")]).toEqual([50, "typed now", false, false, true])
+  })
+
+  test("a draft counts as saved only when it is there", () => {
+    const on = shelf()
+    const kept = keptDrafts(on)
+    on.setItem = () => {}
+    kept.set("k", "nobody wrote this down")
+    expect(kept.isSaved("k")).toBe(false)
+  })
+
   test("a draft too big for the budget stays in memory, and the others are still saved", () => {
     const on = shelf()
     const kept = keptDrafts(on)

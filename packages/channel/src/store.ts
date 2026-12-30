@@ -124,6 +124,9 @@ export async function bringBack(code: string): Promise<void> {
 const forgetters = new Set<(member: StoredMember) => Promise<void>>();
 export const whenForgotten = (forget: (member: StoredMember) => Promise<void>): void => void forgetters.add(forget);
 
+const sweepers = new Set<(member: StoredMember) => void>();
+export const whenOut = (sweep: (member: StoredMember) => void): void => void sweepers.add(sweep);
+
 export async function forgetChannel(code: string): Promise<void> {
   const member = loadMember(code);
   const forgetting = member ? [...forgetters].map((forget) => forget(member)) : [];
@@ -138,4 +141,5 @@ export async function forgetChannel(code: string): Promise<void> {
   await Promise.all(forgetting);
   await ops().forget(code);
   changed();
+  if (member) for (const sweep of sweepers) sweep(member);
 }

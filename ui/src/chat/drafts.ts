@@ -4,6 +4,7 @@ import { loadMember } from "@kiwi/channel/store.ts"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
 import { boxOf, isOpenBox, noteUnkept, ownKey } from "~/chat/box-key"
 import { change, everyIn, hasDatabase } from "~/chat/kept-db"
+import { noteSaved } from "~/chat/older"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
@@ -12,7 +13,7 @@ import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
 
-const BOX = "kiwi:draft:"
+export const DRAFT = "kiwi:draft:"
 const WRITE_MS = 500
 const KEEP_DRAFTS = 50
 const KEEP_CHARS = 1_000_000
@@ -34,9 +35,8 @@ export type Loan = { back: () => boolean; gone: () => void }
 
 class Kept extends Map<string, string> {
   private timer: ReturnType<typeof setTimeout> | null = null
-  private last = 0
   private readonly lent = new Set<{ key: string; text: string }>()
-  private readonly waiting = new Map<string, number>()
+  private readonly waiting = new Set<string>()
   private readonly touched = new Set<string>()
 
   constructor(
@@ -76,7 +76,7 @@ class Kept extends Map<string, string> {
   forget(mine: (key: string) => boolean): void {
     for (const key of [...this.keys()].filter(mine)) super.delete(key)
     for (const loan of [...this.lent].filter(({ key }) => mine(key))) this.lent.delete(loan)
-    for (const key of [...this.waiting.keys()].filter(mine)) this.waiting.delete(key)
+    for (const key of [...this.waiting].filter(mine)) this.waiting.delete(key)
     for (const { key } of this.onDisk()) if (mine(key)) this.save(key, "", 0)
   }
 
@@ -88,7 +88,7 @@ class Kept extends Map<string, string> {
 
   isSaved(key: string): boolean {
     this.flush()
-    return !this.waiting.has(key)
+    return !this.waiting.has(key) && (!this.on || (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key))
   }
 
   isTouched(key: string): boolean {
@@ -108,8 +108,8 @@ class Kept extends Map<string, string> {
   private changed(key: string): void {
     this.touched.add(key)
     if (!this.on) return
-    this.last = Math.max(Date.now(), this.last + 1)
-    this.waiting.set(key, this.last)
+    this.waiting.delete(key)
+    this.waiting.add(key)
     this.timer ??= setTimeout(this.flush, this.waitMs)
   }
 
@@ -119,16 +119,19 @@ class Kept extends Map<string, string> {
   }
 
   private write(): void {
-    const all = [...this.waiting].map(([key, at]): Entry => ({ key, text: this.withLent(key), at }))
-    for (const { key, text, at } of all.sort((a, b) => Number(!!a.text) - Number(!!b.text))) if (isOpenBox(key) && this.save(key, text, at)) this.waiting.delete(key)
-    this.dropOldest()
+    const newest = Math.max(Date.now(), ...this.onDisk().map((saved) => saved.at + 1))
+    const all = [...this.waiting].map((key, i): Entry => ({ key, text: this.withLent(key), at: newest + i }))
+    const saved = all.sort((a, b) => Number(!!a.text) - Number(!!b.text)).filter(({ key, text, at }) => this.save(key, text, at))
+    for (const { key } of saved) this.waiting.delete(key)
+    if (saved.some(({ text }) => text)) this.dropOldest(new Set(saved.map(({ key }) => key)))
   }
 
   private save(key: string, text: string, at: number): boolean {
-    if (text.length > KEEP_CHARS) return false
+    if (text && (text.length > KEEP_CHARS || !isOpenBox(key))) return false
     try {
-      if (text.trim()) this.on?.setItem(BOX + key, JSON.stringify({ text, at }))
-      else this.on?.removeItem(BOX + key)
+      if (text.trim()) this.on?.setItem(DRAFT + key, JSON.stringify({ text, at }))
+      else this.on?.removeItem(DRAFT + key)
+      noteSaved(DRAFT + key)
       return true
     } catch {
       // Storage full or off: the draft still lives in memory, and is written again with the next change.
@@ -136,10 +139,11 @@ class Kept extends Map<string, string> {
     }
   }
 
-  private dropOldest(): void {
+  private dropOldest(justSaved: ReadonlySet<string>): void {
     let count = 0
     let room = KEEP_CHARS
-    for (const { key, text } of this.onDisk().sort((a, b) => b.at - a.at)) {
+    const isNew = (one: Entry): number => Number(justSaved.has(one.key))
+    for (const { key, text } of this.onDisk().sort((a, b) => isNew(b) - isNew(a) || b.at - a.at)) {
       if (!text || count === KEEP_DRAFTS || text.length > room) this.save(key, "", 0)
       else {
         count++
@@ -150,7 +154,7 @@ class Kept extends Map<string, string> {
 
   private onDisk(): Entry[] {
     try {
-      return entriesUnder(this.on, BOX).map((name) => entryIn(name.slice(BOX.length), this.on?.getItem(name) ?? ""))
+      return entriesUnder(this.on, DRAFT).map((name) => entryIn(name.slice(DRAFT.length), this.on?.getItem(name) ?? ""))
     } catch {
       // Not readable now: what is on the disk stays there.
       return []

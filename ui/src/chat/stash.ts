@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from "react"
 
+import { isOpenBox } from "~/chat/box-key"
+import { noteSaved } from "~/chat/older"
 import { entriesUnder, storage } from "~/live/unsent-shelf"
 import { store } from "~/live/value"
 
 export type Stashed = { id: string; text: string; at: number }
 type Stashes = Readonly<Record<string, readonly Stashed[]>>
 
-const LINE = "kiwi:stash:"
+export const LINE = "kiwi:stash:"
 const KEEP = 20
 const SHOT = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("shot")
 export const STASH_SHOT = SHOT === "stash" || SHOT === "stash-open" ? SHOT : null
@@ -20,7 +22,7 @@ export const isLine = (v: unknown): v is Omit<Stashed, "id"> => typeof v === "ob
 const disk = (): Storage | null => (STASH_SHOT ? null : storage())
 const onlyHere = new Set<string>()
 
-const newestFirst = (list: readonly Stashed[]): Stashed[] => [...list].sort((a, b) => b.at - a.at)
+const newestFirst = (list: readonly Stashed[]): Stashed[] => [...list].sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1))
 
 function lineIn(id: string, saved: string): Stashed[] {
   try {
@@ -73,6 +75,7 @@ export const showSavedLines = (): void => {
 }
 
 function save(key: string, { id, text, at }: Stashed): boolean {
+  if (!isOpenBox(key)) return false
   try {
     disk()?.setItem(`${LINE}${key}\n${id}`, JSON.stringify({ text, at }))
   } catch {
@@ -80,6 +83,7 @@ function save(key: string, { id, text, at }: Stashed): boolean {
     return false
   }
   onlyHere.delete(id)
+  noteSaved(`${LINE}${key}\n${id}`)
   return true
 }
 
@@ -90,6 +94,7 @@ function drop(key: string, id: string): void {
   } catch {
     // Storage is off: nothing of it is on the disk.
   }
+  noteSaved(`${LINE}${key}\n${id}`)
 }
 
 export function park(key: string, line: Stashed, evenUnsaved = false): boolean {
@@ -102,7 +107,7 @@ export function park(key: string, line: Stashed, evenUnsaved = false): boolean {
   return isSaved
 }
 
-const lineOf = (key: string, text: string): Stashed => ({ id: crypto.randomUUID(), text, at: Math.max(Date.now(), (shown(key)[0]?.at ?? 0) + 1) })
+const lineOf = (key: string, text: string): Stashed => ({ id: crypto.randomUUID(), text, at: Math.max(Date.now(), (linesNow(key)[0]?.at ?? 0) + 1) })
 
 function dropOldest(key: string): void {
   const list = linesNow(key)
@@ -121,6 +126,14 @@ export function stashText(key: string, text: string): void {
   if (park(key, lineOf(key, text), true)) dropOldest(key)
 }
 
+export function dropLine(key: string, id: string): void {
+  drop(key, id)
+  show(
+    key,
+    linesNow(key).filter((line) => line.id !== id)
+  )
+}
+
 export function useStash(key: string) {
   useSyncExternalStore(stashes.subscribe, stashes.get)
   return {
@@ -128,7 +141,7 @@ export function useStash(key: string) {
     add: (text: string): boolean => {
       const isSaved = park(key, lineOf(key, text))
       if (isSaved) dropOldest(key)
-      return isSaved
+      return isSaved && linesNow(key).some((line) => line.text === text)
     },
     swap: (text: string): boolean => park(key, lineOf(key, text)),
     find: (id: string): Stashed | undefined => {
@@ -136,12 +149,6 @@ export function useStash(key: string) {
       show(key, list)
       return list.find((line) => line.id === id)
     },
-    drop: (id: string): void => {
-      drop(key, id)
-      show(
-        key,
-        linesNow(key).filter((line) => line.id !== id)
-      )
-    },
+    drop: (id: string): void => dropLine(key, id),
   }
 }

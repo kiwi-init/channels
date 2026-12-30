@@ -1,11 +1,11 @@
 import { forgetSeen } from "@kiwi/app/threads.ts"
 import { forgetNews } from "@kiwi/channel/news.ts"
-import { whenForgotten, type StoredMember } from "@kiwi/channel/store.ts"
+import { whenForgotten, whenOut, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 
 import { boxesOf, takeUnkept } from "~/chat/box-key"
 import { attached, drafts, forgetDrafts, wordsBack, type Loan } from "~/chat/drafts"
-import { takeOlder } from "~/chat/older"
+import { dropOlder, takeNotice, takeOlder } from "~/chat/older"
 import { forgetStashes, stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
@@ -134,14 +134,20 @@ export function restoreUnsent(on: RecordShelf | null, text: TextShelf | null = n
 
 void start()
 export const olderTaken = takeOlder()
-whenForgotten(async (member) => {
-  const mine = boxesOf(member.code, member.identity.pk)
+function forgetBoxes({ code, identity }: Pick<StoredMember, "code" | "identity">): void {
+  const mine = boxesOf(code, identity.pk)
   void forgetDrafts(mine)
   forgetStashes(mine)
+  dropOlder(mine)
+}
+
+whenOut(forgetBoxes)
+whenForgotten((member) => {
+  forgetBoxes(member)
   forgetNews(member.access.roomId)
   forgetSeen(member.access.roomId)
   forgetAsides(member.access.roomId)
-  await Promise.all([forgetUnsent(ownerOf(member.access.roomId, member.identity.pk)), takeOlder(mine)])
+  return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
 })
 
 function tell(): void {
@@ -345,13 +351,12 @@ export function leaveUnsent(): () => void {
 }
 
 export async function forgetUnsent(owner?: Owner): Promise<void> {
-  let older: Promise<void> | undefined
   const leaving = noteExit(owner) ? null : inTime(finishExits())
   if (owner === undefined) {
     byOwner.clear()
     void forgetDrafts()
     forgetStashes()
-    older = takeOlder(() => true)
+    dropOlder(() => true)
   } else byOwner.delete(owner)
   boxed = boxed.filter((x) => !isOver(x.owner, x.row.at))
   for (const [key, loan] of loans) if (owner === undefined || key.startsWith(`${owner}\n`)) loan.gone()
@@ -359,7 +364,6 @@ export async function forgetUnsent(owner?: Owner): Promise<void> {
   tell()
   if (leaving && !(await leaving)) announce(t("live.unsent.may.stay"), "error")
   void finishExits()
-  await older
 }
 
 export function settleLeaving(isSignedOut: boolean): void {
@@ -370,6 +374,8 @@ export function settleLeaving(isSignedOut: boolean): void {
 
 function tellUnkept(): void {
   if (takeUnkept()) announce(t("live.unsent.older.not.saved"), "error")
+  const notice = takeNotice()
+  if (notice) announce(notice)
 }
 
 export async function openUnsent(member: Pick<StoredMember, "access" | "identity" | "at">): Promise<void> {

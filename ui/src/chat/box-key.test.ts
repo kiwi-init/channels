@@ -34,7 +34,7 @@ Object.defineProperty(globalThis, "localStorage", { configurable: true, value: l
 Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi, dispatchEvent: () => true, addEventListener() {}, localStorage } })
 
 const { attached, composerKey, drafts, forgetDrafts, giveBack, wordsBack } = await import("~/chat/drafts")
-const { takeUnkept } = await import("~/chat/box-key")
+
 const { linesNow, stashText } = await import("~/chat/stash")
 const { takeOlder } = await import("~/chat/older")
 const { forgetUnsent, olderTaken } = await import("~/live/unsent")
@@ -77,23 +77,26 @@ const leftBy = (room: string) => {
   }
 }
 
-test("when the first member's start can't save it again, the next member still finds nothing, and the first one hears it", async () => {
+test("when the first member's start can't save it again, it stays under their name: the next member finds nothing", async () => {
   here(as("maya"))
   const inRoom = leftBy("full")
-  takeUnkept()
   const { setItem } = localStorage
   localStorage.setItem = (k, v) => {
     if (/^kiwi:(draft|stash):/.test(k)) throw new Error("QuotaExceededError")
     setItem(k, v)
   }
   await takeOlder()
+  expect([inRoom(), older()]).toEqual([
+    ["half a thought", "parked"],
+    ["kiwi:drafts", "kiwi:stash"],
+  ])
   localStorage.setItem = setItem
-  expect(inRoom()).toEqual(["half a thought", "parked"])
-  expect([takeUnkept(), older()]).toEqual([true, []])
   here(as("jow"))
   await takeOlder()
   expect(inRoom()).toEqual([undefined])
   here(as("maya"))
+  await leave()
+  expect(older()).toEqual([])
 })
 
 test("two starts on what an older app saved, first one member, then another: the second finds nothing", async () => {
@@ -107,15 +110,64 @@ test("two starts on what an older app saved, first one member, then another: the
   here(as("maya"))
 })
 
-test("leaving before the older words were taken over takes them along, in whatever form their box was named", async () => {
+test("leaving before the older words were taken over takes them along at once, in whatever form their box was named", () => {
   here(as("maya"))
   leftBy("leaving")
   const mine = composerKey(CODE, { kind: "room", room: "leaving too" })
-  disk.set("kiwi:drafts", JSON.stringify({ ...(JSON.parse(disk.get("kiwi:drafts") ?? "") as object), [mine]: "named with maya", [mine.replace("maya", "jow")]: "of jow" }))
-  await leave()
-  expect([older(), onDisk("stash")]).toEqual([[], []])
-  expect(onDisk("draft")).toEqual(["of jow"])
+  const ofJow = mine.replace("maya", "jow")
+  disk.set("kiwi:drafts", JSON.stringify({ ...(JSON.parse(disk.get("kiwi:drafts") ?? "") as object), [mine]: "named with maya", [ofJow]: "of jow" }))
+  void leave()
+  expect([disk.has("kiwi:stash"), disk.get("kiwi:drafts")]).toEqual([false, JSON.stringify({ [ofJow]: "of jow" })])
+  disk.delete("kiwi:drafts")
+})
+
+test("when what is left of the older words can't be written, all of them go: the next member finds nothing", () => {
   here(as("maya"))
+  leftBy("refused")
+  disk.set("kiwi:drafts", JSON.stringify({ ...(JSON.parse(disk.get("kiwi:drafts") ?? "") as object), [left]: "elsewhere" }))
+  const { setItem } = localStorage
+  localStorage.setItem = () => {
+    throw new Error("QuotaExceededError")
+  }
+  void leave()
+  localStorage.setItem = setItem
+  expect(older()).toEqual([])
+})
+
+test("signing out takes the older words along at once", () => {
+  here(as("maya"))
+  leftBy("signing out")
+  void forgetUnsent()
+  expect(older()).toEqual([])
+})
+
+test("what another window wrote while the person was leaving goes once they are out", async () => {
+  here(as("maya"))
+  await forgetDrafts()
+  const late = `kiwi:draft:${composerKey(CODE, { kind: "room", room: "late" })}`
+  Object.assign(kiwi, {
+    forget: async () => {
+      disk.set(late, JSON.stringify({ text: "from the other window", at: 1 }))
+      here()
+    },
+  })
+  await leave()
+  Reflect.deleteProperty(kiwi, "forget")
+  expect(disk.has(late)).toBe(false)
+  here(as("maya"))
+})
+
+test("nothing is written for who is no longer in the channel, and it waits for them to be back", async () => {
+  here(as("maya"))
+  await forgetDrafts()
+  const key = composerKey(CODE, { kind: "room", room: "out" })
+  drafts.set(key, "typed just before")
+  here()
+  drafts.flush()
+  stashText(key, "came back late")
+  expect([...disk.keys()].filter((k) => k.includes(key))).toEqual([])
+  here(as("maya"))
+  expect(drafts.isSaved(key)).toBe(true)
 })
 
 test("another member of the same channel, on the same live page, sees no words and no pictures", () => {

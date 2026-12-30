@@ -66,3 +66,10 @@ test("the 20 newest lines are kept, and a full stash loses one line at a time", 
   stashText(box, "newest")
   expect([texts().length, texts()[0], texts().at(-1)]).toEqual([25, "newest", "line 1"])
 })
+
+test("a line just put there is never the one that goes, also when the clock went back and another window filled the stash", () => {
+  const ahead = Date.now() + 86_400_000
+  for (let i = 0; i < 20; i++) elsewhere(`x${i}`, `line ${i}`, ahead + i)
+  stashText(box, "typed now")
+  expect([texts().length, texts()[0], texts().at(-1)]).toEqual([20, "typed now", "line 1"])
+})
