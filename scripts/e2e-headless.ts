@@ -6,6 +6,7 @@ import { isSpawnHarness, spawnHarnessFlag } from "@kiwi/core/spawn-harnesses.ts"
 import { SESSION_MARKERS } from "../src/loop/login-argv.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { kiwiCmd } from "../test/owner.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const [harness, ...rest] = process.argv.slice(2);
 const flag = (name: string): string | undefined => {
@@ -29,7 +30,7 @@ let server = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: relayDir });
 const home = scratch("home");
 const work = scratch("work");
 const env: Record<string, string> = Object.fromEntries(
-  Object.entries({ ...process.env, KIWI_HOME: home, KIWI_RELAY: server.url.origin, KIWI_NO_HOOKS: "1" }).flatMap(([k, v]) =>
+  Object.entries(ownHome({ ...process.env, KIWI_HOME: home, KIWI_RELAY: server.url.origin, KIWI_NO_HOOKS: "1" })).flatMap(([k, v]) =>
     v === undefined || (SESSION_MARKERS as readonly string[]).includes(k) || k === "KIWI_CHANNEL" || k === "KIWI_AS" || k === "KIWI_SEAT_TOKEN" ? [] : [[k, v]],
   ),
 );

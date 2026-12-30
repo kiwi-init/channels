@@ -17,6 +17,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { firstRun, letIn, newChannel, writeBlock } from "./perf-ui.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const ROOT = resolve(import.meta.dir, "..");
 const MESSAGES = Number(process.env.PERF_MESSAGES ?? 400);
@@ -33,7 +34,7 @@ for (const opener of ["open", "xdg-open"]) {
 }
 const running: ChildProcess[] = [];
 function kiwi(home: string, argv: string[]): Promise<string> {
-  const env = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, home), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+  const env = ownHome({ KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, home), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
   const p = spawn("bun", ["src/cli/main.ts", ...argv], { cwd: ROOT, env });
   running.push(p);
   let out = "";

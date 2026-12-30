@@ -8,6 +8,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { docOpen, firstRun, letIn, newChannel, say } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`Three agents answer one message sent to everyone, in the app. The owner asks in #general from the app; ann, bob and
@@ -34,7 +35,7 @@ for (const name of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", name), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", name), 0o755);
 }
-const cliEnv = { KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+const cliEnv = ownHome({ KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
 const kiwi = (args: string[]): Promise<{ code: number | null; out: string }> => {
   const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
   let out = "";

@@ -14,6 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { ownHome } from "../test/kiwi-home.ts";
 
 const root = resolve(import.meta.dir, "..");
 const { values } = parseArgs({
@@ -187,7 +188,7 @@ const appCalls: { args: string[]; verdict: "refused" | "not yet" | "answered"; s
   const home = join(out, "app-home");
   mkdirSync(home, { recursive: true });
   // HOME too: nothing here may touch this computer's own ~/.claude or shell profile.
-  const env = { ...process.env, KIWI_HOME: home, CHANNELS_HOME: home, HOME: home, USERPROFILE: home };
+  const env = ownHome({ ...process.env, KIWI_HOME: home, HOME: home, USERPROFILE: home });
   spawnSync(bin, ["daemon", "start"], { env, encoding: "utf8" });
   for (const args of APP_CALLS) {
     const r = spawnSync(bin, args, { env, encoding: "utf8", timeout: 20_000 });
