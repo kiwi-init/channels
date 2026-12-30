@@ -7,7 +7,7 @@ import type { Channel, Person, Spec } from "~/model"
 import { ActContext, AppContext, NavContext, type Act, type Ctx, type Nav } from "~/nav"
 import { SpecNeedCard } from "~/specs/card"
 import { SpecPage } from "~/specs/page"
-import { undoHeld } from "~/v2/held"
+import { heldNow, undoHeld } from "~/v2/held"
 import { holdSpecAction, holdSpecBatch, resetSpecHoldsForTest, toggleSpecBox } from "~/v2/spec-holds"
 import { SpecsSection } from "~/v2/specs"
 import { SpecsPage } from "~/v2/specs-page"
@@ -65,7 +65,7 @@ const wrap = (channel: Channel, node: React.ReactNode): string =>
   )
 
 afterEach(() => {
-  while (undoHeld()) continue
+  for (const h of heldNow()) undoHeld(h.id)
   resetSpecHoldsForTest()
 })
 
@@ -167,7 +167,7 @@ describe("v2 tactile SpecPage", () => {
       expect(held).not.toContain(">Approve</button>")
       expect(held).not.toContain("spec-gate")
       expect(held).toContain("v2-spec-top-hold")
-      undoHeld()
+      undoHeld("spec:kiwi:150")
     }
   })
 

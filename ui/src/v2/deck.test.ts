@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { QuestionAsk } from "~/model"
 import { askDelete, commitHeld, deleteWithUndo, undoHeld } from "~/chat/editing"
-import { heldAnswer, heldStillOpen, restoreHeldDraft, sendHeldAnswer } from "~/v2/deck"
+import { keptDrafts } from "~/chat/drafts"
+import { sendHeld } from "~/v2/deck"
 import { openDecisions, optionParts } from "~/v2/parts"
 import { wrote } from "~/words"
 
@@ -44,43 +45,37 @@ describe("the decisions the composer can answer", () => {
 })
 
 describe("a decision waits for Undo and never sends twice", () => {
-  test("Undo restores the typed draft that picking it cleared", () => {
-    let text = "Maybe C"
-    const draft = {
-      text,
-      clear: () => {
-        text = ""
-      },
-      restore: (value: string) => {
-        text = value
-      },
-    }
-    const held = heldAnswer("1", "Maybe C", "“Maybe C”", 1000, "Maybe C")
-    draft.clear()
-    expect(text).toBe("")
-    restoreHeldDraft(draft, held)
-    expect(text).toBe("Maybe C")
+  const typed = () => {
+    const drafts = keptDrafts(null)
+    drafts.set("k", "Maybe C")
+    return { drafts, loan: drafts.lend("k") }
+  }
+  const sent: string[] = []
+  const answer = async (ask: string, text: string) => {
+    sent.push(`${ask}:${text}`)
+    return true
+  }
+
+  test("picking the typed draft clears it, and its words can come back once", () => {
+    const { drafts, loan } = typed()
+    expect(drafts.get("k")).toBe("")
+    expect(loan.back()).toBe(true)
+    expect(loan.back()).toBe(false)
   })
 
-  test("a plain choice has no draft to put back", () => {
-    let restored = 0
-    const held = heldAnswer("1", "A: yes", "A · yes", 1000)
-    restoreHeldDraft({ text: "", clear() {}, restore: () => restored++ }, held)
-    expect(held.draft).toBeUndefined()
-    expect(restored).toBe(0)
+  test("a plain choice is sent and has no draft to put back", async () => {
+    sent.length = 0
+    await sendHeld({ ask: "1", text: "A: yes" }, true, answer)
+    expect(sent).toEqual(["1:A: yes"])
   })
 
-  test("a timer or unmount cleanup skips an ask that already closed or was answered", () => {
-    const sent: string[] = []
-    const answer = (code: string, ask: string, text: string) => sent.push(`${code}:${ask}:${text}`)
-    const open = { state: { openAsks: [{ seq: 1 }] } }
-    const closed = { state: { openAsks: [] } }
-    sendHeldAnswer(open, "c", "1", "A: yes", answer)
-    sendHeldAnswer(closed, "c", "1", "B: no", answer)
-    sendHeldAnswer(null, "c", "2", "A: yes", answer)
-    expect(sent).toEqual(["c:1:A: yes", "c:2:A: yes"])
-    expect(heldStillOpen(open, "1")).toBe(true)
-    expect(heldStillOpen(closed, "1")).toBe(false)
+  test("a timer or unmount cleanup skips an ask that already closed or was answered, and gives the words back", async () => {
+    sent.length = 0
+    let back = 0
+    const loan = { back: () => !!++back, gone: () => {} }
+    await sendHeld({ ask: "1", text: "Maybe C", loan }, false, answer)
+    expect(sent).toEqual([])
+    expect(back).toBe(1)
   })
 })
 
