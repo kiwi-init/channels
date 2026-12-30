@@ -1,13 +1,13 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changing, loadConfig, updateConfig, withLock } from "../src/config/file.ts";
 import { dropKey, identityDir } from "../src/config/identities.ts";
 import { cursorPath } from "../src/config/cursors.ts";
-import { dropChannel } from "../src/config/wipe.ts";
+import { dropChannel, dropMember } from "../src/config/wipe.ts";
 import { processStart } from "../src/pid.ts";
 
 function scratch(): { dir: string; lock: string } {
@@ -232,6 +232,40 @@ test("a removal whose lock was taken over leaves the rest of the channel, and sa
     expect(said).toEndWith(`Already changed before that: ${other}, ${key}`);
     expect([existsSync(key), existsSync(other), existsSync(cursor)]).toEqual([false, true, true]);
     expect(Object.keys(loadConfig().channels)).toEqual(["one", "two"]);
+  }));
+
+test("a lock lost between two key copies is reported with the copy that was made", () =>
+  inHome((home) => {
+    const fileOf = (room: string) => join(identityDir(room), "ash.json");
+    mkdirSync(identityDir("r1"), { recursive: true });
+    writeFileSync(fileOf("r1"), JSON.stringify({ name: "ash", pk: "ash-pk", sk: "ash-sk" }));
+    const entry = (roomId: string) => ({ roomId, ownerPk: "ash-pk", relay: "http://127.0.0.1:1", code: "c", readKey: "k" });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { two: entry("r2"), three: entry("r3") } }));
+    const written = spyOn(JSON, "stringify").mockImplementationOnce(() => {
+      writeFileSync(join(home, "config.lock", "owner"), `${process.pid}:someone-else`);
+      return '{"name":"ash","pk":"ash-pk","sk":"ash-sk"}';
+    });
+    let said = "";
+    try {
+      updateConfig((cfg) => void dropKey(cfg, "ash", { roomId: "r1", pk: "ash-pk" }));
+    } catch (err) {
+      said = String(err);
+    } finally {
+      written.mockRestore();
+    }
+    expect(said).toContain("config.json was not saved, because another command took");
+    expect(said).toEndWith(`Already changed before that: ${fileOf("r2")}`);
+    expect(["r1", "r2", "r3"].map((room) => existsSync(fileOf(room)))).toEqual([true, true, false]);
+  }));
+
+test("forgetting a member removes no folder where its cursor file should be", () =>
+  inHome((home) => {
+    const cursor = cursorPath("one", "ash");
+    mkdirSync(cursor, { recursive: true });
+    writeFileSync(join(cursor, "kept"), "1");
+    writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { one: { roomId: "r1", ownerPk: "boss", relay: "http://127.0.0.1:1", code: "c" } } }));
+    expect(() => updateConfig((cfg) => void dropMember(cfg, "one", "ash", { roomId: "r1", pk: "ash-pk" }))).toThrow();
+    expect(existsSync(join(cursor, "kept"))).toBe(true);
   }));
 
 test("a change that failed is not reported as made", () =>

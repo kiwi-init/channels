@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
@@ -14,9 +14,13 @@ export function entryOf(cfg: Config, alias: string, roomId: string, so: string):
   return c;
 }
 
-function remove(path: string): void {
-  lastLook();
-  if (existsSync(path)) changing(path, () => rmSync(path, { recursive: true, force: true }));
+function remove(path: string, recursive: boolean): void {
+  try {
+    changing(path, () => rmSync(path, { recursive }));
+  } catch (err) {
+    // Already gone is what was asked for. Anything else stops the removal.
+    if (!(err instanceof Error && "code" in err && err.code === "ENOENT")) throw err;
+  }
 }
 
 export function dropChannel(cfg: Config, alias: string, roomId: string, closed?: string): void {
@@ -29,7 +33,7 @@ function dropEntry(cfg: Config, alias: string): void {
   delete cfg.channels[alias];
   if (cfg.default === alias) delete cfg.default;
   dropSeats(cfg, (b) => b.alias === alias);
-  remove(cursorDir(alias));
+  remove(cursorDir(alias), true);
 }
 
 export function dropRoom(roomId: string): boolean {
@@ -54,9 +58,9 @@ export function dropMember(cfg: Config, alias: string, name: string, seat: SeatK
   lastLook();
   const stays = keyStays(cfg, name, seat);
   if (!stays) dropKey(cfg, name, seat);
-  remove(cursorPath(alias, name));
-  remove(seenPath(alias, name));
-  remove(docsDir(c.roomId, name));
+  remove(cursorPath(alias, name), false);
+  remove(seenPath(alias, name), false);
+  remove(docsDir(c.roomId, name), true);
   const { names: here, unread } = keysIn(c.roomId);
   const names = here.filter((n) => !stays || n !== name);
   if (!names.length && !unread.length) {

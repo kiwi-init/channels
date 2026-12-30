@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
-import { changing, lastLook, lockedConfig, type Config } from "./file.ts";
+import { changing, lockedConfig, type Config } from "./file.ts";
 import { home, safe, writePrivate } from "./paths.ts";
 
 const nobody: ReadonlySet<string> = new Set();
@@ -86,13 +86,17 @@ function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): v
     if (places.some((dir) => keysAt(dir).held.some((k) => fits(k) && sameKey(k.key, key)))) continue;
     let free = name;
     let copy = keyPath(free, roomId);
-    lastLook();
-    try {
+    const copying = (step: () => void) => {
+      try {
+        step();
+      } catch (cause) {
+        throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
+      }
+    };
+    copying(() => {
       for (let n = 2; isThere(copy); n++) copy = keyPath((free = `${name.slice(0, 28)}-${n}`), roomId);
-      changing(copy, () => writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n"));
-    } catch (cause) {
-      throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
-    }
+    });
+    changing(copy, () => copying(() => writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n")));
     const saved = heldAt(copy);
     if (saved?.name !== free || !sameKey(saved.key, key)) throw new Error(`the copy of ${name}'s key in ${copy} isn't the same key, so nothing was changed`);
   }
