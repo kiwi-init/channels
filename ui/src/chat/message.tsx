@@ -177,13 +177,19 @@ const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat
 
 function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
+  if (m.preparing)
+    return (
+      <p className="msg-failed is-preparing" role="status">
+        {t("chat.message.preparing")}
+      </p>
+    )
   if (m.failed === undefined) return null
   return (
     <p className="msg-failed" role="status" title={m.failed}>
-      {t(m.lostImages ? "chat.message.pictures.lost" : m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
+      {t(m.lostImages ? "chat.message.attachments.lost" : m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
       {(!m.lostImages || !!wordsRaw(m.text).trim()) && (
         <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-          {t(m.lostImages ? "chat.message.send.without.pictures" : "chat.message.retry")}
+          {t(m.lostImages ? "chat.message.send.without" : "chat.message.retry")}
         </button>
       )}
       <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>

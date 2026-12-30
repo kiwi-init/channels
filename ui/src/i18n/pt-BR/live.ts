@@ -124,6 +124,8 @@ export default {
   "live.unsent.older.not.saved": "Não foi possível salvar neste computador o que você deixou sem enviar no app anterior. Envie ou mantenha o Channels aberto.",
   "live.unsent.not.removed": "não foi possível removê-la deste computador agora. Tente de novo",
   "live.unsent.not.kept": "Este computador não conseguiu salvar sua mensagem. Ela fica na caixa até ser enviada: mantenha o Channels aberto.",
+  "live.unsent.only.here": "Este computador não conseguiu salvar uma mensagem não enviada. Mantenha o Channels aberto até ela ser enviada.",
+  "live.unsent.unsure.in.box": "Sem resposta, então não está confirmada: ela pode já ter chegado. Continua na caixa.",
   "live.channel.message.gone": "essa mensagem não existe mais",
   "live.actions.not.taken.back": "O envio não foi desfeito",
   "live.channel.already.read": "O orquestrador já recebeu. Edite ou exclua quando a mensagem estiver no canal.",

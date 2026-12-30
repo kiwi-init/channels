@@ -39,7 +39,8 @@ const recorded = (list: readonly Pending[]): Pending[] => list.filter((p) => p.s
 
 const fromDisk = (p: Pending): Pending => {
   if (p.failed !== undefined) return p
-  return p.lostImages ? { ...p, failed: t("chat.message.pictures.lost") } : { ...p, resend: true }
+  if (p.lostImages) return { ...p, failed: t("chat.message.attachments.lost") }
+  return p.byHand ? { ...p, failed: t("chat.message.not.sent") } : { ...p, resend: true }
 }
 
 export const owedAgain = (p: Pending): boolean => p.failed !== undefined || !!p.resend
@@ -210,6 +211,26 @@ export async function returnUnsent(owner: Owner, id: string, why: string, place?
   place?.()
   changeUnsent(owner, (list) => list.filter((p) => p.id !== id))
   return "returned"
+}
+
+export async function withoutLost(owner: Owner, id: string): Promise<boolean> {
+  const was = unsentIn(owner).find((p) => p.id === id)
+  if (!was?.lostImages) return !!was
+  const words: Pending = { ...was, byHand: true }
+  delete words.lostImages
+  delete words.images
+  delete words.failed
+  const swap = (row: Pending) => changeUnsent(owner, (list) => list.map((p) => (p.id === id ? row : p)))
+  swap(words)
+  if (await onRecord(owner, id)) return holds(owner, id)
+  swap(was)
+  return false
+}
+
+export async function onlyHere(owner: Owner, id: string): Promise<boolean> {
+  const key = keyOf(owner, id)
+  await busy.get(key)
+  return holds(owner, id) && !stored.has(key) && !inNote.has(key) && !atBox.has(key)
 }
 
 export function moveToBox(owner: Owner, id: string): boolean {

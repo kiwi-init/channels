@@ -124,6 +124,8 @@ export default {
   "live.unsent.older.not.saved": "이전 앱에서 보내지 않은 내용을 이 컴퓨터에 저장하지 못했습니다. 보내거나 Channels를 열어 두세요.",
   "live.unsent.not.removed": "지금은 이 컴퓨터에서 지울 수 없습니다. 다시 시도하세요",
   "live.unsent.not.kept": "이 컴퓨터에 메시지를 저장하지 못했습니다. 보낼 때까지 입력란에 남아 있으니 Channels를 열어 두세요.",
+  "live.unsent.only.here": "보내지 않은 메시지를 이 컴퓨터에 저장하지 못했습니다. 보낼 때까지 Channels를 열어 두세요.",
+  "live.unsent.unsure.in.box": "응답이 없어 확인되지 않았습니다. 이미 도착했을 수 있습니다. 입력란에 남아 있습니다.",
   "live.channel.message.gone": "그 메시지는 더 이상 없습니다",
   "live.actions.not.taken.back": "메시지를 되돌리지 못했습니다",
   "live.channel.already.read": "오케스트레이터가 이미 받았습니다. 채널에 올라오면 편집하거나 삭제하세요.",

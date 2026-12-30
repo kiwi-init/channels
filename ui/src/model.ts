@@ -469,6 +469,7 @@ export interface Message {
   failed?: string
   unsure?: true
   lostImages?: true
+  preparing?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string

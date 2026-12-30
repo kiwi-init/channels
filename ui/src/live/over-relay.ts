@@ -8,7 +8,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import type { Pending } from "~/live/map"
 import { BackInBox, refusal } from "~/live/refused"
-import { changeUnsent, moveToBox, onRecord, outOfBox, ownMedia, returnUnsent, unsentIn } from "~/live/unsent"
+import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, unsentIn } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
 import type { SendExtras } from "~/model"
@@ -28,9 +28,18 @@ export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions 
   }
 }
 
+const told = new Set<string>()
+
+async function tellOnlyHere(owner: Owner, id: string): Promise<void> {
+  if (told.has(id) || !(await onlyHere(owner, id)) || told.has(id)) return
+  told.add(id)
+  announce(t("live.unsent.only.here"), "error")
+}
+
 export async function keptOrBoxed(owner: Owner, row: Pending): Promise<void> {
   const { id, box, replyTo, replyId } = row
-  if ((await onRecord(owner, id)) || !box || !boxIsFree(box.key) || !moveToBox(owner, id)) return
+  if (await onRecord(owner, id)) return
+  if (!box || !boxIsFree(box.key) || !moveToBox(owner, id)) return void tellOnlyHere(owner, id)
   giveBackAs({ id, ...(replyTo === undefined ? {} : { replyTo }), ...(replyId === undefined ? {} : { replyId }) }, box.key, row.text, row.images ?? [])
   announce(t("live.unsent.not.kept"), "error")
 }

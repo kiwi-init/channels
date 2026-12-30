@@ -22,6 +22,7 @@ import {
   retryUnsent,
   returnUnsent,
   unsentIn,
+  withoutLost,
   withRow,
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
@@ -259,6 +260,13 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
     await resendDue(seat("room-a"), 1, async () => ++posts)
     expect(posts).toBe(0)
     expect(rows.size).toBe(1)
+    expect(await withoutLost(seat("room-a"), "x")).toBe(true)
+    expect([...rows.values()]).toEqual([expect.objectContaining({ text: "see the board", byHand: true })])
+    expect(JSON.stringify([...rows.values()])).not.toContain("images")
+    await open()
+    expect(unsentIn(seat("room-a"))).toMatchObject([{ text: "see the board", failed: expect.any(String), byHand: true }])
+    await resendDue(seat("room-a"), 1, async () => ++posts)
+    expect(posts).toBe(0)
     const sent: SendExtras[] = []
     await retryUnsent([row!], row!.key, async (_where, _text, extras) => sent.push(extras))
     expect(sent[0]?.images).toBeUndefined()

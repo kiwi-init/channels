@@ -12,6 +12,8 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
 import { attached, composerKey, drafts, takeReturned } from "~/chat/drafts"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
+import { t } from "~/i18n/i18n"
+import * as toasts from "~/kit/toasts"
 import { OpenMember } from "~/live/channel"
 import { HomeMembers } from "~/live/home"
 import * as leadTurns from "~/live/lead-turns"
@@ -112,7 +114,8 @@ afterEach(async () => {
 
 const offline: Answer = () => Promise.reject(new Error("offline"))
 
-const lineOf = (up: boolean) => ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [] }) as unknown as ReturnType<typeof leadTurns.useLeadLine>
+const lineOf = (up: boolean) =>
+  ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [], send: async () => "unsure" }) as unknown as ReturnType<typeof leadTurns.useLeadLine>
 
 async function opened() {
   const relay = new Map<string, string>()
@@ -669,6 +672,40 @@ describe("one message, one record (#3603)", () => {
     expect([rows.size, unsentIn(me).length]).toEqual([0, 0])
   })
 
+  describe("pictures that can't be read", () => {
+    const lost = async () => {
+      const disk = slow()
+      disk.rows.set(`${me}\nx`, { key: 1, where: general, text: "see the board", at: NOW, id: "x", images: null })
+      await restoreUnsent(disk.shelf)
+      const ch = await opened()
+      await ch.live()
+      expect(ch.tried).toEqual([])
+      return { ...disk, ch }
+    }
+
+    test("sent without them only when that is written down; until then the row is being prepared", async () => {
+      const { rows, ch, saved } = await lost()
+      await ch.retry()
+      expect(ch.tried).toEqual([])
+      expect(unsentIn(me)).toMatchObject([{ id: "x", byHand: true }])
+      expect(unsentIn(me)[0]?.failed).toBeUndefined()
+      await saved()
+      expect(rows.get(`${me}\nx`)).not.toHaveProperty("images")
+      await saved()
+      await saved()
+      expect(ch.tried).toMatchObject([{ body: "see the board", id: "x", imgs: 0 }])
+    })
+
+    test("when it can't be written nothing goes out, and the choice stays", async () => {
+      const { ch } = await lost()
+      await ch.retry()
+      await ch.pass(3_000)
+      await ch.pass(0)
+      expect(ch.tried).toEqual([])
+      expect(unsentIn(me)).toMatchObject([{ id: "x", lostImages: true, failed: expect.any(String) }])
+    })
+  })
+
   describe("nothing can be saved", () => {
     const box = composerKey("kiwi", general)
     const full = async () => {
@@ -676,6 +713,7 @@ describe("one message, one record (#3603)", () => {
       await restoreUnsent(shelf)
       drafts.delete(box)
       attached.delete(box)
+      takeReturned(box)
       return { ch: await opened(), saved }
     }
 
@@ -733,6 +771,31 @@ describe("one message, one record (#3603)", () => {
       await act(async () => fails.reject(new Error("offline")))
       expect(drafts.get(box)).toBe("and the notes")
       expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline" }])
+    })
+
+    test("with other words in the box already they stay, and the person hears that this one isn't saved", async () => {
+      const { ch, saved } = await full()
+      const said = spyOn(toasts, "announce").mockImplementation(() => {})
+      spies.push(said)
+      await ch.live(() => new Promise(() => {}))
+      await ch.say("ship it", { box: { key: box } })
+      drafts.set(box, "and the notes")
+      await saved()
+      await saved()
+      expect(drafts.get(box)).toBe("and the notes")
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it" }])
+      expect(said.mock.calls.map(([words]) => words)).toEqual([t("live.unsent.only.here")])
+    })
+
+    test("no answer from the orchestrator's computer: the box keeps it, and it is called not confirmed", async () => {
+      const { ch, saved } = await full()
+      const said = spyOn(toasts, "announce").mockImplementation(() => {})
+      spies.push(said)
+      await ch.say("ship it", { box: { key: box }, direct: true })
+      await saved()
+      await saved()
+      expect(drafts.get(box)).toBe("ship it")
+      expect(said.mock.calls.map(([words]) => words)).toEqual([t("live.unsent.not.kept"), t("live.unsent.unsure.in.box")])
     })
 
     test("a refusal leaves it in the box once, nothing in the stash", async () => {

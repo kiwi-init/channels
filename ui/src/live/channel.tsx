@@ -43,6 +43,7 @@ import {
   typedAgain,
   unsentIn,
   watchUnsent,
+  withoutLost,
   withRow,
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
@@ -525,10 +526,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
           const why = t("live.channel.lead.no.answer")
           if (staysInBox(owner, next)) {
             if (opts.box) onlyDirect(opts.box.key, id)
-            announce(t("live.channel.not.sent", { why }), "error")
+            announce(sent === "unsure" ? t("live.unsent.unsure.in.box") : t("live.channel.not.sent", { why }), "error")
             throw new BackInBox(why)
           }
-          setPending((list) => list.map((p) => (p.key === key ? { ...p, failed: why } : p)))
+          setPending((list) => list.map((p) => (p.key === key ? { ...p, failed: why, ...(sent === "unsure" ? { unsure: true as const } : {}) } : p)))
           throw new Error(why)
         }
         setPending((list) => list.map((p) => (p.key === key ? next : p)))
@@ -582,6 +583,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     async (key: number): Promise<number> => {
       const list = unsentIn(owner)
       const p = list.find((x) => x.key === key)
+      if (p?.lostImages && !(await withoutLost(owner, p.id))) {
+        if (holds(p.id)) announce(t("live.run.failed", { what: t("live.actions.not.sent"), why: t("live.unsent.not.removed") }), "error")
+        return -key
+      }
       try {
         const seq = await retryUnsent(list, key, post)
         if (p) pace.landed(p)
@@ -593,7 +598,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         throw err
       }
     },
-    [owner, post, code, pace]
+    [owner, post, holds, code, pace]
   )
   const late = lateFrom(pending)
   useEffect(() => {
