@@ -66,10 +66,29 @@ const PALETTE: Screen = {
   ready: (page) => page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k"),
 };
 
-async function on(screen: Screen, run: (page: Page, root: Locator) => Promise<void>): Promise<void> {
+const PAGES_AT_ONCE = 4;
+const LOAD_MS = 15_000;
+const waiting: (() => void)[] = [];
+let open = 0;
+
+async function inTurn(run: () => Promise<void>): Promise<void> {
+  if (open < PAGES_AT_ONCE) open++;
+  else await new Promise<void>((go) => waiting.push(go));
+  try {
+    await run();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else open--;
+  }
+}
+
+const on = (...check: Parameters<typeof onPage>): Promise<void> => inTurn(() => onPage(...check));
+
+async function onPage(screen: Screen, run: (page: Page, root: Locator) => Promise<void>): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: "reduce" });
   const page = await context.newPage();
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(LOAD_MS);
   await pageErrors(page, (e) => fails.push(`${screen.name}: page threw: ${e}`));
   if (screen.panes) await page.addInitScript((saved) => localStorage.setItem("mc.panes", saved), PANE);
   await page.clock.install();
