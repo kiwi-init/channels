@@ -9,7 +9,7 @@ use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use super::rows::{self, Pool, Row};
-use super::unopened::{Rest, Unopened};
+use super::unopened::{Owed, Rest, Unopened};
 use super::unsaved::Unsaved;
 use crate::store::Store;
 use kiwi_core::ChannelState;
@@ -151,6 +151,7 @@ pub struct Session {
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
     pub(super) unsaved: Unsaved,
+    pub(super) owed_changes: Vec<Owed>,
     pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
@@ -239,6 +240,7 @@ impl Session {
             behind: Behind::default(),
             unopened: Unopened::default(),
             unsaved: Unsaved::default(),
+            owed_changes: Vec::new(),
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -466,8 +468,13 @@ impl Session {
         for o in &page.opened {
             if let Some(m) = self.reader.message(o) {
                 out.push(self.reader.settle(&m));
+            } else if !self.reader.letters.contains_key(&o.seq)
+                && self.reader.malformed.contains(&o.seq)
+            {
+                self.unopened.skip([o.seq]);
             }
         }
+        self.unopened.skip(page.malformed.iter().copied());
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
@@ -611,15 +618,14 @@ impl Session {
             };
             let (fresh_msgs, page_first, page_head) = page;
             self.took(&fresh_msgs, page_head);
-            let gap = page_first.is_some_and(|f| f > from + 1);
-            if gap {
+            if let Some(first) = page_first.filter(|f| *f > from + 1) {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
-                let _ = store.log_change(&room, Change::DropBase);
+                self.owed_changes.push(Owed::Drop { first });
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
-                let _ = store.log_change(&room, Change::KeepBase { base: &base });
+                self.owed_changes.push(Owed::Keep { base });
                 if self.base.is_none() {
                     self.partial |= covers_sealed(&f);
                     self.base = Some(one_copy(self.open_rooms(&f)));
@@ -641,7 +647,7 @@ impl Session {
             self.fetched = true;
         }
         let log = rows::messages(self.log.as_deref().unwrap_or_default());
-        if !self.note_waiting(store) {
+        if !self.settles_what_it_owes(store) {
             return Ok(log);
         }
         let above = match self.start_missing {
@@ -649,14 +655,11 @@ impl Session {
             false => self.saved,
         };
         let rows = self.shared_form(&log, above);
+        let over = self.start_missing && !rows.is_empty();
+        if !self.save_piece(store, &rows, over) {
+            return Ok(log);
+        }
         if !rows.is_empty() {
-            let done = match self.start_missing {
-                true => store.log_change(&room, Change::Merge { rows: &rows }),
-                false => store.log_append(&room, &rows),
-            };
-            if !done.unwrap_or(false) {
-                return Ok(log);
-            }
             self.saved = self.held;
         }
         self.start_missing = false;
@@ -867,7 +870,11 @@ impl Session {
         {
             self.healed = true;
             let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
-            let _ = ours.log_change(&self.room(), Change::DropBase);
+            let wrong = |base: &Value| {
+                kiwi_core::base_wire::base_from_wire(base)
+                    .is_some_and(|b| kiwi_core::agent_state::poisoned(&b, &roster))
+            };
+            let _ = ours.log_change(&self.room(), Change::DropWrong { wrong: &wrong });
             self.base = None;
             self.behind.rebuilt();
             self.look_again();
@@ -2613,7 +2620,8 @@ pub(crate) mod tests {
                 }
                 "poisoned" => base["rejected"] = json!([[1, "wren isn't a member"]]),
                 "holed" => {
-                    store.log_change("ROOM", Change::DropBase).unwrap();
+                    let wrong = Change::DropWrong { wrong: &|_| true };
+                    store.log_change("ROOM", wrong).unwrap();
                 }
                 _ => {}
             }
@@ -2711,7 +2719,7 @@ pub(crate) mod tests {
             ("merge", Some(Change::Merge { rows: &public })),
             ("trim", Some(Change::Trim { base: &newer })),
             ("keep base", Some(Change::KeepBase { base: &newer })),
-            ("drop base", Some(Change::DropBase)),
+            ("drop base", Some(Change::DropWrong { wrong: &|_| true })),
             ("clear", None),
         ];
         for (name, change) in changes {

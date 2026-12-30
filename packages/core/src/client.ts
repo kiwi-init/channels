@@ -136,6 +136,10 @@ export class Channel {
     return this.core.unopened;
   }
 
+  get skipped(): Set<number> {
+    return this.core.skipped;
+  }
+
   get keyless(): ReadonlySet<number> {
     return this.core.keyless;
   }
