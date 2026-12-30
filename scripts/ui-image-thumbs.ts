@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type Locator, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, SEND } from "./perf-ui.ts";
+import { composer, newChat, openApp, SEND } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 if (process.argv.includes("--help")) {
@@ -19,7 +19,6 @@ it once with --dist= pointing at a build of main and once at this one to compare
   process.exit(0);
 }
 
-const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const MEMORY = Number(process.argv.find((a) => a.startsWith("--memory="))?.slice(9) ?? 0);
@@ -29,23 +28,7 @@ const SCALE = 2;
 const FEED = 360;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-image-thumbs-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-writeFileSync(join(cli, "bin", "open"), "#!/bin/sh\nexit 0\n");
-writeFileSync(join(cli, "bin", "xdg-open"), "#!/bin/sh\nexit 0\n");
-chmodSync(join(cli, "bin", "open"), 0o755);
-chmodSync(join(cli, "bin", "xdg-open"), 0o755);
-const cliEnv = { KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-
-const kiwi = (args: string[]): Promise<string> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args.join(" ")} exited ${code}: ${out.trim()}`)))));
-};
 
 const ours = (): Set<string> => new Set(spawnSync("pgrep", ["-f", "ms-playwright/webkit-.*(WebContent|GPU)"]).stdout.toString().trim().split("\n").filter(Boolean));
 const footprintMb = (pid: string): number => {
@@ -169,13 +152,8 @@ try {
       }
     };
   });
-  await page.goto(BASE);
-  await firstRun(page);
-  const code = await newChannel(page, "thumbs");
-  let botIn = false;
-  const joining = kiwi(["join", code, "thumbs", "--relay", BASE, "--as", "bot"]).then(() => void (botIn = true));
-  await letIn(page, () => !botIn);
-  await joining;
+  await openApp(page, BASE);
+  const kiwi = await newChat(page, "thumbs", data);
 
   if (MEMORY > 0) {
     for (let i = 0; i < MEMORY; i++) {
@@ -183,7 +161,7 @@ try {
       writeFileSync(file, Buffer.from(await screenshotPng(page, `shot ${i}`), "base64"));
       await kiwi(["-c", "thumbs", "--as", "bot", "send", "--to", "#general", `retina shot ${i}`, "--image", file]);
     }
-    const buttons = page.locator(".main .msg-image");
+    const buttons = page.locator(".v2-main .msg-image");
     await buttons.nth(MEMORY - 1).waitFor({ timeout: 60000 });
     for (let pass = 0; pass < 2; pass++)
       for (let i = 0; i < MEMORY; i++) {
@@ -196,12 +174,12 @@ try {
     const total = pids.reduce((sum, p) => sum + footprintMb(p), 0);
     console.log(`${MEMORY} shots of ${WIDTH}×${HEIGHT} shown, ${ENGINE} ${DIST}: ${pids.length ? `${total.toFixed(0)} MB (${each.join(", ")})` : "no WebKit processes to measure on this system"}`);
   } else {
-    const feed = page.locator(".main article.msg .msg-image");
+    const feed = page.locator(".v2-main article.msg .msg-image");
     const png = await screenshotPng(page, "sent");
     check(`the shot is ${WIDTH}×${HEIGHT} and under the image cap`, png.length * 0.75 > 256 * 1024 ? `it's ${Math.round((png.length * 0.75) / 1024)} KB` : null);
     await composer(page).click();
     await pasteInto(page, png);
-    await page.locator(".composer .compose-file").first().waitFor({ timeout: 10000 });
+    await page.locator(".v2-main .composer .compose-file").first().waitFor({ timeout: 10000 });
     await page.keyboard.type("a line with a retina shot");
     await page.keyboard.press(SEND);
     const button = feed.first();

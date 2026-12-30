@@ -5,7 +5,7 @@ import { join, normalize } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, newChannel, say } from "./perf-ui.ts";
+import { composer, newChat, openApp, say } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
@@ -29,7 +29,7 @@ const check = (what: string, why: string | null): void => {
   console.log(`${why ? "✗" : "✓"} ${what}${why ? `: ${why}` : ""}`);
 };
 
-const rows = (page: Page, text: string) => page.locator(".main article.msg", { hasText: text });
+const rows = (page: Page, text: string) => page.locator(".v2-main article.msg", { hasText: text });
 
 interface Blocks {
   hidden: number;
@@ -39,7 +39,7 @@ interface Blocks {
 
 const blocksOf = (page: Page): Promise<Blocks> =>
   page.evaluate(() => {
-    const all = [...document.querySelectorAll<HTMLElement>(".main .thread-doc section.blk")];
+    const all = [...document.querySelectorAll<HTMLElement>(".v2-main .thread-doc section.blk")];
     const hidden = all.filter((b) => b.classList.contains("is-hidden"));
     return {
       hidden: hidden.length,
@@ -66,9 +66,8 @@ try {
   const page = await context.newPage();
   const threw: string[] = [];
   await pageErrors(page, (e) => threw.push(e));
-  await page.goto(`http://127.0.0.1:${port}/`);
-  await firstRun(page);
-  await newChannel(page, "hidden blocks");
+  await openApp(page, `http://127.0.0.1:${port}/`);
+  await newChat(page, "hidden-blocks", data);
 
   for (const line of LINES) {
     await say(page, line);
@@ -81,7 +80,7 @@ try {
   check("the doc shows no second copy of a sent line", sent.shown.some((b) => LINES.some((l) => b.text.includes(l))) ? `it shows ${JSON.stringify(sent.shown.map((b) => b.text.slice(0, 40)))}` : null);
 
   const selected = await page.evaluate(() => {
-    const main = document.querySelector(".main");
+    const main = document.querySelector(".v2-main");
     const sel = getSelection();
     if (!main || !sel) return "";
     sel.selectAllChildren(main);
