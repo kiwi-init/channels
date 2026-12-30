@@ -47,6 +47,7 @@ pub enum Error {
         error: String,
         fix: Option<String>,
         exit: Option<i32>,
+        ask: Option<kiwi_ipc::Question>,
     },
     /// The connection broke or the answer wasn't readable.
     Io(String),
@@ -209,6 +210,9 @@ pub fn settle(msg: Map<String, Value>) -> Result<Map<String, Value>, Error> {
             .to_string(),
         fix: msg.get("fix").and_then(Value::as_str).map(String::from),
         exit: msg.get("exit").and_then(Value::as_i64).map(|e| e as i32),
+        ask: msg
+            .get(kiwi_ipc::QUESTION)
+            .and_then(|q| serde_json::from_value(q.clone()).ok()),
     })
 }
 

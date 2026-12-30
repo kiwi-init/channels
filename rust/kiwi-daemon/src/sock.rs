@@ -849,9 +849,15 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     }
     let caller = crate::session::holds::Caller::of(&c);
     let work = Box::pin(crate::builtin::cmd(shared, &c));
-    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller, work)).await;
+    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller.clone(), work)).await;
     if let Some(r) = ran {
-        return reply_of(id, gone_text(shared, &c, (r, gone)).await);
+        let mut reply = reply_of(id, gone_text(shared, &c, (r, gone)).await);
+        if reply["ok"] == false
+            && let Some(q) = caller.question()
+        {
+            reply[kiwi_ipc::QUESTION] = json!(q);
+        }
+        return reply;
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

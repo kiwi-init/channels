@@ -40,8 +40,26 @@ function outsiderMay(task: Frozen<Task>, ev: NumberedEvent, from: string): boole
   return ev.state === "cancelled" && ev.round !== undefined && revisedOut(task, from, openRound(task)) === ev.round && only(ev, WAY_OUT_FIELDS);
 }
 
+const ENDING_STATES = new Set(["landing", "done", "cancelled"]);
+
+function decides(ev: NumberedEvent): boolean {
+  if (ev.op === "task.delete") return true;
+  if (ev.op === "task.landed") return !("step" in ev && ev.artifact);
+  return ev.op === "task.update" && (ev.verdict !== undefined || (ev.state !== undefined && ENDING_STATES.has(ev.state)));
+}
+
+function decisionRefusal(numbered: number, task: Frozen<Task>, ev: NumberedEvent): string | null {
+  if (!decides(ev)) return null;
+  const open = openRound(task);
+  const sameRound = (ev.op !== "task.update" && ev.op !== "task.delete") || (open ? ev.round === open.n && (ev.at?.trim() || undefined) === open.at : ev.round === undefined);
+  if (ev.seen === seenBy(numbered, task) && sameRound) return null;
+  const round = open ? `, with round ${open.n} open ${open.at ? `at ${open.at}` : "at no commit"}` : "";
+  return `${withWhom(numbered, task)}${round}: nothing changed, look at it again and decide`;
+}
+
 export function holderRefusal(numbered: number | null, task: Frozen<Task>, ev: NumberedEvent, from: Sender): string | null {
-  if (numbered === null || from.person) return null;
+  if (numbered === null) return null;
+  if (from.person) return decisionRefusal(numbered, task, ev);
   if (ev.op === "task.update" && ev.note !== undefined && only(ev, NOTE_FIELDS)) return null;
   const current = assignmentOf(numbered, task);
   if (task.owner === from.name) return ev.on === current ? null : `${withWhom(numbered, task)}, held by another session or none yet`;

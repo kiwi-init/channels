@@ -127,6 +127,7 @@ pub struct Session {
     pub(super) kept: Option<Shared>,
     ended: (i64, Vec<String>),
     used: tokio::time::Instant,
+    pub(super) person: bool,
 }
 
 /// A look at the channel: the log as held and the state folded from it.
@@ -196,6 +197,7 @@ impl Session {
             members_at: 0,
             healed: false,
             numbering: None,
+            person: false,
             rooms_checked_at: 0,
             roster_checked_at: 0,
             seen_marks: serde_json::Map::new(),
@@ -856,6 +858,10 @@ impl Session {
         }
         self.numbering = Some(state.numbered);
         self.ended = (state.head, kiwi_core::finished::all_ended(&state));
+        self.person = state
+            .members
+            .get(self.me())
+            .is_some_and(kiwi_core::room_rules::is_person);
         Ok(View { messages, state })
     }
 
