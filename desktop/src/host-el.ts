@@ -9,8 +9,10 @@ import { readDropped } from "./dropped.ts";
 import type { Host } from "./host.ts";
 import type { HostToKeys } from "./keys-server.ts";
 import { freePath } from "./save-file.ts";
+import { unpackedStart } from "./unpacked.ts";
 import { relaunchAfter } from "./update-asset.ts";
 import { applyUpdate } from "./updater.ts";
+import { windowBackground } from "./window-look.ts";
 
 const MAX_PASTED_BYTES = 25 * 1024 * 1024;
 
@@ -26,6 +28,12 @@ let dropped: string[] = [];
 let trayUnread: (count: number) => void = () => {};
 
 export const attachWindow = (next: Shown): void => void (shown = next);
+
+export function detachWindow(win: BrowserWindow): void {
+  if (shown?.win === win) shown = null;
+}
+
+const shownWindow = (): Shown | null => (shown && !shown.win.isDestroyed() ? shown : null);
 
 export const attachKeys = (tell: (m: HostToKeys) => void): void => void (keysTell = tell);
 
@@ -53,11 +61,11 @@ export function elHost(identifier: string, dataDir: string): Host {
       ready: () => app.isReady(),
       relaunch: (execPath) => {
         const after = relaunchAfter(process.pid, execPath, process.env);
-        spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: childEnv(after.env) }).unref();
+        spawn("/bin/sh", after.args, { detached: true, stdio: "ignore", env: { ...childEnv(after.env), ...unpackedStart(process.env, process.execPath) } }).unref();
       },
       onQuit: (fn) => void app.on("will-quit", fn),
     },
-    push: (name, value) => shown?.push(name, value),
+    push: (name, value) => shownWindow()?.push(name, value),
     openExternal: (url) => shell.openExternal(url),
     copyText: async (text) => {
       await clipboard.writeText(text);
@@ -80,27 +88,30 @@ export function elHost(identifier: string, dataDir: string): Host {
       app.setBadgeCount(Math.max(0, count));
       trayUnread(count);
     },
-    appearance: (appearance) => void (nativeTheme.themeSource = appearance),
+    appearance: (appearance) => {
+      nativeTheme.themeSource = appearance;
+      shownWindow()?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors));
+    },
     wallpaper: async () => null,
     wallpaperImage: async () => null,
     windowControl: (action) => {
-      const win = shown?.win;
+      const win = shownWindow()?.win;
       if (!win) return;
       if (action === "minimize") win.minimize();
       else if (action === "close") win.close();
       else if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     },
-    windowMaximized: () => !!shown?.win.isMaximized(),
+    windowMaximized: () => shownWindow()?.win.isMaximized() ?? false,
     accentColor: accent,
     showWindow: () => {
-      const win = shown?.win;
+      const win = shownWindow()?.win;
       if (!win) return;
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
     },
-    reload: () => shown?.reload(),
+    reload: () => shownWindow()?.reload(),
     saveDownload: async (name, text) => {
       const dir = app.getPath("downloads");
       fs.mkdirSync(dir, { recursive: true });
@@ -111,7 +122,7 @@ export function elHost(identifier: string, dataDir: string): Host {
     },
     chooseFolder: async (start) => {
       const options = { defaultPath: start, properties: ["openDirectory", "createDirectory"] as ("openDirectory" | "createDirectory")[] };
-      const win = shown?.win;
+      const win = shownWindow()?.win;
       const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
       return picked.canceled ? null : (picked.filePaths[0] ?? null);
     },

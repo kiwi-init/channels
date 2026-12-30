@@ -3,15 +3,6 @@ use crate::session::state::tests::{record, relay_counting};
 use crate::store::now_ms;
 use std::sync::{Arc, Mutex};
 
-fn holder(session: Option<&str>, stage: Stage) -> Holder {
-    Holder {
-        session: session.map(str::to_string),
-        hold: "hold-one".into(),
-        path: None,
-        stage,
-    }
-}
-
 fn session(id: &str) -> Who {
     Who::Session {
         id: id.into(),
@@ -21,17 +12,12 @@ fn session(id: &str) -> Who {
 
 #[test]
 fn only_the_session_that_holds_the_task_speaks_with_its_number() {
-    let held = holder(Some("new"), Stage::Held { number: 9 });
-    assert!(speaks(&held, &session("new"), 9));
-    assert!(!speaks(&held, &session("old"), 9), "a replaced session");
-    assert!(!speaks(&held, &session("new"), 12), "the task moved on");
-    assert!(!speaks(&held, &Who::Unknown, 9));
-    assert!(!speaks(&held, &Who::Loop, 9));
-    let asked = holder(Some("new"), Stage::Asked { on: Some(9) });
-    assert!(!speaks(&asked, &session("new"), 9), "not accepted yet");
-    let looped = holder(None, Stage::Held { number: 9 });
-    assert!(speaks(&looped, &Who::Loop, 9));
-    assert!(!speaks(&looped, &session("new"), 9));
+    assert!(speaks(Some("new"), &session("new")));
+    assert!(!speaks(Some("new"), &session("old")), "a replaced session");
+    assert!(!speaks(Some("new"), &Who::Unknown));
+    assert!(!speaks(Some("new"), &Who::Loop));
+    assert!(speaks(None, &Who::Loop));
+    assert!(!speaks(None, &session("new")));
 }
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -165,7 +151,7 @@ impl World {
         };
         Seat {
             world: self,
-            session: Session::new("ch", self.dir.path().to_path_buf(), access),
+            session: Session::without_key_file("ch", self.dir.path().to_path_buf(), access),
             name: session.into(),
             states: None,
             question: None,
@@ -514,6 +500,237 @@ async fn of_two_first_holds_from_two_computers_the_first_one_stays() {
     let there = here.elsewhere();
     two_first_holds(&here, &there, here.add("ann").await).await;
     two_first_holds(&there, &here, here.add("ann").await).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Loses {
+    Request,
+    Answer,
+}
+
+async fn losing(relay: &str, loses: Loses) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let far = relay.trim_start_matches("http://").to_string();
+    tokio::spawn(async move {
+        while let Ok((mut near, _)) = l.accept().await {
+            let mut far = tokio::net::TcpStream::connect(&far).await.unwrap();
+            let mut first = vec![0u8; 65_536];
+            let n = near.read(&mut first).await.unwrap_or(0);
+            let sends = first.starts_with(b"POST /v1/rooms/ROOM/messages");
+            if n == 0 || (sends && loses == Loses::Request) {
+                continue;
+            }
+            far.write_all(&first[..n]).await.unwrap();
+            if !sends {
+                let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+                continue;
+            }
+            let (mut from, _) = near.split();
+            let (mut answer, mut to) = far.split();
+            let mut lost = Vec::new();
+            tokio::select! {
+                _ = tokio::io::copy(&mut from, &mut to) => {}
+                _ = answer.read_to_end(&mut lost) => {}
+            }
+        }
+    });
+    url
+}
+
+async fn fails_to_take(w: &World, name: &str, t: i64, loses: Option<Loses>) -> String {
+    let mut second = w.seat(name);
+    second.reads(t).await;
+    match loses {
+        Some(loses) => {
+            second.session.access.relay = losing(&w.url, loses).await;
+            second.sends(doing(t)).await.unwrap_err();
+        }
+        None => {
+            let mut record = second.session.hold_record(&w.store, t).unwrap();
+            let on = w.task(t).await.assigned.unwrap().seq;
+            record.ask(&session(name), None, Some(on));
+            second.session.keep_hold(&w.store, t, &record).unwrap();
+        }
+    }
+    let record = second.session.hold_record(&w.store, t).unwrap();
+    assert_eq!(record.holder.unwrap().session.as_deref(), Some("ann1"));
+    record.asked.last().unwrap().hold.clone()
+}
+
+#[tokio::test]
+async fn a_replacement_the_channel_never_got_leaves_the_task_with_its_holder() {
+    for loses in [Some(Loses::Request), None] {
+        for restart in [false, true] {
+            let w = World::new().await;
+            let t = w.add("ann").await;
+            w.seat("ann1").starts(t).await;
+            let number = w.task(t).await.assigned.unwrap().seq;
+            let hold = fails_to_take(&w, "ann2", t, loses).await;
+            let w = if restart { w.restarted() } else { w };
+            w.seat("ann1").starts(t).await;
+            assert_eq!(w.task(t).await.assigned.unwrap().seq, number);
+            w.seat("ann2").starts(t).await;
+            let now = w.task(t).await.assigned.unwrap();
+            assert_eq!(now.hold, Some(hold), "the same attempt again");
+            let mut first = w.seat("ann1");
+            first.reads(t).await;
+            let why = first.sends(doing(t)).await.unwrap_err();
+            assert!(why.contains("this session held it before"), "{why}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_replacement_whose_answer_is_lost_counts_once_the_channel_shows_it() {
+    for restart in [false, true] {
+        let w = World::new().await;
+        let t = w.add("ann").await;
+        w.seat("ann1").starts(t).await;
+        let hold = fails_to_take(&w, "ann2", t, Some(Loses::Answer)).await;
+        let taken = w.task(t).await.assigned.unwrap();
+        assert_eq!(taken.hold, Some(hold));
+        let w = if restart { w.restarted() } else { w };
+        let mut first = w.seat("ann1");
+        first.reads(t).await;
+        let why = first.sends(doing(t)).await.unwrap_err();
+        assert!(why.contains("this session held it before"), "{why}");
+        w.seat("ann2").starts(t).await;
+        assert_eq!(w.task(t).await.assigned.unwrap().seq, taken.seq);
+    }
+}
+
+async fn takes_with_a_late_answer(w: &World, t: i64, won: (&str, &str), lost: (&str, &str)) {
+    let on = w.task(t).await.assigned.unwrap().seq;
+    for (name, hold) in [won, lost] {
+        let ev = json!({ "op": "task.hold", "task": t, "on": on, "hold": hold });
+        Box::pin(posts(w, name, ev)).await;
+    }
+    let taken = w.task(t).await.assigned.unwrap();
+    assert_eq!(taken.hold.as_deref(), Some(won.1));
+    let said = Box::pin(w.seat(won.0).says(t, "going")).await;
+    assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+    Box::pin(w.seat(won.0).starts(t)).await;
+    assert_eq!(w.task(t).await.assigned.unwrap().seq, taken.seq);
+    let mut first = w.seat("ann1");
+    first.reads(t).await;
+    let why = first.sends(doing(t)).await.unwrap_err();
+    assert!(why.contains("this session held it before"), "{why}");
+}
+
+#[tokio::test]
+async fn of_two_open_attempts_the_one_the_channel_shows_later_counts_and_nobody_stays_locked_out() {
+    for second_wins in [true, false] {
+        for restart in [false, true] {
+            let w = Box::pin(World::new()).await;
+            let t = w.add("ann").await;
+            Box::pin(w.seat("ann1").starts(t)).await;
+            let asks =
+                |name: &'static str| Box::pin(fails_to_take(&w, name, t, Some(Loses::Request)));
+            let (second, third) = (asks("ann2").await, asks("ann3").await);
+            let w = if restart { w.restarted() } else { w };
+            let (second, third) = (("ann2", second.as_str()), ("ann3", third.as_str()));
+            let (won, lost) = match second_wins {
+                true => (second, third),
+                false => (third, second),
+            };
+            Box::pin(takes_with_a_late_answer(&w, t, won, lost)).await;
+            let mut other = w.seat(lost.0);
+            other.reads(t).await;
+            other.sends(doing(t)).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_second_send_of_the_same_attempt_that_is_refused_does_not_undo_the_first() {
+    for restart in [false, true] {
+        let w = Box::pin(World::new()).await;
+        let t = w.add("ann").await;
+        Box::pin(w.seat("ann1").starts(t)).await;
+        let on = w.task(t).await.assigned.unwrap().seq;
+        let hold = Box::pin(fails_to_take(&w, "ann2", t, Some(Loses::Request))).await;
+        let mut second = w.seat("ann2");
+        let before = second.session.hold_record(&w.store, t).unwrap();
+        let ev = json!({ "op": "task.hold", "task": t, "on": on, "hold": hold });
+        Box::pin(posts(&w, "ann2", ev)).await;
+        let first = w.head().await;
+        second.session.look_again();
+        let again = second
+            .session
+            .take_hold(&w.store, t, before, &hold, on, None);
+        let number = Box::pin(again).await.map_err(|e| e.text()).unwrap();
+        assert_eq!(number, first, "the first send holds");
+        assert_eq!(w.head().await, first + 1, "the second one was sent too");
+        let w = if restart { w.restarted() } else { w };
+        let said = Box::pin(w.seat("ann2").says(t, "going")).await;
+        assert_eq!(w.task(t).await.clock.unwrap().seq, said);
+        Box::pin(w.seat("ann2").starts(t)).await;
+        Box::pin(w.seat("ann2").sends(review(t, HEAD)))
+            .await
+            .unwrap();
+        assert_eq!(w.task(t).await.assigned.unwrap().seq, first);
+        let mut old = w.seat("ann1");
+        old.reads(t).await;
+        old.sends(doing(t)).await.unwrap_err();
+    }
+}
+
+async fn claims_ready(w: &World, name: &str, t: i64) -> Value {
+    let mut seat = w.seat(name);
+    seat.reads(t).await;
+    let caller = seat.caller(w.reads());
+    let claim = json!({ "op": "task.claim", "task": t });
+    called_by(caller, seat.session.numbered(&w.store, claim))
+        .await
+        .map_err(|e| e.text())
+        .unwrap()
+}
+
+async fn posts(w: &World, name: &str, ev: Value) {
+    let mut seat = w.seat(name);
+    let payload = event_payload("ann", ev, "", &[], None, now_ms());
+    let post = Post::default();
+    seat.session.send(&w.store, payload, &post).await.unwrap();
+}
+
+#[tokio::test]
+async fn of_two_claims_from_two_computers_the_lost_one_stays_out_also_after_a_restart() {
+    for here_first in [true, false] {
+        for restart in [false, true] {
+            let here = World::new().await;
+            let there = here.elsewhere();
+            let t = here.add("bob").await;
+            here.give(t, None).await;
+            let ours = claims_ready(&here, "ann1", t).await;
+            let theirs = claims_ready(&there, "ann2", t).await;
+            let ((won, name, ev), (lost, other, late)) = match here_first {
+                true => ((here, "ann1", ours), (there, "ann2", theirs)),
+                false => ((there, "ann2", theirs), (here, "ann1", ours)),
+            };
+            posts(&won, name, ev).await;
+            posts(&lost, other, late).await;
+            let lost = if restart { lost.restarted() } else { lost };
+            for _ in 0..2 {
+                let mut seat = lost.seat(other);
+                seat.reads(t).await;
+                let why = seat.sends(doing(t)).await.unwrap_err();
+                assert!(why.contains(&format!("kiwi task drop T{t}")), "{why}");
+            }
+            won.seat(name).starts(t).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_claim_that_was_never_sent_does_not_stand_in_the_way_of_the_task_when_it_is_given() {
+    let w = World::new().await;
+    let t = w.add("bob").await;
+    w.give(t, None).await;
+    claims_ready(&w, "ann1", t).await;
+    w.give(t, Some("ann")).await;
+    w.seat("ann1").starts(t).await;
 }
 
 #[tokio::test]
@@ -880,6 +1097,31 @@ async fn a_hold_from_outside_git_learns_its_folder_later() {
     ann.session.save_left_work(&w.store).await;
     let name = format!("refs/kiwi/left/ch-ROOM/T{t}-{number}");
     assert_eq!(w.git(&["rev-parse", &name]), left);
+}
+
+#[tokio::test]
+async fn a_folder_another_computer_named_is_never_opened_here() {
+    let w = World::new().await;
+    let t = w.add("ann").await;
+    let mut ann = w.seat("ann1");
+    ann.starts(t).await;
+    let number = w.task(t).await.assigned.unwrap().seq;
+    std::fs::create_dir(w.folder()).unwrap();
+    w.git(&["init", "-q"]);
+    w.commits("start");
+    w.git(&["checkout", "-q", "--detach"]);
+    w.commits("not this task's");
+    let facts = crate::hooks::snapshot::facts_at(&w.folder().to_string_lossy())
+        .await
+        .unwrap();
+    let mut told = crate::hooks::snapshot::event_of(t, &facts);
+    told["on"] = json!(number);
+    w.elsewhere().seat("ann2").sends(told).await.unwrap();
+    assert_eq!(w.task(t).await.snapshot.unwrap().path, facts.path);
+    w.give(t, Some("bob")).await;
+    ann.session.look_again();
+    ann.session.save_left_work(&w.store).await;
+    assert_eq!(w.git(&["for-each-ref", "refs/kiwi"]), "");
 }
 
 #[tokio::test]

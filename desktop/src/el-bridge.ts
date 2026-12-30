@@ -1,4 +1,5 @@
 import type { StoreSnapshot } from "./bridge.ts";
+import { carriedOf, type Carried } from "./old-page-carry.ts";
 
 export const BOOT = "kiwi:boot";
 export const CALL = "kiwi:call";
@@ -6,10 +7,13 @@ export const KEYS = "kiwi:keys";
 export const PUSH = "kiwi:push";
 export const KEYS_PUSH = "kiwi:keys-push";
 export const DROPPED = "kiwi:dropped";
+export const CARRIED = "kiwi:carried";
+export const LANGUAGE = "kiwi:language";
 
 export interface Boot {
   snapshot: StoreSnapshot;
   session: string;
+  carried: Carried | null;
 }
 
 export type Answered<V> = { ok: true; value: V } | { ok: false; message: string };
@@ -18,9 +22,9 @@ const SESSION = /^[A-Za-z0-9-]{16,64}$/;
 
 export function bootOf(v: unknown): Boot | null {
   if (!v || typeof v !== "object") return null;
-  const { snapshot, session } = v as { snapshot?: unknown; session?: unknown };
+  const { snapshot, session, carried } = v as { snapshot?: unknown; session?: unknown; carried?: unknown };
   if (!snapshot || typeof snapshot !== "object" || typeof session !== "string" || !SESSION.test(session)) return null;
-  return { snapshot: snapshot as StoreSnapshot, session };
+  return { snapshot: snapshot as StoreSnapshot, session, carried: carriedOf(carried) };
 }
 
 export function answered<V>(v: unknown): V {

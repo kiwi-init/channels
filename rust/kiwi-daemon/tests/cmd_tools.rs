@@ -213,6 +213,26 @@ fn doctor_exit_code_is_one_only_when_a_finding_needs_fixing() {
 }
 
 #[test]
+fn doctor_says_when_this_computer_kept_its_list_over_another() {
+    let home = tempfile::tempdir().unwrap();
+    let env = env_of(&[("HOME", home.path().to_str().unwrap()), ("PATH", "")]);
+    let said = Finding::ok(format!("devices  {}", kiwi_core::doctor::LIST_SPLIT));
+    let says = |split: &str| {
+        std::fs::write(
+            home.path().join("machine.json"),
+            format!(
+                r#"{{"identity":{{"pk":"p","sk":"s"}},"label":"laptop","relay":"https://x","device":{{"person":{{"pk":"q","name":"Ana"}},"links":[]{split}}}}}"#
+            ),
+        )
+        .unwrap();
+        doctor_findings(home.path(), &env, Path::new("/nonexistent/channels"), &[]).contains(&said)
+    };
+    assert!(!says(""));
+    assert!(says(r#","split":{"kind":"open","at":1,"fork":"f"}"#));
+    assert!(!says(r#","split":{"kind":"past","fork":"f"}"#));
+}
+
+#[test]
 fn login_reports_a_paired_computer_with_its_person_and_label() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(

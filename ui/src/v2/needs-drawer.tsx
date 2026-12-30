@@ -7,7 +7,7 @@ import { later } from "~/kit/later"
 import type { Channel } from "~/model"
 import { openAsks } from "~/needs/open"
 import { useGo } from "~/nav"
-import { useEscape } from "~/v2/dismiss"
+import { useDismiss } from "~/v2/dismiss"
 
 const NeedsYou = later(() => import("~/needs/needs").then((m) => m.NeedsYou))
 
@@ -26,15 +26,7 @@ export function NeedsDrawer({ channel, onClose }: { channel: Channel; onClose: (
     const timer = setTimeout(onClose, CLEAR_MS)
     return () => clearTimeout(timer)
   }, [clear, onClose])
-  useEscape(true, onClose)
-  useEffect(() => {
-    const down = (e: PointerEvent) => {
-      const target = e.target as Element
-      if (root.current && !root.current.contains(target) && !target.closest?.("[data-needs-opener], .menu, dialog")) onClose()
-    }
-    window.addEventListener("pointerdown", down)
-    return () => window.removeEventListener("pointerdown", down)
-  }, [onClose])
+  useDismiss(true, onClose, root, "[data-needs-opener]")
   return (
     <aside className="v2-needs-drawer" ref={root} aria-label={t("v2.state.needs")}>
       <header className="v2-needs-head">
@@ -58,7 +50,7 @@ export function NeedsDrawer({ channel, onClose }: { channel: Channel; onClose: (
           </div>
         ) : (
           <Suspense fallback={null}>
-            <NeedsYou channel={channel} />
+            <NeedsYou channel={channel} tactile />
           </Suspense>
         )}
       </div>

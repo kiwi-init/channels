@@ -43,6 +43,10 @@ const ENV_NAMES: &[&str] = &[
     "HOME",
     "USERPROFILE",
     "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "MINIMAX_DATA_DIR",
+    "MAVIS_DATA_DIR",
+    "MAVIS_PROFILE",
 ];
 /// Never sent: secrets that happen to share a prefix.
 const ENV_NEVER: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
@@ -55,6 +59,11 @@ const ENV_SEAT: &[&str] = &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"];
 pub const CALLER_PID: &str = "CHANNELS_CALLER_PID";
 static STARTED: OnceLock<String> = OnceLock::new();
 
+fn sent(k: &str) -> bool {
+    let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
+    ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n)))
+}
+
 pub fn env() -> Map<String, Value> {
     let mut m = Map::new();
     m.insert(
@@ -65,8 +74,7 @@ pub fn env() -> Map<String, Value> {
         let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
             continue;
         };
-        let wanted = ENV_NAMES.contains(&k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p));
-        if ENV_SEAT.contains(&k) || (wanted && !ENV_NEVER.iter().any(|n| k.contains(n))) {
+        if sent(k) {
             m.insert(k.to_string(), Value::String(v.to_string()));
         }
     }
@@ -123,18 +131,30 @@ fn reads_stdin(path: &[String], args: &Map<String, Value>) -> bool {
     !given(field) && !given("file")
 }
 
+#[cfg(test)]
 pub fn of(cli: &Cli) -> CmdParams {
-    of_in_matches(cli, &Cli::command(), None)
-}
-
-pub fn of_in(cli: &Cli, tree: &clap::Command) -> CmdParams {
-    of_in_matches(cli, tree, None)
+    params_of(cli, &Cli::command(), None, || None)
 }
 
 pub fn of_in_matches(
     cli: &Cli,
     tree: &clap::Command,
     matches: Option<&clap::ArgMatches>,
+) -> CmdParams {
+    params_of(cli, tree, matches, piped)
+}
+
+fn piped() -> Option<String> {
+    let mut stdin = std::io::stdin();
+    let mut text = String::new();
+    (!stdin.is_terminal() && stdin.read_to_string(&mut text).is_ok()).then_some(text)
+}
+
+fn params_of(
+    cli: &Cli,
+    tree: &clap::Command,
+    matches: Option<&clap::ArgMatches>,
+    stdin: impl FnOnce() -> Option<String>,
 ) -> CmdParams {
     let mut v = match serde_json::to_value(cli) {
         Ok(Value::Object(m)) => m,
@@ -214,12 +234,10 @@ pub fn of_in_matches(
             );
         }
     }
-    if reads_stdin(&path, &named(&args, &positional)) {
-        let mut stdin = std::io::stdin();
-        let mut text = String::new();
-        if !stdin.is_terminal() && stdin.read_to_string(&mut text).is_ok() && !text.is_empty() {
-            args.insert("stdin".into(), Value::String(text));
-        }
+    if reads_stdin(&path, &named(&args, &positional))
+        && let Some(text) = stdin().filter(|text| !text.is_empty())
+    {
+        args.insert("stdin".into(), Value::String(text));
     }
     CmdParams {
         path,
@@ -283,7 +301,7 @@ mod tests {
         let mut tree = crate::tree::lean();
         let m = tree.try_get_matches_from_mut(argv).unwrap();
         let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&m).unwrap();
-        of_in(&cli, &tree)
+        params_of(&cli, &tree, None, || None)
     }
 
     #[test]
@@ -395,6 +413,43 @@ mod tests {
             serde_json::json!(["4"])
         );
         assert_eq!(req("task spec set 4 -").args["_"], serde_json::json!(["4"]));
+    }
+
+    #[test]
+    fn piped_text_goes_with_a_command_that_has_none_of_its_own() {
+        let given = |line: &str, text: Option<&str>| {
+            let argv = std::iter::once("channels").chain(line.split_whitespace());
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let params = params_of(&cli, &Cli::command(), None, || text.map(str::to_owned));
+            params.args.get("stdin").cloned()
+        };
+        assert_eq!(
+            given("task spec write 4 -", Some("the plan")),
+            Some("the plan".into())
+        );
+        assert_eq!(given("task spec write 4 -", Some("")), None);
+        assert_eq!(given("task spec write 4 -", None), None);
+        assert_eq!(given("task spec write 4 words", Some("the plan")), None);
+    }
+
+    #[test]
+    fn the_daemon_learns_where_each_harness_keeps_its_files() {
+        [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "GROK_HOME",
+            "XDG_DATA_HOME",
+            "KIMI_CODE_HOME",
+            "MIMOCODE_HOME",
+            "ANTIGRAVITY_APP_DATA_DIR",
+            "PI_CODING_AGENT_DIR",
+            "MINIMAX_DATA_DIR",
+            "MAVIS_DATA_DIR",
+            "MAVIS_PROFILE",
+        ]
+        .into_iter()
+        .for_each(|k| assert!(sent(k), "{k}"));
+        assert!(!sent("MINIMAX_API_KEY"));
     }
 
     #[test]

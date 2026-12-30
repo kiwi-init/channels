@@ -19,6 +19,8 @@ pub mod channels;
 pub mod context_line;
 pub mod join;
 pub mod leases;
+pub mod login;
+mod old_private;
 pub mod ops;
 pub mod people;
 pub mod review;
@@ -28,6 +30,7 @@ pub mod saved;
 pub mod seat_list;
 pub mod shrink;
 pub mod spawn;
+mod spawn_on;
 pub mod stream;
 pub mod talk;
 pub mod talk_stream;
@@ -118,6 +121,11 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
     }
     if c.path == ["channel"] {
         return Some(on_blocking_pool(shared, c, channels::list).await);
+    }
+    if c.path == ["channel", "restore"] {
+        let back = on_blocking_pool(shared, c, channels::restore).await;
+        shared.sync_seats();
+        return Some(back);
     }
     if c.path == ["channel", "use"] {
         return Some(join::use_channel(&shared.home, c));

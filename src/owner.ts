@@ -2,6 +2,7 @@
 // an AgentSession signed with the owner key. Agents never get one (the CLI holds no owner key); the
 // demo and the tests play the owner with it, through the client library.
 
+import { cutText } from "@kiwi/core/whole-text.ts";
 import * as Effect from "effect/Effect";
 import { AgentSession } from "./agent.ts";
 import { Channel, keepAnswersIn, keepRecordsIn, type Relay } from "@kiwi/core/client.ts";
@@ -9,8 +10,8 @@ import { Keystore, type ChannelConfig } from "./config.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { personaScopes, type Persona } from "@kiwi/core/personality.ts";
 import { describeScopes, SCOPES, wireScopes, type Scope } from "@kiwi/core/scopes.ts";
-import { MAX_CHARTER, SNAPSHOT_EVERY, type Event } from "@kiwi/core/protocol.ts";
-import { fold, newRoomId, type FoldBase } from "@kiwi/core/state.ts";
+import { MAX_CHARTER, SNAPSHOT_EVERY, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { fold, newRoomId, type Roster } from "@kiwi/core/state.ts";
 
 class OwnerSession extends AgentSession {
   private snapshotAt: number | null = null;
@@ -51,16 +52,17 @@ class OwnerSession extends AgentSession {
     return this.forced || (this.snapshotAt !== null && head - this.snapshotAt >= SNAPSHOT_EVERY && head > this.failedAt);
   }
 
-  protected override publish(base: FoldBase): Effect.Effect<void, never, Relay> {
+  protected override publish(head: number, messages: readonly Message[], roster: Roster): Effect.Effect<void, never, Relay> {
     return Effect.catchCause(
       Effect.gen({ self: this }, function* () {
-        const n = yield* this.ch.fx.putSnapshot(base);
+        const n = yield* this.ch.fx.putSnapshot({ messages, roster, now: Date.now(), rooms: this.roomsFloor, guard: this.guardFloor, from: this.base });
+        if (n === null) return;
         this.snapshotAt = n;
         this.published = n;
       }),
       () =>
         Effect.sync(() => {
-          this.failedAt = base.n;
+          this.failedAt = head;
         }),
     );
   }
@@ -164,7 +166,7 @@ class OwnerSession extends AgentSession {
    */
   readonly setHold = Effect.fn("OwnerSession.setHold")({ self: this }, function* (this: OwnerSession, on: boolean, note?: string) {
     const owner = this.ch;
-    const clean = note?.trim().slice(0, 500) || undefined;
+    const clean = cutText(note?.trim() ?? "", 500) || undefined;
     const since = yield* owner.fx.send(on ? `on hold${clean ? `: ${clean}` : ""}` : "hold lifted", { kind: "event", ev: { op: "hold.set", on, ...(clean ? { note: clean } : {}) } });
     yield* owner.fx.setHold({ on, ...(clean ? { note: clean } : {}), since });
     this.guardFloor = undefined;

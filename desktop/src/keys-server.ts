@@ -46,6 +46,12 @@ export function serveKeys(k: Keyring, push: (p: KeysPush) => void): KeysSession 
         return k.joinStatus(text(r.code));
       case "forget":
         return k.forget(text(r.code));
+      case "relayHas":
+        return k.relayHas(text(r.code));
+      case "setAside":
+        return k.setAside(text(r.code));
+      case "bringBack":
+        return k.bringBack(text(r.code));
       case "presence": {
         const p = fromWire(r.p);
         if (!p || typeof p !== "object" || Array.isArray(p)) throw new Error("bad request");
@@ -166,10 +172,14 @@ export type HostToKeys =
   | { type: "done"; id: number; error?: string; claim?: JoinClaims | null; token?: string | null };
 
 export type KeysToHost =
-  | { type: "save"; id: number; entry: ChannelIdentityView }
+  | { type: "save"; id: number; entry: ChannelIdentityView; approvedRequest: string | undefined }
   | { type: "access"; id: number; code: string; pk: string; access: ChannelAccess }
   | { type: "forget"; id: number; code: string }
+  | { type: "aside"; id: number; code: string }
+  | { type: "back"; id: number; code: string }
+  | { type: "closing"; id: number; code: string; on: boolean }
   | { type: "prove"; id: number; code: string; memberPk: string }
   | { type: "githubToken"; id: number }
   | { type: "flushed"; id: 0 }
+  | { type: "trouble"; id: 0; text: string }
   | { type: "pong"; id: 0 };

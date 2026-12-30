@@ -351,13 +351,13 @@ fn private_rooms_match_typescript() {
                 }
                 c.eq(
                     &format!("{scenario} {who} letter"),
-                    &json!(opened),
+                    &json!(opened.map(|s| s.value)),
                     &l["opened"],
                 );
                 let wrong = open_letter(channel, &letter, l["wrong"].as_str().unwrap());
                 c.eq(
                     &format!("{scenario} {who} wrong key"),
-                    &json!(wrong),
+                    &json!(wrong.map(|s| s.value)),
                     &l["openedWrong"],
                 );
                 let other = RoomLetter {
@@ -367,7 +367,7 @@ fn private_rooms_match_typescript() {
                 let other = key.as_deref().and_then(|k| open_letter(channel, &other, k));
                 c.eq(
                     &format!("{scenario} {who} other n"),
-                    &json!(other),
+                    &json!(other.map(|s| s.value)),
                     &l["openedOtherN"],
                 );
             }

@@ -2,27 +2,32 @@
 //! starts when it has work, parks when idle, resumes its session, and the session id is
 //! kept in the store so a restart resumes it too.
 
-use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, UNREAD_MESSAGES, WakeAsk};
+use crate::agent::{BinLookup, DOC_LINE, Harness, Inventory, SAID, UNREAD_MESSAGES, WakeAsk};
 use crate::harness_path::{self, HarnessPath};
+use crate::runner_live::{Carry, LostTrack, Start, Try, Wanted};
+use crate::said::book::New;
 use crate::store::Store;
-use kiwi_harness::supervisor::{Knobs, Launch, SupEvent, Supervisor};
+use kiwi_harness::supervisor::{Knobs, Launch, Run, SupEvent, Supervisor};
 use kiwi_harness::{AgentEvent, HarnessKind, Permission, SessionSpec};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
 
 pub struct Supervised {
     sup: Supervisor,
-    added: Mutex<HashSet<String>>,
+    added: Arc<Mutex<HashSet<String>>>,
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     home: PathBuf,
     runners: crate::runner_live::Runners,
+    turns: Turns,
     codex: crate::codex_queue::Books,
     kits: crate::kits::Kits,
-    reads: crate::joined_activity::Reads,
+    pub(crate) ways: crate::seat_wake::Ways,
     env: crate::joined_activity::Env,
 }
 
@@ -46,10 +51,14 @@ pub fn nudge(ask: &WakeAsk) -> String {
         } else {
             "kiwi listen --now --for-me"
         };
-        return if ask.unread == 1 {
+        let waiting = if ask.unread == 1 {
             format!("A message waits for you: read with `{cmd}`.")
         } else {
             format!("{} messages wait for you: read with `{cmd}`.", ask.unread)
+        };
+        return match ask.why.as_str() {
+            "" | UNREAD_MESSAGES => waiting,
+            why => format!("{why}\n\n{waiting}"),
         };
     }
     match ask.unread {
@@ -73,14 +82,455 @@ fn knob(name: &str) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
-/// The text a running headless agent is nudged with for what it hasn't read.
-pub fn headless_nudge(unread: usize, lead: bool) -> String {
-    nudge(&WakeAsk {
-        unread,
-        lead,
-        headless: true,
-        ..Default::default()
-    })
+const FAILED_TURN: &str = "Your last turn failed before it finished. Go on with what you were doing; if nothing is left to do, end the turn.";
+
+fn nudge_again(now: &Wanted, carry: &Carry) -> String {
+    let mut parts = Vec::new();
+    if now.unread > 0 {
+        parts.push(nudge(&WakeAsk {
+            unread: now.unread,
+            lead: now.lead,
+            headless: true,
+            ..Default::default()
+        }));
+    } else if carry.failed {
+        parts.push(FAILED_TURN.into());
+    }
+    if now.unread == 0 && now.docs > 0 {
+        parts.push(format!("{DOC_LINE}: read it with `kiwi listen --now`."));
+    }
+    parts.extend(carry.held.iter().cloned());
+    if parts.is_empty() {
+        parts.push(FAILED_TURN.into());
+    }
+    parts.join("\n\n")
+}
+
+#[derive(Debug, PartialEq)]
+enum Look {
+    Done,
+    Failed,
+}
+
+struct Looking {
+    ask: Mutex<Option<WakeAsk>>,
+    again: AtomicBool,
+    bell: Notify,
+}
+
+type Lookers = Arc<Mutex<HashMap<String, Arc<Looking>>>>;
+
+struct Looker {
+    all: Lookers,
+    id: String,
+    mine: Arc<Looking>,
+}
+
+impl Drop for Looker {
+    fn drop(&mut self) {
+        let Ok(mut all) = self.all.lock() else {
+            return;
+        };
+        if all
+            .get(&self.id)
+            .is_some_and(|l| Arc::ptr_eq(l, &self.mine))
+        {
+            all.remove(&self.id);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Turns {
+    looking: Lookers,
+    sup: Supervisor,
+    runners: crate::runner_live::Runners,
+    added: Arc<Mutex<HashSet<String>>>,
+    active: Arc<Mutex<HashSet<String>>>,
+    home: PathBuf,
+    first_ms: u64,
+}
+
+impl Turns {
+    fn begin(&self, id: String, why: Start, ask: Option<WakeAsk>) {
+        let turns = self.clone();
+        if why != Start::Messages {
+            tokio::spawn(async move { turns.when_it_may(&id, why, ask).await });
+            return;
+        }
+        let looker = {
+            let mut all = self.looking.lock().unwrap();
+            if let Some(looking) = all.get(&id) {
+                *looking.ask.lock().unwrap() = ask;
+                looking.again.store(true, Ordering::Relaxed);
+                looking.bell.notify_one();
+                return;
+            }
+            let mine = Arc::new(Looking {
+                ask: Mutex::new(ask),
+                again: AtomicBool::new(false),
+                bell: Notify::new(),
+            });
+            all.insert(id.clone(), mine.clone());
+            Looker {
+                all: self.looking.clone(),
+                id,
+                mine,
+            }
+        };
+        tokio::spawn(async move { turns.look(looker).await });
+    }
+
+    async fn look(&self, looker: Looker) {
+        let (id, looking) = (looker.id.as_str(), looker.mine.as_ref());
+        let mut pause = crate::runner_live::first_pause(self.first_ms);
+        loop {
+            looking.again.store(false, Ordering::Relaxed);
+            let ask = looking.ask.lock().unwrap().clone();
+            let seen = self.when_it_may(id, Start::Messages, ask).await;
+            if seen == Look::Failed && self.added.lock().unwrap().contains(id) {
+                let _ = tokio::time::timeout(pause, looking.bell.notified()).await;
+                pause = (pause * 2).min(Duration::from_millis(self.first_ms * 10));
+                continue;
+            }
+            let mut all = self.looking.lock().unwrap();
+            if !looking.again.load(Ordering::Relaxed) {
+                all.remove(id);
+                return;
+            }
+        }
+    }
+
+    fn after(&self, id: &str) {
+        let (turns, agent) = (self.clone(), id.to_string());
+        let home = self.home.clone();
+        self.runners
+            .after_turn(id, self.first_ms, home, move |why| {
+                turns.begin(agent, why, None)
+            });
+    }
+
+    async fn when_it_may(&self, id: &str, why: Start, ask: Option<WakeAsk>) -> Look {
+        let Some((channel, agent)) = split(id) else {
+            return Look::Done;
+        };
+        let headless = ask.as_ref().is_none_or(|ask| ask.headless);
+        let mut now = loop {
+            let now = self.runners.wanted(channel, agent).await;
+            if headless && why == Start::Messages {
+                match now.as_ref().filter(|w| !w.offline).map(|w| w.unread) {
+                    None => return Look::Failed,
+                    Some(0) => return Look::Done,
+                    Some(_) => {}
+                }
+            }
+            match self.runners.start(id, &why, now.as_ref(), self.first_ms) {
+                Try::Now => break now,
+                Try::Later => return Look::Done,
+                Try::After(wait) => tokio::time::sleep(wait).await,
+            }
+        };
+        let in_order = self.runners.in_order(id);
+        let _turn = in_order.lock().await;
+        {
+            let added = self.added.lock().unwrap();
+            if !added.contains(id) {
+                return Look::Done;
+            }
+            self.active.lock().unwrap().insert(id.to_string());
+        }
+        let gave = match headless {
+            true if why != Start::First => self.give(id, ask.as_ref(), now.as_mut()).await,
+            _ => false,
+        };
+        let more = now.as_ref().is_some_and(|w| w.unread > 0 || w.docs > 0);
+        let news = matches!(why, Start::Messages | Start::Again(_) | Start::Retry(_));
+        if why == Start::Said || (gave && news && !more && !self.runners.holds(id)) {
+            return Look::Done;
+        }
+        if news && !gave && why == Start::Messages && now.as_ref().is_some_and(|w| w.unread == 0) {
+            return Look::Done;
+        }
+        let carry = self.runners.carry(id);
+        let standing = ask
+            .as_ref()
+            .filter(|ask| !ask.why.is_empty())
+            .and_then(|ask| ask.standing.clone());
+        let untold = ask
+            .as_ref()
+            .filter(|ask| ask.headless && ask.session.is_none())
+            .filter(|_| standing.is_none() && !self.runners.is_briefed(id))
+            .map(|ask| ask.brief.clone());
+        let text = if let Some(mut ask) = ask {
+            if let Some(now) = &now
+                && headless
+                && !matches!(why, Start::First)
+            {
+                ask.unread = now.unread;
+                ask.lead = now.lead;
+            }
+            self.runners
+                .delivered(id, &ask.harness, ask.model.as_deref(), &ask.dir);
+            let text = nudge(&ask);
+            let held = carry.held.into_iter().filter(|held| *held != text);
+            [text.clone()]
+                .into_iter()
+                .chain(held)
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        } else {
+            let text = nudge_again(&now.unwrap_or_default(), &carry);
+            append_agent_log(&self.home, agent, &format!("nudging {agent} again: {text}"));
+            self.runners.renudged(id);
+            text
+        };
+        let (text, standing) = if let Some(saved) = untold
+            && let Some(brief) = self.runners.instructions(channel, agent, saved).await
+        {
+            let mut parts = vec![brief.text, text];
+            parts.retain(|p| !p.is_empty());
+            (parts.join("\n\n"), Some(brief.if_briefed))
+        } else {
+            (text, standing)
+        };
+        let harness = self.runners.provider(id);
+        crate::agent_session::tape_prompt(&self.home, id, &harness, &text);
+        match standing {
+            Some(standing) => {
+                self.runners.briefed(id);
+                self.sup.brief(id, text, standing);
+            }
+            None => self.sup.deliver(id, text),
+        }
+        Look::Done
+    }
+}
+
+const BRIEF_WAIT: Duration = Duration::from_secs(3);
+
+impl Turns {
+    async fn give(&self, id: &str, ask: Option<&WakeAsk>, now: Option<&mut Wanted>) -> bool {
+        let (Some((channel, agent)), Some(shared)) = (split(id), self.runners.shared()) else {
+            return false;
+        };
+        let store = &shared.store;
+        let room = shared.access(channel, agent).map(|a| a.room);
+        let room = room.unwrap_or_default();
+        let mut heard = Vec::new();
+        if let Some(now) = now {
+            let mut read = Vec::new();
+            for l in std::mem::take(&mut now.people) {
+                let new = New {
+                    room: &room,
+                    by: &l.by,
+                    channel,
+                    agent,
+                    payload: &l.payload,
+                };
+                match store.said_heard(&new, l.seq) {
+                    Ok(n) => heard.extend(n),
+                    Err(_) => continue,
+                }
+                read.push(l.seq);
+            }
+            if store.seen_mark(&self.home, channel, agent, &read).is_ok() {
+                now.unread = now.unread.saturating_sub(read.len());
+            }
+            if now.unread == 0
+                && let Some(last) = read.last().copied()
+                && let Some(seat) = shared.session(channel, agent)
+            {
+                tokio::spawn(async move { seat.lock().await.mark_read(last).await });
+            }
+        }
+        let mut rows = store
+            .said_in(channel, agent, &["waiting", "lost", "given"])
+            .unwrap_or_default();
+        rows.retain(|s| s.state != "given" || heard.contains(&s.n));
+        if rows.is_empty() {
+            return false;
+        }
+        if let Some(ask) = ask {
+            self.runners
+                .delivered(id, &ask.harness, ask.model.as_deref(), &ask.dir);
+            self.tell_brief(id, channel, agent, ask).await;
+        } else {
+            self.runners.renudged(id);
+        }
+        let rights = crate::said::rights(&shared, channel, agent).await;
+        let mut gave = false;
+        for s in rows {
+            if s.state != "given" {
+                if let Err(why) = rights.allow(&s) {
+                    let _ = store.said_set(s.n, &s.state, "failed", Some(&why));
+                    continue;
+                }
+                if !store.said_take(s.n).unwrap_or(false) {
+                    continue;
+                }
+            }
+            let said = match crate::said::given(store, &s) {
+                Ok(said) => said,
+                Err(why) => {
+                    let _ = store.said_set(s.n, "given", "failed", Some(&why));
+                    continue;
+                }
+            };
+            let had = s.state == "lost" && self.was_told(&shared, id, &said.text, &s).await;
+            let said = match had {
+                true => crate::said::go_on(&said.text).as_str().into(),
+                false => said,
+            };
+            let harness = self.runners.provider(id);
+            crate::agent_session::tape_prompt(&self.home, id, &harness, &said.text);
+            self.sup.say(id, said, s.n.to_string());
+            gave = true;
+        }
+        shared.said.ring();
+        gave
+    }
+
+    async fn was_told(
+        &self,
+        shared: &crate::Shared,
+        id: &str,
+        words: &str,
+        s: &crate::said::book::Said,
+    ) -> bool {
+        let Some(h) = shared.agent(&s.channel, &s.agent) else {
+            return false;
+        };
+        let kept = shared.store.agents().unwrap_or_default();
+        let kept = kept
+            .into_iter()
+            .find(|r| r.channel == s.channel && r.agent == s.agent)
+            .and_then(|r| r.session);
+        let seat = crate::agent_session::Seat {
+            id: id.to_owned(),
+            harness: h.spec.harness.clone(),
+            session: self.runners.session(id).or(kept),
+            dir: h.spec.dir.to_string_lossy().into_owned(),
+        };
+        let (home, words, since) = (self.home.clone(), words.to_owned(), s.given.unwrap_or(s.at));
+        crate::codex_queue::off_thread(move || {
+            let env = std::env::vars().collect();
+            crate::agent_session::was_told(&home, &env, &seat, &words, since)
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    async fn tell_brief(&self, id: &str, channel: &str, agent: &str, ask: &WakeAsk) {
+        if ask.session.is_some() || self.runners.is_briefed(id) {
+            return;
+        }
+        let saved = ask.brief.clone();
+        let fresh = self.runners.instructions(channel, agent, saved.clone());
+        let brief = match tokio::time::timeout(BRIEF_WAIT, fresh).await {
+            Ok(brief) => brief,
+            Err(_) => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        };
+        if let Some(brief) = brief.filter(|b| !b.text.is_empty()) {
+            self.runners.briefed(id);
+            self.sup.brief(id, brief.text, brief.if_briefed);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Closing {
+    ids: Vec<i64>,
+    text: Vec<String>,
+    tools: bool,
+}
+
+#[derive(Default)]
+struct Closings(HashMap<String, Closing>);
+
+impl Closings {
+    fn hear(&mut self, runners: &crate::runner_live::Runners, e: &SupEvent) {
+        let Some(shared) = runners.shared() else {
+            return;
+        };
+        let store = &shared.store;
+        match e {
+            SupEvent::Answering { agent, ids } => {
+                let mine = self.0.entry(agent.clone()).or_default();
+                mine.ids = ids.iter().filter_map(|n| n.parse().ok()).collect();
+            }
+            SupEvent::Agent { agent, event } => match event {
+                AgentEvent::Text { text } => {
+                    let mine = self.0.entry(agent.clone()).or_default();
+                    mine.text.push(text.trim().to_owned());
+                }
+                AgentEvent::Tool { .. } => {
+                    let mine = self.0.entry(agent.clone()).or_default();
+                    mine.text.clear();
+                    mine.tools = true;
+                }
+                AgentEvent::TurnEnd {
+                    ok, result, error, ..
+                } => {
+                    let mine = self.0.remove(agent).unwrap_or_default();
+                    let Some((channel, name)) = split(agent) else {
+                        return;
+                    };
+                    let mut text = mine.text;
+                    text.retain(|t| !t.is_empty());
+                    let text = match text.is_empty() {
+                        true => result.clone().unwrap_or_default(),
+                        false => text.join("\n\n"),
+                    };
+                    let limit = !mine.tools
+                        && crate::turn_reason::limit_in_answer(Some(&text), crate::store::now_ms())
+                            .is_some();
+                    if *ok && !limit {
+                        let id = crate::session::send::uuid();
+                        let done = store.said_answer(channel, name, &mine.ids, &text, &id);
+                        if let Err(e) = done {
+                            crate::log(format!("{agent}: couldn't save its answer: {e}"));
+                        }
+                    } else {
+                        let _ = store.said_no_posts(channel, name);
+                        let cut = crate::runner_live::interrupted(error.as_deref());
+                        let to = if cut { "failed" } else { "lost" };
+                        let why = error.as_deref().or(limit.then_some(text.as_str()));
+                        for n in mine.ids {
+                            let _ = store.said_set(n, "given", to, why);
+                        }
+                    }
+                    shared.said.ring();
+                }
+                _ => {}
+            },
+            SupEvent::Failed {
+                agent,
+                error,
+                given_again: false,
+            } => self.drop_all(&shared, agent, "failed", error),
+            SupEvent::Stuck { agent, .. } => {
+                self.drop_all(&shared, agent, "failed", "its harness stopped answering");
+            }
+            SupEvent::Ended { agent } => {
+                self.drop_all(&shared, agent, "lost", "its session ended");
+            }
+            _ => {}
+        }
+    }
+
+    fn drop_all(&mut self, shared: &crate::Shared, id: &str, to: &str, why: &str) {
+        self.0.remove(id);
+        if let Some((channel, agent)) = split(id) {
+            let _ = shared
+                .store
+                .said_move(channel, agent, &["given"], to, Some(why));
+            let _ = shared.store.said_no_posts(channel, agent);
+            shared.said.ring();
+        }
+    }
 }
 
 fn ensure_kiwi_shim(home: &std::path::Path) -> Option<String> {
@@ -161,34 +611,55 @@ fn sync_runner_session(home: &std::path::Path, channel: &str, agent: &str, sessi
 
 impl Supervised {
     pub fn start(home: PathBuf, store: Store, runners: crate::runner_live::Runners) -> Supervised {
+        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
         let mut knobs = Knobs::default();
         if let Some(ms) = knob("KIWI_TURN_STALL_MS") {
             knobs.stall = std::time::Duration::from_millis(ms);
         }
-        let renudge_ms = knob("KIWI_RENUDGE_MS").unwrap_or(crate::runner_live::RENUDGE_MS);
+        Supervised::start_with(home, store, runners, renudge_ms, knobs)
+    }
+
+    pub(crate) fn start_with(
+        home: PathBuf,
+        store: Store,
+        runners: crate::runner_live::Runners,
+        renudge_ms: u64,
+        knobs: Knobs,
+    ) -> Supervised {
         let (sup, events) = Supervisor::start(knobs);
+        let added = Arc::new(Mutex::new(HashSet::new()));
         let active = Arc::new(Mutex::new(HashSet::new()));
         let ended = Arc::new(Notify::new());
+        let turns = Turns {
+            looking: Default::default(),
+            sup: sup.clone(),
+            runners: runners.clone(),
+            added: added.clone(),
+            active: active.clone(),
+            home: home.clone(),
+            first_ms: renudge_ms,
+        };
         tokio::spawn(keep_sessions(
             home.clone(),
-            store,
+            store.clone(),
             events,
             active.clone(),
             ended.clone(),
             runners.clone(),
-            sup.clone(),
-            renudge_ms,
+            turns.clone(),
         ));
+        let ways = crate::seat_wake::Ways::new(store);
         Supervised {
             kits: crate::kits::Kits::new(&home),
             sup,
-            added: Mutex::new(HashSet::new()),
+            added,
             active,
             ended,
             home,
             runners,
+            turns,
             codex: Default::default(),
-            reads: Default::default(),
+            ways,
             env: std::env::vars().collect(),
         }
     }
@@ -260,6 +731,47 @@ impl Supervised {
     }
 }
 
+impl Supervised {
+    pub(crate) fn wake_joined(&self, channel: String, agent: String) {
+        let (runners, home) = (self.runners.clone(), self.home.clone());
+        let (books, ways) = (self.codex.clone(), self.ways.clone());
+        let since = ways.clock();
+        tokio::spawn(async move {
+            let open = ways
+                .open_or_wait(&runners, &home, &channel, &agent, since)
+                .await;
+            if !open {
+                return;
+            }
+            let Some(unread) = crate::seat_wake::unread(&runners, &home, &channel, &agent).await
+            else {
+                ways.waits(&home, &channel, &agent, since).await;
+                return;
+            };
+            if unread.is_empty() {
+                ways.settled(&channel, &agent, since);
+                return;
+            }
+            let woke = {
+                let env = std::env::vars().collect();
+                let live = crate::codex_queue::Live::new(
+                    &home,
+                    &channel,
+                    &agent,
+                    runners,
+                    env,
+                    crate::codex_queue::WAKE_RUN,
+                )
+                .began(since);
+                crate::seat_wake::wake(&live, &books, unread, 0).await
+            };
+            if !woke {
+                ways.waits(&home, &channel, &agent, since).await;
+            }
+        });
+    }
+}
+
 impl Harness for Supervised {
     fn bin_lookup(&self, ask: &WakeAsk) -> Option<BinLookup> {
         self.lookup_in(ask, HarnessPath::here())
@@ -272,54 +784,17 @@ impl Harness for Supervised {
             if [UNREAD_MESSAGES, DOC_LINE].contains(&ask.why.as_str())
                 && tokio::runtime::Handle::try_current().is_ok()
             {
-                let (runners, home) = (self.runners.clone(), self.home.clone());
-                let books = self.codex.clone();
-                tokio::spawn(async move {
-                    let Some(unread) =
-                        crate::seat_wake::unread(&runners, &home, &ask.channel, &ask.agent).await
-                    else {
-                        return;
-                    };
-                    if !unread.is_empty() {
-                        let env = std::env::vars().collect();
-                        let live = crate::codex_queue::Live::new(
-                            &home,
-                            &ask.channel,
-                            &ask.agent,
-                            runners,
-                            env,
-                            crate::codex_queue::WAKE_RUN,
-                        );
-                        crate::seat_wake::wake(&live, &books, unread, 0).await;
-                    }
-                });
+                self.wake_joined(ask.channel, ask.agent);
             }
             return Ok(());
         }
         let kind = HarnessKind::from_str(&ask.harness)?;
         let id = agent_id(&ask.channel, &ask.agent);
         let first = !self.added.lock().unwrap().contains(&id);
-        if !first && ask.headless && ask.unread > 0 && ask.why == UNREAD_MESSAGES {
-            // runner.ts nudge: a running headless agent is nudged only for what it wants
-            // now, read from its seat (a lead takes everything, others what is for them),
-            // so a lead handoff reaches it without a restart.
-            let (sup, runners) = (self.sup.clone(), self.runners.clone());
-            tokio::spawn(async move {
-                let mut ask = ask;
-                if let Some(w) = runners.wanted(&ask.channel, &ask.agent).await {
-                    if w.unread == 0 {
-                        return;
-                    }
-                    ask.unread = w.unread;
-                    ask.lead = w.lead;
-                }
-                runners.delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-                sup.deliver(id, nudge(&ask));
-            });
-            return Ok(());
-        }
         if self.added.lock().unwrap().insert(id.clone()) {
-            self.active.lock().unwrap().insert(id.clone());
+            if ask.why != UNREAD_MESSAGES {
+                self.active.lock().unwrap().insert(id.clone());
+            }
             match self.spec(&ask, kind) {
                 Ok(spec) => self
                     .sup
@@ -331,9 +806,18 @@ impl Harness for Supervised {
                 }
             }
         }
-        self.runners
-            .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
-        self.sup.deliver(id, nudge(&ask));
+        let why = match ask.why.as_str() {
+            UNREAD_MESSAGES => Start::Messages,
+            DOC_LINE => Start::Doc,
+            SAID => Start::Said,
+            _ if first && ask.standing.is_some() => Start::First,
+            due => Start::Due(due.to_string()),
+        };
+        if why == Start::First {
+            self.runners
+                .delivered(&id, &ask.harness, ask.model.as_deref(), &ask.dir);
+        }
+        self.turns.begin(id, why, Some(ask));
         Ok(())
     }
 
@@ -345,12 +829,23 @@ impl Harness for Supervised {
         }
     }
 
+    fn unheard(&self, channel: &str, agent: &str, why: &str) {
+        if let Some(shared) = self.runners.shared() {
+            let open = ["waiting", "lost", "given"];
+            let _ = shared
+                .store
+                .said_move(channel, agent, &open, "failed", Some(why));
+            shared.said.ring();
+        }
+    }
+
     fn mid_turn(&self, channel: &str, agent: &str) -> bool {
         self.runners.busy(&agent_id(channel, agent))
     }
 
     fn seat_gone(&self, channel: &str, agent: &str, token: Option<&str>) {
         self.park(channel, agent);
+        self.ways.forget(channel, agent);
         append_agent_log(
             &self.home,
             agent,
@@ -370,6 +865,10 @@ impl Harness for Supervised {
         self.active.lock().unwrap().contains(&id)
     }
 
+    fn hosted_session(&self, channel: &str, agent: &str) -> Option<String> {
+        self.runners.session(&agent_id(channel, agent))
+    }
+
     fn ended_notify(&self) -> Option<Arc<Notify>> {
         Some(self.ended.clone())
     }
@@ -379,19 +878,46 @@ impl Harness for Supervised {
     }
 
     fn joined_reach(&self, channel: &str, agent: &str, working: bool) -> crate::agent::JoinedReach {
-        self.runners
+        let reach = self
+            .runners
             .shared()
             .map(|shared| crate::seat_wake::joined_reach(&shared, channel, agent, working))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        crate::agent::JoinedReach {
+            late: self.ways.late(&self.home, channel, agent),
+            ..reach
+        }
     }
 
     fn joined_activity(&self, channel: &str, agent: &str) -> crate::agent::JoinedActivity {
         self.runners
             .shared()
             .map(|shared| {
-                crate::seat_wake::joined_activity(&shared, &self.reads, &self.env, channel, agent)
+                crate::seat_wake::joined_activity(
+                    &shared,
+                    &self.ways.reads,
+                    &self.env,
+                    channel,
+                    agent,
+                )
             })
             .unwrap_or_default()
+    }
+}
+
+const BOARD_READ: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn lost_track(e: &SupEvent) -> Option<(&str, Run, LostTrack)> {
+    match e {
+        SupEvent::Reviving {
+            agent,
+            fresh: true,
+            run,
+            ..
+        } => Some((agent, *run, LostTrack::Fresh)),
+        SupEvent::Reviving { agent, run, .. } => Some((agent, *run, LostTrack::Restarted)),
+        SupEvent::Compacted { agent, run } => Some((agent, *run, LostTrack::Compacted)),
+        _ => None,
     }
 }
 
@@ -403,24 +929,53 @@ async fn keep_sessions(
     active: Arc<Mutex<HashSet<String>>>,
     ended: Arc<Notify>,
     runners: crate::runner_live::Runners,
-    sup: Supervisor,
-    renudge_ms: u64,
+    turns: Turns,
 ) {
+    let mut tapes = crate::agent_session::Tapes::new(&home);
+    let mut closings = Closings::default();
     while let Some(e) = events.recv().await {
+        closings.hear(&runners, &e);
+        match &e {
+            SupEvent::Spawned { agent, .. } => runners.began(agent),
+            SupEvent::Unanswered { agent, error } => runners.unanswered(agent, error),
+            SupEvent::BackgroundCut { agent, after } => runners.background_cut(agent, *after),
+            SupEvent::Failed {
+                agent,
+                given_again: true,
+                ..
+            } => {
+                runners.stopped(agent, true);
+            }
+            SupEvent::Failed { agent, .. } | SupEvent::Stuck { agent, .. } => {
+                let blocked = runners.stopped(agent, false);
+                if blocked {
+                    turns.after(agent);
+                }
+            }
+            _ => {}
+        }
         if let SupEvent::Agent { agent, event } = &e {
             runners.event(agent, event);
+            tapes.event(agent, &runners.provider(agent), event);
             if matches!(event, AgentEvent::TurnEnd { .. }) {
-                let (sup, id) = (sup.clone(), agent.clone());
-                let (r, home) = (runners.clone(), home.clone());
-                runners.after_turn(agent, renudge_ms, home.clone(), move |unread, lead| {
-                    let text = headless_nudge(unread, lead);
-                    if let Some((_, name)) = split(&id) {
-                        append_agent_log(&home, name, &format!("nudging {name} again: {text}"));
-                    }
-                    r.renudged(&id);
-                    sup.deliver(id.clone(), text);
-                });
+                turns.after(agent);
             }
+        }
+        if let Some((id, run, lost)) = lost_track(&e)
+            && let Some((channel, name)) = split(id)
+        {
+            let (r, sup, id) = (runners.clone(), turns.sup.clone(), id.to_string());
+            let (channel, name) = (channel.to_string(), name.to_string());
+            let wait = match &e {
+                SupEvent::Reviving { after, .. } => after.saturating_sub(BOARD_READ),
+                _ => std::time::Duration::ZERO,
+            };
+            tokio::spawn(async move {
+                tokio::time::sleep(wait).await;
+                if let Some(reminder) = r.standing(&channel, &name, lost).await {
+                    sup.remind(id, run, reminder);
+                }
+            });
         }
         if let SupEvent::Stalled { agent, quiet } = &e
             && let Some((_, name)) = split(agent)
@@ -458,11 +1013,19 @@ async fn keep_sessions(
         }
         match &e {
             SupEvent::Agent { agent, event } => {
-                if let Some((_, name)) = split(agent) {
+                if let Some((_, name)) = split(agent)
+                    && !event.is_detail()
+                {
                     append_agent_log(&home, name, &event.log_line());
                 }
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Unanswered { agent, error } => {
+                if let Some((_, name)) = split(agent) {
+                    let line = AgentEvent::turn_failed(error).log_line();
+                    append_agent_log(&home, name, &line);
+                }
+            }
+            SupEvent::Failed { agent, error, .. } => {
                 if let Some((_, name)) = split(agent) {
                     append_agent_log(&home, name, &format!("harness didn't start: {error}"));
                 }
@@ -496,7 +1059,7 @@ async fn keep_sessions(
                 );
                 continue;
             }
-            SupEvent::Failed { agent, error } => {
+            SupEvent::Failed { agent, error, .. } => {
                 eprintln!("daemon: {agent}'s harness didn't start: {error}");
                 continue;
             }
@@ -523,6 +1086,50 @@ async fn keep_sessions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restart_a_compaction_or_a_lost_session_calls_for_the_whole_picture() {
+        let agent = || "main/wren".to_owned();
+        let reviving = |fresh| SupEvent::Reviving {
+            agent: agent(),
+            after: std::time::Duration::ZERO,
+            resume: Some("s-1".to_owned()),
+            fresh,
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&reviving(false)),
+            Some(("main/wren", Run::default(), LostTrack::Restarted))
+        );
+        assert_eq!(
+            lost_track(&reviving(true)),
+            Some(("main/wren", Run::default(), LostTrack::Fresh))
+        );
+        let compacted = SupEvent::Compacted {
+            agent: agent(),
+            run: Run::default(),
+        };
+        assert_eq!(
+            lost_track(&compacted),
+            Some(("main/wren", Run::default(), LostTrack::Compacted))
+        );
+        let said = SupEvent::Agent {
+            agent: agent(),
+            event: AgentEvent::Compacted,
+        };
+        assert_eq!(lost_track(&said), None);
+    }
+
+    #[test]
+    fn a_nudge_after_a_turn_always_says_something() {
+        let now = Wanted::default();
+        assert_eq!(nudge_again(&now, &Carry::default()), FAILED_TURN);
+        let held = Carry {
+            failed: false,
+            held: vec!["stand up".into()],
+        };
+        assert_eq!(nudge_again(&now, &held), "stand up");
+    }
 
     fn ask(harness: &str, unread: usize) -> WakeAsk {
         WakeAsk {

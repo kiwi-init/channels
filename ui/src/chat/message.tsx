@@ -7,6 +7,7 @@ import { BlockFilesSpots } from "~/chat/block-files-spots"
 import { ShownImage } from "~/chat/feed-image"
 import { withoutMediaNames } from "~/chat/doc/finished"
 import { PrChip, TaskChip } from "~/chat/cards"
+import { earlierAnswer } from "~/chat/earlier"
 import { EditHere, undoHeld, useEditing, useHeldDelete } from "~/chat/editing"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
@@ -36,14 +37,17 @@ import { Wait } from "~/kit/wait"
 
 const Annotator = lazy(() => import("~/chat/annotator"))
 const Gifs = lazy(() => import("~/chat/gif-picker"))
+const LocalNote = lazy(() => import("~/chat/local-note").then((m) => ({ default: m.LocalNote })))
 const Changes = lazy(() => import("~/chat/changes"))
 const PermissionCard = lazy(() => import("~/chat/permission-card"))
 const QuestionCard = lazy(() => import("~/chat/question-card"))
 const SpecCard = later(loadSpecCard)
 const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.BlockFilesView))
 
-export const QUICK = ["👍", "🔥", "👀", "✅"]
+const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
+
+const isOver = (el: HTMLElement): boolean => el.scrollHeight > CLAMP_PX + 44
 
 const clampDue = new Map<HTMLElement, (over: boolean) => void>()
 
@@ -52,9 +56,10 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
+    if (!clampDue.size) return
     const due = [...clampDue]
     clampDue.clear()
-    const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
+    const over = due.map(([box]) => box.isConnected && isOver(box))
     flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
   })
 }
@@ -66,11 +71,33 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
   useLayoutEffect(() => {
     const el = box.current
     if (!on || !el) return
-    clampSoon(el, setOver)
-    const watch = new ResizeObserver(() => setOver(el.scrollHeight > CLAMP_PX + 44))
-    for (const child of el.children) watch.observe(child)
-    watch.observe(el)
-    return () => watch.disconnect()
+    const check = () => clampSoon(el, setOver)
+    check()
+    const observed = new WeakSet<Element>()
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => setOver(isOver(el)))
+    const observeChildren = () => {
+      if (!watch) return
+      for (const child of el.children) {
+        if (observed.has(child)) continue
+        observed.add(child)
+        watch.observe(child)
+      }
+    }
+    watch?.observe(el)
+    observeChildren()
+    const mutate =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            observeChildren()
+            check()
+          })
+    mutate?.observe(el, { childList: true, subtree: true })
+    return () => {
+      clampDue.delete(el)
+      watch?.disconnect()
+      mutate?.disconnect()
+    }
   }, [on])
   if (!on) return <>{children}</>
   return (
@@ -118,7 +145,7 @@ function Spot({ code, img }: { code: string; img: ImageSpot }) {
   )
 }
 
-export function Reacts({ channel, m }: { channel: Channel; m: Message }) {
+function Reacts({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
   if (!m.reactions?.length) return null
   return (
@@ -148,7 +175,7 @@ export function Reacts({ channel, m }: { channel: Channel; m: Message }) {
 
 const notSent = (channel: Channel, why: string): Key => (limitWords(why) ? "chat.message.not.sent.limit" : channel.connection !== "live" ? "chat.message.not.sent.offline" : "chat.message.not.sent")
 
-export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
+function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
   if (m.failed === undefined) return null
   return (
@@ -177,7 +204,7 @@ function AskLead({ channel, m, ask }: { channel: Channel; m: Message; ask: NonNu
   )
 }
 
-export function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
+function MessageImages({ code, images, open }: { code: string; images: readonly (Image | ImageSpot)[]; open: (url: string, alt: string) => void }) {
   return <div className="msg-images">{images.map((img) => ("spot" in img ? <Spot key={img.spot} code={code} img={img} /> : <ShownImage key={img.url} image={img} open={open} />))}</div>
 }
 
@@ -207,31 +234,61 @@ interface RowProps {
   quote?: Message | number
   onQuote?: (seq: number, quoted?: boolean) => void
   older?: boolean
+  replyNext?: boolean
+  apart?: boolean
 }
 
 const face = (p: Person | undefined): string => (p ? [p.kind, p.harness, p.presence, p.color, p.autoColor, p.role, p.runs].join("\n") : "")
 
 const chip = (c: Channel, id: number | undefined): string => {
   const t = id === undefined ? undefined : c.tasks.find((t) => t.id === id)
-  return t ? [t.status, wordsRaw(t.title), t.owner, t.pr?.number].join("\n") : ""
+  return t ? [t.status, wordsRaw(t.title), t.owner, t.cancelled ? "1" : "", t.pr?.number, t.pr?.state, t.pr?.checks].join("\n") : ""
+}
+
+const readOnly = (c: Channel): boolean => !!c.people.find((p) => p.you)?.readOnly
+
+const sameAsk = (x: Channel, y: Channel, id: string | undefined): boolean => {
+  if (id === undefined) return true
+  const a = x.asks.find((k) => k.id === id)
+  const b = y.asks.find((k) => k.id === id)
+  if (a !== b) return false
+  if (a?.kind !== "question" || a.answer || a.closed) return true
+  const ea = earlierAnswer(x, a)
+  const eb = earlierAnswer(y, a)
+  return ea?.at === eb?.at && ea?.chose === eb?.chose && ea?.text === eb?.text
 }
 
 export function sameRow(a: RowProps, b: RowProps): boolean {
-  if (a.m !== b.m || a.compact !== b.compact || a.names !== b.names || a.tasks !== b.tasks || a.inThread !== b.inThread || a.quote !== b.quote || a.onQuote !== b.onQuote) return false
+  if (
+    a.m !== b.m ||
+    a.compact !== b.compact ||
+    a.names !== b.names ||
+    a.tasks !== b.tasks ||
+    a.inThread !== b.inThread ||
+    a.quote !== b.quote ||
+    a.onQuote !== b.onQuote ||
+    a.older !== b.older ||
+    a.replyNext !== b.replyNext ||
+    a.apart !== b.apart
+  )
+    return false
   const x = a.channel
   const y = b.channel
   if (x === y) return true
-  const { from, ask, task } = b.m
+  const { seq, from, ask, task } = b.m
   return (
     x.code === y.code &&
     x.you === y.you &&
+    x.connection === y.connection &&
+    readOnly(x) === readOnly(y) &&
     face(memberOf(x, from)) === face(memberOf(y, from)) &&
-    (ask === undefined || x.asks.find((k) => k.id === ask) === y.asks.find((k) => k.id === ask)) &&
+    x.specs?.find((s) => s.ask === seq) === y.specs?.find((s) => s.ask === seq) &&
+    sameAsk(x, y, ask) &&
     chip(x, task) === chip(y, task)
   )
 }
 
-export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older }: RowProps) {
+export const MessageRow = memo(function MessageRow({ channel, m, compact, names, tasks, inThread, quote, onQuote, older, replyNext, apart }: RowProps) {
   const { actions, go } = useAct()
   const replying = useReplying()
   const [image, setImage] = useState<{ url: string; alt: string } | null>(null)
@@ -243,7 +300,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     },
     [onQuote, channel.code]
   )
-  const quoting = !!replying && m.where.kind !== "theirs"
+  const quoting = !!replying && m.where.kind !== "theirs" && !apart
   const who = memberOf(channel, m.from)
   const at = useContext(EditHere)
   const editing = useEditing(channel.code, m.seq, at)
@@ -257,7 +314,6 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
   const flat = useContext(FlatFeed)
   const threaded = opensThread(m, { flat, inThread: !!inThread, older: !!older, spec: !!spec })
   const openThread = () => go({ to: "panel", panel: { kind: "thread", seq: m.inThread ?? m.seq } })
-  const onSpec = inThread || older ? undefined : m.onSpec
 
   if (m.system)
     return (
@@ -270,7 +326,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
     )
 
   const onMenu = (e: MouseEvent<HTMLElement>) => {
-    if (m.pending || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
+    if (m.pending || m.local || m.failed !== undefined || m.leftOut || m.fromDoc || m.deleted || editing) return
     const target = e.target
     const reply = replying && quoting ? () => replying.set(replyTo(m)) : null
     showMenu(e, t("chat.message.menu"), (x) => x.messageGroups({ channel, go }, m, target, { openImage, reply, thread: threaded ? openThread : null, at }))
@@ -351,10 +407,10 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
         )}
         {m.leftOut && <p className="msg-left-out left-out-why">{m.leftOut}</p>}
         <Unsent channel={channel} m={m} />
-        {onSpec !== undefined && (
-          <button type="button" className="msg-on-spec" onClick={() => go({ to: "spec", ask: onSpec, part: "spec" })}>
-            {t("chat.message.on.spec")}
-          </button>
+        {m.local && (
+          <Suspense fallback={null}>
+            <LocalNote key={m.local.copy.state} channel={channel} at={m.at} local={m.local} />
+          </Suspense>
         )}
         {m.task !== undefined && <TaskChip channel={channel} id={m.task} />}
         {spec && !inThread && (
@@ -376,7 +432,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
           </Suspense>
         )}
         <Reacts channel={channel} m={m} />
-        {m.thread && threaded && (
+        {m.thread && threaded && !replyNext && (
           <button type="button" className="msg-thread" onClick={openThread}>
             <span className="msg-thread-n">{t("chat.message.thread.replies", { count: m.thread.replies })}</span>
             <span className="dim">
@@ -411,13 +467,14 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
       )}
       {!m.pending && m.failed === undefined && !m.leftOut && !m.fromDoc && !m.deleted && !editing && !leaving && (
         <div className="msg-tools" role="toolbar" aria-label={t("chat.message.actions")}>
-          {m.where.kind !== "theirs" &&
+          {!m.local &&
+            m.where.kind !== "theirs" &&
             QUICK.map((e) => (
               <button key={e} type="button" className="msg-tool" aria-label={t("chat.message.react", { emoji: e })} onClick={() => actions.react(channel.code, m.seq, e)}>
                 {e}
               </button>
             ))}
-          {m.where.kind !== "theirs" && !older && (
+          {!m.local && m.where.kind !== "theirs" && !older && (
             <Suspense fallback={null}>
               <Gifs channel={channel} m={m} />
             </Suspense>
@@ -450,7 +507,7 @@ export const MessageRow = memo(function MessageRow({ channel, m, compact, names,
             face={who}
             at={m.at}
             onSend={
-              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs"
+              channel.people.find((p) => p.you)?.readOnly || m.where.kind === "theirs" || apart
                 ? undefined
                 : (note, upload) => actions.send(channel.code, m.where, note || upload.name, { replyTo: m.seq, ...(m.inThread !== undefined ? { inThread: m.inThread } : {}), images: [upload] })
             }

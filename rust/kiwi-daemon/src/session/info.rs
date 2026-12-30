@@ -6,6 +6,7 @@
 
 use super::history::Access;
 use super::relay_api::{Call, Refusal};
+use kiwi_proto::halves::Sent;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -41,12 +42,16 @@ pub async fn info(a: &Access) -> Result<Value, Refusal> {
 /// sealed.ts openSealed: a `{e, iv, ct}` blob opened with that epoch's key, fetching
 /// keys once on a miss. None when it can't be opened.
 pub async fn open_sealed(a: &mut Access, blob: &Value) -> Option<Value> {
+    open_sent(a, blob).await.map(|s| s.value)
+}
+
+async fn open_sent(a: &mut Access, blob: &Value) -> Option<Sent> {
     let e = blob.get("e").and_then(Value::as_i64).unwrap_or(0);
     if a.key(e).is_none() {
         let _ = a.refresh_keys(crate::store::now_ms()).await;
     }
     let key = a.key(e)?.to_string();
-    kiwi_proto::crypto::open(
+    kiwi_proto::crypto::open_sent(
         &key,
         &a.room,
         blob.get("iv")?.as_str()?,
@@ -56,12 +61,13 @@ pub async fn open_sealed(a: &mut Access, blob: &Value) -> Option<Value> {
 
 /// sealed.ts ownerSigned: opened, about `what`, for this room, signed by the owner.
 pub async fn owner_signed(a: &mut Access, blob: &Value, what: &str) -> Option<Map<String, Value>> {
-    let o = open_sealed(a, blob).await?;
+    let sent = open_sent(a, blob).await?;
+    let o = &sent.value;
     let ok = o.get("what").and_then(Value::as_str) == Some(what)
         && o.get("room").and_then(Value::as_str) == Some(a.room.as_str())
         && o.get("pk").and_then(Value::as_str) == Some(a.owner_pk.as_str())
-        && kiwi_proto::identity::verify(&o);
-    match o {
+        && sent.verify();
+    match sent.value {
         Value::Object(m) if ok => Some(m),
         _ => None,
     }
@@ -103,7 +109,7 @@ pub async fn member_rows(a: &Access) -> Result<Vec<Value>, Refusal> {
     };
     let r = super::relay_api::remembered(&a.relay, &a.room, "members", "/members", c)
         .await
-        .map_err(super::relay_api::gone)?;
+        .map_err(|r| super::relay_api::gone_for(&a.room, &a.id, r))?;
     list_in(r.get("members"), "GET /members", &a.relay)
 }
 

@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { signRequest } from "@kiwi/core/auth.ts";
-import { readDeviceList, type DeviceList } from "@kiwi/core/devices.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
 import { readAsk, readMachineArgs, signAnswer, type MachineArgs } from "@kiwi/core/machine-ask.ts";
 import { openMailbox } from "@kiwi/core/mailbox.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { writePrivate } from "../config.ts";
+import { trustedList } from "../machine.ts";
 import type { PairedMachine } from "./pair.ts";
 import { appendRotated } from "./wake.ts";
 
@@ -21,6 +21,7 @@ export interface InboxDeps {
   run: (args: MachineArgs, id: string) => Promise<unknown>;
   unpaired: () => Promise<void>;
   listed: (links: unknown) => Promise<boolean>;
+  refused?: (is: boolean) => void;
   settled?: () => Promise<unknown> | null;
   now?: () => number;
   checkMs?: number;
@@ -81,12 +82,6 @@ function pairedOf(m: PairedMachine): Paired | null {
 
 const pairedKey = (m: Paired): string => `${m.identity.pk}\u0000${m.relay}\u0000${m.owner}\u0000${m.device?.links.length ?? 0}\u0000${m.cert?.at ?? 0}`;
 
-async function listOf(m: Paired): Promise<DeviceList | null> {
-  if (!m.device?.links.length) return null;
-  const read = await readDeviceList(m.device.links);
-  return read.ok ? read.list : null;
-}
-
 async function register(m: Paired, listed: InboxDeps["listed"]): Promise<Response | null> {
   const byList = m.device?.links.length ? await machineFetch(m, "PUT", "", { links: m.device.links }).catch(() => null) : null;
   if (byList?.ok || !m.cert || m.cert.pk !== m.owner) return byList;
@@ -129,7 +124,10 @@ export function startMachineInbox(deps: InboxDeps): { stop(): void; close(): voi
   };
 
   const handle = async (m: Paired, d: Delivered): Promise<void> => {
-    const read = await readAsk(m.identity as Identity, d.box, { person: m.owner, list: await listOf(m), now: now(), claim }).catch(() => ({ ok: false as const, why: "malformed" as const }));
+    const read = await readAsk(m.identity as Identity, d.box, { person: m.owner, list: m.device?.links.length ? await trustedList(m.device) : null, now: now(), claim }).catch(() => ({
+      ok: false as const,
+      why: "malformed" as const,
+    }));
     if (!read.ok) {
       log(["refused", read.why, d.id]);
       await machineFetch(m, "DELETE", `/inbox/${d.id}`).catch(() => null);
@@ -156,6 +154,7 @@ export function startMachineInbox(deps: InboxDeps): { stop(): void; close(): voi
     held = key;
     await deps.settled?.();
     const registered = await register(m, deps.listed);
+    if (registered) deps.refused?.(registered.status === 409);
     if (!registered?.ok || stopped || held !== key) {
       held = null;
       retryAt = now() + wait;

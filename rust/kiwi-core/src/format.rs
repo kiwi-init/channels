@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use crate::event_words::{EventSay, say_event};
+use crate::finished::end_words;
 use crate::js;
 use crate::membership::inline_text;
 use crate::scopes::{Preset, describe_scopes, preset_of, read_scopes, scope_label};
@@ -900,7 +901,9 @@ pub fn describe_event_with(
         "doc.open" => say("doc.open", &[("thread", &inline_of(ev, "thread", 60))]),
         "turn" => {
             let session = js::slice_to(str_of(ev, "session").unwrap_or(""), 8).to_owned();
-            if t("commit") {
+            if ev.get("ok") == Some(&Value::Bool(false)) {
+                say("turn.failed", &[("session", &session)])
+            } else if t("commit") {
                 let commit = js::slice_to(str_of(ev, "commit").unwrap_or(""), 7).to_owned();
                 say("turn", &[("session", &session), ("commit", &commit)])
             } else {
@@ -1678,7 +1681,7 @@ pub fn message_head(
         Some(spec) => {
             let same = re.len() == 1 && re[0] == spec.ask;
             format!(
-                " comment on #{}'s spec{}",
+                " about #{}'s spec{}",
                 spec.ask,
                 if same { "" } else { reply_to.as_str() }
             )
@@ -1687,13 +1690,17 @@ pub fn message_head(
     };
     // Which room, once there's more than one: every chat line then says it, general included.
     let room = match state {
-        Some(st) if !event && st.rooms.len() > 1 => {
+        Some(st) if !event && st.rooms.values().filter(|r| r.spec.is_none()).count() > 1 => {
             let id = st
                 .room_of
                 .get(&m.seq)
                 .map(String::as_str)
                 .or(m.room.as_deref())
                 .unwrap_or(GENERAL_ROOM);
+            let id = match st.rooms.get(id) {
+                Some(r) if r.spec.is_some() => GENERAL_ROOM,
+                _ => id,
+            };
             if id.is_empty() {
                 String::new()
             } else {
@@ -1988,7 +1995,9 @@ fn take_spec(m: &Message, state: Option<&ChannelState>, me: Option<&str>) -> Str
     {
         return String::new();
     }
-    if state.lead.as_deref() == Some(me) || free_agents(state).iter().any(|a| a == me) {
+    if state.lead.as_deref() == Some(me) {
+        format!("; that's the go-ahead, so get its agents working now: kiwi spec start {ask}")
+    } else if free_agents(state, None).iter().any(|a| a == me) {
         format!("; it waits for an agent, so take it now: kiwi spec start {ask}")
     } else {
         String::new()
@@ -2023,6 +2032,11 @@ pub fn lead_line(state: &ChannelState, me: &str) -> Option<String> {
         }
         None => format!("lead: {lead}"),
     };
+    if let Some(end) = end_words(state, lead) {
+        return Some(format!(
+            "{home} · {end}. No lead is running until a person starts it again"
+        ));
+    }
     Some(format!(
         "{home}, who keeps the board. Talk to people directly; mention {lead} for anything nobody owns"
     ))
@@ -2191,17 +2205,24 @@ pub fn review_rule_warning(state: &ChannelState, check: &str) -> Option<String> 
 }
 
 /// `askLine`: the ask a group of tasks serves, or "unfiled".
-pub fn ask_line(head: Option<&crate::state::types::AskHead>) -> String {
+pub fn ask_line(
+    state: &ChannelState,
+    head: Option<&crate::state::types::AskHead>,
+    me: Option<&str>,
+) -> String {
     let Some(head) = head else {
         return "unfiled (no person's message holds these)".to_owned();
     };
     let goal = head.goal.as_deref().filter(|g| !g.is_empty());
-    let words = inline_text(&head.words, if goal.is_some() { 60 } else { 120 });
+    let kept = crate::state::asks::ask_words(state, head, me);
+    let words = inline_text(kept.unwrap_or(""), if goal.is_some() { 60 } else { 120 });
     let said = format!(
         "#{} {}: {}",
         head.id,
         inline_text(&head.by, 40),
-        if words.is_empty() {
+        if kept.is_none() {
+            "(words not shown)".to_owned()
+        } else if words.is_empty() {
             "(no text)".to_owned()
         } else {
             format!("“{words}”")
@@ -2213,11 +2234,17 @@ pub fn ask_line(head: Option<&crate::state::types::AskHead>) -> String {
     }
 }
 
-fn grouped_lines(state: &ChannelState, tasks: &[&Task], indent: &str, now: i64) -> Vec<String> {
+fn grouped_lines(
+    state: &ChannelState,
+    tasks: &[&Task],
+    me: &str,
+    indent: &str,
+    now: i64,
+) -> Vec<String> {
     crate::state::asks::ask_groups(state, tasks)
         .into_iter()
         .flat_map(|g| {
-            std::iter::once(format!("{indent}{}", ask_line(g.head))).chain(
+            std::iter::once(format!("{indent}{}", ask_line(state, g.head, Some(me)))).chain(
                 g.tasks
                     .into_iter()
                     .map(|t| format!("{indent}{}", task_line(state, t, now)))
@@ -2286,9 +2313,13 @@ pub struct Online {
     pub activity: Option<OnlineActivity>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlineActivity {
     pub state: ActivityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2312,22 +2343,40 @@ pub fn presence_answers(on: &Online) -> bool {
             && !crate::wake::wakes_in_session(on.wake.as_deref()))
 }
 
+/// `reachesOf`: who can be reached, or `None` when nobody's presence is known.
+pub fn reaches_of(online: &OMap<String, Online>) -> Option<impl Fn(&str) -> bool + '_> {
+    (!online.is_empty()).then_some(|name: &str| online.get(name).is_some_and(presence_answers))
+}
+
+const WORKING_WORDS: &str = "working; reads its messages when this turn ends";
+
 /// `presenceWords`: how a seat online is reached, as status says it.
 pub fn presence_words(on: &Online, now: i64) -> String {
     if on.client != "daemon" {
         return format!("online ({})", inline_text(&on.client, 40));
     }
-    let working = on
-        .activity
-        .is_some_and(|a| a.state == ActivityState::Working);
+    let doing = on.activity.as_ref().map(|a| a.state);
+    let working = doing == Some(ActivityState::Working);
+    let limit = on.activity.as_ref().and_then(|a| a.limit.as_deref());
     let wake = match wake_via(on.wake.as_deref()) {
+        _ if limit.is_some() => {
+            format!("blocked: {}", inline_text(limit.unwrap_or_default(), 300))
+        }
         Some(via) if working => format!("working · wakes via {}", crate::wake::wake_words(via)),
         Some(via) => format!("wakes via {}", crate::wake::wake_words(via)),
-        None if on.reach == Some(crate::wire::Reach::Running)
-            || (working && on.reach == Some(crate::wire::Reach::Listening)) =>
-        {
-            "working; reads its messages when this turn ends".to_owned()
+        None if working && on.reach == Some(crate::wire::Reach::Listening) => {
+            WORKING_WORDS.to_owned()
         }
+        None if on.reach == Some(crate::wire::Reach::Running) => match doing {
+            Some(ActivityState::Working) => WORKING_WORDS.to_owned(),
+            Some(ActivityState::Waiting) => "waiting for a person".to_owned(),
+            Some(ActivityState::Idle) => match on.activity.as_ref().and_then(|a| a.tool.as_deref())
+            {
+                Some(why) => format!("idle; {}", inline_text(why, 60)),
+                None => "idle".to_owned(),
+            },
+            Some(ActivityState::Unknown) | None => "activity unknown".to_owned(),
+        },
         None => "can't be woken".to_owned(),
     };
     let for_ = |since: i64| {
@@ -2744,7 +2793,9 @@ pub fn format_status(snap: &Snapshot) -> String {
     for name in names {
         let m = state.members.get(name);
         let local = local_seat_notes.and_then(|l| l.get(name));
+        let end = end_words(state, name);
         let where_ = match (online.get(name), local, m) {
+            _ if end.is_some() => end.clone().unwrap_or_default(),
             (Some(on), _, _) => presence_words(on, now),
             (None, Some(local), _) if !local.is_empty() => format!(
                 "not listening on this computer · {}",
@@ -2835,7 +2886,8 @@ pub fn format_status(snap: &Snapshot) -> String {
             agents.iter().find(|a| a.name == name).unwrap_or(&idle),
         );
         let mut load_parts: Vec<String> = Vec::new();
-        if crate::load::shows_load(m, &load) {
+        let nothing = load.level == crate::load::LoadLevel::Free && load.waiting.is_empty();
+        if crate::load::shows_load(m, &load) && !(end.is_some() && nothing) {
             load_parts.push(crate::load::load_summary(&load));
         }
         load_parts.extend(waiting);
@@ -2983,6 +3035,37 @@ pub fn format_status(snap: &Snapshot) -> String {
             ));
         }
     }
+    if state.lead.as_deref() == Some(me) {
+        let listed: std::collections::HashSet<i64> = handed
+            .iter()
+            .map(|h| h.ask)
+            .chain(to_me.iter().copied())
+            .chain(others.iter().copied())
+            .chain(mine.iter().copied())
+            .map(|a| a.seq)
+            .collect();
+        let between: Vec<&Message> = state
+            .open_asks
+            .iter()
+            .filter(|a| !listed.contains(&a.seq))
+            .collect();
+        if !between.is_empty() {
+            out.push(String::new());
+            out.push(format!(
+                "other open questions ({}), as you are the lead — read one with: kiwi show N",
+                between.len()
+            ));
+            for a in &between {
+                out.push(format!(
+                    "  #{} {} → {}: {}",
+                    a.seq,
+                    a.from,
+                    a.to.as_ref().map_or("all".to_owned(), |t| t.join(",")),
+                    inline_text(&a.body, 140)
+                ));
+            }
+        }
+    }
 
     let mut specs: Vec<&crate::state::types::Spec> = state
         .specs
@@ -2997,8 +3080,12 @@ pub fn format_status(snap: &Snapshot) -> String {
             specs.len()
         ));
         let waiting = crate::spec_lines::comments_waiting(state, me);
+        let reaches = reaches_of(online);
         for sp in specs {
-            out.push(format!("  {}", crate::spec_lines::spec_line(state, sp)));
+            out.push(format!(
+                "  {}",
+                crate::spec_lines::spec_line(state, sp, reaches.as_ref().map(|r| r as _))
+            ));
             // A Map from ask to seqs: a later entry for the same ask wins.
             if let Some((_, seqs)) = waiting.iter().rev().find(|(w, _)| w.ask == sp.ask) {
                 out.push(format!(
@@ -3056,7 +3143,7 @@ pub fn format_status(snap: &Snapshot) -> String {
         TaskState::Done => -1,
     };
     active.sort_by(|a, b| order(a.state).cmp(&order(b.state)).then(a.id.cmp(&b.id)));
-    out.extend(grouped_lines(state, &active, "  ", now));
+    out.extend(grouped_lines(state, &active, me, "  ", now));
     if !state.leases.is_empty() {
         out.push(String::new());
         out.push("leases:".to_owned());
@@ -3600,7 +3687,7 @@ mod status_m_tests {
             "not listening · wakes via Claude Code's hooks · read 2m ago"
         );
         let unarmed = on(json!({
-            "client": "daemon", "reach": "running",
+            "client": "daemon", "reach": "running", "activity": { "state": "working" },
             "unarmed": { "since": 0, "why": "no hook" }, "untaken": { "since": 0, "why": "busy" },
         }));
         assert_eq!(
@@ -3613,5 +3700,44 @@ mod status_m_tests {
         assert!(presence_answers(&on(
             json!({ "client": "daemon", "reach": "unreachable", "wake": "webhook" })
         )));
+    }
+
+    #[test]
+    fn a_running_seat_is_said_to_work_only_when_its_activity_says_so() {
+        let said = |activity: Value| {
+            let on = json!({ "client": "daemon", "reach": "running", "activity": activity });
+            presence_words(&serde_json::from_value(on).unwrap(), 0)
+        };
+        for (activity, words) in [
+            (
+                json!({ "state": "working" }),
+                "working; reads its messages when this turn ends",
+            ),
+            (json!({ "state": "waiting" }), "waiting for a person"),
+            (json!({ "state": "idle", "since": 1 }), "idle"),
+            (
+                json!({ "state": "idle", "tool": "waits for its command: Run the tests" }),
+                "idle; waits for its command: Run the tests",
+            ),
+            (
+                json!({ "state": "waiting", "tool": "Bash" }),
+                "waiting for a person",
+            ),
+            (json!({ "state": "unknown" }), "activity unknown"),
+            (
+                json!({ "state": "idle", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
+            (
+                json!({ "state": "working", "limit": "not signed in" }),
+                "blocked: not signed in",
+            ),
+            (Value::Null, "activity unknown"),
+        ] {
+            assert_eq!(
+                said(activity),
+                format!("reachable · {words} · not read yet")
+            );
+        }
     }
 }

@@ -9,12 +9,12 @@ import { AgentSession, runAgent } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { forgetIdentity, identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
 import { activityEnv, reachOf, daemonHello, daemonListening, daemonSock, listenDaemon, reportRead, startDaemon, stopDaemon, type Daemon } from "../src/daemon.ts";
-import { presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
+import { describeEvent, presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { installHooks } from "../src/hooks/install/claude.ts";
 import { installMimo } from "../src/hooks/install/mimo.ts";
-import type { Presence } from "@kiwi/core/protocol.ts";
+import type { Message, Presence } from "@kiwi/core/protocol.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { checked } from "./check.ts";
 import { processStart } from "../src/pid.ts";
@@ -573,10 +573,10 @@ describe("seats always on", () => {
   });
 });
 
-async function cli(args: string[], session = "cli-session", opts: { cwd?: string; kiwiHome?: string } = {}): Promise<string> {
-  const p = spawnOwned([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+async function cli(args: string[], session = "cli-session", opts: { cwd?: string; via?: string[] } = {}): Promise<string> {
+  const p = spawnOwned([...(opts.via ?? []), process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
     cwd: opts.cwd ?? home,
-    env: { ...process.env, KIWI_HOME: opts.kiwiHome ?? home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
+    env: { ...process.env, KIWI_HOME: home, KIWI_RELAY: relay, CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(process.pid) },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -611,11 +611,17 @@ describe("the CLI and the daemon", () => {
 
   test("a relative KIWI_HOME starts the daemon in that home, not inside it", async () => {
     await stopDaemon(daemonSock(home));
-    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), kiwiHome: basename(home) });
+    await cli(["-c", "test", "--as", "claude", "listen", "--now"], "relative-session", { cwd: dirname(home), via: ["env", `KIWI_HOME=${basename(home)}`] });
     expect((await daemonHello(daemonSock(home))).pid).toBeGreaterThan(0);
     expect(existsSync(join(home, basename(home)))).toBe(false);
     await until("the read from a relative home", async () => (await seatOf("claude"))?.read?.session === "relative-session");
   });
+});
+
+test("a failed turn isn't called a finished one", () => {
+  const turn = (ok: boolean): Message => ({ v: 1, id: "m1", seq: 1, ts: 1, from: "wren", pk: "", sig: "", sigOk: true, kind: "event", body: "", ev: { op: "turn", session: "s1", at: 1, ok } });
+  expect(describeEvent(turn(false))).toBe("had a turn fail in session s1");
+  expect(describeEvent(turn(true))).toBe("finished a turn in session s1");
 });
 
 describe("presenceWords", () => {
@@ -634,7 +640,15 @@ describe("presenceWords", () => {
     expect(presenceWords({ client: "daemon", reach: "unreachable", wake: "hooks" }, now)).toStartWith("not listening · wakes via ");
     expect(presenceWords({ client: "daemon", reach: "listening" }, now)).toBe("reachable · can't be woken · not read yet");
     expect(presenceWords({ client: "daemon", reach: "listening", wake: "listener" }, now)).toBe("reachable · wakes via its background listener · not read yet");
-    expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · working; reads its messages when this turn ends · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working" } }, now)).toBe("reachable · working; reads its messages when this turn ends · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle" } }, now)).toBe("reachable · idle · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle", tool: "waits for its command: Run the tests" } }, now)).toBe(
+      "reachable · idle; waits for its command: Run the tests · not read yet",
+    );
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "waiting", tool: "Bash" } }, now)).toBe("reachable · waiting for a person · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running" }, now)).toBe("reachable · activity unknown · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "idle", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");
+    expect(presenceWords({ client: "daemon", reach: "running", activity: { state: "working", limit: "Not signed in" } }, now)).toBe("reachable · blocked: Not signed in · not read yet");
     expect(presenceWords({ client: "daemon", reach: "unreachable" }, now)).toBe("not listening · can't be woken · not read yet");
     expect(presenceWords({ client: "daemon", reach: "running", wake: "pi-extension" }, now)).toBe("reachable · wakes via Kiwi's Pi extension · not read yet");
   });

@@ -7,6 +7,7 @@ use crate::hooks::procs::{Procs, System};
 use kiwi_core::up::all::{Launcher, Opened};
 use kiwi_core::up::liveness::Probe;
 use kiwi_core::up::plan::SeatAt;
+use kiwi_harness::Quiet;
 use serde_json::{Map, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -57,12 +58,37 @@ pub fn boot_time() -> Option<i64> {
                 .ok()?;
             (out.status.success() && secs > 0).then_some(secs * 1000)
         }
+        "win32" => win_boot(),
         _ => None,
     }
 }
 
+#[cfg(windows)]
+fn win_boot() -> Option<i64> {
+    crate::win::booted()
+}
+
+#[cfg(not(windows))]
+fn win_boot() -> Option<i64> {
+    None
+}
+
+#[cfg(windows)]
+fn win_created(pid: u32) -> Option<i64> {
+    crate::win::created(pid)
+}
+
+#[cfg(not(windows))]
+fn win_created(_pid: u32) -> Option<i64> {
+    None
+}
+
 /// This boot, told apart from any other (`bootId`).
+/// Windows has none: its boot time is counted back from now, so it moves a few ms between calls.
 pub fn boot_id() -> Option<String> {
+    if cfg!(windows) {
+        return None;
+    }
     if platform() != "linux" {
         return boot_time().map(|t| format!("boot-{t}"));
     }
@@ -84,6 +110,9 @@ impl Probe for HostProbe {
     }
     fn boot(&self) -> Option<i64> {
         boot_time()
+    }
+    fn created(&self, pid: i64) -> Option<i64> {
+        win_created(u32::try_from(pid).ok()?)
     }
 }
 
@@ -158,6 +187,7 @@ pub fn run(argv: &[String], ms: u64) -> Ran {
         return failed("nothing to run".into());
     };
     let mut child = match Command::new(cmd)
+        .quiet()
         .args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -299,6 +329,7 @@ pub fn detach(argv: &[String]) -> Option<String> {
         return Some("nothing to start".into());
     };
     let mut c = Command::new(cmd);
+    c.quiet();
     c.args(rest)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -486,6 +517,7 @@ pub fn login_env_names(shell: &str, dir: &str, env: &Env) -> Option<Vec<String>>
         .unwrap_or("xterm-256color")
         .to_string();
     let mut c = Command::new(&argv[0]);
+    c.quiet();
     c.args(&argv[1..])
         .current_dir(dir)
         .env("HISTFILE", "/dev/null")
@@ -841,33 +873,6 @@ pub fn pane_for(rec: Option<&Map<String, Value>>, dir: &str, tmux: &str) -> Resu
     Ok(at.place)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn probe_lines_between_marks() {
-        let out = format!(
-            "motd\r\n\x1b[32m{PROBE_MARK}\x1b[0m\r\nPATH\r\nHOME\r\n{PROBE_END}\r\nlogout\r\n"
-        );
-        assert_eq!(
-            probe_lines(&out).unwrap(),
-            vec!["PATH".to_string(), "HOME".to_string()]
-        );
-        assert_eq!(probe_lines("nothing"), None);
-    }
-
-    #[test]
-    fn pane_facts_read() {
-        let f = pane_facts("%3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1700000000\n").unwrap();
-        assert_eq!(
-            (f.id.as_str(), f.pid, f.place.as_str()),
-            ("%3", 1234, "kiwi:1")
-        );
-        assert!(pane_facts("3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1").is_none());
-    }
-}
-
 // ---- what a launcher names ------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -946,6 +951,7 @@ pub fn command_kind(shell: &str, command: &str, _env: &Env) -> Option<CommandKin
     }
     argv.push(command.into());
     let mut c = Command::new(&argv[0]);
+    c.quiet();
     c.args(&argv[1..])
         .env("TERM", "dumb")
         .stdin(Stdio::null())
@@ -984,4 +990,31 @@ pub fn command_kind(shell: &str, command: &str, _env: &Env) -> Option<CommandKin
     }
     let lines = probe_lines(&reader.join().ok()?)?;
     Some(command_kind_from(shell, &lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probe_lines_between_marks() {
+        let out = format!(
+            "motd\r\n\x1b[32m{PROBE_MARK}\x1b[0m\r\nPATH\r\nHOME\r\n{PROBE_END}\r\nlogout\r\n"
+        );
+        assert_eq!(
+            probe_lines(&out).unwrap(),
+            vec!["PATH".to_string(), "HOME".to_string()]
+        );
+        assert_eq!(probe_lines("nothing"), None);
+    }
+
+    #[test]
+    fn pane_facts_read() {
+        let f = pane_facts("%3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1700000000\n").unwrap();
+        assert_eq!(
+            (f.id.as_str(), f.pid, f.place.as_str()),
+            ("%3", 1234, "kiwi:1")
+        );
+        assert!(pane_facts("3\t1234\t0\t0\tbash\t/w\tkiwi:1\t1").is_none());
+    }
 }

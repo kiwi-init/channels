@@ -108,7 +108,7 @@ const ask = (from: Identity, m: Identity) => call(from, m, "POST", `${base(m)}/i
 const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
 
 describe("a computer registered with its person's device list", () => {
-  test("takes asks from the person key and their approving desktops, and from nobody else", async () => {
+  test("takes asks from the person key and their approving desktops, and from no phone or stranger", async () => {
     const p = await people();
     expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(204);
     expect((await ask(p.person, p.box)).status).toBe(202);
@@ -116,8 +116,19 @@ describe("a computer registered with its person's device list", () => {
     expect((await ask(p.laptop, p.box)).status).toBe(202);
     expect((await call(p.laptop, p.box, "GET", base(p.box))).status).toBe(200);
     expect((await ask(p.phone, p.box)).status).toBe(403);
-    expect((await ask(p.other, p.box)).status).toBe(403);
     expect((await ask(await key("stranger"), p.box)).status).toBe(403);
+  });
+
+  test("takes asks from the person's other listed computers until they are removed, and lets them do nothing else", async () => {
+    const p = await people();
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(204);
+    expect((await ask(p.other, p.box)).status).toBe(202);
+    expect((await call(p.other, p.box, "GET", base(p.box))).status).toBe(403);
+    expect((await call(p.other, p.box, "GET", `${base(p.box)}/inbox`)).status).toBe(403);
+    expect((await call(p.other, p.box, "DELETE", base(p.box))).status).toBe(403);
+    const later = await grow(p.links, p.desk, { op: "revoke", device: p.other.pk });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: later })).status).toBe(204);
+    expect((await ask(p.other, p.box)).status).toBe(403);
   });
 
   test("is bound to the list's person with the label the list gave it", async () => {
@@ -154,6 +165,24 @@ describe("a computer registered with its person's device list", () => {
     expect((await ask(p.desk, p.box)).status).toBe(202);
     expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(409);
     expect((await ask(p.laptop, p.box)).status).toBe(403);
+  });
+
+  test("isn't moved to a longer list that a removed desktop branched off, and one that is behind gets in once it has the kept list", async () => {
+    const p = await people();
+    const kept = await grow(p.links, p.desk, { op: "revoke", device: p.laptop.pk });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: kept })).status).toBe(204);
+    let branch = await grow(p.links, p.laptop, { op: "revoke", device: p.desk.pk });
+    branch = await grow(branch, p.laptop, { op: "renew", device: p.box.pk, until: certUntil(Date.now()) + 1000 });
+    const refused = await call(p.box, p.box, "PUT", base(p.box), { links: branch });
+    expect(refused.status).toBe(409);
+    expect(await errorOf(refused)).toBe("that device list doesn't continue the one registered for this machine");
+    expect((await ask(p.laptop, p.box)).status).toBe(403);
+    expect((await ask(p.desk, p.box)).status).toBe(202);
+
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: p.links })).status).toBe(409);
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: kept })).status).toBe(204);
+    const next = await grow(kept, p.desk, { op: "renew", device: p.box.pk, until: certUntil(Date.now()) + 2000 });
+    expect((await call(p.box, p.box, "PUT", base(p.box), { links: next })).status).toBe(204);
   });
 
   test("shuts out a desktop whose cert ran out", async () => {
@@ -247,7 +276,7 @@ describe("the account telling its computers", () => {
     expect((await ask(p.desk, old)).status).toBe(202);
     expect((await ask(p.laptop, old)).status).toBe(202);
     expect((await ask(p.phone, old)).status).toBe(403);
-    expect((await ask(p.box, old)).status).toBe(403);
+    expect((await ask(p.box, old)).status).toBe(202);
     const again = await call(old, old, "PUT", base(old), { cert });
     expect(again.status).toBe(200);
     expect(((await again.json()) as { links: unknown[] }).links).toEqual(named);

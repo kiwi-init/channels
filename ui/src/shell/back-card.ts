@@ -3,7 +3,7 @@ import "~/i18n/en/shell-later"
 import type { UpOutcome } from "@kiwi/core/up-outcome.ts"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
-import type { Tone } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import type { BackRun, ThisComputer } from "~/model"
 
 const APART_WHY: Record<NonNullable<UpOutcome["skip"]>, Key> = {

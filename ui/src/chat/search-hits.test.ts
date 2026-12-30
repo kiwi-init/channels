@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { wrote } from "~/words"
 
-import { hitKey, hitText, messageIndex, searchHits, whereLabel } from "~/chat/search-hits"
+import { hitKey, hitText, loadedHit, messageIndex, searchHits, whereLabel } from "~/chat/search-hits"
 import type { Message, Task } from "~/model"
 
 const general = { kind: "room", room: "general" } as const
@@ -124,5 +124,21 @@ describe("the index is built again on every message while search is open (T1812)
     const renamed = new Map([["atlas", "Hermes"]])
     expect(found(messages, renamed, "hermes")).toEqual([1])
     expect(found(messages, renamed, "atlas")).toEqual([])
+  })
+})
+
+describe("a result that had to be loaded first", () => {
+  const o = { seq: 7, from: "win", text: "pushed the fix", at: 7000, where: general }
+  const win = { kind: "dm", with: "win" } as const
+  const placeOf = (m: Message) => (m.aside ? ({ kind: "dm", with: m.aside } as const) : m.where)
+
+  test("opens in the chat its message belongs to, once the channel has it", () => {
+    expect(loadedHit({ code: "c", messages: [msg(20, "now")], since: 20 }, o, placeOf)).toBeNull()
+    const m = msg(7, "pushed the fix", { from: "win", aside: "win" })
+    expect(loadedHit({ code: "c", messages: [m, msg(20, "now")], since: 5 }, o, placeOf)).toEqual({ m, where: win })
+  })
+
+  test("opens where the search found it when the channel doesn't show it", () => {
+    expect(loadedHit({ code: "c", messages: [msg(20, "now")], since: 5 }, o, placeOf)?.where).toEqual(general)
   })
 })

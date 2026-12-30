@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import { parseKey } from "~/chat/parsed"
 import { localOf, segments, tooltipOf } from "~/chat/zoned-times"
 
 const SENT = Date.UTC(2030, 0, 16, 22, 0, 0)
@@ -68,5 +69,34 @@ describe("zoned times convert with fixed timezones (#2367)", () => {
     expect(localOf("garbage", "America/Sao_Paulo", "en")).toBe(null)
     expect(tooltipOf("garbage", false, assuming, "America/Sao_Paulo", "en")).toBe(null)
     expect(tooltipOf("", true, assuming, "UTC", "en")).toBe(null)
+  })
+
+  test("reuses cached Intl.DateTimeFormat instances for repeated timezone/locale pairs (#3589)", () => {
+    const Original = Intl.DateTimeFormat
+    let created = 0
+    const Tracked = new Proxy(Original, {
+      construct(target, args, newTarget) {
+        created++
+        return Reflect.construct(target, args, newTarget)
+      },
+    })
+    Intl.DateTimeFormat = Tracked
+    try {
+      expect(localOf("2030-01-16T06:30:00Z", "America/Denver", "en")).toMatchObject({ time: "23:30", date: "Jan 15" })
+      const first = created
+      expect(first).toBe(4)
+      expect(localOf("2030-01-16T18:45:00Z", "America/Denver", "en")).toMatchObject({ time: "11:45", date: null })
+      expect(localOf("2030-06-16T18:45:00Z", "America/Denver", "en")).toMatchObject({ time: "12:45", date: null })
+      expect(created).toBe(first)
+    } finally {
+      Intl.DateTimeFormat = Original
+    }
+  })
+
+  test("invalid or NaN message timestamps never throw in segments or parseKey (#3589)", () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1e20]) {
+      expect(segments("standup 06:30Z ok?", bad)).toBe(null)
+      expect(parseKey("standup 06:30Z ok?", bad)).toBe("standup 06:30Z ok?")
+    }
   })
 })

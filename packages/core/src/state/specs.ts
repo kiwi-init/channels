@@ -1,3 +1,4 @@
+import { isEnded } from "../finished.ts";
 import type { Frozen } from "./types.ts";
 import type { Message, SpecVerdict } from "../protocol.ts";
 import { askOfMessage } from "./asks.ts";
@@ -140,6 +141,10 @@ export function onSpec(state: Pick<ChannelState, "specs" | "askHeads" | "tasks" 
   return new Set(named.filter((n): n is string => !!n && !!state.members.get(n)?.active));
 }
 
+export function hearsAboutSpec(state: Pick<ChannelState, "specs" | "askHeads" | "tasks" | "lead" | "members">, ask: number, me: string): boolean {
+  return state.lead && state.members.get(state.lead)?.active ? state.lead === me : onSpec(state, ask).has(me);
+}
+
 export function unansweredComments(spec: Frozen<Pick<Spec, "comments" | "by" | "v">>, me: string): number[] {
   const comments = spec.comments ?? [];
   const answered = (c: { seq: number; by: string }, i: number) => comments.slice(i + 1).some((l) => l.by !== c.by) || (spec.v > c.seq && spec.by !== c.by);
@@ -161,8 +166,8 @@ export function specTitleOf(text: string): string | null {
   return line ? line.replace(/^#\s+/, "").trim() : null;
 }
 
-export function specTitle(spec: Pick<Spec, "text" | "ask">, head?: Pick<AskHead, "goal" | "words">): string {
-  return specTitleOf(spec.text) ?? head?.goal ?? (head?.words || `#${spec.ask}`);
+export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
+  return specTitleOf(spec.text) ?? `#${spec.ask}`;
 }
 
 const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
@@ -235,14 +240,18 @@ export function setAsideBySpec(state: Pick<ChannelState, "specs" | "tasks">, tas
   return specOfTask(state, task)?.result?.verdict === "dropped";
 }
 
-export function freeAgents(state: Pick<ChannelState, "members" | "tasks" | "lead">): string[] {
+export type Reaches = (name: string) => boolean;
+
+export function freeAgents(state: Pick<ChannelState, "members" | "tasks" | "lead" | "facts">, reaches: Reaches = () => true): string[] {
   const busy = new Set<string>();
   for (const t of state.tasks.values()) {
     if (t.state === "done" || t.archived) continue;
     if (t.owner) busy.add(t.owner);
     if (t.review && t.review !== "*" && openRound(t)) busy.add(t.review);
   }
-  return [...state.members.values()].filter((m) => m.active && !isPerson(m) && m.kind !== "computer" && m.name !== state.lead && !busy.has(m.name)).map((m) => m.name);
+  return [...state.members.values()]
+    .filter((m) => m.active && !isPerson(m) && m.kind !== "computer" && m.name !== state.lead && !busy.has(m.name) && !isEnded(state, m.name) && reaches(m.name))
+    .map((m) => m.name);
 }
 
 export function specPlanner(state: Pick<ChannelState, "leases">, ask: number): string | undefined {

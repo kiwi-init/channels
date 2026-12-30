@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react"
 
+import { onRefit } from "~/chat/hug"
 import { motionOk } from "~/kit/motion"
 
 const NEAR_BOTTOM = 48
@@ -99,7 +100,14 @@ export function useStick(following = true, still = false) {
   const older = useRef(false)
   const acted = useRef(Number.NEGATIVE_INFINITY)
   const pressed = useRef(false)
+  const reserveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const person = () => pressed.current || Date.now() - Math.max(acted.current, wheeled.current) < WHEEL_MS
+  const clearReserveTimer = useCallback(() => {
+    if (reserveTimer.current !== undefined) {
+      clearTimeout(reserveTimer.current)
+      reserveTimer.current = undefined
+    }
+  }, [])
   const pad = useCallback(() => {
     const h = room.current + reserve.current
     if (spacer.current) spacer.current.style.height = h > 0 ? `${h}px` : ""
@@ -194,6 +202,7 @@ export function useStick(following = true, still = false) {
     if (!box || !list) return
     if (height.current && list.offsetHeight !== height.current) settle()
     if (reserve.current > 0 && Date.now() - wheeled.current >= WHEEL_MS) {
+      clearReserveTimer()
       reserve.current = 0
       pad()
     }
@@ -216,7 +225,7 @@ export function useStick(following = true, still = false) {
     anchor.current = sameSpot ? { ...next, top: was.top } : next
     height.current = list.offsetHeight
     seen.current = box.scrollTop
-  }, [settle, still, pad])
+  }, [settle, still, pad, clearReserveTimer])
 
   useLayoutEffect(() => {
     const box = scroller.current
@@ -226,7 +235,20 @@ export function useStick(following = true, still = false) {
     const watch = new ResizeObserver(settle)
     watch.observe(list)
     watch.observe(box)
-    return () => watch.disconnect()
+    let on = true
+    const forget = onRefit((rows) => {
+      if (!rows.some((row) => list.contains(row))) return
+      watch.unobserve(list)
+      settle()
+      requestAnimationFrame(() => {
+        if (on) watch.observe(list)
+      })
+    })
+    return () => {
+      on = false
+      forget()
+      watch.disconnect()
+    }
   }, [settle])
 
   useLayoutEffect(() => {
@@ -244,18 +266,30 @@ export function useStick(following = true, still = false) {
         reserve.current = box.clientHeight
         pad()
       } else if (e.deltaY > 0 && reserve.current > 0) {
+        clearReserveTimer()
         reserve.current = 0
         pad()
+      }
+      if (reserve.current > 0) {
+        clearReserveTimer()
+        reserveTimer.current = setTimeout(() => {
+          reserveTimer.current = undefined
+          if (reserve.current > 0) {
+            reserve.current = 0
+            pad()
+          }
+        }, WHEEL_MS)
       }
       touch()
     }
     for (const kind of TOUCHES) box.addEventListener(kind, touch, { passive: true })
     box.addEventListener("wheel", wheel, { passive: true })
     return () => {
+      clearReserveTimer()
       for (const kind of TOUCHES) box.removeEventListener(kind, touch)
       box.removeEventListener("wheel", wheel)
     }
-  }, [remember, still, pad])
+  }, [remember, still, pad, clearReserveTimer])
 
   useLayoutEffect(() => {
     const page = scroller.current?.ownerDocument
@@ -266,10 +300,19 @@ export function useStick(following = true, still = false) {
       acted.current = Date.now()
       pressed.current = type === "pointerdown" || (pressed.current && !type.startsWith("pointer"))
     }
+    const release = () => {
+      pressed.current = false
+    }
     const kinds = [...TOUCHES, "wheel", "pointerup", "pointercancel"] as const
+    const winKinds = ["blur", "pointerup", "pointercancel", "contextmenu"] as const
+    const win = page.defaultView ?? (typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null)
     for (const kind of kinds) page.addEventListener(kind, reader, { passive: true })
+    page.addEventListener("contextmenu", release, { passive: true })
+    for (const kind of winKinds) win?.addEventListener(kind, release, { passive: true })
     return () => {
       for (const kind of kinds) page.removeEventListener(kind, reader)
+      page.removeEventListener("contextmenu", release)
+      for (const kind of winKinds) win?.removeEventListener(kind, release)
     }
   }, [])
 
@@ -283,6 +326,7 @@ export function useStick(following = true, still = false) {
       placed.current = null
       parked.current = null
       anchor.current = null
+      clearReserveTimer()
       if (room.current || reserve.current) {
         room.current = 0
         reserve.current = 0
@@ -290,7 +334,7 @@ export function useStick(following = true, still = false) {
       }
       box.scrollTo({ top: box.scrollHeight, behavior: smooth && motionOk() ? "smooth" : "auto" })
     },
-    [pad]
+    [pad, clearReserveTimer]
   )
 
   const toOffset = useCallback((top: number) => {

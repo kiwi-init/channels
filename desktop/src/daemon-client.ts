@@ -18,8 +18,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { readDoing, readSessionAnswer, type AgentDoing, type SessionAnswer, type SessionAsk } from "@kiwi/core/agent-session.ts";
 import { readHarnessRow, type HarnessRow } from "@kiwi/core/harnesses.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import { readListNotes, type ListNote } from "@kiwi/core/list-notes.ts";
 import { isDeviceKeep } from "@kiwi/core/protocol.ts";
 import type { MachineCert } from "@kiwi/core/person.ts";
 
@@ -30,6 +32,7 @@ export interface HelloResult {
   version: string;
   machine: { pk: string; xpk: string };
   paired: { person: string; name: string; label: string } | null;
+  listNotes?: ListNote[];
 }
 
 export type AdoptParams = ({ cert: MachineCert } | { links: DeviceLink[] }) & { person: { pk: string; xpk: string; name: string } };
@@ -52,7 +55,14 @@ export function daemonSocketPath(home: string = kiwiHome()): string {
 
 type Reply = { id: number; ok: boolean; error?: string } & Record<string, unknown>;
 
-class DaemonReplied extends Error {}
+export class DaemonReplied extends Error {
+  constructor(
+    message: string,
+    readonly code?: unknown,
+  ) {
+    super(message);
+  }
+}
 
 class DaemonUnreached extends Error {}
 
@@ -97,7 +107,7 @@ function call(home: string, verb: string, params: object = {}, timeoutMs = 5_000
         try {
           const res = JSON.parse(buf.slice(0, nl)) as Reply;
           if (res.ok) resolve(res);
-          else reject(new DaemonReplied(typeof res.error === "string" ? res.error : "the daemon refused"));
+          else reject(new DaemonReplied(typeof res.error === "string" ? res.error : "the daemon refused", res["code"]));
         } catch (err) {
           // A line that isn't JSON still came from a daemon that is there.
           reject(new DaemonReplied(err instanceof Error ? err.message : String(err)));
@@ -114,11 +124,13 @@ export type HelloProbe = { kind: "absent" } | { kind: "silent" } | { kind: "unus
 function readHello(r: Reply): HelloResult | null {
   if (typeof r["version"] !== "string" || typeof r["machine"] !== "string" || typeof r["mxpk"] !== "string") return null;
   const person = r["person"] as { pk?: unknown; name?: unknown } | null;
+  const notes = readListNotes(r["listNotes"]);
   const label = typeof r["label"] === "string" ? r["label"] : "";
   return {
     version: r["version"],
     machine: { pk: r["machine"], xpk: r["mxpk"] },
     paired: r["certified"] && person && typeof person.pk === "string" ? { person: person.pk, name: typeof person.name === "string" ? person.name : "", label } : null,
+    ...(notes.length ? { listNotes: notes } : {}),
   };
 }
 
@@ -139,6 +151,18 @@ export async function probeDaemon(home: string = kiwiHome(), timeoutMs = 5_000):
 export async function daemonHello(home: string = kiwiHome(), timeoutMs = 5_000): Promise<HelloResult | null> {
   const probe = await probeDaemon(home, timeoutMs);
   return probe.kind === "hello" ? probe.hello : null;
+}
+
+export const daemonAsk = (verb: string, params: object, timeoutMs: number, home: string = kiwiHome()): Promise<Record<string, unknown>> => call(home, verb, params, timeoutMs);
+
+const SESSION_MS = 15_000;
+
+export async function daemonSession(ask: SessionAsk, home: string = kiwiHome()): Promise<SessionAnswer> {
+  return readSessionAnswer(await call(home, "session", ask, SESSION_MS));
+}
+
+export async function daemonDoing(room: string, home: string = kiwiHome()): Promise<AgentDoing[]> {
+  return readDoing((await call(home, "doing", { room }, SESSION_MS))["agents"]);
 }
 
 const LOCK_STALE_MS = 30_000;

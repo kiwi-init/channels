@@ -4,6 +4,7 @@ import { taskId } from "@kiwi/core/state.ts"
 import { stepById } from "@kiwi/core/steps.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { waits } from "~/live/answering"
 import { attempt } from "~/live/run"
 import { openedRun, whenLandedOrClosed, type Run } from "~/live/store"
 import { refusedWords } from "~/tasks/round-words"
@@ -37,7 +38,7 @@ export function unlessChanged(run: Run, id: number, on: OnScreen | undefined): v
 
 export async function unlessRefused(code: string, id: number, on: OnScreen | undefined, seq: number): Promise<void> {
   if (!on) return
-  await whenLandedOrClosed(code, seq)
+  await whenLandedOrClosed(code, seq, waits.land)
   const run = openedRun(code)
   if (run?.state.rejected.has(seq)) throw new Error(whyNot("refused", run, id, on))
 }

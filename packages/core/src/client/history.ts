@@ -1,7 +1,8 @@
+import { whole } from "../whole-text.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { open } from "../crypto.ts";
+import { openSent } from "../crypto.ts";
 
 const rooms = () => import("../private-room.ts");
 import { verify } from "../identity.ts";
@@ -16,7 +17,8 @@ interface PageOffer {
   next: number;
 }
 
-export function received(p: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+export function received(sent: WirePayload, seq: number, rts: number | undefined, sigOk: boolean, rocc?: string): Message {
+  const p = whole(sent);
   const { ev, rts: claimedRts, rocc: claimedRocc, ...rest } = p as WirePayload & { rts?: unknown; rocc?: unknown };
   void [claimedRts, claimedRocc];
   const imgs = Array.isArray(p.imgs) ? p.imgs.filter(rasterAttachment) : undefined;
@@ -39,10 +41,11 @@ export interface HistoryFx {
   getNote(id: string): Effect.Effect<{ box: string; version: number } | null, MemberRefusal, Relay>;
   putNote(id: string, box: string, prev: number | null): Effect.Effect<{ conflict: false; version: number } | { conflict: true; box: string | null; version: number | null }, MemberRefusal, Relay>;
   decrypt(env: Envelope): Effect.Effect<Message | null, never, Relay>;
+  decryptToShow(env: Envelope): Effect.Effect<Message | null, never, Relay>;
   unseal(m: Message): Effect.Effect<Message | null>;
   settle(m: Message): Effect.Effect<Message>;
   openRooms(base: FoldBase): Effect.Effect<FoldBase>;
-  history(since: number): Effect.Effect<{ head: number; messages: Message[]; first: number | null; through: number }, MemberRefusal, Relay>;
+  history(since: number): Effect.Effect<{ head: number; messages: Message[]; first: number | null; through: number; whole: boolean }, MemberRefusal, Relay>;
   page(since: number, limit: number): Effect.Effect<Message[], MemberRefusal, Relay>;
   envelopes(since: number, limit: number): Effect.Effect<{ head: number; messages: Envelope[] }, MemberRefusal, Relay>;
 }
@@ -84,15 +87,15 @@ export class ChannelHistory {
     }),
 
     decrypt: Effect.fn("Channel.decrypt")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
-      if (!Number.isSafeInteger(env.seq) || env.seq < 1 || !Number.isFinite(env.ts)) return null;
-      const key = yield* this.keyFor(env.e ?? 0);
-      if (!key) return null;
-      const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
-      if (!wellFormed(p)) {
-        if (p !== null) this.ch.malformed.add(env.seq);
-        return null;
-      }
-      return yield* this.ch.fx.unseal(received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined));
+      const sent = yield* this.received(env, () => this.waitForKey(env));
+      const m = sent && (yield* this.ch.fx.unseal(sent));
+      if (!sent && this.ch.malformed.has(env.seq)) this.ch.skipped.add(env.seq);
+      return m;
+    }),
+
+    decryptToShow: Effect.fn("Channel.decryptToShow")({ self: this }, function* (this: ChannelHistory, env: Envelope) {
+      const m = yield* this.received(env);
+      return m && (yield* this.openLetter(m));
     }),
 
     openRooms: Effect.fn("Channel.openRooms")({ self: this }, function* (this: ChannelHistory, base: FoldBase) {
@@ -108,28 +111,15 @@ export class ChannelHistory {
     }),
 
     unseal: Effect.fn("Channel.unseal")({ self: this }, function* (this: ChannelHistory, m: Message) {
-      const ev = m.ev;
-      if (ev?.op !== "room.msg") return m;
-      const key = this.ch.opensRooms ? this.ch.roomKeys.get(`${ev.room}/${ev.n}`) : undefined;
-      if (!key) {
-        this.ch.hidden.add(m.seq);
-        return null;
-      }
-      const inner = yield* Effect.promise(async () => (await rooms()).openLetter(this.ch.roomId, ev, key));
-      if (!wellFormed(inner)) {
-        this.ch.malformed.add(m.seq);
-        return null;
-      }
-      if (inner.from !== m.from) return null;
-      const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
-      if (opened.pk !== m.pk) return null;
-      return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
+      if (m.ev?.op === "room.msg") this.ch.letters?.set(m.seq, m);
+      return yield* this.openLetter(m);
     }),
 
     history: Effect.fn("Channel.history")({ self: this }, function* (this: ChannelHistory, since: number) {
       const messages: Message[] = [];
       let head = since;
       let through = since;
+      let read = 0;
       const take = (envelopes: Envelope[]) =>
         Effect.gen({ self: this }, function* () {
           const known = this.ch.roomKeys.size;
@@ -144,6 +134,7 @@ export class ChannelHistory {
             if (!Number.isSafeInteger(at) || at <= since) continue;
             const m = decrypted[i];
             if (m) messages.push(m);
+            if (m || this.ch.hidden.has(at) || this.ch.malformed.has(at)) read++;
             since = at;
             if (since === through + 1) through = since;
           }
@@ -172,7 +163,7 @@ export class ChannelHistory {
         }
         if (since <= from || since >= head) break;
       }
-      return { head, messages, first, through };
+      return { head, messages, first, through, whole: first === 1 && through === head && read === head };
     }),
 
     envelopes: Effect.fn("Channel.envelopes")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {
@@ -182,10 +173,59 @@ export class ChannelHistory {
 
     page: Effect.fn("Channel.page")({ self: this }, function* (this: ChannelHistory, since: number, limit: number) {
       const page = yield* this.ch.request<{ head: number; messages: Envelope[] }>("/messages", {}, { since, limit });
-      const decrypted = yield* Effect.forEach(yield* listIn(page.messages, "GET /messages"), (e) => this.ch.fx.decrypt(e), { concurrency: "unbounded" });
+      const asked = (yield* listIn(page.messages, "GET /messages")).filter((e) => e.seq > since && e.seq <= since + limit);
+      const decrypted = yield* Effect.forEach(asked, (e) => this.ch.fx.decryptToShow(e), { concurrency: "unbounded" });
       return decrypted.filter((m): m is Message => !!m);
     }),
   };
+
+  private readonly received = Effect.fn("Channel.received")({ self: this }, function* (this: ChannelHistory, env: Envelope, noKey?: () => void) {
+    if (!Number.isSafeInteger(env.seq) || env.seq < 1 || !Number.isFinite(env.ts)) return null;
+    const key = yield* this.keyFor(env.e ?? 0);
+    if (!key) {
+      noKey?.();
+      return null;
+    }
+    const sent = yield* Effect.promise(() => openSent(key, this.ch.roomId, env.iv, env.ct).catch(() => null));
+    if (!sent) return null;
+    const p = sent.payload;
+    if (!wellFormed(p)) {
+      this.ch.malformed.add(env.seq);
+      return null;
+    }
+    return received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined);
+  });
+
+  private readonly openLetter = Effect.fn("Channel.openLetter")({ self: this }, function* (this: ChannelHistory, m: Message) {
+    const ev = m.ev;
+    if (ev?.op !== "room.msg") return m;
+    const key = this.ch.opensRooms ? this.ch.roomKeys.get(`${ev.room}/${ev.n}`) : undefined;
+    if (!key) {
+      this.ch.hidden.add(m.seq);
+      return null;
+    }
+    const inner = yield* Effect.promise(async () => (await rooms()).openLetter(this.ch.roomId, ev, key));
+    if (!wellFormed(inner)) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    if (whole({ from: inner.from }).from !== m.from) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    const opened = received(inner, m.seq, m.rts ?? m.ts, yield* Effect.promise(() => verify(inner)), m.rocc);
+    if (opened.pk !== m.pk) {
+      this.ch.malformed.add(m.seq);
+      return null;
+    }
+    return { ...opened, room: ev.room, sealed: { room: ev.room, n: ev.n } };
+  });
+
+  private waitForKey(env: Envelope): void {
+    const e = env.e ?? 0;
+    this.ch.keyless.add(env.seq);
+    if (Number.isSafeInteger(e) && (e > this.ch.access.epoch || this.ch.access.keys[String(e)])) this.ch.unopened.set(env.seq, e);
+  }
 
   keyFor(e: number): Effect.Effect<string | undefined, never, Relay> {
     return Effect.gen({ self: this }, function* () {

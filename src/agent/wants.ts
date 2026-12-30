@@ -2,12 +2,13 @@ import type { Frozen } from "@kiwi/core/state.ts";
 import { personaAnswers } from "@kiwi/core/personality.ts";
 import { isDirectedAt, isForAgent } from "@kiwi/core/client.ts";
 import { GENERAL_ROOM, ignored, type Message } from "@kiwi/core/protocol.ts";
-import { changedAfterApproval, freeAgents, isPerson, leadAnswerOf, onSpec, openRound, specOfComment, threadMembers, type ChannelState, type Task } from "@kiwi/core/state.ts";
+import { changedAfterApproval, freeAgents, hearsAboutSpec, isPerson, leadAnswerOf, onSpec, openRound, specOfComment, threadMembers, type ChannelState, type Task } from "@kiwi/core/state.ts";
 import type { Delivery } from "./shared.ts";
 
 import { mentionsOf } from "@kiwi/core/changes.ts";
 import { namesOffDutyLead } from "@kiwi/core/duty.ts";
-import { sentHere, sentTo } from "@kiwi/core/room-rules.ts";
+import { sentTo } from "@kiwi/core/room-rules.ts";
+import { messageSentTo } from "@kiwi/core/state/rooms.ts";
 
 export function narrows(d: Delivery): boolean {
   return d.thread !== undefined || d.room !== undefined || !!d.forMe || !!d.loop;
@@ -45,7 +46,7 @@ function specNews(me: string, m: Message, state: ChannelState): boolean {
 
 function specComment(me: string, m: Message, state: ChannelState): boolean {
   const spec = m.kind === "event" ? undefined : specOfComment(state, m.seq);
-  return !!spec && onSpec(state, spec.ask).has(me);
+  return !!spec && hearsAboutSpec(state, spec.ask, me);
 }
 
 export function wants(me: string, m: Message, state: ChannelState | null, d: Delivery = {}): boolean {
@@ -53,7 +54,7 @@ export function wants(me: string, m: Message, state: ChannelState | null, d: Del
   if (ignored(state?.trust.get(m.seq))) return false;
   if (m.kind === "event" && !d.all && state?.rejected.has(m.seq)) return false;
   if (m.kind === "event" && (m.ev?.op === "room.create" || m.ev?.op === "room.members") && m.ev.members && state && !sentTo(m.ev, me, state.members)) return false;
-  if (m.kind !== "event" && state && !sentHere(state, state.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM, me)) return false;
+  if (m.kind !== "event" && state && !messageSentTo(state, m, me)) return false;
   if (d.room !== undefined && m.kind !== "event" && (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM) !== d.room) return false;
   if (d.all) return true;
   if (d.thread !== undefined) return m.kind !== "event" && (state?.threadOf.get(m.seq) ?? m.seq) === (state?.threadOf.get(d.thread) ?? d.thread);

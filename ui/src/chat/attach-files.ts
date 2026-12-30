@@ -1,7 +1,7 @@
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES } from "@kiwi/core/protocol.ts"
 import { IMAGE_TYPES } from "~/chat/attach"
 import { t } from "~/i18n/i18n"
-import type { Tone } from "~/kit/toasts"
+import type { Tone } from "~/kit/tone"
 import type { Upload } from "~/model"
 
 function imageName(file: File): string {

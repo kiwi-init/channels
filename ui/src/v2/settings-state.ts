@@ -17,6 +17,8 @@ export function holdShownInline(id: string, section: string): boolean {
 
 export const SETTINGS_CHANGE = settingsHoldId("change")
 
+export const isDestructive = (id: string): boolean => id.startsWith(SETTINGS_HOLD_PREFIX) && id !== SETTINGS_CHANGE
+
 export const changeUndoable = (label: string, revert: () => void): void => undoable(SETTINGS_CHANGE, label, revert)
 
 const landed = (run: () => void) => (): void => {
@@ -46,6 +48,8 @@ export function holdForgetComputer(actions: Pick<Actions, "forgetComputer">, lab
   )
   return id
 }
+
+export const canUnlink = (account: Pick<Account, "github" | "githubSignIn">): boolean => !!account.github && account.githubSignIn === "no"
 
 export function holdUnlink(actions: Pick<Actions, "unlinkGithub">, label: string): string {
   const id = settingsHoldId("unlink-github")

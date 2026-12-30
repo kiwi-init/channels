@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { peekInvite } from "@kiwi/core/invite.ts";
 import { personaOf } from "@kiwi/core/personality.ts";
 import { PRESETS } from "@kiwi/core/presets.ts";
+import { homeKeychain } from "../desktop/scripts/eb-home-keychain.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
@@ -501,6 +502,21 @@ export function logTails(kiwiHome: string, lines = 30): string[] {
   });
 }
 
+interface SeatRow {
+  agent: string;
+  state: { link: string; unread: number; wakes: number; last_close: string | null };
+}
+
+export function seatLinks(listed: string): string[] {
+  try {
+    const rows = JSON.parse(listed) as SeatRow[];
+    return rows.map(({ agent, state }) => `${agent}: link ${state.link}, ${state.unread} unread, ${state.wakes} wakes${state.last_close ? `, last closed: ${state.last_close}` : ""}`);
+  } catch {
+    // A failed run's report still shows what kiwi said, whatever its shape.
+    return [listed.trim().slice(0, 300)];
+  }
+}
+
 /** Git for Windows' bash, as Claude Code finds it to run commands; null elsewhere. */
 function gitBash(): string | null {
   if (process.platform !== "win32") return null;
@@ -558,8 +574,10 @@ for await (const chunk of Bun.stdin.stream()) {
         note({ ev: "replied", code: sent.exitCode, err: sent.stderr.toString().slice(0, 300) });
       }
     }
-    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "ok" }] } }) + "\\n");
-    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok" }) + "\\n");
+    const told = /\\(#(\\d+)[^)]*\\): .*step \\d+: run the tests/.exec(content);
+    const text = told ? "done with #" + told[1] : "ok";
+    process.stdout.write(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } }) + "\\n");
+    process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text }) + "\\n");
   }
 }
 note({ ev: "exit" });
@@ -629,30 +647,151 @@ function git(cwd: string, ...args: string[]): void {
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
 }
 
+export function cpuPct(before: ReadonlyMap<number, Proc>, after: readonly Proc[], elapsedMs: number, kind: Proc["kind"], role?: string): number {
+  if (elapsedMs <= 0) return 0;
+  let ticks = 0;
+  for (const p of after) {
+    if (p.kind !== kind || (role && p.role !== role)) continue;
+    ticks += Math.max(0, p.ticks - (before.get(p.pid)?.ticks ?? p.ticks));
+  }
+  return Math.round(((ticks / TICK) * 1000 * 1000) / elapsedMs) / 10;
+}
+
 const mb = (bytes: number): number => Math.round((bytes / MB) * 10) / 10;
 
 function table(procs: Proc[]): string {
   return procs.map((p) => `${String(p.pid).padStart(7)} ${String(Math.round(p.rssKb / 1024)).padStart(5)} MB  ${p.kind.padEnd(7)} ${p.role.padEnd(16)} ${p.argv.join(" ").slice(0, 140)}`).join("\n");
 }
 
-function fileBytes(dir: string): number {
-  const st = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!st) return 0;
-  if (!st.isDirectory()) return st.blocks * 512;
-  return names(dir).reduce((sum, name) => sum + fileBytes(path.join(dir, name)), 0);
+export interface LeftFile {
+  path: string;
+  bytes: number;
+  written: string;
 }
 
-export function leftAfterUninstall(home: string): { path: string; bytes: number }[] {
-  const rows: { path: string; bytes: number }[] = [];
+export interface Unread {
+  path: string;
+  why: string;
+}
+
+export interface AfterUninstall {
+  bytes: number;
+  folders: { path: string; bytes: number }[];
+  files: LeftFile[];
+  notOurs: LeftFile[];
+  unread: Unread[];
+}
+
+function seen<T>(at: string, look: () => T, unread: Unread[]): T | null {
+  try {
+    return look();
+  } catch (err) {
+    // Gone since its folder was listed: not left behind. Anything else goes in the report.
+    const why = codeOf(err);
+    if (why !== "ENOENT") unread.push({ path: at, why });
+    return null;
+  }
+}
+
+function filesUnder(at: string, unread: Unread[]): LeftFile[] {
+  const st = seen(at, () => fs.lstatSync(at), unread);
+  if (!st) return [];
+  if (!st.isDirectory()) return [{ path: at, bytes: st.blocks * 512, written: st.mtime.toISOString() }];
+  return (seen(at, () => fs.readdirSync(at), unread) ?? []).flatMap((name) => filesUnder(path.join(at, name), unread));
+}
+
+const total = (rows: readonly { bytes: number }[]): number => rows.reduce((sum, r) => sum + r.bytes, 0);
+const biggestFirst = (a: { bytes: number }, b: { bytes: number }): number => b.bytes - a.bytes;
+
+const POWERSHELL_CACHE = path.join("AppData", "Local", "Microsoft", "Windows", "PowerShell", "ModuleAnalysisCache");
+
+export function leftAfterUninstall(home: string, platform: NodeJS.Platform = process.platform): AfterUninstall {
+  const unread: Unread[] = [];
+  const notOurs: LeftFile[] = [];
+  const named = (at: string): string => (platform === "win32" ? at.toLowerCase() : at);
+  const counts = (f: LeftFile): boolean => named(path.relative(home, f.path)) !== named(POWERSHELL_CACHE);
+  const folders: AfterUninstall["folders"] = [];
+  const files: LeftFile[] = [];
   for (const side of ["Local", "Roaming"]) {
     const dir = path.join(home, "AppData", side);
-    for (const name of names(dir)) {
+    for (const name of seen(dir, () => fs.readdirSync(dir), unread) ?? []) {
       if (name === "Temp" || name.startsWith("com.kiwiinit.")) continue;
       const full = path.join(dir, name);
-      rows.push({ path: full, bytes: fileBytes(full) });
+      const all = filesUnder(full, unread);
+      const found = all.filter(counts);
+      notOurs.push(...all.filter((f) => !counts(f)));
+      folders.push({ path: full, bytes: total(found) });
+      files.push(...found);
     }
   }
-  return rows.filter((r) => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+  return { bytes: total(files), folders: folders.filter((f) => f.bytes > 0).sort(biggestFirst), files: files.sort(biggestFirst), notOurs, unread };
+}
+
+const codeOf = (err: unknown): string => (err instanceof Error && "code" in err ? String(err.code) : String(err));
+
+function unlessGone<T>(look: () => T, gone: T): T {
+  try {
+    return look();
+  } catch (err) {
+    // Not there is an answer; anything else is for the caller to report.
+    if (codeOf(err) === "ENOENT") return gone;
+    throw err;
+  }
+}
+
+export function shortcutsLeft(home: string): string[] {
+  const folders = [path.join(home, "Desktop"), path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs")];
+  return folders.flatMap((dir) =>
+    unlessGone(() => fs.readdirSync(dir), [])
+      .filter((name) => /^channels.*\.lnk$/i.test(name))
+      .map((name) => path.join(dir, name)),
+  );
+}
+
+export interface Uninstalled {
+  failed: string | null;
+  shortcuts: string[] | null;
+}
+
+export function startUninstaller(uninstaller: string, env: NodeJS.ProcessEnv, within: number): string | null {
+  const r = spawnSync(uninstaller, ["/S"], { env, timeout: within });
+  if (r.error) return `it couldn't be run (${codeOf(r.error)})`;
+  return r.status === 0 ? null : `it exited ${r.status ?? r.signal}`;
+}
+
+export async function uninstall(home: string, uninstaller: string, start: (within: number) => string | null, within = 60_000, every = 1_000): Promise<Uninstalled> {
+  const until = Date.now() + within;
+  const look = (): Uninstalled => {
+    try {
+      const there = unlessGone(() => !!fs.lstatSync(uninstaller), false);
+      return { failed: there ? `${uninstaller} was still there after ${within / 1000} s` : null, shortcuts: shortcutsLeft(home) };
+    } catch (err) {
+      // A file on its way out can refuse a look: only the last look counts, and it is reported.
+      return { failed: `couldn't look for what is left (${codeOf(err)})`, shortcuts: null };
+    }
+  };
+  if (!fs.existsSync(uninstaller)) return { ...look(), failed: `there is no ${uninstaller}` };
+  const rest = (): number => until - Date.now();
+  const wrong = rest() > 0 ? start(rest()) : "there was no time left to start it";
+  let last = look();
+  while (!wrong && (last.failed || last.shortcuts?.length) && rest() > 0) {
+    await Bun.sleep(Math.min(every, rest()));
+    last = look();
+  }
+  return { ...last, failed: wrong ?? last.failed };
+}
+
+export function uninstallNotes(home: string, left: AfterUninstall, most = 10): string[] {
+  const kb = (bytes: number): number => Math.round(bytes / 1024);
+  const at = (p: string): string => `\`${p.replace(home, "~")}\``;
+  const rest = left.files.slice(most);
+  return [
+    ...left.folders.map((f) => `Uninstalling left ${mb(f.bytes)} MB in ${at(f.path)}.`),
+    ...left.files.slice(0, most).map((f) => `Left after the uninstall: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
+    ...(rest.length ? [`Left after the uninstall: ${kb(total(rest))} KB in ${rest.length} smaller files, all named in footprint.json.`] : []),
+    ...left.notOurs.map((f) => `Left after the uninstall but not counted, because Windows PowerShell keeps it for itself: ${kb(f.bytes)} KB in ${at(f.path)}, written ${f.written}.`),
+    ...left.unread.map((u) => `Left after the uninstall but not counted, because it couldn't be read (${u.why}): ${at(u.path)}.`),
+  ];
 }
 
 export function report(findings: Finding[], notes: string[], extra: string): string {
@@ -772,8 +911,16 @@ async function main(): Promise<void> {
   const notes: string[] = [];
   const sections: string[] = [];
   const skip = [project];
+  if (process.platform === "darwin") {
+    const keychains = path.join(home, "Library", "Keychains");
+    fs.mkdirSync(keychains, { recursive: true });
+    fs.mkdirSync(path.join(home, "Library", "Preferences"), { recursive: true });
+    homeKeychain(home);
+    skip.push(keychains, path.join(home, "Library", "Preferences", "com.apple.security.plist"));
+  }
   let app: ChildProcess | null = null;
   let macBundle = "";
+  let afterUninstall: AfterUninstall | null = null;
   const snap = (): Promise<Proc[]> => scan(home, stubDir, root);
 
   const kiwi = async (args: string[], env: Record<string, string> = {}, cwd = project): Promise<{ code: number; out: string; err: string }> => {
@@ -783,15 +930,19 @@ async function main(): Promise<void> {
   };
 
   const cleanup = async (): Promise<void> => {
-    const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
-    if (process.platform === "win32" && fs.existsSync(uninstaller) && !(await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler")) {
-      spawnSync(uninstaller, ["/S"], { env: { ...process.env, ...userEnv } });
-      const asked = Date.now();
-      while (fs.existsSync(uninstaller) && Date.now() - asked < 60_000) await Bun.sleep(1_000);
-      if (fs.existsSync(uninstaller)) notes.push("Windows: the uninstaller was still there 60 s after `Uninstall Channels.exe /S`.");
-      const kept = leftAfterUninstall(home);
-      measured["install.left_after_uninstall_mb"] = mb(kept.reduce((sum, r) => sum + r.bytes, 0));
-      for (const r of kept) notes.push(`Uninstalling left ${mb(r.bytes)} MB in \`${r.path.replace(home, "~")}\`.`);
+    if (process.platform === "win32" && values.app?.toLowerCase().endsWith(".exe")) {
+      const uninstaller = path.join(home, "AppData", "Local", "Programs", "Channels", "Uninstall Channels.exe");
+      const running = (await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler");
+      const ended = running
+        ? { failed: "not tried, the app was still running", shortcuts: null }
+        : await uninstall(home, uninstaller, (within) => startUninstaller(uninstaller, { ...process.env, ...userEnv }, within));
+      measured["install.uninstall_failed"] = ended.failed ? 1 : 0;
+      if (ended.failed) notes.push(`Windows: the uninstall failed: ${ended.failed.replace(home, "~")}.`);
+      if (ended.shortcuts) measured["install.shortcuts_left"] = ended.shortcuts.length;
+      notes.push(...(ended.shortcuts ?? []).map((f) => `Windows: a shortcut was left by the uninstall: \`${f.replace(home, "~")}\`.`));
+      afterUninstall = leftAfterUninstall(home);
+      measured["install.left_after_uninstall_mb"] = mb(afterUninstall.bytes);
+      notes.push(...uninstallNotes(home, afterUninstall));
     }
     for (const p of await snap()) {
       try {
@@ -843,7 +994,10 @@ async function main(): Promise<void> {
         detached: process.platform !== "win32",
       });
       const placed = (): boolean => fs.existsSync(kiwiBin) && !(upgrade && OLD_VERSIONS.includes(path.basename(path.dirname(fs.realpathSync(kiwiBin)))));
-      await until(async () => placed() && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000);
+      await until(async () => placed() && (await snap()).some((p) => p.role === "daemon"), "the app to place kiwi and start its daemon", 120_000).catch((e: unknown) => {
+        const said = appLogErrors(home, [...skip, path.join(home, ".kiwi")]).slice(0, 5);
+        throw new Error(`${e instanceof Error ? e.message : String(e)}; the app's main.log ${said.length ? `has:\n${said.join("\n")}` : "has no errors"}`);
+      });
     } else {
       fs.mkdirSync(path.dirname(kiwiBin), { recursive: true });
       fs.copyFileSync(values.cli!, kiwiBin);
@@ -951,7 +1105,9 @@ async function main(): Promise<void> {
         measured["disk.kiwi_state_peak_mb"] = Math.max(measured["disk.kiwi_state_peak_mb"]!, mb(stateBytes(kiwiHome)));
       }, 15_000);
       const everyone = ["clever-fox", ...workers];
-      const workEnd = Date.now() + workMs;
+      const workBefore = new Map((await snap()).map((p) => [p.pid, p]));
+      const workStart = Date.now();
+      const workEnd = workStart + workMs;
       let sent = 0;
       while (Date.now() < workEnd) {
         const who = everyone[sent % everyone.length]!;
@@ -959,16 +1115,23 @@ async function main(): Promise<void> {
         sent++;
         await Bun.sleep(Math.min(10_000, Math.max(2_000, workEnd - Date.now())));
       }
+      const workAfter = await snap();
+      const workElapsedMs = Date.now() - workStart;
+      measured["cpu.working_daemon_pct"] = cpuPct(workBefore, workAfter, workElapsedMs, "kiwi", "daemon");
+      if (app) measured["cpu.working_app_pct"] = cpuPct(workBefore, workAfter, workElapsedMs, "app");
       clearInterval(sampler);
       if (ports.length) notes.push(`The app or kiwi listened on TCP: ${ports.join(", ")}. Anything on this computer, or the network, can knock.`);
       clearInterval(diskSampler);
       await sample();
-      const replied = readEvents(events).filter((e) => e.ev === "replied" && e.code === 0).length;
+      const said = (await owner.ownerCh.history(0)).messages.flatMap((m) => (everyone.includes(m.from) ? [/^done with #(\d+)$/.exec(m.body)?.[1]] : []));
+      const replied = new Set(said.filter((n) => n !== undefined)).size;
       measured["work.replies_missing_pct"] = sent ? Math.round(((sent - Math.min(sent, replied)) / sent) * 100) : 0;
       if (replied < sent) {
         sections.push("### What the stub harness noted (replies went missing)", "", "```", ...readText(events).trimEnd().split(/\r?\n/).slice(-20), "```", "");
         const tails = logTails(kiwiHome, 60);
         if (tails.length) sections.push("### What kiwi logged while replies went missing", "", ...tails);
+        const seats = await kiwi(["agent", "--json"]);
+        sections.push("### Each agent's relay link while replies went missing", "", "```", ...(seats.code === 0 ? seatLinks(seats.out) : [(seats.err || seats.out).trim().slice(0, 300)]), "```", "");
         // Where a Mac's daemon spends its time when it stops answering: macOS's sampler.
         const daemon = (await snap()).find((p) => p.role === "daemon");
         if (daemon && process.platform === "darwin") {
@@ -988,17 +1151,9 @@ async function main(): Promise<void> {
       const idleMs = 30_000;
       await Bun.sleep(idleMs);
       const after = await snap();
-      const cpu = (kind: Proc["kind"], role?: string): number => {
-        let ticks = 0;
-        for (const p of after) {
-          if (p.kind !== kind || (role && p.role !== role)) continue;
-          ticks += p.ticks - (before.get(p.pid)?.ticks ?? p.ticks);
-        }
-        return Math.round(((ticks / TICK) * 1000 * 1000) / idleMs) / 10;
-      };
-      measured["cpu.idle_kiwi_pct"] = cpu("kiwi");
-      measured["cpu.idle_daemon_pct"] = cpu("kiwi", "daemon");
-      if (app) measured["cpu.idle_app_pct"] = cpu("app");
+      measured["cpu.idle_kiwi_pct"] = cpuPct(before, after, idleMs, "kiwi");
+      measured["cpu.idle_daemon_pct"] = cpuPct(before, after, idleMs, "kiwi", "daemon");
+      if (app) measured["cpu.idle_app_pct"] = cpuPct(before, after, idleMs, "app");
 
       for (const h of workers) {
         const ended = await kiwi(["end", h, "footprint run: the work is done"], asLead);
@@ -1190,7 +1345,7 @@ async function main(): Promise<void> {
   if (values.out) {
     fs.mkdirSync(values.out, { recursive: true });
     fs.writeFileSync(path.join(values.out, "footprint.md"), text);
-    fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes }, null, 2));
+    fs.writeFileSync(path.join(values.out, "footprint.json"), JSON.stringify({ version: VERSION, measured, findings, notes, afterUninstall }, null, 2));
   }
   if (process.env["GITHUB_STEP_SUMMARY"]) fs.appendFileSync(process.env["GITHUB_STEP_SUMMARY"], text + "\n");
   process.exit(findings.some((f) => f.over) ? 1 : 0);

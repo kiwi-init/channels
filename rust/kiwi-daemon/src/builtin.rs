@@ -2,6 +2,7 @@
 //! Anything else goes to the registered [`crate::Commands`] (kiwi-core's handlers).
 
 use crate::agent::{self, AgentHandle, AgentSpec, SeatSpec};
+use crate::seat_turns::Turn;
 use crate::store::{AgentRow, now_ms};
 use crate::worktree;
 use crate::{Failure, Shared};
@@ -164,7 +165,8 @@ async fn start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         nick: arg(c, "nick").map(str::to_owned),
         ..Launch::new(&channel, &agent)
     };
-    let (h, row) = launch(shared, spec).await?;
+    let (h, row, turn) = launch_in_turn(shared, spec).await?;
+    crate::cmds::run::started_again(shared, &channel, &agent, turn).await;
     done(
         format!("started {agent} in {channel} at {}", row.dir),
         h.view(),
@@ -225,6 +227,34 @@ pub async fn launch(
     shared: &Arc<Shared>,
     spec: Launch,
 ) -> Result<(AgentHandle, AgentRow), Failure> {
+    let (h, row, _) = launch_in_turn(shared, spec).await?;
+    Ok((h, row))
+}
+
+async fn launch_in_turn(
+    shared: &Arc<Shared>,
+    spec: Launch,
+) -> Result<(AgentHandle, AgentRow, Turn), Failure> {
+    let (channel, agent) = (spec.channel.clone(), spec.agent.clone());
+    if shared.agent(&channel, &agent).is_some() {
+        return Err(Failure {
+            error: format!("{agent} is already running in {channel}"),
+            fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
+            exit: None,
+        });
+    }
+    let turn = shared.turns.start(&channel, &agent);
+    let launched = launch_as(shared, spec, turn).await;
+    shared.turns.settled(&channel, &agent, turn);
+    let (h, row) = launched?;
+    Ok((h, row, turn))
+}
+
+async fn launch_as(
+    shared: &Arc<Shared>,
+    spec: Launch,
+    turn: Turn,
+) -> Result<(AgentHandle, AgentRow), Failure> {
     let Launch {
         channel,
         agent,
@@ -240,13 +270,6 @@ pub async fn launch(
         invite,
         nick,
     } = spec;
-    if shared.agent(&channel, &agent).is_some() {
-        return Err(Failure {
-            error: format!("{agent} is already running in {channel}"),
-            fix: Some(format!("kiwi agent end {agent} --channel {channel}")),
-            exit: None,
-        });
-    }
     let (relay, room) = match invite {
         None => (relay, room),
         Some(token) => {
@@ -293,11 +316,19 @@ pub async fn launch(
         brief,
         at: now_ms(),
     };
-    shared
-        .store
-        .put_agent(&row)
-        .map_err(|e| fail(e.to_string()))?;
-    let h = shared.host(&row);
+    let hosted = shared.turns.if_last(&row.channel, &row.agent, turn, || {
+        shared
+            .store
+            .put_agent(&row)
+            .map_err(|e| fail(e.to_string()))?;
+        Ok(shared.host(&row))
+    });
+    let h = hosted.unwrap_or_else(|| {
+        Err(fail(format!(
+            "{} in {} didn't start: it was stopped or started again in the meantime",
+            row.agent, row.channel
+        )))
+    })?;
     Ok((h, row))
 }
 
@@ -314,6 +345,7 @@ async fn redeem(
     harness: Option<&str>,
     model: Option<&str>,
 ) -> Result<(String, String), Failure> {
+    use crate::session::card::Detected;
     use crate::session::join;
     let invite = join::peek_invite(token)
         .ok_or_else(|| fail("that isn't an invite: ask for a fresh one"))?;
@@ -325,6 +357,9 @@ async fn redeem(
     }
     let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
     let room_before = room_of_alias(&cfg, channel);
+    if room_before.is_none() && crate::session::people::is_aside(&cfg, channel) {
+        return Err(fail(crate::cmds::join::aside_name(channel)));
+    }
     let ch = crate::hooks::config::channel(&cfg, channel)
         .filter(|c| c.get("roomId").and_then(Value::as_str) == Some(invite.room.as_str()));
     let s = |k: &str| ch.and_then(|c| c.get(k)).and_then(Value::as_str);
@@ -349,16 +384,13 @@ async fn redeem(
             ))
         })?;
     let env: crate::hooks::procs::Env = std::env::vars().collect();
-    let facts = crate::host::host_facts_off_thread(env).await;
-    let mut card = json!({
-        "os": facts.os, "arch": facts.arch, "cpu": facts.cpu,
-        "memory": facts.memory, "tools": facts.tools,
-    });
     let harness = harness.unwrap_or("claude");
-    card["harness"] = json!(harness);
-    if let Some(m) = model {
-        card["model"] = json!(m);
-    }
+    let detected = Detected::here(env, None, Some(harness.to_string())).await;
+    let given = kiwi_core::card::Given {
+        model: model.map(str::to_string),
+        ..Default::default()
+    };
+    let card = json!(kiwi_core::card::merge_card(detected.card(), None, &given));
     let runs = model.map(|m| json!({"harness": harness, "model": m}));
     let joined = join::join(
         &shared.home,
@@ -373,10 +405,12 @@ async fn redeem(
             card,
             wait: JOIN_WAIT,
             store: Some(&shared.store),
+            say: &|line| crate::log(format!("{agent} in {channel}: {line}")),
         },
     )
     .await
     .map_err(fail)?;
+    let seat = joined.id.clone();
     let kept = {
         let (home, channel, relay, room, agent) = (
             shared.home.clone(),
@@ -388,6 +422,9 @@ async fn redeem(
         crate::codex_queue::on_blocking_pool(move || {
             crate::hooks::config::update(&home, |cfg| {
                 let now = room_of_alias(cfg, &channel);
+                if now.is_none() && crate::session::people::is_aside(cfg, &channel) {
+                    return Err(crate::cmds::join::aside_name(&channel));
+                }
                 if now.as_ref().is_some_and(|r| *r != room) && now != room_before {
                     return Err(format!(
                         "{channel} became another channel on this computer while {agent} joined; pick a different channel name"
@@ -401,6 +438,7 @@ async fn redeem(
         .map_err(|e| fail(format!("couldn't keep the channel's keys ({e})")))?
     };
     kept.and_then(|k| k).map_err(fail)?;
+    detected.follow(shared, channel, &seat, given);
     Ok((relay, invite.room))
 }
 
@@ -445,13 +483,38 @@ async fn end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             }
         }
     };
-    end_agent(shared, &channel, &agent).await
+    let (mut ended, turn) = end_in_turn(shared, &channel, &agent).await?;
+    if let Some(left) = crate::cmds::spawn::forget_or_say(shared, &channel, &agent).await {
+        let text = ended["text"].as_str().unwrap_or_default();
+        ended["text"] = json!(format!("{text}\n{left}"));
+    }
+    crate::cmds::run::note_end(shared, &channel, &agent, "no reason given", turn).await;
+    Ok(ended)
 }
 
 /// End `agent` in `channel` as `kiwi agent end` does: stop its task, forget it in kiwi.db,
 /// and remove its worktree unless it holds uncommitted work. The answer is the command's
 /// `{text, data}` (`data.ended`, and `removed` or `kept` with `why`).
 pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Result<Value, Failure> {
+    Ok(end_in_turn(shared, channel, agent).await?.0)
+}
+
+async fn end_in_turn(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+) -> Result<(Value, Turn), Failure> {
+    let (turn, was_stopped) = crate::cmds::run::forget_for_good(shared, channel, agent);
+    let ended = end_hosted(shared, channel, agent, was_stopped).await?;
+    Ok((ended, turn))
+}
+
+async fn end_hosted(
+    shared: &Arc<Shared>,
+    channel: &str,
+    agent: &str,
+    was_stopped: bool,
+) -> Result<Value, Failure> {
     let (channel, agent) = (channel.to_string(), agent.to_string());
     let h = shared
         .agents
@@ -465,7 +528,7 @@ pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Resu
     let row = rows
         .into_iter()
         .find(|r| r.channel == channel && r.agent == agent);
-    if h.is_none() && row.is_none() {
+    if h.is_none() && row.is_none() && !was_stopped {
         return Err(fail(format!("no agent named {agent} in {channel}")));
     }
     let _ = shared.store.drop_agent(&channel, &agent);
@@ -477,18 +540,25 @@ pub async fn end_agent(shared: &Arc<Shared>, channel: &str, agent: &str) -> Resu
     };
     let root = crate::paths::agents_dir(&shared.home);
     let t = tree.clone();
-    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root))
+    let live = shared.folders_in_use();
+    let r = tokio::task::spawn_blocking(move || worktree::remove(&t, &root, &live))
         .await
         .map_err(|e| fail(e.to_string()))?;
     match r {
-        worktree::Removal::Removed => done(
-            format!("ended {agent} and removed {}", tree.display()),
-            json!({ "ended": agent, "removed": tree }),
-        ),
-        worktree::Removal::Kept(why) => Ok(json!({
-            "text": format!("ended {agent}; kept {} ({why}): commit or discard it, and the next sweep removes it", tree.display()),
-            "data": { "ended": agent, "kept": tree, "why": why }
-        })),
+        worktree::Removal::Removed => {
+            crate::log(format!("ended {agent} and removed {}", tree.display()));
+            done(
+                format!("ended {agent} and removed {}", tree.display()),
+                json!({ "ended": agent, "removed": tree }),
+            )
+        }
+        worktree::Removal::Kept(why) => {
+            crate::log(format!("ended {agent} and kept {}: {why}", tree.display()));
+            Ok(json!({
+                "text": format!("ended {agent}; kept {} ({why})", tree.display()),
+                "data": { "ended": agent, "kept": tree, "why": why }
+            }))
+        }
     }
 }
 
@@ -649,6 +719,12 @@ pub fn spec_of(row: &AgentRow) -> AgentSpec {
         session: row.session.clone(),
         worktree: row.worktree.as_ref().map(PathBuf::from),
         brief: row.brief.clone(),
-        ..Default::default()
+        token: None,
+        path: None,
+        bin: None,
+        extra_env: Vec::new(),
+        headless: row.harness != "none",
+        lead: false,
+        initial_since: 0,
     }
 }

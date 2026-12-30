@@ -4,42 +4,24 @@
 //! event in the room for each finished turn, with its session and the folder's HEAD commit.
 
 use crate::Shared;
-use crate::session::send::Post;
+use crate::session::relay_api::Refusal;
+use crate::session::send::{Post, SendError};
+use crate::turn_reason::{Reason, limit_in_answer, why_failed};
+use kiwi_core::brief::Given;
 use kiwi_harness::AgentEvent;
+use kiwi_harness::Quiet;
 use kiwi_harness::spec::TurnUsage;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
-/// runner.ts LIMIT_RE.
-const LIMIT_WORDS: &[&str] = &[
-    "quota",
-    "usage limit",
-    "rate limit",
-    "limit reached",
-    "out of credits",
-    "insufficient credits",
-    "credit balance",
-    "upgrade your plan",
-    "upgrade your subscription",
-];
-const LIMIT_MAX: usize = 300;
+const LOOK_ENDS: Duration = Duration::from_secs(120);
 
-/// runner.ts limitOf: what the harness said when it is out of quota, else None.
-pub fn limit_of(said: Option<&str>) -> Option<String> {
-    let text = said?.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.chars().count() > LIMIT_MAX {
-        return None;
-    }
-    let low = text.to_lowercase();
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let hit = LIMIT_WORDS.iter().any(|w| {
-        low.match_indices(w).any(|(i, _)| {
-            !word(low[..i].chars().next_back()) && !word(low[i + w.len()..].chars().next())
-        })
-    });
-    hit.then_some(text)
+async fn with_an_end<T>(look: impl Future<Output = Option<T>>) -> Option<T> {
+    let look = crate::session::http::until_silent(look);
+    tokio::time::timeout(LOOK_ENDS, look).await.ok()??
 }
 
 /// A finished turn: session, ok, harness, model, folder, usage.
@@ -55,21 +37,36 @@ type Turn = (
 #[derive(Default)]
 struct Live {
     busy: bool,
+    background: Vec<String>,
+    cut: Option<Duration>,
     session: Option<String>,
     model: Option<String>,
     said: Option<String>,
     tools: u32,
-    limit: Option<String>,
+    blocked: Option<String>,
+    fails: u32,
+    missed: bool,
+    retry_at: Option<Instant>,
+    retries: u32,
+    person_tried: Heard,
+    held_doc: bool,
+    held: Vec<String>,
+    given: Vec<String>,
+    person_at: Option<Instant>,
+    news: VecDeque<Pending>,
+    telling: bool,
     /// The seat's harness as configured (`claude`), its model, and its folder.
     provider: String,
     seat_model: Option<String>,
     dir: PathBuf,
     /// runner.ts serve's re-nudge bookkeeping: whether the last turn failed, the unread
-    /// (latest seq, count) the last turn left, re-nudges sent on it, and the quota notice told.
+    /// (latest seq, count) the last turn left, and re-nudges sent on it.
     failed: bool,
     key: Option<(Option<i64>, usize)>,
     tries: u32,
-    limit_told: Option<String>,
+    nudged: Option<i64>,
+    briefed: bool,
+    in_order: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every delivery, so a re-nudge timer set before it stands down.
     generation: u64,
 }
@@ -79,6 +76,68 @@ pub const RENUDGE_MS: u64 = 30_000;
 const RENUDGE_MAX_MS: u64 = 10 * 60_000;
 const RENUDGE_LIMIT: u32 = 5;
 
+const BLOCKED_AFTER: u32 = 3;
+const BLOCKED_WAITS: u64 = 20;
+const BLOCKED_WAITS_MAX: u64 = 120;
+const PERSON_WAITS: u64 = 2;
+const SETTLE: Duration = Duration::from_secs(30);
+const NEWS_WAIT: Duration = Duration::from_secs(2);
+const NEWS_WAIT_MAX: Duration = Duration::from_secs(5 * 60);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub message: i64,
+    pub doc: i64,
+}
+
+impl Heard {
+    fn beyond(self, tried: Heard) -> bool {
+        self.message > tried.message || self.doc > tried.doc
+    }
+
+    fn with(self, other: Heard) -> Heard {
+        Heard {
+            message: self.message.max(other.message),
+            doc: self.doc.max(other.doc),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Start {
+    First,
+    Messages,
+    Doc,
+    Said,
+    Due(String),
+    Again(u64),
+    Retry(u64),
+}
+
+#[derive(Default)]
+pub struct Carry {
+    pub failed: bool,
+    pub held: Vec<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Try {
+    Now,
+    After(Duration),
+    Later,
+}
+
+fn blocked_delay(retries: u32, first: u64) -> u64 {
+    first
+        .saturating_mul(BLOCKED_WAITS)
+        .saturating_mul(1u64 << retries.min(30))
+        .min(first.saturating_mul(BLOCKED_WAITS_MAX))
+}
+
+pub(crate) fn interrupted(error: Option<&str>) -> bool {
+    matches!(error, Some("interrupted" | "aborted" | "cancelled"))
+}
+
 /// runner.ts renudgeDelay: doubling from `first`, capped at ten minutes.
 pub fn renudge_delay(tries: u32, first: u64) -> u64 {
     first
@@ -87,17 +146,25 @@ pub fn renudge_delay(tries: u32, first: u64) -> u64 {
 }
 
 /// What the seat wants now (runner.ts look).
+#[derive(Default)]
 pub struct Wanted {
     /// Unread for it: everything for the lead, only what is for it otherwise.
     pub unread: usize,
     pub lead: bool,
-    /// The newest of those unread.
+    /// The newest of those unread, and the newest message and doc line a person wrote to it.
     pub latest: Option<i64>,
-    /// Who leads the channel.
+    pub person: Heard,
+    pub docs: usize,
+    pub owes: Vec<String>,
+    /// Who leads the channel, and who owns it.
     pub lead_name: Option<String>,
+    pub owner: Option<String>,
     pub seqs: Vec<i64>,
     /// When it was ended or stopped, unless it joined again since.
     pub ended: Option<i64>,
+    pub people: Vec<crate::said::Letter>,
+    pub said: usize,
+    pub offline: bool,
 }
 
 /// Per hosted agent (`<channel>/<agent>`), what its harness is doing.
@@ -113,6 +180,7 @@ fn split(id: &str) -> Option<(&str, &str)> {
 
 fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
@@ -121,6 +189,10 @@ fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
         .ok()?;
     let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !line.is_empty()).then_some(line)
+}
+
+pub fn first_pause(first_ms: u64) -> Duration {
+    Duration::from_millis((first_ms / 6).max(1))
 }
 
 impl Runners {
@@ -135,9 +207,9 @@ impl Runners {
             l.busy = true;
             l.failed = false;
             l.generation += 1;
+            l.held_doc = false;
             l.said = None;
             l.tools = 0;
-            l.limit = None;
             activity(l, "working", None)
         };
         self.report(id, act);
@@ -146,6 +218,11 @@ impl Runners {
     /// The agent's harness is in a turn.
     pub fn busy(&self, id: &str) -> bool {
         self.live.lock().unwrap().get(id).is_some_and(|l| l.busy)
+    }
+
+    /// The harness session the agent works in, once its harness said so.
+    pub fn session(&self, id: &str) -> Option<String> {
+        self.live.lock().unwrap().get(id)?.session.clone()
     }
 
     /// A re-nudge was handed to the harness: busy again, as for any delivery.
@@ -160,9 +237,58 @@ impl Runners {
         }
     }
 
+    pub fn began(&self, id: &str) {
+        let act = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else { return };
+            l.claim();
+            l.said = None;
+            l.tools = 0;
+            activity(l, "working", None)
+        };
+        self.report(id, act);
+    }
+
+    pub fn unanswered(&self, id: &str, error: &str) {
+        self.heard(id, &AgentEvent::turn_failed(error), true);
+    }
+
+    pub fn stopped(&self, id: &str, given_again: bool) -> bool {
+        let (act, blocked) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else {
+                return false;
+            };
+            l.busy = false;
+            if !given_again {
+                let given = std::mem::take(&mut l.given);
+                l.held.splice(0..0, given);
+                l.missed = true;
+            }
+            (activity(l, "unknown", None), l.blocked.is_some())
+        };
+        self.report(id, act);
+        blocked
+    }
+
+    pub fn background_cut(&self, id: &str, after: Duration) {
+        let act = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id) else { return };
+            l.cut = Some(after);
+            activity(l, "idle", None)
+        };
+        self.report(id, act);
+    }
+
     /// One event from the agent's harness.
     pub fn event(&self, id: &str, e: &AgentEvent) {
+        self.heard(id, e, false);
+    }
+
+    fn heard(&self, id: &str, e: &AgentEvent, given_again: bool) {
         let mut turn = None;
+        let mut tell = false;
         let act = {
             let mut all = self.live.lock().unwrap();
             let l = all.entry(id.to_string()).or_default();
@@ -180,17 +306,30 @@ impl Runners {
                     if let Some(m) = model.as_ref().filter(|m| !m.is_empty()) {
                         l.model = Some(m.clone());
                     }
+                    l.cut = None;
+                    let harness = crate::cmds::join::canonical_harness(Some(&l.provider));
+                    l.busy |= harness.as_deref() == Some("claude-code");
                     let state = if l.busy { "working" } else { "idle" };
                     Some(activity(l, state, None))
                 }
-                AgentEvent::TurnEnd { ok, usage, .. } => {
+                AgentEvent::TurnEnd {
+                    ok,
+                    usage,
+                    result,
+                    error,
+                } => {
                     l.busy = false;
                     l.failed = !*ok;
-                    l.limit = if l.tools > 0 {
-                        None
-                    } else {
-                        limit_of(l.said.as_deref())
-                    };
+                    let agent = split(id).map_or(id, |(_, agent)| agent);
+                    let given = given_again.then(|| std::mem::take(&mut l.given));
+                    let news = l.judge(agent, *ok, error.as_deref().or(result.as_deref()));
+                    if let Some(given) = given {
+                        l.given = given;
+                        l.missed = false;
+                    }
+                    if let Some(news) = news {
+                        tell = l.queue(news);
+                    }
                     turn = l.session.clone().map(|s| {
                         (
                             s,
@@ -203,8 +342,16 @@ impl Runners {
                     });
                     Some(activity(l, "idle", None))
                 }
+                AgentEvent::Compacted
+                | AgentEvent::Thought { .. }
+                | AgentEvent::ToolDetail { .. } => None,
+                AgentEvent::Background { running } => {
+                    l.background.clone_from(running);
+                    (!l.busy).then(|| activity(l, "idle", None))
+                }
                 AgentEvent::Exit { .. } => {
                     l.busy = false;
+                    l.background.clear();
                     Some(activity(l, "unknown", None))
                 }
             }
@@ -215,15 +362,209 @@ impl Runners {
         if let Some(t) = turn {
             self.post_turn(id, t);
         }
+        if tell {
+            self.announce(id);
+        }
+    }
+
+    fn announce(&self, id: &str) {
+        let Some((channel, agent)) = split(id) else {
+            return;
+        };
+        let (this, channel, agent) = (self.clone(), channel.to_string(), agent.to_string());
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let mut wait = NEWS_WAIT;
+            loop {
+                let (cid, news) = {
+                    let mut all = this.live.lock().unwrap();
+                    let Some(l) = all.get_mut(&id) else { return };
+                    let Some(next) = l.news.front() else {
+                        l.telling = false;
+                        return;
+                    };
+                    (next.cid.clone(), next.news.clone())
+                };
+                match this.deliver_news(&id, &channel, &agent, &cid, &news).await {
+                    Ok(()) => {
+                        wait = NEWS_WAIT;
+                        continue;
+                    }
+                    Err(e) => crate::log(format!(
+                        "{agent} in {channel}: couldn't tell the lead about its turns yet: {e}"
+                    )),
+                }
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(NEWS_WAIT_MAX);
+            }
+        });
+    }
+
+    async fn deliver_news(
+        &self,
+        id: &str,
+        channel: &str,
+        agent: &str,
+        cid: &str,
+        news: &News,
+    ) -> Result<(), String> {
+        let shared = self.shared().ok_or("Kiwi is stopping")?;
+        let w = self
+            .wanted(channel, agent)
+            .await
+            .ok_or("the channel can't be read")?;
+        let to = [w.lead_name, w.owner]
+            .into_iter()
+            .flatten()
+            .find(|name| name != agent)
+            .ok_or("the channel has no lead or owner")?;
+        let seat = shared
+            .session(channel, agent)
+            .ok_or("its seat can't be read")?;
+        let mut seat = seat.lock().await;
+        let view = seat
+            .state(&shared.store, crate::store::now_ms())
+            .await
+            .map_err(|e| e.text())?;
+        let there = view.messages.iter().any(|m| m.from == agent && m.id == cid);
+        let (to, text) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(next) = all.get_mut(id).and_then(|l| l.news_front(cid)) else {
+                return Ok(());
+            };
+            next.letter
+                .get_or_insert_with(|| (to, news.text(agent, &w.owes)))
+                .clone()
+        };
+        let sent = if there {
+            Ok(0)
+        } else {
+            let opts = kiwi_core::send::SendOptions {
+                to: Some(vec![to]),
+                dm: true,
+                id: Some(cid.to_string()),
+                cid: Some(cid.to_string()),
+                ..Default::default()
+            };
+            seat.post_msg(&shared.store, &text, opts).await
+        };
+        let mut all = self.live.lock().unwrap();
+        let Some(l) = all.get_mut(id) else {
+            return Ok(());
+        };
+        let Some(next) = l.news_front(cid) else {
+            return Ok(());
+        };
+        let Err(e) = sent else {
+            l.news.pop_front();
+            return Ok(());
+        };
+        if let SendError::Rejected(_) = &e {
+            next.letter = None;
+        }
+        Err(e.text())
+    }
+
+    pub fn start(&self, id: &str, why: &Start, now: Option<&Wanted>, first_ms: u64) -> Try {
+        let mut all = self.live.lock().unwrap();
+        match (all.get_mut(id), why) {
+            (Some(l), _) => l.start(why, now, first_ms, Instant::now()),
+            (None, Start::Again(_) | Start::Retry(_)) => Try::Later,
+            (None, _) => {
+                all.entry(id.to_string())
+                    .or_default()
+                    .start(why, now, first_ms, Instant::now())
+            }
+        }
+    }
+
+    pub fn in_order(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let all = self.live.lock().unwrap();
+        all.get(id).map(|l| l.in_order.clone()).unwrap_or_default()
+    }
+
+    pub fn holds(&self, id: &str) -> bool {
+        let all = self.live.lock().unwrap();
+        all.get(id).is_some_and(|l| !l.held.is_empty())
+    }
+
+    pub fn is_briefed(&self, id: &str) -> bool {
+        self.live.lock().unwrap().get(id).is_some_and(|l| l.briefed)
+    }
+
+    pub fn briefed(&self, id: &str) {
+        if let Some(l) = self.live.lock().unwrap().get_mut(id) {
+            l.briefed = true;
+        }
+    }
+
+    pub fn carry(&self, id: &str) -> Carry {
+        let mut all = self.live.lock().unwrap();
+        let Some(l) = all.get_mut(id) else {
+            return Carry::default();
+        };
+        let held = std::mem::take(&mut l.held);
+        l.given.extend(held.iter().cloned());
+        Carry {
+            failed: l.missed,
+            held,
+        }
     }
 
     /// runner.ts look: how many unread messages the seat wants now (all of them for the
     /// lead, only those for it otherwise), and whether it leads. None when its session
-    /// can't be read: the wake then goes ahead as asked.
+    /// can't be read: the wake then goes ahead as asked, unless the agent is blocked.
     pub async fn wanted(&self, channel: &str, agent: &str) -> Option<Wanted> {
+        let seen = self.seen_there(channel, agent).await;
+        let store = self.shared()?.store.clone();
+        let said = store
+            .said_in(channel, agent, &["lost"])
+            .map_or(0, |s| s.len());
+        match seen {
+            Some(w) => Some(Wanted { said, ..w }),
+            None if said > 0 => Some(Wanted {
+                said,
+                lead: true,
+                offline: true,
+                ..Default::default()
+            }),
+            None => None,
+        }
+    }
+
+    async fn seen_there(&self, channel: &str, agent: &str) -> Option<Wanted> {
+        let shared = self.shared()?;
+        let seat = shared.session(channel, agent)?.lock_owned().await;
+        self.look(shared, seat, channel, agent).await
+    }
+
+    pub async fn wanted_within(
+        &self,
+        channel: &str,
+        agent: &str,
+        patience: Duration,
+    ) -> Option<Wanted> {
         let shared = self.shared()?;
         let seat = shared.session(channel, agent)?;
-        let mut s = seat.lock().await;
+        let (channel, agent) = (channel.to_owned(), agent.to_owned());
+        tokio::time::timeout(patience, async {
+            let seat = seat.lock_owned().await;
+            let me = self.clone();
+            tokio::spawn(async move { with_an_end(me.look(shared, seat, &channel, &agent)).await })
+                .await
+                .ok()?
+        })
+        .await
+        .ok()?
+    }
+
+    async fn look(
+        &self,
+        shared: Arc<Shared>,
+        mut s: tokio::sync::OwnedMutexGuard<crate::session::state::Session>,
+        channel: &str,
+        agent: &str,
+    ) -> Option<Wanted> {
         // Every look reads what came since the last one (a session's sync trusts its log
         // once per look): without this a long-lived seat kept the log of its first look and
         // saw nothing new for it, so its harness was never woken again.
@@ -236,26 +577,128 @@ impl Runners {
             for_me: !lead,
             ..Default::default()
         };
-        let msgs = s.unread(&shared.store, now, &d).await.ok()?.messages;
-        let ended = view
-            .state
-            .facts
-            .get(&format!("ended.{agent}"))
-            .map(|f| f.ts)
-            .filter(|at| {
-                view.state
-                    .members
-                    .get(agent)
-                    .is_none_or(|m| m.joined <= *at)
-            });
+        let found = s.unread(&shared.store, now, &d).await.ok()?;
+        let gone = found.gone.map(|(_, last)| last);
+        let mut msgs = found.messages;
+        let mut people = Vec::new();
+        if lead {
+            people.extend(
+                msgs.iter()
+                    .filter_map(|m| crate::said::letter(m, &view.state, agent)),
+            );
+            let had = |l: &crate::said::Letter| {
+                let id = l.payload["id"].as_str().unwrap_or_default();
+                let found = shared.store.said_find(&s.access.room, &l.by, id);
+                found.is_ok_and(|f| f.is_some())
+            };
+            let echoes: Vec<i64> = people.iter().filter(|l| had(l)).map(|l| l.seq).collect();
+            let _ = shared
+                .store
+                .seen_mark(&shared.home, channel, agent, &echoes);
+            people.retain(|l| !echoes.contains(&l.seq));
+            msgs.retain(|m| !echoes.contains(&m.seq));
+        }
+        let ended = kiwi_core::finished::ended_at(&view.state, agent);
+        let by_person = |name: &str| {
+            view.state
+                .members
+                .get(name)
+                .is_some_and(kiwi_core::state::people::is_person)
+        };
+        let message = msgs
+            .iter()
+            .filter(|m| {
+                let named =
+                    m.to.as_ref()
+                        .is_some_and(|to| to.iter().any(|n| n == agent));
+                (named || kiwi_core::agent_state::mentions_me(m, agent)) && by_person(&m.from)
+            })
+            .map(|m| m.seq)
+            .max();
+        let docs = crate::doc_wakes::DocWakes::new(&shared.home, channel, agent).pending();
+        let doc = docs
+            .iter()
+            .filter(|line| by_person(&line.author))
+            .map(|line| line.at)
+            .max();
+        let person = Heard {
+            message: message.unwrap_or(0),
+            doc: doc.unwrap_or(0),
+        };
+        let owes = owed(&view.state, agent, now);
         Some(Wanted {
+            people,
+            said: 0,
+            offline: false,
             ended,
-            unread: msgs.len(),
+            person,
+            docs: docs.len(),
+            owes,
+            unread: msgs.len() + usize::from(gone.is_some()),
             lead,
-            latest: msgs.iter().map(|m| m.seq).max(),
+            latest: msgs.iter().map(|m| m.seq).chain(gone).max(),
             lead_name,
-            seqs: msgs.iter().map(|m| m.seq).collect(),
+            owner: kiwi_core::mover::channel_owner(&view.state),
+            seqs: msgs.iter().map(|m| m.seq).chain(gone).collect(),
         })
+    }
+
+    pub async fn standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<kiwi_harness::Reminder> {
+        self.read_standing(channel, agent, lost)
+            .await?
+            .unwrap_or_else(|_| Some(unread_reminder()))
+    }
+
+    pub async fn instructions(
+        &self,
+        channel: &str,
+        agent: &str,
+        saved: Option<String>,
+    ) -> Option<kiwi_harness::Reminder> {
+        match self.read_standing(channel, agent, LostTrack::Fresh).await {
+            Some(Ok(fresh)) => fresh,
+            _ => saved.map(|text| kiwi_harness::Reminder {
+                text,
+                if_briefed: String::new(),
+            }),
+        }
+    }
+
+    async fn read_standing(
+        &self,
+        channel: &str,
+        agent: &str,
+        lost: LostTrack,
+    ) -> Option<Result<Option<kiwi_harness::Reminder>, Refusal>> {
+        let shared = self.shared()?;
+        let seat = shared.session(channel, agent)?;
+        let mut s = seat.lock().await;
+        s.look_again();
+        let now = crate::store::now_ms();
+        let view = match s.state(&shared.store, now).await {
+            Ok(view) => view,
+            Err(e) => return Some(Err(e)),
+        };
+        let messages = s.start_messages(&view.messages, &view.state).await;
+        let role = crate::cmds::spawn::role_here(&shared.home, channel, agent);
+        let given = Given {
+            first: None,
+            role: role.as_deref(),
+            messages: Some(&messages),
+        };
+        Some(Ok(reminder_of(
+            &view.state,
+            channel,
+            agent,
+            given,
+            lost,
+            now,
+        )))
     }
 
     /// The configured harness of a hosted agent (`claude`), for what Kiwi says about it.
@@ -269,124 +712,107 @@ impl Runners {
             .unwrap_or_else(|| "harness".into())
     }
 
-    /// runner.ts serve, after a turn ends: work left unread (or a failed turn on it) is
-    /// nudged again, doubling the wait each time; after five nudges on the same work, or
-    /// at once when the harness is out of quota, Kiwi says so in the channel and waits for
-    /// something new. `nudge(unread, lead)` is the text a re-nudge gives.
+    /// runner.ts serve, after a turn ends: work left unread (or a failed turn) is nudged
+    /// again, doubling the wait each time; after five nudges on the same work Kiwi says so
+    /// in the channel and waits for something new. A blocked agent is tried on, far less
+    /// often, whatever comes in. `begin` starts the turn if it may start by then.
     pub fn after_turn(
         &self,
         id: &str,
         first_ms: u64,
         home: PathBuf,
-        deliver: impl Fn(usize, bool) + Send + 'static,
+        begin: impl FnOnce(Start) + Send + 'static,
     ) {
-        let Some((channel, agent)) = split(id) else {
-            return;
+        let (generation, blocked) = {
+            let mut all = self.live.lock().unwrap();
+            let Some(l) = all.get_mut(id).filter(|l| !l.busy) else {
+                return;
+            };
+            let blocked = l.blocked.is_some();
+            if blocked {
+                let wait = Duration::from_millis(blocked_delay(l.retries, first_ms));
+                l.retry_at = Some(Instant::now() + wait);
+            }
+            (l.generation, blocked)
         };
-        let (me, channel, agent, id) = (
-            agent.to_string(),
-            channel.to_string(),
-            agent.to_string(),
-            id.to_string(),
-        );
-        let this = self.clone();
+        if blocked {
+            return begin(Start::Retry(generation));
+        }
+        let (this, id) = (self.clone(), id.to_string());
         tokio::spawn(async move {
-            let Some(w) = this.wanted(&channel, &agent).await else {
+            let Some(now) = this.wanted_while(&id, generation, first_ms).await else {
                 return;
             };
-            let log = home.join("agents").join("logs").join(format!("{me}.log"));
-            let (generation, delay) = {
-                let mut all = this.live.lock().unwrap();
-                let Some(l) = all.get_mut(&id) else { return };
-                if l.busy {
-                    return;
-                }
-                if w.unread == 0 {
-                    l.key = None;
-                    l.tries = 0;
-                    if l.limit.is_none() {
-                        l.limit_told = None;
-                    }
-                    return;
-                }
-                let key = (w.latest, w.unread);
-                if l.key != Some(key) {
-                    l.key = Some(key);
-                    l.tries = 0;
-                }
-                if let Some(limit) = l.limit.clone() {
-                    let told: String = limit
-                        .chars()
-                        .map(|c| if c.is_ascii_digit() { '#' } else { c })
-                        .collect();
-                    l.tries = RENUDGE_LIMIT + 1;
-                    if l.limit_told.as_deref() != Some(told.as_str()) {
-                        l.limit_told = Some(told);
-                        let text = format!(
-                            "**{me} can't work right now.** Its {} says: \u{201c}{limit}\u{201d} Kiwi stops nudging it until something new comes in.",
-                            l.provider
-                        );
-                        crate::log(format!(
-                            "{me} in {channel}: {} is out of quota or rate limited; not nudging it until something new comes in",
-                            l.provider
-                        ));
-                        drop(all);
-                        this.tell(&channel, &me, w.lead_name.clone(), text);
-                    }
-                    return;
-                }
-                l.limit_told = None;
-                if l.tries >= RENUDGE_LIMIT {
-                    if l.tries > RENUDGE_LIMIT {
-                        return;
-                    }
-                    l.tries += 1;
-                    let why = if l.failed {
-                        "its last turn failed".to_string()
-                    } else {
-                        format!("{} still unread", w.unread)
-                    };
-                    let text = format!(
-                        "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
-                        log.display()
-                    );
-                    drop(all);
-                    this.tell(&channel, &me, w.lead_name.clone(), text);
-                    return;
-                }
-                (l.generation, renudge_delay(l.tries, first_ms))
-            };
-            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            {
-                let all = this.live.lock().unwrap();
-                match all.get(&id) {
-                    Some(l) if l.generation == generation && !l.busy => {}
-                    _ => return,
-                }
+            if let Some((generation, wait)) = this.renudge_in(&id, now, first_ms, home) {
+                tokio::time::sleep(wait).await;
+                begin(Start::Again(generation));
             }
-            let Some(now) = this.wanted(&channel, &agent).await else {
-                return;
-            };
-            {
-                let mut all = this.live.lock().unwrap();
-                let Some(l) = all.get_mut(&id) else { return };
-                if l.generation != generation
-                    || l.busy
-                    || now.unread == 0
-                    || l.key != Some((now.latest, now.unread))
-                {
-                    return;
-                }
-                l.tries += 1;
-                let what = if l.failed {
-                    "the last turn failed".to_string()
-                } else {
-                    format!("{} still unread", now.unread)
-                };
-                crate::log(format!("{me} in {channel}: {what}; nudging {me} again"));
-            }
-            deliver(now.unread, now.lead);
         });
+    }
+
+    async fn wanted_while(&self, id: &str, generation: u64, first_ms: u64) -> Option<Wanted> {
+        let (channel, me) = split(id)?;
+        let mut pause = first_pause(first_ms);
+        loop {
+            if let Some(now) = self.wanted(channel, me).await {
+                return Some(now);
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_millis(first_ms * 10));
+            let all = self.live.lock().unwrap();
+            all.get(id).filter(|l| l.idle_since(generation))?;
+        }
+    }
+
+    fn renudge_in(
+        &self,
+        id: &str,
+        w: Wanted,
+        first_ms: u64,
+        home: PathBuf,
+    ) -> Option<(u64, Duration)> {
+        let (channel, me) = split(id)?;
+        let log = home.join("agents").join("logs").join(format!("{me}.log"));
+        let mut all = self.live.lock().unwrap();
+        let l = all.get_mut(id).filter(|l| !l.busy)?;
+        if !l.wants_a_turn(&w) {
+            l.key = None;
+            l.tries = 0;
+            return None;
+        }
+        let key = (w.latest, w.unread);
+        if l.key != Some(key) {
+            l.key = Some(key);
+            l.tries = 0;
+        }
+        if l.tries < RENUDGE_LIMIT {
+            let wait = Duration::from_millis(renudge_delay(l.tries, first_ms));
+            return Some((l.generation, wait));
+        }
+        if l.tries > RENUDGE_LIMIT {
+            return None;
+        }
+        l.tries += 1;
+        if w.said > 0
+            && let Some(shared) = self.shared()
+        {
+            let why = format!("{me} was told {RENUDGE_LIMIT} more times and couldn't finish");
+            let _ = shared
+                .store
+                .said_move(channel, me, &["lost"], "failed", Some(&why));
+        }
+        let why = if l.failed {
+            "its last turn failed".to_string()
+        } else {
+            format!("{} still unread", w.unread)
+        };
+        let text = format!(
+            "**{me} is stuck.** It was nudged {RENUDGE_LIMIT} times and the work didn't move ({why}). Kiwi stops nudging it until something new comes in. Its log: `{}`",
+            log.display()
+        );
+        drop(all);
+        self.tell(channel, me, w.lead_name, text);
+        None
     }
 
     /// runner.ts tell: Kiwi's word about the agent, from its seat, to the lead when the
@@ -454,6 +880,7 @@ impl Runners {
             let session = ev["session"].as_str().unwrap_or_default();
             let short: String = session.chars().take(8).collect();
             let body = match ev["commit"].as_str() {
+                _ if !ok => format!("had a turn fail in session {short}"),
                 Some(c) => format!(
                     "finished a turn in session {short} at {}",
                     c.chars().take(7).collect::<String>()
@@ -491,6 +918,229 @@ impl Runners {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+enum News {
+    Blocked { why: String, fails: Option<u32> },
+    Works { fails: u32 },
+}
+
+struct Pending {
+    cid: String,
+    news: News,
+    letter: Option<(String, String)>,
+}
+
+impl News {
+    fn text(&self, agent: &str, owes: &[String]) -> String {
+        match self {
+            News::Works { fails } => {
+                format!("**{agent} works again.** A turn succeeded after {fails} that didn't.")
+            }
+            News::Blocked { why, fails } => {
+                let count = fails
+                    .map(|n| format!(" {n} turns in a row failed."))
+                    .unwrap_or_default();
+                let waits = if owes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" Waiting for it: {}.", owes.join(", "))
+                };
+                format!(
+                    "**{agent} can't work right now.**{count} The reason: {why}.{waits} Kiwi keeps trying it, less and less often, and says when it works again."
+                )
+            }
+        }
+    }
+}
+
+const OWES_MAX: usize = 6;
+
+fn owed(state: &kiwi_core::state::types::ChannelState, agent: &str, now: i64) -> Vec<String> {
+    use kiwi_core::mover::{MoveFor, Mover, mover_of};
+    state
+        .tasks
+        .values()
+        .filter_map(|t| match mover_of(state, t, now) {
+            Some(Mover::Member(m)) if m.name == agent => match m.move_ {
+                MoveFor::Review => Some(format!("the review of T{}", t.id)),
+                MoveFor::Work | MoveFor::Revise | MoveFor::Land => Some(format!("T{}", t.id)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .take(OWES_MAX)
+        .collect()
+}
+
+impl Live {
+    fn wants_a_turn(&self, now: &Wanted) -> bool {
+        now.unread > 0
+            || now.said > 0
+            || self.missed
+            || (self.held_doc && now.docs > 0)
+            || !self.held.is_empty()
+    }
+
+    fn start(&mut self, why: &Start, now: Option<&Wanted>, first_ms: u64, at: Instant) -> Try {
+        let person = now.map(|w| w.person).unwrap_or_default();
+        let when = match why {
+            Start::First => Try::Now,
+            Start::Said => {
+                self.claim();
+                return Try::Now;
+            }
+            Start::Messages if self.knows_of(now) => Try::Later,
+            Start::Messages | Start::Doc | Start::Due(_) => self.may_try(person, first_ms, at),
+            Start::Again(generation) => match now {
+                None if self.idle_since(*generation) && self.blocked.is_none() => {
+                    Try::After(Duration::from_millis(first_ms))
+                }
+                Some(w)
+                    if self.idle_since(*generation)
+                        && self.blocked.is_none()
+                        && (w.said > 0 || self.key == Some((w.latest, w.unread)))
+                        && self.wants_a_turn(w) =>
+                {
+                    self.tries += 1;
+                    self.claim();
+                    Try::Now
+                }
+                _ => Try::Later,
+            },
+            Start::Retry(generation) => {
+                if !self.idle_since(*generation) || self.blocked.is_none() {
+                    Try::Later
+                } else if let Some(due) = self.retry_at.filter(|due| *due > at) {
+                    Try::After(due - at)
+                } else if now.is_none() {
+                    Try::After(Duration::from_millis(first_ms))
+                } else {
+                    self.retries += 1;
+                    self.claim();
+                    Try::Now
+                }
+            }
+        };
+        match why {
+            Start::Doc => self.held_doc |= when == Try::Later,
+            Start::Due(text)
+                if self.blocked.is_some()
+                    && !matches!(when, Try::After(_))
+                    && !self.held.contains(text) =>
+            {
+                self.held.push(text.clone())
+            }
+            _ => {}
+        }
+        if when == Try::Now {
+            self.person_tried = self.person_tried.with(person);
+            if *why != Start::First {
+                self.nudged = now.and_then(|w| w.latest);
+            }
+        }
+        when
+    }
+
+    fn knows_of(&self, now: Option<&Wanted>) -> bool {
+        let latest = now.and_then(|w| w.latest);
+        self.busy && self.blocked.is_none() && latest.is_some() && latest <= self.nudged
+    }
+
+    fn may_try(&mut self, person: Heard, first_ms: u64, now: Instant) -> Try {
+        let new = person.beyond(self.person_tried);
+        if self.blocked.is_some() {
+            if !new {
+                if self.busy || self.retry_at.is_some_and(|at| at > now) {
+                    return Try::Later;
+                }
+                self.retries += 1;
+                self.claim();
+                return Try::Now;
+            }
+            let gap = Duration::from_millis(first_ms.saturating_mul(PERSON_WAITS));
+            let due = self.person_at.map_or(now, |at| at + gap);
+            if due > now {
+                return Try::After(due - now);
+            }
+            if self.busy {
+                return Try::After(gap);
+            }
+            self.person_at = Some(now);
+            self.claim();
+        }
+        Try::Now
+    }
+
+    fn claim(&mut self) {
+        self.busy = true;
+        self.generation += 1;
+    }
+
+    fn idle_since(&self, generation: u64) -> bool {
+        !self.busy && self.generation == generation
+    }
+
+    fn news_front(&mut self, cid: &str) -> Option<&mut Pending> {
+        self.news.front_mut().filter(|p| p.cid == cid)
+    }
+
+    fn queue(&mut self, news: News) -> bool {
+        self.news.push_back(Pending {
+            cid: crate::session::send::random_b64(16),
+            news,
+            letter: None,
+        });
+        !std::mem::replace(&mut self.telling, true)
+    }
+
+    fn judge(&mut self, agent: &str, ok: bool, error: Option<&str>) -> Option<News> {
+        let given = std::mem::take(&mut self.given);
+        if !ok && interrupted(error) {
+            self.held.splice(0..0, given);
+            return None;
+        }
+        self.missed = false;
+        let now = crate::store::now_ms();
+        let said = self.said.as_deref().filter(|_| self.tools == 0);
+        let notice = limit_in_answer(said, now);
+        if ok && notice.is_none() {
+            let fails = std::mem::take(&mut self.fails);
+            self.retries = 0;
+            self.retry_at = None;
+            self.blocked.take()?;
+            return Some(News::Works { fails });
+        }
+        self.fails += 1;
+        self.missed = true;
+        self.held.splice(0..0, given);
+        let failed = why_failed(error.filter(|_| !ok), now);
+        let (reason, spent) = match notice {
+            Some(limit) if failed.0 == Reason::Unknown => (limit, true),
+            _ => failed,
+        };
+        if !spent && self.blocked.is_none() && self.fails < BLOCKED_AFTER {
+            return None;
+        }
+        let why = reason.words(agent);
+        self.retry_at = Some(Instant::now() + SETTLE);
+        if self.blocked.replace(why.clone()).is_some() {
+            return None;
+        }
+        Some(News::Blocked {
+            why,
+            fails: (!spent).then_some(self.fails),
+        })
+    }
+}
+
+fn long(t: Duration) -> String {
+    let (n, unit) = match t.as_secs() / 60 {
+        m if m > 0 && m % 60 == 0 => (m / 60, "hour"),
+        m => (m, "minute"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
+
 fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     let harness = crate::cmds::join::canonical_harness(Some(&l.provider))
         .unwrap_or_else(|| l.provider.clone());
@@ -498,14 +1148,29 @@ fn activity(l: &Live, state: &str, tool: Option<&str>) -> Value {
     a.insert("state".into(), json!(state));
     a.insert("since".into(), json!(crate::store::now_ms()));
     a.insert("harness".into(), json!(harness));
-    if let Some(t) = tool {
+    let command = match (l.background.first(), l.cut) {
+        _ if state != "idle" => None,
+        (Some(what), _) => Some((
+            format!("waits for its command: {what}"),
+            json!({"kind": "waits", "what": what}),
+        )),
+        (None, Some(after)) => Some((
+            format!("its command was ended after {}", long(after)),
+            json!({"kind": "ended", "after": after.as_millis() as u64}),
+        )),
+        (None, None) => None,
+    };
+    if let Some(t) = tool.or(command.as_ref().map(|(words, _)| words.as_str())) {
         a.insert("tool".into(), json!(t));
+    }
+    if let Some((_, command)) = command {
+        a.insert("command".into(), command);
     }
     if let Some(m) = &l.model {
         a.insert("model".into(), json!(m));
     }
-    if let Some(lim) = &l.limit {
-        a.insert("limit".into(), json!(lim));
+    if let Some(why) = &l.blocked {
+        a.insert("limit".into(), json!(why));
     }
     Value::Object(a)
 }
@@ -550,18 +1215,184 @@ fn turn_record(
     Value::Object(ev)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LostTrack {
+    Restarted,
+    Fresh,
+    Compacted,
+}
+
+fn unread_reminder() -> kiwi_harness::Reminder {
+    let text = "Kiwi couldn't read the channel just now. See your open work with `kiwi task` and `kiwi status`.";
+    kiwi_harness::Reminder {
+        text: text.into(),
+        if_briefed: text.into(),
+    }
+}
+
+fn reminder_of(
+    state: &kiwi_core::ChannelState,
+    channel: &str,
+    agent: &str,
+    given: Given,
+    lost: LostTrack,
+    now: i64,
+) -> Option<kiwi_harness::Reminder> {
+    let lead = state.lead.as_deref() == Some(agent);
+    let resumed = || {
+        let max = kiwi_core::reentry::REENTRY_MAX;
+        let open = kiwi_core::reentry::resumed_text(state, agent, now, max, "kiwi", given.messages);
+        match open {
+            Some(open) if lead => format!("{}\n\n{open}", kiwi_core::brief::TALK),
+            open => open.unwrap_or_default(),
+        }
+    };
+    match lost {
+        LostTrack::Fresh => {
+            let brief = kiwi_core::brief::hosted_briefing(state, agent, channel, now, given);
+            Some(kiwi_harness::Reminder {
+                text: brief.text,
+                if_briefed: brief.standing,
+            })
+        }
+        LostTrack::Restarted => Some(kiwi_harness::Reminder {
+            text: if lead { resumed() } else { String::new() },
+            if_briefed: if lead {
+                resumed()
+            } else {
+                kiwi_core::brief::with_role(state, given.role, resumed())
+            },
+        }),
+        LostTrack::Compacted => lead.then(|| kiwi_harness::Reminder {
+            text: resumed(),
+            if_briefed: resumed(),
+        }),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "runner_live_tests.rs"]
+mod blocked_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn asked(seq: i64, body: &str) -> kiwi_core::wire::Message {
+        serde_json::from_value(json!({
+            "v": 1, "id": format!("q{seq}"), "from": "bo", "to": ["cy"], "ts": 1,
+            "seq": seq, "rts": 1, "kind": "ask", "body": body, "sigOk": true,
+        }))
+        .unwrap()
+    }
+
+    fn led(lead: &str, asks: Vec<kiwi_core::wire::Message>) -> kiwi_core::ChannelState {
+        kiwi_core::ChannelState {
+            lead: Some(lead.into()),
+            open_asks: asks,
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn limits_are_read_from_what_the_harness_said() {
-        let said = "⚠ Individual quota reached. Please upgrade your subscription. Resets in 72h.";
-        assert_eq!(limit_of(Some(said)).as_deref(), Some(said));
-        assert_eq!(limit_of(Some("ok")), None);
-        assert_eq!(limit_of(Some("quotation marks")), None);
-        assert_eq!(limit_of(Some(&"rate limit ".repeat(40))), None);
-        assert_eq!(limit_of(None), None);
+    fn what_a_seat_is_reminded_of_follows_how_it_lost_track_and_whether_it_leads() {
+        let of = |lead: &str, asks, lost| {
+            reminder_of(&led(lead, asks), "lab", "boss", Given::default(), lost, 2)
+        };
+        let open = || vec![asked(4, "still open?")];
+        let board = "The board you keep as lead:\n#4 question from bo to cy: still open?";
+        let both = |text: &str| {
+            Some(kiwi_harness::Reminder {
+                text: text.into(),
+                if_briefed: text.into(),
+            })
+        };
+        let talk = kiwi_core::brief::TALK;
+        for lost in [LostTrack::Restarted, LostTrack::Compacted] {
+            assert_eq!(
+                of("boss", open(), lost),
+                both(&format!("{talk}\n\n{board}"))
+            );
+            assert_eq!(of("boss", vec![], lost), both(""));
+        }
+        assert_eq!(of("ana", open(), LostTrack::Restarted), both(""));
+        assert_eq!(of("ana", open(), LostTrack::Compacted), None);
+        let fresh = of("boss", open(), LostTrack::Fresh).unwrap();
+        assert_eq!(fresh.if_briefed, board);
+        let start = format!("{talk}\n\nYou're boss in the Kiwi Channels");
+        assert!(fresh.text.starts_with(&start));
+        assert!(fresh.text.ends_with(board));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lead_that_dies_in_its_first_turn_reads_its_instructions_again_with_the_board_as_it_is_now()
+     {
+        use kiwi_harness::supervisor::Launch;
+        use kiwi_harness::{HarnessKind, Knobs, SessionSpec, SupEvent, Supervisor};
+        use std::os::unix::fs::PermissionsExt;
+        for now_open in [vec![asked(9, "asked since")], vec![]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin = tmp.path().join("claude");
+            let heard = tmp.path().join("heard");
+            let script = format!(
+                "#!/bin/sh\nread -r line\nprintf '%s\\n' \"$line\" >> '{}'\necho '{}'\nexit 3\n",
+                heard.display(),
+                json!({ "type": "system", "subtype": "init", "session_id": "s-1", "model": "m" })
+            );
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let (sup, mut events) = Supervisor::start(Knobs {
+                backoff: std::time::Duration::from_millis(300),
+                backoff_max: std::time::Duration::from_millis(300),
+                fresh_after: 100,
+                ..Knobs::default()
+            });
+            let spec = SessionSpec::new(HarnessKind::Claude, &bin, tmp.path(), "");
+            sup.add("lab/boss", Launch::Headless(spec), None);
+            let was = led("boss", vec![asked(4, "closed in turn one")]);
+            let brief =
+                kiwi_core::brief::briefing(&was, "boss", "lab", 2, "kiwi", Given::default());
+            assert!(brief.text.contains("closed in turn one"));
+            sup.brief("lab/boss", brief.text, brief.standing);
+            let is = led("boss", now_open.clone());
+            let mut starts = 0;
+            while starts < 3 {
+                let e = tokio::time::timeout(std::time::Duration::from_secs(20), events.recv());
+                match e.await.expect("an event").expect("the supervisor") {
+                    SupEvent::Spawned { .. } => starts += 1,
+                    SupEvent::Reviving { run, .. } => sup.remind(
+                        "lab/boss",
+                        run,
+                        reminder_of(
+                            &is,
+                            "lab",
+                            "boss",
+                            Given::default(),
+                            LostTrack::Restarted,
+                            3,
+                        )
+                        .unwrap(),
+                    ),
+                    _ => {}
+                }
+            }
+            sup.shutdown().await;
+            let heard = std::fs::read_to_string(&heard).unwrap();
+            let again: Vec<&str> = heard.lines().skip(1).collect();
+            assert!(!again.is_empty());
+            for text in again {
+                let count = |what: &str| text.matches(what).count();
+                assert_eq!(count("closed in turn one"), 0, "{text}");
+                assert_eq!(count("You're boss in the Kiwi Channels"), 1, "{text}");
+                assert_eq!(
+                    count("The board you keep as lead"),
+                    now_open.len(),
+                    "{text}"
+                );
+                assert_eq!(count("asked since"), now_open.len(), "{text}");
+            }
+        }
     }
 
     #[test]

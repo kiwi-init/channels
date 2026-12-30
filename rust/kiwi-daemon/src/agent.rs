@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 /// Messages kept in memory per agent, for `listen` catch-up.
 pub const INBOX_KEEP: usize = 500;
 pub const UNREAD_MESSAGES: &str = "unread messages";
+pub const SAID: &str = "a person wrote to you";
 pub const DOC_LINE: &str = "someone wrote to you in a shared doc";
 /// A wake waits this long for more messages to arrive (WAKE_DELAY_MS).
 pub const WAKE_DELAY: Duration = Duration::from_secs(2);
@@ -40,6 +41,7 @@ pub fn beacon_ms() -> i64 {
 /// It answers a presence query no more often than this (PROBE_ANSWER_GAP_MS).
 const PROBE_ANSWER_GAP_MS: i64 = 500;
 const ACTIVITY_EVERY: Duration = Duration::from_secs(3);
+const FIRST_LOOKS_MS: u64 = 4_000;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct AgentSpec {
@@ -97,6 +99,8 @@ pub struct WakeAsk {
     pub unread: usize,
     pub why: String,
     #[serde(skip)]
+    pub standing: Option<String>,
+    #[serde(skip)]
     pub token: Option<String>,
     #[serde(skip)]
     pub path: Option<String>,
@@ -125,6 +129,7 @@ pub trait Harness: Send + Sync + 'static {
         None
     }
     fn park(&self, _channel: &str, _agent: &str) {}
+    fn unheard(&self, _channel: &str, _agent: &str, _why: &str) {}
     /// The agent's seat was removed (or its room closed): its harness stops and the seat's
     /// hold is given back, as `kiwi run` exits on a fatal answer.
     fn seat_gone(&self, channel: &str, agent: &str, _token: Option<&str>) {
@@ -136,6 +141,10 @@ pub trait Harness: Send + Sync + 'static {
     /// The agent's harness is in a turn now.
     fn mid_turn(&self, _channel: &str, _agent: &str) -> bool {
         false
+    }
+    /// The harness session a hosted agent works in, once its harness said so.
+    fn hosted_session(&self, _channel: &str, _agent: &str) -> Option<String> {
+        None
     }
     fn ended_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
         None
@@ -162,6 +171,7 @@ pub enum JoinedActivity {
 pub struct JoinedReach {
     pub via: Option<kiwi_core::wake::WakeVia>,
     pub session_runs: bool,
+    pub late: bool,
 }
 
 pub fn reach_of(harness: &str, listening: bool, session_runs: bool) -> &'static str {
@@ -208,8 +218,11 @@ pub struct AgentState {
 pub enum Ctl {
     /// A schedule came due: wake the agent with this text.
     Due(String),
+    Brief(kiwi_core::brief::Briefing),
+    Said,
     /// Someone wrote to the agent in a shared doc (a doc wake was queued).
     DocWake,
+    Older,
     /// Someone read the inbox.
     Read,
     /// Ask everyone listening in the room to say they're here.
@@ -236,6 +249,7 @@ pub struct AgentHandle {
     pub docs: broadcast::Sender<Value>,
     /// The members heard here, by key: their last signed beacon and when it came (ms).
     pub heard: Arc<Mutex<BTreeMap<String, (Value, i64)>>>,
+    pub older: broadcast::Sender<()>,
     /// Ticks each time a member is heard.
     pub presence: broadcast::Sender<()>,
     /// Turns true when the agent's task ends.
@@ -250,6 +264,11 @@ pub struct AgentHandle {
 impl AgentHandle {
     pub fn tell(&self, c: Ctl) -> bool {
         self.ctl.send(c).is_ok()
+    }
+
+    pub fn older_ready(&self) {
+        let _ = self.older.send(());
+        self.tell(Ctl::Older);
     }
 
     /// Messages after `cursor`, oldest first.
@@ -326,6 +345,7 @@ fn begin(
     let (feed, _) = broadcast::channel(256);
     let (docs, _) = broadcast::channel(1024);
     let (presence, _) = broadcast::channel(64);
+    let (older, _) = broadcast::channel(4);
     let (done_tx, done) = watch::channel(false);
     let since = Arc::new(AtomicU64::new(spec.initial_since));
     let reach = reach_of(&spec.harness, false, false);
@@ -340,6 +360,7 @@ fn begin(
         feed,
         docs,
         heard: Default::default(),
+        older,
         presence,
         done,
         ctl: ctl_tx,
@@ -398,7 +419,6 @@ async fn run(
     // link ends means the seat is gone; the link ending on a stop doesn't.
     let mut last_close: Option<u16> = None;
     let mut pending = Pending::default();
-    let mut wake_why = String::new();
     let mut last_wake: Option<tokio::time::Instant> = None;
     let mut beacons = kiwi_core::presence::Beacons::default();
     let mut last_beacon = 0i64;
@@ -415,6 +435,7 @@ async fn run(
     }
     let mut found_bin: Option<PathBuf> = h.spec.bin.clone();
     let mut rekey = Rekey::new();
+    let mut look_back = h.spec.headless && h.spec.initial_since == 0;
     loop {
         if linked
             && rekey.must_reopen()
@@ -427,7 +448,7 @@ async fn run(
             out = Some(new);
             events = link;
         }
-        let at = pending.at;
+        let at = pending.next();
         let sleep = async {
             match at {
                 Some(t) => tokio::time::sleep_until(t).await,
@@ -464,9 +485,12 @@ async fn run(
                         s.opened_at = Some(crate::store::now_ms());
                     }
                     let _ = h.docs.send(json!({ "t": "open" }));
-                    joined_wake(&h, &harness).await;
+                    joined_wake(&h, &harness, &mut pending).await;
                     if let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
+                    }
+                    if std::mem::take(&mut look_back) {
+                        pending.messages(message_wake(&h.spec, last_wake) + spread(&h.spec.agent));
                     }
                 }
                 Some(LinkEvent::Closed { code, reason }) => {
@@ -529,8 +553,7 @@ async fn run(
                     let lacks = dialer.lacks_key(seat, &f);
                     let Some(f) = rekey.ready(f, lacks) else { continue };
                     if hear(&h, seat, &*dialer, &f) {
-                        pending.at.get_or_insert(message_wake(&h.spec, last_wake));
-                        wake_why = UNREAD_MESSAGES.into();
+                        pending.messages(message_wake(&h.spec, last_wake));
                     }
                 }
                 None => {
@@ -552,8 +575,7 @@ async fn run(
                         rekey.fetched();
                         while let Some(f) = rekey.next_held(|f| dialer.lacks_key(seat, f)) {
                             if hear(&h, seat, &*dialer, &f) {
-                                pending.at.get_or_insert(message_wake(&h.spec, last_wake));
-                                wake_why = UNREAD_MESSAGES.into();
+                                pending.messages(message_wake(&h.spec, last_wake));
                             }
                             tokio::task::yield_now().await;
                         }
@@ -585,23 +607,22 @@ async fn run(
                 }
             },
             c = ctl.recv() => match c {
-                Some(Ctl::Due(text)) => {
-                    pending.at = Some(tokio::time::Instant::now());
-                    wake_why = text;
-                }
+                Some(Ctl::Due(text)) => pending.now.push((text, None)),
+                Some(Ctl::Brief(brief)) => pending.now.push((brief.text, Some(brief.standing))),
+                Some(Ctl::Said) => pending.now.push((SAID.into(), None)),
                 Some(Ctl::DocWake) => {
                     let due = tokio::time::Instant::now() + WAKE_DELAY;
                     let gap = last_wake.map(|t| t + WAKE_GAP).unwrap_or(due);
-                    pending.at.get_or_insert(due.max(gap));
-                    if wake_why.is_empty() {
-                        wake_why = DOC_LINE.into();
-                    }
+                    pending.doc.get_or_insert(due.max(gap));
+                }
+                Some(Ctl::Older) => {
+                    pending.messages(message_wake(&h.spec, last_wake));
                 }
                 Some(Ctl::Read) => {
                     let mut s = h.state.lock().unwrap();
                     s.unread = 0;
                     s.read_at = Some(crate::store::now_ms());
-                    pending.cancel();
+                    pending.read();
                 }
                 Some(Ctl::Probe) => {
                     if let Some(seat) = &seat {
@@ -623,7 +644,7 @@ async fn run(
                     let Some(was) = flipped else { continue };
                     look.reset_immediately();
                     let wake = h.state.lock().ok().and_then(|s| s.wake);
-                    joined_wake(&h, &harness).await;
+                    joined_wake(&h, &harness, &mut pending).await;
                     let changed = h.state.lock().is_ok_and(|mut s| {
                         let reach = reach_of(&h.spec.harness, s.listening, s.session_runs);
                         s.reach = Some(reach);
@@ -634,7 +655,7 @@ async fn run(
                     }
                 }
                 Some(Ctl::Announce) => {
-                    joined_wake(&h, &harness).await;
+                    joined_wake(&h, &harness, &mut pending).await;
                     let open = h.state.lock().is_ok_and(|s| s.link == "open");
                     if open && let Some(seat) = &seat {
                         announce(&h, seat, &hub, &*dialer, &mut last_beacon);
@@ -661,24 +682,23 @@ async fn run(
                     changed
                 });
                 if !changed { continue }
-                joined_wake(&h, &harness).await;
+                joined_wake(&h, &harness, &mut pending).await;
                 let open = h.state.lock().is_ok_and(|s| s.link == "open");
                 if open && let Some(seat) = &seat {
                     announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                 }
             }
             _ = beacon.tick(), if linked => {
-                joined_wake(&h, &harness).await;
+                joined_wake(&h, &harness, &mut pending).await;
                 if let Some(seat) = &seat && h.state.lock().unwrap().link == "open" {
                     announce(&h, seat, &hub, &*dialer, &mut last_beacon);
                 }
             },
             _ = sleep => {
-                pending.at = None;
                 last_wake = Some(tokio::time::Instant::now());
-                let ask = {
-                    let s = h.state.lock().unwrap();
-                    WakeAsk {
+                for (why, standing) in pending.due(h.spec.headless) {
+                    let unread = h.state.lock().unwrap().unread;
+                    let ask = WakeAsk {
                         channel: h.spec.channel.clone(),
                         agent: h.spec.agent.clone(),
                         harness: h.spec.harness.clone(),
@@ -687,8 +707,9 @@ async fn run(
                         effort: h.spec.effort.clone(),
                         session: h.spec.session.clone(),
                         brief: h.spec.brief.clone(),
-                        unread: s.unread,
-                        why: std::mem::take(&mut wake_why),
+                        unread,
+                        why,
+                        standing,
                         token: h.spec.token.clone(),
                         path: h.spec.path.clone(),
                         bin: found_bin.clone(),
@@ -696,25 +717,26 @@ async fn run(
                         extra_env: h.spec.extra_env.clone(),
                         headless: h.spec.headless,
                         lead: h.spec.lead,
+                    };
+                    if let Some((waiting, _)) = pending.finding.as_mut() {
+                        waiting.retain(|w| w.why != ask.why);
+                        waiting.push(ask);
+                    } else if let Some(lookup) = harness.bin_lookup(&ask) {
+                        pending.finding = Some((vec![ask], lookup));
+                    } else {
+                        let ok = harness.wake(ask.clone());
+                        record_wake(&h, &harness, &ask, ok);
                     }
-                };
-                if let Some((waiting, _)) = pending.finding.as_mut() {
-                    *waiting = ask;
-                } else if let Some(lookup) = harness.bin_lookup(&ask) {
-                    pending.finding = Some((ask, lookup));
-                } else {
-                    let ok = harness.wake(ask.clone());
-                    record_wake(&h, &ask, ok);
                 }
             }
             found = looked => {
-                if let Some((mut ask, _)) = pending.finding.take() {
-                    let ok = found.and_then(|bin| {
+                for mut ask in pending.finding.take().map(|(asks, _)| asks).unwrap_or_default() {
+                    let ok = found.clone().and_then(|bin| {
                         found_bin = Some(bin.clone());
                         ask.bin = Some(bin);
                         harness.wake(ask.clone())
                     });
-                    record_wake(&h, &ask, ok);
+                    record_wake(&h, &harness, &ask, ok);
                 }
             }
         }
@@ -730,18 +752,70 @@ async fn run(
 
 #[derive(Default)]
 struct Pending {
-    at: Option<tokio::time::Instant>,
-    finding: Option<(WakeAsk, BinLookup)>,
+    now: Vec<(String, Option<String>)>,
+    messages: Option<tokio::time::Instant>,
+    doc: Option<tokio::time::Instant>,
+    finding: Option<(Vec<WakeAsk>, BinLookup)>,
 }
 
 impl Pending {
+    fn next(&self) -> Option<tokio::time::Instant> {
+        if !self.now.is_empty() {
+            return Some(tokio::time::Instant::now());
+        }
+        self.messages.into_iter().chain(self.doc).min()
+    }
+
+    fn messages(&mut self, at: tokio::time::Instant) {
+        self.messages = Some(self.messages.map_or(at, |t| t.min(at)));
+    }
+
+    fn due(&mut self, apart: bool) -> Vec<(String, Option<String>)> {
+        let now = tokio::time::Instant::now();
+        if !apart && self.messages.is_some() && self.doc.is_some() {
+            self.messages = self.messages.min(self.doc.take());
+        }
+        let mut all = std::mem::take(&mut self.now);
+        for (at, why) in [
+            (&mut self.messages, UNREAD_MESSAGES),
+            (&mut self.doc, DOC_LINE),
+        ] {
+            if at.take_if(|t| *t <= now).is_some() {
+                all.push((why.into(), None));
+            }
+        }
+        all
+    }
+
+    fn read(&mut self) {
+        self.messages = None;
+        self.doc = None;
+        if let Some((asks, _)) = self.finding.as_mut() {
+            asks.retain(|a| a.why != UNREAD_MESSAGES && a.why != DOC_LINE);
+            if asks.is_empty() {
+                self.finding = None;
+            }
+        }
+    }
+
     fn cancel(&mut self) {
-        self.at = None;
-        self.finding = None;
+        *self = Pending::default();
     }
 }
 
-fn record_wake(h: &AgentHandle, ask: &WakeAsk, ok: Result<(), String>) {
+fn spread(agent: &str) -> Duration {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    agent.hash(&mut h);
+    Duration::from_millis(h.finish() % FIRST_LOOKS_MS)
+}
+
+fn record_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, ask: &WakeAsk, ok: Result<(), String>) {
+    if let Err(why) = &ok
+        && ask.why == SAID
+    {
+        harness.unheard(&ask.channel, &ask.agent, why);
+    }
     let mut s = h.state.lock().unwrap();
     s.wakes += 1;
     s.last_wake = Some(
@@ -750,7 +824,7 @@ fn record_wake(h: &AgentHandle, ask: &WakeAsk, ok: Result<(), String>) {
     );
 }
 
-async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>) {
+async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>, pending: &mut Pending) {
     if h.spec.harness != "none" {
         return;
     }
@@ -775,6 +849,9 @@ async fn joined_wake(h: &AgentHandle, harness: &Arc<dyn Harness>) {
         }
         s.session_runs = r.session_runs;
         s.reach = Some(reach_of(&h.spec.harness, s.listening, r.session_runs));
+        if r.late {
+            pending.messages(tokio::time::Instant::now() + WAKE_DELAY);
+        }
     }
 }
 
@@ -863,13 +940,6 @@ fn should_wake(spec: &AgentSpec, m: &Value) -> bool {
             return false;
         }
     }
-    if !spec.lead {
-        if let Some(to) = m.get("to").and_then(Value::as_array) {
-            if !to.is_empty() && !to.iter().any(|t| t.as_str() == Some(spec.agent.as_str())) {
-                return false;
-            }
-        }
-    }
     true
 }
 
@@ -922,6 +992,72 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn older_messages_that_arrived_wake_like_a_new_one() {
+        let rec = Arc::new(Rec(Mutex::new(vec![])));
+        let spec = AgentSpec {
+            channel: "main".into(),
+            agent: "wren".into(),
+            harness: "none".into(),
+            dir: "/w".into(),
+            ..Default::default()
+        };
+        let h = start(spec, &RelayHub::default(), Arc::new(Nil), rec.clone());
+        let mut listener = h.older.subscribe();
+        h.older_ready();
+        listener.recv().await.unwrap();
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        let woken = rec.0.lock().unwrap().clone();
+        assert_eq!(woken.len(), 1);
+        assert_eq!(woken[0].why, UNREAD_MESSAGES);
+        h.tell(Ctl::Stop);
+    }
+
+    struct LateWay(Rec, std::sync::atomic::AtomicBool);
+    impl Harness for LateWay {
+        fn wake(&self, ask: WakeAsk) -> Result<(), String> {
+            self.0.wake(ask)
+        }
+        fn joined_reach(&self, _channel: &str, _agent: &str, _working: bool) -> JoinedReach {
+            JoinedReach {
+                late: self.1.swap(false, Ordering::Relaxed),
+                ..Default::default()
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_way_that_came_late_and_a_new_message_share_one_wake() {
+        let late = Arc::new(LateWay(Rec(Mutex::new(vec![])), false.into()));
+        let h = start(
+            seat_of("none"),
+            &RelayHub::default(),
+            Arc::new(Nil),
+            late.clone(),
+        );
+        let wakes = || late.0.0.lock().unwrap().len();
+        h.older_ready();
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        assert_eq!(wakes(), 1);
+
+        h.older_ready();
+        late.1.store(true, Ordering::Relaxed);
+        h.tell(Ctl::Listening(false));
+        h.tell(Ctl::Listening(true));
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        assert_eq!(wakes(), 2);
+        tokio::time::sleep(WAKE_GAP * 3).await;
+        assert_eq!(wakes(), 2);
+
+        late.1.store(true, Ordering::Relaxed);
+        h.tell(Ctl::Listening(false));
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(100)).await;
+        assert_eq!(wakes(), 3);
+        tokio::time::sleep(WAKE_GAP * 3).await;
+        assert_eq!(wakes(), 3);
+        h.tell(Ctl::Stop);
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn schedule_wakes_and_inbox_dedupes() {
         let rec = Arc::new(Rec(Mutex::new(vec![])));
         let spec = AgentSpec {
@@ -955,7 +1091,11 @@ mod tests {
     struct Joined(Mutex<JoinedReach>);
     impl Joined {
         fn new(via: Option<kiwi_core::wake::WakeVia>, session_runs: bool) -> Arc<Joined> {
-            Arc::new(Joined(Mutex::new(JoinedReach { via, session_runs })))
+            Arc::new(Joined(Mutex::new(JoinedReach {
+                via,
+                session_runs,
+                late: false,
+            })))
         }
         fn set(&self, session_runs: bool) {
             self.0.lock().unwrap().session_runs = session_runs;
@@ -979,6 +1119,7 @@ mod tests {
             JoinedReach {
                 via: Some(kiwi_core::wake::WakeVia::Hooks),
                 session_runs: working,
+                late: false,
             }
         }
         fn joined_activity(&self, _channel: &str, _agent: &str) -> JoinedActivity {
@@ -1105,6 +1246,13 @@ mod tests {
     }
 
     async fn waiting_on_a_lookup(held: &Arc<Held>) -> (AgentHandle, mpsc::Sender<LinkEvent>) {
+        waiting_on_a_lookup_for(held, Ctl::Due("go".into())).await
+    }
+
+    async fn waiting_on_a_lookup_for(
+        held: &Arc<Held>,
+        why: Ctl,
+    ) -> (AgentHandle, mpsc::Sender<LinkEvent>) {
         let mut spec = seat_of("claude");
         spec.seat = Some(SeatSpec {
             relay: "http://127.0.0.1:9".into(),
@@ -1120,8 +1268,8 @@ mod tests {
             |_, _| None,
         );
         assert!(push_for_test(&h, json!({"seq": 1, "text": "a"})));
-        h.tell(Ctl::Due("go".into()));
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        h.tell(why);
+        tokio::time::sleep(WAKE_DELAY + Duration::from_millis(10)).await;
         assert!(held.woke.lock().unwrap().is_empty());
         h.tell(Ctl::Listening(true));
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1173,7 +1321,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_read_during_a_lookup_cancels_its_wake() {
         let (held, release) = Held::new();
-        let (h, _events) = waiting_on_a_lookup(&held).await;
+        let (h, _events) = waiting_on_a_lookup_for(&held, Ctl::DocWake).await;
         h.tell(Ctl::Read);
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert_eq!(h.state.lock().unwrap().unread, 0);
@@ -1181,16 +1329,89 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
-    async fn a_second_wake_during_a_lookup_wakes_once() {
+    async fn a_read_during_a_lookup_leaves_a_schedule() {
+        let (held, release) = Held::new();
+        let (h, _events) = waiting_on_a_lookup(&held).await;
+        h.tell(Ctl::Read);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let woke = released(&held, release).await;
+        assert_eq!(woke.len(), 1);
+        assert_eq!(woke[0].why, "go");
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_message_a_doc_line_and_a_schedule_are_all_kept_in_any_order() {
+        type Say = fn(&AgentHandle);
+        let doc: Say = |h| assert!(h.tell(Ctl::DocWake));
+        let due: Say = |h| assert!(h.tell(Ctl::Due("stand up".into())));
+        for order in [[doc, due], [due, doc]] {
+            for looked_up in [true, false] {
+                let (held, release) = Held::new();
+                let mut spec = seat_of("claude");
+                spec.headless = true;
+                if looked_up {
+                    spec.bin = Some("/found/claude".into());
+                }
+                spec.seat = Some(SeatSpec {
+                    relay: "http://127.0.0.1:9".into(),
+                    room: "r".into(),
+                });
+                let (events, ev_rx) = mpsc::channel(8);
+                let h = begin(
+                    spec,
+                    &RelayHub::default(),
+                    Arc::new(Nil),
+                    held.clone(),
+                    ev_rx,
+                    |_, _| None,
+                );
+                events.send(LinkEvent::Open).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                for say in order {
+                    say(&h);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                tokio::time::sleep(WAKE_GAP + Duration::from_secs(1)).await;
+                let mut woke: Vec<String> = released(&held, release)
+                    .await
+                    .into_iter()
+                    .map(|a| a.why)
+                    .collect();
+                woke.sort();
+                assert_eq!(woke, [DOC_LINE, "stand up", UNREAD_MESSAGES]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_joined_seat_is_woken_once_for_a_message_and_a_doc_line() {
+        let now = tokio::time::Instant::now();
+        let both = || Pending {
+            messages: Some(now + WAKE_GAP),
+            doc: Some(now),
+            ..Pending::default()
+        };
+        let whys = |p: &mut Pending, apart| -> Vec<String> {
+            p.due(apart).into_iter().map(|(why, _)| why).collect()
+        };
+        let mut joined = both();
+        assert_eq!(whys(&mut joined, false), [UNREAD_MESSAGES]);
+        assert!(joined.next().is_none());
+        let mut managed = both();
+        assert_eq!(whys(&mut managed, true), [DOC_LINE]);
+        assert!(managed.next().is_some());
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_second_schedule_during_a_lookup_is_kept_too() {
         let (held, release) = Held::new();
         let (h, _events) = waiting_on_a_lookup(&held).await;
         h.tell(Ctl::Due("again".into()));
         tokio::time::sleep(Duration::from_millis(10)).await;
         let woke = released(&held, release).await;
         tokio::time::sleep(Duration::from_secs(60)).await;
-        assert_eq!(woke.len(), 1);
-        assert_eq!(held.woke.lock().unwrap().len(), 1);
-        assert_eq!(woke[0].why, "again");
+        assert_eq!(held.woke.lock().unwrap().len(), 2);
+        assert_eq!([&woke[0].why, &woke[1].why], ["go", "again"]);
     }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]

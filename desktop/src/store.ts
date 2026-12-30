@@ -3,8 +3,10 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
+import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import { asideSeats } from "./public-channel.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
 
@@ -12,6 +14,7 @@ export interface StoreFile {
   relayUrl: string;
   person: PersonView | null;
   channels: ChannelIdentityView[];
+  aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
   pending: PendingItem[];
@@ -22,6 +25,9 @@ export interface StoreFile {
   personalities?: Personality[];
   device?: Identity;
   deviceLinks?: DeviceLink[];
+  deviceBranches?: DeviceLink[][];
+  startedOver?: StartedOver;
+  forgotten?: string[];
   enrolled?: PublicPerson;
   /** The person's own TypeSafe key, for search by meaning. Never in the snapshot the UI gets. */
   typesafe?: { key: string };
@@ -67,7 +73,14 @@ export function openStore(v: StoreVault): void {
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
   const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
-  if (read.ok && read.file && (staleVoice || read.resave)) saveStore();
+  if (read.ok && read.file && (staleVoice || read.resave)) {
+    try {
+      saveStore();
+    } catch (e) {
+      // The saved keys were readable. Try this cleanup again on the next save.
+      logMainError(e);
+    }
+  }
 }
 
 const brokenError = () => new Error(`Channels can't read its saved keys (${storeBroken}), so it saves nothing over them. ${brokenAdvice ?? DEFAULT_ADVICE} The file is ${vault?.where()}.`);
@@ -87,6 +100,16 @@ function saveStore(): void {
   vault.save(store);
 }
 
+const listeners = new Set<() => void>();
+
+export function onChannelList(changed: () => void): () => void {
+  listeners.add(changed);
+  return () => void listeners.delete(changed);
+}
+
+export const listedChannels = (s: StoreFile): { label: string; code: string }[] =>
+  [...s.channels, ...asideSeats(s.aside)].flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
+
 export const snapshot = (): StoreSnapshot => snapshotOf(store);
 export const mutate = (fn: (s: StoreFile) => void) => {
   if (storeBroken !== null) throw brokenError();
@@ -94,10 +117,12 @@ export const mutate = (fn: (s: StoreFile) => void) => {
   const next = structuredClone(store);
   fn(next);
   vault.save(next);
+  const relisted = JSON.stringify(listedChannels(next)) !== JSON.stringify(listedChannels(store));
   store = next;
   const shell = host();
   shell.push("store", snapshot());
   shell.tellKeys({ type: "seats", seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
+  if (relisted) for (const changed of listeners) changed();
 };
 
 export const personPk = (): string | null => store.person?.pk ?? store.enrolled?.pk ?? null;

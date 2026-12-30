@@ -9,7 +9,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import { openSession } from "../../agent.ts";
 import { Channel, keepHeld, RelayError, type JoinStatus, type JoinWatch } from "@kiwi/core/client.ts";
-import { Cursor, Keystore, loadConfig } from "../../config.ts";
+import { Cursor, isAside, Keystore, loadConfig, type Config } from "../../config.ts";
 import { heldText, seatHeldAway } from "../../hold.ts";
 import { decodeJoinCode, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { freeAgentName, handleFor, inlineText, type Member } from "@kiwi/core/membership.ts";
@@ -30,7 +30,7 @@ import { notePersonaTold, personaMark } from "../../hooks/persona-line.ts";
 import { detectCard, detectModel, detectRuns, mergeCard, UNPINNED_MODEL } from "../../card.ts";
 import { listenMode, runInBackground } from "../../hooks/reach.ts";
 import { args, opt } from "../args.ts";
-import { agentName, channelAlias, type Command, config, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
+import { agentName, channelAlias, type Command, declaredHere, die, keepDaemon, NAME_RE, out, relayUrl, seatHere, session } from "../context.ts";
 import { listenAs, modeFor } from "./listen.ts";
 
 const JOIN_POLL_MS = /^[1-9]\d*$/.test(process.env.KIWI_JOIN_POLL_MS ?? "") ? Number(process.env.KIWI_JOIN_POLL_MS) : 1500;
@@ -70,17 +70,23 @@ function ignoredOnResume(seat: Frozen<Pick<Member, "display" | "persona"> | unde
   return lines;
 }
 
-const joinedAlias = Effect.fn("kiwi.joinedAlias")(function* (roomId: string, alias?: string, title?: string | null) {
-  const channels = (yield* config).channels;
-  const free = (n: string) => !channels[n] || channels[n]!.roomId === roomId;
+export function joinedAlias(cfg: Config, roomId: string, alias?: string, title?: string | null): string {
+  const free = (n: string) => (Object.hasOwn(cfg.channels, n) ? cfg.channels[n]!.roomId === roomId : !isAside(cfg, n));
   if (alias) {
-    if (!free(alias)) return yield* die(`the alias "${alias}" is already another channel on this machine; pick a different one`);
-    return alias;
+    if (free(alias)) return alias;
+    throw new Error(
+      Object.hasOwn(cfg.channels, alias)
+        ? `the alias "${alias}" is already another channel on this machine; pick a different one`
+        : `the name "${alias}" belongs to a channel set aside on this computer; pick a different one`,
+    );
   }
   const named = title ? handleFor(title).slice(0, 24) : "";
   const candidates = [named, named && `${named}-${roomId.slice(0, 4)}`, `ch-${roomId.slice(0, 6)}`].filter((n) => n && NAME_RE.test(n));
-  return candidates.find(free) ?? `ch-${roomId.slice(0, 8)}`;
-});
+  const last = `ch-${roomId.slice(0, 8)}`;
+  let picked = candidates.find(free) ?? last;
+  for (let n = 2; !free(picked); n++) picked = `${last}-${n}`;
+  return picked;
+}
 
 function settleIn(alias: string, name: string, model: string, harnessSession: string | null, opened: number): void {
   const hadThisChannel = seatsNear(process.cwd()).some((b) => b.alias === alias);
@@ -166,7 +172,7 @@ export const joinCommands: Record<string, Command> = {
           yield* Effect.ignoreCause(held.refreshSession(who));
           process.stderr.write(`kiwi: ${rejoin.seat.as} in ${alias} is this session's now (it was ${rejoin.from || "no session"}'s)\n`);
         }
-        return yield* listenAs(held, modeFor(held));
+        return yield* listenAs(held, modeFor(held), true);
       }
       const code = args[1].trim();
       const startedAt = Date.now();
@@ -305,9 +311,10 @@ export const joinCommands: Record<string, Command> = {
           const me = (yield* new Channel(access, relay, id).fx.members()).find((m) => m.active && !m.unverified && m.pk === id.pk);
           if (me && me.name !== name) yield* renameKey(me.name);
           const title = yield* new Channel(access, relay, id).fx.title().pipe(Effect.catchCause(() => Effect.succeed(null)));
-          const existing = Object.entries((yield* keys.config).channels).find(([, c]) => c.roomId === access.roomId)?.[0];
-          const alias = existing && !args[2] ? existing : yield* joinedAlias(access.roomId, args[2], title);
+          let alias = "";
           const cfg = yield* keys.update((c) => {
+            const existing = Object.entries(c.channels).find(([, ch]) => ch.roomId === access.roomId)?.[0];
+            alias = existing && !args[2] ? existing : joinedAlias(c, access.roomId, args[2], title);
             const prior = c.channels[alias];
             c.channels[alias] =
               prior?.roomId === access.roomId
@@ -349,7 +356,7 @@ export const joinCommands: Record<string, Command> = {
           out(
             mode === "once"
               ? "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
-              : "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above.",
+              : "Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another; if not, stop it and start it as above.",
           );
           return yield* listenAs(s, mode);
         });

@@ -1,9 +1,23 @@
 import { AUTH_SKEW_MS, verifyRequest } from "@kiwi/core/auth.ts";
 import { b64url } from "@kiwi/core/crypto.ts";
 import type { FreshNotice } from "@kiwi/core/account.ts";
-import { approvingDevice, currentDevice, readDeviceList, speaksForPerson, type Device, type DeviceLink, type DeviceList } from "@kiwi/core/devices.ts";
+import {
+  addBranch,
+  approvingDevice,
+  continuesList,
+  currentDevice,
+  heldIn,
+  honouredList,
+  readDeviceList,
+  speaksForPerson,
+  standingsIn,
+  type Device,
+  type DeviceLink,
+  type DeviceList,
+} from "@kiwi/core/devices.ts";
 import { accountScope, ENROLL_TTL_MS, readEnrollAnswer, readEnrollAsk, revealMatches, type Enrollment } from "@kiwi/core/enroll.ts";
 import { canonical } from "@kiwi/core/identity.ts";
+import type { ListClaim } from "./book.ts";
 import { BadRequest, Conflict, Forbidden, NotFound, SignInRequired, TooLarge, TooMany, Unauthorized } from "./failures.ts";
 import { readCapped } from "./http.ts";
 import { HUMAN_HEADER, type HumanAuth } from "./human.ts";
@@ -27,13 +41,28 @@ export interface FreshRecord {
   lastAt: number;
 }
 
+export interface AccountNote {
+  person: string;
+  early: boolean;
+  told: number;
+  lists?: string;
+}
+
+export const earlyNote = (first: DeviceLink): AccountNote => ({ person: first.person, early: true, told: 0 });
+
 export interface AccountStore {
+  note(user: string): Promise<AccountNote | null>;
+  setNote(user: string, note: AccountNote): Promise<void>;
+  claimPerson(person: string, claim: ListClaim): Promise<void>;
   links(user: string): Promise<unknown[]>;
   extend(user: string, from: number, links: DeviceLink[]): Promise<boolean>;
+  branches(user: string): Promise<DeviceLink[][]>;
+  setBranches(user: string, next: DeviceLink[][], prev: DeviceLink[][]): Promise<boolean>;
   enrollment(user: string): Promise<Enrollment | null>;
   setEnrollment(user: string, next: Enrollment | null, prev: Enrollment | null): Promise<boolean>;
   revoke(keys: string[]): Promise<void>;
-  tellComputers(keys: string[], links: unknown[]): Promise<void>;
+  tellComputers(keys: string[], links: DeviceLink[]): Promise<void>;
+  tellLists(account: string, person: string, lists: DeviceLink[][]): Promise<void>;
   fresh(user: string): Promise<FreshRecord | null>;
   setFresh(user: string, next: FreshRecord, prev: FreshRecord | null): Promise<boolean>;
   startOver(user: string, start: FreshStart): Promise<boolean>;
@@ -74,6 +103,27 @@ export async function accountUser(req: Request, human: HumanAuth | null): Promis
   return user ?? refuse(new SignInRequired({ message: "sign in to reach your account" }));
 }
 
+const removedIn = (lists: readonly (readonly DeviceLink[])[]): string[] => [...standingsIn(lists)].flatMap(([pk, standing]) => (standing === "removed" ? [pk] : []));
+
+const revokedOn = (links: readonly DeviceLink[]): Set<string> => new Set(links.flatMap((l) => (l.op === "revoke" ? [l.device] : [])));
+
+export const sameBranches = (a: readonly DeviceLink[][], b: readonly DeviceLink[][]): boolean =>
+  a.length === b.length && a.every((l, i) => l.length === b[i]!.length && l.every((x, at) => x.sig === b[i]![at]!.sig));
+
+async function keepBranch(store: AccountStore, user: string, list: DeviceList, links: DeviceLink[], branches: DeviceLink[][], given: DeviceLink[], knowsBeside: boolean): Promise<Response> {
+  const held = branches.some((b) => continuesList(b, given));
+  const next = held ? branches : addBranch(links, branches, given);
+  if (!next) return refuse(given.length < links.length ? new Conflict({ message: "a newer device list is already kept" }) : new Conflict({ message: "that list doesn't extend the one kept" }));
+  if (!held && !(await store.setBranches(user, next, branches))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
+  await tellPerson(store, user, list, links);
+  if (!held && given.some((l) => l.pk === list.person && !links.some((k) => k.sig === l.sig))) await dropFresh(store, user);
+  const named = revokedOn(given);
+  const before = new Set(removedIn([links, ...branches]));
+  const cut = removedIn([links, ...next]).filter((pk) => named.has(pk) || !before.has(pk));
+  if (cut.length) await store.revoke(cut);
+  return knowsBeside ? answer({ kept: "branch" }, 202) : refuse(new Conflict({ message: "that list doesn't extend the one kept" }));
+}
+
 const approver = (list: DeviceList | null, pk: string, now: number): Device | null => (list ? approvingDevice(list, pk, now) : null);
 
 async function kept(store: AccountStore, user: string): Promise<{ links: unknown[]; list: DeviceList | null }> {
@@ -82,6 +132,22 @@ async function kept(store: AccountStore, user: string): Promise<{ links: unknown
   const read = await readDeviceList(links);
   if (!read.ok) throw new Error(`a kept device list doesn't hold up: ${read.why}`);
   return { links, list: read.list };
+}
+
+async function tellPerson(store: AccountStore, user: string, list: DeviceList, links: unknown[]): Promise<void> {
+  try {
+    const known = await store.note(user);
+    const note = known?.person === list.person ? known : { person: list.person, early: false, told: 0 };
+    const lists = [links as DeviceLink[], ...(await store.branches(user))];
+    const heads = lists.map((l) => l.at(-1)!.sig).join(" ");
+    if (note.told === links.length && note.lists === heads) return;
+    const account = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(user))));
+    if (note.told !== links.length) await store.claimPerson(list.person, { account, early: note.early, links });
+    await store.tellLists(account, list.person, lists);
+    await store.setNote(user, { ...note, told: links.length, lists: heads });
+  } catch {
+    // The person's record is away: the account answers as always, and its next request tells it again.
+  }
 }
 
 async function settleFresh(store: AccountStore, user: string, now: number): Promise<void> {
@@ -128,11 +194,11 @@ async function startFresh(store: AccountStore, user: string, list: DeviceList | 
   return answer(noticeOf(start), 202);
 }
 
-async function cancelFresh(store: AccountStore, user: string, list: DeviceList | null, signer: string, id: string, now: number): Promise<Response> {
+async function cancelFresh(store: AccountStore, user: string, list: DeviceList | null, held: boolean, signer: string, id: string, now: number): Promise<Response> {
   const rec = await store.fresh(user);
   const start = rec?.pending;
   if (!rec || !start || start.id !== id) return refuse(new NotFound({ message: "that start-over is gone" }));
-  const listed = !!list && (signer === list.person || !!currentDevice(list, signer, now));
+  const listed = !!list && !held && (signer === list.person || !!currentDevice(list, signer, now));
   if (!listed && signer !== start.device) return refuse(new Forbidden({ message: "only a device of this account cancels a start-over" }));
   if (!(await store.setFresh(user, { pending: null, lastAt: rec.lastAt }, rec))) return refuse(new Conflict({ message: "the start-over changed meanwhile; read it and try again" }));
   return done();
@@ -160,41 +226,51 @@ export async function onAccountHttp(
   const body = new TextDecoder().decode(bytes);
   await settleFresh(store, user, now);
   const { links, list } = await kept(store, user);
+  if (list) await tellPerson(store, user, list, links);
 
   if (onFresh && !m[1] && req.method === "GET") {
     const pending = (await store.fresh(user))?.pending;
     return answer({ fresh: pending ? noticeOf(pending) : null });
   }
-  if (!onAsk && req.method === "GET") return answer({ user, links });
+  const branches = list ? await store.branches(user) : [];
+  if (!onAsk && req.method === "GET") return answer({ user, links, ...(branches.length ? { branches } : {}) });
 
   const token = requestToken(req);
   const signer = token ? await verifyRequest(token, accountScope(user), req.method, url.pathname, body, now) : null;
   if (!signer) return refuse(new Unauthorized({ message: "sign this request for this account and path" }));
-  if (list?.revoked.includes(signer)) return refuse(new Forbidden({ message: "this device was removed from this person's devices" }));
+  const removed = new Set(removedIn([links as DeviceLink[], ...branches]));
+  if (list?.revoked.includes(signer) || removed.has(signer)) return refuse(new Forbidden({ message: "this device was removed from this person's devices" }));
 
   if (onFresh) {
     if (!m[1] && req.method === "POST") return startFresh(store, user, list, signer, parse(body), now);
-    if (m[1] && req.method === "DELETE") return cancelFresh(store, user, list, signer, m[1], now);
+    if (m[1] && req.method === "DELETE") return cancelFresh(store, user, list, heldIn(links as DeviceLink[], branches).devices.has(signer), signer, m[1], now);
     return refuse(new NotFound({ message: "not found" }));
   }
 
   if (!onAsk && req.method === "PUT") {
-    const raw = parse(body)?.links;
+    const sent = parse(body);
+    const raw = sent?.links;
     if (!Array.isArray(raw)) return refuse(new BadRequest({ message: "an account takes {links}, the person's device list" }));
     const read = await readDeviceList(raw);
     if (!read.ok) return refuse(new BadRequest({ message: `that device list doesn't hold up: ${read.why}` }));
     const next = read.list;
-    if (!speaksForPerson(next, signer, now)) return refuse(new Forbidden({ message: "only the person key or an app that approves devices publishes their list" }));
+    const known = list ? [links as DeviceLink[], ...branches] : [];
+    if (!speaksForPerson(honouredList(next, raw as DeviceLink[], known), signer, now))
+      return refuse(new Forbidden({ message: "only the person key or an app that approves devices publishes their list" }));
     if (list && next.person !== list.person) return refuse(new Conflict({ message: "this account belongs to another person key" }));
-    if (raw.length < links.length) return refuse(new Conflict({ message: "a newer device list is already kept" }));
-    if (links.some((l, i) => canonical(l) !== canonical(raw[i]))) return refuse(new Conflict({ message: "that list doesn't extend the one kept" }));
+    if (list && !continuesList(raw, links)) {
+      if (continuesList(links, raw)) return refuse(new Conflict({ message: "a newer device list is already kept" }));
+      return keepBranch(store, user, list, links as DeviceLink[], branches, raw as DeviceLink[], sent?.beside === true);
+    }
     if (raw.length === links.length) return done();
     if (!(await store.extend(user, links.length, raw.slice(links.length) as DeviceLink[]))) return refuse(new Conflict({ message: "the device list changed meanwhile; read it and try again" }));
+    await tellPerson(store, user, next, raw);
     if ((raw.slice(links.length) as DeviceLink[]).some((l) => l.pk === list?.person)) await dropFresh(store, user);
-    const cut = next.revoked.filter((k) => !list?.revoked.includes(k));
+    const named = revokedOn(raw.slice(links.length) as DeviceLink[]);
+    const cut = removedIn([raw as DeviceLink[], ...branches]).filter((pk) => named.has(pk) || !removed.has(pk));
     if (cut.length) await store.revoke(cut);
     const computers = next.devices.filter((d) => d.as === "computer").map((d) => d.device);
-    if (computers.length) await store.tellComputers(computers, raw);
+    if (computers.length) await store.tellComputers(computers, raw as DeviceLink[]);
     return done();
   }
 
@@ -215,7 +291,7 @@ export async function onAccountHttp(
   }
 
   const asker = !!live && signer === live.ask.device;
-  const app = approver(list, signer, now);
+  const app = approver(list && honouredList(list, links as DeviceLink[], branches), signer, now);
 
   if (!id && req.method === "GET") {
     if (!live) return refuse(new NotFound({ message: "no device is asking to join this account" }));

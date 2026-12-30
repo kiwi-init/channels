@@ -127,7 +127,7 @@ function dropReply(me: string): Command {
   }
 }
 
-export type CommandFor = (line: string) => (() => void) | null
+type CommandFor = (line: string) => (() => void) | null
 
 function runLine(me: string, commandFor: CommandFor): Command {
   return (state, dispatch) => {

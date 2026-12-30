@@ -102,7 +102,9 @@ KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an
   `?v2` works); links, `window.open` and any other navigation go to the browser; every
   permission but a sanitized clipboard write is denied; only the page's own `blob:` and
   `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
-  isolation and no Node.
+  isolation and no Node. The window shows when its page is ready, or after 8 seconds
+  (`src/first-show.ts`). A keyring that hasn't answered after 2 seconds opens it on the
+  page that says so (`src/keyring-wait.ts`).
 - `src/preload-el.ts` — `window.kiwi` from `calls.ts`' `makeBridge` over IPC
   (`src/el-bridge.ts`); main answers only the page's top frame.
 - `src/host-el.ts` — the `Host` (`host.ts`) on Electron's APIs.
@@ -114,6 +116,19 @@ The store is sealed like Electrobun's (`src/keys-el.ts`): on a Mac its key is th
 for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. The dev shell uses
 `com.kiwiinit.channels.dev` and its own data folder, so it never opens the installed app's store;
 `KIWI_EL_TEST_STORE=1` keeps a plain JSON store instead. The keys Worker runs in a utilityProcess.
+
+The page's own storage (drafts and their images, theme, language, layouts) comes over from the
+Electrobun app once, at the first start, before the page loads (`src/old-page*.ts`). Each system keeps
+it elsewhere: WebKit's SQLite files on a Mac and Linux, WebView2's profile on Windows, which a hidden
+Chromium window reads from a copy. The old files are never changed, a value the new app already has
+is never replaced, and `old-page.json` in the data folder says which parts are done. What came over, or
+didn't, is a line in `logs/main.log`. With `KIWI_EL_DATA` set nothing is looked for;
+`KIWI_EL_OLD_PAGE=<folder>` names an older page's storage to bring over instead, a WebKit
+`WebsiteDataStore/<id>` folder or a Chromium profile:
+
+```sh
+KIWI_EL_DATA=$(mktemp -d) KIWI_EL_OLD_PAGE=/tmp/old-profile bun run start:el
+```
 
 `bun scripts/el-keychain-acl.ts` (macOS, a Developer ID in the keychain) signs a keychain probe as the
 Electrobun side and an Electron app, both with the same Team ID and a test bundle id, and checks that each
@@ -137,6 +152,7 @@ already asks for:
 - **Signing**: `EL_SIGN=1` signs with the keychain's Developer ID. Notarizing happens when `APPLE_API_KEY`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set.
 - **Size budgets**: as installed, 300 MB (Mac `.app`, Linux AppImage) and 400 MB (Windows); each download, 160 MB.
 - **CI**: `gh workflow run ci.yml -f jobs=desktop-el-pack` packs test builds on all four.
+- **AppImage runtime**: the static one (`toolsets.appimage` in `scripts/el-pack.ts`), so it opens with `fuse3` alone. electron-builder's default needs `libfuse.so.2`, which Ubuntu 24.04 and others don't install.
 
 ## Layout
 

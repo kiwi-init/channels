@@ -91,6 +91,26 @@ export function allMembers(): StoredMember[] {
   return entries().flatMap((e) => asMember(e) ?? []);
 }
 
+export const canSetAside = (): boolean => secrets().aside !== undefined;
+
+export function keptWhenLost(code: string, why: "closed" | "removed"): boolean {
+  const c = entries().find((x) => x.code === code && x.access);
+  return !!c && c.access?.ownerPk === c.pk && !(c.closing && why === "closed");
+}
+
+export const isAside = (code: string): boolean => !!secrets().aside?.some((c) => c.code === code);
+
+export async function setAside(code: string): Promise<boolean> {
+  const done = await ops().setAside(code);
+  if (done) changed();
+  return done;
+}
+
+export async function bringBack(code: string): Promise<void> {
+  await ops().bringBack(code);
+  changed();
+}
+
 export async function forgetChannel(code: string): Promise<void> {
   const member = loadMember(code);
   if (member) void forgetHistory(member.access.roomId, member.identity.pk).catch(() => {});

@@ -1,30 +1,38 @@
+import { cutText } from "@kiwi/core/whole-text.ts"
+import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { forgetChannel, forgetPending, loadMember, loadPending, renameChannel } from "@kiwi/channel/store.ts"
-import { linkOf, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import { bringBack, canSetAside, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
+import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { forgetChannelDrafts } from "~/chat/drafts"
+import { forgetChannelFeeds } from "~/chat/doc/finished"
+import { notifyForgetChannelDocs } from "~/chat/doc/give-back"
+import { askGateNow } from "~/live/account"
 import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { decide } from "~/live/decide"
 import { loadPicture } from "~/live/pictures"
-import { noteStart } from "~/live/lead-start"
+import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
+import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
+import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, deleteOldPrivate, oldPrivate, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { lastIn, seenKeyOf } from "~/live/seen-place"
-import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
-import { answerOnce } from "~/live/answering"
+import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
+import { clearGone, closeOpened, leavingOnPurpose, openedRun, staying, type Run } from "~/live/store"
+import { answerOnce, forgetAnswers } from "~/live/answering"
+import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -33,9 +41,11 @@ const rare = () => import("~/live/rare")
 const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
+import { asideIn, keepsApart, writtenAside } from "~/live/aside"
+import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
-import type { Actions } from "~/model"
+import type { Actions, Ended } from "~/model"
 
 async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> {
   try {
@@ -50,6 +60,49 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
 function forgetTyped(code: string): void {
   forgetChannelStashes(code)
   void forgetChannelDrafts(code)
+  forgetChannelFeeds(code)
+  notifyForgetChannelDocs(code)
+}
+
+function forgetPlans(code: string): void {
+  forgetRoles(code)
+  forgetAnswers(code)
+}
+
+async function dropped(code: string): Promise<void> {
+  closeOpened(code)
+  await forgetChannel(code)
+  forgetTyped(code)
+  forgetPlans(code)
+}
+
+const relayHas = (code: string): Promise<RelayHas | null> =>
+  ops()
+    .relayHas(code)
+    .catch(() => null)
+
+async function ended(code: string, what: string, end: () => Promise<void>): Promise<Ended> {
+  leavingOnPurpose(code)
+  try {
+    await end().catch(async (err: unknown) => {
+      if (!(err instanceof ChannelGone) || keptWhenLost(code, err.why)) throw err
+      await dropped(code)
+    })
+    return "done"
+  } catch (err) {
+    // The relay may have ended it and only its answer got lost. If not, the channel stays: the caller offers to set it aside, or the announcement says why it couldn't end.
+    const member = loadMember(code)
+    const has = member ? await relayHas(code) : null
+    if (has === "no") {
+      await dropped(code)
+      return "done"
+    }
+    staying(code)
+    if (has === "away" && canSetAside()) return "away"
+    const unsure = has === null && member?.access.ownerPk === member?.identity.pk
+    announce(unsure ? t("live.actions.delete.unsure") : t("live.run.failed", { what, why: say(err) }), "error")
+    return "failed"
+  }
 }
 
 function link(code: string): ChannelLink {
@@ -92,15 +145,21 @@ export function makeActions(): Actions {
       }),
     loadImage: (code, spot) => loadPicture(code, spot),
     discard: (code, seq) => attempt(t("live.actions.remove.failed"), async () => need(code).discard(-seq)),
+    takeBack: (code, id) => attempt(t("live.actions.not.taken.back"), () => need(code).takeBack(id)),
     leaveRoom: (code, room) =>
       attempt(t("live.actions.leave.room.failed"), async () => {
         await (await manage()).leaveRoom(code, room)
         announce(t("live.actions.left.room"))
       }),
     markRead: (code, where) => {
-      const run = need(code)
-      const last = lastIn(run.messages, run.state, run.me, where)
-      if (last) markSeenIn(run.roomId, { [seenKeyOf(run.state, where, run.me)]: last })
+      const run = openedRun(code)
+      if (!run) return
+      const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
+      if (!last) return
+      const split = keepsApart() && !!run.state.lead
+      const apart = split ? { messages: run.messages, seen: seenIn(run.roomId), writer: writtenAside(run.state, run.messages) } : undefined
+      markSeenIn(run.roomId, marksOf(run.state, where, run.me, last, apart))
+      if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
       const run = openedRun(code)
@@ -141,15 +200,15 @@ export function makeActions(): Actions {
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
     answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
-    answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), () =>
+    answerQuestion: async (code, id, text) =>
+      (await tried(t("live.actions.not.answered"), () =>
         answerOnce(code, id, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
           return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
-      ),
+      )) ?? false,
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -167,7 +226,7 @@ export function makeActions(): Actions {
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)
-        const clean = title.trim().slice(0, TASK_TITLE_MAX_LENGTH)
+        const clean = cutText(title.trim(), TASK_TITLE_MAX_LENGTH)
         if (!clean) throw new Error(t("live.run.task.needs.title"))
         const why = taskSpecRefusal(run.state, { re: ask })
         if (why) throw new Error(why)
@@ -236,8 +295,8 @@ export function makeActions(): Actions {
       noteStart(code, id)
       return (await (await import("~/live/coordinator")).startCoordinator(code, pick, id))?.place ?? null
     },
-    forkRoom: async (code, ask) => (await import("~/live/fork")).forkRoom(code, ask),
     cancelCoordinator: async (code) => {
+      cancelStarts(code)
       await (await import("~/live/coordinator")).cancelStart(code)
     },
     stopAgent: (code, handle) =>
@@ -260,6 +319,15 @@ export function makeActions(): Actions {
         const done = await (await import("~/live/coordinator")).switchAgent(code, handle, harness)
         announce(t(done.started ? "live.actions.agent.switched" : "live.actions.agent.switching", { name: handle, harness: harnessName(done.harness) }))
       }),
+    agentsDoing: async (code) => {
+      const b = bridge()
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId, [...new Set(need(code).roster.flatMap((m) => (m.active && m.from ? [m.from.pk] : [])))]) : null
+    },
+    agentSession: async (code, ask) => {
+      const b = bridge()
+      const on = need(code).roster.find((m) => m.active && m.name === ask.agent)?.from?.pk
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId, ...(on ? { on } : {}) }) : null
+    },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
@@ -293,26 +361,28 @@ export function makeActions(): Actions {
       return `${relayUrl()}/#${code}`
     },
     leaveChannel: (code) =>
-      attempt(t("live.actions.leave.failed"), async () => {
-        leavingOnPurpose(code)
+      ended(code, t("live.actions.leave.failed"), async () => {
         if (loadPending(code) && !loadMember(code)) {
           closeOpened(code)
           return forgetPending(code)
         }
         await link(code).leave()
-        closeOpened(code)
-        await forgetChannel(code)
-        forgetTyped(code)
+        await dropped(code)
       }),
     closeChannel: (code) =>
-      attempt(t("live.actions.delete.failed"), async () => {
-        const run = owner(code)
-        leavingOnPurpose(code)
-        await run.ch.close()
-        closeOpened(code)
-        await forgetChannel(code)
-        forgetTyped(code)
+      ended(code, t("live.actions.delete.failed"), async () => {
+        await owner(code).ch.close()
+        await dropped(code)
       }),
+    setAside: async (code) => {
+      const done = await tried(t("live.actions.aside.failed"), () => setAside(code))
+      if (!done) return done === null ? "failed" : "there"
+      closeOpened(code)
+      clearGone(code)
+      forgetPlans(code)
+      return "aside"
+    },
+    bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),
@@ -338,6 +408,7 @@ export function makeActions(): Actions {
     linkGithub: () => attempt(t("live.actions.github.not.linked"), async () => (await account()).linkGithub()),
     signInWithGithub: () => attempt(t("live.actions.github.not.signed.in"), async () => (await account()).linkGithub()),
     cancelGithubSignIn: () => attempt(t("live.actions.github.not.signed.in"), async () => (await account()).dropGithubCode()),
+    retrySignInCheck: askGateNow,
     unlinkGithub: () => attempt(t("live.actions.github.not.unlinked"), async () => (await account()).unlinkGithub()),
     windowControl: (action) =>
       void bridge()
@@ -366,13 +437,19 @@ export function makeActions(): Actions {
     enrollDeny: (id) => attempt(t("live.actions.device.deny.failed"), async () => (await account()).enrollDeny(id)),
     forgetDevice: (ids, keep) => attempt(t("live.actions.device.forget.failed"), async () => (await account()).forgetDevice(ids, keep)),
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
-    enrollBegin: () =>
-      attempt(t("live.actions.enroll.failed"), async () =>
-        (await account()).enrollBegin(
+    startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
+    cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
+    enrollBegin: async () => {
+      const started = await tried(t("live.actions.enroll.failed"), async () => {
+        const a = await account()
+        await a.enrollBegin(
           async () => (await auth()).tokenForCreate(),
           (d) => attempt(t("live.actions.join.channels.failed"), async () => (await joining()).joinGranted(d))
         )
-      ),
+        return true
+      })
+      return started === true
+    },
     enrollKeep: () => attempt(t("live.actions.enroll.keep.failed"), async () => (await account()).enrollKeep()),
     enrollCancel: () => attempt(t("live.actions.enroll.cancel.failed"), async () => (await account()).enrollCancel()),
     saveTheme,
@@ -381,11 +458,16 @@ export function makeActions(): Actions {
     deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,
     checkComputer,
+    oldPrivate,
+    deleteOldPrivate,
     bringAgentsBack,
     backChoices,
     bringPickedBack,
     setLauncher: setSeatLauncher,
     computerSettings,
+    remoteHere,
+    placesOn,
+    foldersOn,
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
     setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
   }

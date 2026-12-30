@@ -15,12 +15,11 @@ import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { SIDE_ID, SideToggle } from "~/v2/side-toggle"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
 const SIDE_KEY = "kiwi:v2:side"
-
-const SIDE_ID = "v2-side"
 
 const KEYS_AFTER_MS = 450
 
@@ -97,15 +96,6 @@ function keptSide(): boolean | null {
   }
 }
 
-export function SideToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const label = open ? t("v2.side.hide") : t("v2.side.show")
-  return (
-    <button type="button" className="v2-bar-btn" aria-label={label} title={label} aria-controls={SIDE_ID} aria-expanded={open} onClick={onToggle}>
-      <Icon name="sidebar" size={16} />
-    </button>
-  )
-}
-
 export function Sidebar({ over, close, onToggle }: { over: boolean; close: () => void; onToggle: () => void }) {
   const { app } = useApp()
   const go = useGo()
@@ -153,14 +143,6 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
         <SideToggle open onToggle={onToggle} />
       </div>
       <div className="v2-side-acts">
-        <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "new-channel" }))}>
-          <Icon name="plus" size={14} />
-          <span className="v2-side-name">{t("v2.new.channel")}</span>
-        </button>
-        <button type="button" className="v2-side-row" onClick={() => after(() => go({ to: "dialog", dialog: "join" }))}>
-          <Icon name="join" size={14} />
-          <span className="v2-side-name">{t("v2.join.title")}</span>
-        </button>
         <button type="button" className="v2-side-row" onClick={() => after(() => window.dispatchEvent(new Event(V2_PALETTE)))}>
           <Icon name="search" size={14} />
           <span className="v2-side-name">{t("v2.palette.open")}</span>
@@ -173,11 +155,16 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
             {t("v2.channels")}
           </button>
           {unread.length > 1 && (
-            <button type="button" className="v2-side-allread" onClick={() => later.read(unread)}>
-              <Icon name="check" size={11} />
-              {t("v2.side.read.all")}
+            <button type="button" className="v2-rail-act is-icon" aria-label={t("v2.side.read.all")} title={t("v2.side.read.all")} onClick={() => later.read(unread)}>
+              <Icon name="check" size={12} />
             </button>
           )}
+          <button type="button" className="v2-rail-act is-icon" aria-label={t("v2.join.title")} title={t("v2.join.title")} onClick={() => after(() => go({ to: "dialog", dialog: "join" }))}>
+            <Icon name="join" size={12} />
+          </button>
+          <button type="button" className="v2-rail-act is-icon" aria-label={t("v2.new.channel")} title={t("v2.new.channel")} onClick={() => after(() => go({ to: "dialog", dialog: "new-channel" }))}>
+            <Icon name="plus" size={12} />
+          </button>
         </div>
         {cards.length === 0 && asked.length === 0 ? (
           <p className="v2-side-empty">{t("v2.side.none")}</p>
@@ -202,7 +189,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
             aria-current={tile.code === current ? "page" : undefined}
             onClick={() => after(() => go({ to: "channel", code: tile.code }))}
           >
-            <span className="v2-dot is-asked" aria-hidden="true" />
+            <span className="v2-dot" aria-hidden="true" />
             <span className="v2-side-name">{tile.title}</span>
             <span className="v2-side-wait">{t("v2.join.waiting")}</span>
           </button>
@@ -236,7 +223,7 @@ function ChannelRow({
   onMenu: (at: { x: number; y: number }) => void
   onRead: (() => void) | null
 }) {
-  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" || card.lead === "deaf" ? "off" : null
+  const state = card.needsYou > 0 ? "needs" : card.working > 0 ? "working" : card.lead === "off" || card.lead === "deaf" || card.lead === "stopped" ? "off" : null
   const count = card.needsYou || card.unread
   return (
     <div className={cx("v2-side-item", onRead && "can-read")}>
@@ -252,7 +239,7 @@ function ChannelRow({
           onMenu(menuAt(e.currentTarget.getBoundingClientRect(), { x: e.clientX, y: e.clientY }))
         }}
       >
-        <span className={cx("v2-dot", state && `is-${state}`)} aria-hidden="true" title={state === "off" ? leadGone(card) : undefined} />
+        <span className={cx("v2-dot", state && state !== "needs" && `is-${state}`)} aria-hidden="true" title={state === "off" ? leadGone(card) : undefined} />
         <span className="v2-side-name">{card.title}</span>{" "}
         {keys?.shown ? (
           <kbd className="v2-side-num" aria-hidden="true">

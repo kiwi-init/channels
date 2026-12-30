@@ -104,9 +104,18 @@ pub struct Page {
     pub through: i64,
     /// Seqs whose payload didn't open or parse (history.ts ch.malformed).
     pub malformed: Vec<i64>,
+    pub unopened: Vec<(i64, i64)>,
 }
 
-const PAGE_LIMIT: i64 = 1_000;
+impl Page {
+    pub fn whole(&self) -> bool {
+        self.first == Some(1)
+            && self.through == self.head
+            && (self.opened.len() + self.malformed.len()) as i64 == self.head
+    }
+}
+
+pub const PAGE_LIMIT: i64 = 1_000;
 
 fn safe_int(v: Option<&Value>) -> Option<i64> {
     v.and_then(Value::as_i64)
@@ -128,16 +137,16 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
         env.get("iv").and_then(Value::as_str).ok_or(false)?,
         env.get("ct").and_then(Value::as_str).ok_or(false)?,
     );
-    let p = kiwi_proto::crypto::open(key, &a.room, iv, ct).ok_or(false)?;
-    if !p.is_object() {
+    let p = kiwi_proto::crypto::open_sent(key, &a.room, iv, ct).ok_or(false)?;
+    if !p.value.is_object() {
         return Err(true);
     }
     Ok(Opened {
         seq,
         rts: ts as i64,
         occ: env.get("occ").and_then(Value::as_str).map(str::to_string),
-        sig_ok: kiwi_proto::identity::verify(&p),
-        payload: p,
+        sig_ok: p.verify(),
+        payload: p.value,
     })
 }
 
@@ -223,6 +232,74 @@ pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refus
     Ok(page)
 }
 
+pub async fn chunk(a: &mut Access, since: i64, now: i64) -> Result<(Page, i64), Refusal> {
+    let mut last = since;
+    let mut page = Page {
+        head: since,
+        through: since,
+        ..Page::default()
+    };
+    let got = a
+        .request(
+            "/messages",
+            Call {
+                params: vec![
+                    ("since", since.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                ..Call::default()
+            },
+        )
+        .await?;
+    let envelopes = list_in(&got, "GET /messages", &a.relay)?;
+    page.head = got.get("head").and_then(Value::as_i64).unwrap_or(since);
+    take(a, &envelopes, &mut last, &mut page, now).await;
+    Ok((page, last))
+}
+
+pub async fn range(a: &mut Access, since: i64, through: i64, now: i64) -> Result<Page, Refusal> {
+    let mut since = since;
+    let mut page = Page {
+        head: through,
+        through: since,
+        ..Page::default()
+    };
+    while since < through {
+        let from = since;
+        let limit = (through - since).min(PAGE_LIMIT);
+        let got = a
+            .request(
+                "/messages",
+                Call {
+                    params: vec![("since", since.to_string()), ("limit", limit.to_string())],
+                    ..Call::default()
+                },
+            )
+            .await?;
+        let mut envelopes = list_in(&got, "GET /messages", &a.relay)?;
+        envelopes.retain(|e| safe_int(e.get("seq")).is_some_and(|s| s > from && s <= through));
+        if page.first.is_none() {
+            page.first = envelopes.first().and_then(|e| safe_int(e.get("seq")));
+        }
+        take(a, &envelopes, &mut since, &mut page, now).await;
+        if since <= from {
+            break;
+        }
+    }
+    Ok(page)
+}
+
+pub async fn oldest(a: &Access) -> Result<Option<i64>, Refusal> {
+    let params = vec![("since", "0".to_string()), ("limit", "1".to_string())];
+    let call = Call {
+        params,
+        ..Call::default()
+    };
+    let got = a.request("/messages", call).await?;
+    let first = list_in(&got, "GET /messages", &a.relay)?;
+    Ok(first.first().and_then(|e| safe_int(e.get("seq"))))
+}
+
 fn list_in(v: &Value, call: &str, relay: &str) -> Result<Vec<Value>, Refusal> {
     v.get("messages")
         .and_then(Value::as_array)
@@ -255,7 +332,12 @@ async fn take(a: &mut Access, envelopes: &[Value], since: &mut i64, page: &mut P
         match open_envelope(a, env) {
             Ok(o) => page.opened.push(o),
             Err(true) => page.malformed.push(at),
-            Err(false) => {}
+            Err(false) => {
+                let e = env.get("e").and_then(Value::as_i64).unwrap_or(0);
+                if a.key(e).is_none() {
+                    page.unopened.push((at, e));
+                }
+            }
         }
         *since = at;
         if *since == page.through + 1 {

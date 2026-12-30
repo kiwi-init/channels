@@ -2,16 +2,18 @@ import "~/i18n/en/needs"
 import "~/styles/task-panel.css"
 
 import AtGlyph from "@phosphor-icons/core/light/at-light.svg"
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 
 import { EditHere } from "~/chat/editing"
 import { Composer } from "~/chat/composer"
 import { compactAt, quoteOf, useNames, useTaskIds } from "~/chat/conversation"
+import { docOf } from "~/chat/doc-of"
 import { named } from "~/chat/linked"
 import { MessageRow } from "~/chat/message"
 import { preview } from "~/chat/preview"
 import { jumpTo, ReplyContext, replyTo, type Quoting, type Replying } from "~/chat/reply"
 import { QuotePick } from "~/chat/quote-pick"
+import { useStick } from "~/chat/stick"
 import { useWhole } from "~/chat/whole"
 import { ANYONE } from "@kiwi/channel/task-actions.ts"
 import { autofocus, Avatar, cx, Dot, Heading, statusWord } from "~/kit/bits"
@@ -65,12 +67,12 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   const names = useNames(channel)
   const tasks = useTaskIds(channel)
   const bySeq = useMemo(() => new Map(channel.messages.map((m) => [m.seq, m])), [channel.messages])
-  const body = useRef<HTMLDivElement>(null)
+  const { scroller, content, spacer, remember } = useStick()
   const onQuote = useCallback(
     (seq: number) => {
-      if (!jumpTo(body.current, seq)) openMessage(channel.code, seq)
+      if (!jumpTo(scroller.current, seq)) openMessage(channel.code, seq)
     },
-    [channel.code]
+    [channel.code, scroller]
   )
   const where = `${channel.code}\n${id}`
   const [reply, setReply] = useState<{ where: string; quoting: Quoting } | null>(null)
@@ -84,13 +86,6 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
     [talk, where]
   )
   const quoteTask = useCallback((task: number, excerpt: string) => setReply({ where, quoting: { kind: "task", task, excerpt } }), [where])
-  const last = talk.at(-1)?.seq
-  const seen = useRef({ id, last })
-  useLayoutEffect(() => {
-    const was = seen.current
-    seen.current = { id, last }
-    if (was.id === id && was.last !== last) body.current?.scrollTo({ top: body.current.scrollHeight })
-  }, [id, last])
   if (!task)
     return (
       <>
@@ -105,8 +100,8 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
     <ReplyContext.Provider value={may ? replying : null}>
       <EditHere.Provider value="panel">
         <PanelHead title={`T${task.id}`}>{may && <TaskMenu key={`menu-${task.id}`} channel={channel} task={task} live={live} />}</PanelHead>
-        {may && <QuotePick root={body} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
-        <div key={task.id} ref={body} className="panel-body task-body tp">
+        {may && <QuotePick root={scroller} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
+        <div key={task.id} ref={scroller} onScroll={remember} className="panel-body task-body tp">
           <section className="panel-section tp-top">
             <h3 className="task-title">
               <Shown value={wrote(parts.title)} />
@@ -132,15 +127,22 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
           )}
           {task.history.length > 0 && <Activity key={`activity-${task.id}`} channel={channel} history={task.history} />}
           {talk.length > 0 && (
-            <section className="panel-section task-talk">
+            <section ref={content} className="panel-section task-talk">
               <Heading>{t("panels.task.conversation")}</Heading>
               {talk.map((m, i) => (
                 <MessageRow key={m.seq} channel={channel} m={m} compact={compactAt(talk, i)} names={names} tasks={tasks} inThread quote={quoteOf(talk, i, bySeq)} onQuote={onQuote} />
               ))}
             </section>
           )}
+          <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>
-        <Composer key={`compose-${task.id}`} channel={channel} where={{ kind: "task", task: task.id }} placeholder={t("panels.task.message.in", { task: String(task.id) })} />
+        <Composer
+          key={`compose-${task.id}`}
+          channel={channel}
+          where={{ kind: "task", task: task.id }}
+          doc={docOf(channel, { kind: "task", task: id })}
+          placeholder={t("panels.task.message.in", { task: String(task.id) })}
+        />
       </EditHere.Provider>
     </ReplyContext.Provider>
   )

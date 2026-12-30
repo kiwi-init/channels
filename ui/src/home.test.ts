@@ -119,7 +119,7 @@ describe("homeOf", () => {
     const h = homeOf(
       channel({
         specs: [spec(55, "Home steers every channel", 90)],
-        tasks: [task(94, "Home: one command bar")],
+        tasks: [{ ...task(94, "Home: one command bar"), rounds: [{ n: 2, by: "mole", at: 1, commit: "abc1234", result: "open" }] }],
         asks: [
           { kind: "spec", id: "s55", at: 1, ask: 55, why: "approve" },
           { kind: "review", id: "r94", at: 2, from: "mole", task: 94 },

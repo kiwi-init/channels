@@ -1,6 +1,7 @@
 import type { Frozen } from "@kiwi/core/state.ts";
 import { currentStep, type LandingStep } from "@kiwi/core/steps.ts";
 import { inlineText } from "@kiwi/core/membership.ts";
+import type { Message } from "@kiwi/core/protocol.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { planningText } from "@kiwi/core/spec-lines.ts";
 import { changedSinceApproval, landerOf, openRound, setAsideBySpec, specPlanner, specQueue, specStage, taskId, type ChannelState, type Task } from "@kiwi/core/state.ts";
@@ -213,7 +214,7 @@ function focus(work: Work, state: ChannelState, me: string, mc: string): string 
     }
     case "planning": {
       const spec = state.specs.get(work.ask);
-      const plan = spec ? planningText(state, spec, mc) : `Spec #${work.ask} is approved and waiting for an agent: read it with \`${mc} spec show ${work.ask}\`.`;
+      const plan = spec ? planningText(state, spec, mc, state.lead === me) : `Spec #${work.ask} is approved and waiting for an agent: read it with \`${mc} spec show ${work.ask}\`.`;
       return `${plan}\n\nThis session is for planning it. It ends once the spec has tasks and you've taken one with \`${mc} task start T…\`: your task then gets a fresh session of its own. Answer messages for you as they come.`;
     }
     case "answering":
@@ -225,7 +226,7 @@ function focus(work: Work, state: ChannelState, me: string, mc: string): string 
   }
 }
 
-export function firstPrompt(work: Work, state: ChannelState, me: string, alias: string, now = Date.now(), mc = "kiwi"): string {
-  const reentry = reentryText(state, me, now, undefined, mc);
+export function firstPrompt(work: Work, state: ChannelState, me: string, alias: string, now = Date.now(), mc = "kiwi", messages?: readonly Message[]): string {
+  const reentry = reentryText(state, me, now, undefined, mc, messages);
   return [`You're ${me} in the Kiwi Channels channel "${alias}", started by your seat's loop in a fresh session.`, focus(work, state, me, mc), ...(reentry ? [reentry] : [])].join("\n\n");
 }

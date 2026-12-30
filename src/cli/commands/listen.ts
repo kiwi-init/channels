@@ -8,11 +8,12 @@ import type { ChannelState } from "@kiwi/core/state.ts";
 import type { AgentSession } from "../../agent.ts";
 import { COMMANDS } from "../../brief.ts";
 import { mcFor } from "../../hooks.ts";
-import { listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
+import { GROK_LISTENER_ENDS, GROK_SHOWS, LISTENS_ON, LISTENS_ONCE, listenMode, wokenBy, type ListenMode } from "../../hooks/reach.ts";
 import { detectCard } from "../../card.ts";
 import { loadConfig } from "../../config.ts";
 import { daemonListeners, wakeHooked, wakeOn } from "../../daemon.ts";
 import { procInfo } from "../../ancestry.ts";
+import { noteListenerHeard } from "../../hooks/listener-asks.ts";
 import { alive } from "../../hooks/listeners.ts";
 import { here } from "../../seats.ts";
 import { opt } from "../args.ts";
@@ -62,18 +63,44 @@ const readFrom = (s: AgentSession) =>
     yield* noteRead(s);
   });
 
-const tailFrom = (s: AgentSession) =>
+const sayListening = (s: AgentSession, line: string, shown: () => number) =>
+  Effect.sync(() => {
+    if (!shown() && !pendingDocWakes(s.alias, s.me).length) process.stderr.write(`${line}\n`);
+  });
+
+const tailFrom = (s: AgentSession, says = false) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
-    yield* Effect.forkScoped(pollDocs(s, Effect.void));
-    yield* s.listen((m, state) => Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))), {
-      ...(yield* delivery(s)),
-      onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
-      onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
-    });
+    const most = here().harness === "grok" ? GROK_SHOWS : Infinity;
+    let shown = 0;
+    const full = yield* Deferred.make<void>();
+    const count = Effect.sync(() => void shown++);
+    yield* Effect.forkScoped(pollDocs(s, count));
+    const listening = s.listen(
+      (m, state) =>
+        shown >= most
+          ? Effect.as(Deferred.succeed(full, undefined), false)
+          : Effect.andThen(
+              Effect.sync(() => out(render(m, state, { mc: mcFor(s.alias, s.me) }))),
+              count,
+            ),
+      {
+        ...(yield* delivery(s)),
+        onStatus: (msg) => Effect.sync(() => void process.stderr.write(`kiwi: ${msg}\n`)),
+        onNotice: (text) => Effect.sync(() => out(`* ${text}`)),
+        ...(says ? { onNothingUnread: sayListening(s, LISTENS_ON, () => shown) } : {}),
+      },
+    );
+    yield* Effect.raceFirst(
+      listening,
+      Effect.andThen(
+        Deferred.await(full),
+        Effect.sync(() => out(GROK_LISTENER_ENDS)),
+      ),
+    );
   }).pipe(Effect.scoped);
 
-const waitFrom = (s: AgentSession, wait: string | undefined) =>
+const waitFrom = (s: AgentSession, wait: string | undefined, says = false) =>
   Effect.gen(function* () {
     yield* Effect.forkDetach(Effect.ignoreCause(s.refreshCard(detectCard())));
     let got = 0;
@@ -93,12 +120,16 @@ const waitFrom = (s: AgentSession, wait: string | undefined) =>
             Effect.sync(() => out(`* ${text}`)),
             woke,
           ),
+        ...(says ? { onNothingUnread: sayListening(s, LISTENS_ONCE, () => got) } : {}),
       },
     );
     const timeout = wait ? Effect.sleep(parseDuration(wait) * 1000) : Effect.never;
     const hearing = Effect.raceFirst(listening, pollDocs(s, woke));
     yield* Effect.raceFirst(hearing, Effect.raceFirst(Deferred.await(enough), timeout)).pipe(Effect.scoped);
-    if (got) return yield* noteRead(s);
+    if (got) {
+      noteListenerHeard(s.alias, s.me, here());
+      return yield* noteRead(s);
+    }
     out(`no messages yet. Next: run this command again:\n  ${mcFor(s.alias, s.me)} listen --once --timeout 10m`);
     return 2;
   });
@@ -143,7 +174,7 @@ const whileOwned = <A, E, R>(work: Effect.Effect<A, E, R>, owners: Owners = owne
     ),
   );
 
-export const listenAs = (s: AgentSession, mode: ListenMode) => (mode === "read" ? readFrom(s) : whileOwned(mode === "once" ? waitFrom(s, undefined) : tailFrom(s)));
+export const listenAs = (s: AgentSession, mode: ListenMode, says = false) => (mode === "read" ? readFrom(s) : whileOwned(mode === "once" ? waitFrom(s, undefined, says) : tailFrom(s, says)));
 
 const listenerRefused = (s: AgentSession) =>
   Effect.gen(function* () {

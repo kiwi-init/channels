@@ -686,7 +686,7 @@ struct ReviewCard: View {
     let back: () -> Void
     @Environment(AppModel.self) private var model
     @State private var approving = false
-    @State private var failed = false
+    @State private var failed: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -724,8 +724,8 @@ struct ReviewCard: View {
             }
             .buttonStyle(.plain)
             .disabled(approving)
-            if failed {
-                Text("Couldn't send · Try again").type(.meta).foregroundStyle(Tone.alert).padding(.top, 2)
+            if let failed {
+                Text(failed).type(.meta).foregroundStyle(Tone.alert).padding(.top, 2)
             }
         }
         .padding(.horizontal, 14)
@@ -743,14 +743,17 @@ struct ReviewCard: View {
     private func approve() {
         guard !approving else { return }
         approving = true
-        failed = false
+        failed = nil
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         Task {
             do {
                 try await model.approve(room.code, task: review.task)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch EngineError.sent(let why) {
+                failed = why
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
             } catch {
-                failed = true
+                failed = spoken("Couldn't send · Try again")
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
             }
             approving = false

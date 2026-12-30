@@ -24,14 +24,16 @@ function mayReview(t: Frozen<Task>, me: string): boolean {
   return reviewsMe(t, me) || (t.state === "review" && t.review === ANYONE && t.owner !== me && !t.workedBy.includes(me));
 }
 
+const hasVerdictToGive = (t: Frozen<Task>): boolean => !!openRound(t) || t.rounds.length === 0;
+
 export function reviewsFor<T extends Frozen<Task>>(tasks: Iterable<T>, me: string, person: boolean): T[] {
-  return person ? [...tasks].filter((t) => reviewsMe(t, me)) : [];
+  return person ? [...tasks].filter((t) => reviewsMe(t, me) && hasVerdictToGive(t)) : [];
 }
 
 export function taskActions(t: Frozen<Task>, me: string, person: boolean): TaskActions {
   if (!person || t.state === "done") return { kind: "hidden" };
   if (t.state !== "review") return { kind: "open", review: "none" };
-  const judges = (!t.review || mayReview(t, me)) && (!!openRound(t) || t.rounds.length === 0);
+  const judges = (!t.review || mayReview(t, me)) && hasVerdictToGive(t);
   return { kind: "open", review: judges ? "verdict" : "send-back" };
 }
 

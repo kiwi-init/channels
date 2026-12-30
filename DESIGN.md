@@ -634,6 +634,11 @@ The shared classes are in `base.css`; the React bits in `ui/src/kit/`.
   "for X" only when it's someone else's; model and sponsor on hover), then
   its tasks with PR and check ticks, Up next, Watching, and its last moves
   with mono times.
+- **First run.** One centred column: the mark, one quiet line, one primary
+  button. Until the relay has said whether it takes sign-in, nothing is
+  created. When it can't be reached, the line says so and that the app keeps
+  trying, and the button is Try again; the next screen comes by itself once
+  it answers. Somebody who already has an account goes straight in.
 - **Settings.** The sidebar trades the channels for Settings' sections (the
   open one on `wash-2`) under a `‹ Settings` back
   button. The page is a pane beside them, reaching the window's right edge, its
@@ -881,10 +886,21 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
   window's radius less 8 so the corners nest (`--r-card-v2`). It has an ink-8%
   edge and a 7% shadow, radius 6 and y 1 (`--shadow-card`).
 - The **column** (threads and agents) lies on the frame beside the card: 232px,
-  120 at least and 440 at most, resized on a **grip**. The grip is a 4px pill in
+  200 at least (more with larger text, so names, states and times stay
+  readable) and 440 at most, resized on a **grip**. The grip is a 4px pill in
   the middle of the edge, 28 long at rest and 40 under the pointer, faint then
   muted, and the whole edge takes the pointer. Arrow keys move it 8px, a double
-  click resets it to 232, and the width is kept.
+  click resets it to 232, and the size is kept.
+- Dragged 40px under its narrowest, the column **snaps to icons** (`v2/column.ts`,
+  `v2/rail-icons.tsx`): 48px, one `--ctl` button per place, agent and person, no
+  headings. Dragging out, a double click or Arrow Left brings back the last width;
+  Enter goes back and forth, Home goes to icons. The panel button hides either.
+  Every icon shows its name and state beside it on hover and on focus. An icon
+  carries one mark, told apart by shape as well as colour, and it stands still: a
+  bare number is a total, a filled one waits for you, is unread or has failed, an
+  open ring works, `!` is in trouble and a bar is off. Trouble comes before a
+  number, a number before the rest. A person's online dot stays. Over the page, in
+  a narrow window, the column is always full.
 - **Popovers and menus** are filled with the ground, arrow included. No glass.
 
 **Motion.**
@@ -895,6 +911,10 @@ A new live state uses `background: var(--wash-2); box-shadow: var(--live-edge);`
   0.16s ease-out replaces both springs.
 - Reduce Motion or Settings › Reduce animations makes everything immediate.
 - A pressed button gives to 0.97 (`--press`).
+- A working agent or step turns one shared mark (`Spin`): 60° every 250ms, all
+  in step, for as long as the work lasts and never while the window is hidden.
+  Use it instead of a CSS animation, which costs far more. Marks in the icon
+  column stay still.
 
 **Checks:** `ui/src/styles/v2-tokens.test.ts` and `ui/src/v2/shell-style.test.ts`.
 Shoot v2 in light, in dark, and with Increase contrast on (`contrast: "more"` in

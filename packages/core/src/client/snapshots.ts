@@ -1,10 +1,10 @@
 import * as Effect from "effect/Effect";
-import { decodedWhole, olderRules, SNAPSHOT_EVERY, SNAPSHOT_TOO_LARGE, type DocEnvelope } from "../protocol.ts";
+import { olderRules, SNAPSHOT_EVERY, SNAPSHOT_TOO_LARGE, type DocEnvelope } from "../protocol.ts";
 import { MissingKey } from "../refusals.ts";
 import { openSnapshot, sealSnapshot, wellFormedSnapshot } from "../snapshot.ts";
-import { fold, rosterOf, type FoldBase } from "../state.ts";
+import { publicBase, verifiedPublic, type PublicFold } from "../public-base.ts";
+import { rosterOf, type FoldBase } from "../state.ts";
 import type { SecretRoom } from "../state/types.ts";
-import { publicView } from "../room-rules.ts";
 import type { ChannelCore } from "./core.ts";
 import type { MemberRefusal, Refused } from "./errors.ts";
 import type { ChannelHistory } from "./history.ts";
@@ -13,7 +13,8 @@ import { listIn, type Relay } from "./relay.ts";
 export interface SnapshotsFx {
   snapshot(): Effect.Effect<FoldBase | null, MemberRefusal, Relay>;
   snapshotAt(): Effect.Effect<number | null, MemberRefusal, Relay>;
-  putSnapshot(base: FoldBase): Effect.Effect<number, Refused, Relay>;
+  relaySnapshot(): Effect.Effect<FoldBase | null, MemberRefusal, Relay>;
+  putSnapshot(folded: PublicFold): Effect.Effect<number | null, Refused, Relay>;
   snapshotIfDue(every?: number): Effect.Effect<number | null, Refused, Relay>;
   docList(): Effect.Effect<DocStat[], Refused, Relay>;
   pruneDocs(th: readonly string[]): Effect.Effect<DocsPruned, Refused, Relay>;
@@ -60,13 +61,17 @@ export class ChannelSnapshots {
       return base && (yield* this.ch.fx.openRooms(base));
     }),
 
+    relaySnapshot: () => this.sealedSnapshot,
+
     snapshotAt: Effect.fn("Channel.snapshotAt")({ self: this }, function* (this: ChannelSnapshots) {
       const { snapshot } = yield* this.ch.request<{ snapshot: { n?: unknown } | null }>("/snapshot", {}, { only: "n" });
       return typeof snapshot?.n === "number" ? snapshot.n : null;
     }),
 
-    putSnapshot: Effect.fn("Channel.putSnapshot")({ self: this }, function* (this: ChannelSnapshots, base: FoldBase) {
+    putSnapshot: Effect.fn("Channel.putSnapshot")({ self: this }, function* (this: ChannelSnapshots, folded: PublicFold) {
       yield* this.ch.ownerOnly();
+      const base = publicBase(folded);
+      if (!base || base.n <= (folded.from?.n ?? 0)) return null;
       yield* this.history.keyFor(this.ch.access.epoch);
       const { keptSeals } = yield* Effect.promise(() => import("../private-room.ts"));
       const kept = base.secret ? { ...base, secret: base.secret.map(([id, r]): [string, SecretRoom] => [id, { ...r, seals: keptSeals(r.seals, (x) => x.n) }]) } : base;
@@ -99,8 +104,8 @@ export class ChannelSnapshots {
       const at = (yield* this.ch.fx.snapshotAt()) ?? 0;
       if ((yield* this.ch.fx.head()) - at < Math.max(every, 1)) return null;
       const prior = at ? yield* this.sealedSnapshot : null;
-      const whole = prior && olderRules(prior) ? yield* this.ch.fx.history(0) : null;
-      const from = whole && decodedWhole(whole) ? null : prior;
+      const whole = prior && (olderRules(prior) || !verifiedPublic(prior)) ? yield* this.ch.fx.history(0) : null;
+      const from = whole?.whole ? null : prior;
       const since = from?.n ?? 0;
       const [{ messages, head: top, through }, members, rooms, guard] = yield* Effect.all(
         [
@@ -112,9 +117,7 @@ export class ChannelSnapshots {
         { concurrency: "unbounded" },
       );
       if (through !== top || messages.some((m) => m.seq <= since || m.seq > top)) return null;
-      const kept: { base?: FoldBase } = {};
-      fold(publicView(messages), rosterOf(members), Date.now(), rooms, guard, from, (b) => void (kept.base = b));
-      return kept.base && kept.base.n > at ? yield* this.ch.fx.putSnapshot(kept.base) : null;
+      return top > at ? yield* this.ch.fx.putSnapshot({ messages, roster: rosterOf(members), now: Date.now(), rooms, guard, from }) : null;
     }),
   };
 }

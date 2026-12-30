@@ -68,7 +68,10 @@ const LOG_TRIM_EVERY_MS = 10 * 60_000;
 
 let kiwiBin: { path: string; version: string } | null = null;
 
+let ownCliPlaced: Promise<void> = Promise.resolve();
+
 export async function kiwiCli(): Promise<string> {
+  await ownCliPlaced;
   return kiwiBin?.path ?? (await runnableKiwi());
 }
 
@@ -80,8 +83,6 @@ interface DaemonAttempt {
 }
 
 let starting: Promise<DaemonAttempt> | null = null;
-
-let ownCliPlaced: Promise<void> = Promise.resolve();
 
 function attemptDaemon(): Promise<DaemonAttempt> {
   starting ??= startDaemon().finally(() => {
@@ -97,13 +98,16 @@ async function ensureDaemon(): Promise<HelloResult | null> {
 async function startDaemon(): Promise<DaemonAttempt> {
   await ownCliPlaced;
   const home = kiwiHome();
-  const running = await daemonHello(home);
+  const probe = await probeDaemon(home);
+  const running = probe.kind === "hello" ? probe.hello : null;
   if (running && !outdated(running)) return { spawned: false, hello: running };
+  const held = (probe.kind === "silent" || probe.kind === "unusable") && liveDaemonPid(home) !== null;
+  if (held && probe.kind === "unusable") return { spawned: false, hello: null };
   if (running) {
     await daemonStop(home);
     for (let i = 0; i < 20 && (await daemonHello(home, 500)); i++) await new Promise((r) => setTimeout(r, 250));
   }
-  const spawned = spawnDaemon(kiwiBin?.path ?? (await runnableKiwi()), home, store.relayUrl);
+  const spawned = !held && spawnDaemon(kiwiBin?.path ?? (await runnableKiwi()), home, store.relayUrl);
   const until = Date.now() + 10_000;
   for (;;) {
     const hello = await daemonHello(home);

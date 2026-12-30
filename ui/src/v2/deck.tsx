@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
 import type { Draft } from "~/chat/composer"
+import type { Loan } from "~/chat/drafts"
+import { useReplying } from "~/chat/reply"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { cx } from "~/kit/bits"
 import { t } from "~/i18n/i18n"
 import { isDown, stateIn, tickOf } from "~/agent-state"
-import { useNow } from "~/kit/time"
-import { lineOf, type StateLine } from "~/v2/lead-state"
+import { useElapsedNow } from "~/kit/time"
+import { lineOf, tally, type StateLine } from "~/v2/lead-state"
+import { busySince, nowLine } from "~/v2/now-line"
+import { useDoingNow } from "~/live/doing-now"
 import { pulseWords } from "~/v2/pulse"
 import { useAnswering } from "~/live/answering"
 import type { Channel, Person, QuestionAsk } from "~/model"
@@ -25,22 +29,26 @@ const DOT: Record<StateLine["tone"], string> = { working: "is-working", listenin
 
 function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   const actions = useActions()
-  useNow(tickOf(lead))
+  const doing = useDoingNow(channel.code)?.get(lead.name)
   const state = stateIn(channel, lead)
-  const { tone } = lineOf(state)
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(lead, doing), busy, tickOf(lead))
+  const line = nowLine(state, lead, doing, now)
+  const tone = line.busy ? "working" : state.kind === "working" ? "listening" : lineOf(state).tone
   const name = shown(lead)
   const [asked, setAsked] = useState<number | null>(null)
-  const words = pulseWords(state, name)
+  const words = pulseWords(state, name, line)
   const harness = isSpawnHarness(lead.harness) ? lead.harness : null
   const canRestart = isDown(state) && channel.youOwn && harness !== null
   const restarting = asked === lead.lastSeen
   return (
-    <p className={cx("v2-pulse", tone === "trouble" ? "is-off" : `is-${tone}`)}>
+    <p className={cx("v2-pulse", !line.busy && state.kind === "listening" && "is-resting", tone === "trouble" ? "is-off" : `is-${tone}`)}>
       <span className="sr" role="status">
         {words.spoken}
       </span>
       <span className={cx("v2-indicator", DOT[tone])} aria-hidden="true" />
       <span className="v2-pulse-text">{words.shown}</span>
+      {(line.busy || state.kind === "command") && line.at && <span className="v2-pulse-age num">{tally(now - line.at)}</span>}
       {canRestart && harness && (
         <button
           type="button"
@@ -60,41 +68,64 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   )
 }
 
-type Held = { ask: string; text: string; shown: string; until: number }
+type Held = { ask: string; text: string; shown: string; until: number; loan?: Loan | undefined }
 
-function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel; ask: QuestionAsk; draft: Draft; place: { at: number; of: number }; onNext: () => void }) {
+export async function sendHeld({ ask, text, loan }: Pick<Held, "ask" | "text" | "loan">, open: boolean, answer: (ask: string, text: string) => Promise<boolean>): Promise<void> {
+  if (open && (await answer(ask, text))) loan?.gone()
+  else loan?.back()
+}
+
+function DecisionDeck({
+  channel,
+  ask,
+  draft,
+  place,
+  open,
+  onNext,
+}: {
+  channel: Channel
+  ask: QuestionAsk
+  draft: Draft
+  place: { at: number; of: number }
+  open: RefObject<ReadonlySet<string>>
+  onNext: () => void
+}) {
   const actions = useActions()
   const busy = useAnswering().has(heldKey(channel.code, ask.id))
   const [held, setHeld] = useState<Held | null>(null)
   const sending = useRef<Held | null>(null)
-  useEffect(() => {
-    sending.current = held
-  }, [held])
   const code = channel.code
-  const answer = actions.answerQuestion
+  const { answerQuestion } = actions
+  const send = useCallback((now: Held) => void sendHeld(now, open.current.has(now.ask), (id, text) => answerQuestion(code, id, text)), [answerQuestion, code, open])
   useEffect(() => {
     if (!held) return
     const timer = window.setTimeout(() => {
       haptic("levelChange")
       sending.current = null
-      answer(code, held.ask, held.text)
+      send(held)
       setHeld(null)
     }, held.until - Date.now())
     return () => window.clearTimeout(timer)
-  }, [held, code, answer])
+  }, [held, send])
   useEffect(
     () => () => {
       const now = sending.current
-      if (now) answer(code, now.ask, now.text)
+      if (!now) return
+      sending.current = null
+      send(now)
     },
-    [code, answer]
+    [send]
   )
-  const pick = (text: string, label: string) => {
+  const pick = (text: string, label: string, loan?: Loan) => {
     haptic("generic")
-    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS })
+    const next = { ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS, loan }
+    sending.current = next
+    setHeld(next)
   }
   const undo = () => {
     haptic("alignment")
+    sending.current = null
+    held?.loan?.back()
     setHeld(null)
   }
   const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
@@ -103,6 +134,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     latest.current = { options, pick }
   })
   const waiting = held !== null || busy
+  const replying = useReplying()
   const count = options.length
   useEffect(() => {
     if (waiting) return
@@ -116,7 +148,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [waiting, count])
-  const typed = draft.text.trim()
+  const typed = replying?.quoting ? "" : draft.text.trim()
   if (held)
     return (
       <div className="v2-decide is-held" role="status">
@@ -175,8 +207,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
             disabled={busy}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`)
-              draft.clear()
+              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`, draft.lend())
             }}
           >
             <span className="v2-chip-label">{t("v2.decide.typed")}</span>
@@ -191,12 +222,17 @@ export function Deck({ channel, draft }: { channel: Channel; draft: Draft }) {
   const lead = coordinatorOf(channel)
   const asks = openDecisions(channel)
   const [turn, setTurn] = useState(0)
+  const ids = asks.map((a) => a.id).join(" ")
+  const open = useRef<ReadonlySet<string>>(new Set())
+  useLayoutEffect(() => {
+    open.current = new Set(ids.split(" "))
+  }, [ids])
   const at = asks.length ? turn % asks.length : 0
   const ask = asks[at]
   if (!lead && !ask) return null
   return (
     <div className="v2-deck">
-      {ask && <DecisionDeck key={ask.id} channel={channel} ask={ask} draft={draft} place={{ at: at + 1, of: asks.length }} onNext={() => setTurn(at + 1)} />}
+      {ask && <DecisionDeck key={ask.id} channel={channel} ask={ask} draft={draft} place={{ at: at + 1, of: asks.length }} open={open} onNext={() => setTurn(at + 1)} />}
       {lead && <LeadPulse channel={channel} lead={lead} />}
     </div>
   )

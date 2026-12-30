@@ -2,11 +2,12 @@ import "~/i18n/en/modals"
 import "~/i18n/en/settings"
 import "~/styles/settings.css"
 
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
+import { useSayHeld } from "~/kit/held"
 import { Icon, type IconName } from "~/kit/icons"
 import { QUIET_MINUTES } from "@kiwi/core/protocol.ts"
 import { End, General, GitHub, Tasks } from "~/modals/channel-settings"
@@ -16,8 +17,11 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
-import { SheetRooms } from "~/v2/sheet-rooms"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
+import { awayFrom, isChannelHold, repoHold } from "~/v2/channel-holds"
+import { useHeld } from "~/v2/held"
+import { UndoBar } from "~/v2/undo-bar"
 
 import { SchedulesPage } from "~/v2/schedules"
 
@@ -27,31 +31,43 @@ const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["routing", "v2.route.title", "route"],
   ["memory", "v2.memory.title", "spec"],
   ["schedules", "v2.sched.title", "play"],
-  ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["tasks", "modals.channel.settings.tab.tasks", "check"],
   ["github", "modals.channel.settings.tab.github", "github"],
 ]
+
+const typedIn = (el: EventTarget | null): boolean =>
+  el instanceof HTMLTextAreaElement ||
+  (el instanceof HTMLInputElement && !["checkbox", "radio", "range", "file", "color", "button", "submit", "search"].includes(el.type)) ||
+  (el instanceof HTMLElement && el.isContentEditable)
 
 export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel; tab?: ChannelTab | undefined; end?: true | undefined; onClose: () => void }) {
   const { app, go, toast } = useApp()
   const own = channel.youOwn
   const [ending, setEnding] = useState(!!end)
-  // Notes and memory are one thing now: a link to the old Notes tab opens Memory.
   const [picked, setPicked] = useState<ChannelTab>(tab === "notes" ? "memory" : (tab ?? "overview"))
   const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
+  const away = useHeld().filter((h) => awayFrom(channel.code, section, h.id))
+  useSayHeld((id) => isChannelHold(channel.code, id), channel.title)
   const box = useRef<HTMLDivElement>(null)
+  const typed = useRef(false)
+  const pickSection = (next: ChannelTab) => {
+    typed.current = false
+    setPicked(next)
+  }
   useTrap(box)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return
-      onClose()
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onClose])
+  useEscape(true, onClose, { modal: true })
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx("v2-sheet", section === "routing" && "is-wide")} ref={box} role="dialog" aria-modal="true" aria-label={t("modals.channel.settings.label")}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, onClose, !typed.current)}>
+      <div
+        className={cx("v2-sheet", section === "routing" && "is-wide")}
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("modals.channel.settings.label")}
+        onInput={(e) => {
+          if (typedIn(e.target)) typed.current = true
+        }}
+      >
         <nav className="v2-sheet-side" aria-label={t("modals.channel.settings.sections")}>
           <h1 className="v2-sheet-title">{channel.title}</h1>
           <ul>
@@ -59,7 +75,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               const on = section === id
               return (
                 <li key={id}>
-                  <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => setPicked(id)}>
+                  <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => pickSection(id)}>
                     <span className="v2-sheet-tile">
                       <Icon name={icon} size={14} />
                     </span>
@@ -90,7 +106,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </div>
               {section === "overview" ? (
-                <Overview channel={channel} onOpen={setPicked} />
+                <Overview channel={channel} onOpen={pickSection} />
               ) : section === "general" ? (
                 <General channel={channel} onEnd={() => setEnding(true)} />
               ) : section === "routing" ? (
@@ -99,8 +115,6 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 <MemoryPage channel={channel} />
               ) : section === "schedules" ? (
                 <SchedulesPage channel={channel} />
-              ) : section === "rooms" ? (
-                <SheetRooms channel={channel} />
               ) : section === "tasks" ? (
                 <Tasks
                   channel={channel}
@@ -118,20 +132,20 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               )}
             </div>
           </div>
+          <UndoBar held={away} tone={(h) => (h.id === repoHold(channel.code) ? "alert" : "live")} />
         </div>
       </div>
       <End
         channel={channel}
         open={ending}
         onClose={() => setEnding(false)}
-        onDone={() => {
+        aside
+        onEnded={(how) => {
           setEnding(false)
-          if (own) app.actions.closeChannel(channel.code)
-          else app.actions.leaveChannel(channel.code)
           const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
           if (next) go({ to: "channel", code: next.code })
           else go({ to: "home" })
-          toast(own ? t("modals.channel.settings.deleted", { title: channel.title }) : t("modals.channel.settings.left", { title: channel.title }))
+          toast(t(how === "aside" ? "modals.channel.settings.away.done" : own ? "modals.channel.settings.deleted" : "modals.channel.settings.left", { title: channel.title }))
         }}
       />
     </div>

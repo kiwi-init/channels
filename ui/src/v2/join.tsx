@@ -6,18 +6,22 @@ import { tr } from "~/i18n/rich"
 import { autofocus } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
+import { useStillHere } from "~/kit/still-here"
+import { announce } from "~/kit/toasts"
 import type { InviteInfo } from "~/model"
 import { useApp } from "~/nav"
 import { inviteCode } from "~/start/join"
 import { joinName, nameProblemOf } from "~/start/join-name"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
 const focusNow = (el: HTMLElement | null) => el?.focus({ preventScroll: true })
+let keptText = ""
 
 export function JoinSheet() {
   const { app, nav, go } = useApp()
-  const [text, setText] = useState(nav.invite ?? "")
+  const [text, setText] = useState(() => nav.invite ?? keptText)
   const [busy, setBusy] = useState(!!nav.invite)
   const [failed, setFailed] = useState<string | null>(null)
   const [invite, setInvite] = useState<InviteInfo | null>(null)
@@ -26,24 +30,22 @@ export function JoinSheet() {
   const [naming, setNaming] = useState(mine.asks)
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
+  const here = useStillHere()
   const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEscape(true, close, { modal: true })
   const code = inviteCode(text)
   const bad = text.trim() !== "" && !code
   const problem = nameProblemOf(name)
   const nameProblem = problem === "allowed" ? t("start.join.name.allowed", { max: 32 }) : problem === "reserved" ? t("start.join.name.reserved") : null
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy && !e.defaultPrevented) go({ to: "dialog", dialog: null })
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [busy, go])
-
   const inspect = async (c: string) => {
     try {
       const info = await app.actions.inviteInfo(c)
-      if (info.state === "member") return go({ to: "channel", code: info.code })
+      if (!here.current) return
+      if (info.state === "member") {
+        keptText = ""
+        return go({ to: "channel", code: info.code })
+      }
       if (info.state === "gone") setFailed(t("v2.join.gone"))
       else {
         haptic("alignment")
@@ -61,6 +63,7 @@ export function JoinSheet() {
     first.current = undefined
   })
 
+  const owner = invite?.owner
   const submit = async () => {
     if (busy) return
     if (!invite) {
@@ -74,17 +77,21 @@ export function JoinSheet() {
     setFailed(null)
     haptic("generic")
     try {
-      go({ to: "channel", code: await app.actions.joinChannel(invite.code, name.trim()) })
+      const joined = await app.actions.joinChannel(invite.code, name.trim())
+      if (keptText === text) keptText = ""
+      if (here.current) go({ to: "channel", code: joined })
+      else announce(owner ? t("v2.join.sent.to", { owner }) : t("v2.join.sent"))
     } catch (err) {
-      setFailed(`${t("start.join.send.failed")} ${plainWhy(err)}`)
+      const why = `${t("start.join.send.failed")} ${plainWhy(err)}`
+      if (!here.current) return announce(why, "error")
+      setFailed(why)
       setBusy(false)
     }
   }
 
-  const owner = invite?.owner
   const heading = !invite ? t("v2.join.title") : owner ? t("v2.join.invited.by", { owner }) : t("v2.join.invited")
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !text.trim() && close()}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !text.trim())}>
       <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={heading}>
         <form
           className="v2-new-form"
@@ -140,6 +147,7 @@ export function JoinSheet() {
                 placeholder={t("start.join.placeholder")}
                 value={text}
                 onChange={(e) => {
+                  keptText = e.target.value
                   setText(e.target.value)
                   setFailed(null)
                 }}
@@ -147,7 +155,9 @@ export function JoinSheet() {
                   const pasted = inviteCode(e.clipboardData.getData("text"))
                   if (!pasted || busy) return
                   e.preventDefault()
-                  setText(e.clipboardData.getData("text").trim())
+                  const trimmed = e.clipboardData.getData("text").trim()
+                  keptText = trimmed
+                  setText(trimmed)
                   setBusy(true)
                   setFailed(null)
                   void inspect(pasted)

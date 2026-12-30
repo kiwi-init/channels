@@ -2,7 +2,7 @@
 
 use crate::kind::HarnessKind;
 use crate::protocol::{Harness, Out, Turns, obj, parse, s, tool_summary};
-use crate::spec::{AgentEvent, Capabilities, Permission, SessionSpec};
+use crate::spec::{AgentEvent, Capabilities, Permission, Said, SessionSpec};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -53,7 +53,7 @@ pub struct Pi {
 impl Pi {
     pub fn new(spec: &SessionSpec) -> Self {
         let mut turns = Turns::default();
-        turns.push(&spec.brief);
+        turns.push(spec.first());
         Pi {
             spec: spec.clone(),
             turns,
@@ -103,7 +103,7 @@ impl Pi {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(text) = self.turns.take() {
+        if let Some(Said { text, .. }) = self.turns.take() {
             let mut cmd = Map::new();
             cmd.insert("type".into(), json!("prompt"));
             cmd.insert("message".into(), json!(text));
@@ -183,6 +183,12 @@ impl Harness for Pi {
             Some("message_update") => {
                 let e = obj(row.get("assistantMessageEvent"));
                 match s(e.get("type")) {
+                    Some("thinking_end") => {
+                        self.flush(out);
+                        if let Some(text) = s(e.get("content")) {
+                            out.event(AgentEvent::Thought { text: text.into() });
+                        }
+                    }
                     Some("text_delta") => self.said.push_str(s(e.get("delta")).unwrap_or("")),
                     Some("error") => {
                         let why = s(obj(e.get("error")).get("errorMessage"))
@@ -203,6 +209,29 @@ impl Harness for Pi {
                     name.clone(),
                     tool_summary(&name, row.get("args").unwrap_or(&Value::Null)),
                 ));
+                if let Some(input) = row.get("args").filter(|a| a.is_object()) {
+                    out.event(AgentEvent::ToolDetail {
+                        id: s(row.get("toolCallId")).unwrap_or("").to_owned(),
+                        title: None,
+                        input: Some(input.clone()),
+                        output: None,
+                        ok: None,
+                    });
+                }
+            }
+            Some("tool_execution_end") => {
+                let said: Vec<&str> = obj(row.get("result"))
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map(|c| c.iter().filter_map(|c| s(c.get("text"))).collect())
+                    .unwrap_or_default();
+                out.event(AgentEvent::ToolDetail {
+                    id: s(row.get("toolCallId")).unwrap_or("").to_owned(),
+                    title: None,
+                    input: None,
+                    output: (!said.is_empty()).then(|| said.join("\n")),
+                    ok: Some(row.get("isError") != Some(&Value::Bool(true))),
+                });
             }
             Some("auto_retry_end") if row.get("success") == Some(&Value::Bool(false)) => {
                 if let Some(e) = s(row.get("finalError")) {
@@ -246,6 +275,24 @@ mod tests {
         ask: bool,
     }
 
+    fn detail(input: Option<Value>, output: Option<&str>, ok: Option<bool>) -> AgentEvent {
+        AgentEvent::ToolDetail {
+            id: "t1".into(),
+            title: None,
+            input,
+            output: output.map(str::to_owned),
+            ok,
+        }
+    }
+
+    fn given() -> AgentEvent {
+        detail(Some(json!({ "command": "kiwi status" })), None, None)
+    }
+
+    fn gave() -> AgentEvent {
+        detail(None, Some("all well"), Some(true))
+    }
+
     fn pi_server(opts: Opts) -> Peer {
         let mut n = 0;
         Peer::new(move |row, say| {
@@ -281,7 +328,7 @@ mod tests {
                         json!({ "type": "tool_execution_start", "toolCallId": "t1", "toolName": "bash", "args": { "command": "kiwi status" } }),
                     );
                     say(
-                        json!({ "type": "tool_execution_end", "toolCallId": "t1", "toolName": "bash", "result": {}, "isError": false }),
+                        json!({ "type": "tool_execution_end", "toolCallId": "t1", "toolName": "bash", "result": { "content": [{ "type": "text", "text": "all well" }] }, "isError": false }),
                     );
                     say(
                         json!({ "type": "message_update", "assistantMessageEvent": { "type": "text_delta", "contentIndex": 0, "delta": "Hel" } }),
@@ -329,6 +376,8 @@ mod tests {
             [
                 AgentEvent::started("pi-1", Some("claude-opus-5-5".into())),
                 AgentEvent::tool("t1", "Bash", "Bash kiwi status"),
+                given(),
+                gave(),
                 AgentEvent::text("Hello 1"),
                 AgentEvent::turn_ok()
             ]
@@ -337,6 +386,8 @@ mod tests {
             peer.run(&mut p, |p, out| p.send("again", out)),
             [
                 AgentEvent::tool("t1", "Bash", "Bash kiwi status"),
+                given(),
+                gave(),
                 AgentEvent::text("Hello 2"),
                 AgentEvent::turn_ok()
             ]

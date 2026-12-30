@@ -431,6 +431,15 @@ pub fn on_spec(state: &ChannelState, ask: i64) -> IndexSet<String> {
         .collect()
 }
 
+/// Whether `me` answers what's said about a spec: the lead, or everyone on it while there is none.
+pub fn hears_about_spec(state: &ChannelState, ask: i64, me: &str) -> bool {
+    let lead = state
+        .lead
+        .as_deref()
+        .filter(|l| state.members.get(*l).is_some_and(|m| m.active));
+    lead.map_or_else(|| on_spec(state, ask).contains(me), |l| l == me)
+}
+
 pub fn unanswered_comments(spec: &Spec, me: &str) -> Vec<i64> {
     let comments = spec.comments.as_deref().unwrap_or(&[]);
     let answered = |i: usize| {
@@ -476,20 +485,6 @@ fn heading_title(line: &str) -> Option<&str> {
 pub fn spec_title_of(text: &str) -> Option<String> {
     let line = text.split('\n').find_map(heading_title)?;
     Some(js::trim(line).to_owned())
-}
-
-/// `specTitle`: the spec's `# heading`, else the ask's goal, else its words, else `#ask`.
-pub fn spec_title(ask: i64, text: &str, head: Option<&AskHead>) -> String {
-    if let Some(t) = spec_title_of(text) {
-        return t;
-    }
-    if let Some(goal) = head.and_then(|h| h.goal.as_ref()) {
-        return goal.clone();
-    }
-    match head.map(|h| h.words.as_str()) {
-        Some(w) if !w.is_empty() => w.to_owned(),
-        _ => format!("#{ask}"),
-    }
 }
 
 /// A `- [ ] words` line: (lead, mark, rest).
@@ -672,7 +667,9 @@ pub fn set_aside_by_spec(state: &ChannelState, task: i64) -> bool {
         .is_some_and(|r| r.verdict == SpecVerdict::Dropped)
 }
 
-pub fn free_agents(state: &ChannelState) -> Vec<String> {
+pub type Reaches<'a> = &'a dyn Fn(&str) -> bool;
+
+pub fn free_agents(state: &ChannelState, reaches: Option<Reaches>) -> Vec<String> {
     let mut busy = IndexSet::new();
     for t in state.tasks.values() {
         if t.state == TaskState::Done || t.archived == Some(true) {
@@ -696,6 +693,8 @@ pub fn free_agents(state: &ChannelState) -> Vec<String> {
                 && m.kind != Some(MemberKind::Computer)
                 && state.lead.as_deref() != Some(m.name.as_str())
                 && !busy.contains(m.name.as_str())
+                && !crate::finished::is_ended(state, &m.name)
+                && reaches.is_none_or(|r| r(&m.name))
         })
         .map(|m| m.name.clone())
         .collect()

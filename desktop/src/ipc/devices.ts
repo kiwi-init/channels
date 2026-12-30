@@ -1,13 +1,14 @@
 import os from "node:os";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import type { ChannelIdentityView } from "../bridge.ts";
 import { daemonKeep } from "../daemon-client.ts";
 import type { Serves } from "../calls.ts";
 import { publicPerson } from "../guard.ts";
-import { publicAccess } from "../public-channel.ts";
+import { asideEntries, asideSeats, publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
 import { freshPerson, takeLinked } from "../fresh-person.ts";
-import { signInToken } from "../signin.ts";
-import { mutate, store, upsertComputer } from "../store.ts";
+import { relayConfig, signInToken, storeSignIns } from "../signin.ts";
+import { listedChannels, mutate, store, upsertComputer } from "../store.ts";
 
 const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 
@@ -19,14 +20,29 @@ const person = () => (store.person ? { name: store.person.name, pk: store.person
 export function storeDeviceHost(): DeviceHost {
   return createDeviceHost({
     relayUrl: () => store.relayUrl,
+    signIns: storeSignIns,
     token: () => signInToken(),
     person: () => (freshPerson(store) ? null : person()),
     who: () => (freshPerson(store) ? null : who()),
     device: () => store.device ?? null,
     saveDevice: (d) => mutate((s) => (s.device = d)),
     links: () => store.deviceLinks ?? [],
-    saveLinks: (links) => mutate((s) => (s.deviceLinks = links)),
-    channels: () => store.channels.flatMap((c) => (c.code ? [{ label: c.label, code: c.code }] : [])),
+    branches: () => store.deviceBranches ?? [],
+    saveLinks: (links, branches) =>
+      mutate((s) => {
+        s.deviceLinks = links;
+        s.deviceBranches = branches.length ? branches : undefined;
+      }),
+    channels: () => listedChannels(store),
+    forgotten: () => store.forgotten ?? [],
+    login: () => store.github?.login ?? store.signin?.access.replace(/^dev:/, "") ?? "",
+    started: () => store.startedOver ?? null,
+    saveStarted: (started) => mutate((s) => (s.startedOver = started ?? undefined)),
+    reachable: () =>
+      relayConfig(store.relayUrl).then(
+        () => true,
+        () => false,
+      ),
     computer: upsertComputer,
     label,
     os: osName,
@@ -34,8 +50,12 @@ export function storeDeviceHost(): DeviceHost {
       mutate((s) => {
         s.device = undefined;
         s.deviceLinks = undefined;
+        s.deviceBranches = undefined;
         s.enrolled = undefined;
-        s.channels = s.channels.filter((c) => publicAccess(c.access)?.ownerPk === c.pk);
+        const owned = (c: ChannelIdentityView) => publicAccess(c.access)?.ownerPk === c.pk;
+        s.channels = s.channels.filter(owned);
+        const others = new Set<unknown>(asideSeats(s.aside).filter((c) => !owned(c)));
+        s.aside = asideEntries(s.aside).filter((c) => !others.has(c));
         s.pending = [];
       }),
   });
@@ -56,13 +76,19 @@ export function devicesCalls(
   | "forgetDevice"
   | "renewDevice"
   | "deviceNews"
+  | "startOver"
+  | "cancelStartOver"
   | "keepAgents"
 > {
   const enrollee = createEnrollee({
     relayUrl: () => store.relayUrl,
+    signIns: storeSignIns,
     token: () => signInToken(),
     who: () => (freshPerson(store) ? null : who()),
-    enrolled: (grant, device) => mutate((s) => takeLinked(s, grant, device)),
+    enrolled: (grant, device) => {
+      mutate((s) => takeLinked(s, grant, device));
+      storeSignIns.end();
+    },
     label,
     os: osName,
   });
@@ -79,6 +105,8 @@ export function devicesCalls(
     forgetDevice: (id: string) => host.forget(id),
     renewDevice: (id: string) => host.renew(id),
     deviceNews: () => host.news(),
+    startOver: () => host.startOver(),
+    cancelStartOver: (id: string) => host.cancelStartOver(id),
     keepAgents: (code: string, agents: { pk: string; from: string }[]) => daemonKeep(decodeJoinCode(code).roomId, agents),
   };
 }

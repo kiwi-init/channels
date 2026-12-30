@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { outcomesOf, scoresOf } from "@kiwi/core/outcomes.ts"
 
 import type { SendOptions } from "@kiwi/core/client.ts"
@@ -10,7 +10,7 @@ import { dmPlace, fullyTrusted, placeKey, wireRoom, type ChannelState } from "@k
 import { channelTitle, loadRecent, saveRecent } from "@kiwi/channel/recent.ts"
 import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
-import { type StoredMember } from "@kiwi/channel/store.ts"
+import { keptWhenLost, type StoredMember } from "@kiwi/channel/store.ts"
 import { useIcons } from "@kiwi/app/icons.ts"
 import { markSeen, setOpenNews } from "@kiwi/channel/news.ts"
 import { lastPreview } from "@kiwi/app/preview.ts"
@@ -18,16 +18,38 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
+import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
+import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
-import { withReach } from "~/live/reach"
+import { startsLate, withReach } from "~/live/reach"
 import { capUnsent, changeUnsent, landedOut, newSendId, nextUnsentKey, owedAgain, ownMedia, resendDue, resendOf, retryUnsent, typedAgain, unsentBlock, unsentIn } from "~/live/unsent"
-import { asksOf, directsOf, groupsOf, issuesOf, leftOutOf, messagesOf, factsOf, formerOf, rowCache, nextOf, peopleOf, prsOf, roomsOf, taskMentionsOf, theirsOf, type Pending } from "~/live/map"
+import {
+  asksOf,
+  directsOf,
+  groupsOf,
+  issuesOf,
+  leftOutOf,
+  messagesOf,
+  factsOf,
+  formerOf,
+  namesIn,
+  rowCache,
+  nextOf,
+  peopleOf,
+  prsOf,
+  asideReadIn,
+  roomsOf,
+  taskMentionsOf,
+  theirsOf,
+  type Pending,
+} from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useBoard, useStable } from "~/live/board"
 import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
+import { aimedAt, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
 import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
@@ -39,9 +61,10 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { firstMarks, lastIn, seenByThread, seenKeyOf } from "~/live/seen-place"
+import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
-import { closeOpened, markGone, publish, type Run } from "~/live/store"
+import { useRolesWait } from "~/live/role-seats"
+import { closeOpened, markGone, publish, staying, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
 import { useSharedHere } from "~/live/shared"
 import { appCan } from "~/live/app-can"
@@ -49,14 +72,14 @@ import { useMarksSync } from "~/live/read-sync"
 import { dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
-import { backWords, composerKey, giveBack } from "~/chat/drafts"
+import { attached, backWords, composerKey, giveBack, useRestored } from "~/chat/drafts"
 import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
+import { useShown } from "~/live/shown"
 import { dmInRoom, dmRoomOf, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, SendExtras, Where } from "~/model"
-import { nicknamesOf } from "~/names"
 import { openAsks } from "~/needs/open"
 import { v2Wanted } from "~/v2/flag"
 
@@ -107,16 +130,6 @@ function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Exclude<Whe
   return th ? { ...rest, block: { th, id: block.id } } : rest
 }
 
-function useShown(): boolean {
-  return useSyncExternalStore(
-    (l) => {
-      document.addEventListener("visibilitychange", l)
-      return () => document.removeEventListener("visibilitychange", l)
-    },
-    () => !document.hidden
-  )
-}
-
 const nameOf = (item: { name: string }): string => item.name
 const idOf = (item: { id: string }): string => item.id
 
@@ -138,6 +151,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     gone,
     ready,
     caughtUp,
+    synced,
     send,
     refreshRequests,
     refreshRoster,
@@ -151,6 +165,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   } = live
   const messages = useMemo(() => withReach(reach, shownWire, state.openAsks), [reach, shownWire, state.openAsks])
   const since = shownWire[0]?.seq
+  const partial = startsLate(reach, shownWire)
   const me = member.identity.name
   const roomId = member.access.roomId
   const code = member.code
@@ -176,24 +191,37 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     () => peopleOf(state, roster, online, me, wakes, asleep).map((p) => (elsewhere.has(p.name) ? { ...p, sharesElsewhere: elsewhere.get(p.name) ?? [] } : p)),
     [state, roster, online, me, wakes, asleep, elsewhere]
   )
-  const people = useKept(useStarting(joined, facts, turns), nameOf)
+  const leadSeat = state.lead ? state.members.get(state.lead) : undefined
+  const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk, roster.find((m) => m.active && m.pk === leadSeat?.pk)?.from?.pk)
+  const leadHere = connection !== "live" && line.reach?.takes ? state.lead : null
+  const shownPeople = useMemo(() => reachableHere(joined, leadHere), [joined, leadHere])
+  const people = useKept(useStarting(shownPeople, facts), nameOf)
   const former = useKept(
     useMemo(() => formerOf(state, me), [state, me]),
     nameOf
   )
-  const nicknameKey = [...state.members.values()].map((m) => `${m.name}\u0000${m.display ?? ""}`).join("\n")
-  const nicknames = useMemo(() => nicknamesOf(nicknameKey ? nicknameKey.split("\n").map((line) => ({ name: line.split("\u0000")[0] ?? "", display: line.split("\u0000")[1] })) : []), [nicknameKey])
+  const nicknames = useStable(useMemo(() => namesIn(state), [state]))
   const pins = usePinsHere(requests)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
-  const mine = useMemo(() => new Set(pending.some((p) => owedAgain(p) && p.id) ? messages.flatMap((m) => (m.from === me ? [m.id] : [])) : []), [pending, messages, me])
+  const directImages = line.reach?.takes ? line.reach.images : undefined
+  const restored = useRestored()
+  const mine = useMemo(
+    () => new Set(pending.some((p) => owedAgain(p) && p.id) ? [...messages.flatMap((m) => (m.from === me ? [m.id] : [])), ...line.turns.map((x) => x.id)] : []),
+    [pending, messages, me, line.turns]
+  )
   const unsent = useMemo(() => landedOut(pending, mine), [pending, mine])
   const [cache] = useState(rowCache)
-  const rows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
+  const channelRows = useMemo(() => messagesOf(state, messages, me, asks.askOf, pictures, unsent, cache), [state, messages, me, asks.askOf, pictures, unsent, cache])
+  const rows = useMemo(() => {
+    void restored
+    return withTurns(channelRows, messages, line.turns, { me, lead: state.lead ?? undefined }, (id) => attached.get(turnImages(code, id)) ?? [])
+  }, [channelRows, messages, line.turns, me, state.lead, code, restored])
+  useEffect(() => {
+    for (const x of line.turns) if (x.payload.imgs && (x.copy.state === "published" || x.session === "withdrawn") && attached.has(turnImages(code, x.id))) attached.delete(turnImages(code, x.id))
+  }, [line.turns, code, restored])
   const busy = useMemo(() => busyOf(people), [people])
-  const reached = useMemo(() => {
-    const agents = new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts, turns }, p)] as const] : [])))
-    return reachedOf(online, (name) => agents.get(name), answered)
-  }, [online, people, facts, turns, answered])
+  const agentsNow = useMemo(() => new Map(people.flatMap((p) => (p.kind === "agent" ? [[p.name, stateIn({ facts }, p)] as const] : []))), [people, facts])
+  const reached = useMemo(() => reachedOf(online, (name) => agentsNow.get(name), answered, state.lead), [online, agentsNow, answered, state.lead])
   const receipts = useMemo(() => receiptsOf(state, shownWire, me, marks, pkOf, clock, busy, undefined, reached), [state, shownWire, me, marks, pkOf, busy, reached])
   const mapped = useMemo(() => kept(code, withReceipts(rows, receipts)), [code, rows, receipts])
   const leftOut = useKept(useMemo(() => (isOwner ? leftOutOf(state, shownWire, me) : []), [isOwner, state, shownWire, me]))
@@ -202,7 +230,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const tick = useNow(TASK_TICK_MS)
   const taskGroups = useMemo(() => groupsOf(board, me, tick), [board, me, tick])
   const specs = useMemo(() => specsOf(board, me), [board, me])
-  const free = useMemo(() => freeOf(board), [board])
+  const free = useStable(useMemo(() => freeOf(board, agentsNow), [board, agentsNow]))
   const everyAsk = useKept(
     useMemo(() => [...asks.asks, ...specAsksOf(specs)], [asks.asks, specs]),
     idOf
@@ -210,11 +238,21 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const settled = useKept(asks.settled, idOf)
   const from = roomsFrom(roomId)
   const { muted } = usePrefs()
+  const [apart] = useState(keepsApart)
+  const split = apart && !!state.lead
+  const asidesAt = useAsidesFrom(roomId)
+  const together = useTogetherAt(roomId)
+  const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
+  const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
+  const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [writer, asidesAt, together, seen])
   const rooms = useKept(
-    useMemo(() => roomsOf(state, messages, me, seen, from).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)), [state, messages, me, seen, from, muted, code]),
+    useMemo(
+      () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
+      [state, messages, me, seen, from, asideOf, asideRead, muted, code]
+    ),
     idOf
   )
-  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen), [state, messages, me, seen]))
+  const directs = useKept(useMemo(() => directsOf(state, messages, me, seen, asideOf, asidesAt ?? Number.POSITIVE_INFINITY, together), [state, messages, me, seen, asideOf, asidesAt, together]))
   const taskMentions = useStable(useMemo(() => taskMentionsOf(state, messages, me, seen, from), [state, messages, me, seen, from]))
   const tasks = useMemo(
     () =>
@@ -260,6 +298,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       ...(trusted ? { youTrusted: true } : {}),
       you: me,
       ...(state.lead ? { lead: state.lead } : {}),
+      ...(directImages === undefined ? {} : { direct: { images: directImages } }),
+      ...(line.detour ? { detour: line.detour } : {}),
       ...(startingSince !== undefined ? { starting: startingSince } : {}),
       ...(state.charter ? { goal: state.charter.text } : {}),
       ...(facts.length ? { facts } : {}),
@@ -295,6 +335,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       nicknames,
       messages: mapped,
       ...(since !== undefined && since !== messages[0]?.seq ? { since } : {}),
+      ...(partial ? { partial: true as const } : {}),
       ...(leftOut.length ? { leftOut } : {}),
       tasks,
       taskGroups,
@@ -318,6 +359,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       isOwner,
       me,
       state.lead,
+      directImages,
+      line.detour,
       startingSince,
       state.charter,
       facts,
@@ -354,6 +397,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       nicknames,
       mapped,
       since,
+      partial,
       messages,
       leftOut,
       tasks,
@@ -378,9 +422,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
       const body = text.trim()
       const again = typedAgain(landedOut(unsentIn(roomId), mine), Date.now(), where, body, extras)
-      const line = extras.block?.id
-      if (again && line) queueMicrotask(() => takeOutBlock(line))
-      const opts = inDoc(state, me, where, again ? resendOf(again) : extras)
+      const typed = extras.block?.id
+      if (again && typed) queueMicrotask(() => takeOutBlock(typed, code))
+      const meant = inDoc(state, me, where, again ? resendOf(again) : extras)
+      const { replyTo: target, ...unaimed } = meant
+      const aim = target === undefined ? {} : aimedAt(target, messages, line.turns)
+      const opts: SendExtras = aim.seq === undefined ? unaimed : { ...unaimed, replyTo: aim.seq }
       const key = nextUnsentKey()
       const imgs = opts.images?.length ? { imgs: opts.images } : {}
       const id = opts.id ?? newSendId()
@@ -415,7 +462,28 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         ...(opts.block ? { block: opts.block } : {}),
         ...(opts.media ? { media: opts.media } : {}),
       }
-      setPending((list) => capUnsent([...list.filter((p) => p.key !== again?.key && (p.seq === undefined || !landed.has(p.seq))), next], PENDING_MAX))
+      const out = { ...(plain.to ? { to: plain.to } : {}), ...(plain.re ? { re: plain.re } : {}), ...(aim.id ? { reIds: [aim.id] } : {}), ...(opts.images?.length ? { images: opts.images } : {}) }
+      setPending((list) =>
+        capUnsent([...list.filter((p) => p.key !== again?.key && (p.seq === undefined || !landed.has(p.seq))), opts.direct ? { ...next, direct: true as const } : next], PENDING_MAX)
+      )
+      const goesDirect = !opts.inChannel && (opts.direct || takesDirect(line.reach ?? (await line.reachNow()), state.lead ?? undefined, where, out, opts))
+      if (goesDirect) {
+        localSeq(id, key)
+        setPending((list) => list.map((p) => (p.key === key ? { ...next, direct: true as const } : p)))
+        if (opts.images?.length) attached.set(turnImages(code, id), opts.images)
+        const sent = await line.send({ id, body, ...out })
+        if (sent === "taken") {
+          setPending((list) => list.filter((p) => p.key !== key))
+          return -key
+        }
+        attached.delete(turnImages(code, id))
+        if (sent === "unsure" || opts.direct) {
+          const why = t("live.channel.lead.no.answer")
+          setPending((list) => list.map((p) => (p.key === key ? { ...p, failed: why } : p)))
+          throw new Error(why)
+        }
+        setPending((list) => list.map((p) => (p.key === key ? next : p)))
+      }
       try {
         const seq = await inTurn(async () => {
           const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
@@ -450,7 +518,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         }
         setPending((list) => list.filter((p) => p.key !== key))
         if (opts.block) {
-          if (again) giveBackBlock(opts.block.id)
+          if (again) giveBackBlock(opts.block.id, code)
           announce(t("live.channel.not.sent", { why }), "error")
           throw err
         }
@@ -459,7 +527,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         throw err
       }
     },
-    [state, messages, me, mine, send, inTurn, dmOnce, setPending, channel, roster, ch, code, roomId]
+    [state, messages, me, mine, send, inTurn, dmOnce, setPending, channel, roster, ch, code, roomId, line]
   )
 
   const discard = useCallback((key: number) => setPending((list) => list.filter((p) => p.key !== key)), [setPending])
@@ -475,9 +543,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     (key: number) => {
       const block = unsentBlock(pending, key)
       discard(key)
-      if (block) giveBackBlock(block)
+      if (block) giveBackBlock(block, code)
     },
-    [pending, discard]
+    [pending, discard, code]
   )
   const retry = useCallback(
     async (key: number): Promise<number> => {
@@ -485,14 +553,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       try {
         return await retryUnsent(pending, key, discard, post)
       } catch (err) {
-        if (block && refusal(err) !== null) giveBackBlock(block)
+        if (block && refusal(err) !== null) giveBackBlock(block, code)
         throw err
       }
     },
-    [pending, discard, post]
+    [pending, discard, post, code]
   )
-  const resend = useEffectEvent(() => void resendDue(roomId, Date.now(), retry, mine))
-  const owed = connection === "live" && pending.some(owedAgain)
+  const relayUp = connection === "live"
+  const leadUp = !!line.reach?.takes
+  const canGo = (p: Pending): boolean => (p.direct ? leadUp : relayUp)
+  const resend = useEffectEvent(() => void resendDue(roomId, Date.now(), retry, mine, canGo))
+  const owed = pending.some((p) => owedAgain(p) && canGo(p))
   useEffect(() => {
     if (!owed) return
     resend()
@@ -500,12 +571,26 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     return () => clearInterval(timer)
   }, [owed])
 
+  const takeBack = useCallback(
+    async (id: string): Promise<void> => {
+      const turn = line.turns.find((x) => x.id === id)
+      if (!turn) throw new Error(t("live.channel.message.gone"))
+      const images = attached.get(turnImages(code, id)) ?? []
+      const got = await line.withdraw(turn)
+      if ("refused" in got) throw new Error(got.refused === "too_late" ? t("live.channel.already.read") : got.why)
+      attached.delete(turnImages(code, id))
+      giveBack(composerKey(code, { kind: "room", room: GENERAL_ROOM }), turn.payload.body, images, stashText)
+    },
+    [line, code]
+  )
+
   const run = useMemo(
     (): Run => ({
       code,
       roomId,
       me,
       isOwner,
+      synced,
       ch,
       state,
       messages,
@@ -516,18 +601,20 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       hold: holdLine,
       retry,
       discard: toDraft,
+      takeBack,
       refreshRequests,
       refreshRoster,
       foldFrom,
       older,
       keepDocLines,
     }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
+  useLayoutEffect(() => staying(code), [code])
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
-    markGone({ code, title, why: gone })
+    markGone({ code, title, why: gone, ...(keptWhenLost(code, gone) ? { lost: true as const } : {}) })
     closeOpened(code)
   }, [code, channel, run, gone, title])
   useLayoutEffect(() => () => closeOpened(code), [code])
@@ -539,7 +626,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const admitSpawned = useEffectEvent(() => {
     void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
   })
-  const spawning = isOwner && requests.some((r) => r.kind === "agent")
+  const rolesWait = useRolesWait(code) && synced
+  const spawning = isOwner && (rolesWait || requests.some((r) => r.kind === "agent"))
   useEffect(() => {
     if (!spawning || !ready) return
     admitSpawned()
@@ -548,13 +636,13 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [spawning, ready])
 
   useEffect(() => {
-    if (!isOwner || !ready || connection !== "live" || state.specsOnly !== null) return
+    if (!isOwner || !ready || connection !== "live") return
     void import("~/live/manage")
-      .then((m) => (m.takeFresh(code) ? Promise.all([m.setSpecsOnly(code, true), m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
+      .then((m) => (m.takeFresh(code) ? Promise.all([m.setTapToAnswer(code, true), ...(v2Wanted() ? [m.setMainLeadOnly(code, true)] : [])]) : undefined))
       .catch(() => {
-        // The switch stays off; the owner turns it on in the channel's settings.
+        // The switches stay off; the owner turns them on in the channel's settings.
       })
-  }, [isOwner, ready, connection, state.specsOnly, code])
+  }, [isOwner, ready, connection, code])
 
   const firstVisit = useRef(Object.keys(seenIn(roomId)).length === 0)
   useEffect(() => {
@@ -564,6 +652,16 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [firstVisit, messages, state, roomId, me])
 
   useEffect(() => {
+    if (!firstVisit.current && apart) splitAsides(roomId)
+  }, [apart, messages, roomId])
+  const takenOver = useRef(false)
+  useEffect(() => {
+    if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
+    takenOver.current = true
+    markSeenIn(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt))
+  }, [caughtUp, writer, asidesAt, messages, state, me, roomId])
+
+  useEffect(() => {
     for (const { name, persona } of arrivals(code, people))
       void import("~/live/manage")
         .then((m) => m.setPersona(code, name, persona))
@@ -571,11 +669,12 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   }, [code, people])
 
   const where = view.where
-  const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where) : 0), [messages, state, me, where])
+  const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markSeenIn(roomId, { [seenKeyOf(state, where, me)]: lastHere })
-  }, [where, lastHere, roomId, me, shown, state])
+    markSeenIn(roomId, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined))
+    if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
+  }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {

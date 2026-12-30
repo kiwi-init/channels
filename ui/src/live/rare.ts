@@ -1,5 +1,5 @@
+import { cutText, wholeText } from "@kiwi/core/whole-text.ts"
 import "~/i18n/en/live-later"
-import { memberName } from "@kiwi/app/format.ts"
 import {
   ANYONE,
   approveTask as approving,
@@ -28,6 +28,7 @@ import { t } from "~/i18n/i18n"
 import { Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
 import { ownPrefs, setPrefs } from "~/live/prefs"
+import { nameIn } from "~/live/map"
 import { muteKey } from "~/live/mute"
 import { unlessChanged, unlessRefused } from "~/live/decide"
 import { event, memberOf, need, owner } from "~/live/run"
@@ -58,7 +59,7 @@ export async function askCompact(code: string): Promise<void> {
   const run = need(code)
   const lead = run.state.lead && run.state.lead !== run.me ? run.state.lead : null
   await run.send(SENT.compactAsk, lead ? { to: [lead], kind: "ask" } : { kind: "ask" })
-  announce(lead ? t("live.rare.asked.summary", { name: memberName(run.state.members.get(lead), lead) }) : t("live.rare.asked.agents.summary"))
+  announce(lead ? t("live.rare.asked.summary", { name: nameIn(run.state, lead) }) : t("live.rare.asked.agents.summary"))
 }
 
 export async function cancelTask(code: string, id: number, why: string, on: OnScreen | undefined): Promise<void> {
@@ -83,9 +84,9 @@ export async function editTask(code: string, id: number, change: { title?: strin
   const run = need(code)
   const task = run.state.tasks.get(id)
   if (!task) throw new Error(t("live.run.no.task", { id: taskId(id) }))
-  const title = change.title?.trim().slice(0, TASK_TITLE_MAX_LENGTH)
+  const title = wholeText(cutText(change.title?.trim() ?? "", TASK_TITLE_MAX_LENGTH))
   if (change.title !== undefined && !title) throw new Error(t("live.run.task.needs.title"))
-  const detail = change.detail?.trim()
+  const detail = change.detail === undefined ? undefined : wholeText(change.detail.trim())
   if (detail && detail.length > TASK_BODY_MAX_LENGTH) throw new Error(t("live.rare.body.too.long", { max: String(TASK_BODY_MAX_LENGTH) }))
   const renamed = title && title !== task.title ? { title } : {}
   const rewritten = detail !== undefined && detail !== (task.detail ?? "") ? { detail } : {}
@@ -119,7 +120,7 @@ export async function setReviewer(code: string, id: number, reviewer: string): P
 
 export async function nameGoal(code: string, ask: number, name: string | null): Promise<void> {
   const run = need(code)
-  const clean = name?.trim().slice(0, MAX_GOAL_NAME) || null
+  const clean = cutText(name?.trim() ?? "", MAX_GOAL_NAME) || null
   await event(run, clean ? `named the goal of #${ask}: ${clean}` : `#${ask}'s goal unnamed`, { op: "ask.name", ask, name: clean })
 }
 
@@ -127,14 +128,14 @@ export async function newSpec(code: string, words: string, text: string): Promis
   const run = plainly(() => need(code))
   const said = words.trim()
   if (!said) throw new Plain(t("live.rare.say.what"))
-  const ask = await run.post({ kind: "room", room: GENERAL_ROOM }, said, {})
+  const ask = await run.post({ kind: "room", room: GENERAL_ROOM }, said, { inChannel: true })
   await writeSpec(code, ask, text.trim() || `# ${said.split("\n")[0]!.slice(0, 120)}`)
   return ask
 }
 
 export async function writeSpec(code: string, ask: number, text: string): Promise<void> {
   const run = need(code)
-  const clean = text.trim()
+  const clean = wholeText(text.trim())
   if (!clean) throw new Error(t("live.rare.spec.empty"))
   if (clean.length > MAX_SPEC) throw new Error(t("live.rare.spec.too.long", { max: String(MAX_SPEC) }))
   if (run.state.specs.get(ask)?.text.trim() === clean) return
@@ -146,13 +147,14 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
   const spec = run.state.specs.get(ask)
   if (!spec) throw new Error(t("live.rare.no.spec", { ask: String(ask) }))
   if (spec.v !== v) throw new Error(t("live.rare.spec.changed"))
+  if (spec.approved?.v === v) return
   await event(run, `approved the spec of #${ask}`, { op: "spec.approve", ask, v })
   announce(t("live.rare.approved"))
 }
 
 export async function judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", note?: string): Promise<void> {
   const run = need(code)
-  const clean = note?.trim().slice(0, MAX_SPEC_NOTE)
+  const clean = cutText(note?.trim() ?? "", MAX_SPEC_NOTE)
   if (verdict === "back" && !clean) throw new Error(t("live.rare.say.missing"))
   await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, { op: "spec.result", ask, verdict, ...(clean ? { note: clean } : {}) })
   announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))

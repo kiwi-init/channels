@@ -7,6 +7,7 @@ use crate::hooks::config::{self as cfgf, Binding, Config};
 use crate::hooks::here::{self, Here};
 use crate::hooks::marks::encode_uri_component;
 use crate::hooks::procs::{self, Env, Tree};
+use crate::hooks::seats::rejoin::{self, LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,7 @@ const HEARD_KEEP: usize = 400;
 pub enum Use {
     Acts,
     Reads,
+    Looks,
 }
 
 fn heard_file(home: &Path, session: &str) -> PathBuf {
@@ -50,6 +52,7 @@ pub fn note_heard(home: &Path, session: Option<&str>, alias: &str, agent: &str, 
     if seqs.is_empty() {
         return;
     }
+    let _writing = crate::hooks::prune::writing();
     let mut kept = read_heard(home, session);
     kept.extend(
         seqs.iter()
@@ -180,9 +183,12 @@ fn heard_seq(a: &Ask) -> Option<i64> {
     (seq >= 1).then_some(seq)
 }
 
-/// context.ts session(): the seat's channel alias and agent name, or the text to die with.
-pub fn resolve(home: &Path, a: &Ask) -> Result<(String, String), String> {
-    let cfg = cfgf::load(home)?;
+fn with_caller<T>(
+    home: &Path,
+    a: &Ask,
+    listeners: Vec<seats::Listener>,
+    look: impl FnOnce(&Ctx, &Here) -> T,
+) -> T {
     let env: Env = a
         .env
         .iter()
@@ -207,18 +213,70 @@ pub fn resolve(home: &Path, a: &Ask) -> Result<(String, String), String> {
         env: &env,
         tree: &tree,
         cwd: a.cwd,
-        listeners: crate::hooks::file_listeners(home, &system),
+        listeners: crate::hooks::file_listeners(home, &system)
+            .into_iter()
+            .chain(listeners)
+            .collect(),
         now: cfgf::now_ms(),
     };
-    let alias = channel_alias(&ctx, &cfg, &who, a)?;
-    let name = agent_name(&ctx, &cfg, &who, a, &alias)?;
+    look(&ctx, &who)
+}
+
+pub struct Moved {
+    pub alias: String,
+    pub session: Option<String>,
+    pub rejoin: Option<Rejoin>,
+    pub legacy: Option<LegacySeat>,
+}
+
+pub enum NotMoved {
+    NoChannel { why: String, left: Vec<LeftSeat> },
+    Refused(String),
+    Failed(String),
+}
+
+pub fn move_seat(home: &Path, a: &Ask, listeners: Vec<seats::Listener>) -> Result<Moved, NotMoved> {
+    with_caller(home, a, listeners, |ctx, who| {
+        let named = word(a.args, &["as"]).or_else(|| word(a.env, &["CHANNELS_AS", "KIWI_AS"]));
+        let from = a.cwd.to_string_lossy();
+        let alias = cfgf::load(home)
+            .and_then(|cfg| channel_alias(ctx, &cfg, who, a))
+            .map_err(|why| NotMoved::NoChannel {
+                why,
+                left: rejoin::legacy_rejoins(ctx, &from, who, named),
+            })?;
+        let rejoin = rejoin::rejoin_seat(ctx, &from, &alias, named, who);
+        if let Some(Rejoin::Refused(why)) = rejoin {
+            return Err(NotMoved::Refused(why));
+        }
+        let legacy = rejoin::upgrade_legacy_seat(ctx, &from, &alias, named, who)
+            .map_err(NotMoved::Failed)?;
+        Ok(Moved {
+            alias,
+            session: here::real_session(who).map(str::to_string),
+            rejoin,
+            legacy,
+        })
+    })
+}
+
+/// context.ts session(): the seat's channel alias and agent name, or the text to die with.
+pub fn resolve(home: &Path, a: &Ask) -> Result<(String, String), String> {
+    with_caller(home, a, vec![], |ctx, who| resolve_as(ctx, who, a))
+}
+
+fn resolve_as(ctx: &Ctx, who: &Here, a: &Ask) -> Result<(String, String), String> {
+    let home = ctx.home;
+    let cfg = cfgf::load(home)?;
+    let alias = channel_alias(ctx, &cfg, who, a)?;
+    let name = agent_name(ctx, &cfg, who, a, &alias)?;
     // `kiwi seat …` (seat.ts) names the seat with channelAlias and agentName alone: it is how a
     // loop holds, binds and releases one, so a held seat isn't refused here.
     let path: Vec<&str> = a.path.iter().map(String::as_str).collect();
     if matches!(path.as_slice(), ["seat", ..] | ["agent", "seat", ..]) {
         return Ok((alias, name));
     }
-    if seats::seat_held_away(&cfg, &alias, &name, &ctx) {
+    if seats::seat_held_away(&cfg, &alias, &name, ctx) {
         return Err(held_text(&alias, &name));
     }
     if let Some(room) = room_of(&cfg, &alias)
@@ -233,6 +291,7 @@ fn claim(u: Use) -> Claim {
     match u {
         Use::Acts => Claim::Yes,
         Use::Reads => Claim::Own,
+        Use::Looks => Claim::Look,
     }
 }
 

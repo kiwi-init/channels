@@ -22,6 +22,17 @@ pub struct Saved {
     pub updated_at: i64,
 }
 
+pub fn data_dir(env: &Env) -> PathBuf {
+    let said = |k: &str| files::var(env, k).map(str::trim).filter(|v| !v.is_empty());
+    if let Some(dir) = said("MINIMAX_DATA_DIR").or_else(|| said("MAVIS_DATA_DIR")) {
+        return PathBuf::from(dir);
+    }
+    let folder = said("MAVIS_PROFILE")
+        .filter(|p| crate::joined_activity::session_id(p))
+        .map_or(".minimax".to_owned(), |p| format!(".minimax-{p}"));
+    files::home_of(env).join(folder)
+}
+
 fn is_id(id: &str) -> bool {
     id.strip_prefix("mvs_").is_some_and(|hex| {
         hex.len() == 32
@@ -41,7 +52,7 @@ fn session_of_log(target: &str) -> Option<Session> {
     })
 }
 
-fn session_of(pid: u32) -> Option<Session> {
+pub fn session_of(pid: u32) -> Option<Session> {
     if !cfg!(target_os = "linux") {
         return None;
     }

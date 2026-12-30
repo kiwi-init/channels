@@ -5,7 +5,9 @@ use std::io::Read;
 
 use kiwi_core::ChannelState;
 use kiwi_core::wire::Message;
-use serde_json::Value;
+use kiwi_proto::event::KNOWN_OPS;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn cases() -> Vec<Value> {
     let gz = include_bytes!("../vectors/fold.json.gz");
@@ -307,6 +309,322 @@ fn folded_steps_on_like_fold() {
         eprintln!("  {b}");
     }
     assert!(bad.is_empty(), "{} folded cases differ", bad.len());
+}
+
+#[derive(Default)]
+struct Continued {
+    alone: BTreeMap<String, usize>,
+    on_a_base: BTreeMap<String, usize>,
+    in_full: usize,
+    bad: Vec<String>,
+}
+
+fn kind_of(m: &Message) -> String {
+    let ev = m.ev.as_ref().or(m.newer.as_ref());
+    let op = ev.and_then(|ev| ev.get("op")?.as_str());
+    op.filter(|_| m.kind == "event")
+        .unwrap_or(&m.kind)
+        .to_owned()
+}
+
+fn rare_kinds_between_everyday_ones() -> Value {
+    let sealed = json!({ "iv": "AAAA", "ct": "BBBB" });
+    let seal =
+        |id: &str| json!({ "op": "room.seal", "id": id, "n": 1, "keys": ["k"], "meta": sealed });
+    let rare = [
+        ("jon", json!({ "op": "quiet.set", "minutes": 90 })),
+        ("bob", seal("r_bob00000")),
+        ("jon", json!({ "op": "main.lead.set", "on": true })),
+        ("jon", seal("r_jon00000")),
+        (
+            "bob",
+            json!({ "op": "room.msg", "room": "r_bob00000", "n": 1, "iv": "AAAA", "ct": "BBBB" }),
+        ),
+        ("jon", json!({ "op": "merges.set", "by": "agents" })),
+        ("bob", json!({ "op": "devices", "links": [] })),
+        ("bob", json!({ "op": "later.kind", "of": "a newer build" })),
+    ];
+    let mut messages = Vec::new();
+    for round in 0..2 {
+        for (k, (from, ev)) in rare.iter().enumerate() {
+            let everyday = [
+                json!({ "op": "turn", "session": "s1", "at": 100 * round + k }),
+                json!({ "op": "lease.take", "name": format!("lock{k}"), "ttl": 60_000 }),
+                json!({ "op": "task.add", "title": format!("task {round} {k}"), "owner": "bob" }),
+                json!({ "op": "lease.free", "name": format!("lock{k}") }),
+            ];
+            for (from, ev) in
+                std::iter::once((*from, ev)).chain(everyday.iter().map(|ev| ("bob", ev)))
+            {
+                let seq = messages.len() + 1;
+                let known = ev["op"].as_str().is_some_and(|op| KNOWN_OPS.contains(&op));
+                let key = if known { "ev" } else { "newer" };
+                messages.push(json!({
+                    "v": 1, "id": format!("m{seq}"), "seq": seq, "from": from, "pk": from, "sigOk": true,
+                    "kind": "event", "body": "", (key): ev, "ts": seq * 1_000, "rts": seq * 1_000,
+                }));
+            }
+        }
+    }
+    json!({
+        "test": "rare kinds",
+        "messages": messages,
+        "now": 500_000,
+        "roster": [
+            { "name": "jon", "pk": "jon", "owner": true, "at": 1, "active": true, "kind": "human" },
+            { "name": "bob", "pk": "bob", "owner": false, "at": 1, "active": true, "kind": "agent" },
+        ],
+    })
+}
+
+fn an_answer_that_stops_counting_while_time_passes() -> Value {
+    let said = [
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "task.add", "title": "paint", "owner": "bob" } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "task.update", "task": 1, "state": "doing" } }),
+        ),
+        (
+            "cat",
+            json!({ "kind": "event", "ev": { "op": "lease.take", "name": "brush", "ttl": 60_000 } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "event", "ev": { "op": "lease.take", "name": "brush", "ttl": 60_000, "task": 1 } }),
+        ),
+        (
+            "bob",
+            json!({ "kind": "blocking", "body": "which colour?", "to": ["jon"], "esc": true, "holds": [1] }),
+        ),
+        ("kim", json!({ "kind": "msg", "body": "green", "re": [5] })),
+        (
+            "jon",
+            json!({ "kind": "event", "ev": { "op": "member.gone", "member": "kim", "pk": "kim" } }),
+        ),
+    ];
+    let messages: Vec<Value> = said
+        .into_iter()
+        .zip(1..)
+        .map(|((from, mut m), seq)| {
+            let rest = json!({ "v": 1, "id": format!("m{seq}"), "seq": seq, "from": from, "pk": from, "sigOk": true, "ts": seq * 1_000, "rts": seq * 1_000 });
+            let all = m.as_object_mut().unwrap();
+            all.extend(rest.as_object().unwrap().clone());
+            all.entry("body").or_insert(json!(""));
+            m
+        })
+        .collect();
+    let member = |name: &str, kind: &str| json!({ "name": name, "pk": name, "owner": name == "jon", "at": 1, "active": true, "kind": kind });
+    let mut kim = member("kim", "human");
+    kim["answersDecisions"] = json!(true);
+    json!({
+        "test": "an answer that stops counting",
+        "messages": messages,
+        "now": 8_000,
+        "roster": [member("jon", "human"), kim, member("bob", "agent"), member("cat", "agent")],
+    })
+}
+
+fn continued_like_full(cases: &[(usize, &Value)]) -> Continued {
+    use kiwi_core::state::fold::fold_with_base;
+    use kiwi_core::state::fold_on::OpenFold;
+    use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
+    let mut out = Continued::default();
+    for (i, c) in cases {
+        let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+        let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+        let rooms: Option<RoomsFloor> = serde_json::from_value(c["roomsFloor"].clone())
+            .ok()
+            .flatten();
+        let guard: Option<GuardFloor> = serde_json::from_value(c["guardFloor"].clone())
+            .ok()
+            .flatten();
+        let end = c["now"].as_i64().unwrap();
+        let (rooms, guard) = (rooms.as_ref(), guard.as_ref());
+        let half = messages.len() / 2;
+        let mut kept: Option<FoldBase> = None;
+        let mut keep = |b| kept = Some(b);
+        fold_with_base(
+            &messages[..half],
+            &roster,
+            end,
+            rooms,
+            guard,
+            None,
+            Some(&mut keep),
+        );
+        for (from, base, at_once) in [
+            (0, None, 1),
+            (0, None, 3),
+            (half, kept.as_ref(), 1),
+            (half, kept.as_ref(), 3),
+        ] {
+            let log = &messages[from..];
+            let (mut open, _) = OpenFold::start(&[], &roster, 0, rooms, guard, base);
+            let mut had = 0;
+            for batch in log.chunks(at_once) {
+                had += batch.len();
+                let now = match batch.last() {
+                    Some(m) if had < log.len() => m.rts.unwrap_or(m.ts),
+                    _ => end,
+                };
+                let state = match open.step(batch, now) {
+                    Some(next) => {
+                        let kinds = match base {
+                            Some(_) => &mut out.on_a_base,
+                            None => &mut out.alone,
+                        };
+                        for m in batch {
+                            *kinds.entry(kind_of(m)).or_default() += 1;
+                        }
+                        next
+                    }
+                    None => {
+                        out.in_full += 1;
+                        let (fresh, state) =
+                            OpenFold::start(&log[..had], &roster, now, rooms, guard, base);
+                        open = fresh;
+                        state
+                    }
+                };
+                let whole = fold_with_base(&log[..had], &roster, now, rooms, guard, base, None);
+                if state != whole {
+                    let test = c["test"].as_str().unwrap_or("?");
+                    let mut diffs = Vec::new();
+                    first_diff(
+                        "",
+                        &serde_json::to_value(&state).unwrap(),
+                        &serde_json::to_value(&whole).unwrap(),
+                        &mut diffs,
+                    );
+                    let kinds: Vec<_> = batch.iter().map(kind_of).collect();
+                    out.bad.push(format!(
+                        "#{i} {test}, {had} from {from}, {kinds:?}: {}",
+                        diffs.join(" | ")
+                    ));
+                    break;
+                }
+            }
+            for later in [30_000, 90_000, 3_600_000, 200_000_000, 60_000, 0] {
+                let now = end + later;
+                let state = open.step(&[], now).unwrap();
+                if state != fold_with_base(log, &roster, now, rooms, guard, base, None) {
+                    let test = c["test"].as_str().unwrap_or("?");
+                    out.bad
+                        .push(format!("#{i} {test}, {later} ms later, from {from}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_continued_state_equals_the_full_fold_for_every_kind() {
+    let mut cases = cases();
+    cases.push(rare_kinds_between_everyday_ones());
+    cases.push(an_answer_that_stops_counting_while_time_passes());
+    let mut parts: Vec<Vec<(usize, &Value)>> = vec![Vec::new(); 4];
+    for (i, c) in cases.iter().enumerate() {
+        parts[i % 4].push((i, c));
+    }
+    let done: Vec<Continued> = std::thread::scope(|scope| {
+        let running: Vec<_> = parts
+            .iter()
+            .map(|part| scope.spawn(|| continued_like_full(part)))
+            .collect();
+        running.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let bad: Vec<&String> = done.iter().flat_map(|d| &d.bad).collect();
+    let in_full: usize = done.iter().map(|d| d.in_full).sum();
+    let total = |pick: fn(&Continued) -> &BTreeMap<String, usize>| {
+        done.iter()
+            .flat_map(pick)
+            .fold(BTreeMap::<&str, usize>::new(), |mut all, (kind, n)| {
+                *all.entry(kind).or_default() += n;
+                all
+            })
+    };
+    let (alone, on_a_base) = (total(|d| &d.alone), total(|d| &d.on_a_base));
+    eprintln!("continued: {alone:?}\non a base: {on_a_base:?}\n{in_full} in full");
+    assert!(
+        bad.is_empty(),
+        "{} differ: {:#?}",
+        bad.len(),
+        &bad[..bad.len().min(12)]
+    );
+    let told = ["scope.set", "power.set"];
+    assert!(told.iter().all(|k| !alone.contains_key(k)));
+    let every = KNOWN_OPS
+        .iter()
+        .chain(&["msg", "ask", "blocking", "later.kind"]);
+    let kinds = || every.clone().filter(|k| !told.contains(k));
+    let never: Vec<_> = kinds().filter(|k| !alone.contains_key(**k)).collect();
+    let never_on_a_base: Vec<_> = kinds().filter(|k| !on_a_base.contains_key(**k)).collect();
+    assert!(
+        never.is_empty() && never_on_a_base.is_empty(),
+        "no case continues {never:?}, nor on a base {never_on_a_base:?}"
+    );
+}
+
+#[test]
+fn a_base_that_still_holds_deleted_words_loses_them() {
+    use kiwi_core::state::fold::fold_with_base;
+    use kiwi_core::state::types::{DutyNote, FoldBase, Roster};
+    let (mut heads, mut answers, mut rooms) = (0, 0, 0);
+    for c in cases()
+        .iter()
+        .filter(|c| c["test"] == "deleted-words.test.ts")
+    {
+        let messages: Vec<Message> = serde_json::from_value(c["messages"].clone()).unwrap();
+        let roster: Roster = serde_json::from_value(c["roster"].clone()).unwrap();
+        let mut base: FoldBase = serde_json::from_value(c["base"].clone()).unwrap();
+        let gone: Vec<i64> = base.deleted.iter().map(|(seq, _)| *seq).collect();
+        for h in base.ask_heads.iter_mut().flatten() {
+            if gone.contains(&h.id) {
+                h.words = "code 4711".into();
+                heads += 1;
+            }
+        }
+        for n in base
+            .off_duty
+            .iter_mut()
+            .flatten()
+            .flat_map(|o| &mut o.notes)
+        {
+            if let DutyNote::Answer { seq, said, .. } = n
+                && gone.contains(seq)
+            {
+                *said = "code 4711".into();
+                answers += 1;
+            }
+        }
+        for r in &mut base.rooms {
+            if r.spec.is_some_and(|ask| gone.contains(&ask)) {
+                r.name = "paint-code-4711".into();
+                rooms += 1;
+            }
+        }
+        let state = fold_with_base(
+            &messages[messages.len() / 2..],
+            &roster,
+            c["now"].as_i64().unwrap(),
+            None,
+            None,
+            Some(&base),
+            None,
+        );
+        let got = serde_json::to_value(state).unwrap();
+        assert_eq!(got["askHeads"], c["state"]["askHeads"]);
+        assert_eq!(got["rooms"], c["state"]["rooms"]);
+        assert_eq!(got["offDuty"], c["state"]["offDuty"]);
+    }
+    assert!(
+        heads > 0 && answers > 0 && rooms > 0,
+        "{heads} heads, {answers} answers, {rooms} rooms"
+    );
 }
 
 /// The base a fold hands to `keep` is the one TypeScript hands over, and a fold that

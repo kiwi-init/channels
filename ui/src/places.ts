@@ -18,9 +18,11 @@ const WRITE_MS = 500
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x)
 
+export const isSpecRoom = (id: string): boolean => /^spec:\d+$/.test(id)
+
 export function whereOf(x: unknown): Where | null {
   if (!isRecord(x)) return null
-  if (x.kind === "room" && typeof x.room === "string" && x.room) return { kind: "room", room: x.room }
+  if (x.kind === "room" && typeof x.room === "string" && x.room) return { kind: "room", room: isSpecRoom(x.room) ? "general" : x.room }
   if (x.kind === "dm" && typeof x.with === "string" && x.with) return { kind: "dm", with: x.with }
   if (x.kind === "task" && typeof x.task === "number" && Number.isSafeInteger(x.task)) return { kind: "task", task: x.task }
   const b = x.between

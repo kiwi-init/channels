@@ -6,17 +6,21 @@
 //! Owner: the daemon thread. Contract: see rust/README.md.
 
 pub mod agent;
+mod agent_session;
 #[cfg(all(test, unix))]
 mod blocked_config;
 mod builtin;
 pub use builtin::{Launch, Tree, end_agent, launch};
 mod admitter;
+mod claude_bg;
 mod clock;
 pub mod cmds;
 pub mod codex_queue;
+mod device_lists;
 pub mod devices;
 pub mod doc_follow;
 pub mod doc_wakes;
+mod harness_model;
 pub mod harness_path;
 mod home;
 pub mod hooks;
@@ -29,6 +33,8 @@ pub mod kits;
 pub mod live;
 pub mod lock;
 pub mod loops;
+mod machine_inbox;
+mod machine_line;
 mod mcode;
 pub mod minisign;
 mod mux;
@@ -41,14 +47,23 @@ pub mod rekey;
 #[cfg(test)]
 mod rekey_tests;
 pub mod relay;
+mod remote;
+mod remote_ask;
+mod remote_lead;
 pub mod runner_live;
+pub mod said;
+mod seat_turns;
 pub mod seat_wake;
 pub mod session;
 pub mod sock;
 pub mod store;
 pub mod supervised;
+mod turn_reason;
+mod waits;
 pub mod wake_log;
 mod wake_pane;
+#[cfg(windows)]
+mod win;
 pub mod worktree;
 
 use agent::{AgentHandle, Harness, NoHarness};
@@ -134,6 +149,11 @@ pub struct Shared {
     /// When the seats were last synced from config.json (ms), for `sync_seats_soon`.
     seats_synced: Mutex<i64>,
     pub(crate) inflight: inflight::InFlight,
+    pub(crate) turns: seat_turns::SeatTurns,
+    pub(crate) device_marks: device_lists::Marks,
+    pub(crate) said: said::State,
+    pub(crate) remote_gate: tokio::sync::Mutex<()>,
+    remote_link: std::sync::atomic::AtomicBool,
     stop_tx: watch::Sender<bool>,
     me: std::sync::Weak<Shared>,
 }
@@ -161,20 +181,24 @@ impl live::Peek for SeatPeek {
 }
 
 impl Shared {
+    pub(crate) fn access(&self, alias: &str, agent: &str) -> Option<session::history::Access> {
+        let cfg = crate::hooks::config::load(&self.home).ok()?;
+        let ch = crate::hooks::config::channel(&cfg, alias)?;
+        let id = crate::keys::ProtoKeys {
+            home: self.home.clone(),
+        }
+        .identity(ch.get("roomId")?.as_str()?, agent)?;
+        session::history::Access::from_channel(ch, id)
+    }
+
     /// The seat's session in the daemon, opened from config.json and its key on first use.
     pub fn session(&self, alias: &str, agent: &str) -> Option<crate::SeatSession> {
         let key = (alias.to_string(), agent.to_string());
         if let Some(s) = self.sessions.lock().unwrap().get(&key) {
             return Some(s.clone());
         }
-        let cfg = crate::hooks::config::load(&self.home).ok()?;
-        let ch = crate::hooks::config::channel(&cfg, alias)?.clone();
-        let room = ch.get("roomId")?.as_str()?.to_string();
-        let id = crate::keys::ProtoKeys {
-            home: self.home.clone(),
-        }
-        .identity(&room, agent)?;
-        let access = crate::session::history::Access::from_channel(&ch, id)?;
+        let access = self.access(alias, agent)?;
+        let room = access.room.clone();
         let mut session = crate::session::state::Session::new(alias, self.home.clone(), access);
         session.live = Some(Box::new(SeatPeek {
             shared: self.me.clone(),
@@ -182,7 +206,14 @@ impl Shared {
             agent: agent.to_string(),
             room,
         }));
-        let s = Arc::new(tokio::sync::Mutex::new(session));
+        let s = Arc::new_cyclic(|seat| {
+            session.reached_by(session::behind::Way {
+                seat: seat.clone(),
+                shared: self.me.clone(),
+                patience: session::behind::ANSWER_WAIT,
+            });
+            tokio::sync::Mutex::new(session)
+        });
         Some(
             self.sessions
                 .lock()
@@ -191,6 +222,40 @@ impl Shared {
                 .or_insert(s)
                 .clone(),
         )
+    }
+
+    pub(crate) fn rest_sessions(&self) {
+        let seats: Vec<SeatSession> = self.sessions.lock().unwrap().values().cloned().collect();
+        let mut ended: BTreeMap<String, (i64, Vec<String>)> = BTreeMap::new();
+        for seat in &seats {
+            if let Ok(s) = seat.try_lock() {
+                let (room, newest) = s.ended();
+                let known = ended.entry(room.to_owned()).or_default();
+                if newest.0 > known.0 {
+                    *known = newest.clone();
+                }
+            }
+        }
+        for seat in seats {
+            if let Ok(mut s) = seat.try_lock() {
+                let over = ended.get(s.ended().0);
+                let over = over.is_some_and(|(_, all)| all.iter().any(|name| name == s.me()));
+                s.rest(&self.store, over);
+            }
+        }
+    }
+
+    pub(crate) fn remote_online(&self, on: bool) {
+        self.remote_link
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn remote_is_online(&self) -> bool {
+        self.remote_link.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        *self.stop_tx.borrow()
     }
 
     pub fn stop(&self) {
@@ -204,6 +269,13 @@ impl Shared {
             .unwrap()
             .get(&(channel.to_string(), agent.to_string()))
             .cloned()
+    }
+
+    pub fn close_seat(&self, alias: &str, agent: &str) {
+        let key = (alias.to_string(), agent.to_string());
+        self.agents.lock().unwrap().remove(&key);
+        self.sessions.lock().unwrap().remove(&key);
+        let _ = self.store.drop_agent(alias, agent);
     }
 
     /// Start an agent's task from its stored row.
@@ -235,6 +307,11 @@ impl Shared {
             old.tell(agent::Ctl::Replaced);
         }
         self.follow_docs(row, &h);
+        tokio::spawn(device_lists::run(
+            self.me.clone(),
+            row.channel.clone(),
+            h.clone(),
+        ));
         h
     }
 
@@ -391,19 +468,39 @@ impl Shared {
 
     /// Remove agent worktrees no hosted agent uses and nobody touched for `idle_ms`.
     pub async fn sweep(&self, idle_ms: u128) -> worktree::Swept {
-        let live: Vec<PathBuf> = self
-            .agents
+        let live = self.folders_in_use();
+        let root = paths::agents_dir(&self.home);
+        let swept = tokio::task::spawn_blocking(move || {
+            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
+        })
+        .await
+        .unwrap_or_default();
+        for dir in &swept.removed {
+            log(format!("removed the idle agent worktree {}", dir.display()));
+        }
+        swept
+    }
+
+    pub(crate) fn prune_hook_files(&self) {
+        let sessions: Vec<String> = self
+            .held
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(_, l)| l["session"].as_str().map(str::to_string))
+            .collect();
+        let stopping = || *self.stop_tx.borrow();
+        let now = std::time::SystemTime::now();
+        hooks::prune::prune_hook_files(&self.home, now, &sessions, &stopping);
+    }
+
+    pub(crate) fn folders_in_use(&self) -> Vec<PathBuf> {
+        self.agents
             .lock()
             .unwrap()
             .values()
             .map(|a| a.spec.dir.clone())
-            .collect();
-        let root = paths::agents_dir(&self.home);
-        tokio::task::spawn_blocking(move || {
-            worktree::sweep(&root, &live, std::time::SystemTime::now(), idle_ms)
-        })
-        .await
-        .unwrap_or_default()
+            .collect()
     }
 }
 
@@ -413,10 +510,32 @@ pub struct Daemon {
     pub sock: PathBuf,
     stopped: watch::Receiver<bool>,
     _lock: Arc<lock::DaemonLock>,
+    #[cfg(all(test, unix))]
+    clock: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) fn log(line: impl AsRef<str>) {
     eprintln!("{} daemon: {}", store::now_ms(), line.as_ref());
+}
+
+const SLOW_STEP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) async fn timed<T>(
+    say: &(dyn Fn(String) + Sync),
+    step: &str,
+    work: impl Future<Output = T>,
+) -> T {
+    let from = tokio::time::Instant::now();
+    let mut work = Box::pin(work);
+    tokio::select! {
+        biased;
+        done = &mut work => return done,
+        () = tokio::time::sleep(SLOW_STEP) => {}
+    }
+    say(format!("still {step} after {} s", SLOW_STEP.as_secs()));
+    let done = work.await;
+    say(format!("{step} took {:.1} s", from.elapsed().as_secs_f64()));
+    done
 }
 
 impl Daemon {
@@ -457,6 +576,7 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
         }
@@ -489,12 +609,21 @@ impl Daemon {
             started_ms: store::now_ms(),
             seats_synced: Mutex::new(0),
             inflight: inflight::InFlight::default(),
+            turns: seat_turns::SeatTurns::default(),
+            device_marks: device_lists::Marks::default(),
+            said: said::State::default(),
+            remote_gate: tokio::sync::Mutex::default(),
+            remote_link: std::sync::atomic::AtomicBool::default(),
             stop_tx,
         });
+        shared.store.said_lost().map_err(io)?;
         let _ = runners.shared.set(Arc::downgrade(&shared));
         for row in shared.store.agents().map_err(io)? {
             if Path::new(&row.dir).is_dir() {
-                shared.host(&row);
+                let h = shared.host(&row);
+                if h.spec.headless && row.session.is_none() && row.brief.is_some() {
+                    h.tell(agent::Ctl::Brief(String::new().into()));
+                }
             } else {
                 log(format!(
                     "{} in {}: its folder {} is gone, so it stays ended",
@@ -508,25 +637,23 @@ impl Daemon {
             log(format!("opened {seats} seats from config.json"));
         }
         let swept = shared.sweep(worktree::SWEEP_IDLE_MS).await;
-        if !swept.removed.is_empty() {
-            log(format!(
-                "removed {} stale agent worktrees",
-                swept.removed.len()
-            ));
-        }
         for (dir, why) in &swept.kept {
             log(format!("kept {}: {why}", dir.display()));
         }
         let sock = paths::daemon_sock(home);
         listen(shared.clone(), &sock)?;
-        tokio::spawn(clock::run(shared.clone(), lock.clone()));
+        let _clock = tokio::spawn(clock::run(shared.clone(), lock.clone()));
         admitter::spawn(shared.clone());
+        tokio::spawn(said::tend(Arc::downgrade(&shared)));
+        tokio::spawn(machine_inbox::run(Arc::downgrade(&shared)));
         drop(starting);
         Ok(Daemon {
             shared,
             sock,
             stopped,
             _lock: lock,
+            #[cfg(all(test, unix))]
+            clock: Some(_clock),
         })
     }
 

@@ -862,6 +862,8 @@ pub struct AskHead {
     pub words: String,
     pub at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_by: Option<String>,
@@ -1773,4 +1775,6 @@ pub struct FoldBase {
     pub rules: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_only: Option<bool>,
 }

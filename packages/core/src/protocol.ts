@@ -7,7 +7,7 @@
 import { wellFormedArtifact, wellFormedCheck, wellFormedRunId, type CheckArtifact, type CheckAsk } from "./checks.ts";
 import { fieldOf, missed, textWhy, watchMisses } from "./text-limit.ts";
 import { wellFormedStepEdit, wellFormedStepLanded, wellFormedStepSpecs, type StepEdit, type StepLanded, type StepSpec } from "./steps.ts";
-import { DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
+import { DEVICE_BRANCHES_MAX, DEVICE_LIST_MAX, type DeviceLink } from "./devices.ts";
 import { wellFormedSnapshot, type SnapshotFacts } from "./task-snapshot.ts";
 import { isHoldId, isTaskPlace, type TaskPlace } from "./task-place.ts";
 import { cleanPersona, type Persona } from "./personality.ts";
@@ -395,7 +395,7 @@ export type Event =
   /** The goal a person's message #ask stands for, in plain words, as its tasks' header (null: their own words again). The lead, the owner or who asked names it. */
   | { op: "ask.name"; ask: number; name: string | null }
   | { op: "ask.close"; ask: number; why?: string }
-  | { op: "devices"; links: DeviceLink[]; keep?: DeviceKeep }
+  | { op: "devices"; links: DeviceLink[]; branches?: DeviceLink[][]; keep?: DeviceKeep }
   /**
    * A member's reaction to message #seq: one short emoji per member per message, the latest wins, null
    * takes it back. Not news: it's no unread, no notification, no line in a feed. Its body is throwaway
@@ -1114,7 +1114,10 @@ export interface Activity {
   context?: ContextUse;
   harness?: string;
   limit?: string;
+  command?: OwnCommand;
 }
+
+type OwnCommand = { kind: "waits"; what: string } | { kind: "ended"; after: number };
 
 export interface ContextUse {
   used: number;
@@ -1134,6 +1137,20 @@ function contextUse(x: unknown): ContextUse | undefined {
   return used ? { used, ...(window ? { window } : {}) } : undefined;
 }
 
+const COMMAND_LINE = 200;
+const COMMAND_AFTER_MAX = 7 * 24 * 60 * 60_000;
+
+function ownCommand(x: unknown): OwnCommand | undefined {
+  if (!x || typeof x !== "object") return undefined;
+  const r = x as Record<string, unknown>;
+  if (r.kind === "waits") {
+    const what = cleanLine(r.what, COMMAND_LINE).replace(/[\ud800-\udbff]$/, "");
+    return what ? { kind: "waits", what } : undefined;
+  }
+  const after = r.after;
+  return r.kind === "ended" && typeof after === "number" && Number.isSafeInteger(after) && after > 0 && after <= COMMAND_AFTER_MAX ? { kind: "ended", after } : undefined;
+}
+
 /** An activity as someone else said it: only its fields, each short; null when it isn't one. */
 export function cleanActivity(x: unknown): Activity | null {
   if (!x || typeof x !== "object") return null;
@@ -1145,6 +1162,7 @@ export function cleanActivity(x: unknown): Activity | null {
   const context = contextUse(r.context);
   const harness = cleanLine(r.harness, 40);
   const limit = cleanLine(r.limit, LIMIT_LINE);
+  const command = r.state === "idle" ? ownCommand(r.command) : undefined;
   return {
     state: r.state,
     ...(tool ? { tool } : {}),
@@ -1153,6 +1171,7 @@ export function cleanActivity(x: unknown): Activity | null {
     ...(context ? { context } : {}),
     ...(harness ? { harness } : {}),
     ...(limit ? { limit } : {}),
+    ...(command ? { command } : {}),
   };
 }
 
@@ -1222,6 +1241,10 @@ export interface DeviceKeep {
   device: string;
   agents: { pk: string; vouch: string }[];
 }
+
+const isDeviceLinks = (x: unknown): x is DeviceLink[] => Array.isArray(x) && x.length > 0 && x.length <= DEVICE_LIST_MAX && x.every((l: unknown) => !!l && typeof l === "object" && !Array.isArray(l));
+
+const isDeviceBranches = (x: unknown): x is DeviceLink[][] => Array.isArray(x) && x.length > 0 && x.length <= DEVICE_BRANCHES_MAX && x.every(isDeviceLinks);
 
 export function isDeviceKeep(x: unknown): x is DeviceKeep {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false;
@@ -1537,7 +1560,7 @@ function eventCheck(ev: unknown): boolean | null {
         (e.verdict !== "back" || (typeof e.note === "string" && e.note.trim().length > 0))
       );
     case "devices":
-      return Array.isArray(e.links) && e.links.length > 0 && e.links.length <= DEVICE_LIST_MAX && e.links.every((l) => !!l && typeof l === "object" && !Array.isArray(l)) && opt(e.keep, isDeviceKeep);
+      return isDeviceLinks(e.links) && opt(e.branches, isDeviceBranches) && opt(e.keep, isDeviceKeep);
     default:
       return null;
   }

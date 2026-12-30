@@ -1,4 +1,5 @@
 import "~/i18n/en/specs"
+import "~/i18n/en/v2"
 import "~/styles/specs.css"
 
 import type { CSSProperties } from "react"
@@ -6,6 +7,7 @@ import type { CSSProperties } from "react"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { Avatar, cx } from "~/kit/bits"
+import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
 import { ago } from "~/kit/time"
 import type { Channel, Spec, SpecAsk } from "~/model"
@@ -13,8 +15,9 @@ import { useAct } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
-import { boxesOf, commentsOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
+import { boxesOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
+import { holdSpecAction, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
 
 export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
   const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
@@ -27,7 +30,6 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
   const { go } = useAct()
   const line = stageLine(channel, spec)
   const who = workersOf(channel, spec)
-  const said = commentsOf(channel, spec).length
   const open = (part: "spec" | "inside" | "result") => go({ to: "spec", ask: spec.ask, part })
   return (
     <div className={cx("spec-card", `is-${spec.stage}`, spec.changed && "is-changed")}>
@@ -55,7 +57,6 @@ export function SpecCard({ channel, spec }: { channel: Channel; spec: Spec }) {
         <span className="spec-card-meta">
           <span className={line.tone}>{line.word}</span>
           <span>{line.line}</span>
-          {said > 0 && <span className="num">{t("specs.card.comments", { count: said })}</span>}
         </span>
       </button>
     </div>
@@ -68,12 +69,24 @@ const NEED_VERB: Record<SpecAsk["why"], Key> = {
   result: "specs.card.need.result",
 }
 
-export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk }) {
+export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Channel; ask: SpecAsk; tactile?: boolean }) {
   const { actions, go } = useAct()
+  const active = useSpecHold(channel.code, ask.ask)
+  const held = tactile ? active : null
   const spec = channel.specs?.find((s) => s.ask === ask.ask)
   if (!spec) return null
   const by = ask.why === "result" ? (workersOf(channel, spec)[0] ?? tasksOf(channel, spec).at(-1)?.owner ?? spec.edited.by) : spec.edited.by
   const boxes = boxesOf(spec)
+  const approve = () => {
+    const run = () => actions.approveSpec(channel.code, spec.ask, spec.v)
+    if (tactile) holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, run)
+    else run()
+  }
+  const accept = () => {
+    const run = () => actions.judgeSpec(channel.code, spec.ask, "accepted")
+    if (tactile) holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, run)
+    else run()
+  }
   return (
     <article className="needs-card is-open spec-need" aria-label={t("specs.card.need.label", { who: nickname(channel, by), verb: t(NEED_VERB[ask.why]) })}>
       <header className="needs-head">
@@ -93,7 +106,13 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
           <Title value={spec.title} />
         </p>
         <p className="spec-need-words">
-          “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>
+          {spec.words === null ? (
+            <span className="dimmer">{t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}</span>
+          ) : (
+            <>
+              “<Shown value={spec.words} />” <span className="dimmer">· {nickname(channel, spec.by)}</span>
+            </>
+          )}
         </p>
         {boxes.length > 0 && (
           <ul className="spec-boxes is-small">
@@ -108,37 +127,54 @@ export function SpecNeedCard({ channel, ask }: { channel: Channel; ask: SpecAsk 
           </ul>
         )}
       </div>
-      <footer className="needs-foot">
-        {ask.why === "approve" ? (
-          <>
-            <button type="button" className="btn is-primary" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-              {t("specs.card.approve")}
-            </button>
-            <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
-              {t("specs.card.read.and.comment")}
-            </button>
-            <span className="spec-need-hint">{t("specs.card.starts.when.free")}</span>
-          </>
-        ) : ask.why === "changed" ? (
-          <>
-            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
-              {t("specs.card.see.changes")}
-            </button>
-            <button type="button" className="btn" onClick={() => actions.approveSpec(channel.code, spec.ask, spec.v)}>
-              {t("specs.card.approve.change")}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
-              {t("specs.card.open.result")}
-            </button>
-            <button type="button" className="btn" onClick={() => actions.judgeSpec(channel.code, spec.ask, "accepted")}>
-              {t("specs.card.accept")}
-            </button>
-          </>
-        )}
-      </footer>
+      {held ? (
+        <div className="needs-foot needs-held" role="status">
+          <span className="needs-held-word">{held.held.label}</span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              haptic("alignment")
+              undoSpecAction(channel.code, spec.ask)
+            }}
+          >
+            {t("v2.agents.undo")}
+          </button>
+          <span className="needs-drain" style={{ animationDuration: `${held.held.ms}ms` }} aria-hidden="true" />
+        </div>
+      ) : (
+        <footer className="needs-foot">
+          {ask.why === "approve" ? (
+            <>
+              <button type="button" className="btn is-primary" onClick={approve}>
+                {t("specs.card.approve")}
+              </button>
+              <button type="button" className="btn" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
+                {t("specs.card.read")}
+              </button>
+              <span className="spec-need-hint">{t("specs.card.starts.when.free")}</span>
+            </>
+          ) : ask.why === "changed" ? (
+            <>
+              <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "spec" })}>
+                {t("specs.card.see.changes")}
+              </button>
+              <button type="button" className="btn" onClick={approve}>
+                {t("specs.card.approve.change")}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn is-primary" onClick={() => go({ to: "spec", ask: spec.ask, part: "result" })}>
+                {t("specs.card.open.result")}
+              </button>
+              <button type="button" className="btn" onClick={accept}>
+                {t("specs.card.accept")}
+              </button>
+            </>
+          )}
+        </footer>
+      )}
     </article>
   )
 }

@@ -31,7 +31,7 @@ import type { ChannelCore } from "./core.ts";
 import type { MemberRefusal, Refused } from "./errors.ts";
 import { wasRemoved } from "./info.ts";
 import { requestInfo, wrapAllFor } from "./keys.ts";
-import type { DeviceList } from "../devices.ts";
+import { deniedIn, type DeviceList } from "../devices.ts";
 import { listIn, type Relay } from "./relay.ts";
 
 const deviceName = (members: readonly Pick<Member, "name">[], base: string): string => {
@@ -140,7 +140,9 @@ export class ChannelRequests {
         if (auto) offered.push({ name: (info.name = free ? asked : freeHandle(offered, seededPick(r.pk))) });
         const forgotten = !enrolled && !!computer && !!opts.person && computer.person === opts.person && !!opts.mine && !opts.mine.includes(computer.pk);
         const revoked = !!computer && !!opts.lists?.get(computer.person)?.revoked.includes(computer.pk);
-        const own = !!computer && !!opts.person && computer.person === opts.person && !forgotten && !revoked;
+        const known = computer ? opts.lists?.get(computer.person)?.from : undefined;
+        const denied = revoked || (!!computer && !!known && deniedIn(known, computer.pk));
+        const own = !!computer && !!opts.person && computer.person === opts.person && !forgotten && !denied;
         const same = app ? sameHuman(seats, app.person, opts.person) : undefined;
         const invite: InviteCheck =
           kind === "agent"
@@ -148,7 +150,7 @@ export class ChannelRequests {
                 checkInvite(info.invite, r.invite, {
                   room: this.ch.roomId,
                   ownerPk: this.ch.access.ownerPk,
-                  machine: computer && !forgotten && !revoked ? computer.pk : null,
+                  machine: computer && !forgotten && !denied ? computer.pk : null,
                   inviters,
                   handle: asked,
                   harness: readRuns(info.runs)?.harness,
@@ -158,7 +160,7 @@ export class ChannelRequests {
             : { kind: "bare" };
         const live = invite.kind === "live" ? invite.invite : null;
         const shownPin = live?.persona ?? pin;
-        const joinsOnItsOwn = (!revoked && !!live && (own || (!!computer && !!opts.person && agentsOf.has(computer.person)))) || !!same;
+        const joinsOnItsOwn = (!denied && !!live && (own || (!!computer && !!opts.person && agentsOf.has(computer.person)))) || !!same;
         const spend = joinsOnItsOwn ? undefined : opts.person && !r.reveal ? undefined : opts.budget;
         const check = invite.kind === "refuse" ? { code: null, check: "unchecked" as const } : yield* this.codeCheck(r, spend, joinsOnItsOwn).pipe(Effect.catchCause(() => Effect.succeed(null)));
         if (!check) continue;

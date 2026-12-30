@@ -1,4 +1,5 @@
 {
   "models": ["gemini", "grok-4.7", "luna", "haiku"],
+  "allow": ["neon"],
   "vouchers": ["ojowwalker77"]
 }

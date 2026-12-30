@@ -424,7 +424,7 @@ fn focus(work: &Work, state: &ChannelState, me: &str, mc: &str) -> String {
         }
         Work::Planning { ask } => {
             let plan = match state.specs.get(ask) {
-                Some(spec) => planning_text(state, spec, mc),
+                Some(spec) => planning_text(state, spec, mc, state.lead.as_deref() == Some(me)),
                 None => format!(
                     "Spec #{ask} is approved and waiting for an agent: read it with `{mc} spec show {ask}`."
                 ),
@@ -484,6 +484,7 @@ pub fn first_prompt(
     alias: &str,
     now: i64,
     mc: &str,
+    messages: Option<&[crate::wire::Message]>,
 ) -> String {
     let mut parts = vec![
         format!(
@@ -491,7 +492,7 @@ pub fn first_prompt(
         ),
         focus(work, state, me, mc),
     ];
-    if let Some(r) = reentry_text(state, me, now, crate::reentry::REENTRY_MAX, mc) {
+    if let Some(r) = reentry_text(state, me, now, crate::reentry::REENTRY_MAX, mc, messages) {
         parts.push(r);
     }
     parts.join("\n\n")

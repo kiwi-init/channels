@@ -130,6 +130,10 @@ fn verify_raw(pk: &[u8; 32], sig: &[u8; 64], msg: &[u8]) -> bool {
 
 /// `verify`: whether `obj.sig` is a valid signature by `obj.pk` over the rest of `obj`.
 pub fn verify(signed: &Value) -> bool {
+    verify_over(signed, canonical)
+}
+
+pub(crate) fn verify_over(signed: &Value, text: impl Fn(&Value) -> String) -> bool {
     let Some(obj) = signed.as_object() else {
         return false;
     };
@@ -142,7 +146,7 @@ pub fn verify(signed: &Value) -> bool {
     };
     let mut rest = obj.clone();
     rest.shift_remove("sig");
-    verify_raw(&pk, &sig, canonical(&Value::Object(rest)).as_bytes())
+    verify_raw(&pk, &sig, text(&Value::Object(rest)).as_bytes())
 }
 
 /// Short, human-checkable fingerprint of a public key.

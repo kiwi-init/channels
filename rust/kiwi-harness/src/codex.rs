@@ -5,9 +5,9 @@
 //! routes each notification to the lane whose thread it names.
 
 use crate::kind::HarnessKind;
-use crate::protocol::{Harness, Out, Turns, obj, s, tool_summary};
+use crate::protocol::{Answered, Harness, Out, Turns, obj, s, tool_summary};
 use crate::rpc::{Incoming, Rpc};
-use crate::spec::{AgentEvent, Capabilities, Permission, SessionSpec};
+use crate::spec::{AgentEvent, Capabilities, Permission, Said, SessionSpec};
 use serde_json::{Map, Value, json};
 
 const APPROVALS: [&str; 2] = [
@@ -38,6 +38,16 @@ pub fn thread_params(spec: &SessionSpec) -> Value {
     p
 }
 
+fn input_of(said: &Said) -> Value {
+    let images = said
+        .images
+        .iter()
+        .map(|i| json!({ "type": "image", "url": format!("data:{};base64,{}", i.mime, i.data) }));
+    let text = (!said.text.is_empty() || said.images.is_empty())
+        .then(|| json!({ "type": "text", "text": said.text, "textElements": [] }));
+    Value::Array(text.into_iter().chain(images).collect())
+}
+
 pub fn item_event(item: &Map<String, Value>) -> Option<AgentEvent> {
     let id = s(item.get("id")).unwrap_or("");
     match s(item.get("type"))? {
@@ -63,6 +73,7 @@ pub fn item_event(item: &Map<String, Value>) -> Option<AgentEvent> {
                 tool_summary("Edit", &json!({ "file_path": paths.join(", ") })),
             ))
         }
+        "contextCompaction" => Some(AgentEvent::Compacted),
         "mcpToolCall" => {
             let tool = s(item.get("tool")).unwrap_or("mcp");
             Some(AgentEvent::tool(id, tool, tool))
@@ -76,6 +87,7 @@ enum Req {
     Init,
     Thread,
     Turn,
+    Steer(Said),
     Interrupt,
 }
 
@@ -86,6 +98,8 @@ pub struct Codex {
     turns: Turns,
     thread: Option<String>,
     turn: Option<String>,
+    steered: usize,
+    steering: usize,
 }
 
 impl Codex {
@@ -101,7 +115,7 @@ impl Codex {
 
     fn with(spec: &SessionSpec, shared: bool) -> Self {
         let mut turns = Turns::default();
-        turns.push(&spec.brief);
+        turns.push(spec.first());
         Codex {
             spec: spec.clone(),
             shared,
@@ -109,6 +123,8 @@ impl Codex {
             turns,
             thread: spec.resume.clone(),
             turn: None,
+            steered: 0,
+            steering: 0,
         }
     }
 
@@ -136,8 +152,11 @@ impl Codex {
     }
 
     fn pump(&mut self, out: &mut Out) {
-        if let Some(text) = self.turns.take() {
-            let mut params = json!({ "threadId": self.thread, "input": [{ "type": "text", "text": text, "textElements": [] }] });
+        if self.steering > 0 {
+            return;
+        }
+        if let Some(said) = self.turns.take() {
+            let mut params = json!({ "threadId": self.thread, "input": input_of(&said) });
             if let Some(effort) = &self.spec.effort {
                 params["effort"] = json!(effort);
             }
@@ -150,8 +169,21 @@ impl Codex {
         out.kill = true;
     }
 
+    fn steer(&mut self, said: &Said, out: &mut Out) -> bool {
+        let (Some(thread), Some(turn), true) = (&self.thread, &self.turn, self.turns.busy()) else {
+            return false;
+        };
+        let params = json!({ "threadId": thread, "expectedTurnId": turn, "input": input_of(said) });
+        self.steering += 1;
+        self.rpc
+            .request("turn/steer", params, Req::Steer(said.clone()), out);
+        true
+    }
+
     fn ended(&mut self, e: AgentEvent, out: &mut Out) {
+        out.answered = Answered::These((0..=std::mem::take(&mut self.steered)).collect());
         out.event(e);
+        self.turn = None;
         self.turns.ended();
         self.pump(out);
     }
@@ -178,6 +210,12 @@ impl Harness for Codex {
     fn send(&mut self, text: &str, out: &mut Out) {
         self.turns.push(text);
         self.pump(out);
+    }
+    fn say(&mut self, said: &Said, out: &mut Out) {
+        if self.turns.waiting() || !self.steer(said, out) {
+            self.turns.push(said.clone());
+            self.pump(out);
+        }
     }
     fn interrupt(&mut self, out: &mut Out) -> bool {
         if let (Some(thread), Some(turn)) = (self.thread.clone(), self.turn.clone()) {
@@ -219,6 +257,22 @@ impl Harness for Codex {
                 tag: Req::Init | Req::Thread,
                 result: Err(e),
             } => self.fail(e, out),
+            Incoming::Reply {
+                tag: Req::Steer(_),
+                result: Ok(_),
+            } => {
+                self.steering -= 1;
+                self.steered += 1;
+                self.pump(out);
+            }
+            Incoming::Reply {
+                tag: Req::Steer(said),
+                result: Err(_),
+            } => {
+                self.steering -= 1;
+                self.turns.push(said);
+                self.pump(out);
+            }
             Incoming::Reply {
                 tag: Req::Turn,
                 result: Ok(r),
@@ -275,7 +329,7 @@ impl Harness for Codex {
     }
     fn closed(&mut self, out: &mut Out) {
         for (tag, error) in self.rpc.drain() {
-            if !matches!(tag, Req::Interrupt) {
+            if !matches!(tag, Req::Interrupt | Req::Steer(_)) {
                 out.event(AgentEvent::turn_failed(error));
             }
         }
@@ -323,6 +377,10 @@ mod tests {
         assert_eq!(
             item(json!({ "type": "agentMessage", "text": "hi" })),
             Some(AgentEvent::text("hi"))
+        );
+        assert_eq!(
+            item(json!({ "type": "contextCompaction", "id": "x1" })),
+            Some(AgentEvent::Compacted)
         );
         assert_eq!(
             item(json!({ "type": "commandExecution", "id": "c1", "command": "ls" })),
@@ -388,6 +446,77 @@ mod tests {
         assert_eq!(threads, [json!("th-1"), json!("th-1")]);
         assert!(peer.methods().contains(&"initialized".to_owned()));
         assert_eq!(c.session_id(), Some("th-1"));
+    }
+
+    #[test]
+    fn a_persons_words_join_the_running_turn_and_wait_when_it_just_ended() {
+        let mut c = Codex::new(&spec());
+        let line = |c: &mut Codex, v: Value| {
+            let mut out = Out::default();
+            c.line(&v.to_string(), &mut out);
+            out
+        };
+        let sent = |out: &Out| -> Vec<Value> {
+            out.writes
+                .iter()
+                .map(|w| serde_json::from_str(w).unwrap())
+                .collect()
+        };
+        c.start(&mut Out::default());
+        line(&mut c, json!({ "id": 1, "result": {} }));
+        line(
+            &mut c,
+            json!({ "id": 2, "result": { "thread": { "id": "th" } } }),
+        );
+        line(
+            &mut c,
+            json!({ "id": 3, "result": { "turn": { "id": "tu-1" } } }),
+        );
+        let said = Said {
+            text: "look at this".into(),
+            images: vec![crate::spec::Image {
+                mime: "image/png".into(),
+                data: "AAAA".into(),
+            }],
+        };
+        let mut out = Out::default();
+        c.say(&said, &mut out);
+        let steer = &sent(&out)[0];
+        assert_eq!(steer["method"], "turn/steer");
+        assert_eq!(steer["params"]["expectedTurnId"], "tu-1");
+        assert_eq!(
+            steer["params"]["input"],
+            json!([
+                { "type": "text", "text": "look at this", "textElements": [] },
+                { "type": "image", "url": "data:image/png;base64,AAAA" }
+            ])
+        );
+        line(&mut c, json!({ "id": 4, "result": { "turnId": "tu-1" } }));
+        let done = json!({ "method": "turn/completed", "params": { "turn": { "id": "tu-1", "status": "completed" } } });
+        assert_eq!(
+            line(&mut c, done.clone()).answered,
+            Answered::These(vec![0, 1])
+        );
+
+        c.send("next", &mut Out::default());
+        line(
+            &mut c,
+            json!({ "id": 5, "result": { "turn": { "id": "tu-2" } } }),
+        );
+        c.say(&"late".into(), &mut Out::default());
+        let ended = line(&mut c, done);
+        assert_eq!(ended.answered, Answered::These(vec![0]));
+        assert!(
+            ended.writes.is_empty(),
+            "its answer decides what comes next"
+        );
+        let refused = line(
+            &mut c,
+            json!({ "id": 6, "error": { "message": "no active turn" } }),
+        );
+        let again = &sent(&refused)[0];
+        assert_eq!(again["method"], "turn/start");
+        assert_eq!(again["params"]["input"][0]["text"], "late");
     }
 
     #[test]

@@ -46,4 +46,10 @@ test("a page that presses Link while a link runs joins the same flow and gets th
     ["githubCode", code],
     ["githubCode", code],
   ]);
+  const ended = Promise.resolve(first).then(
+    () => "linked",
+    (e: unknown) => (e instanceof Error ? e.message : String(e)),
+  );
+  await table.githubCancel();
+  expect(await ended).toBe("sign-in was stopped");
 });

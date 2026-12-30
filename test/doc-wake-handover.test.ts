@@ -69,7 +69,7 @@ test("an acked hand-over tells its doc wakes when the host says it landed, and n
   const block = "d".repeat(22);
   inAgent(() => {
     addDocWake(alias, me, wake(block, "acked"));
-    notePending(alias, me, "acked", "tok-1", 0, [block]);
+    notePending(alias, me, "acked", "tok-1", { upTo: 0, ahead: [] }, [block]);
     expect(settlePending(alias, me, "acked", "tok-2")).toBeNull();
     expect(pendingDocWakes(alias, me).map((w) => w.block)).toEqual([block]);
     expect(settlePending(alias, me, "acked", "tok-1")).toBe(0);

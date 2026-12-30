@@ -2,11 +2,15 @@
 // main-eb.ts and preload-eb.ts; renderer-neutral on purpose (no node imports),
 // so ui/ can type against it without touching this process.
 
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
+import type { TurnAnswer, TurnAsk, TurnPayload, TurnReach, TurnSend, TurnsAnswer } from "@kiwi/core/lead-turns.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
+import type { RemoteFolders, RemoteHere, RemotePlaces, RemoteRefusal } from "@kiwi/core/remote-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
+import type { ListNote } from "@kiwi/core/list-notes.ts";
 import type { HarnessRow, HookHarness, HookRow } from "@kiwi/core/harnesses.ts";
 import type { LauncherAnswer, UpChoices, UpOutcome, UpPick, UpReport } from "@kiwi/core/up-outcome.ts";
 import type { WakeSeat } from "@kiwi/core/wake.ts";
@@ -21,6 +25,18 @@ import type { Wire } from "./wire.ts";
 
 export type DroppedFile = { name: string; type: string; data: string } | { name: string; refused: string };
 export type PastedImage = { type: string; data: string };
+
+export interface OldPrivateCopy {
+  channel: string | null;
+  messages: number;
+  whole: number | null;
+  first: number | null;
+  last: number | null;
+}
+
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" };
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown";
 
 export type DoctorFinding = { ok: true; what: string } | { ok: false; what: string; how: string };
 
@@ -55,6 +71,7 @@ export interface ChannelIdentityView {
   requestId?: string;
   imported?: boolean;
   creating?: true;
+  closing?: true;
   relay?: string;
 }
 
@@ -79,6 +96,7 @@ export interface ChannelView {
   at?: number;
   requestId?: string;
   relay?: string;
+  closing?: true;
 }
 
 export const CHANNEL_CALLS = [
@@ -171,12 +189,17 @@ export type FollowEvent =
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };
 
+export type RelayHas = "yes" | "no" | "away";
+
 export interface ChannelOps {
   call<K extends ChannelCallName>(code: string, op: K, ...args: Parameters<ChannelCalls[K]>): Promise<CallResult<K>>;
   create(name: string, token: string | null, me: { name: string } | null): Promise<ChannelView>;
   requestJoin(code: string, name: string): Promise<ChannelView>;
   joinStatus(code: string): Promise<JoinCheck>;
   forget(code: string): Promise<void>;
+  relayHas(code: string): Promise<RelayHas>;
+  setAside(code: string): Promise<boolean>;
+  bringBack(code: string): Promise<void>;
   presence(code: string, p: PresenceFields): Promise<void>;
   openRows(code: string, rows: CachedRow[]): Promise<(Message | Unread | null)[]>;
   reopenRows(code: string, rows: CachedRow[]): Promise<Reopened>;
@@ -218,7 +241,7 @@ export interface FollowOptions {
 export type WireError =
   | { kind: "gone"; why: "removed" | "closed" }
   | { kind: "relay"; status: number; message: string; tag?: string }
-  | { kind: "unreachable"; message: string }
+  | { kind: "unreachable"; message: string; lost?: "restart" | "late" }
   | { kind: "other"; message: string; tag?: string };
 
 export type KeysAsk =
@@ -227,6 +250,9 @@ export type KeysAsk =
   | { op: "requestJoin"; code: string; name: string }
   | { op: "joinStatus"; code: string }
   | { op: "forget"; code: string }
+  | { op: "relayHas"; code: string }
+  | { op: "setAside"; code: string }
+  | { op: "bringBack"; code: string }
   | { op: "presence"; code: string; p: Wire }
   | { op: "openRows"; code: string; rows: Wire; keep?: true }
   | { op: "olderRows"; code: string; before: number; limit: number }
@@ -282,6 +308,7 @@ export interface StoreSnapshot {
   relayUrl: string;
   person: PublicPerson | null;
   channels: ChannelView[];
+  aside?: ChannelView[];
   computers: ComputerView[];
   phones: PhoneView[];
   pending: PendingItem[];
@@ -326,9 +353,28 @@ interface DeviceRevokeView {
 
 export interface DeviceNewsView {
   links: DeviceLink[];
+  branches?: DeviceLink[][];
   revokes: DeviceRevokeView[];
   removed: { wiped: boolean; by: string } | null;
+  unsent?: UnsentList;
+  start?: StartOverView;
 }
+
+interface StartOverNotice {
+  id: string;
+  label: string;
+  os: string;
+  at: number;
+  ends: number;
+}
+
+export type StartOverView =
+  | { kind: "blocked"; can: boolean; cancelled: boolean }
+  | { kind: "elsewhere"; login: string }
+  | ({ kind: "waiting"; mine: boolean } & StartOverNotice)
+  | ({ kind: "asked"; can: boolean } & StartOverNotice);
+
+export type UnsentList = "relay" | "signed-out" | "expired";
 
 export interface KeepView {
   links: DeviceLink[];
@@ -348,7 +394,7 @@ export type EnrollStatusView = { stage: "asking" } | { stage: "digits"; digits: 
 
 /** "kiwi daemon" as the app sees it. */
 export type DaemonStatus =
-  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null }
+  | { kind: "running"; running: true; version: string; machinePk: string; pairedPerson: { pk: string; name: string } | null; listNotes?: ListNote[] }
   | { kind: "slow"; running: true }
   | { kind: "stopped"; running: false };
 
@@ -370,6 +416,7 @@ export interface GithubStatus {
   available: boolean;
   /** The relay takes GitHub sign-in, so this link is how the person signs in. */
   signIn?: boolean;
+  unreachable?: true;
   account: { login: string; id: number; at: number } | null;
 }
 
@@ -381,7 +428,7 @@ export interface MachineView {
   online: boolean | null;
 }
 
-export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
+export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" | RemoteRefusal };
 
 export type Haptic = "alignment" | "levelChange" | "generic";
 
@@ -397,6 +444,7 @@ export interface KiwiBridge {
   migrateChannels(entries: ChannelIdentityView[]): Promise<number>;
   readonly channels: KeysPort;
   saveComputers(computers: ComputerView[]): Promise<void>;
+  forgetComputer(machinePk: string): Promise<void>;
   setPending(pending: PendingItem[]): Promise<void>;
   /** GitHub sign-in (the device flow, in the system browser, polled in main), or { dev } for a dev relay. */
   signIn(): Promise<SignInResult>;
@@ -408,6 +456,7 @@ export interface KiwiBridge {
   githubStatus(): Promise<GithubStatus>;
   /** GitHub's device flow: onGithubCode gets the code to type, then this resolves once it's typed and approved. */
   githubLink(): Promise<GithubStatus>;
+  githubCancel(): Promise<void>;
   githubUnlink(): Promise<GithubStatus>;
   /** The repos the linked account can reach through the App, most recently pushed first. The token stays in main. */
   githubRepos(): Promise<GithubRepoView[]>;
@@ -435,9 +484,13 @@ export interface KiwiBridge {
   forgetDevice(id: string): Promise<void>;
   renewDevice(id: string): Promise<void>;
   deviceNews(): Promise<DeviceNewsView | null>;
+  startOver(): Promise<void>;
+  cancelStartOver(id: string): Promise<void>;
   keepAgents(code: string, agents: { pk: string; from: string }[]): Promise<KeepView | null>;
   daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;
+  oldPrivate(): Promise<OldPrivate | null>;
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>;
   /** Runs `kiwi up` on this computer: each seat comes back in its own tmux window, with its outcome. */
   bringBack(): Promise<UpOutcome[] | null>;
   /** What `kiwi up` would do now, changing nothing: each seat planned, running or skipped, and whether it ran before this boot. */
@@ -454,6 +507,14 @@ export interface KiwiBridge {
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
   /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
   switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
+  /** The session of an agent this computer started: what it said, the tools it ran and what they gave back. With `on`, one of the person's other computers is asked over a sealed line. */
+  agentSession(ask: SessionAsk): Promise<SessionAnswer>;
+  /** What each agent this computer, and any of the person's computers in `on`, runs for a channel is doing now. */
+  agentsDoing(room: string, on?: string[]): Promise<AgentDoing[]>;
+  leadReach(ask: TurnAsk): Promise<TurnReach>;
+  leadSend(send: TurnSend): Promise<TurnAnswer>;
+  leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<TurnAnswer>;
+  leadTurns(ask: TurnAsk, seen?: string): Promise<TurnsAnswer>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */
@@ -523,6 +584,12 @@ export interface KiwiBridge {
   harnesses(): Promise<HarnessRow[]>;
   machines(): Promise<MachineView[]>;
   settingsOn(machinePk: string): Promise<FromMachine<ComputerSettings>>;
+  /** Whether your other computers may start agents on this one; pass a value to change it. */
+  remoteHere(on?: boolean): Promise<RemoteHere>;
+  placesOn(machinePk: string): Promise<FromMachine<RemotePlaces>>;
+  foldersOn(machinePk: string, folder: string): Promise<FromMachine<RemoteFolders>>;
+  startAgentOn(machinePk: string, start: AgentStart): Promise<FromMachine<{ handle: string }>>;
+  stopAgentOn(machinePk: string, stop: AgentStop): Promise<FromMachine<AgentStopped>>;
 }
 
 export interface MeaningAsk {

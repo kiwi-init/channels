@@ -101,7 +101,7 @@ pub fn snapshot_plain(room: &str, base: &FoldBase) -> Value {
 /// `n` back as the base to fold on from, if it is one this build reads, for this room,
 /// and not outgrown.
 pub fn read_snapshot(plain: &str, room: &str, n: i64) -> Option<FoldBase> {
-    let o: Value = serde_json::from_str(plain).ok()?;
+    let o = kiwi_proto::halves::parse(plain)?;
     let v = o.get("v")?;
     let readable = v.as_f64() == Some(5.0) || readable_wire(v);
     if !readable || o.get("room").and_then(Value::as_str) != Some(room) {

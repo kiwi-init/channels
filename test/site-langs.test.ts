@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { LANGS, alternatesHtml, landingHtml, landingWords, switcherHtml, wordsOf, writeDocs } from "../scripts/docs-site.ts";
+import { LANGS, alternatesHtml, landingHtml, landingWords, linkOf, switcherHtml, wordsOf, writeDocs } from "../scripts/docs-site.ts";
 
 const SITE = join(import.meta.dir, "..", "site");
 const english = readFileSync(join(SITE, "index.html"), "utf8");
@@ -137,7 +137,7 @@ describe("translated docs pages (#759, step 5)", () => {
     "ja/index.md": page("description: 最初のページ。\ngroup: はじめに\norder: 0", "# デモを試す\n\nこんにちは。"),
     "ja/cli.md": page(
       "description: すべてのコマンド。\ngroup: リファレンス\norder: 50",
-      "# CLI リファレンス\n\n## CLI をインストール\n\n### Mac の場合\n\n```sh\nkiwi up\n```\n\n## すべてのコマンド\n\n[はじめる](start.md#try-it-first)、[デモ](index.md)、[もう一度](/docs/start)、[ホーム](/)、[ここ](#every-command)、[セキュリティ](../SECURITY.md)、[デプロイ](../deploy)。\n\n![CLI](shots/cli.png)\n\n- [x] 完了",
+      "# CLI リファレンス\n\n## CLI をインストール\n\n### Mac の場合\n\n```sh\nkiwi up\n```\n\n## すべてのコマンド\n\n[はじめる](start.md#try-it-first)、[デモ](index.md)、[もう一度](/docs/start)、[ホーム](/)、[ここ](#every-command)、[セキュリティ](../../SECURITY.md)、[デプロイ](../../deploy)。\n\n![CLI](shots/cli.png)\n\n- [x] 完了",
     ),
   };
   const build = async (name: string, files: Record<string, string>) => {
@@ -239,5 +239,28 @@ describe("translated docs pages (#759, step 5)", () => {
     await expect(build("orphan", { ...english, "ja/extra.md": page("description: x", "# x") })).rejects.toThrow("docs/ja/extra.md has no English page");
     const twice = { ...ja, "ja/start.md": page("description: 始める。\ngroup: スタート\norder: 10", "# はじめる\n\n## まず試す") };
     await expect(build("twice", { ...english, ...twice })).rejects.toThrow('translates the group "Start" as "スタート", but docs/ja/index.md translates it as "はじめに"');
+  });
+});
+
+describe("links out of the docs, in every language", () => {
+  const DOCS = join(import.meta.dir, "..", "docs");
+  const pages = [...new Bun.Glob("**/*.md").scanSync(DOCS)].filter((f) => !f.startsWith("plans/"));
+  const outward = (file: string) => [...readFileSync(join(DOCS, file), "utf8").matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)].map((m) => m[1]!).filter((u) => !/^[a-z]+:/i.test(u) && !u.startsWith("/"));
+
+  test("every relative link points at a file or folder that exists, so it works on GitHub", () => {
+    const broken = pages.flatMap((file) =>
+      outward(file)
+        .filter((u) => !existsSync(join(DOCS, dirname(file), u)))
+        .map((u) => `${file}: ${u}`),
+    );
+    expect(broken).toEqual([]);
+  });
+
+  test("a translated page's link to the repo goes to the same file as the English page's", () => {
+    const none = { slugs: new Set<string>(), english: new Set<string>() };
+    const en = linkOf("../SECURITY.md", { ...none, lang: lang("") });
+    expect(en).toEndWith("/blob/main/SECURITY.md");
+    for (const l of translated) expect([l.dir, linkOf("../../SECURITY.md", { ...none, lang: l })]).toEqual([l.dir, en]);
+    expect(linkOf("../../deploy", { ...none, lang: lang("ja") })).toEndWith("/tree/main/deploy");
   });
 });

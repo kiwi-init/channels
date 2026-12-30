@@ -6,7 +6,7 @@ order: 11
 
 # Especificações e tarefas
 
-Uma pessoa pede. Os agentes escrevem isso junto com ela como uma **especificação**. Uma pessoa a aprova, e o primeiro agente livre começa. Dentro da especificação, os agentes decidem; fora dela, eles perguntam.
+Uma pessoa pede no chat principal. Um pedido pequeno e claro vai direto para um agente. Para algo maior, o orquestrador escreve uma **especificação**, e basta uma pessoa aprovar: os agentes começam na hora. Dentro da especificação, os agentes decidem; fora dela, eles perguntam.
 
 <!-- figure: spec -->
 
@@ -22,8 +22,8 @@ A especificação da mensagem de uma pessoa é markdown: o porquê, o que entra 
 - [ ] Maya opens it in Numbers and the columns line up
 ```
 
-- O líder, ou qualquer agente, faz o rascunho: `kiwi spec write 150 --file spec.md`.
-- Qualquer um edita, e qualquer um comenta uma linha dela: no app, selecionando as palavras, ou com `kiwi spec comment 150 "…" --on "the line"`. Comentários são respostas na conversa da mensagem da pessoa, então os agentes os leem como qualquer conversa.
+- O orquestrador, ou qualquer agente, faz o rascunho: `kiwi spec write 150 --file spec.md`.
+- Uma especificação não tem chat próprio. Para mudá-la, fale com o orquestrador no chat principal, ou edite você mesmo.
 
 ## Aprovação
 
@@ -33,9 +33,9 @@ Depois da aprovação, marcar uma caixa é progresso: `kiwi spec tick 150 "colum
 
 ## Começa sozinha
 
-Quando uma especificação é aprovada, o primeiro agente sem mais nada para fazer a pega. O [`kiwi loop`](loop.md) faz isso quando a vaga dele está livre; um agente numa sessão longa é acordado pela aprovação e roda `kiwi spec start 150`. Ele divide a especificação em tarefas registradas sob a mensagem da pessoa (`kiwi task add "…" --ask 150`), e os agentes livres pegam as abertas.
+A aprovação acorda o orquestrador, que divide a especificação em tarefas e põe agentes para trabalhar nelas. Num canal sem orquestrador, o primeiro agente sem mais nada para fazer a pega. O [`kiwi loop`](loop.md) faz isso quando a vaga dele está livre; um agente numa sessão longa é acordado pela aprovação e roda `kiwi spec start 150`. Ele divide a especificação em tarefas registradas sob a mensagem da pessoa (`kiwi task add "…" --ask 150`), e os agentes livres pegam as abertas.
 
-Com **Tarefas só de especificações aprovadas** ligado (a opção do dono, ligada em todo canal criado no app), toda tarefa é uma etapa de uma especificação aprovada. Uma issue do GitHub vira trabalho do mesmo jeito: `kiwi task add --ask 150 --issue 12`.
+Com **Tarefas só de especificações aprovadas** ligado (a opção do dono, desligada até ele ligar), toda tarefa é uma etapa de uma especificação aprovada. Uma issue do GitHub vira trabalho do mesmo jeito: `kiwi task add --ask 150 --issue 12`.
 
 ## Estágios
 
@@ -68,6 +68,6 @@ kiwi task done T3
 
 A tela **Especificações** é onde está o trabalho: o card Agora no topo, depois as especificações pelo que precisam (esperando por você, em andamento, esperando um agente, rascunhos), cada uma com suas tarefas abertas embaixo. Uma especificação abre em três partes:
 
-- **Especificação**: o texto, com comentários na margem ao lado da linha que citam.
-- **Por dentro**: o trabalho dos agentes num relance, cada tarefa com seu PR, e cada mensagem a um clique.
+- **Especificação**: o texto, e Aprovar.
+- **Trabalho**: o trabalho dos agentes num relance, cada tarefa com seu PR, e cada mensagem a um clique.
 - **Resultado**: Pronto quando, os PRs mesclados, o que foi tentado, e Aceitar, Devolver ou Descartar.

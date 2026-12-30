@@ -1155,6 +1155,8 @@ pub enum Event {
     Devices {
         links: Vec<Map<String, Value>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        branches: Option<Vec<Vec<Map<String, Value>>>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         keep: Option<DeviceKeep>,
         /// Fields this build doesn't know, kept as sent.
         #[serde(flatten)]

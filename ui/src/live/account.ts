@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import { handleFor } from "@kiwi/core/membership.ts"
 import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedView, type PhoneView } from "@kiwi/secrets/secrets.ts"
 import { useUpdate } from "@kiwi/app/update.ts"
+import { clearUsage } from "~/usage/store"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { deviceNews } from "~/live/devices"
+import { deviceNews, postDevicesNow } from "~/live/devices"
+import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
+import { endSignIn, signInTurn } from "~/live/sign-in"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
 import { useOwnAgents } from "~/live/wakes"
@@ -19,6 +23,8 @@ export const github = store<{ login: string } | null>(null)
 export const githubCode = store<{ code: string; url: string } | null>(null)
 export const githubGate = store<"unknown" | "needed" | "signed-in" | "off">("unknown")
 export const githubBusy = store<string | null>(null)
+const relayMissed = store(false)
+let gateAsking: Asking | null = null
 let codeListener: (() => void) | null = null
 
 export function listenForCodes(): void {
@@ -55,6 +61,7 @@ export const enrollAsk = (() => {
   }
   let polling: Promise<void> | null = null
   const poll = async () => {
+    const signIn = signInTurn()
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
@@ -63,10 +70,13 @@ export const enrollAsk = (() => {
       return
     }
     try {
-      set(await b.enrollPoll())
+      const asks = await b.enrollPoll()
+      if (signIn.over()) return
+      set(asks)
       enrollTrouble.set(null)
     } catch (err) {
-      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile.
+      // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile. After a sign-out this one's reason is nobody's.
+      if (signIn.over()) return
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
@@ -76,7 +86,12 @@ export const enrollAsk = (() => {
   // One poll at a time. Asked again while one is out (a focus, an answer), one more follows it, so the answer is fresh,
   // instead of a second chain of polls that never stops.
   const check = (): Promise<void> => {
-    if (!polling) return (polling = poll().finally(() => (polling = null)))
+    if (!polling) {
+      const mine = poll().finally(() => {
+        if (polling === mine) polling = null
+      })
+      return (polling = mine)
+    }
     return (next ??= polling.then(() => {
       next = null
       return check()
@@ -85,6 +100,15 @@ export const enrollAsk = (() => {
   return {
     get: () => value,
     check,
+    clear: () => {
+      if (timer) clearTimeout(timer)
+      timer = null
+      polling = null
+      next = null
+      set(null)
+      enrollTrouble.set(null)
+      if (started) void check()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -111,9 +135,10 @@ export const devices = (() => {
     const b = bridge()
     if (!b?.devices) return
     const mine = ++asked
+    const signIn = signInTurn()
     try {
       const got = await b.devices()
-      if (mine < shown) return
+      if (signIn.over() || mine < shown) return
       shown = mine
       value = got ? got.map((d) => ({ id: d.id, label: d.label, os: d.os, as: d.as, until: d.until, thisOne: d.thisOne, ...(d.app ? { app: d.app } : {}) })) : null
     } catch {
@@ -125,6 +150,10 @@ export const devices = (() => {
   return {
     get: () => value,
     load,
+    clear: () => {
+      value = null
+      for (const l of listeners) l()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -137,23 +166,74 @@ export const devices = (() => {
   }
 })()
 
-function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere"> {
+function deviceNotices(news: DeviceNewsView | null): Pick<Account, "forgotten" | "forgotHere" | "listUnsent" | "startOver"> {
   if (!news) return {}
   const older = news.revokes.filter((r) => r.older).map((r) => ({ label: r.label, by: r.by, at: r.at }))
-  return { ...(older.length ? { forgotten: older } : {}), ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}) }
+  return {
+    ...(older.length ? { forgotten: older } : {}),
+    ...(news.unsent ? { listUnsent: news.unsent } : {}),
+    ...(news.start ? { startOver: news.start } : {}),
+    ...(news.removed && !news.removed.wiped ? { forgotHere: { by: news.removed.by } } : {}),
+  }
 }
 
-async function refreshGithub(): Promise<void> {
+export function takesSignIn(gate: ReturnType<typeof githubGate.get>): Pick<Account, "githubSignIn"> {
+  if (gate === "unknown") return {}
+  return { githubSignIn: gate === "off" ? "no" : "yes" }
+}
+
+export async function refreshGithub(still: () => boolean = () => true): Promise<void> {
   const b = bridge()
   if (!b) {
     github.set(null)
+    relayMissed.set(false)
     return githubGate.set("off")
   }
   listenForCodes()
+  const signIn = signInTurn()
   const s = await b.githubStatus()
+  if (signIn.over() || !still()) return
   github.set(s.account ? { login: s.account.login } : null)
+  if (s.unreachable) return relayMissed.set(true)
+  relayMissed.set(false)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
 }
+
+export function forgetAccount(): void {
+  endSignIn()
+  selfEnroll.set(null)
+  devices.clear()
+  deviceNews.set(null)
+  enrollAsk.clear()
+  clearUsage()
+  postDevicesNow()
+}
+
+function signInGone(): void {
+  if (githubGate.get() === "needed") return
+  forgetAccount()
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
+  githubGate.set("needed")
+  void bridge()
+    ?.signOut()
+    .catch(() => {
+      // The app couldn't let go of the lost sign-in: the page asks for a new one all the same, and that one replaces it.
+    })
+}
+
+async function askGate(): Promise<boolean> {
+  try {
+    await refreshGithub()
+  } catch {
+    // Unreachable: what is known stays as it is, and an unknown gate is asked about again.
+    relayMissed.set(true)
+  }
+  return githubGate.get() !== "unknown"
+}
+
+export const askGateNow = (): void => gateAsking?.now()
 
 /** Where signing in with GitHub stands, on a relay that takes it; null on one that doesn't. */
 export function useGithubSignIn(): GithubSignIn | null {
@@ -161,15 +241,27 @@ export function useGithubSignIn(): GithubSignIn | null {
   const linked = useSyncExternalStore(github.subscribe, github.get)
   const code = useSyncExternalStore(githubCode.subscribe, githubCode.get)
   const problem = useSyncExternalStore(githubBusy.subscribe, githubBusy.get)
+  const missed = useSyncExternalStore(relayMissed.subscribe, relayMissed.get)
   useEffect(() => {
-    void refreshGithub().catch(() => githubGate.set("off"))
+    const asking = keepAsking(askGate)
+    gateAsking = asking
+    asking.now()
+    window.addEventListener("focus", asking.now)
+    window.addEventListener("online", asking.now)
+    window.addEventListener("mc:sign-in-gone", signInGone)
+    return () => {
+      asking.stop()
+      window.removeEventListener("focus", asking.now)
+      window.removeEventListener("online", asking.now)
+      window.removeEventListener("mc:sign-in-gone", signInGone)
+    }
   }, [])
   return useMemo((): GithubSignIn | null => {
-    if (gate === "unknown") return { stage: "checking" }
+    if (gate === "unknown") return { stage: missed ? "unreachable" : "checking" }
     if (gate === "needed") return { stage: "sign-in", code, problem }
     if (gate === "signed-in" && linked) return { stage: "signed-in", login: linked.login }
     return null
-  }, [gate, linked, code, problem])
+  }, [gate, linked, code, problem, missed])
 }
 
 /** Whether the app waits on GitHub sign-in (or doesn't know yet whether it does). */
@@ -291,6 +383,33 @@ const stuckSwap = (() => {
   }
 })()
 
+const listNotes = (() => {
+  const value = store<ListNote[] | null>(null)
+  let started = false
+  const load = () => {
+    const b = bridge()
+    if (!b || typeof b.daemonStatus !== "function") return
+    void b
+      .daemonStatus()
+      .then((s) => {
+        const got = s.kind === "running" && s.listNotes ? s.listNotes : null
+        if (JSON.stringify(got) !== JSON.stringify(value.get())) value.set(got)
+      })
+      .catch(() => {})
+  }
+  return {
+    get: value.get,
+    subscribe: (l: Listener) => {
+      if (!started) {
+        started = true
+        window.addEventListener("focus", load)
+        load()
+      }
+      return value.subscribe(l)
+    },
+  }
+})()
+
 export function useAccount(): Account | null {
   const { person, computers, phones } = useSecrets()
   const update = useUpdate()
@@ -306,6 +425,7 @@ export function useAccount(): Account | null {
   const trouble = useSyncExternalStore(enrollTrouble.subscribe, enrollTrouble.get)
   const signed = useSyncExternalStore(devices.subscribe, devices.get)
   const news = useSyncExternalStore(deviceNews.subscribe, deviceNews.get)
+  const notes = useSyncExternalStore(listNotes.subscribe, listNotes.get)
   const unsealed = useUnsealedKeys()
   useEffect(() => {
     if (person) void refreshGithub().catch(() => {})
@@ -316,7 +436,7 @@ export function useAccount(): Account | null {
       name: person.name,
       handle: handleFor(person.name),
       ...(linked ? { github: linked } : {}),
-      ...(gate === "signed-in" ? { githubSignIn: true } : {}),
+      ...takesSignIn(gate),
       computers: [...computers.map((c) => computerOf(c, online, agents)), ...phones.map(phoneOf)],
       version,
       ...(update && stuck
@@ -343,7 +463,8 @@ export function useAccount(): Account | null {
       ...(trouble ? { enrollError: trouble } : {}),
       ...(signed ? { devices: signed } : {}),
       ...deviceNotices(news),
+      ...(notes ? { listNotes: notes } : {}),
       ...(code ? { githubCode: code } : {}),
     }
-  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, unsealed, enroll, trouble, signed, news])
+  }, [person, linked, gate, computers, phones, online, agents, update, stuck, code, look, home, notes, unsealed, enroll, trouble, signed, news])
 }

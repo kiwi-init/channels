@@ -1,24 +1,48 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { ownName } from "./perf-ui.ts";
+import { newChannel, ownName, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
+import { runCall } from "./smoke-calls.ts";
+import { isolatedHarnessEnv } from "./harness-env.ts";
 
 const DIST = harnessDist(process.argv[2]);
 const NAME = "smoke-v2";
 const RENAMED = "smoke-v2-renamed";
-const ROOM = "smoke-room";
+const AGENT = "bot";
+const OLD = "smoke-v2-old";
+const BEFORE = "written in the classic look";
+const FROM_AGENT = "an agent before it led";
+const OTHER = "helper";
+const FROM_OTHER = "another agent answering it";
+const AFTER = "still answering here";
+const ROOT = resolve(import.meta.dir, "..");
 const SAID = "hello from the v2 smoke";
 const FAILED_SHOT = join(tmpdir(), "kiwi-v2-smoke-failure.png");
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-v2-smoke-"));
-const { relay, port } = await startLocalRelay(data, DIST);
+const cli = join(data, "cli");
+mkdirSync(join(cli, "bin"), { recursive: true });
+for (const opener of ["open", "xdg-open"]) {
+  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(cli, "bin", opener), 0o755);
+}
+const cliEnv = {
+  KIWI_MODEL: "claude-sonnet-5-5",
+  ...isolatedHarnessEnv(process.env, join(cli, "harness")),
+  KIWI_HOME: join(cli, "home"),
+  CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
+  PATH: `${join(cli, "bin")}:${process.env.PATH}`,
+};
+const kiwi = (args: string[], limitMs = 30_000): Promise<string> => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs, name: `kiwi ${args.join(" ")}` });
+let { relay, port } = await startLocalRelay(data, DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
+let relayDown = false;
 const step = (line: string) => console.log(`ok  ${line}`);
 
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }).catch((e: unknown) => {
@@ -29,15 +53,46 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 await pageErrors(page, (e) => errors.push(`${at}: ${e}`));
 page.on("console", (m) => {
+  if (relayDown && m.text().includes("ERR_CONNECTION_")) return;
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
+
+async function letIn(channel: string, agent = AGENT): Promise<void> {
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
+  const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
+  await link.waitFor({ timeout: 15000 });
+  const code = (await link.innerText()).trim().replace(/^.*#/, "");
+  await page.keyboard.press("Escape");
+  const joining = kiwi(["join", code, channel, "--relay", BASE, "--as", agent], 90_000);
+  await page
+    .getByRole("button", { name: /^Needs you/ })
+    .first()
+    .click({ timeout: 30000 });
+  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 30000 });
+  await joining;
+}
+
+async function handLead(): Promise<void> {
+  await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15000 });
+  await page
+    .getByRole("button", { name: new RegExp(`^${AGENT}\\b`) })
+    .first()
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "View profile" }).click();
+  const profile = page.getByRole("dialog").filter({ has: page.getByRole("switch", { name: "Standby lead" }) });
+  await profile.getByRole("switch", { name: "Standby lead" }).click();
+  await profile.getByRole("button", { name: "Hand the lead" }).click({ timeout: 15000 });
+  await profile.getByRole("button", { name: "Hand the lead" }).waitFor({ state: "detached", timeout: 15000 });
+  await page.keyboard.press("Escape");
+}
 
 try {
   at = "first run opens the v2 look, with nothing yet";
   await page.goto(`${BASE}?v2=1`);
   await page.locator(".v2").waitFor({ timeout: 15000 });
-  await ownName(page);
+  const owner = await ownName(page);
   const sidebar = page.getByRole("navigation", { name: "Channels" });
   await sidebar.waitFor();
   await page.getByRole("heading", { name: "Start your first channel" }).or(page.locator(".v2-empty")).first().waitFor({ timeout: 15000 });
@@ -120,31 +175,170 @@ try {
   await sidebar.getByRole("button", { name: new RegExp(`^${RENAMED}`) }).waitFor({ timeout: 5000 });
   step(at);
 
-  at = "a room made in Channel settings takes a message, which comes back through the relay and stays after a reload";
+  at = "no rooms in the side panel or in Channel settings";
   await page.getByRole("button", { name: "Channel settings" }).click();
-  await sheet.getByRole("button", { name: "Rooms" }).click();
-  await sheet.getByRole("button", { name: "New room" }).click();
-  await sheet.getByRole("textbox", { name: "Room name" }).fill(ROOM);
-  await sheet.getByRole("button", { name: "Create room" }).click();
-  await sheet.getByRole("button", { name: "Create room" }).waitFor({ state: "detached", timeout: 15000 });
+  await sheet.getByRole("button", { name: "Tasks", exact: true }).waitFor({ timeout: 5000 });
+  if (await sheet.getByRole("button", { name: "Rooms" }).count()) throw new Error("Channel settings still has a Rooms tab");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached", timeout: 5000 });
   const rail = page.getByRole("complementary", { name: "Threads and agents" });
-  await rail.getByRole("button", { name: new RegExp(ROOM) }).click();
-  await page.locator(".v2-crumb", { hasText: ROOM }).waitFor({ timeout: 5000 });
-  const box = page.locator(".v2-main").getByRole("textbox", { name: "Message" });
-  await box.fill(SAID);
-  await box.press("Enter");
-  const said = page.locator(".v2-main").getByText(SAID, { exact: true });
-  await said.waitFor({ timeout: 15000 });
-  if (await box.inputValue()) throw new Error(`the message box still holds "${await box.inputValue()}" after sending`);
+  if (await rail.getByRole("heading", { name: "Rooms" }).count()) throw new Error("the side panel still lists rooms");
+  step(at);
+
+  at = "an agent joins, writes to the owner, and is handed the lead";
+  await letIn(NAME);
+  const direct = "a direct word before the lead";
+  await kiwi(["-c", NAME, "--as", AGENT, "send", "--to", `@${owner}`, direct]);
+  await handLead();
+  step(at);
+
+  at = "the orchestrator's row opens its chat, named after it, with your direct messages in it";
+  await rail.getByRole("button", { name: "Board" }).click();
+  const lead = rail.locator(".v2-agent-open", { hasText: AGENT });
+  if (await lead.getAttribute("aria-current")) throw new Error("the orchestrator's row is highlighted on the Board");
+  await lead.click();
+  await rail.locator('.v2-agent-open[aria-current="page"]', { hasText: AGENT }).waitFor({ timeout: 5000 });
+  await page.locator("h1.v2-crumb-title", { hasText: AGENT }).waitFor({ timeout: 5000 });
+  const old = page.locator(".msg", { hasText: direct });
+  await old.waitFor({ timeout: 15000 });
+  if (await old.locator('button[aria-label="Reply"]').count()) throw new Error("a direct message in the orchestrator's chat offers Reply");
+  step(at);
+
+  at = "what you type in the orchestrator's chat shows once it's sent, and can be replied to";
+  const typed = "sup orchestrator";
+  await page.locator(".compose textarea").fill(typed);
+  await page.keyboard.press("Enter");
+  const sent = page.locator(".msg:not(.is-pending)", { hasText: typed });
+  await sent.waitFor({ timeout: 15000 });
+  await sent.locator('button[aria-label="Reply"]').waitFor({ state: "attached", timeout: 5000 });
+  step(at);
+
+  at = "the orchestrator's reply shows once, under what you said";
+  const answer = "all good from the orchestrator";
+  await kiwi(["-c", NAME, "--as", AGENT, "send", `@${owner} ${answer}`]);
+  const reply = page.locator(".msg", { hasText: answer });
+  await reply.waitFor({ timeout: 15000 });
+  const order = await page.locator(".msg").allInnerTexts();
+  const [askedAt, answeredAt] = [order.findIndex((m) => m.includes(typed)), order.findIndex((m) => m.includes(answer))];
+  if (askedAt < 0 || answeredAt < askedAt) throw new Error(`the reply is row ${answeredAt}, the message it answers row ${askedAt}`);
+  if ((await reply.count()) !== 1) throw new Error(`the reply shows ${await reply.count()} times`);
+  if (await page.getByText("Not in the channel yet").count()) throw new Error("a message that reached the channel says it hasn't");
+  step(at);
+
+  at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
+  await rail.getByRole("button", { name: "Board" }).click();
+  await page.locator(".v2-specs-new").click();
+  await page.getByRole("textbox", { name: "What do you want?" }).fill(SAID);
+  await page.getByRole("button", { name: "Post and start the draft" }).click();
+  const spec = page.locator(".spec-page");
+  await spec.getByRole("heading", { name: SAID }).waitFor({ timeout: 15000 });
+  await spec.getByRole("button", { name: "Approve" }).waitFor({ timeout: 15000 });
+  if (await spec.locator("textarea").count()) throw new Error("the spec's page has a box to write in");
   await page.reload();
-  await page.locator(".v2-main .msg:not(.is-pending):not(.is-failed)").getByText(SAID, { exact: true }).waitFor({ timeout: 15000 });
+  await page.locator(".v2-specs", { hasText: SAID }).waitFor({ timeout: 15000 });
+  step(at);
+
+  at = "a channel made in the classic look, with agents' messages and no orchestrator, opens on its chat";
+  await page.goto(`${BASE}?v2=0`);
+  await newChannel(page, OLD);
+  await writeBlock(page, BEFORE);
+  await page.goto(`${BASE}?v2=1`);
+  await page.locator(".v2").waitFor({ timeout: 15000 });
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await page.locator(".msg", { hasText: BEFORE }).waitFor({ timeout: 15000 });
+  await letIn(OLD);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await letIn(OLD, OTHER);
+  await kiwi(["-c", OLD, "--as", AGENT, "send", FROM_AGENT]);
+  await kiwi(["-c", OLD, "--as", OTHER, "send", FROM_OTHER]);
+  await sidebar.getByRole("button", { name: new RegExp(`^${OLD}`) }).click();
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 15000 });
+  await page.locator(".compose textarea").fill(AFTER);
+  await page.keyboard.press("Enter");
+  await page.locator(".msg:not(.is-pending)", { hasText: AFTER }).waitFor({ timeout: 15000 });
+  step(at);
+
+  at = "Start orchestrator opens its form over the chat, Close goes back to the card, and once that is put away the Agents menu still has it";
+  await page.getByRole("button", { name: "Start orchestrator" }).click();
+  await page.getByRole("heading", { name: "Start this channel's orchestrator" }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Put away" }).click();
+  await page.reload();
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 15000 });
+  if (await page.getByRole("button", { name: "Start orchestrator" }).count()) throw new Error("the card came back after it was put away");
+  await rail.getByRole("button", { name: "Add an agent" }).click();
+  await rail.getByRole("button", { name: "Start orchestrator" }).click();
+  await page.locator(".v2-start-form").waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Put away" }).click();
+  step(at);
+
+  at = "a start that never joined shows why, and Close clears it for good";
+  await page.evaluate(
+    (late) => {
+      const away = "kiwi:v2:start-away:";
+      const code = Object.keys(localStorage)
+        .find((key) => key.startsWith(away))
+        ?.slice(away.length);
+      if (!code) throw new Error("no channel has its card put away");
+      localStorage.removeItem(away + code);
+      localStorage.setItem("kiwi:v2:lead-starts", JSON.stringify({ [code]: [{ id: "late", at: late }] }));
+    },
+    Date.now() - 4 * 60_000,
+  );
+  await page.reload();
+  await page.locator(".v2-start-form .v2-new-failed").waitFor({ timeout: 15000 });
+  await page.locator(".v2-start-form").getByRole("button", { name: "Close", exact: true }).click();
+  await page.locator(".v2-start-card").waitFor({ timeout: 5000 });
+  await page.reload();
+  await page.locator(".v2-start-card").waitFor({ timeout: 15000 });
+  if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
+  step(at);
+
+  at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
+  await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
+  await handLead();
+  await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
+  await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
+  await page
+    .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
+    .first()
+    .click();
+  await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_AGENT }).count()) throw new Error("the orchestrator's message is in another agent's chat");
   step(at);
 
   at = "Home lists the channel";
   await page.locator(".v2-side-head").click();
   await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "with its relay gone the owner's channel can't be deleted, only set aside, and it comes back with its key";
+  await page.locator(".v2-index-row", { hasText: RENAMED }).click();
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await settings.getByRole("button", { name: "General" }).click();
+  await settings.getByRole("button", { name: /^Delete channel/ }).click();
+  await page.getByLabel(`Type ${RENAMED} to confirm`).fill(RENAMED);
+  const stopped = new Promise((ok) => relay.once("exit", ok));
+  relayDown = true;
+  relay.kill("SIGKILL");
+  await stopped;
+  await page.locator("dialog[open]").last().getByRole("button", { name: "Delete channel" }).click();
+  await page.getByRole("button", { name: "Set aside" }).click({ timeout: 30000 });
+  const listed = sidebar.getByRole("button", { name: RENAMED, exact: true });
+  await listed.waitFor({ state: "detached", timeout: 15000 });
+  if (await page.getByText(`Deleted ${RENAMED}`).count()) throw new Error("it says the channel was deleted, but the relay never confirmed it");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await page.locator(".v2-side-head").click();
+  await page.getByRole("button", { name: `Bring back ${RENAMED}` }).click({ timeout: 5000 });
+  await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  await listed.waitFor({ timeout: 5000 });
   step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);

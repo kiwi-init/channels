@@ -62,9 +62,9 @@ function shownIn(channel: Channel, node: React.ReactNode): string {
   ).replaceAll("&#x27;", "'")
 }
 
-const chipOf = (channel: Channel) => shownIn(channel, <LeadChip channel={channel} />)
+const chipOf = (channel: Channel, listed = false) => shownIn(channel, <LeadChip channel={channel} agent={channel.people[0]} listed={listed} />)
 const railOf = (channel: Channel) => shownIn(channel, <AgentList channel={channel} />)
-const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", clear: () => {} }} />)
+const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", lend: () => ({ back: () => false, gone: () => {} }) }} />)
 const tile: ChannelTile = { code: "kiwi", title: "kiwi", state: "member", unread: 0, needsYou: 0, last: 0 }
 const cardOf = (channel: Channel) => projectCards([tile], [], channel)[0]
 
@@ -77,11 +77,15 @@ const CASES: { kind: AgentState["kind"]; lead: Partial<Person>; facts?: typeof e
   { kind: "limit", lead: { activity: { state: "idle", limit: "used up" } }, card: null, label: "kiwi" },
   { kind: "working", lead: { activity: { state: "working", tool: "Bash" } }, card: "working", label: "kiwi, 1 working" },
   { kind: "waiting", lead: { activity: { state: "waiting" } }, card: null, label: "kiwi" },
+  { kind: "command", lead: { reach: "running", activity: { state: "idle", command: { kind: "waits", what: "Run the tests" } } }, card: null, label: "kiwi" },
+  { kind: "command", lead: { activity: { state: "idle", command: { kind: "ended", after: 7_200_000 } } }, card: null, label: "kiwi" },
   { kind: "unsure", lead: { activity: { state: "unknown" } }, card: null, label: "kiwi" },
   { kind: "listening", lead: { reach: "listening" }, card: null, label: "kiwi" },
   { kind: "asleep", lead: { presence: "offline", wakes: true }, card: null, label: "kiwi" },
   { kind: "off", lead: { presence: "offline" }, card: "off", label: "kiwi, atlas is offline" },
 ]
+
+const NOW_WORDS: Partial<Record<AgentState["kind"], string>> = { working: "Running a command", waiting: "Waiting for a person", listening: "Idle", asleep: "Idle" }
 
 const RESTARTS = new Set<AgentState["kind"]>(["ended", "deaf", "off"])
 
@@ -90,11 +94,12 @@ describe("the chip, the rail, the composer line and the card say the same about 
     const channel = channelOf(lead, facts ? { facts } : {})
     const state = stateIn(channel, agent("atlas", lead))
     expect(state.kind).toBe(kind)
-    const { word } = lineOf(state)
-    expect(chipOf(channel)).toContain(`<span class="v2-lead-word">${word}</span>`)
-    expect(railOf(channel)).toContain(kind === "listening" ? ">Orchestrator</span>" : `>${word}</span>`)
-    const said: Partial<Record<AgentState["kind"], string>> = { listening: "atlas is listening", asleep: "atlas is asleep · your message wakes it", off: "atlas is offline" }
-    expect(deckOf(channel)).toContain(`<span class="v2-pulse-text">${said[kind] ?? `atlas · ${word}`}</span>`)
+    const word = NOW_WORDS[kind] ?? lineOf(state).word
+    const command = lead.activity?.command?.kind === "waits" ? "Running in the background: Run the tests" : word
+    expect(chipOf(channel)).toContain(`<span class="v2-lead-word">${command}</span>`)
+    expect(railOf(channel)).toContain(`>${command}</span>`)
+    const said: Partial<Record<AgentState["kind"], string>> = { listening: "atlas is idle", asleep: "atlas is asleep · your message wakes it", off: "atlas is offline" }
+    expect(deckOf(channel)).toContain(`<span class="v2-pulse-text">${said[kind] ?? `atlas · ${command}`}</span>`)
     const shown = cardOf(channel)
     expect(shown?.lead).toBe(card)
     expect(shown && sideLabel(shown)).toBe(label)
@@ -104,6 +109,26 @@ describe("the chip, the rail, the composer line and the card say the same about 
     const channel = channelOf(lead, facts ? { facts } : {})
     expect(chipOf(channel).includes("Restart")).toBe(RESTARTS.has(kind))
     expect(deckOf(channel).includes("Restart")).toBe(RESTARTS.has(kind))
+  })
+
+  test.each(CASES)("beside the agents list the chip stays only for Restart: $kind", ({ kind, lead, facts }) => {
+    const channel = channelOf(lead, facts ? { facts } : {})
+    expect(chipOf(channel, true) !== "").toBe(RESTARTS.has(kind))
+  })
+
+  test("away from its own page, an idle orchestrator has no chip", () => {
+    const at = (lead: Partial<Person>) => {
+      const channel = channelOf(lead)
+      return shownIn(channel, <LeadChip channel={channel} />)
+    }
+    expect(at({ reach: "listening" })).toBe("")
+    expect(at({ activity: { state: "waiting" } })).toContain("Waiting for a person")
+  })
+
+  test("an agent that left has no chip, so nothing offers to restart it", () => {
+    const gone = agent("scout", { presence: "offline", left: true })
+    expect(chipOf(channelOf({}, { people: [gone] }))).toBe("")
+    expect(chipOf(channelOf({}, { people: [{ ...gone, left: undefined }] }))).not.toBe("")
   })
 
   test("the rail keeps the limit and its harness beside a failed hook", () => {
@@ -138,7 +163,7 @@ describe("an agent stops being new at one moment, for every place that shows it"
   let renders = 0
 
   const Probe = ({ given }: { given: Person[] }) => {
-    people = useStarting(given, NONE, NONE)
+    people = useStarting(given, NONE)
     renders++
     return null
   }

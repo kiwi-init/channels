@@ -101,7 +101,9 @@ fn scalar(v: &Value, out: &mut String) -> bool {
     true
 }
 
-fn write(v: &Value, out: &mut String, sorted: bool) {
+type Order<'a> = &'a dyn Fn(&str, &str) -> Ordering;
+
+fn write(v: &Value, out: &mut String, order: Option<Order>) {
     if scalar(v, out) {
         return;
     }
@@ -112,15 +114,15 @@ fn write(v: &Value, out: &mut String, sorted: bool) {
                 if i > 0 {
                     out.push(',');
                 }
-                write(x, out, sorted);
+                write(x, out, order);
             }
             out.push(']');
         }
         Value::Object(m) => {
             out.push('{');
             let mut entries: Vec<(&String, &Value)> = m.iter().collect();
-            if sorted {
-                entries.sort_by(|a, b| utf16_cmp(a.0, b.0));
+            if let Some(order) = order {
+                entries.sort_by(|a, b| order(a.0, b.0));
             }
             for (i, (k, x)) in entries.into_iter().enumerate() {
                 if i > 0 {
@@ -128,7 +130,7 @@ fn write(v: &Value, out: &mut String, sorted: bool) {
                 }
                 string(k, out);
                 out.push(':');
-                write(x, out, sorted);
+                write(x, out, order);
             }
             out.push('}');
         }
@@ -144,22 +146,24 @@ pub fn utf16_cmp(a: &str, b: &str) -> Ordering {
 /// `JSON.stringify(value)`.
 pub fn stringify(v: &Value) -> String {
     let mut out = String::new();
-    write(v, &mut out, false);
+    write(v, &mut out, None);
     out
 }
 
 /// `canonical(value)` from identity.ts: object keys sorted, so signer and verifier hash the same bytes.
 pub fn canonical(v: &Value) -> String {
+    canonical_by(v, &utf16_cmp)
+}
+
+pub(crate) fn canonical_by(v: &Value, order: Order) -> String {
     let mut out = String::new();
-    write(v, &mut out, true);
+    write(v, &mut out, Some(order));
     out
 }
 
 /// `JSON.parse(new TextDecoder().decode(bytes))`: bad UTF-8 becomes U+FFFD and a leading BOM is dropped.
 pub fn parse_bytes(bytes: &[u8]) -> Option<Value> {
-    let text = String::from_utf8_lossy(bytes);
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    serde_json::from_str(text).ok()
+    crate::halves::Sent::from_bytes(bytes).map(|s| s.value)
 }
 
 /// `Number(x)` for a string, as the doc code reads numeric attributes.

@@ -31,7 +31,17 @@
     "install.left_after_uninstall_mb": {
       "max": 1,
       "unit": "MB",
-      "what": "what uninstalling the app leaves in AppData, its own data folder aside (Windows)"
+      "what": "what uninstalling the app leaves in AppData, its own data folder and PowerShell's module cache aside (Windows)"
+    },
+    "install.uninstall_failed": {
+      "max": 0,
+      "unit": "",
+      "what": "the app's uninstaller was missing, didn't start or wasn't done after 60 s (Windows)"
+    },
+    "install.shortcuts_left": {
+      "max": 0,
+      "unit": "shortcuts",
+      "what": "Channels shortcuts in the start menu or on the desktop 60 s after the uninstall started (Windows)"
     },
     "install.stale_cli": {
       "max": 0,
@@ -154,6 +164,20 @@
       "target": 1,
       "unit": "% of a core",
       "what": "the app while nothing happens"
+    },
+    "cpu.working_app_pct": {
+      "max": 5,
+      "target": 3,
+      "unit": "% of a core",
+      "what": "the app and its Electron helpers while 4 agents work in a channel its window does not show, so no spinner or timer is drawn",
+      "owner": "app"
+    },
+    "cpu.working_daemon_pct": {
+      "max": 5,
+      "target": 2,
+      "unit": "% of a core",
+      "what": "the daemon while 4 agents work",
+      "owner": "Rust rewrite"
     },
     "work.replies_missing_pct": {
       "max": 10,

@@ -3,6 +3,7 @@
 //! and its refusals are kiwi-core's (`kiwi_core::send`); this reads the channel, picks the
 //! room and thread, works out whom to wake, and posts through [`Session::send`].
 
+use super::not_shown::not_shown;
 use super::relay_api::Refusal;
 use super::send::{Post, SendError, uuid};
 use super::state::Session;
@@ -12,6 +13,7 @@ use kiwi_core::agent_state::EVERYONE;
 use kiwi_core::room_rules::{is_person, person_of};
 use kiwi_core::send::SendOptions;
 use kiwi_core::state::people::answers_decisions;
+use kiwi_core::state::places::{Outgoing, not_direct};
 use kiwi_core::state::types::{Member, Place};
 use kiwi_core::wire::{GENERAL_ROOM, Message};
 
@@ -76,7 +78,7 @@ pub fn room_id(state: &ChannelState, name_or_id: Option<&str>) -> Result<String,
         None => Ok(GENERAL_ROOM.into()),
         Some(n) => kiwi_core::state::rooms::find_room(state, n)
             .map(|r| r.id.clone())
-            .ok_or_else(|| format!("no room {n}: kiwi rooms lists them")),
+            .ok_or_else(|| kiwi_core::state::rooms::no_room(state, n)),
     }
 }
 
@@ -131,6 +133,8 @@ pub struct Placed {
 /// protocol.ts HANDOFF_MAX_SECONDS: the longest a browser handoff link lasts.
 pub const HANDOFF_MAX_SECONDS: i64 = 3600;
 
+pub const NOT_DIRECT_ASK: &str = "a question to a person goes to the channel's people, so it can't go with --dm: leave out --dm to ask them, or write to one member with kiwi send --dm NAME; nothing was sent";
+
 /// What an escalation asks besides its text (messaging.ts escalate's `ask`, `handoff`).
 #[derive(Debug, Clone, Default)]
 pub struct EscalateAsk {
@@ -142,6 +146,7 @@ pub struct EscalateAsk {
     pub step: Option<kiwi_core::wire::Step>,
     pub id: Option<String>,
     pub permission: Option<serde_json::Value>,
+    pub direct: Option<String>,
     /// A browser handoff (`{url, vendor, expiresAt, …}`).
     pub handoff: Option<serde_json::Value>,
 }
@@ -294,6 +299,29 @@ impl Session {
                 ));
             }
         }
+        let only = opts.direct.as_deref().or_else(|| {
+            to.as_ref()
+                .filter(|_| opts.dm)
+                .and_then(|t| t.first())
+                .map(String::as_str)
+        });
+        if let Some(name) = only {
+            let why = if opts.esc || opts.ev.is_some() {
+                Some(NOT_DIRECT_ASK.to_owned())
+            } else {
+                let out = Outgoing {
+                    to: to.as_deref(),
+                    re: opts.re.as_deref().unwrap_or(&[]),
+                    room: named_room,
+                    task: opts.task,
+                    dm: opts.dm,
+                };
+                not_direct(&state, &me, name, &out)
+            };
+            if let Some(why) = why {
+                return Err(rejected(why));
+            }
+        }
         let in_thread = first_re.is_some();
         let wire = kiwi_core::state::rooms::wire_room(&state, room.as_deref());
         let about_spec = wire.spec.filter(|_| !in_thread && opts.task.is_none());
@@ -354,8 +382,8 @@ impl Session {
         let view = self.state(store, now).await?;
         let (messages, state) = (view.messages, view.state);
         let me = self.me().to_string();
-        let Some(orig) = messages.iter().find(|m| m.seq == seq).cloned() else {
-            return Err(rejected(format!("no message #{seq}")));
+        let Some(orig) = self.message(seq, &messages, &state).await? else {
+            return Err(rejected(not_shown(seq)));
         };
         if orig.from != me
             && let Some(lead) = kiwi_core::state::asks::lead_holds_for(&state, &me)
@@ -434,10 +462,11 @@ impl Session {
                 let answers = |m: &Message| {
                     m.kind != "event" && m.re.as_deref().is_some_and(|r| r.contains(&seq))
                 };
-                let held = (holds > 0)
-                    .then(|| messages.iter().find(|m| m.seq == holds))
-                    .flatten();
-                let first = held.filter(|h| h.from != me).and_then(|h| {
+                let held = self
+                    .message(holds, &messages, &state)
+                    .await
+                    .unwrap_or_default();
+                let first = held.as_ref().filter(|h| h.from != me).and_then(|h| {
                     messages
                         .iter()
                         .find(|m| m.from == h.from && answers(m))
@@ -479,6 +508,9 @@ impl Session {
         re: Option<i64>,
         ask: EscalateAsk,
     ) -> Result<Escalated, SendError> {
+        if ask.direct.is_some() {
+            return Err(rejected(NOT_DIRECT_ASK));
+        }
         use kiwi_core::state::asks::{HandedOver, direct_thread_start, handed_over, lead_for_ask};
         if body.trim().is_empty() {
             let what = if ask.step.is_some() {
@@ -511,9 +543,9 @@ impl Session {
             }
         }
         if let Some(r) = re
-            && !messages.iter().any(|m| m.seq == r)
+            && self.message(r, &messages, &state).await?.is_none()
         {
-            return Err(rejected(format!("no message #{r}")));
+            return Err(rejected(not_shown(r)));
         }
         let to = kiwi_core::state::people::escalation_targets(&state.members, &me);
         if to.is_empty() {
@@ -557,12 +589,16 @@ impl Session {
         } else {
             lead_for_ask(&state, &me)
         };
-        let opener_person = lead.is_some()
-            && re
-                .and_then(|r| direct_thread_start(&state, r))
-                .and_then(|start| messages.iter().find(|m| m.seq == start))
-                .and_then(|m| state.members.get(&m.from))
-                .is_some_and(is_person);
+        let start = re
+            .filter(|_| lead.is_some())
+            .and_then(|r| direct_thread_start(&state, r));
+        let opener = match start {
+            Some(start) => self.message(start, &messages, &state).await?,
+            None => None,
+        };
+        let opener_person = opener
+            .and_then(|m| state.members.get(&m.from))
+            .is_some_and(is_person);
         if let Some(lead) = lead.filter(|_| !opener_person) {
             let holds: Option<Vec<String>> = ask.holds.as_ref().map(|hs| {
                 hs.iter()

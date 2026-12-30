@@ -19,7 +19,7 @@ describe("--to WHERE", () => {
   });
 
   test("two places, or a direct thread with others, is refused with what to do", () => {
-    expect(parseWhere("T7,#general")).toBe("--to names one place (T7 and #general are two): #general, #room, T7, @name or #123");
-    expect(parseWhere("@ann,bob")).toBe("@ann is a direct thread with them alone; leave out bob");
+    expect(parseWhere("T7,#general")).toBe("--to names one place (T7 and #general are two): #general, T7, @name or #123");
+    expect(parseWhere("@ann,bob")).toBe("@ann is one direct thread; leave out bob");
   });
 });

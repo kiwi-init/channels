@@ -5,35 +5,42 @@ import type { Personality } from "@kiwi/core/personality.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { useAutoApproval } from "@kiwi/app/auto-approval.ts"
 import { parseHash } from "@kiwi/channel/hash.ts"
-import { loadMember, loadPending } from "@kiwi/channel/store.ts"
+import { allMembers, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
-import { adoptThisComputer } from "@kiwi/app/computers.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
 import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel.ts"
 import { isMuted } from "~/live/mute"
 import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
-import { bridge, useSecrets } from "@kiwi/secrets/secrets.ts"
+import { relayUrl } from "@kiwi/secrets/relay.ts"
+import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live/account"
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
 import { iconUrl } from "~/live/icon"
+import { linkTaker } from "~/live/link-taker"
 import { hashTarget, messageOfLink } from "~/live/links"
 import { openFromNote } from "~/live/open-message"
 import { harnessAsk, harnessChoices } from "~/live/harness-rows"
 import { askAgain } from "~/live/paced"
 import { OpenPending, pendingTitle } from "~/live/pending"
+import { useWaitingJoins } from "~/live/pending-joins"
 import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
+import { titleCount } from "~/kit/window-title"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
+import { pairThisComputer } from "~/live/pair-computer"
 import type { Go } from "~/nav"
+import { keepStartingIn } from "~/v2/spawning"
 
 const HomeMembers = later(() => import("~/live/home").then((m) => m.HomeMembers))
+
+const OPEN_LINK = "kiwi://open/"
 
 const STATE: Record<ChannelRow["state"], ChannelTile["state"]> = { member: "member", pending: "waiting", agents: "gone", elsewhere: "gone" }
 
@@ -60,7 +67,9 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
       if (live !== undefined) markNeeds(r.room, live)
     }
   }, [rows, waiting, marks])
-  useTabNews(newsTotal(news), badgeTotal(news))
+  const total = newsTotal(news)
+  useTabNews(total, badgeTotal(news))
+  useEffect(() => titleCount(total), [total])
   return useMemo(
     () =>
       rows.map((r, i): ChannelTile => {
@@ -117,8 +126,13 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   useMemberIcons(members)
   useDeviceLists(members)
   useEffect(() => {
-    if (person) void adoptThisComputer().catch(() => {})
+    if (person) void pairThisComputer()
   }, [person])
+}
+
+function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
+  const now = relayUrl()
+  return kept?.flatMap((c) => (c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now }] : []))
 }
 
 export function useLive(open: string | null): App {
@@ -127,7 +141,10 @@ export function useLive(open: string | null): App {
   const prefs = usePrefs()
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
-  useDuties(rows, useSecrets().person?.pk)
+  const kept = useSecrets()
+  useDuties(rows, kept.person?.pk)
+  useWaitingJoins()
+  useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
   const harnesses = useHarnesses()
   const ownPersonalities = useOwnPersonalities()
@@ -139,20 +156,21 @@ export function useLive(open: string | null): App {
   const channel = opened && opened.code === open ? opened.channel : null
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
+  const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 
-function useOpenLinks(go: (g: Go) => void, ready: boolean) {
+function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
+  const [taker] = useState(() => linkTaker((code) => !!loadMember(code) || !!loadPending(code)))
   const take = useRef<(code: string, jump?: true) => void>(() => {})
+  const reading = useRef(Promise.resolve())
   useEffect(() => {
-    take.current = (code: string, jump?: true) => {
-      if (loadMember(code) || loadPending(code)) return go({ to: "channel", code, ...(jump ? { jump } : {}) })
-      go({ to: "invite", code })
-    }
-  }, [go])
+    take.current = (code: string, jump?: true) => taker.take(go, code, jump)
+  }, [go, taker])
+  useEffect(() => taker.know(go, known), [go, taker, known])
   useEffect(() => {
     if (!ready) return
     const fromHash = () => {
@@ -170,26 +188,46 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean) {
   useEffect(() => {
     const b = bridge()
     if (!b || !ready) return
-    const pick = () =>
-      void b
-        .getDeepLink()
-        .then((url) => {
-          const code = url ? joinCodeFromLink(url) : null
-          if (!url || !code) return
-          const seq = messageOfLink(url)
-          if (seq) openFromNote(code, seq, (c) => take.current(c, true))
-          else take.current(code)
+    let listening = true
+    const open = async (url: string) => {
+      if (url.trim().startsWith(OPEN_LINK)) {
+        const { openLinkHere } = await import("~/live/open-link")
+        return openLinkHere(
+          url,
+          allMembers().map((x) => x.code),
+          (c) => take.current(c, true)
+        )
+      }
+      const code = joinCodeFromLink(url)
+      if (!code) return
+      const seq = messageOfLink(url)
+      if (seq) openFromNote(code, seq, (c) => take.current(c, true))
+      else take.current(code)
+    }
+    const pick = () => {
+      reading.current = reading.current
+        .then(async () => {
+          while (listening) {
+            const url = await b.getDeepLink()
+            if (!url) return
+            await open(url).catch(() => {})
+          }
         })
         .catch(() => {})
+    }
+    const unlisten = b.onDeepLink(pick)
     pick()
-    return b.onDeepLink(pick)
+    return () => {
+      listening = false
+      unlisten()
+    }
   }, [ready])
 }
 
 export function LiveDuties({ open, view, go }: { open: string | null; view: View; go: (g: Go) => void }) {
   const { person, channels } = useSecrets()
   const gate = useGithubGate()
-  useOpenLinks(go, !!person && gate !== "needed" && gate !== "unknown")
+  useOpenLinks(go, !!person && gate !== "needed", !!person && (gate === "off" || gate === "signed-in"))
   const restored = useRef(false)
   useEffect(() => {
     if (restored.current || !person || !channels.length) return

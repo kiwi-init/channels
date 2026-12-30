@@ -12,9 +12,10 @@ import { Keyring } from "./keyring.ts";
 import { searchWorker } from "./search-spawn.ts";
 import { serveKeys, type HostToKeys, type KeysToHost } from "./keys-server.ts";
 import { keysParent, type PagePort } from "./keys-shim.ts";
+import { troubleText } from "./keys-trouble.ts";
 
 type Done = Extract<HostToKeys, { type: "done" }>;
-type Ask = Exclude<KeysToHost, { type: "flushed" | "pong" }> extends infer T ? (T extends { id: number } ? Omit<T, "id"> : never) : never;
+type Ask = Exclude<KeysToHost, { type: "flushed" | "trouble" | "pong" }> extends infer T ? (T extends { id: number } ? Omit<T, "id"> : never) : never;
 
 interface Memory {
   records: Record<string, Member>;
@@ -22,6 +23,7 @@ interface Memory {
 }
 
 const parent = keysParent();
+process.on("unhandledRejection", (why) => parent.postMessage({ type: "trouble", id: 0, text: troubleText(why) }));
 let relay = "";
 let dir = "";
 let seats: ChannelIdentityView[] = [];
@@ -96,12 +98,17 @@ async function asked(msg: Ask): Promise<Done> {
 const keyring = new Keyring({
   relay: () => relay,
   seats: () => seats,
-  save: async (entry) => void (await asked({ type: "save", entry })),
+  save: async (entry, approvedRequest) => void (await asked({ type: "save", entry, approvedRequest })),
   access: async (code, pk, access) => void (await asked({ type: "access", code, pk, access })),
   forget: async (code) => {
     const gone = dir ? seats.flatMap((s) => (s.code === code && s.roomId ? [docsDir(s.roomId, s.pk)] : [])) : [];
     await asked({ type: "forget", code });
     await Promise.all(gone.map(forgetDocs));
+  },
+  aside: {
+    put: async (code) => void (await asked({ type: "aside", code })),
+    back: async (code) => void (await asked({ type: "back", code })),
+    closing: async (code, on) => void (await asked({ type: "closing", code, on })),
   },
   prove: async (code, memberPk): Promise<JoinClaims | null> => (await asked({ type: "prove", code, memberPk })).claim ?? null,
   githubToken: async () => (await asked({ type: "githubToken" })).token ?? null,
@@ -137,6 +144,7 @@ parent.on("message", (e) => {
       mine = m.mine;
       loadMemory();
       void keyring.finishCreating().catch(() => {});
+      void keyring.settleClosing().catch(() => {});
       return;
     case "seats":
       seats = m.seats;

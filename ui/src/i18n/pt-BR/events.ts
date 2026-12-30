@@ -35,6 +35,7 @@ export default {
   "events.doc.open": "começou o documento compartilhado de {thread}",
   "events.turn": "terminou um turno na sessão {session} em {commit}",
   "events.turn.nocommit": "terminou um turno na sessão {session}",
+  "events.turn.failed": "teve um turno que falhou na sessão {session}",
   "events.room.rename.now": "renomeou uma sala para #{room} (agora #{now})",
   "events.room.rename": "renomeou uma sala para #{room}",
   "events.seat.reclaim": "moveu o assento de {name} para uma nova chave ({from} → {to}): a chave antiga saiu",

@@ -259,12 +259,14 @@ pub fn reach_facts(env: &Env, who: &Here, webhook: bool) -> ReachFacts {
 pub enum ListenCheck {
     /// Nothing to check: no reminder.
     Skip,
-    /// A listener of this session (by session id or pid) must be live; `settles` asks to look
-    /// again after a moment before reminding.
-    Live { settles: bool },
-    /// Grok: one of its background monitors must run the listener.
+    /// A listener of this session (by session id or pid) must be live, looked for again after
+    /// a moment before reminding; without `asks` it is only looked for.
+    Live { asks: bool },
+    /// Grok: one of its background monitors must run the listener, or (`shell`) a shell task
+    /// is described as the listener, while a listener of this session is live.
     Grok {
         tasks: Option<Vec<BackgroundTask>>,
+        shell: bool,
         commands: Vec<String>,
     },
 }
@@ -285,15 +287,13 @@ pub fn listen_check(
         if h == Some("kimi") && who.pid.is_some_and(|p| kimi_server(env, p).is_some()) {
             return ListenCheck::Skip;
         }
-        if h == Some("agy")
-            && (input
-                .get("stop_hook_active")
-                .is_some_and(|v| v.as_bool() == Some(true))
-                || tmux_place_from(env).is_some())
-        {
+        if h == Some("agy") && tmux_place_from(env).is_some() {
             return ListenCheck::Skip;
         }
-        return ListenCheck::Live { settles: true };
+        let asked = input.get("stop_hook_active").and_then(Value::as_bool) == Some(true);
+        return ListenCheck::Live {
+            asks: !(h == Some("agy") && asked),
+        };
     }
     if h != Some("grok") {
         return ListenCheck::Skip;
@@ -304,11 +304,12 @@ pub fn listen_check(
     {
         return ListenCheck::Skip;
     }
+    let raw = input.get("backgroundTasks").unwrap_or(&Value::Null);
+    let commands = grok_listen_commands(mc, mc_bin, alias, agent);
     ListenCheck::Grok {
-        tasks: kiwi_core::hook_text::answer::background_tasks(
-            input.get("backgroundTasks").unwrap_or(&Value::Null),
-        ),
-        commands: grok_listen_commands(mc, mc_bin, alias, agent),
+        tasks: kiwi_core::hook_text::answer::background_tasks(raw),
+        shell: kiwi_core::hook_text::answer::grok_shell_listens(raw, &commands),
+        commands,
     }
 }
 
@@ -332,10 +333,11 @@ pub fn listens(
         ListenCheck::Grok { tasks: None, .. } => listeners.iter().any(|l| seat(&l)),
         ListenCheck::Grok {
             tasks: Some(tasks),
+            shell,
             commands,
         } => {
             grok_monitor_listens(tasks, commands)
-                || (grok_monitor_joins(tasks)
+                || ((*shell || grok_monitor_joins(tasks))
                     && who.session.as_deref().is_some_and(|s| {
                         listeners
                             .iter()
