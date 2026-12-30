@@ -716,10 +716,11 @@ fn rebind(ctx: &Ctx, dir: &str, seats: &[Binding], who: &Here) -> Vec<Binding> {
         let from: Vec<Binding> = seats_at(c, dir)
             .into_iter()
             .filter(|b| {
-                seats
-                    .iter()
-                    .any(|x| same_seat(x, b) && s(x, "session") == s(b, "session"))
-                    && same_process(ctx, b, who)
+                seats.iter().any(|x| {
+                    same_seat(x, b)
+                        && (s(x, "session") == s(b, "session")
+                            || s(b, "session") == Some(session.as_str()))
+                }) && same_process(ctx, b, who)
                     && !seat_held_away(c, alias(b), agent(b), ctx)
             })
             .collect();
@@ -844,6 +845,11 @@ pub fn seats_for(
     let ours = |l: &Listener| {
         (who.session.is_some() && l.session == who.session)
             || (who.pid.is_some() && l.pid == who.pid)
+    };
+    let is_mine = |b: &Binding| {
+        who.session.is_some()
+            && s(b, "session") == who.session.as_deref()
+            && (launch.is_none() || s(b, "upKey") == launch.as_deref())
     };
     let heard_mine = |l: &Listener| match &who.session {
         Some(_) => l.session == who.session,
@@ -981,11 +987,17 @@ pub fn seats_for(
             seat.insert("at".into(), ctx.now.into());
             seat.insert("seen".into(), ctx.now.into());
             let mut held = false;
+            let mut got = seat.clone();
             let mine_in = |c: &Config| seats_at(c, &d).into_iter().find(|b| same_seat(b, &seat));
             if writes {
                 let _ = cfgf::update(ctx.home, |c| {
+                    let there = mine_in(c);
+                    if let Some(b) = there.as_ref().filter(|b| is_mine(b)) {
+                        got = b.clone();
+                        return;
+                    }
                     held = seat_held_away(c, &heard.alias, &heard.agent, ctx)
-                        || !same_holder(mine_in(&cfg).as_ref(), mine_in(c).as_ref());
+                        || !same_holder(mine_in(&cfg).as_ref(), there.as_ref());
                     let holds = seat_holds(c, &heard.alias, &heard.agent);
                     if !held {
                         let mut next: Vec<Binding> = seats_at(c, &d)
@@ -1001,7 +1013,7 @@ pub fn seats_for(
                     }
                 });
             }
-            return if held { vec![] } else { vec![seat] };
+            return if held { vec![] } else { vec![got] };
         }
         if seats.is_empty() {
             continue;
@@ -1109,9 +1121,14 @@ pub fn seats_for(
                 return vec![taken];
             }
             let mut held = false;
+            let mut got = taken.clone();
             let now = ctx.now;
             let _ = cfgf::update(ctx.home, |c| {
                 let there = seats_at(c, &d).into_iter().find(|b| same_seat(b, &pick));
+                if let Some(b) = there.as_ref().filter(|b| is_mine(b)) {
+                    got = b.clone();
+                    return;
+                }
                 held = seat_held_away(c, alias(&pick), agent(&pick), ctx)
                     || !same_holder(Some(&pick), there.as_ref());
                 if held {
@@ -1142,7 +1159,7 @@ pub fn seats_for(
                     );
                 }
             });
-            return if held { vec![] } else { vec![taken] };
+            return if held { vec![] } else { vec![got] };
         }
         return vec![pick];
     }

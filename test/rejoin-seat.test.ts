@@ -121,12 +121,14 @@ describe("an agent that kiwi up or a runner started keeps its own seat", () => {
     expect(rejoinSeat(child, "ch", undefined, after, NONE, NO_ENV)).toMatchObject({ kind: "rebound", seat: { as: "sol" } });
   });
 
-  test("a first claim leaves a seat that another session or launch took meanwhile", () => {
+  test("a first claim leaves a seat that another session or launch took meanwhile, and keeps one its own session took", () => {
     const heard: Listener[] = [{ alias: "ch", as: "nova", harness: "claude", session: "after", pid: process.pid, cwd: dir }];
-    for (const { env, live, record, theirs } of [
-      { env: UP, live: NONE, record: { upKey }, theirs: upKey },
-      { env: UP, live: NONE, record: { upKey }, theirs: keyOf("other") },
-      { env: NO_ENV, live: heard, record: {}, theirs: upKey },
+    for (const { env, live, record, taker, theirs } of [
+      { env: UP, live: NONE, record: { upKey }, taker: "theirs", theirs: upKey },
+      { env: UP, live: NONE, record: { upKey }, taker: "theirs", theirs: keyOf("other") },
+      { env: UP, live: NONE, record: { upKey }, taker: "after", theirs: upKey },
+      { env: NO_ENV, live: heard, record: {}, taker: "theirs", theirs: upKey },
+      { env: NO_ENV, live: heard, record: {}, taker: "after", theirs: upKey },
     ]) {
       const claim = (meanwhile: () => void) => {
         updateConfig((c) => void delete c.bindings);
@@ -145,13 +147,29 @@ describe("an agent that kiwi up or a runner started keeps its own seat", () => {
         };
         return seatsFor(dir, { who, env, listeners: () => [...live] });
       };
-      const took = { session: "theirs", upKey: theirs };
+      const took = { session: taker, upKey: theirs };
       const other = () => updateConfig((c) => void (c.bindings = { [dir]: seatsAt(c, dir).map((b) => ({ ...b, ...took })) }));
-      expect(claim(other)).toEqual([]);
+      expect(claim(other).map((b) => b.session)).toEqual(taker === "after" ? ["after"] : []);
       expect(seatOf("nova")).toMatchObject(took);
       expect(claim(() => {}).map((b) => b.session)).toEqual(["after"]);
       expect(seatOf("nova")?.session).toBe("after");
     }
+  });
+
+  test("two first commands of one session after /clear both find its seat", () => {
+    seat({ as: "nova", harness: "claude", session: "before", pid: process.pid, started });
+    const claim = (who: Parameters<typeof rejoinSeat>[3]) => seatsFor(dir, { who, env: NO_ENV, listeners: () => [] }).map((b) => b.session);
+    const first: (string | undefined)[][] = [];
+    const second = {
+      ...after,
+      get model() {
+        if (!first.length) first.push(claim({ ...after, model: "opus" }));
+        return "opus";
+      },
+    };
+    expect(claim(second)).toEqual(["after"]);
+    expect(first).toEqual([["after"]]);
+    expect(seatOf("nova")?.session).toBe("after");
   });
 
   test("another agent inside that launch takes nothing while the first one runs", () => {

@@ -324,7 +324,7 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
   const place = truePlace(env);
   let moved: Binding[] = [];
   updateConfig((c) => {
-    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && s.session === b.session) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
+    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && (s.session === b.session || b.session === session)) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
     moved = from.map((b) => ({ ...omit(b, "model"), session, ...(who.model ? { model: who.model } : {}), ...place, seen: now }));
     store(
       c,
@@ -556,6 +556,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
   const env = opts.env ?? process.env;
   const launch = upLaunch(env);
   const takes = opts.claim === undefined || opts.claim === true;
+  const isMine = (b: Binding) => !!who.session && b.session === who.session && (launch === null || b.upKey === launch);
   const live = opts.listeners?.() ?? [];
   const listening = (alias: string, as: string) => live.some((l) => l.alias === alias && l.as === as);
   // A listener this very session started (its session, or its harness's process).
@@ -615,14 +616,20 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         seen: Date.now(),
       };
       let held = false;
+      let got = seat;
       const mineIn = (c: Config) => seatsAt(c, d).find((b) => sameSeat(b, seat));
       if (takes)
         updateConfig((c) => {
-          held = seatHeldAway(c, seat.alias, seat.as) || !sameHolder(mineIn(cfg), mineIn(c));
+          const now = mineIn(c);
+          held = seatHeldAway(c, seat.alias, seat.as) || !sameHolder(mineIn(cfg), now);
+          if (now && isMine(now)) {
+            got = now;
+            return void (held = false);
+          }
           const holds = seatHolds(c, seat.alias, seat.as);
           if (!held) store(c, d, [...seatsAt(c, d).filter((b) => !(b.alias === seat.alias && b.as === seat.as)), { ...seat, ...(holds ? { holds } : {}) }]);
         });
-      return held ? [] : [seat];
+      return held ? [] : [got];
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
@@ -669,9 +676,14 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       };
       const taker = who.session;
       let held = false;
+      let got = taken;
       updateConfig((c) => {
         const now = seatsAt(c, d).find((b) => sameSeat(b, pick));
         held = seatHeldAway(c, pick.alias, pick.as) || !sameHolder(pick, now);
+        if (now && isMine(now)) {
+          got = now;
+          return void (held = false);
+        }
         if (held) return;
         store(
           c,
@@ -683,7 +695,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
           noteTook(c, { alias: pick.alias, as: pick.as, from: pick.session, to: taker, dir: d, quiet: Date.now() - (pick.seen ?? pick.at ?? Date.now()), at: Date.now() });
         }
       });
-      return held ? [] : [taken];
+      return held ? [] : [got];
     }
     return [pick];
   }
