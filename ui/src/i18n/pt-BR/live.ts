@@ -210,6 +210,7 @@ export default {
   "live.manage.bad.quiet": "o tempo parado é um número inteiro de minutos, de 1 a {max}",
   "live.manage.checkpoints.none": "Nenhum agente tem trabalho aberto para salvar um checkpoint.",
   "live.manage.bad.daily": "um horário diário é HH:MM num fuso horário como America/Sao_Paulo",
+  "live.manage.repos.behind": "As novidades do GitHub neste canal ainda seguem uma lista antiga de repositórios. Mude os repositórios de novo para corrigir.",
   "live.manage.room.not.back": "#{room} foi enviada, mas ainda não voltou do relay: olhe de novo daqui a pouco",
   "live.manage.update.for.rooms": "atualize o Channels para criar salas só para membros",
   "live.manage.room.missing": "essa sala não está neste canal",

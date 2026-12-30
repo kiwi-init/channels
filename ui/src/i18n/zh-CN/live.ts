@@ -210,6 +210,7 @@ export default {
   "live.manage.bad.quiet": "可停滞时间是 1 到 {max} 之间的整数分钟",
   "live.manage.checkpoints.none": "没有代理有需要保存检查点的未完成工作。",
   "live.manage.bad.daily": "每日时间是某个时区（例如 America/Sao_Paulo）中的 HH:MM",
+  "live.manage.repos.behind": "此频道的 GitHub 更新仍使用旧的仓库列表。请再次更改仓库来修正。",
   "live.manage.room.not.back": "#{room} 已发送，但还没从中继返回：稍后再看",
   "live.manage.update.for.rooms": "更新 Channels 后才能创建仅限成员的房间",
   "live.manage.room.missing": "此频道中没有该房间",
