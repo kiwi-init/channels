@@ -284,6 +284,7 @@ export default {
   "live.account.sign.in.desktop": "só o app para desktop mantém um login",
   "live.account.signed.out": "Você saiu do relay. Sua chave e seus canais continuam neste computador",
   "live.join.not.invite": "Isso não é um convite. Os códigos começam com mc2-",
+  "live.join.no.answer": "O relay não respondeu a tempo. Tente de novo daqui a pouco.",
   "live.join.name.first": "Diga seu nome primeiro",
   "live.join.signed.in.asked": {
     one: "Você entrou como {name}. Pediu para entrar em {count} canal",

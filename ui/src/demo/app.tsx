@@ -55,6 +55,13 @@ export function DemoApp() {
     return () => window.removeEventListener("demo:close-command", closeCommand)
   }, [])
   useEffect(() => {
+    const link = (e: Event) => {
+      if (e instanceof CustomEvent && typeof e.detail === "string") go({ to: "invite", code: e.detail })
+    }
+    window.addEventListener("demo:invite-link", link)
+    return () => window.removeEventListener("demo:invite-link", link)
+  }, [go])
+  useEffect(() => {
     const fromHash = () => {
       const { hash, seq } = hashTarget(location.hash)
       const { code } = parseHash(hash)

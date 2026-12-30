@@ -1741,6 +1741,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           .replace(/^https?:\/\/\S*#/, "")
         if (code.includes("gone")) return { code, owner: null, state: "gone" }
         if (code.includes("slow")) await new Promise((r) => setTimeout(r, 1500))
+        if (code.includes("silent")) throw new Error("The relay didn't answer in time.")
         if (code.includes("mine")) return { code: "reedy", owner: "maya", state: "member" }
         return { code, owner: "maya", state: "ok" }
       },

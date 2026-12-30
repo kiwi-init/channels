@@ -284,6 +284,7 @@ export default {
   "live.account.sign.in.desktop": "サインインを保持できるのはデスクトップアプリだけです",
   "live.account.signed.out": "リレーからサインアウトしました。鍵とチャンネルはこのコンピューターに残ります",
   "live.join.not.invite": "招待ではありません。コードは mc2- で始まります",
+  "live.join.no.answer": "リレーから時間内に応答がありませんでした。少し待ってからもう一度お試しください。",
   "live.join.name.first": "先に名前を入力してください",
   "live.join.signed.in.asked": { other: "{name} としてサインインしました。{count} 件のチャンネルに参加をリクエストしました" },
   "live.join.signed.in": "{name} としてサインインしました",
