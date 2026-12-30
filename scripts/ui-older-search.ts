@@ -119,13 +119,28 @@ try {
   await listIsFor("relay dumb");
   await older.click();
   await bar.waitFor();
+  const conversation = async (name: string) => {
+    await page.locator(".v2-bar .v2-crumb-title", { hasText: name }).waitFor();
+    await page
+      .locator(".v2-main .composer textarea")
+      .waitFor({ timeout: 5000 })
+      .catch(() => {});
+    return (await page.locator(".v2-main .composer textarea").isVisible()) && (await bar.count()) === 0;
+  };
   await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
-  await bar.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
-  const composer = page.locator(".v2-main .composer textarea");
-  expect((await bar.count()) === 0 && (await composer.count()) === 1, "moving to another conversation closes the older view and shows that conversation");
+  expect(await conversation("maya"), "moving to another conversation closes the older view and shows that conversation");
   await page.locator(".v2-agent-open", { hasText: "atlas" }).first().click();
-  await composer.waitFor({ timeout: 5000 }).catch(() => {});
-  expect((await bar.count()) === 0 && (await composer.count()) === 1, "and coming back shows the latest messages again");
+  expect(await conversation("atlas"), "and coming back shows the latest messages again");
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".v2-palette input").fill("relay dumb");
+  await page
+    .locator(".v2-palette")
+    .getByRole("option", { name: /relay dumb/ })
+    .last()
+    .click();
+  await listIsFor("relay dumb");
+  expect((await box.inputValue()) === "relay dumb", "the command palette hands its words to the search with one click");
 } finally {
   await browser.close();
   await server.stop(true);

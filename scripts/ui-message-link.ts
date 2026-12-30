@@ -101,10 +101,8 @@ async function run() {
   expect((await room(page)) === "atlas" && (await visible(page, older.seq)), "clicking it jumps to the message in its room");
   await page.keyboard.press("ControlOrMeta+BracketLeft");
   await settle(page);
-  expect(!(await visible(page, older.seq)), "⌘[ goes back to where you were reading");
+  expect((await room(page)) === "maya" && (await pasted.isVisible()), "⌘[ goes back to where you were reading");
 
-  await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
-  await settle(page);
   await page.evaluate((hash) => {
     location.hash = hash;
   }, `#${code}?m=${older.seq}`);

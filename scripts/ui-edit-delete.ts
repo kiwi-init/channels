@@ -51,6 +51,13 @@ try {
   expect((await composer.inputValue()) === "a draft from before", "and the draft is still there");
   await composer.fill("");
 
+  const before = page.locator('article.msg[data-seq="110"]');
+  await before.locator(".msg-body").hover();
+  await before.getByRole("button", { name: "Edit" }).click();
+  await editor.fill("@atlas can someone make the feed feel lighter?");
+  await editor.press("Enter");
+  await editor.waitFor({ state: "detached" });
+
   await composer.click();
   await composer.press("ArrowUp");
   await editor.waitFor({ timeout: 5000 }).catch(() => {});

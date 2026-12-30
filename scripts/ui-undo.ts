@@ -205,7 +205,17 @@ try {
     expect((await search.inputValue()) === "deploy fix", "Ctrl+Y in search redoes it", await search.inputValue());
   } else expect(false, "Ctrl+F opens the search box");
 
-  const SCREENS = ["channel", "task", "spec-draft", "channel-settings", "new-channel", "palette", "personality-editor", "invite", "settings", "stash-open"];
+  await open(page, "channel");
+  await press(page, "ControlOrMeta+k");
+  const palette = page.locator(".v2-palette input");
+  await palette.waitFor();
+  await typeSlow(page, "deploy fix");
+  await press(page, "Control+z");
+  expect((await palette.inputValue()) === "deploy ", "Ctrl+Z in the command palette undoes the last word", await palette.inputValue());
+  await press(page, "Control+y");
+  expect((await palette.inputValue()) === "deploy fix", "Ctrl+Y in the command palette redoes it", await palette.inputValue());
+
+  const SCREENS = ["channel", "task", "spec-draft", "channel-settings", "new-channel", "personality-editor", "invite", "settings", "stash-open"];
   let covered = 0;
   for (const shot of SCREENS) {
     await open(page, shot);
