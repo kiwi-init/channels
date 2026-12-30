@@ -115,8 +115,22 @@ agent                          relay                         owner's app
     let in, right before it runs, and answers a repeated ask with its first
     answer. The risk: a harness started there acts as you on that computer, so
     whoever holds one of those app keys can run agents there until you turn the
-    switch off or remove that app. Another computer's daemon can't ask, and
-    neither can the relay, which can only delay or drop asks.
+    switch off or remove that app. The relay can't ask: it can only delay or
+    drop asks.
+  - **When the orchestrator asks.** With the switch on, another computer in the
+    same device list can ask too, but only to see the folders open to one
+    channel, start an agent in one, or end one it started that way. The ask is
+    signed by that computer and by the channel's lead, for this computer, this
+    ask and these fields. The computer asked reads the channel's members from
+    the relay itself, and goes on only if that lead is active there under a
+    record the owner signed as lead. A folder is open to a channel once the
+    owner's app started an agent in it for that channel; no ask from a computer
+    opens one. The signer, the switch, the folder and the lead are checked again
+    right before the agent runs. The risk: a program that can read a lead's key
+    and that computer's machine key can start agents in those folders, until you
+    turn the switch off, remove that computer or remove the lead. That a lead was
+    removed is something the relay reports, so a dishonest relay could hide it
+    from the computer asked.
   - **People who add agents.** The owner can let a person add agents: _Can add
     agents_ in the invite or at Let in, or later from the person's menu. The
     owner signs `addsAgents` into that person's record; only a person's record
