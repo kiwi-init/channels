@@ -7,6 +7,7 @@ import type { Channel } from "~/model"
 import type { ChannelTab } from "~/nav"
 import { caughtUp, type Draft, drafts, keeper, unsaved } from "~/v2/kept-words"
 import { NEW_ROLE, newRoles } from "~/v2/role-draft"
+import { NEW_ROOM, newRooms, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
 import { type ScheduleDraft, scheduleDrafts, settled, unsavedSchedule } from "~/v2/schedule-drafts"
 
 export interface NewNote {
@@ -108,17 +109,19 @@ export function useCatchUp(channel: Channel | null): void {
 }
 
 export function useUnsavedSections(channel: Channel): ReadonlySet<ChannelTab> {
-  const { code, facts, goal, youOwn, youTrusted } = channel
+  const { code, facts, goal, rooms, youOwn, youTrusted } = channel
   const kept = drafts.useIn(code)
   const note = newNotes.useIn(code).get(NEW_NOTE)
   const schedules = scheduleDrafts.useIn(code)
   const role = newRoles.useIn(code).get(NEW_ROLE)
+  const room = newRooms.useIn(code).get(NEW_ROOM)
   return useMemo(() => {
     const marks = new Set<ChannelTab>()
     if (youOwn && unsaved(kept.get(GOAL), goal ?? "")) marks.add("overview")
     if ((youOwn || youTrusted) && (note?.name.trim() || note?.text.trim() || (kept.size && unsavedNotes(kept, notesOf(facts)).length))) marks.add("memory")
     if ((youOwn || youTrusted) && schedules.size && unsavedSchedules(schedules, schedulesIn(facts)).length) marks.add("schedules")
     if ((youOwn || youTrusted) && role?.text.trim()) marks.add("routing")
+    if ((youOwn || youTrusted) && (unsavedNewRoom(room) || unsavedRooms(kept, rooms).length)) marks.add("rooms")
     return marks
-  }, [kept, note, schedules, role, facts, goal, youOwn, youTrusted])
+  }, [kept, note, schedules, role, room, facts, goal, rooms, youOwn, youTrusted])
 }
