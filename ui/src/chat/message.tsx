@@ -56,6 +56,7 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
+    if (!clampDue.size) return
     const due = [...clampDue]
     clampDue.clear()
     const over = due.map(([box]) => box.isConnected && isOver(box))
