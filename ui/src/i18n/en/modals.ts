@@ -89,7 +89,6 @@ const words = {
   "modals.channel.settings.room.change.members": "Change who's in",
   "modals.channel.settings.room.mute": "Mute #{room}",
   "modals.channel.settings.room.unmute": "Unmute #{room}",
-  "modals.channel.settings.room.take.out": "Whoever you take out keeps what they could read, and nothing after: the room moves to a new key.",
   "modals.channel.settings.room.add": "Whoever you add reads the room's history.",
   "modals.channel.settings.room.out": "Whoever you take out is no longer sent what's said here. Like anyone in the channel, they can still open the room.",
   "modals.channel.settings.room.open": "Open #{room}",

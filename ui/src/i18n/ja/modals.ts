@@ -88,7 +88,6 @@ export default {
   "modals.channel.settings.room.change.members": "メンバーを変更",
   "modals.channel.settings.room.mute": "#{room} をミュート",
   "modals.channel.settings.room.unmute": "#{room} のミュートを解除",
-  "modals.channel.settings.room.take.out": "外した人はそれまで読めた内容だけを保持し、以降は読めません。ルームは新しい鍵に移ります。",
   "modals.channel.settings.room.add": "追加した人はルームの履歴を読めます。",
   "modals.channel.settings.room.out": "外した人には、ここでの発言が届かなくなります。チャンネルの誰でもそうであるように、ルームを開くことはできます。",
   "modals.channel.settings.room.open": "#{room} を開く",

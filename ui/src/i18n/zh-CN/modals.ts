@@ -88,7 +88,6 @@ export default {
   "modals.channel.settings.room.change.members": "更改成员",
   "modals.channel.settings.room.mute": "静音 #{room}",
   "modals.channel.settings.room.unmute": "取消静音 #{room}",
-  "modals.channel.settings.room.take.out": "被移出的人保留之前能读的内容，之后的都读不到：房间会换用新密钥。",
   "modals.channel.settings.room.add": "新加入的人可以读房间的历史。",
   "modals.channel.settings.room.out": "被移出的人不会再收到这里说的话。和频道里的任何人一样，他们仍可以打开这个房间。",
   "modals.channel.settings.room.open": "打开 #{room}",

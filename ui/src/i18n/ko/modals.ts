@@ -88,7 +88,6 @@ export default {
   "modals.channel.settings.room.change.members": "멤버 변경",
   "modals.channel.settings.room.mute": "#{room} 알림 끄기",
   "modals.channel.settings.room.unmute": "#{room} 알림 켜기",
-  "modals.channel.settings.room.take.out": "뺀 사람은 읽을 수 있던 내용만 남고 이후는 읽지 못합니다. 방은 새 키로 옮겨집니다.",
   "modals.channel.settings.room.add": "추가한 사람은 방의 기록을 읽을 수 있습니다.",
   "modals.channel.settings.room.out": "뺀 사람에게는 여기서 한 말이 더 이상 전달되지 않습니다. 채널의 누구나 그렇듯 방을 열 수는 있습니다.",
   "modals.channel.settings.room.open": "#{room} 열기",
