@@ -448,11 +448,11 @@ describe("a landing step and closing without landing", () => {
       expect(said).toHaveLength(1)
     })
 
-  test("the step stays out of what is sent", async () => {
+  test("closing sends the step that was on the screen", async () => {
     landing()
     expect(makeActions().closeTask("c1", TASK, "moved elsewhere", screen().onScreen)).toBe(true)
     await settle()
-    expect(log.at(-1)?.ev).toEqual({ op: "task.update", task: TASK, state: "done", close: "moved elsewhere", seen: screen().onScreen?.seen })
+    expect(log.at(-1)?.ev).toEqual({ op: "task.update", task: TASK, state: "done", close: "moved elsewhere", seen: screen().onScreen?.seen, step: "s1" })
   })
 
   test("closing late is refused, and works after a fresh look", async () => {

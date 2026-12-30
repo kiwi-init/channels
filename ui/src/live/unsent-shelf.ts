@@ -10,10 +10,11 @@ export interface RecordShelf {
   all(): Promise<[string, unknown][]>
   put(owner: Owner, row: Pending, box?: Lent, signal?: AbortSignal): Promise<void>
   drop(owner: Owner, id: string, box?: Lent): Promise<void>
+  tidy(owner: Owner, row: Pending): Promise<void>
   clear(isOver: (owner: string, at: number) => boolean): Promise<void>
 }
 
-export type TextShelf = Pick<Storage, "getItem" | "setItem">
+export type TextShelf = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">
 
 export const keyOf = (owner: Owner, id: string): string => `${owner}\n${id}`
 
@@ -87,6 +88,16 @@ export const openShelf = (): RecordShelf | null =>
             pictures.delete(keyOf(owner, id))
             if (box) takeFiles(files, box)
           }),
+        tidy: (owner, row) =>
+          change(({ rows, pictures }) => {
+            const key = keyOf(owner, row.id)
+            const there = rows.get(key)
+            there.onsuccess = () => {
+              if (rowIn(there.result)?.over !== row.over) return
+              rows.delete(key)
+              pictures.delete(key)
+            }
+          }),
         clear: (isOver) =>
           change(({ rows, pictures, files }) => {
             const isRowOver = (key: string, value: unknown): boolean => {
@@ -124,6 +135,8 @@ export class TextMap extends Map<string, unknown> {
   }
 }
 
+export const entriesUnder = (on: TextShelf | null, prefix: string): string[] => Array.from({ length: on?.length ?? 0 }, (_, i) => on?.key(i)).filter((key): key is string => !!key?.startsWith(prefix))
+
 export function storage(): Storage | null {
   try {
     return localStorage
@@ -155,6 +168,7 @@ export function isOldRow(v: unknown): v is OldRow {
     !optional(v, "replyTo", "number") ||
     !optional(v, "replyId", "string") ||
     !optional(v, "id", "string") ||
+    !optional(v, "over", "string") ||
     ("box" in v && !isLent(v.box)) ||
     !optional(v, "first", "number")
   )

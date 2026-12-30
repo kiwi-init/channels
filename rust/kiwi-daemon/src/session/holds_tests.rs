@@ -264,6 +264,14 @@ impl Seat<'_> {
         called_by(self.caller(self.world.reads()), read).await;
     }
 
+    async fn reads_the_steps(&mut self, task: i64) {
+        self.session.look_again();
+        let store = &self.world.store;
+        let state = self.session.state(store, now_ms()).await.unwrap().state;
+        let read = self.session.read_steps(store, &state, &state.tasks[&task]);
+        called_by(self.caller(self.world.reads()), read).await;
+    }
+
     async fn sees_the_board(&mut self, task: i64) {
         self.session.look_again();
         let store = &self.world.store;
@@ -1509,11 +1517,22 @@ async fn lands(
     task: i64,
     step: Option<&str>,
 ) -> (Result<String, String>, Option<kiwi_ipc::Question>) {
-    let caller = seat.caller(seat.world.reads());
+    let reads = seat.world.reads();
+    lands_issued(seat, task, step, reads).await
+}
+
+async fn lands_issued(
+    seat: &mut Seat<'_>,
+    task: i64,
+    step: Option<&str>,
+    reads: Option<String>,
+) -> (Result<String, String>, Option<kiwi_ipc::Question>) {
+    let caller = seat.caller(reads);
     seat.session.look_again();
+    let again = |step: &str, words| format!("kiwi task landed T{task} --step {step} {words:?}");
     let landed = seat
         .session
-        .task_landed(&seat.world.store, task, step, None, None);
+        .task_landed(&seat.world.store, task, step, None, None, again);
     let ended = Box::pin(called_by(caller.clone(), landed)).await;
     (
         ended.map(|(_, step)| step).map_err(|e| e.text()),
@@ -1579,4 +1598,252 @@ async fn a_person_ends_the_step_they_were_shown_and_never_the_next_one() {
     c.states = Some(format!("{t}:s2"));
     assert_eq!(lands(&mut c, t, None).await.0.unwrap(), "s2");
     assert_eq!(current(&w, t).await, None);
+}
+
+async fn landing_by_two(w: &World) -> i64 {
+    let steps = json!([{ "words": "merge", "by": "rev" }, { "words": "release", "by": "rev" }]);
+    let ev = json!({ "op": "task.add", "title": "Work", "owner": "ann", "review": "rev", "steps": steps });
+    let t = w.seat("jon").sends(ev).await.unwrap();
+    let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev3"));
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    rev.reads(t).await;
+    rev.sends(approve(t, 1, HEAD)).await.unwrap();
+    assert_eq!(w.task(t).await.state, TaskState::Landing);
+    t
+}
+
+async fn person_ends(w: &World, t: i64) {
+    let mut jon = w.seat("jon1");
+    jon.reads(t).await;
+    lands(&mut jon, t, None).await.0.unwrap();
+}
+
+async fn an_agent_ends_the_step_it_read(numbered: bool) {
+    let w = World::with(numbered).await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    let (mut one, mut two) = (w.seat("rev1"), w.seat("rev2"));
+    one.reads(t).await;
+    two.reads(t).await;
+    let queued = w.reads();
+    person_ends(&w, t).await;
+    let before = w.head().await;
+    for (seat, step) in [(&mut one, None), (&mut two, Some("s1"))] {
+        let why = lands(seat, t, step).await.0.unwrap_err();
+        assert!(why.contains("step s1 “merge” of T"), "{why}");
+        assert!(why.contains("has already ended (by jon)"), "{why}");
+        assert!(why.contains("The open step is s2 “release”"), "{why}");
+        let go_on = format!("`kiwi task landed T{t} --step s2 EndedStep`");
+        assert!(why.contains(&go_on), "{why}");
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+    one.reads(t).await;
+    let late = lands_issued(&mut one, t, None, queued).await;
+    assert!(late.0.unwrap_err().contains("has already ended"));
+    assert_eq!(lands(&mut one, t, None).await.0.unwrap(), "s2");
+    assert_eq!(current(&w, t).await, None);
+}
+
+#[tokio::test]
+async fn an_agent_ends_the_step_it_read_with_numbering_on() {
+    Box::pin(an_agent_ends_the_step_it_read(true)).await;
+}
+
+#[tokio::test]
+async fn an_agent_ends_the_step_it_read_with_numbering_off() {
+    Box::pin(an_agent_ends_the_step_it_read(false)).await;
+}
+
+#[tokio::test]
+async fn an_agent_that_ends_its_step_twice_does_not_end_the_next_one() {
+    for numbered in [true, false] {
+        let w = World::with(numbered).await;
+        let t = Box::pin(landing_by_two(&w)).await;
+        let mut rev = w.seat("rev1");
+        rev.reads(t).await;
+        for _ in 0..2 {
+            assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), "s1");
+            assert_eq!(current(&w, t).await.as_deref(), Some("s2"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_command_from_no_session_that_read_the_task_ends_the_step_it_names() {
+    let w = World::with(false).await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    w.seat("rev1").reads(t).await;
+    let w = w.restarted();
+    let before = w.head().await;
+    let mut rev = w.seat("rev1");
+    let why = lands(&mut rev, t, None).await.0.unwrap_err();
+    assert!(
+        why.contains(&format!("T{t} is at step s1 “merge”")),
+        "{why}"
+    );
+    let go_on = format!("`kiwi task landed T{t} --step s1 ThisStep`");
+    assert!(why.contains(&go_on), "{why}");
+    let mut script = w.seat("rev1");
+    script.name = String::new();
+    lands(&mut script, t, None).await.0.unwrap_err();
+    assert_eq!(w.head().await, before, "nothing was sent");
+    assert_eq!(lands(&mut script, t, Some("s1")).await.0.unwrap(), "s1");
+    assert_eq!(lands(&mut rev, t, Some("s2")).await.0.unwrap(), "s2");
+}
+
+#[tokio::test]
+async fn with_numbering_on_a_restarted_agent_lands_after_one_read() {
+    let w = World::new().await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    w.seat("rev1").reads(t).await;
+    let w = w.restarted();
+    let mut rev = w.seat("rev1");
+    for step in [None, Some("s1")] {
+        let why = lands(&mut rev, t, step).await.0.unwrap_err();
+        assert!(
+            why.contains(&format!("read it with `kiwi task show T{t}`")),
+            "{why}"
+        );
+    }
+    rev.reads(t).await;
+    assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), "s1");
+}
+
+#[tokio::test]
+async fn ending_a_task_counts_for_the_landing_step_that_was_read() {
+    let endings = |t: i64| {
+        [
+            json!({ "op": "task.update", "task": t, "state": "cancelled", "note": "no" }),
+            json!({ "op": "task.update", "task": t, "state": "done", "close": "not needed" }),
+            json!({ "op": "task.delete", "task": t }),
+        ]
+    };
+    let w = World::new().await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    let (mut rev, mut jon, mut fresh) = (w.seat("rev1"), w.seat("jon2"), w.seat("jon3"));
+    rev.reads(t).await;
+    jon.reads(t).await;
+    person_ends(&w, t).await;
+    let before = w.head().await;
+    for ev in endings(t) {
+        for seat in [&mut rev, &mut jon] {
+            let why = seat.sends(ev.clone()).await.unwrap_err();
+            assert!(why.contains("at step s2 “release”"), "{ev}: {why}");
+            assert!(why.contains("read it since"), "{ev}: {why}");
+            assert_eq!(seat.question, None);
+        }
+        fresh.sends(ev).await.unwrap_err();
+        let question = fresh.question.take().unwrap();
+        assert_eq!(question.seen, format!("{t}:s2"));
+        assert!(
+            question.text.contains("at step s2 “release”"),
+            "{}",
+            question.text
+        );
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+    jon.reads(t).await;
+    let [cancel, _, _] = endings(t);
+    jon.sends(cancel).await.unwrap();
+    assert_eq!(w.task(t).await.state, TaskState::Done);
+
+    let t = Box::pin(landing_by_two(&w)).await;
+    fresh.states = Some(format!("{t}:s1"));
+    fresh
+        .sends(json!({ "op": "task.delete", "task": t }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn with_numbering_on_a_script_can_not_land_and_is_told_who_can() {
+    let w = World::new().await;
+    let t = Box::pin(landing_by_two(&w)).await;
+    w.seat("rev1").reads(t).await;
+    let before = w.head().await;
+    let mut script = w.seat("rev1");
+    script.name = String::new();
+    for step in [None, Some("s1")] {
+        let why = lands(&mut script, t, step).await.0.unwrap_err();
+        let who = "rev's own session, the lead's or a person can land it";
+        assert!(why.contains(who), "{why}");
+    }
+    assert_eq!(w.head().await, before, "nothing was sent");
+}
+
+#[tokio::test]
+async fn reading_the_steps_never_counts_for_a_newer_round_or_another_owner() {
+    let w = World::new().await;
+    let t = Box::pin(in_review_twice(&w)).await;
+    let (mut rev, mut jon) = (w.seat("rev1"), w.seat("jon1"));
+    let newer = w.task(t).await.rounds.last().unwrap().n + 1;
+    for seat in [&mut rev, &mut jon] {
+        seat.reads(t).await;
+    }
+    let mut ann = w.seat("ann1");
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    assert_eq!(w.task(t).await.rounds.last().unwrap().n, newer);
+    let before = w.head().await;
+    for seat in [&mut rev, &mut jon] {
+        seat.reads_the_steps(t).await;
+        let why = seat.sends(verdict_event(t)).await.unwrap_err();
+        assert!(why.contains(&format!("round {newer}")), "{why}");
+    }
+    let mut fresh = w.seat("jon3");
+    fresh.reads_the_steps(t).await;
+    fresh.sends(verdict_event(t)).await.unwrap_err();
+    assert!(fresh.question.is_some(), "steps alone show no owner");
+    assert_eq!(w.head().await, before, "nothing was sent");
+    rev.reads(t).await;
+    rev.sends(verdict_event(t)).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_landed_prints_counts_for_the_next_step_and_for_nothing_else() {
+    for who in ["rev1", "jon1"] {
+        let w = World::new().await;
+        let t = Box::pin(landing_by_two(&w)).await;
+        let mut seat = w.seat(who);
+        seat.reads(t).await;
+        assert_eq!(lands(&mut seat, t, None).await.0.unwrap(), "s1");
+        w.seat("jon3").reads(t).await;
+        let mut other = w.seat("jon3");
+        other
+            .sends(json!({ "op": "task.update", "task": t, "state": "doing" }))
+            .await
+            .unwrap();
+        let mut ann = w.seat("ann1");
+        ann.reads(t).await;
+        ann.sends(review(t, HEAD)).await.unwrap();
+        seat.reads_the_steps(t).await;
+        let before = w.head().await;
+        let why = seat.sends(verdict_event(t)).await.unwrap_err();
+        assert!(why.contains("round 2"), "{why}");
+        assert_eq!(w.head().await, before, "nothing was sent");
+    }
+}
+
+#[tokio::test]
+async fn twelve_steps_in_a_row_each_end_from_their_own_read() {
+    let w = World::new().await;
+    let steps: Vec<_> = (1..=12)
+        .map(|n| json!({ "words": format!("step {n}"), "by": "rev" }))
+        .collect();
+    let ev = json!({ "op": "task.add", "title": "Work", "owner": "ann", "review": "rev", "steps": steps });
+    let t = w.seat("jon").sends(ev).await.unwrap();
+    let (mut ann, mut rev) = (w.seat("ann1"), w.seat("rev1"));
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    rev.reads(t).await;
+    rev.sends(approve(t, 1, HEAD)).await.unwrap();
+    for n in 1..=12 {
+        rev.reads_the_steps(t).await;
+        assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), format!("s{n}"));
+    }
+    assert_eq!(w.task(t).await.state, TaskState::Done);
+}
+
+fn verdict_event(task: i64) -> Value {
+    json!({ "op": "task.update", "task": task, "state": "done", "verdict": "approved" })
 }

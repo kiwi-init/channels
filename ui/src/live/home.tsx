@@ -106,6 +106,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       const room = where.kind === "dm" ? dmRoomOf(state, me, where.with) : undefined
       return overRelay(member, row, {
         held: extras.held !== undefined,
+        byItself: false,
         blockBack: false,
         send: () => send(body, room ? inRoom(room, id, opts) : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }),
         refused: (words) => t("live.home.refused", { title, text: words }),

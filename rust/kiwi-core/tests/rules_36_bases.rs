@@ -20,7 +20,11 @@ struct Saved {
 }
 
 fn saved(name: &str) -> Saved {
-    let v: Value = serde_json::from_str(include_str!("../vectors/rules_36_bases.json")).unwrap();
+    saved_in(include_str!("../vectors/rules_36_bases.json"), name)
+}
+
+fn saved_in(file: &str, name: &str) -> Saved {
+    let v: Value = serde_json::from_str(file).unwrap();
     let cases = v["cases"].as_array().unwrap();
     let c = cases.iter().find(|c| c["name"] == name).unwrap();
     Saved {
@@ -32,12 +36,16 @@ fn saved(name: &str) -> Saved {
 }
 
 fn folded(name: &str) -> Folded {
+    folded_from(saved(name))
+}
+
+fn folded_from(saved: Saved) -> Folded {
     let Saved {
         messages,
         base,
         roster,
         now,
-    } = saved(name);
+    } = saved;
     let (before, rest): (Vec<Message>, Vec<Message>) =
         messages.iter().cloned().partition(|m| m.seq <= base.n);
     let mut own = None;
@@ -108,4 +116,21 @@ fn the_words_stay_hidden_when_another_base_is_saved_before_the_answer() {
             }
         }
     }
+}
+
+#[test]
+fn a_landing_closed_without_its_step_is_kept_only_by_a_base_saved_after_it() {
+    let of_37 = |name: &str| {
+        let c = saved_in(include_str!("../vectors/rules_37_bases.json"), name);
+        assert_eq!(c.base.rules, Some(37));
+        folded_from(c)
+    };
+    let before = of_37("a landing task closed without naming its step, base saved before it");
+    let after = of_37("a landing task closed without naming its step, base saved after it");
+    for s in [&before.whole, &before.older, &before.own, &after.whole] {
+        assert_eq!(json!(s.tasks[&2])["state"], "landing");
+        assert!(s.rejected[&6].contains("this command names no step"));
+    }
+    assert_eq!(json!(after.own.tasks[&2])["state"], "landing");
+    assert_eq!(json!(after.older.tasks[&2])["state"], "done");
 }
