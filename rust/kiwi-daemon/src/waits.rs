@@ -128,12 +128,13 @@ impl Store {
         })
     }
 
-    pub(crate) fn drop_waits(&self, alias: &str, agent: Option<&str>) {
+    pub(crate) fn drop_waits(&self, alias: &str, agent: Option<&str>) -> bool {
         self.waiting(|seats, clock| {
             let at = clock.tick();
             clock
                 .removed
                 .insert((alias.to_owned(), agent.map(str::to_owned)), at);
+            let before = seats.len();
             seats.retain(|seat, _| {
                 let gone = seat.0 == alias && agent.is_none_or(|a| seat.1 == a);
                 if gone {
@@ -141,6 +142,7 @@ impl Store {
                 }
                 !gone
             });
+            seats.len() < before
         })
     }
 }

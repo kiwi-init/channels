@@ -299,8 +299,14 @@ impl Deleting {
         self.note(p, std::fs::remove_dir_all(p));
     }
 
-    fn file(&mut self, p: &Path) {
-        self.note(p, std::fs::remove_file(p));
+    fn held(&mut self, p: &Path, remove: fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
+        config::last_look()?;
+        let done = remove(p);
+        if done.is_ok() {
+            config::changed(p.display());
+        }
+        self.note(p, done);
+        Ok(())
     }
 
     fn all_gone(self) -> Result<(), String> {
@@ -331,14 +337,20 @@ fn drop_channel(
     let room = config::channel(cfg, alias)
         .and_then(|c| config::s(c, "roomId"))
         .map(str::to_string);
+    config::last_look()?;
     if let Some(room) = room {
         super::key_files::drop_room_keys(home, cfg, &room)?;
     }
-    drop_entry(home, store, cfg, alias, files);
-    Ok(())
+    drop_entry(home, store, cfg, alias, files)
 }
 
-fn drop_entry(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: &mut Deleting) {
+fn drop_entry(
+    home: &Path,
+    store: &Store,
+    cfg: &mut Config,
+    alias: &str,
+    files: &mut Deleting,
+) -> Result<(), String> {
     if let Some(chs) = cfg.get_mut("channels").and_then(Value::as_object_mut) {
         chs.shift_remove(alias);
     }
@@ -346,8 +358,12 @@ fn drop_entry(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: 
         cfg.shift_remove("default");
     }
     drop_seats(cfg, |b| config::alias(b) == alias);
-    files.dir(&cursor_dir(home, alias));
-    store.drop_waits(alias, None);
+    files.held(&cursor_dir(home, alias), |p| std::fs::remove_dir_all(p))?;
+    config::last_look()?;
+    if store.drop_waits(alias, None) {
+        config::changed(format!("what agents wait for in {alias}"));
+    }
+    Ok(())
 }
 
 fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bool {
@@ -382,14 +398,18 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
+    config::last_look()?;
     let stays = key_stays(home, cfg, name, seat)?.is_some();
     if !stays {
         drop_key(home, cfg, name, seat)?;
     }
     let cursor = cursor_dir(home, alias).join(safe(name));
-    files.file(&cursor);
-    files.file(&PathBuf::from(format!("{}.seen", cursor.display())));
-    files.dir(&docs_dir(home, room).join(safe(name)));
+    let seen = PathBuf::from(format!("{}.seen", cursor.display()));
+    files.held(&cursor, |p| std::fs::remove_file(p))?;
+    files.held(&seen, |p| std::fs::remove_file(p))?;
+    files.held(&docs_dir(home, room).join(safe(name)), |p| {
+        std::fs::remove_dir_all(p)
+    })?;
     let Keys {
         names: mut held,
         unread,
@@ -402,7 +422,7 @@ fn drop_member(
         .collect();
     if held.is_empty() && unread.is_empty() {
         match stays {
-            true => drop_entry(home, store, cfg, alias, files),
+            true => drop_entry(home, store, cfg, alias, files)?,
             false => drop_channel(home, store, cfg, alias, files)?,
         }
         return Ok(true);
@@ -429,7 +449,10 @@ fn drop_member(
             ch.insert("as".into(), next);
         }
     }
-    store.drop_waits(alias, Some(name));
+    config::last_look()?;
+    if store.drop_waits(alias, Some(name)) {
+        config::changed(format!("what {name} waits for in {alias}"));
+    }
     Ok(false)
 }
 
@@ -728,6 +751,36 @@ mod tests {
         assert!(!well_formed_icon(
             &json!({"kind": "image", "mime": "image/svg+xml", "data": "aGk="})
         ));
+    }
+
+    #[test]
+    fn a_removal_whose_lock_was_taken_over_leaves_the_rest() {
+        let home = tempfile::tempdir().unwrap();
+        let (first, second) = (home.path().join("first"), home.path().join("second"));
+        std::fs::write(&first, "1").unwrap();
+        std::fs::write(&second, "2").unwrap();
+        let remove = |p: &Path| std::fs::remove_file(p);
+        let mut files = Deleting::default();
+        let key = identity_dir(home.path(), "r1").join("ash.json");
+        let ash = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
+        write(&key, ash);
+        let said = config::update(home.path(), |cfg| {
+            super::super::key_files::drop_room_keys(home.path(), cfg, "r1").unwrap();
+            files.held(&first, remove).unwrap();
+            files.held(&home.path().join("absent"), remove).unwrap();
+            let owner = home.path().join("config.lock").join("owner");
+            std::fs::write(owner, "4242:another").unwrap();
+            assert!(files.held(&second, remove).is_err());
+        })
+        .unwrap_err();
+        let gone = format!(
+            "Already changed before that: {}, {}",
+            key.display(),
+            first.display()
+        );
+        assert!(said.ends_with(&gone), "{said}");
+        assert!(!key.exists() && !first.exists() && second.exists());
+        files.all_gone().unwrap();
     }
 
     #[test]
