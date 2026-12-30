@@ -327,7 +327,10 @@ process.exit(0);`,
   if (!(await composer(page).evaluate((el) => el === document.activeElement))) throw new Error("the box lost the keyboard while a reply sent with a click waited");
   await composer(page).press(SEND);
   await locked.waitFor();
-  await chatOf(OTHER);
+  await page
+    .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
+    .first()
+    .click();
   await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
   await chatOf(AGENT);
   await allThere("back from another chat");
