@@ -7,7 +7,8 @@ import { basename, dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import { AgentSession, runAgent } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
-import { forgetIdentity, identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
+import { identitiesIn, loadConfig, saveConfig, saveIdentity, type SeatRecord } from "../src/config.ts";
+import { identityDir } from "../src/config/identities.ts";
 import { activityEnv, reachOf, daemonHello, daemonListening, daemonSock, listenDaemon, reportRead, startDaemon, stopDaemon, type Daemon } from "../src/daemon.ts";
 import { describeEvent, presenceAnswers, presenceWords } from "@kiwi/core/format.ts";
 import { generateIdentity, type Identity } from "@kiwi/core/identity.ts";
@@ -482,7 +483,7 @@ describe("seats always on", () => {
       await Bun.sleep(500);
       expect(await seatOf("human")).toBeNull();
     } finally {
-      forgetIdentity("human", roomId);
+      rmSync(join(identityDir(roomId), "human.json"));
     }
   });
 
@@ -495,7 +496,7 @@ describe("seats always on", () => {
     saveIdentity(dana, roomId);
     await daemonListening();
     await Bun.sleep(700);
-    forgetIdentity("dana", roomId);
+    rmSync(join(identityDir(roomId), "dana.json"));
     server = startRelay({ port, hostname: "127.0.0.1", dataDir });
     await until("claude's seat with the relay back", async () => (await seatOf("claude")) !== null);
     await Bun.sleep(2_500);
@@ -546,7 +547,7 @@ describe("seats always on", () => {
       expect(await seatOf(codex.name)).toMatchObject({ subscribers: 0, wake: { path: { kind: "command", via: "codex-queue", session } } });
     } finally {
       roster.mockRestore();
-      forgetIdentity(codex.name, roomId);
+      rmSync(join(identityDir(roomId), `${codex.name}.json`));
       const cfg = loadConfig();
       saveConfig({ ...cfg, bindings: omit(cfg.bindings ?? {}, codexHome) });
       if (prev === undefined) delete process.env.CODEX_HOME;

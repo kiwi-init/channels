@@ -1201,7 +1201,7 @@ fn a_relay_that_comes_back_in_time_and_a_caller_that_stops_both_keep_the_channel
 }
 
 #[test]
-fn a_key_that_cannot_be_read_stops_the_leave_before_anything_is_deleted() {
+fn a_key_that_cannot_be_read_keeps_the_channel_and_the_member_still_leaves() {
     on_the_daemons_stack(async || {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
@@ -1216,17 +1216,21 @@ fn a_key_that_cannot_be_read_stops_the_leave_before_anything_is_deleted() {
             let keys = h.join("identities").join(format!("room-{channel}"));
             let theirs = keys.join("boss.json");
             std::fs::write(&theirs, "{ torn").unwrap();
-            for here in [false, true] {
-                let left = leaves(h, channel, name, here).await;
-                let why = left["error"].as_str().unwrap();
-                assert!(why.contains(&theirs.display().to_string()), "{why}");
-                assert!(has_key(h, channel, name) && theirs.exists());
-                let log = d.shared.store.log_last(&format!("room-{channel}"));
-                assert_eq!(log.unwrap(), 1);
-            }
+            let left = leaves(h, channel, name, channel == "away").await;
+            let text = left["text"].as_str().unwrap();
+            let stays = format!(
+                "\"{channel}\" and its messages stay on this computer, because {} can't be read",
+                theirs.display()
+            );
+            assert!(text.contains(&stays), "{text}");
+            assert!(!has_key(h, channel, name) && theirs.exists());
+            let cfg = crate::hooks::config::load(h).unwrap();
+            assert!(crate::hooks::config::channel(&cfg, channel).is_some());
+            let log = d.shared.store.log_last(&format!("room-{channel}"));
+            assert_eq!(log.unwrap(), 1);
         }
         let calls = relay.seat_calls();
-        assert!(!calls.iter().any(|c| c.starts_with("DELETE")), "{calls:?}");
+        assert!(calls.iter().any(|c| c.starts_with("DELETE")), "{calls:?}");
     });
 }
 

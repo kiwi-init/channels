@@ -569,6 +569,7 @@ mod tests {
                 wait: Duration::from_secs(15),
                 store: Some(&store),
                 say: &|_| (),
+                made: &std::sync::OnceLock::new(),
             },
         )
         .await

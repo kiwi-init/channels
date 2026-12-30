@@ -9,7 +9,7 @@ use crate::{Failure, Shared};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Out = Result<Value, Failure>;
 
@@ -406,6 +406,7 @@ async fn redeem(
             wait: JOIN_WAIT,
             store: Some(&shared.store),
             say: &|line| crate::log(format!("{agent} in {channel}: {line}")),
+            made: &OnceLock::new(),
         },
     )
     .await

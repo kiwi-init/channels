@@ -15,6 +15,7 @@ pub mod holds;
 pub mod http;
 pub mod info;
 pub mod join;
+pub mod key_files;
 pub mod keys;
 pub mod lead;
 pub mod lease;

@@ -802,7 +802,13 @@ pub(crate) async fn gone_text(
                 true => format!("{said}\n{PRIVATE_LEFT}"),
                 false => said,
             };
-            match forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed) {
+            let forgot = forget_gone(&shared.home, &shared.store, &alias, &name, &gone, closed);
+            let after = crate::session::key_files::key_after(&shared.home, &name, &gone);
+            let key = match &after {
+                Some(after) => format!("{name}'s key {after}"),
+                None => format!("forgot {name}'s key on this machine"),
+            };
+            match forgot {
                 Err(e) => format!("{why}. {e}"),
                 Ok(Forgot::OwnerStays) => format!(
                     "the relay doesn't know \"{alias}\" any more. {name}'s key owns the channel, so nothing was deleted here. `kiwi leave --here {flags}` sets it aside on this computer and keeps the key"
@@ -811,20 +817,19 @@ pub(crate) async fn gone_text(
                     "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
                 ),
                 Ok(Forgot::OthersStay) => format!(
-                    "{why}. {name}'s key was already gone from this machine, so the other keys of \"{alias}\" stay"
+                    "{why}. {name} is no longer in it on this machine; the other keys of \"{alias}\" stay"
                 ),
                 Ok(Forgot::Agent(kept)) => with_private(
-                    format!(
-                        "{why}; forgot {name}'s key on this machine. The owner's key of \"{alias}\" stays"
-                    ),
+                    format!("{why}; {key}. The owner's key of \"{alias}\" stays"),
                     kept,
                 ),
                 Ok(Forgot::Channel(kept)) if closed => {
-                    with_private(format!("{why}; forgot it on this machine"), kept)
+                    let stays = after.map(|_| format!(". {key}")).unwrap_or_default();
+                    with_private(format!("{why}; forgot it on this machine{stays}"), kept)
                 }
                 Ok(Forgot::Channel(kept)) => with_private(
                     format!(
-                        "{why} ({alias}); forgot {name}'s key on this machine. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
+                        "{why} ({alias}); {key}. To come back, ask the owner for a new join code and run: kiwi join CODE {}",
                         kiwi_core::wake::as_option(&name)
                     ),
                     kept,

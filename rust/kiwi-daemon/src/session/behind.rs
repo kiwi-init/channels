@@ -1558,7 +1558,13 @@ pub(crate) mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let again = Identity::generate("wren");
-        crate::session::join::save_identity(home.path(), "ROOM", &again).unwrap();
+        let seat = crate::session::people::SeatKey {
+            room: "ROOM".into(),
+            pk: ch.wren.pk.clone(),
+        };
+        let cfg = json!({ "channels": { "main": ch.config() } });
+        let cfg = cfg.as_object().unwrap();
+        crate::session::key_files::swap_key(home.path(), cfg, &seat, &again).unwrap();
         let key = ("main".to_string(), "wren".to_string());
         shared.sessions.lock().unwrap().remove(&key);
         let after = shared.session("main", "wren").unwrap();

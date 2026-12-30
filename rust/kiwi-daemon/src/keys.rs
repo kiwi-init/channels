@@ -149,13 +149,21 @@ pub fn safe(s: &str) -> String {
 impl ProtoKeys {
     /// The agent's key for a room, where `loadIdentity` keeps it (or the older shared place).
     pub fn identity(&self, room: &str, agent: &str) -> Option<Identity> {
+        let named = |t: &str| {
+            serde_json::from_str(t)
+                .ok()
+                .filter(|id: &Identity| id.name == agent)
+        };
+        kept(identities(), &self.identity_file(room, agent)?, named)
+    }
+
+    /// The file `identity` reads, also when what it holds can't be used.
+    pub fn identity_file(&self, room: &str, agent: &str) -> Option<PathBuf> {
         let dir = self.home.join("identities");
-        [
-            dir.join(safe(room)).join(format!("{}.json", safe(agent))),
-            dir.join(format!("{}.json", safe(agent))),
-        ]
-        .iter()
-        .find_map(|p| kept(identities(), p, |t| serde_json::from_str(t).ok()))
+        let file = format!("{}.json", safe(agent));
+        [dir.join(safe(room)).join(&file), dir.join(&file)]
+            .into_iter()
+            .find(|p| p.symlink_metadata().is_ok())
     }
 
     /// The room's channel from config.json.
