@@ -72,6 +72,7 @@ export default {
   "v2.spawn.more": "用命令…",
   "v2.spawn.as": "在 {harness} 上启动{role}",
   "v2.spawn.failed": "智能体未启动",
+  "v2.spawn.role.not.set": "{name} 已加入，但未能设置角色 {role}：{why}。请从 {name} 的菜单中设置",
   "v2.spawn.no.folder": "请先在“新建频道”里选好项目文件夹。",
   "v2.role.default": "任意角色",
   "v2.role.coder": "编码",

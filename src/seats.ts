@@ -307,8 +307,10 @@ export interface SeatOptions {
   proven?: true;
 }
 
+const lastingSession = (session: string | undefined): boolean => !!session && !/-pid-\d+$/.test(session);
+
 function sameAgent(b: Binding, who: Here, launch: string | null): boolean {
-  if (launch !== null || (!!b.session && b.session === who.session && !/-pid-\d+$/.test(b.session))) return true;
+  if (launch !== null || (b.session === who.session && lastingSession(b.session))) return true;
   return sameProcess(b, who);
 }
 
@@ -324,7 +326,7 @@ function rebind(dir: string, seats: readonly Binding[], who: Here, env: Record<s
   const place = truePlace(env);
   let moved: Binding[] = [];
   updateConfig((c) => {
-    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && s.session === b.session) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
+    const from = seatsAt(c, dir).filter((b) => seats.some((s) => sameSeat(s, b) && (s.session === b.session || b.session === session)) && sameProcess(b, who) && !seatHeldAway(c, b.alias, b.as, env));
     moved = from.map((b) => ({ ...omit(b, "model"), session, ...(who.model ? { model: who.model } : {}), ...place, seen: now }));
     store(
       c,
@@ -546,12 +548,17 @@ function startOf(pid: number | undefined): { started?: string } {
   return started ? { started } : {};
 }
 
+const HOLDER = ["session", "upKey", "pid", "started"] as const;
+
+const sameHolder = (was: Binding | undefined, now: Binding | undefined): boolean => !was === !now && HOLDER.every((k) => was?.[k] === now?.[k]);
+
 export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
   const dir = seatHome(loadConfig(), from);
   const who = opts.who ?? here();
   const env = opts.env ?? process.env;
   const launch = upLaunch(env);
   const takes = opts.claim === undefined || opts.claim === true;
+  const isMine = (b: Binding) => !!who.session && b.session === who.session && (launch === null || b.upKey === launch);
   const live = opts.listeners?.() ?? [];
   const listening = (alias: string, as: string) => live.some((l) => l.alias === alias && l.as === as);
   // A listener this very session started (its session, or its harness's process).
@@ -606,18 +613,25 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         as: heard.as,
         ...(who.harness ? { harness: who.harness } : {}),
         ...(who.session ? { session: who.session } : {}),
-        ...(who.pid ? { pid: who.pid } : {}),
+        ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         at: Date.now(),
         seen: Date.now(),
       };
       let held = false;
+      let got = seat;
+      const mineIn = (c: Config) => seatsAt(c, d).find((b) => sameSeat(b, seat));
       if (takes)
         updateConfig((c) => {
-          held = seatHeldAway(c, seat.alias, seat.as);
+          const now = mineIn(c);
+          held = seatHeldAway(c, seat.alias, seat.as) || !sameHolder(mineIn(cfg), now);
+          if (now && isMine(now)) {
+            got = now;
+            return void (held = false);
+          }
           const holds = seatHolds(c, seat.alias, seat.as);
           if (!held) store(c, d, [...seatsAt(c, d).filter((b) => !(b.alias === seat.alias && b.as === seat.as)), { ...seat, ...(holds ? { holds } : {}) }]);
         });
-      return held ? [] : [seat];
+      return held ? [] : [got];
     }
     if (!seats.length) continue;
     // A plain terminal in a folder with one agent acts as that agent, as before seats.
@@ -664,8 +678,14 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       };
       const taker = who.session;
       let held = false;
+      let got = taken;
       updateConfig((c) => {
-        held = seatHeldAway(c, pick.alias, pick.as);
+        const now = seatsAt(c, d).find((b) => sameSeat(b, pick));
+        held = seatHeldAway(c, pick.alias, pick.as) || !sameHolder(pick, now);
+        if (now && isMine(now)) {
+          got = now;
+          return void (held = false);
+        }
         if (held) return;
         store(
           c,
@@ -677,7 +697,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
           noteTook(c, { alias: pick.alias, as: pick.as, from: pick.session, to: taker, dir: d, quiet: Date.now() - (pick.seen ?? pick.at ?? Date.now()), at: Date.now() });
         }
       });
-      return held ? [] : [taken];
+      return held ? [] : [got];
     }
     return [pick];
   }
@@ -816,10 +836,13 @@ export function bindingFor(dir: string, opts: SeatOptions = {}): Binding | null 
 function keepSeen(dir: string, mine: Binding[], who: Here, seenOnly = false): Binding[] {
   const moved = (m: Binding) => !seenOnly && !!who.pid && m.pid !== who.pid;
   const unstarted = (m: Binding) => !seenOnly && !!who.pid && m.pid === who.pid && !m.started;
-  const stale = mine.filter((m) => moved(m) || unstarted(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
+  const start = !seenOnly && who.pid && mine.some((m) => m.pid === who.pid && m.started) ? processStart(who.pid) : null;
+  const restarted = (m: Binding) => !!start && m.pid === who.pid && !!m.started && m.started !== start && lastingSession(m.session);
+  const renewed = (m: Binding) => moved(m) || unstarted(m) || restarted(m);
+  const stale = mine.filter((m) => renewed(m) || (!m.pid && Date.now() - (m.seen ?? m.at ?? 0) > SEEN_EVERY_MS));
   if (!stale.length) return mine;
   const now = Date.now();
-  const fresh = (b: Binding): Binding => (moved(b) || unstarted(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
+  const fresh = (b: Binding): Binding => (renewed(b) ? { ...omit(b, "started"), pid: who.pid, ...startOf(who.pid), seen: now } : { ...b, seen: now });
   updateConfig((c) =>
     store(
       c,

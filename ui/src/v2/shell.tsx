@@ -52,6 +52,7 @@ import { SpecsSection } from "~/v2/specs"
 import { deleteWithUndo } from "~/chat/editing"
 import { Deck } from "~/v2/deck"
 import { useDismiss, useEscape } from "~/v2/dismiss"
+import { BASE_TITLE, titleName } from "~/kit/window-title"
 import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
@@ -76,7 +77,6 @@ const AgentGap = later(() => import("~/v2/agent-gap").then((m) => m.AgentGap))
 const Gone = later(() => import("~/start/gone").then((m) => m.Gone))
 
 const GENERAL = { kind: "room", room: "general" } as const
-const BASE_TITLE = "Channels"
 const AGES_TICK_MS = 30_000
 const WIDE_REM = 67.0625
 const RAIL_ID = "v2-rail"
@@ -464,9 +464,9 @@ function BarButton({ icon, label, active, controls, onClick }: { icon: Parameter
 
 function useWindowTitle(title: string) {
   useEffect(() => {
-    document.title = title
+    titleName(title)
   }, [title])
-  useEffect(() => () => void (document.title = BASE_TITLE), [])
+  useEffect(() => () => titleName(BASE_TITLE), [])
 }
 
 function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {

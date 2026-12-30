@@ -29,6 +29,7 @@ export default {
   "live.actions.not.edited": "수정하지 못했습니다",
   "live.actions.not.deleted": "삭제하지 못했습니다",
   "live.actions.not.answered": "답하지 못했습니다",
+  "live.answer.on.its.way": "답변을 이미 보냈습니다. 채널이 따라잡으면 여기에 표시됩니다",
   "live.actions.let.in.failed": "들여보내지 못했습니다",
   "live.actions.turn.away.failed": "거절하지 못했습니다",
   "live.actions.not.approved": "승인하지 못했습니다",

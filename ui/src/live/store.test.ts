@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { publish, publishHome, runWhenOpened, type Run } from "~/live/store"
+import { makeActions } from "~/live/actions"
+import { goneNow, leavingOnPurpose, markGone, publish, publishHome, runWhenOpened, staying, whenLandedOrClosed, type Run } from "~/live/store"
 
 const run = (code: string) => ({ code }) as Run
 const channel = (code: string) => ({ code }) as never
@@ -31,4 +32,43 @@ describe("a new project's run is waited for, not missed", () => {
     expect(await runWhenOpened("d", 50)).toBeNull()
     expect(Date.now() - began).toBeGreaterThanOrEqual(45)
   })
+})
+
+describe("an answer isn't waited for without an end", () => {
+  const at = (...seqs: number[]) => ({ code: "w", messages: seqs.map((seq) => ({ seq })) }) as unknown as Run
+
+  test("a message that never comes back frees the question after the wait", async () => {
+    publish({ code: "w", channel: channel("w"), run: at(1) })
+    const began = Date.now()
+    await whenLandedOrClosed("w", 2, 50)
+    expect(Date.now() - began).toBeGreaterThanOrEqual(45)
+    publish(null)
+  })
+
+  test("one that comes back ends the wait at once", async () => {
+    publish({ code: "w", channel: channel("w"), run: at(1) })
+    const began = Date.now()
+    const waiting = whenLandedOrClosed("w", 2, 5_000)
+    publish({ code: "w", channel: channel("w"), run: at(1, 2) })
+    await waiting
+    expect(Date.now() - began).toBeLessThan(1_000)
+    publish(null)
+  })
+})
+
+describe("being removed from a channel is said", () => {
+  test("not when you left it yourself, but again after you came back", () => {
+    leavingOnPurpose("g")
+    markGone({ code: "g", title: "Garden", why: "removed" })
+    expect(goneNow()).toBeNull()
+    staying("g")
+    markGone({ code: "g", title: "Garden", why: "removed" })
+    expect(goneNow()?.why).toBe("removed")
+    markGone({ code: "g", title: "Garden", why: "closed" })
+    expect(goneNow()?.why).toBe("closed")
+  })
+})
+
+test("marking as read after the channel closed does nothing instead of breaking the page", () => {
+  expect(() => makeActions().markRead("not-open", { kind: "room", room: "general" })).not.toThrow()
 })
