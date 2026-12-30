@@ -498,6 +498,54 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       expect([text.has("kiwi:unsent:notes"), Object.keys(notesIn(text))]).toEqual([false, [`${me}\np2`]])
     })
 
+    test("the notes of before stay when they can't be read at first, or when an older window writes them meanwhile", async () => {
+      const text = new Map<string, string>()
+      const x = { [key]: pending(1, "ship it") }
+      const y = { ...x, [`${me}\np2`]: pending(2, "from the older window") }
+      const working = textOn(text)
+      const reads = (nth: (n: number) => string | null) => {
+        let n = 0
+        return { ...working, getItem: (k: string) => (k === "kiwi:unsent:notes" ? nth(++n) : working.getItem(k)) }
+      }
+      const now = () => working.getItem("kiwi:unsent:notes")
+      text.set("kiwi:unsent:notes", JSON.stringify(x))
+      await restoreUnsent(
+        null,
+        reads((n) => {
+          if (n === 1) throw new Error("not readable")
+          return now()
+        })
+      )
+      expect(JSON.parse(now() ?? "")).toEqual(x)
+      await restoreUnsent(
+        null,
+        reads((n) => {
+          const read = now()
+          if (n === 1) text.set("kiwi:unsent:notes", JSON.stringify(y))
+          return read
+        })
+      )
+      expect(JSON.parse(now() ?? "")).toEqual(y)
+      await restoreUnsent(null, working)
+      expect(texts("room-a").toSorted()).toEqual(["from the older window", "ship it"])
+      expect(now()).toBeNull()
+    })
+
+    test("a message taken out of the notes of before leaves what an older window put there since", async () => {
+      const text = new Map<string, string>()
+      const state = { full: true }
+      const notes = textOn(text, () => state.full)
+      const other = `${me}\np2`
+      text.set("kiwi:unsent:notes", JSON.stringify({ [key]: pending(1, "ship it") }))
+      await restoreUnsent(null, notes)
+      state.full = false
+      text.set("kiwi:unsent:notes", JSON.stringify({ [key]: pending(1, "ship it"), [other]: pending(2, "from the older window") }))
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("returned")
+      expect(JSON.parse(text.get("kiwi:unsent:notes") ?? "")).toEqual({ [other]: pending(2, "from the older window") })
+      await restoreUnsent(null, notes)
+      expect(texts("room-a")).toEqual(["from the older window"])
+    })
+
     test("once the sign-out has happened, the other window lets go of it too, and who joins again writes", async () => {
       const { rows, text } = await shared()
       rows.clear()

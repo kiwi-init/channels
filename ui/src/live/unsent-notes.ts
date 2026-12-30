@@ -1,4 +1,4 @@
-import { entriesUnder, TextMap, type TextShelf } from "~/live/unsent-shelf"
+import { entriesUnder, type TextShelf } from "~/live/unsent-shelf"
 
 const NOTE = "kiwi:unsent:note:"
 const TOGETHER = "kiwi:unsent:notes"
@@ -13,12 +13,10 @@ const parsed = (text: string | null): unknown => {
 }
 
 export class Notes extends Map<string, unknown> {
-  private readonly before: TextMap
   private readonly saved = new Set<string>()
 
   constructor(private readonly on: TextShelf | null) {
     super()
-    this.before = new TextMap(on, TOGETHER)
     for (const [key, value] of this.onDisk()) {
       super.set(key, value)
       this.saved.add(key)
@@ -27,15 +25,27 @@ export class Notes extends Map<string, unknown> {
   }
 
   private takeOver(): void {
-    for (const [key, value] of [...this.before]) {
-      if (this.has(key) || this.keep(key, value)) this.before.delete(key)
-      else this.saved.add(key)
-    }
-    if (this.before.size) return void this.before.save()
+    this.changeTogether((all) => {
+      for (const [key, value] of all) {
+        if (this.has(key) || this.keep(key, value)) all.delete(key)
+        else this.saved.add(key)
+      }
+    })
+  }
+
+  private changeTogether(change: (all: Map<string, unknown>) => void): void {
     try {
-      if (this.on?.getItem(TOGETHER)) this.on.removeItem(TOGETHER)
+      const read = this.on?.getItem(TOGETHER) ?? null
+      const value = parsed(read)
+      if (typeof value !== "object" || value === null) return
+      const all = new Map<string, unknown>(Object.entries(value))
+      const { size } = all
+      change(all)
+      if ((all.size && all.size === size) || this.on?.getItem(TOGETHER) !== read) return
+      if (all.size) this.on?.setItem(TOGETHER, JSON.stringify(Object.fromEntries(all)))
+      else this.on?.removeItem(TOGETHER)
     } catch {
-      // Taken over already: the next start finds nothing new in it.
+      // Not readable now: what is in it stays there for the next start.
     }
   }
 
@@ -57,7 +67,7 @@ export class Notes extends Map<string, unknown> {
 
   override delete(key: string): boolean {
     if (this.saved.delete(key)) this.on?.removeItem(NOTE + key)
-    if (this.before.delete(key)) this.before.save()
+    this.changeTogether((all) => void all.delete(key))
     return super.delete(key)
   }
 
