@@ -192,7 +192,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [state, roster, online, me, wakes, asleep, elsewhere]
   )
   const leadSeat = state.lead ? state.members.get(state.lead) : undefined
-  const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk)
+  const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk, roster.find((m) => m.active && m.pk === leadSeat?.pk)?.from?.pk)
   const leadHere = connection !== "live" && line.reach?.takes ? state.lead : null
   const shownPeople = useMemo(() => reachableHere(joined, leadHere), [joined, leadHere])
   const people = useKept(useStarting(shownPeople, facts), nameOf)

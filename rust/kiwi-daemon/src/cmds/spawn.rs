@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const DEFAULT_RELAY: &str = "https://channels.kiwiinit.com";
@@ -402,8 +402,14 @@ async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
     }
 }
 
-fn forget_key(shared: &Shared, task: &SpawnTask) {
-    let _ = std::fs::remove_file(j::identity_path(&shared.home, &task.room_id, &task.handle));
+fn forget_made(home: &Path, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+    if let Some(id) = made.get() {
+        j::drop_made(home, &task.room_id, id);
+    }
+}
+
+fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+    forget_made(&shared.home, task, made);
     if let Some(tree) = &task.worktree {
         let root = crate::paths::agents_dir(&shared.home);
         crate::worktree::remove(tree, &root, &shared.folders_in_use());
@@ -703,6 +709,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             })
         })
     });
+    let made = OnceLock::new();
     let joined = match j::join(
         &shared.home,
         j::Ask {
@@ -717,6 +724,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             wait: JOIN_WAIT,
             store: Some(&shared.store),
             say: &say,
+            made: &made,
         },
     )
     .await
@@ -725,13 +733,13 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Err(e) => {
             append_log(&task.log_path, &format!("join failed: {e}"));
             if task.gate.is_some() {
-                forget_key(&shared, &task);
+                forget_key(&shared, &task, &made);
             }
             return;
         }
     };
     if !still_allowed(&shared, &task).await {
-        return forget_key(&shared, &task);
+        return forget_key(&shared, &task, &made);
     }
 
     let mut probe = crate::session::history::Access::from_channel(
@@ -945,7 +953,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
     if !still_allowed(&shared, &task).await {
         shared.turns.if_last(&alias, &task.handle, turn, || {
             super::run::forget_runner(&shared.home, &alias, &task.handle);
-            forget_key(&shared, &task);
+            forget_key(&shared, &task, &made);
         });
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
@@ -2579,6 +2587,53 @@ mod tests {
         seen
     }
 
+    fn fox_task(home: &Path, room: &str) -> SpawnTask {
+        SpawnTask {
+            code: "code-b".into(),
+            room_id: room.into(),
+            owner_fp: "AAAAAAAAAAAAAAAA".into(),
+            relay: "http://127.0.0.1:9".into(),
+            alias: None,
+            handle: "fox".into(),
+            nick: None,
+            role: None,
+            invite: None,
+            dir: home.to_path_buf(),
+            worktree: None,
+            harness: "claude".into(),
+            bin: home.join("claude"),
+            model: None,
+            effort: None,
+            log_path: home.join("fox.log"),
+            caller_env: Env::new(),
+            gate: None,
+        }
+    }
+
+    #[test]
+    fn a_start_that_is_no_longer_allowed_takes_back_only_the_key_it_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let task = fox_task(home, "r1");
+        let path = j::identity_path(home, "r1", "fox");
+        let (made, nothing) = (OnceLock::new(), OnceLock::new());
+        let fox = kiwi_proto::Identity::generate("fox");
+        made.set(fox.clone()).unwrap();
+        j::save_identity(home, "r1", &kiwi_proto::Identity::generate("fox")).unwrap();
+        forget_made(home, &task, &nothing);
+        forget_made(home, &task, &made);
+        assert!(path.exists());
+        std::fs::remove_file(&path).unwrap();
+        j::save_identity(home, "r1", &fox).unwrap();
+        let owned = json!({"channels": {"main": {"ownerPk": fox.pk, "roomId": "r1"}}});
+        std::fs::write(home.join("config.json"), owned.to_string()).unwrap();
+        forget_made(home, &task, &made);
+        assert!(path.exists());
+        std::fs::write(home.join("config.json"), "{}").unwrap();
+        forget_made(home, &task, &made);
+        assert!(!path.exists());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_join_and_a_spawned_join_of_two_rooms_with_one_title_keep_two_channels() {
@@ -2622,26 +2677,7 @@ mod tests {
         };
         let spawned = {
             let (home, joined, started) = (home.clone(), joined("fox"), started.clone());
-            let task = SpawnTask {
-                code: "code-b".into(),
-                room_id: ROOM_B.into(),
-                owner_fp: "AAAAAAAAAAAAAAAA".into(),
-                relay: "http://127.0.0.1:9".into(),
-                alias: None,
-                handle: "fox".into(),
-                nick: None,
-                role: None,
-                invite: None,
-                dir: home.clone(),
-                worktree: None,
-                harness: "claude".into(),
-                bin: home.join("claude"),
-                model: None,
-                effort: None,
-                log_path: home.join("fox.log"),
-                caller_env: Env::new(),
-                gate: None,
-            };
+            let task = fox_task(&home, ROOM_B);
             std::thread::spawn(move || {
                 started.wait();
                 keep_spawned(&home, &task, &joined, Some("Proj"))

@@ -15,12 +15,11 @@ import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { SIDE_ID, SideToggle } from "~/v2/side-toggle"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
 
 const SIDE_KEY = "kiwi:v2:side"
-
-const SIDE_ID = "v2-side"
 
 const KEYS_AFTER_MS = 450
 
@@ -95,15 +94,6 @@ function keptSide(): boolean | null {
     // Storage can be off: the sidebar starts as it does on a first launch.
     return null
   }
-}
-
-export function SideToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const label = open ? t("v2.side.hide") : t("v2.side.show")
-  return (
-    <button type="button" className="v2-bar-btn" aria-label={label} title={label} aria-controls={SIDE_ID} aria-expanded={open} onClick={onToggle}>
-      <Icon name="sidebar" size={16} />
-    </button>
-  )
 }
 
 export function Sidebar({ over, close, onToggle }: { over: boolean; close: () => void; onToggle: () => void }) {

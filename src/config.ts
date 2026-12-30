@@ -22,7 +22,7 @@ export {
   type SeatTook,
   type WakeHook,
 } from "./config/file.ts";
-export { forgetIdentity, identitiesIn, loadIdentity, saveIdentity, type SeatKey } from "./config/identities.ts";
+export { identitiesIn, loadIdentity, saveIdentity, type SeatKey } from "./config/identities.ts";
 export { hasKiwiState, home, writePrivate } from "./config/paths.ts";
 export { Cache, Cursor, Keystore, LocalFiles } from "./config/services.ts";
 export { PRIVATE_LEFT, wipeChannel } from "./config/wipe.ts";

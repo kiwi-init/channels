@@ -185,6 +185,7 @@ describe("agents in threads", () => {
       expect(await fails(dev, "send", "--to", blank, "KEEPSAFE")).toContain("nothing was sent");
     }
     expect(await fails(dev, "send", "--task", "", "KEEPSAFE")).toContain("nothing was sent");
+    for (const way of ["--dm", "--to"]) expect(await fails(dev, "send", way, "@@dev2", "KEEPSAFE")).toContain("exactly one other member");
     expect(await fails(dev, "ask-human", "--dm", "human", "--task", task, "KEEPSAFE")).toContain("can't go with --dm");
     expect(await fails(dev, "send", "--dm", "human", "--task", task, "--human", "KEEPSAFE")).not.toBe("");
     expect(await fails(dev, "reply", inTask, "KEEPSAFE", "--dm", "dev2")).toContain("--dm");

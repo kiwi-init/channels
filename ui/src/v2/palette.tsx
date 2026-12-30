@@ -23,6 +23,7 @@ import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
+import { useSettled } from "~/tasks/settled"
 import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
@@ -58,7 +59,7 @@ interface PaletteItem {
   run: () => void
 }
 
-type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveSeen" | "approveSpec">
+type Answers = Pick<ReturnType<typeof useApp>["app"]["actions"], "answerQuestion" | "answerPermission" | "approveTask" | "approveSpec">
 
 function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[] {
   switch (act.kind) {
@@ -70,7 +71,7 @@ function actsOf(code: string, id: string, act: HomeAct, a: Answers): PaletteAct[
         { label: t("v2.palette.deny"), run: () => a.answerPermission(code, id, false) },
       ]
     case "approve-task":
-      return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSeen(code, act.task, act.seen) }]
+      return [{ label: t("v2.palette.approve"), primary: true, run: () => void a.approveTask(code, act.task, true, act.on) }]
     case "approve-spec":
       return [{ label: t("v2.palette.approve"), primary: true, run: () => a.approveSpec(code, act.ask, act.v) }]
     case "open":
@@ -107,7 +108,12 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
-  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
+  const live = useSettled(new Map(app.home.flatMap((h) => h.asks.flatMap(({ act }) => (act.kind === "approve-task" ? [[`${h.code}/${act.task}`, act.on] as const] : [])))), "unseen")
+  const answers: Answers = {
+    ...app.actions,
+    approveTask: (code, task, approve, _on, why) => live.press(`${code}/${task}`, (on) => app.actions.approveTask(code, task, approve, on, why)),
+  }
+  const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, answers, (code) => {
     close()
     if (code !== channel?.code) go({ to: "channel", code })
     go({ to: "tab", tab: "needs" })

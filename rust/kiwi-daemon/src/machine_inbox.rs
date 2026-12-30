@@ -1,4 +1,5 @@
 use crate::Shared;
+use crate::machine_line::Lines;
 use crate::pairing::{self, Machine};
 use crate::relay::{Dial, LinkEvent, WS_PROTOCOL, jitter, open_room};
 use crate::remote;
@@ -52,7 +53,7 @@ pub(crate) enum Refused {
 }
 
 impl Refused {
-    fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Refused::TooBig => "too-big",
             Refused::Unsealed => "unsealed",
@@ -127,7 +128,7 @@ pub(crate) fn read_ask(m: &Machine, id: &Identity, sealed: &str, now: i64) -> Re
     Ok(ask)
 }
 
-fn claim(shared: &Shared, id: &str, now: i64) -> Result<(), Refused> {
+pub(crate) fn claim(shared: &Shared, id: &str, now: i64) -> Result<(), Refused> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let store = &shared.store;
@@ -199,14 +200,14 @@ fn links_of(m: &Machine) -> Option<&Vec<Value>> {
 }
 
 #[derive(Clone, PartialEq)]
-struct Paired {
+pub(crate) struct Paired {
     relay: String,
-    id: Identity,
+    pub(crate) id: Identity,
     links: Option<Value>,
     cert: Option<Value>,
 }
 
-fn paired(m: &Machine) -> Option<Paired> {
+pub(crate) fn paired(m: &Machine) -> Option<Paired> {
     pairing::trusted_person(m)?;
     let links = links_of(m).map(|l| json!(l));
     let cert = m.get("cert").filter(|c| c.is_object()).cloned();
@@ -368,13 +369,15 @@ async fn changed(shared: &Weak<Shared>, p: &Paired) {
 async fn hold(shared: &Weak<Shared>, p: &Paired) -> bool {
     let Some(d) = dial(p) else { return false };
     let (events, mut link) = mpsc::channel(16);
-    let (_out, mut outbox) = mpsc::unbounded_channel();
+    let (out, mut outbox) = mpsc::unbounded_channel();
     let room = Arc::new(tokio::sync::Semaphore::new(ASKS_AT_ONCE));
+    let mut lines = Lines::default();
     let take = async {
         while let Some(e) = link.recv().await {
             let Some(s) = shared.upgrade() else { return };
             match e {
                 LinkEvent::Open => s.remote_online(true),
+                LinkEvent::Frame(f) if f.get("line").is_some() => lines.take(&s, p, &out, &f),
                 LinkEvent::Frame(f) => {
                     let free = room.clone().try_acquire_owned();
                     if let (Some((id, sealed)), Ok(held)) = (delivered(&f), free) {

@@ -7,6 +7,8 @@ import { readDoctorFindings } from "../doctor-view.ts";
 import { oldPrivateArgs, readOldPrivate, readOldPrivateGone } from "../old-private.ts";
 import { osName } from "./devices.ts";
 import { runKiwi } from "./kiwi.ts";
+import { asker, otherMachine } from "./machines.ts";
+import { doingOnLine, sessionOnLine } from "../machine-line.ts";
 import { leadReach, leadSend, leadTurns, leadWithdraw } from "../lead-turns.ts";
 import { sessionAsk } from "@kiwi/core/agent-session.ts";
 import { turnAsk, turnSend, type TurnAsk } from "@kiwi/core/lead-turns.ts";
@@ -132,11 +134,23 @@ export function daemonCalls(
     agentSession: async (given) => {
       const ask = sessionAsk(given);
       if (!ask) throw new Error("a session needs its project and agent");
-      return daemonSession(ask);
+      const { on, ...here } = ask;
+      const there = otherMachine(on);
+      return there ? sessionOnLine(asker(), there, here) : daemonSession(here);
     },
-    agentsDoing: async (room) => {
+    agentsDoing: async (room, on) => {
       if (typeof room !== "string" || !room) throw new Error("name the project");
-      return daemonDoing(room);
+      const others = [...new Set(Array.isArray(on) ? on : [])].flatMap((pk) => otherMachine(pk) ?? []);
+      if (!others.length) return daemonDoing(room);
+      const [here, ...there] = await Promise.all([
+        daemonDoing(room).catch(() => {
+          // No daemon here: the other computers still say what theirs do.
+          return [];
+        }),
+        ...others.map((m) => doingOnLine(asker(), m, room)),
+      ]);
+      const known = new Set(here.map((d) => d.agent));
+      return [...here, ...there.flat().filter((d) => !known.has(d.agent))];
     },
     leadReach: async (given) => leadReach(whoIn(given)),
     leadSend: async (given) => {

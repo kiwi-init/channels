@@ -173,6 +173,16 @@ pub fn token_path(home: &Path) -> PathBuf {
     home.join("daemon.token")
 }
 
+pub const QUESTION: &str = "ask";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    pub seen: String,
+}
+
+pub const TERMINAL: &str = "CHANNELS_TERMINAL";
+
 pub const READS: &str = "CHANNELS_READS";
 
 pub fn reads_path(home: &Path) -> PathBuf {
