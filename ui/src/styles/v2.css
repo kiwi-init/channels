@@ -314,6 +314,10 @@
   grid-template-columns: minmax(0, 1fr) var(--card-gap) var(--rail-w, var(--column));
 }
 
+.v2-workspace.has-rail > .v2-rail {
+  grid-column: 3;
+}
+
 .v2-main,
 .v2-home {
   background: var(--ground);
@@ -2559,6 +2563,7 @@ button.v2-step-line:hover,
 
   .v2-workspace.has-rail > .v2-rail {
     position: absolute;
+    grid-column: auto;
     top: 0;
     right: var(--card-gap);
     bottom: var(--card-gap);

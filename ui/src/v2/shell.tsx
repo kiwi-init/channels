@@ -3,6 +3,7 @@ import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 
 import { Conversation, shows, type Also } from "~/chat/conversation"
 import type { Draft } from "~/chat/composer"
@@ -441,12 +442,13 @@ function useRoom(): { wide: boolean; px: number } {
       px = rootPx()
       check()
     })
+    const resized = () => flushSync(check)
     sized.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] })
-    window.addEventListener("resize", check)
+    window.addEventListener("resize", resized)
     check()
     return () => {
       sized.disconnect()
-      window.removeEventListener("resize", check)
+      window.removeEventListener("resize", resized)
     }
   }, [])
   return { wide, px: root }
