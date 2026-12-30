@@ -128,19 +128,29 @@ async fn led_places(shared: &Arc<Shared>, room: &str) -> Value {
 }
 
 fn led_open(shared: &Shared, room: &str, handle: &str) -> bool {
-    let row = shared.store.doc(LED, &led_key(room, handle)).ok().flatten();
+    let row = shared
+        .store
+        .doc(LED, &seat_key(room, handle))
+        .ok()
+        .flatten();
     row.is_some_and(|r| r.get("ended").is_none())
 }
 
-fn led_key(room: &str, handle: &str) -> String {
+fn seat_key(room: &str, handle: &str) -> String {
     format!("{room}/{}", handle.to_lowercase())
+}
+
+pub(crate) fn not_started(shared: &Shared, room: &str, handle: &str) {
+    if led_open(shared, room, handle) {
+        let _ = shared.store.drop_doc(LED, &seat_key(room, handle));
+    }
 }
 
 async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -> Value {
     let Some(handle) = args.get("handle").and_then(Value::as_str) else {
         return no("bad-args");
     };
-    let key = led_key(room, handle);
+    let key = seat_key(room, handle);
     let Ok(row) = shared.store.doc(LED, &key) else {
         return no("failed");
     };
@@ -326,20 +336,17 @@ async fn stop(shared: &Arc<Shared>, args: &Map<String, Value>) -> Value {
     let (Some(code), Some(handle), 2) = (text("code"), text("handle"), args.len()) else {
         return no("bad-args");
     };
-    if decode_join_code(code).is_none() || !kiwi_core::member_record::name_ok(handle) {
+    let Some(jc) = decode_join_code(code).filter(|_| kiwi_core::member_record::name_ok(handle))
+    else {
         return no("bad-args");
-    }
-    let c = CmdParams {
-        path: vec!["run".into()],
-        args: serde_json::from_value(json!({ "stop": true, "code": code, "as": handle }))
-            .unwrap_or_default(),
-        cwd: shared.home.clone(),
-        json: true,
-        ..CmdParams::default()
     };
-    match cmds::run::cmd(shared, &c).await {
-        Ok(v) => json!({ "ok": true, "stopped": v["data"]["stopped"] }),
-        Err(_) => json!({ "ok": true, "stopped": "not-running" }),
+    use cmds::run::InRoom;
+    match cmds::run::stop_in_room(shared, &jc.room_id, handle).await {
+        Ok(InRoom::NotJoined) => json!({ "ok": true, "stopped": "not-running" }),
+        Ok(InRoom::BeforeItJoined) => json!({ "ok": true, "stopped": "stopped" }),
+        Ok(InRoom::Stopped { how, .. }) => json!({ "ok": true, "stopped": how }),
+        Ok(InRoom::Overtaken { .. }) => no("newer"),
+        Err(_) => no("failed"),
     }
 }
 
@@ -536,7 +543,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         .put_receipt(NONCES, &go.nonce, &json!({ "at": now, "id": ask.id }))
         .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began))
         .and_then(|()| {
-            let key = led_key(&go.room, &go.handle);
+            let key = seat_key(&go.room, &go.handle);
             match &led {
                 Some(led) => {
                     let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
@@ -560,7 +567,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         }
         Err(e) => {
             crate::log(format!("a start asked by another computer failed: {e}"));
-            let _ = shared.store.drop_doc(LED, &led_key(&go.room, &go.handle));
+            not_started(shared, &go.room, &go.handle);
             no("failed")
         }
     };
@@ -598,7 +605,7 @@ async fn ready(
     if gate.led()
         && shared
             .store
-            .doc(LED, &led_key(&go.room, &go.handle))
+            .doc(LED, &seat_key(&go.room, &go.handle))
             .map_err(|_| "failed")?
             .is_some()
     {

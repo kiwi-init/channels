@@ -422,5 +422,7 @@ export default {
   "v2.there.why.update": "Aquele computador usa outra versão do Channels. Atualize os dois e tente de novo.",
   "v2.there.why.not.allowed": "Aquele computador não aceita pedidos deste. Veja se os dois ainda estão nos seus dispositivos.",
   "v2.there.why.no.answer": "Aquele computador não respondeu. Veja se está ligado, online e com o Channels mais recente.",
+  "v2.there.why.failed": "Algo deu errado naquele computador. Tente de novo.",
+  "v2.there.why.newer": "Esse agente foi iniciado de novo, por isso não foi parado. Pare-o de novo se ainda quiser.",
   "v2.there.why.busy": "Aquele computador tem pedidos demais esperando. Tente de novo em um minuto.",
 } satisfies Catalog

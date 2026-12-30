@@ -27,6 +27,8 @@ const WHY: Record<RemoteRefusal | "not-registered" | "busy" | "no-answer", Key> 
   stale: "v2.there.why.stale",
   "bad-args": "v2.there.why.update",
   "unknown-verb": "v2.there.why.update",
+  failed: "v2.there.why.failed",
+  newer: "v2.there.why.newer",
   reused: "v2.there.why.taken",
   "not-allowed": "v2.there.why.not.allowed",
   "not-registered": "v2.there.why.no.answer",
@@ -89,6 +91,14 @@ export function noteAgentAt(code: string, handle: string, id: string): void {
     localStorage.setItem(atKey(code, handle), id)
   } catch {
     // Storage off or full: this agent can only be stopped on its own computer.
+  }
+}
+
+export function forgetAgentAt(code: string, handle: string): void {
+  try {
+    localStorage.removeItem(atKey(code, handle))
+  } catch {
+    // Storage off: nothing was noted there either.
   }
 }
 

@@ -174,6 +174,21 @@ describe("starting an agent on another computer", () => {
     expect(seen[0]!.args).toEqual({ code: "mc2-x", handle: "fox", folder: "/w/app", invite: "inv", harness: "claude", nick: "Coder" });
   });
 
+  test("a start that failed there is that computer's own answer, and a relay out of reach keeps its words", async () => {
+    const failed = fakeRelay({ answer: () => ({ by: machine, result: { ok: false, why: "failed" } }) });
+    expect(await startAgentOn({ signer: person, person: person.pk, relay: RELAY, fetch: failed.relayFetch }, to(), start)).toMatchObject({ ok: false, why: "failed" });
+    const down = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    expect(await startAgentOn({ signer: person, person: person.pk, relay: RELAY, fetch: down }, to(), start)).toEqual({ ok: false, detail: "couldn't reach the relay: offline" });
+  });
+
+  test("a computer that isn't connected, off or with an older kiwi, is not waited for", async () => {
+    const away = fakeRelay({ online: false });
+    expect(await placesOn({ signer: person, person: person.pk, relay: RELAY, fetch: away.relayFetch }, to())).toEqual({ ok: false, why: "no-answer", detail: NO_ANSWER });
+    expect(away.asked).toEqual([]);
+  });
+
   test("a refusal keeps its reason, and an off computer names no folder", async () => {
     const refused = fakeRelay({ answer: () => ({ by: machine, result: { ok: false, why: "taken" } }) });
     expect(await startAgentOn({ signer: person, person: person.pk, relay: RELAY, fetch: refused.relayFetch }, to(), start)).toMatchObject({ ok: false, why: "taken" });
