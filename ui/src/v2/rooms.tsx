@@ -21,7 +21,8 @@ import { nickname, roleWord, roomPeople, shown } from "~/names"
 import { useApp, useOpenToType } from "~/nav"
 import { DraftMoved } from "~/v2/draft-moved"
 import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
-import { BLANK_ROOM, changeMembers, makeRoom, memberSaves, NEW_ROOM, type NewRoom, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
+import { BLANK_ROOM, changeMembers, makeRoom, memberSaves, NEW_ROOM, type NewRoom, newRoomName, newRooms, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
+import { roomField } from "~/v2/unsaved-sections"
 
 type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string }
 

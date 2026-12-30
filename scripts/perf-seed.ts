@@ -105,6 +105,7 @@ export interface SeedPlan {
   tasks: number;
   taskNotes: number;
   tasksFirst?: boolean;
+  led?: boolean;
   sent?: (count: number) => Promise<void> | void;
   tasksAdded?: (count: number) => Promise<void> | void;
 }
@@ -120,7 +121,8 @@ export async function seedChannel(seats: AgentSession[], human: Human, plan: See
         for (let i = from; i < to; i++) {
           const n = a * perSender + i;
           if (n >= plan.messages) return;
-          await say(s, `M${n}: ${TEXTS[n % TEXTS.length]}`, n % 4 === 0 && tasks.length ? tasks[n % tasks.length] : undefined);
+          const task = n % 4 === 0 && tasks.length ? tasks[n % tasks.length] : undefined;
+          await say(plan.led && task === undefined ? seats[0]! : s, `M${n}: ${TEXTS[n % TEXTS.length]}`, task);
           sent++;
           await plan.sent?.(sent);
         }

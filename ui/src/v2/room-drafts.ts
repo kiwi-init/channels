@@ -1,5 +1,6 @@
 import type { Channel, Room } from "~/model"
 import { type Draft, drafts, keeper, unsaved } from "~/v2/kept-words"
+import { roomField } from "~/v2/unsaved-sections"
 
 export interface NewRoom {
   typed: string
@@ -11,8 +12,6 @@ export interface NewRoom {
 export const NEW_ROOM = "room"
 export const BLANK_ROOM: NewRoom = { typed: "", only: false, picked: [] }
 export const newRooms = keeper<NewRoom>()
-
-export const roomField = (id: string): string => `room:${id}`
 
 export const newRoomName = (typed: string): string => typed.trim().replace(/^#/, "").trim().toLowerCase().replace(/\s+/g, "-")
 

@@ -62,6 +62,10 @@ const shelf = () => {
       box.set(k, v)
     },
     removeItem: (k: string) => void box.delete(k),
+    key: (i: number) => [...box.keys()][i] ?? null,
+    get length() {
+      return box.size
+    },
     box,
     writes: () => writes,
   }
@@ -122,21 +126,44 @@ describe("a draft survives a quit, an update or a crash (T1756)", () => {
 
   test("junk or no storage starts empty", () => {
     const on = shelf()
-    on.setItem("kiwi:drafts", "{not json")
+    on.setItem("kiwi:draft:k", "{not json")
+    on.setItem("kiwi:draft:l", JSON.stringify({ text: 5, at: 1 }))
     expect(keptDrafts(on).size).toBe(0)
     expect(keptDrafts(null).set("k", "v").get("k")).toBe("v")
   })
 
-  test("a draft typed before the update, in the old session store, is carried over once", () => {
+  test("two windows only touch the boxes they change themselves", () => {
     const on = shelf()
-    const old = shelf()
-    old.setItem("kiwi:drafts", JSON.stringify({ a: "from the old store", b: "old b" }))
-    on.setItem("kiwi:drafts", JSON.stringify({ b: "newer b" }))
-    const now = keptDrafts(on, 500, old)
-    expect(now.get("a")).toBe("from the old store")
-    expect(now.get("b")).toBe("newer b")
-    expect(old.box.size).toBe(0)
-    expect(keptDrafts(on).get("a")).toBe("from the old store")
+    const first = keptDrafts(on)
+    const second = keptDrafts(on)
+    first.set("a", "from the first")
+    first.set("b", "old words")
+    first.flush()
+    second.set("b", "from the second")
+    second.flush()
+    first.set("a", "from the first, longer")
+    first.flush()
+    const after = keptDrafts(on)
+    expect([after.get("a"), after.get("b")]).toEqual(["from the first, longer", "from the second"])
+  })
+
+  test("a disk that is full keeps the draft in memory, touches no other, and writes it with the next change", () => {
+    const on = shelf()
+    const before = keptDrafts(on)
+    before.set("other", "stays")
+    before.flush()
+    const { setItem } = on
+    on.setItem = () => {
+      throw new Error("QuotaExceededError")
+    }
+    before.set("k", "half a thought")
+    expect(before.isSaved("k")).toBe(false)
+    expect(before.get("k")).toBe("half a thought")
+    expect([...keptDrafts(on)]).toEqual([["other", "stays"]])
+    on.setItem = setItem
+    before.set("l", "next")
+    expect(before.isSaved("k")).toBe(true)
+    expect(keptDrafts(on).size).toBe(3)
   })
 })
 
@@ -175,6 +202,31 @@ describe("saved drafts stay within a cap", () => {
     expect(after.get("k3")).toBe("touched again")
     expect(after.has("k10")).toBe(false)
     expect(after.get("k59")).toBe("draft 59")
+  })
+
+  test("what was just written is never the one that goes, also when the clock went back", () => {
+    const on = shelf()
+    const ahead = Date.now() + 86_400_000
+    for (let i = 0; i < 50; i++) on.setItem(`kiwi:draft:k${i}`, JSON.stringify({ text: `draft ${i}`, at: ahead + i }))
+    const kept = keptDrafts(on)
+    kept.set("new", "typed now")
+    expect(kept.isSaved("new")).toBe(true)
+    kept.set("newer", "typed after it")
+    expect(kept.isSaved("newer")).toBe(true)
+    const after = keptDrafts(on)
+    expect([after.size, after.get("new"), after.has("k0"), after.has("k1"), after.has("k2")]).toEqual([50, "typed now", false, false, true])
+  })
+
+  test("a draft counts as saved only when it is there", () => {
+    const on = shelf()
+    const kept = keptDrafts(on)
+    on.setItem = () => {}
+    kept.set("k", "nobody wrote this down")
+    expect(kept.isSaved("k")).toBe(false)
+    const nowhere = keptDrafts(null)
+    nowhere.set("k", "only in memory")
+    expect([nowhere.isSaved("k"), nowhere.hasDisk()]).toEqual([false, false])
+    expect([kept.takeIn("l", "nor this", 1), keptDrafts(null).takeIn("l", "nor this", 1)]).toEqual([false, false])
   })
 
   test("a draft too big for the budget stays in memory, and the others are still saved", () => {

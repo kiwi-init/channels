@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 
-import { BLANK_ROOM, makeRoom, NEW_ROOM, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
-import { forgetKeptWords } from "~/v2/kept-words"
+import { BLANK_ROOM, makeRoom, NEW_ROOM, newRoomName, newRooms, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
+import { drafts, forgetKeptWords } from "~/v2/kept-words"
+import { catchUpOn, roomField } from "~/v2/unsaved-sections"
 
 const draft = { typed: "launch plan", only: true, picked: ["maya"] }
 
@@ -52,6 +53,28 @@ describe("what counts as not saved", () => {
         { id: "general", name: "general" },
       ])
     ).toEqual(["design"])
+  })
+})
+
+describe("a typed name that somebody else saved", () => {
+  const room = (name: string) => [{ id: "design", name, unread: 0, mentions: 0 }]
+  const waits = (name: string) => unsavedRooms(drafts.in("kiwi"), room(name))
+
+  beforeEach(() => drafts.keep("kiwi", roomField("design"), { text: "ux", base: "design" }))
+
+  test("doesn't come back when the room is renamed again (#3723)", () => {
+    catchUpOn({ code: "kiwi", rooms: room("ux") })
+    expect(waits("ux")).toEqual([])
+    catchUpOn({ code: "kiwi", rooms: room("art") })
+    expect(waits("art")).toEqual([])
+  })
+
+  test("still waits after a rename to something else, or while the channel is loading or behind", () => {
+    catchUpOn({ code: "kiwi", rooms: room("art") })
+    expect(waits("art")).toEqual(["design"])
+    catchUpOn({ code: "kiwi", rooms: room("ux"), loading: true })
+    catchUpOn({ code: "kiwi", rooms: room("ux"), behind: true })
+    expect(waits("art")).toEqual(["design"])
   })
 })
 

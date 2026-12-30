@@ -5,13 +5,18 @@ import { sentHere } from "../room-rules.ts";
 import { answersAsk, isPerson } from "./people.ts";
 import { placeKey } from "./places.ts";
 import { commentedSpec } from "./specs.ts";
-import type { AskHead, ChannelState, ChannelStateDraft, Task } from "./types.ts";
+import type { AskHead, ChannelState, ChannelStateDraft, Place, Task } from "./types.ts";
 
 const ASK_WORDS_MAX = 200;
 
-type Lookup = Pick<ChannelState, "askHeads" | "threadOf" | "placeOf" | "tasks" | "specs">;
+interface Whereabouts {
+  threadOf: { get(seq: number): number | undefined };
+  placeOf: { get(seq: number): Frozen<Place> | undefined };
+}
 
-type Filing = Pick<ChannelStateDraft, "askHeads" | "threadOf" | "placeOf" | "tasks" | "specs">;
+type Lookup = Pick<ChannelState, "askHeads" | "tasks" | "specs"> & Whereabouts;
+
+type Filing = Pick<ChannelStateDraft, "askHeads" | "tasks" | "specs"> & Whereabouts;
 
 export function askHeadOf(m: Pick<Message, "seq" | "from" | "body">, at: number, room: string | undefined): AskHead {
   return {
