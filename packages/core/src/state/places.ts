@@ -230,10 +230,18 @@ export function inGeneral(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: 
   return placeKey(state.placeOf.get(seq) ?? MAIN) === placeKey(MAIN) && (state.roomOf.get(seq) ?? GENERAL_ROOM) === GENERAL_ROOM;
 }
 
-export const openDirect = (state: Pick<ChannelState, "members">, to: string | undefined): string | null => {
-  const m = to === undefined ? undefined : state.members.get(to);
-  return m && isPerson(m) ? "Everyone in the channel can read this." : null;
-};
+export function openDirect(state: Pick<ChannelState, "members" | "placeOf" | "roomOf">, me: string, sent: { re?: number | undefined; to?: string | undefined }): string | null {
+  const mine = rootOf(me, state.members);
+  const { re, to } = sent;
+  const inGeneralRoom = re !== undefined && (state.roomOf.get(re) ?? GENERAL_ROOM) === GENERAL_ROOM;
+  const place = re === undefined ? (to === undefined ? undefined : dmPlace(mine, rootOf(to, state.members))) : inGeneralRoom ? state.placeOf.get(re) : undefined;
+  const others = place?.kind === "dm" ? place.with.filter((name) => name !== mine) : [];
+  const toPerson = others.some((name) => {
+    const m = state.members.get(name);
+    return !!m && isPerson(m);
+  });
+  return toPerson ? "Everyone in the channel can read this." : null;
+}
 
 export function longForGeneral(state: Pick<ChannelState, "tasks" | "members">, me: string, body: string): string | null {
   if (state.members.get(me)?.kind === "human") return null;

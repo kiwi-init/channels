@@ -79,8 +79,8 @@ struct Dock: View {
 
     private var here: PlaceView? { room.placeView(spot.place) }
     private var readByAll: Bool {
-        guard let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place), let member = room.member(other) else { return false }
-        return !member.isAgent || member.owner
+        guard let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place) else { return false }
+        return room.member(other)?.isPerson == true
     }
     private var hasText: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }

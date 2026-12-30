@@ -42,6 +42,12 @@ async function ok(home: string, ...args: string[]): Promise<string> {
   return out;
 }
 
+async function said(home: string, ...args: string[]): Promise<{ out: string; err: string; code: number }> {
+  const p = spawn(home, args);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { out, err, code };
+}
+
 async function fails(home: string, ...args: string[]): Promise<string> {
   const p = spawn(home, args);
   const err = await new Response(p.stderr).text();
@@ -137,6 +143,55 @@ describe("agents in threads", () => {
     expect(await ok(dev, "send", "both under way")).toContain(`you're doing ${task} and ${second}, so say which with --to T7`);
   });
 
+  test("a direct message to a person says beside the answer that everyone in the channel can read it", async () => {
+    const owner = scratch("owner5");
+    const dev = scratch("dev8");
+    const dev2 = scratch("dev9");
+    const code = /join code: (\S+)/.exec(await ok(owner, "create", "th5", "--as", "lead"))![1]!;
+    await join_(owner, dev, code, "dev");
+    await join_(owner, dev2, code, "dev2");
+    const notice = "Everyone in the channel can read this.";
+    const times = (text: string) => text.split(notice).length - 1;
+    const seqOf = (out: string) => /#(\d+)/.exec(out)![1]!;
+    const own = seqOf(await ok(dev, "send", "--dm", "human", "a word with you"));
+    const theirs = seqOf(await ok(owner, "--as", "human", "send", "--dm", "dev", "one with you"));
+    for (const way of [
+      ["send", "--dm", "human", "there?"],
+      ["send", "--to", "@human", "there?"],
+      ["send", "--re", theirs, "yes"],
+      ["reply", theirs, "yes"],
+      ["reply", own, "and more"],
+    ]) {
+      const { out, err } = await said(dev, ...way);
+      expect({ way, inOut: times(out), inErr: times(err) }).toEqual({ way, inOut: 0, inErr: 1 });
+    }
+    const alone = await said(dev, "send", "--dm", "human", "--wait", "1s", "there?");
+    expect({ code: alone.code, inOut: times(alone.out), inErr: times(alone.err), late: alone.err.split("no answer to").length - 1 }).toEqual({ code: 2, inOut: 0, inErr: 1, late: 1 });
+
+    const waiting = said(dev, "send", "--dm", "human", "--wait", "30s", "--json", "still there?");
+    let asked: string | undefined;
+    for (let i = 0; i < 200 && !asked; i++) {
+      asked = /#(\d+)[^\n]*still there\?/.exec(await ok(owner, "--as", "human", "log", "-n", "5"))?.[1];
+      await Bun.sleep(50);
+    }
+    await ok(owner, "--as", "human", "reply", asked!, "yes, here");
+    const answered = await waiting;
+    expect({ inOut: times(answered.out), inErr: times(answered.err) }).toEqual({ inOut: 0, inErr: 1 });
+    expect(answered.out).toContain("yes, here");
+
+    const general = seqOf(await ok(owner, "--as", "human", "send", "hello all"));
+    const between = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
+    for (const way of [
+      ["send", "--main", "back to work"],
+      ["reply", general, "hello"],
+      ["send", "--dm", "dev2", "between us again"],
+      ["reply", between, "and again"],
+    ]) {
+      const { out, err } = await said(dev, ...way);
+      expect({ way, times: times(out + err) }).toEqual({ way, times: 0 });
+    }
+  });
+
   test("--dm NAME goes to the direct thread with that member, or nothing is sent (#3480)", async () => {
     const owner = scratch("owner3");
     const dev = scratch("dev4");
@@ -152,14 +207,6 @@ describe("agents in threads", () => {
     await ok(dev, "task", "start", task);
     const inTask = seqOf(await ok(dev, "send", "found it"));
     const aside = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
-    const openToAll = "Everyone in the channel can read this.";
-    for (const way of [
-      ["--dm", "human"],
-      ["--to", "@human"],
-    ])
-      expect(await ok(dev, "send", ...way, "a word with you")).toContain(openToAll);
-    expect(await ok(dev, "send", "--dm", "dev2", "between us again")).not.toContain(openToAll);
-    expect(await ok(dev, "send", "--main", "back to work")).not.toContain(openToAll);
     await ok(dev2, "listen", "--now");
 
     for (const [at, where] of [

@@ -41,6 +41,7 @@ data class MemberView(
     val picture: String? = null,
 ) {
     val isAgent: Boolean get() = kind == "agent"
+    val isPerson: Boolean get() = !isAgent || owner
     val working: Boolean get() = activity?.state == "working"
 }
 

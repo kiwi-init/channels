@@ -561,12 +561,29 @@ pub fn in_general(state: &ChannelState, seq: i64) -> bool {
         && state.room_of.get(&seq).map_or(GENERAL_ROOM, String::as_str) == GENERAL_ROOM
 }
 
-pub fn open_direct(state: &ChannelState, to: Option<&str>) -> Option<String> {
-    state
-        .members
-        .get(to?)
-        .filter(|m| super::people::is_person(m))
-        .map(|_| "Everyone in the channel can read this.".into())
+pub fn open_direct(
+    state: &ChannelState,
+    me: &str,
+    re: Option<i64>,
+    to: Option<&str>,
+) -> Option<&'static str> {
+    let mine = root_of(me, &state.members);
+    let place = match re {
+        Some(re) => state
+            .place_of
+            .get(&re)
+            .filter(|_| state.room_of.get(&re).is_none_or(|r| r == GENERAL_ROOM))?
+            .clone(),
+        None => dm_place(&mine, &root_of(to?, &state.members)),
+    };
+    let Place::Dm { with } = place else {
+        return None;
+    };
+    with.iter()
+        .filter(|name| **name != mine)
+        .filter_map(|name| state.members.get(name))
+        .any(super::people::is_person)
+        .then_some("Everyone in the channel can read this.")
 }
 
 pub fn long_for_general(state: &ChannelState, me: &str, body: &str) -> Option<String> {

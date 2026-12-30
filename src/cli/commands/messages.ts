@@ -58,7 +58,7 @@ import { blankPlace, parseWhere, repeatedPlace, replyNumbers } from "../where.ts
 import { docPlaceOf } from "../../agent/docs.ts";
 import { NOT_DIRECT_ASK } from "../../agent/messaging.ts";
 import { asKept, notShown } from "../../agent/shared.ts";
-import { type Command, die, noteRead, offlineOk, out, type Quit, readSession, session } from "../context.ts";
+import { type Command, die, noteRead, offlineOk, err, out, type Quit, readSession, session } from "../context.ts";
 import { attachments, firstLine, images, list, render, text } from "../input.ts";
 
 const LOG_DOC_MS = 5_000;
@@ -175,9 +175,8 @@ export const messageCommands: Record<string, Command> = {
         const general = chosen.task === undefined && !chosen.dm && (!room || room.toLowerCase() === "general") && (re.length === 0 || inGeneral(state, re[0]!));
         const replyTo = re.length ? yield* s.authorOf(re[0]!, messages, state) : undefined;
         const offDuty = offDutyHint(state, [...(to ?? []), ...(dm ? [dm] : []), ...(replyTo && replyTo !== s.me ? [replyTo] : []), ...mentionsOf(body)]);
-        const notes = [openDirect(state, direct ?? (chosen.dm ? to?.[0] : undefined)), general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter(
-          (n) => n !== null,
-        );
+        const notes = [general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
+        const readBy = openDirect(state, s.me, { re: re[0], to: chosen.dm ? to?.[0] : undefined });
         const thread = re.length ? undefined : chosen.task;
         if (doc) {
           const seq = yield* s.sendToDoc(body, doc, {
@@ -189,6 +188,7 @@ export const messageCommands: Record<string, Command> = {
             ...(chosen.task !== undefined ? { task: chosen.task } : {}),
           });
           out(`sent #${seq}${went}, into its shared doc`);
+          if (readBy) err(readBy);
           for (const n of [...notes, ...(yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room, re: re[0] }))]) out(n);
           return;
         }
@@ -204,6 +204,7 @@ export const messageCommands: Record<string, Command> = {
           ...(chosen.dm ? { dm: true } : {}),
           ...(direct === undefined ? {} : { direct }),
         });
+        if (readBy) err(readBy);
         const waits = yield* waitingOn(s, state, messages, { seq, body, to, task: thread, room, re: re[0] });
         if (!asking || !opt.wait) {
           out(`${asking ? "asked" : "sent"} #${seq}${went}`);
@@ -233,6 +234,8 @@ export const messageCommands: Record<string, Command> = {
         const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, kind === "msg" ? docPlaceOf(state, { re: [seq] }) : null);
         out(`sent #${placed.seq}`);
         if (placed.under) out(`${placed.under.by} answered #${seq} first (#${placed.under.answer}): yours went under that answer`);
+        const readBy = openDirect(state, s.me, { re: seq });
+        if (readBy) err(readBy);
         const orig = messages.find((m) => m.seq === seq);
         const author = yield* s.authorOf(seq, messages, state);
         const offDuty = offDutyHint(state, [...(author && author !== s.me ? [author] : []), ...mentionsOf(body)]);

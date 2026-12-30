@@ -261,8 +261,8 @@ fun Dock(
         } else if (replyTo != null) {
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, clearReply)
         }
-        if (person != null && (person.kind != "agent" || person.owner)) {
-            Text(stringResource(R.string.everyone_can_read), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))
+        if (person?.isPerson == true) {
+            Text(stringResource(R.string.everyone_reads), style = MaterialTheme.typography.labelMedium, color = tone.ink2, modifier = Modifier.padding(horizontal = 8.dp))
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalIconButton(

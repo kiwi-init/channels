@@ -31,6 +31,7 @@ struct MemberView: Codable, Sendable, Hashable, Identifiable {
 
     var id: String { name }
     var isAgent: Bool { kind == "agent" }
+    var isPerson: Bool { !isAgent || owner }
     var working: Bool { activity?.state == "working" }
 }
 
