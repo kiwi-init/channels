@@ -89,9 +89,21 @@ try {
   const panel = page.locator(".v2-rail .panel");
   const inPanel = panel.locator(".composer textarea");
   await inPanel.waitFor();
-  await inPanel.fill("a line from the task panel");
+  const room = await inPanel.evaluate((el: HTMLTextAreaElement) => {
+    const box = el.closest<HTMLElement>(".compose");
+    const before = box?.offsetHeight ?? 0;
+    el.focus();
+    document.execCommand("insertText", false, "a line from the task panel, long enough for two rows");
+    return new Promise<{ before: number; after: number; told: string }>((done) =>
+      requestAnimationFrame(() => done({ before, after: box?.offsetHeight ?? 0, told: box?.parentElement?.style.getPropertyValue("--compose-h") ?? "" })),
+    );
+  });
+  expect(
+    room.after > room.before && room.told === `${room.after}px`,
+    `when the writing box grows, the list makes room for it in the same frame (${room.before} to ${room.after}, the list knows ${room.told})`,
+  );
   await inPanel.press("Enter");
-  const line = panel.locator("article.msg", { hasText: "a line from the task panel" }).last();
+  const line = panel.locator("article.msg", { hasText: "a line from the task panel, long enough for two rows" }).last();
   await line.waitFor();
   await page.waitForTimeout(900);
   await line.locator(".msg-body").hover();
@@ -99,10 +111,10 @@ try {
   const inRow = line.getByRole("textbox", { name: "Edit message" });
   await inRow.waitFor({ timeout: 5000 }).catch(() => {});
   expect(
-    (await editor.count()) === 1 && (await inRow.count()) === 1 && (await inRow.inputValue()) === "a line from the task panel" && (await inPanel.inputValue()) === "",
+    (await editor.count()) === 1 && (await inRow.count()) === 1 && (await inRow.inputValue()) === "a line from the task panel, long enough for two rows" && (await inPanel.inputValue()) === "",
     "Edit in the task panel opens the line in its row there, and nowhere else",
   );
-  await inRow.fill("a line from the task panel, edited");
+  await inRow.fill("a line from the task panel, long enough for two rows, edited");
   await inRow.press("Enter");
   await page.waitForTimeout(200);
   expect((await line.innerText()).includes("edited") && (await editor.count()) === 0, "saving in the panel changes the line in place");
