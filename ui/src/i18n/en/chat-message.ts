@@ -25,6 +25,7 @@ const words = {
   "chat.local.detour": "Your messages reach {name} through the channel for now.",
   "chat.message.deleted": "Message deleted",
   "chat.message.not.sent.offline": "Couldn't send: no connection",
+  "chat.message.not.sent.why": "Couldn't send: {why}",
   "chat.message.not.sent.limit": "Couldn't send: today's messages are used up",
   "chat.message.send.without": "Send without attachments",
   "chat.message.preparing": "Getting ready to send…",

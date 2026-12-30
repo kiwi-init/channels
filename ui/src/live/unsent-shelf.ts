@@ -1,6 +1,6 @@
 import { change, everyIn, hasDatabase, oneIn } from "~/chat/kept-db"
 import type { Pending } from "~/live/map"
-import { isUpload, type Lent, type Upload, type Where } from "~/model"
+import { DM_WAITS, isUpload, type DmAim, type Lent, type Upload, type Where } from "~/model"
 
 export type Owner = string & { readonly owner: unique symbol }
 
@@ -135,6 +135,8 @@ const isWhere = (v: unknown): v is Where => {
   return v.kind === "task" && "task" in v && typeof v.task === "number"
 }
 
+const isAim = (v: unknown): v is DmAim => typeof v === "object" && v !== null && "pk" in v && typeof v.pk === "string" && "person" in v && typeof v.person === "boolean"
+
 const isLent = (v: unknown): v is Lent => typeof v === "object" && v !== null && "key" in v && typeof v.key === "string" && optional(v, "files", "number")
 
 const optional = (v: object, key: string, type: "number" | "string"): boolean => !(key in v) || typeof Reflect.get(v, key) === type
@@ -151,6 +153,9 @@ export function isOldRow(v: unknown): v is OldRow {
     !optional(v, "replyId", "string") ||
     !optional(v, "id", "string") ||
     !optional(v, "over", "string") ||
+    !optional(v, "dmRoom", "string") ||
+    ("aim" in v && !isAim(v.aim)) ||
+    ("waits" in v && !DM_WAITS.some((why) => why === v.waits)) ||
     ("box" in v && !isLent(v.box)) ||
     !optional(v, "first", "number")
   )

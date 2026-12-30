@@ -59,6 +59,7 @@ export default {
   "chat.message.deleted": "삭제된 메시지입니다",
   "chat.message.not.sent": "보내지 못했습니다",
   "chat.message.not.sent.offline": "보내지 못했습니다: 연결이 없습니다",
+  "chat.message.not.sent.why": "보내지 못했습니다: {why}",
   "chat.message.not.sent.limit": "보내지 못했습니다: 오늘의 메시지를 모두 썼습니다",
   "chat.message.not.confirmed": "확인되지 않음: 이미 도착했을 수 있습니다",
   "chat.message.attachments.lost": "확인되지 않음: 첨부 파일을 읽을 수 없습니다",
