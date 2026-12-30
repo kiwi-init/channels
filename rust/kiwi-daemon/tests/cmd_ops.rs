@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use kiwi_core::harness_inventory::Row;
-use kiwi_daemon::cmds::ops::inventory_in;
+use kiwi_daemon::cmds::ops::{VERSION_LIMIT, inventory_in};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -78,10 +78,15 @@ fn finds_each_harness_with_its_version_and_lists_the_missing_ones() {
 fn a_version_probe_that_runs_past_the_limit_is_no_version() {
     let root = tempfile::tempdir().unwrap();
     let bins = root.path().join("bins");
-    script(&bins, "opencode", "sleep 30");
+    script(&bins, "opencode", "exec /bin/sleep 30");
     let started = std::time::Instant::now();
     let rows = inventory_in(&[bins]);
-    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    let took = started.elapsed();
+    assert!(
+        took >= VERSION_LIMIT,
+        "the program ended by itself after {took:?}"
+    );
+    assert!(took < std::time::Duration::from_secs(15));
     let oc = row(&rows, "opencode");
     assert!(oc.path.is_some());
     assert_eq!(oc.version, None);
