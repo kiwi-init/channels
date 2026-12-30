@@ -51,8 +51,8 @@ export function keyringNote(platform: NodeJS.Platform, state: KeyringState): Wai
   };
 }
 
-export function keyringPage(index: string, platform: NodeJS.Platform, state: KeyringState): string {
+export function keyringPage(index: string, platform: NodeJS.Platform, state: KeyringState, canAsk = true): string {
   const note = keyringNote(platform, state);
-  const ask = note.askAgain ? againLink(ASK_AGAIN_URL, "Ask again") : "";
+  const ask = canAsk && note.askAgain ? againLink(ASK_AGAIN_URL, "Ask again") : "";
   return notePage(index, "status", `<h1>${escapeText(note.title)}</h1>\n<p>${escapeText(note.detail)}</p>\n<p class="hint">${escapeText(note.hint)}</p>\n${ask}`);
 }

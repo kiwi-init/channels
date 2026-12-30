@@ -66,6 +66,12 @@ describe("a keyring that doesn't answer doesn't keep the window away (T1550)", (
     expect(keyringPage(INDEX, "darwin", "waiting")).not.toContain(ASK_AGAIN_URL);
   });
 
+  test("a page shown while the store is still being opened offers no restart", () => {
+    const page = keyringPage(INDEX, "linux", "waiting", false);
+    expect(page).toContain("Waiting for your keyring");
+    expect(page).not.toContain("<a ");
+  });
+
   test("Ask again is a link the page rules refuse, so main hears of it and the page runs no script", () => {
     expect(ASK_AGAIN_URL.startsWith("views://internal/")).toBe(true);
     expect(ASK_AGAIN_URL).not.toBe("views://internal/index.html");
