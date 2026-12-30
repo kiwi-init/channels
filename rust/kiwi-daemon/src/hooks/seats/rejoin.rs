@@ -729,6 +729,64 @@ mod tests {
     }
 
     #[test]
+    fn a_first_claim_leaves_a_seat_that_another_session_or_launch_took_meanwhile() {
+        let mine = key_of("t");
+        let up = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": mine });
+        let plain = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        let heard = Listener {
+            alias: "main".into(),
+            agent: "wren".into(),
+            session: Some("new".into()),
+            cwd: Some("$W".into()),
+            ..Default::default()
+        };
+        for (record, theirs, listens) in [
+            (&up, mine.clone(), false),
+            (&up, key_of("other"), false),
+            (&plain, mine, true),
+        ] {
+            let t = seat(record.clone());
+            let t = if listens { t } else { started_by_up(t) };
+            let listeners = || {
+                let mut l = heard.clone();
+                l.cwd = Some(t.w());
+                if listens { vec![l] } else { vec![] }
+            };
+            let opts = SeatOptions::default();
+            let claim = |c: &Ctx| seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![]);
+            let procs = Meanwhile {
+                procs: FakeProcs::default().with(100, 1, "claude"),
+                once: AtomicBool::new(false),
+                does: || {
+                    t.run(4_000, vec![], |c| {
+                        cfgf::update(c.home, |cfg| {
+                            let mut seats = seats_at(cfg, &t.w());
+                            seats[0].insert("session".into(), "theirs".into());
+                            seats[0].insert("upKey".into(), theirs.clone().into());
+                            store(cfg, &t.w(), seats);
+                        })
+                        .unwrap();
+                    });
+                },
+            };
+            assert_eq!(t.run_on(&procs, 5_000, listeners(), claim), vec![]);
+            assert!(procs.once.load(Ordering::Relaxed));
+            assert_eq!(s(&only(&t), "session"), Some("theirs"));
+            assert_eq!(s(&only(&t), "upKey"), Some(theirs.as_str()));
+
+            let t = seat(record.clone());
+            let t = if listens { t } else { started_by_up(t) };
+            let mut l = heard.clone();
+            l.cwd = Some(t.w());
+            let found = t.run(5_000, if listens { vec![l] } else { vec![] }, |c| {
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            });
+            assert_eq!(found.len(), 1);
+            assert_eq!(s(&only(&t), "session"), Some("new"));
+        }
+    }
+
+    #[test]
     fn a_seat_its_own_runner_holds_stays_as_it_is() {
         let held = json!({ "harness": "claude", "hold": { "key": key_of("t"), "at": 1 } });
         let looped = json!({ "harness": "claude", "loop": true, "session": "old", "pid": 100 });

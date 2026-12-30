@@ -546,6 +546,10 @@ function startOf(pid: number | undefined): { started?: string } {
   return started ? { started } : {};
 }
 
+const HOLDER = ["session", "upKey", "pid", "started"] as const;
+
+const sameHolder = (was: Binding | undefined, now: Binding | undefined): boolean => !was === !now && HOLDER.every((k) => was?.[k] === now?.[k]);
+
 export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
   const dir = seatHome(loadConfig(), from);
   const who = opts.who ?? here();
@@ -611,9 +615,10 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
         seen: Date.now(),
       };
       let held = false;
+      const mineIn = (c: Config) => seatsAt(c, d).find((b) => sameSeat(b, seat));
       if (takes)
         updateConfig((c) => {
-          held = seatHeldAway(c, seat.alias, seat.as);
+          held = seatHeldAway(c, seat.alias, seat.as) || !sameHolder(mineIn(cfg), mineIn(c));
           const holds = seatHolds(c, seat.alias, seat.as);
           if (!held) store(c, d, [...seatsAt(c, d).filter((b) => !(b.alias === seat.alias && b.as === seat.as)), { ...seat, ...(holds ? { holds } : {}) }]);
         });
@@ -665,7 +670,8 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       const taker = who.session;
       let held = false;
       updateConfig((c) => {
-        held = seatHeldAway(c, pick.alias, pick.as);
+        const now = seatsAt(c, d).find((b) => sameSeat(b, pick));
+        held = seatHeldAway(c, pick.alias, pick.as) || !sameHolder(pick, now);
         if (held) return;
         store(
           c,
