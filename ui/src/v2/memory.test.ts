@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { notesShown } from "~/v2/memory"
+import { notesShown, withKept } from "~/v2/memory"
 
 const note = (topic: string, text = "") => ({ topic, key: `memory.${topic}`, text, by: "jow", ts: 1 })
 
@@ -23,5 +23,17 @@ describe("notesShown", () => {
   test("a query left over after the box hides filters nothing", () => {
     const three = four.slice(0, 3)
     expect(notesShown(three, "hooks")).toBe(three)
+  })
+})
+
+describe("withKept", () => {
+  const saved = [note("release", "tag on v2")]
+
+  test("a note somebody forgot while its edit waits here stays in the list, empty", () => {
+    expect(withKept(saved, ["release", "deploy"])).toEqual([...saved, { topic: "deploy", key: "memory.deploy", text: "", by: "", ts: 0 }])
+  })
+
+  test("edits of saved notes add nothing", () => {
+    expect(withKept(saved, ["release"])).toBe(saved)
   })
 })

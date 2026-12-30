@@ -14,6 +14,7 @@ import { End, General, GitHub, Tasks } from "~/modals/channel-settings"
 import type { Channel } from "~/model"
 import { type ChannelTab, useApp } from "~/nav"
 import { QuietSlider } from "~/v2/quiet-slider"
+import { useUnsavedSections } from "~/v2/unsaved-sections"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
@@ -50,7 +51,9 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   useSayHeld((id) => isChannelHold(channel.code, id), channel.title)
   const box = useRef<HTMLDivElement>(null)
   const typed = useRef(false)
+  const kept = useUnsavedSections(channel)
   const pickSection = (next: ChannelTab) => {
+    if (next === section) return
     typed.current = false
     setPicked(next)
   }
@@ -80,6 +83,11 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                       <Icon name={icon} size={14} />
                     </span>
                     <span>{t(label)}</span>
+                    {kept.has(id) && (
+                      <span className="v2-sheet-kept" role="img" aria-label={t("v2.kept.unsaved")} title={t("v2.kept.unsaved")}>
+                        <Icon name="edit" size={12} />
+                      </span>
+                    )}
                   </button>
                 </li>
               )

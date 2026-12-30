@@ -33,12 +33,15 @@ const page = Object.assign(new EventTarget(), {
     },
     devices: () => rows(),
     signOut: async () => void signOuts++,
+    githubLink: () => answer(),
   },
 })
 Reflect.set(globalThis, "window", page)
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
-const { devices, enrollingNow, github, githubBusy, githubCode, githubGate, selfEnroll, useGithubSignIn } = await import("~/live/account")
+const { devices, enrollingNow, github, githubBusy, githubCode, githubGate, refreshGithub, selfEnroll, useGithubSignIn } = await import("~/live/account")
+const { linkGithub, signOut } = await import("~/live/account-rare")
 const { loadUsage, usageNow } = await import("~/usage/store")
+const { drafts } = await import("~/v2/kept-words")
 
 afterAll(() => {
   Reflect.set(globalThis, "window", saved.window)
@@ -127,6 +130,7 @@ describe("the sign-in gate at the start", () => {
     githubCode.set({ code: "ABCD-1234", url: "https://github.com/login/device" })
     githubBusy.set("something went wrong")
     githubGate.set("signed-in")
+    drafts.keep("garden", "goal", { text: "typed, not saved", base: "" })
     const app = await started()
     expect(app.shown()).toEqual({ stage: "signed-in", login: "octocat" })
     await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
@@ -134,6 +138,7 @@ describe("the sign-in gate at the start", () => {
     expect(github.get()).toBeNull()
     expect(githubCode.get()).toBeNull()
     expect(githubBusy.get()).toBeNull()
+    expect(drafts.get("garden", "goal")).toBeUndefined()
     expect(app.shown()).toEqual({ stage: "sign-in", code: null, problem: null })
     await app.close()
   })
@@ -159,6 +164,51 @@ describe("the sign-in gate at the start", () => {
     await loading
     await settle()
     expect([held.length, devices.get(), usageNow(), githubGate.get()]).toEqual([2, null, null, "needed"])
+    await app.close()
+  })
+
+  test("signing out takes the words that person typed and did not save", async () => {
+    answer = async () => takesSignIn
+    githubGate.set("signed-in")
+    drafts.keep("garden", "goal", { text: "typed, not saved", base: "" })
+    await signOut()
+    expect([signOuts, githubGate.get(), drafts.get("garden", "goal")]).toEqual([1, "needed", undefined])
+  })
+
+  const as = (login: string, id: number): GithubStatus => ({ available: true, signIn: true, account: { login, id, at: 1 } })
+  const type = () => drafts.keep("garden", "goal", { text: "typed, not saved", base: "" })
+  const typed = () => drafts.get("garden", "goal")?.text
+
+  test("a look at the account keeps the words while it is the same person or out of reach, and drops them once it is not", async () => {
+    answer = async () => as("octocat", 1)
+    const app = await started()
+    type()
+    answer = async () => unreachable
+    await act(async () => refreshGithub())
+    expect(typed()).toBe("typed, not saved")
+    answer = async () => as("octocat", 1)
+    await act(async () => refreshGithub())
+    expect(typed()).toBe("typed, not saved")
+    answer = async () => takesSignIn
+    await act(async () => refreshGithub())
+    expect([githubGate.get(), typed()]).toEqual(["needed", undefined])
+    answer = async () => as("hubot", 2)
+    await act(async () => linkGithub())
+    expect([githubGate.get(), typed()]).toEqual(["signed-in", undefined])
+    await app.close()
+  })
+
+  test("another person in place of the first drops the words, by a look or by signing in", async () => {
+    answer = async () => as("octocat", 1)
+    const app = await started()
+    type()
+    answer = async () => as("hubot", 2)
+    await act(async () => refreshGithub())
+    expect(typed()).toBeUndefined()
+    type()
+    answer = async () => as("octocat", 1)
+    await act(async () => linkGithub())
+    expect(typed()).toBeUndefined()
     await app.close()
   })
 
