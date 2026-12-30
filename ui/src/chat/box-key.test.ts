@@ -29,7 +29,13 @@ disk.set("kiwi:drafts", JSON.stringify({ [old]: "from the older app", [left]: "o
 disk.set("kiwi:stash", JSON.stringify({ [old]: [{ text: "parked in the older app", at: 1 }] }))
 
 const was = (["window", "localStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
-const kiwi = { getSnapshot: () => snapshot(as("maya")), onStore: (on: typeof publish) => void (publish = on) }
+const cantForget = async (): Promise<object> => ({ ok: false, error: { kind: "other", message: "this bridge can't forget" } })
+const channels = { request: cantForget, onPush: () => () => {}, onRestart: () => () => {} }
+const kiwi = {
+  channels,
+  getSnapshot: () => snapshot(as("maya")),
+  onStore: (on: typeof publish) => void (publish = on),
+}
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage })
 Object.defineProperty(globalThis, "window", { configurable: true, value: { kiwi, dispatchEvent: () => true, addEventListener() {}, localStorage } })
 
@@ -145,14 +151,16 @@ test("what another window wrote while the person was leaving goes once they are 
   here(as("maya"))
   await forgetDrafts()
   const late = `kiwi:draft:${composerKey(CODE, { kind: "room", room: "late" })}`
-  Object.assign(kiwi, {
-    forget: async () => {
-      disk.set(late, JSON.stringify({ text: "from the other window", at: 1 }))
-      here()
-    },
-  })
+  let wrote = 0
+  channels.request = async () => {
+    disk.set(late, JSON.stringify({ text: "from the other window", at: 1 }))
+    wrote++
+    here()
+    return { ok: true, value: null }
+  }
   await leave()
-  Reflect.deleteProperty(kiwi, "forget")
+  channels.request = cantForget
+  expect(wrote).toBe(1)
   expect(disk.has(late)).toBe(false)
   here(as("maya"))
 })
