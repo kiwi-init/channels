@@ -76,7 +76,7 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
     [channel.code, scroller]
   )
   const [quoting, setQuoting] = useState<Quoting | null>(null)
-  const replying = useMemo((): Replying => ({ quoting, set: setQuoting }), [quoting])
+  const replying = useMemo((): Replying => ({ quoting, chosen: quoting, set: setQuoting }), [quoting])
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)

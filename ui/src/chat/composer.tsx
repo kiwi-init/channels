@@ -9,13 +9,14 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
-import { preview, useReplying } from "~/chat/reply"
+import { justChosen, preview, useReplying } from "~/chat/reply"
 import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
 import { cx } from "~/kit/bits"
+import { onTouch } from "~/kit/touch"
 import { Icon } from "~/kit/icons"
 import { openMenu } from "~/kit/menu-open"
 import type { Channel, Upload, Where } from "~/model"
@@ -51,6 +52,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   const toast = useToast()
   const replying = useReplying()
   const quoting = replying?.quoting ?? null
+  const chosen = replying?.chosen ?? null
   const replyTo = quoting?.kind === "message" ? quoting.to : null
   const excerpt = quoting?.excerpt ?? null
   const key = composerKey(channel.code, where, inThread)
@@ -125,8 +127,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }, [text])
 
   useEffect(() => {
-    if (quoting || inThread !== undefined) area.current?.focus()
-  }, [quoting, inThread])
+    if (justChosen(chosen) || (inThread !== undefined && !onTouch())) area.current?.focus()
+  }, [chosen, inThread])
 
   useEffect(() => {
     const el = area.current
