@@ -1,3 +1,4 @@
+import { applyMarks } from "~/specs/boxes"
 import { useEffect, useMemo, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
@@ -1518,7 +1519,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         })
         return Promise.resolve(made)
       },
-      writeSpec: async (code, ask, text) => {
+      writeSpec: async (code, { ask }, text) => {
         edit(code, (c, seq) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask && a.why !== "result")),
@@ -1543,7 +1544,11 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             }
           }),
         }))
-        return true
+        return { kind: "landed" }
+      },
+      tickSpec: async (code, { ask }, marks) => {
+        edit(code, (c, seq) => ({ ...c, specs: c.specs?.map((sp) => (sp.ask === ask ? { ...sp, text: wrote(applyMarks(wordsRaw(sp.text), marks)), v: seq } : sp)) }))
+        return { kind: "landed" }
       },
       approveSpec: (code, ask, v) =>
         edit(code, (c) => ({
@@ -1561,7 +1566,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
               : sp
           ),
         })),
-      deleteSpec: (code, ask) =>
+      deleteSpec: (code, { ask }) =>
         edit(code, (c) => {
           const under = new Set(c.specs?.find((sp) => sp.ask === ask)?.tasks ?? [])
           return {
@@ -1571,7 +1576,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             tasks: c.tasks.map((t) => (under.has(t.id) && t.status !== "done" ? { ...t, status: "done" as const, cancelled: true, updatedAt: Date.now() } : t)),
           }
         }),
-      judgeSpec: async (code, ask, verdict, _seen, note) => {
+      judgeSpec: async (code, { ask }, verdict, note) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask)),
@@ -1583,7 +1588,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 : { ...sp, stage: verdict, result: { verdict, by: c.you, at: Date.now(), ...(note ? { note: wrote(note) } : {}) } }
           ),
         }))
-        return true
+        return { kind: "landed" }
       },
       nameGoal: (code, ask, name) =>
         edit(code, (c) => ({

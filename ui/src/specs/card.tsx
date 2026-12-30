@@ -71,20 +71,20 @@ const NEED_VERB: Record<SpecAsk["why"], Key> = {
 
 export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Channel; ask: SpecAsk; tactile?: boolean }) {
   const { actions, go } = useAct()
-  const active = useSpecHold(channel.code, ask.ask)
-  const held = tactile ? active : null
   const spec = channel.specs?.find((s) => s.ask === ask.ask)
+  const active = useSpecHold(channel.code, spec)
+  const held = tactile ? active : null
   if (!spec) return null
   const by = ask.why === "result" ? (workersOf(channel, spec)[0] ?? tasksOf(channel, spec).at(-1)?.owner ?? spec.edited.by) : spec.edited.by
   const boxes = boxesOf(spec)
   const approve = () => {
     const run = () => actions.approveSpec(channel.code, spec.ask, spec.v)
-    if (tactile) holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, run)
+    if (tactile) holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, run)
     else run()
   }
   const accept = () => {
     const run = judging(actions, channel.code, spec, "accepted")
-    if (tactile) holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, run)
+    if (tactile) holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, run)
     else void run()
   }
   return (
@@ -135,7 +135,7 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
             className="btn"
             onClick={() => {
               haptic("alignment")
-              undoSpecAction(channel.code, spec.ask)
+              undoSpecAction(channel.code, spec)
             }}
           >
             {t("v2.agents.undo")}

@@ -44,15 +44,15 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
   const nav = useNav()
   const marks = specHarnesses(channel, spec)
   const here = nav.tab === "specs" && nav.spec === spec.ask
-  const active = useSpecHold(channel.code, spec.ask)
+  const active = useSpecHold(channel.code, spec)
   const quick = !active ? specQuickKind(spec) : null
   const removing = active?.meta.kind === "cancel" || active?.meta.kind === "delete"
   const runQuick = () => {
     if (!quick) return
     if (quick === "approve") {
-      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
+      holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
     } else {
-      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
+      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, born: spec.born, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
   }
   return (
@@ -86,7 +86,7 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
         )}
       </button>
       {active ? (
-        <button type="button" className="v2-spec-undo is-rail" onClick={() => undoSpecAction(channel.code, spec.ask)}>
+        <button type="button" className="v2-spec-undo is-rail" onClick={() => undoSpecAction(channel.code, spec)}>
           {t("v2.agents.undo")}
         </button>
       ) : (

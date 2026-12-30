@@ -121,6 +121,7 @@ export default {
   "specs.result.accept": "受け入れる",
   "specs.result.back.placeholder": "何が足りない、または間違っていますか？エージェントはあなたのメモからやり直します。",
   "specs.result.back.label": "差し戻す理由",
+  "specs.result.back.too.long": "{count} 文字あります。メモは最大 {max} 文字です",
   "specs.result.cancel": "キャンセル",
   "specs.result.send.it.back": "差し戻す",
   "specs.result.done.when": "完了条件",

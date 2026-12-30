@@ -10,6 +10,7 @@ import { cx } from "~/kit/bits"
 import type { Channel, Spec } from "~/model"
 import { useAct } from "~/nav"
 import { nickname } from "~/names"
+import { carryBoxes, sameWords } from "~/specs/boxes"
 import { lineDiff, withoutBoxes } from "~/specs/read"
 import { viewImage as openImage } from "~/chat/image-view"
 import { keysHint } from "~/kit/keys"
@@ -44,7 +45,7 @@ export function SpecDoc({
   spec: Spec
   editing: boolean
   onEditing: (on: boolean) => void
-  onSave?: ((text: string) => void) | undefined
+  onSave?: ((text: string, from: string) => void) | undefined
   returned?: ReturnedEdit | undefined
 }) {
   const names = useNames(channel)
@@ -106,15 +107,30 @@ export function SpecDiff({ before, after }: { before: string; after: string }) {
   )
 }
 
-function Editor({ channel, spec, onDone, onSave, returned }: { channel: Channel; spec: Spec; onDone: () => void; onSave?: ((text: string) => void) | undefined; returned?: ReturnedEdit | undefined }) {
+function Editor({
+  channel,
+  spec,
+  onDone,
+  onSave,
+  returned,
+}: {
+  channel: Channel
+  spec: Spec
+  onDone: () => void
+  onSave?: ((text: string, from: string) => void) | undefined
+  returned?: ReturnedEdit | undefined
+}) {
   const { actions } = useAct()
-  const [text, setText] = useState(returned?.text ?? wordsRaw(spec.text))
+  const now = wordsRaw(spec.text)
+  const [opened] = useState(now)
+  const [text, setText] = useState(returned ? (carryBoxes(returned.base, now, returned.text) ?? returned.text) : now)
   const [base] = useState(returned?.v ?? spec.v)
   const moved = spec.v !== base
   const save = () => {
     if (text.trim() && text.trim() !== wordsRaw(spec.text).trim()) {
-      if (onSave) onSave(text)
-      else actions.writeSpec(channel.code, spec.ask, text)
+      const from = sameWords(opened, now) ? opened : now
+      if (onSave) onSave(text, from)
+      else void actions.writeSpec(channel.code, { ask: spec.ask, born: spec.born, text: wrote(from) }, text)
     }
     onDone()
   }

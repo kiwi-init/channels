@@ -122,6 +122,7 @@ const words = {
   "specs.result.accept": "Accept",
   "specs.result.back.placeholder": "What's missing or wrong? The agents start again from your note.",
   "specs.result.back.label": "Why it goes back",
+  "specs.result.back.too.long": "{count} characters: a note is at most {max}",
   "specs.result.cancel": "Cancel",
   "specs.result.send.it.back": "Send it back",
   "specs.result.done.when": "Done when",

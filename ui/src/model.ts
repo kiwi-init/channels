@@ -1,6 +1,7 @@
 import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
+import type { BoxMark } from "./specs/boxes.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -275,6 +276,10 @@ interface SpecMark {
   by: string
   at: number
 }
+
+export type SpecRead = Pick<Spec, "ask" | "born" | "text">
+
+export type SpecSent = { kind: "landed" } | { kind: "unsent" } | { kind: "unsure"; known: Promise<boolean> }
 
 export interface Spec {
   ask: number
@@ -935,10 +940,11 @@ export interface Actions {
   setReviewer(code: string, task: number, reviewer: string): void
   nameGoal(code: string, ask: number, name: string | null): void
   newSpec(code: string, words: string, text: string): Promise<number>
-  writeSpec(code: string, ask: number, text: string, from?: string): Promise<boolean>
+  writeSpec(code: string, read: SpecRead, text: string): Promise<SpecSent>
+  tickSpec(code: string, spec: Pick<Spec, "ask" | "born">, marks: readonly BoxMark[]): Promise<SpecSent>
   approveSpec(code: string, ask: number, v: number): void
-  judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", seen: string, note?: string): Promise<boolean>
-  deleteSpec(code: string, ask: number): void
+  judgeSpec(code: string, read: SpecRead, verdict: "accepted" | "back" | "dropped", note?: string): Promise<SpecSent>
+  deleteSpec(code: string, spec: Pick<Spec, "ask" | "born">): void
   setSpecsOnly(code: string, on: boolean): void
   setRole(code: string, name: string, role: string | null): void
   removeMember(code: string, name: string): void

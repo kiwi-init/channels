@@ -121,6 +121,7 @@ export default {
   "specs.result.accept": "수락",
   "specs.result.back.placeholder": "무엇이 빠졌거나 잘못되었습니까? 에이전트가 메모를 바탕으로 다시 시작합니다.",
   "specs.result.back.label": "반려 이유",
+  "specs.result.back.too.long": "{count}자입니다. 메모는 최대 {max}자입니다",
   "specs.result.cancel": "취소",
   "specs.result.send.it.back": "반려하기",
   "specs.result.done.when": "완료 조건",
