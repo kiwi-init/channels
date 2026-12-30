@@ -17,10 +17,12 @@ import type { Ask, Channel } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { Deck } from "~/v2/deck"
 
-const roster: Roster = [
+const solo: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", sponsor: { user: "u-jow", name: "Jow" } },
   { name: "lead", pk: "pk-lead", owner: false, at: 0, active: true, kind: "agent", sponsor: { user: "u-jow", name: "Jow" } },
 ]
+
+const withMaya: Roster = [...solo, { name: "maya", pk: "pk-maya", owner: false, at: 0, active: true, kind: "human", answersDecisions: true, sponsor: { user: "u-maya", name: "Maya" } }]
 
 const wire = (seq: number, from: string, more: Partial<Wire>): Wire => ({ v: 1, id: `m${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, ts: seq * 1000, kind: "msg", body: "", ...more }) as Wire
 const choice = wire(1, "lead", { kind: "blocking", body: "Ship it?", to: ["jow"], esc: true, choices: ["A: yes", "B: no"] })
@@ -29,7 +31,7 @@ const step = wire(1, "lead", { kind: "blocking", body: "Sign in", to: ["jow"], e
 const settled = () => new Promise((r) => setTimeout(r, 0))
 const actions = makeActions()
 
-function room(ask: Wire) {
+function room(ask: Wire, roster: Roster = solo) {
   const sent: { body: string; opts: SendOptions; ok: (seq: number) => void; fail: (why: Error) => void }[] = []
   const send = (body: string, opts: SendOptions) => new Promise<number>((ok, fail) => void sent.push({ body, opts, ok, fail }))
   const denied: { id: string; done: () => void }[] = []
@@ -83,7 +85,7 @@ function room(ask: Wire) {
     show,
     atHome: () => publishHome("c", { channel: { code: "c" } as never, run: run() }),
     card: () => draw((q, ch) => <QuestionCard channel={ch} ask={q} />),
-    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {} }} />),
+    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {}, back: () => {} }} />),
     land: (m: Wire) => {
       messages = [...messages, m]
       show()
@@ -95,8 +97,8 @@ const reply = (seq: number, body: string): Wire => wire(seq, "jow", { body, to: 
 const off = (html: string): number => html.match(/disabled=""/g)?.length ?? 0
 
 const open: ReturnType<typeof room>[] = []
-const opened = (ask: Wire) => {
-  const r = room(ask)
+const opened = (ask: Wire, roster?: Roster) => {
+  const r = room(ask, roster)
   open.push(r)
   return r
 }
@@ -155,6 +157,14 @@ describe("one pick sends one answer", () => {
     actions.answerQuestion("c", "1", "B: no")
     await settled()
     expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
+  })
+
+  test("an answer still held isn't sent after somebody else answered", async () => {
+    const r = opened(choice, withMaya)
+    r.land(wire(2, "maya", { body: "B: no", to: ["lead"], re: [1], side: true, pick: true }))
+    actions.answerQuestion("c", "1", "A: yes")
+    await settled()
+    expect(r.sent).toEqual([])
   })
 
   test("a send that fails says so and the options work again", async () => {

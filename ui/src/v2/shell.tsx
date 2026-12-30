@@ -226,7 +226,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                   ) : rail && icons ? (
                     <RailIcons id={RAIL_ID} channel={channel} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   ) : (
-                    rail && <RightPanel channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
+                    rail && <RightPanel key={channel.code} channel={channel} over={!wide} close={() => setRailOpen(false)} needsOpen={needsOpen} toggleNeeds={toggleNeeds} />
                   )}
                 </>
               )}

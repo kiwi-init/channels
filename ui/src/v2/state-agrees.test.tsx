@@ -64,7 +64,7 @@ function shownIn(channel: Channel, node: React.ReactNode): string {
 
 const chipOf = (channel: Channel, listed = false) => shownIn(channel, <LeadChip channel={channel} agent={channel.people[0]} listed={listed} />)
 const railOf = (channel: Channel) => shownIn(channel, <AgentList channel={channel} />)
-const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", clear: () => {} }} />)
+const deckOf = (channel: Channel) => shownIn(channel, <Deck channel={channel} draft={{ text: "", clear: () => {}, back: () => {} }} />)
 const tile: ChannelTile = { code: "kiwi", title: "kiwi", state: "member", unread: 0, needsYou: 0, last: 0 }
 const cardOf = (channel: Channel) => projectCards([tile], [], channel)[0]
 

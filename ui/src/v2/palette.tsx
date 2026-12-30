@@ -22,7 +22,7 @@ import { projectCards, stateOf, threadsOf, type ThreadState } from "~/v2/parts"
 import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
-import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
+import { heldKey, holdInPalette, undoHeld, useHeld, type Held } from "~/v2/held"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
@@ -302,6 +302,8 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   const ids = useId()
   const rowId = (i: number) => `${ids}-row-${i}`
   const held = useHeld()
+  const own = held.filter((h) => h.inPalette)
+  const last = own.at(-1)
   const answering = useAnswering()
   const away = new Set([...held.map((h) => h.id), ...answering])
   const all = usePaletteItems(channel, close).filter((item) => !away.has(item.key))
@@ -334,7 +336,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     field.current?.focus()
     setLeaving((was) => new Map(was).set(item.key, chip))
     setTimeout(() => {
-      hold(item.key, act.label, act.run)
+      holdInPalette(item.key, act.label, act.run)
       setLeaving((was) => {
         const next = new Map(was)
         next.delete(item.key)
@@ -343,7 +345,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     }, LEAVE_MS)
   }
   const undo = () => {
-    if (undoHeld()) haptic("levelChange")
+    if (last && undoHeld(last.id)) haptic("levelChange")
     field.current?.focus()
   }
   const keys = (e: ReactKeyboardEvent) => {
@@ -360,7 +362,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
     } else if (e.key === "Escape") {
       e.preventDefault()
       close()
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !query && held.length) {
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !query && last) {
       e.preventDefault()
       undo()
     }
@@ -397,7 +399,6 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
       </button>
     )
   }
-  const last = held.at(-1)
   return (
     <div className="v2-scrim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
@@ -453,7 +454,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
             {row(search, rows.length - 1)}
           </div>
         )}
-        {last && <HeldBar key={last.id} held={last} more={held.length - 1} undo={undo} />}
+        {last && <HeldBar key={last.id} held={last} more={own.length - 1} undo={undo} />}
       </div>
     </div>
   )

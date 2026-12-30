@@ -37,6 +37,7 @@ type Cue = { key: string; back: boolean; left: number; lost?: number }
 export interface Draft {
   text: string
   clear: () => void
+  back: (text: string) => void
 }
 
 type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null; deck?: ((draft: Draft) => ReactNode) | undefined }
@@ -80,6 +81,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     area.current?.focus()
   }, [back, key, moved])
+  const restore = useCallback((said: string) => void giveBack(key, said, [], stashText), [key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
@@ -239,7 +241,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   return (
     <div className="compose" ref={box}>
-      {deck?.({ text, clear: () => update("") })}
+      {deck?.({ text, clear: () => update(""), back: restore })}
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (
