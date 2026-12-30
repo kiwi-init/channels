@@ -135,6 +135,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   useMenuKeys(side)
+  const remove = app.actions.deleteMessage
+  useEffect(() => {
+    deleteWithUndo(remove)
+    return () => deleteWithUndo(null)
+  }, [remove])
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -340,9 +345,18 @@ function ColumnGrip({
   onKeep: (size: ColumnSize) => void
   onFold?: (() => void) | undefined
 }) {
-  const [held, setHeld] = useState<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const drag = useRef<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const [held, setHeld] = useState<{ icons: boolean } | null>(null)
   const show = (body: HTMLElement | null, to: ColumnSize) => body?.style.setProperty("--rail-w", `${shownWidth(to, limits)}px`)
   const drawn = (to: ColumnSize): ColumnSize => (onFold && to.icons ? { icons: false, width: limits.min } : to)
+  const cancel = () => {
+    const g = drag.current
+    if (!g) return
+    drag.current = null
+    show(g.body, g.from)
+    onLive(null)
+    setHeld(null)
+  }
   useEffect(() => () => onLive(null), [onLive])
   const narrowest = onFold ? limits.min : limits.icons
   return (
@@ -358,37 +372,39 @@ function ColumnGrip({
       aria-valuetext={size.icons ? t("v2.icons.only") : undefined}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
         holdStill(e)
-        setHeld({ x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
+        drag.current = { x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") }
+        setHeld({ icons: size.icons })
       }}
       onPointerMove={(e) => {
-        if (!held) return
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
-        if (to.icons !== held.icons) {
+        const g = drag.current
+        if (!g) return
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
+        if (to.icons !== g.icons) {
           haptic("alignment")
-          setHeld({ ...held, icons: to.icons })
+          g.icons = to.icons
+          setHeld({ icons: to.icons })
           if (!onFold) onLive(to)
         }
-        show(held.body, drawn(to))
+        show(g.body, drawn(to))
       }}
       onPointerUp={(e) => {
-        if (!held) return
+        const g = drag.current
+        if (!g) return
+        drag.current = null
         setHeld(null)
         onLive(null)
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
         if (onFold && to.icons) {
-          show(held.body, held.from)
+          show(g.body, g.from)
           return onFold()
         }
-        show(held.body, to)
-        if (to !== held.from) onKeep(to)
+        show(g.body, to)
+        if (to !== g.from) onKeep(to)
       }}
-      onPointerCancel={() => {
-        if (!held) return
-        show(held.body, held.from)
-        onLive(null)
-        setHeld(null)
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
         const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
@@ -824,12 +840,6 @@ function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder
 }
 
 export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
-  const { app } = useApp()
-  const remove = app.actions.deleteMessage
-  useEffect(() => {
-    deleteWithUndo(remove)
-    return () => deleteWithUndo(null)
-  }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
@@ -954,7 +964,7 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       e.stopImmediatePropagation()
       keyRan("jump")

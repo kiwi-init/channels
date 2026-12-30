@@ -997,7 +997,7 @@ kbd {
   position: fixed;
   bottom: 20px;
   left: 50%;
-  z-index: 50;
+  z-index: var(--z-toast, 50);
   display: grid;
   gap: 6px;
   justify-items: center;

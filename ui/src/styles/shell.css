@@ -72,7 +72,7 @@
 }
 
 .rail-menu.is-at-pointer {
-  z-index: 60;
+  z-index: var(--z-menu, 60);
   outline: none;
 }
 

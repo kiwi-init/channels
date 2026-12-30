@@ -269,3 +269,55 @@ describe("a mouse's back and forward buttons walk the same history", () => {
     for (const button of [0, 1, 2]) expect(historyButton({ button })).toBeNull()
   })
 })
+
+describe("sheets, dialogs, and settings stay mutually exclusive (#3584)", () => {
+  test("opening a dialog clears any open modal and exits settings", () => {
+    const fromModal = run(startNav("a"), { to: "modal", modal: { kind: "channel" } }, { to: "dialog", dialog: "new-channel" })
+    expect(fromModal.dialog).toBe("new-channel")
+    expect(fromModal.modal).toBeNull()
+    expect(fromModal.page).toBe("channel")
+
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "dialog", dialog: "join" })
+    expect(fromSettings.dialog).toBe("join")
+    expect(fromSettings.modal).toBeNull()
+    expect(fromSettings.page).toBe("channel")
+  })
+
+  test("opening an invite clears any open modal and exits settings", () => {
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "invite", code: "abc" })
+    expect([fromSettings.page, fromSettings.dialog, fromSettings.invite, fromSettings.modal]).toEqual(["channel", "join", "abc", null])
+
+    const fromModal = run(startNav("a"), { to: "modal", modal: { kind: "channel" } }, { to: "invite", code: "xyz" })
+    expect([fromModal.page, fromModal.dialog, fromModal.invite, fromModal.modal]).toEqual(["channel", "join", "xyz", null])
+  })
+
+  test("opening a modal clears any open dialog and exits settings", () => {
+    const fromDialog = run(startNav("a"), { to: "invite", code: "abc" }, { to: "modal", modal: { kind: "channel" } })
+    expect(fromDialog.modal).toEqual({ kind: "channel" })
+    expect(fromDialog.dialog).toBeNull()
+    expect(fromDialog.invite).toBeUndefined()
+
+    const fromSettings = run(startNav("a"), { to: "settings" }, { to: "modal", modal: { kind: "channel" } })
+    expect(fromSettings.modal).toEqual({ kind: "channel" })
+    expect(fromSettings.page).toBe("channel")
+  })
+
+  test("opening settings clears any open modal and dialog", () => {
+    const nav = run(startNav("a"), { to: "invite", code: "abc" }, { to: "settings", section: "agents" })
+    expect([nav.page, nav.section, nav.modal, nav.dialog, nav.invite]).toEqual(["settings", "agents", null, null, undefined])
+  })
+
+  test("opening bring-back or palette from settings keeps settings open and returns to it on close", () => {
+    for (const dialog of ["bring-back", "palette"] as const) {
+      const opened = run(startNav("a"), { to: "settings", section: "agents" }, { to: "dialog", dialog })
+      expect([opened.page, opened.section, opened.dialog, opened.modal]).toEqual(["settings", "agents", dialog, null])
+      const closed = navigate(opened, { to: "dialog", dialog: null })
+      expect([closed.page, closed.section, closed.dialog]).toEqual(["settings", "agents", null])
+    }
+  })
+
+  test("closing a dialog or modal does not disturb the rest of navigation", () => {
+    const onSettings = run(startNav("a"), { to: "settings" }, { to: "dialog", dialog: null }, { to: "modal", modal: null })
+    expect(onSettings.page).toBe("settings")
+  })
+})

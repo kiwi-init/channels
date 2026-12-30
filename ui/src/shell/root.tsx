@@ -9,7 +9,7 @@ import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
 import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
-import { mod } from "~/kit/keys"
+import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
 import { ImageViews } from "~/chat/image-view"
 import { Palette } from "~/palette/palette"
@@ -21,6 +21,7 @@ import { applyTheme, colorsOf, usePreview, useSystemDark } from "~/theme/apply"
 import { loadRex, useRex } from "~/theme/rex"
 import { activeTheme, wantsRex } from "~/theme/themes"
 import { closeFocused } from "~/panes/store"
+import { closeTopLayer } from "~/v2/dismiss"
 import { PALETTE_TOGGLE, V2_PALETTE, v2Wanted } from "~/v2/flag"
 import { useOnePlace } from "~/v2/lead-place"
 import { useNoMatch } from "~/start/no-match"
@@ -95,13 +96,17 @@ function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
   useEffect(
     () =>
       onCommand((c) => {
-        if (c === "settings") go({ to: "settings" })
-        else if (c === "new-channel") go({ to: "dialog", dialog: "new-channel" })
-        else if (c === "jump") togglePalette()
-        else if (c === "back" || c === "forward") go({ to: "history", step: c })
-        else if (c === "close-pane" && !closeFocused()) app.actions.windowControl("close")
+        if (c === "settings") {
+          if (!dialogOpen()) go({ to: "settings" })
+        } else if (c === "new-channel") {
+          if (!dialogOpen()) go({ to: "dialog", dialog: "new-channel" })
+        } else if (c === "jump") {
+          if (!document.querySelector("dialog[open]")) togglePalette()
+        } else if (c === "back" || c === "forward") {
+          if (!dialogOpen()) go({ to: "history", step: c })
+        } else if (c === "close-pane" && !(v2 && closeTopLayer()) && !closeFocused()) app.actions.windowControl("close")
       }),
-    [go, togglePalette, app.actions]
+    [v2, go, togglePalette, app.actions]
   )
   useHistoryKeys(go, !!nav.modal)
   useTheme(app, v2)
@@ -263,7 +268,7 @@ function LimitWatch() {
 
 function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
   useEffect(() => {
-    const free = () => document.querySelectorAll("dialog[open]").length <= (modal ? 1 : 0)
+    const free = () => document.querySelectorAll("dialog[open], [aria-modal='true']:not(dialog)").length <= (modal ? 1 : 0)
     const onKey = (e: KeyboardEvent) => {
       const step = historyStep(e)
       if (!step || e.defaultPrevented || !free()) return
@@ -291,7 +296,7 @@ function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
 function usePaletteKey(toggle: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!mod(e) || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       keyRan("jump")
       toggle()

@@ -13,6 +13,7 @@ import { useApp, useGo, useNav, type Section } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
 import { settleHeld, undoHeld } from "~/v2/held"
 import { holdShownInline, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 
 function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): number {
@@ -55,15 +56,11 @@ export function SettingsSheet() {
   const barHeld = offPageHeld.at(-1) ?? null
   const badges = settingsBadges(app.account, app.computer, now, held)
   useTrap(box)
+  useEscape(true, close, { modal: true })
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector("dialog[open]")) return
-      if (e.key === "Escape") {
-        settleHeld(SETTINGS_CHANGE)
-        go({ to: "back" })
-        return
-      }
+      if (e.defaultPrevented || document.querySelector("dialog[open], .v2-scrim.is-palette")) return
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
         const el = e.target
         if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return
@@ -75,7 +72,7 @@ export function SettingsSheet() {
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [go, lastHeld])
+  }, [lastHeld])
 
   const bar = barHeld
     ? {
@@ -92,7 +89,7 @@ export function SettingsSheet() {
     : null
 
   return (
-    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => scrimDismiss(e, close)}>
       <div className="v2-sheet" ref={box} role="dialog" aria-modal="true" aria-label={t("settings.settings.title")}>
         <nav className="v2-sheet-side" ref={sideRef} aria-label={t("settings.settings.sections")}>
           <h1 className="v2-sheet-title">{t("settings.settings.title")}</h1>
