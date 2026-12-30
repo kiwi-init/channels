@@ -65,15 +65,17 @@ try {
   expect(!!(await arrow(page, BACK).getAttribute("title"))?.includes("["), "Back's tooltip names its shortcut");
   expect(!!(await arrow(page, FORWARD).getAttribute("title"))?.includes("]"), "Forward's tooltip names its shortcut");
 
-  const scrolled = await page.evaluate(() => {
-    const el = document.querySelector(".v2-main .feed");
-    if (!el) return -1;
-    el.scrollTo(0, Math.round((el.scrollHeight - el.clientHeight) / 3));
-    return el.scrollTop;
+  await page.waitForFunction(() => {
+    const feed = document.querySelector(".v2-main .feed");
+    return !!feed && feed.scrollTop > 0 && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 2;
   });
-  expect(scrolled > 0, `the ${start} conversation scrolls to ${scrolled}px from its top`);
-  await page.waitForTimeout(400);
+  const end = await feedTop(page);
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -900);
+  await page.waitForFunction((from) => (document.querySelector(".v2-main .feed")?.scrollTop ?? from) < from - 400, end);
+  await page.waitForTimeout(700);
   const startTop = await feedTop(page);
+  expect(startTop > 0 && startTop < end - 400, `the ${start} conversation is read ${Math.round(end - startTop)}px above its end`);
 
   await rail(page, "maya").click();
   await settle(page);
