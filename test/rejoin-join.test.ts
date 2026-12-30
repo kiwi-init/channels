@@ -5,6 +5,8 @@ import { join as joinPath } from "node:path";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
 import { loadConfig, updateConfig } from "../src/config.ts";
 import { seatsAt, type Binding } from "../src/seats.ts";
+import { keyOf } from "../src/hold.ts";
+import { processStart } from "../src/pid.ts";
 import { hooksFixture } from "./hooks-fixture.ts";
 
 setDefaultTimeout(90_000);
@@ -129,3 +131,55 @@ test("a seat whose key is gone from this machine is refused, and nothing says it
     renameSync(`${keys}-away`, keys);
   }
 });
+
+const claude = (id: string, more: Record<string, string>) => ({
+  CLAUDECODE: "1",
+  CLAUDE_CODE_SESSION_ID: id,
+  CLAUDE_PID: String(process.pid),
+  AI_AGENT: "claude-code_2-1-296_agent",
+  CODEX_THREAD_ID: "",
+  ANTIGRAVITY_AGENT: "",
+  ANTIGRAVITY_CONVERSATION_ID: "",
+  ...more,
+});
+const RECORDED: (keyof Binding)[] = ["session", "pid", "started", "upKey", "hold", "loop", "runner", "model", "harnessSession"];
+const here = { pid: process.pid, started: processStart(process.pid) ?? "" };
+const gone = { pid: DEAD, started: "gone:1" };
+const upKey = keyOf("launch-token");
+const hold = { key: upKey, at: 1, holder: here };
+const ended = { fresh: { session: "now", ...here }, "after /clear": { session: "before", ...here }, "after a restart": { session: "before", ...gone } };
+const whens = ["fresh", "after /clear", "after a restart"] as const;
+
+const starters = [
+  {
+    by: "the app",
+    env: () => ({ KIWI_SEAT_TOKEN: "launch-token", KIWI_CHANNEL: "rejoin", KIWI_AS: me }),
+    seat: () => ({ hold, runner: true as const }),
+    after: () => ({ hold, runner: true }),
+  },
+  {
+    by: "kiwi up",
+    env: () => ({ KIWI_SEAT_TOKEN: "launch-token", KIWI_UP: "1" }),
+    seat: (when: keyof typeof ended) => ({ upKey, ...ended[when] }),
+    after: () => ({ session: "now", upKey }),
+  },
+  {
+    by: "a headless runner",
+    env: () => ({ KIWI_LOOP: "1", KIWI_CHANNEL: "rejoin", KIWI_AS: me }),
+    seat: (when: keyof typeof ended) => ({ loop: true as const, session: ended[when].session, pid: ended[when].pid }),
+    after: () => ({ loop: true }),
+  },
+];
+
+test.each(starters.flatMap((s) => whens.flatMap((when) => [[], ["-c", "rejoin"]].map((flags) => [s.by, when, flags.join(" ") || "no channel", s, flags] as const))))(
+  "an agent started by %s joins %s with %s, and its next command works",
+  async (_by, when, _flags, starter, flags) => {
+    setSeat({}, RECORDED);
+    setSeat({ harness: "claude", ...starter.seat(when) });
+    const env = claude("now", starter.env());
+    await ok(agent, [...flags, "join"], env);
+    expect(mySeat()).toMatchObject(starter.after());
+    await ok(agent, [...flags, "send", `here ${when}`], env);
+    expect(mySeat()).toMatchObject(starter.after());
+  },
+);

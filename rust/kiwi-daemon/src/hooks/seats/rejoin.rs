@@ -62,10 +62,22 @@ fn other_seat(cfg: &Config, session: &str, b: &Binding) -> Option<Binding> {
 
 fn keyless(ctx: &Ctx, cfg: &Config, al: &str, ag: &str) -> Option<String> {
     let room = cfgf::channel(cfg, al).and_then(|c| s(c, "roomId"))?;
-    (!crate::session::people::identities_in(ctx.home, room)
-        .iter()
-        .any(|n| n == ag))
-    .then(|| format!("{ag} has no key in \"{al}\" on this machine"))
+    let keys = crate::keys::ProtoKeys {
+        home: ctx.home.to_path_buf(),
+    };
+    keys.identity(room, ag)
+        .is_none_or(|id| id.name != ag)
+        .then(|| format!("{ag} has no key in \"{al}\" on this machine"))
+}
+
+fn launched(ctx: &Ctx, b: &Binding) -> bool {
+    up_launch(ctx.env).is_some_and(|key| s(b, "upKey") == Some(key.as_str()))
+}
+
+fn may_move(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
+    same_process(ctx, b, who)
+        || process_gone(ctx, b) == Some(true)
+        || (launched(ctx, b) && !held_elsewhere(ctx, b, who))
 }
 
 fn unproven_end(b: &Binding) -> String {
@@ -99,14 +111,15 @@ pub fn rejoin_seat(
     let [b] = found.as_slice() else {
         return None;
     };
-    if s(b, "session") == Some(session) {
-        return Some(Rejoin::Same);
+    let ag = agent(b);
+    let own_loop = b.get("loop").is_some_and(truthy) && var(ctx.env, "KIWI_LOOP").is_some();
+    if s(b, "session") == Some(session) || holds_seat(b, ctx.env) || own_loop {
+        return Some(keyless(ctx, &cfg, al, ag).map_or(Rejoin::Same, Rejoin::Refused));
     }
     let harness = filled(b, "harness");
     if harness.is_some() && harness != who.harness.as_deref() {
         return None;
     }
-    let ag = agent(b);
     let name = format!("{ag} in {al}");
     if seat_held_away(&cfg, al, ag, ctx) {
         return Some(Rejoin::Refused(format!(
@@ -140,16 +153,15 @@ pub fn rejoin_seat(
             "{name} is still listened for by another session{process}{theirs}: end that session (quit it, or `kill {kill}`), then join again"
         )));
     }
-    if !same_process(ctx, b, who) {
+    if !may_move(ctx, b, who) {
         match process_gone(ctx, b) {
-            Some(true) => {}
-            Some(false) => {
+            Some(gone) if !gone => {
                 return Some(Rejoin::Refused(format!(
                     "{name} belongs to another session whose process {} still runs: end that session, then join again",
                     pid_of(b).unwrap_or_default()
                 )));
             }
-            None => {
+            _ => {
                 let why = unproven_end(b);
                 return Some(Rejoin::Refused(if harness.is_some() {
                     format!(
@@ -178,7 +190,7 @@ pub fn rejoin_seat(
             same_seat(x, b)
                 && s(x, "session") == s(b, "session")
                 && s(x, "harness") == s(b, "harness")
-                && (same_process(ctx, x, who) || process_gone(ctx, x) == Some(true))
+                && may_move(ctx, x, who)
         })?;
         if seat_held_away(c, al, ag, ctx) || other_seat(c, session, b).is_some() {
             return None;
@@ -186,16 +198,11 @@ pub fn rejoin_seat(
         let was = seats[at].clone();
         let mut next = omit(
             &was,
-            &[
-                "pid",
-                "started",
-                "model",
-                "harnessSession",
-                "mcode",
-                "loop",
-                "upKey",
-            ],
+            &["pid", "started", "model", "harnessSession", "mcode", "loop"],
         );
+        if !launched(ctx, &was) {
+            next.remove("upKey");
+        }
         next.insert("session".into(), session.into());
         if let Some(pid) = who.pid {
             next.insert("pid".into(), pid.into());
@@ -569,6 +576,92 @@ mod tests {
         });
         assert!(r.unwrap_err().contains("wren has no key"));
         assert_eq!(t.cfg(), was);
+    }
+
+    #[test]
+    fn only_the_key_the_loader_opens_counts() {
+        let gone = json!({ "alias": "main", "as": "wren", "at": 1, "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        let main = json!({ "code": "mc2-x", "roomId": "room" });
+        let t = T::new(json!({ "channels": { "main": main }, "bindings": { "$W": [gone] } }));
+        let home = t.run(0, vec![], |c| c.home.to_path_buf());
+        let at = crate::session::people::identity_dir(&home, "room");
+        let wren = kiwi_proto::Identity::generate("wren");
+        crate::session::join::save_identity(&home, "room", &wren).unwrap();
+        std::fs::rename(at.join("wren.json"), at.join("backup.json")).unwrap();
+        let was = t.cfg();
+        assert!(refused(rejoin(&t, vec![], None)).contains("has no key"));
+        let ash = kiwi_proto::Identity::generate("ash");
+        crate::session::join::save_identity(&home, "room", &ash).unwrap();
+        std::fs::rename(at.join("ash.json"), at.join("wren.json")).unwrap();
+        assert!(refused(rejoin(&t, vec![], None)).contains("has no key"));
+        assert_eq!(t.cfg(), was);
+        std::fs::rename(at.join("backup.json"), at.join("wren.json")).unwrap();
+        let moved = rejoin(&t, vec![], None);
+        assert!(matches!(moved, Some(Rejoin::Rebound { .. })), "{moved:?}");
+    }
+
+    fn started_by_up(mut t: T) -> T {
+        t.env.insert("KIWI_UP".into(), "1".into());
+        t.env.insert("KIWI_SEAT_TOKEN".into(), "t".into());
+        t
+    }
+
+    #[test]
+    fn an_agent_kiwi_up_started_keeps_its_seat_after_a_clear_or_a_restart() {
+        let key = key_of("t");
+        for old in [
+            json!({ "pid": 100, "started": "s100" }),
+            json!({ "pid": 100 }),
+            json!({ "pid": GONE, "started": "x" }),
+        ] {
+            let mut b = json!({ "harness": "claude", "session": "old", "upKey": key });
+            for (k, v) in old.as_object().unwrap() {
+                b[k] = v.clone();
+            }
+            let t = started_by_up(seat(b));
+            let moved = rejoin(&t, vec![], None);
+            assert!(matches!(moved, Some(Rejoin::Rebound { .. })), "{moved:?}");
+            let next = t.run(6_000, vec![], |c| {
+                seats_for(
+                    c,
+                    &t.w(),
+                    &claude("new"),
+                    &SeatOptions::default(),
+                    &mut vec![],
+                )
+            });
+            assert_eq!(next.len(), 1, "{old}");
+            assert_eq!(s(&only(&t), "upKey"), Some(key.as_str()));
+        }
+        let gone = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": key });
+        let t = started_by_up(seat(gone));
+        for now in [5_000, 6_000] {
+            let opts = SeatOptions::default();
+            let found = t.run(now, vec![], |c| {
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            });
+            assert_eq!(found.len(), 1);
+            assert_eq!(s(&only(&t), "upKey"), Some(key.as_str()));
+        }
+        let nested = json!({ "harness": "claude", "session": "old", "pid": 200, "started": "s200", "upKey": key });
+        let t = started_by_up(seat(nested));
+        assert!(refused(rejoin(&t, vec![], None)).contains("process 200 still runs"));
+    }
+
+    #[test]
+    fn a_seat_its_own_runner_holds_stays_as_it_is() {
+        let held = json!({ "harness": "claude", "hold": { "key": key_of("t"), "at": 1 } });
+        let looped = json!({ "harness": "claude", "loop": true, "session": "old", "pid": 100 });
+        for (record, var, value) in [(held, "KIWI_SEAT_TOKEN", "t"), (looped, "KIWI_LOOP", "1")] {
+            let mut t = seat(record);
+            t.env.insert(var.into(), value.into());
+            let was = t.cfg();
+            assert_eq!(rejoin(&t, vec![], Some("wren")), Some(Rejoin::Same));
+            assert_eq!(t.cfg(), was);
+        }
+        let mut t = seat(json!({ "harness": "claude", "hold": { "key": key_of("t"), "at": 1 } }));
+        t.env.insert("KIWI_SEAT_TOKEN".into(), "other".into());
+        assert!(refused(rejoin(&t, vec![], None)).contains("is held by its loop"));
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, updateConfig } from "../src/config.ts";
+import { keyOf } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
 import { hereAs, rejoinSeat, seatsAt, seatsFor, type Binding, type Listener } from "../src/seats.ts";
 
@@ -84,6 +85,41 @@ describe("a new session that joins its own seat takes it back", () => {
     expect(rejoinSeat(dir, "ch", undefined, { harness: "agy", session: "a3" }, NONE, NO_ENV)).toBeNull();
     expect(rejoinSeat(dir, "ch", "vega", { harness: "agy", session: "a3" }, NONE, NO_ENV)?.kind).toBe("rebound");
     expect(seatOf("nova")?.session).toBe("a1");
+  });
+});
+
+describe("an agent that kiwi up or a runner started keeps its own seat", () => {
+  const UP = { KIWI_UP: "1", KIWI_SEAT_TOKEN: "t" };
+  const upKey = keyOf("t");
+  const after = { harness: "claude" as const, session: "after", pid: process.pid };
+
+  test("after /clear or a restart the seat moves and keeps its launch key, so the next command finds it", () => {
+    for (const old of [{ pid: process.pid, started }, { pid: process.pid }, { pid: DEAD, started: "gone:1" }]) {
+      updateConfig((c) => void delete c.bindings);
+      seat({ as: "nova", harness: "claude", session: "before", upKey, ...old });
+      expect(rejoinSeat(dir, "ch", undefined, after, NONE, UP)?.kind).toBe("rebound");
+      expect(seatOf("nova")).toMatchObject({ session: "after", upKey });
+      expect(seatsFor(dir, { who: after, env: UP }).map((b) => b.as)).toEqual(["nova"]);
+    }
+  });
+
+  test("another agent inside that launch takes nothing while the first one runs", () => {
+    seat({ as: "nova", harness: "claude", session: "before", upKey, pid: process.ppid, started: processStart(process.ppid) ?? "" });
+    expect(rejoinSeat(dir, "ch", undefined, after, NONE, UP)?.kind).toBe("refused");
+    expect(seatOf("nova")?.session).toBe("before");
+  });
+
+  test("a seat its own runner holds or its own loop runs stays as it is", () => {
+    for (const { held, env } of [
+      { held: { hold: { key: upKey, at: 1 } }, env: { KIWI_SEAT_TOKEN: "t" } },
+      { held: { loop: true as const, session: "before", pid: process.pid }, env: { KIWI_LOOP: "1" } },
+    ]) {
+      updateConfig((c) => void delete c.bindings);
+      seat({ as: "nova", harness: "claude", ...held });
+      const before = JSON.stringify(loadConfig().bindings);
+      expect(rejoinSeat(dir, "ch", "nova", after, NONE, env)?.kind).toBe("same");
+      expect(JSON.stringify(loadConfig().bindings)).toBe(before);
+    }
   });
 });
 

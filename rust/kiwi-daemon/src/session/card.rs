@@ -549,6 +549,23 @@ impl Session {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_member_without_a_card_gets_one_with_its_session() {
+        let ch = crate::session::behind::tests::Channel::new(1, |_| ("ash", "hi".into())).await;
+        let (_home, d) = ch.daemon().await;
+        let seat = d.shared.session("main", "wren").unwrap();
+        let mut wren = seat.lock().await;
+        let store = &d.shared.store;
+        let now = crate::store::now_ms();
+        let before = wren.state(store, now).await.unwrap().state;
+        assert!(before.members["wren"].card.is_none());
+        assert!(wren.refresh_session(store, Some("new")).await.unwrap());
+        let after = wren.state(store, now).await.unwrap().state;
+        let card = &after.members["wren"].card.as_ref().unwrap().card;
+        assert_eq!(card.session, Some(session_fingerprint("ROOM", "new")));
+        assert!(!wren.refresh_session(store, Some("new")).await.unwrap());
+    }
+
     #[test]
     fn names_repos() {
         assert_eq!(

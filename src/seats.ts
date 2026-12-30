@@ -21,6 +21,7 @@ import { agyHere, codexAncestor, deepcodeAncestor, geminiAncestor, kimiAncestor,
 import { loadConfig, updateConfig, type Config, type SeatOffered, type SeatRecord, type SeatTaken, type SeatTook } from "./config.ts";
 import { dropSeats, type LaunchRecord } from "./config/file.ts";
 import { pinnedFor } from "./harness-bin.ts";
+import { LOOP_ENV } from "./hooks/loop-wait.ts";
 import { holdsSeat, seatHeldAway, seatHolds, seatRefusal, upLaunch } from "./hold.ts";
 import { pidAlive, processStart } from "./pid.ts";
 import { omit } from "@kiwi/core/omit.ts";
@@ -364,6 +365,8 @@ const otherSeat = (cfg: Config, session: string, b: Binding): Binding | undefine
 
 const unprovenEnd = (b: Binding): string => (b.pid && b.started ? `process ${b.pid} still runs, and when it started can't be read` : "the seat recorded no process it could check");
 
+const launched = (b: Binding, env: Record<string, string | undefined>): boolean => !!b.upKey && b.upKey === upLaunch(env);
+
 export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {
   const session = realSession(who);
   if (!session) return null;
@@ -381,7 +384,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   }
   if (found.length !== 1) return null;
   const b = found[0]!;
-  if (b.session === session) return { kind: "same", seat: b };
+  if (b.session === session || holdsSeat(b, env) || (b.loop && env[LOOP_ENV])) return { kind: "same", seat: b };
   if (b.harness && b.harness !== who.harness) return null;
   const name = `${b.as} in ${alias}`;
   if (seatHeldAway(cfg, alias, b.as, env)) return { kind: "refused", why: `${name} is held by its loop or a kiwi up start` };
@@ -393,25 +396,27 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
       kind: "refused",
       why: `${name} is still listened for by another session${listener.pid ? ` in process ${listener.pid}` : ""}${listener.session ? ` (session ${listener.session})` : ""}: end that session (quit it, or \`kill ${listener.pid ?? "PID"}\`), then join again`,
     };
-  if (!sameProcess(b, who)) {
+  const listening = (al: string, name: string): boolean => live.some((l) => l.alias === al && l.as === name);
+  const mayMove = (x: Binding): boolean => sameProcess(x, who) || processGone(x) === true || (launched(x, env) && !heldElsewhere(x, who, listening));
+  if (!mayMove(b)) {
     const gone = processGone(b);
     if (gone === false) return { kind: "refused", why: `${name} belongs to another session whose process ${b.pid} still runs: end that session, then join again` };
-    if (gone === null)
-      return {
-        kind: "refused",
-        why: b.harness
-          ? `nothing shows ${name}'s old session ended (${unprovenEnd(b)}): join once with the channel's code and ${asFlag(b.as)} to take it back`
-          : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and ${unprovenEnd(b)}): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
-      };
+    return {
+      kind: "refused",
+      why: b.harness
+        ? `nothing shows ${name}'s old session ended (${unprovenEnd(b)}): join once with the channel's code and ${asFlag(b.as)} to take it back`
+        : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and ${unprovenEnd(b)}): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
+    };
   }
   if (!b.harness) return { kind: "legacy", seat: b };
   const now = Date.now();
   let moved: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && (sameProcess(x, who) || processGone(x) === true));
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && mayMove(x));
     if (!was || seatHeldAway(c, alias, b.as, env) || otherSeat(c, session, b)) return;
     const next: Binding = {
       ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
+      ...(launched(was, env) && was.upKey ? { upKey: was.upKey } : {}),
       session,
       ...(who.harness ? { harness: who.harness } : {}),
       ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
@@ -647,6 +652,7 @@ export function seatsFor(from: string, opts: SeatOptions = {}): Binding[] {
       const rest = omit(pick, "pid", "model", "harnessSession", "mcode", "loop", "started", "upKey", "tmux");
       const taken: Binding = {
         ...rest,
+        ...(launch !== null ? { upKey: launch } : {}),
         session: who.session,
         ...(who.pid ? { pid: who.pid, ...startOf(who.pid) } : {}),
         ...(who.model ? { model: who.model } : {}),

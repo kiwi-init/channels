@@ -1073,10 +1073,12 @@ pub fn seats_for(
                     "mcode",
                     "loop",
                     "started",
-                    "upKey",
                     "tmux",
                 ],
             );
+            if launch.is_none() {
+                taken.remove("upKey");
+            }
             let taker = who.session.clone().unwrap_or_default();
             taken.insert("session".into(), taker.clone().into());
             if let Some(p) = who.pid {
@@ -1610,7 +1612,7 @@ mod tests {
         home: tempfile::TempDir,
         work: tempfile::TempDir,
         procs: FakeProcs,
-        env: Env,
+        pub(super) env: Env,
     }
 
     impl T {
