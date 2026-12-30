@@ -15,7 +15,7 @@ import { ownerOf, type Owner } from "~/live/unsent-shelf"
 import type { Run } from "~/live/store"
 import type { Channel, SendExtras } from "~/model"
 
-export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
+const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   const re = opts.replyTo ?? opts.inThread
   return {
     kind: "msg",
