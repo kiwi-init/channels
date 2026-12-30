@@ -12,14 +12,17 @@ export type SeenUsage = Usage & { checkedAt: number }
 let usage: SeenUsage | null = null
 let fetchedAt = 0
 let loading = false
+let generation = 0
 const usageSubs = new Set<() => void>()
 
 export function loadUsage(get: Get, force = false): void {
   if (loading || (!force && Date.now() - fetchedAt < FRESH_MS)) return
   loading = true
   fetchedAt = Date.now()
+  const mine = generation
   get()
     .then((u) => {
+      if (mine !== generation) return
       usage = u && { ...u, checkedAt: Date.now() }
       for (const f of usageSubs) f()
     })
@@ -27,9 +30,19 @@ export function loadUsage(get: Get, force = false): void {
       // Account and the rail show the last numbers until the next try.
     })
     .finally(() => {
-      loading = false
+      if (mine === generation) loading = false
     })
 }
+
+export function clearUsage(): void {
+  generation++
+  usage = null
+  fetchedAt = 0
+  loading = false
+  for (const f of usageSubs) f()
+}
+
+export const usageNow = (): SeenUsage | null => usage
 
 const onUsage = (f: () => void) => {
   usageSubs.add(f)
@@ -37,7 +50,7 @@ const onUsage = (f: () => void) => {
 }
 
 export function useUsage(get: Get): SeenUsage | null {
-  const now = useSyncExternalStore(onUsage, () => usage)
+  const now = useSyncExternalStore(onUsage, usageNow)
   useEffect(() => {
     const again = () => loadUsage(get)
     again()
