@@ -39,7 +39,8 @@ export function JoinSheet() {
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   const here = useStillHere()
-  const close = () => !busy && go({ to: "dialog", dialog: null })
+  const asking = busy && !!found
+  const close = () => !asking && go({ to: "dialog", dialog: null })
   useEscape(true, close, { modal: true })
   const bad = text.trim() !== "" && !code
   const problem = nameProblemOf(name)

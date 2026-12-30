@@ -260,6 +260,13 @@ async function joining(browser: Browser) {
     await page.locator(".v2-new-go").click();
     await page.locator(".v2-join-change, .v2-new-foot .v2-new-quiet").first().waitFor();
   };
+  const joinAgain = async () => {
+    await page.keyboard.press("Control+K");
+    await page.locator(".v2-scrim.is-palette input").click();
+    await page.keyboard.type("join");
+    await page.keyboard.press("Enter");
+    await page.locator(".v2-new").waitFor();
+  };
   await name.click();
   await page.keyboard.type("kiwi://join/garden-1234");
   await toName();
@@ -268,11 +275,7 @@ async function joining(browser: Browser) {
   await page.keyboard.type("typed-name");
   await closeFromMenu(page);
   expect(await gone(page, ".v2-new"), "joining: Close from the desktop menu closes the sheet");
-  await page.keyboard.press("Control+K");
-  await page.locator(".v2-scrim.is-palette input").waitFor();
-  await page.keyboard.type("join");
-  await page.keyboard.press("Enter");
-  await page.locator(".v2-new").waitFor();
+  await joinAgain();
   expect((await name.inputValue()).includes("garden-1234"), "joining: the invite is back");
   await toName();
   await page.waitForTimeout(200);
@@ -284,6 +287,27 @@ async function joining(browser: Browser) {
   await toName();
   await page.waitForTimeout(200);
   expect((await name.count()) === 0 || (await name.inputValue()) !== "typed-name", "joining: another invite does not get that name");
+
+  const look = async (invite: string) => {
+    await name.click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type(invite);
+    await page.keyboard.press("Enter");
+  };
+  await page.locator(".v2-new-foot .v2-new-quiet").click();
+  await look("kiwi://join/slow-1234");
+  await page.keyboard.type("5678");
+  expect((await name.inputValue()) === "kiwi://join/slow-1234", "joining: the invite can't change while it is looked up");
+  await page.keyboard.press("Escape");
+  expect(await gone(page, ".v2-new"), "joining: Escape closes the sheet during the lookup");
+  await page.waitForTimeout(1700);
+  expect((await page.locator(".v2-new").count()) === 0, "joining: and the late answer does not bring it back");
+  await joinAgain();
+  expect((await name.inputValue()) === "kiwi://join/slow-1234", "joining: the invite is still there");
+  await look("kiwi://join/slow-silent");
+  await page.locator(".v2-new-failed").waitFor();
+  await page.keyboard.type("9");
+  expect((await name.inputValue()) === "kiwi://join/slow-silent9", "joining: a relay that doesn't answer gives the field back");
   await page.close();
 }
 

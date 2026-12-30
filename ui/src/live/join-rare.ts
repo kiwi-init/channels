@@ -2,7 +2,7 @@ import "~/i18n/en/live-later"
 import { handleFor } from "@kiwi/core/membership.ts"
 import { ROBOT_FACES } from "@kiwi/core/protocol.ts"
 import { tokenForCreate } from "@kiwi/app/auth.ts"
-import { askToJoin, createChannel, inviteInfo } from "@kiwi/channel/join.ts"
+import { askToJoin, createChannel, inviteInfo, NoAnswer } from "@kiwi/channel/join.ts"
 import { bringBack, isAside, isJoinCode, loadMember, loadPending } from "@kiwi/channel/store.ts"
 import { linkOf } from "@kiwi/channel/channel-ops.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
@@ -54,7 +54,9 @@ export async function lookUpInvite(typed: string): Promise<InviteInfo> {
   if (!code) throw new Error(t("live.join.not.invite"))
   if (isAside(code)) await bringBack(code)
   if (loadMember(code) || loadPending(code)) return { code, owner: null, state: "member" }
-  const info = await inviteInfo(code)
+  const info = await inviteInfo(code).catch((err: unknown) => {
+    throw err instanceof NoAnswer ? new Error(t("live.join.no.answer"), { cause: err }) : err
+  })
   if (!info) return { code, owner: null, state: "gone" }
   if (info.ownerName) rememberOwner(code, info.ownerName)
   return { code, owner: info.ownerName, state: "ok" }

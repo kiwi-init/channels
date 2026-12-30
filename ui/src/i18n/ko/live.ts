@@ -284,6 +284,7 @@ export default {
   "live.account.sign.in.desktop": "로그인 유지는 데스크톱 앱에서만 됩니다",
   "live.account.signed.out": "릴레이에서 로그아웃했습니다. 키와 채널은 이 컴퓨터에 남습니다",
   "live.join.not.invite": "초대 코드가 아닙니다. 코드는 mc2-로 시작합니다",
+  "live.join.no.answer": "릴레이가 제시간에 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
   "live.join.name.first": "먼저 이름을 입력하세요",
   "live.join.signed.in.asked": { other: "{name}(으)로 로그인했습니다. 채널 {count}개에 참여를 요청했습니다" },
   "live.join.signed.in": "{name}(으)로 로그인했습니다",
