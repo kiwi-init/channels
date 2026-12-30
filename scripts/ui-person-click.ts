@@ -37,7 +37,9 @@ try {
   const count = await mentions.count();
   expect(count > 0, `the demo channel's feed has mentions to click (${count})`);
   let opened = "";
+  let named = "";
   for (let i = 0; i < count && !opened; i++) {
+    named = (await mentions.nth(i).innerText()).replace(/^@/, "");
     const clicked = await mentions
       .nth(i)
       .click({ timeout: 5000 })
@@ -55,7 +57,7 @@ try {
     const now = await place(page);
     if (now && now !== room) opened = now;
   }
-  expect(opened !== "", `a click on a mention of someone else opens the direct conversation with them (from ${room} to ${opened || "nowhere"})`);
+  expect(opened !== "" && opened === named, `a click on a mention of someone else opens the direct conversation with them (${named}: from ${room} to ${opened || "nowhere"})`);
   expect(!(await profile(page)), "and no profile opens on the way");
   await page.goto(`http://127.0.0.1:${server.port}/?shot=dm&v2=1`);
   await page.locator("article.msg").first().waitFor();

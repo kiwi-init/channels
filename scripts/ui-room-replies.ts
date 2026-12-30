@@ -17,6 +17,12 @@ const FAR_REPLY = 113;
 const ANSWERED = 128;
 const NEXT_REPLY = 129;
 
+const ROOT = 112;
+const SIDE_REPLY = 113;
+const LATER_REPLY = 114;
+const NESTED_REPLY = 129;
+const AFTER_NESTED = 130;
+
 const server = serveDist(dist);
 const browser = await engine.launch();
 const fails: string[] = [];
@@ -25,7 +31,7 @@ const expect = (ok: boolean, what: string) => {
   if (!ok) fails.push(what);
 };
 
-try {
+async function flatChat() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
   await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
@@ -41,7 +47,10 @@ try {
 
   await row(ANSWERED).locator(".msg-body").hover();
   expect((await row(ANSWERED).getByRole("button", { name: "Reply", exact: true }).count()) === 1, "a hovered message has a Reply button");
-  expect((await page.locator(".v2-main").getByRole("button", { name: "Reply in thread" }).count()) === 0 && (await feed.locator(".msg-thread").count()) === 0, "no message opens a thread at the side");
+  expect(
+    (await page.locator(".v2-main").getByRole("button", { name: "Reply in thread" }).count()) === 0 && (await feed.locator(".msg-thread").count()) === 0,
+    "in the chat with the orchestrator, no message opens a thread at the side",
+  );
   await row(ANSWERED).getByRole("button", { name: "Reply", exact: true }).click();
   const quoting = page.locator(".v2-main .compose-reply");
   await quoting.waitFor();
@@ -58,6 +67,62 @@ try {
   );
   await page.keyboard.press("Escape");
   await page.close();
+}
+
+async function roomThreads() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+  await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=room-threads&v2=1`);
+  const feed = page.locator(".feed").first();
+  const row = (seq: number) => feed.locator(`[data-seq="${seq}"]`);
+  const root = row(ROOT);
+  await root.waitFor();
+  await page.waitForTimeout(500);
+
+  const panel = page.locator(".v2-rail-panel .panel");
+  const inPanel = async (): Promise<number[]> => panel.locator("[data-seq]").evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-seq"))));
+  const closePanel = async () => {
+    await panel.getByRole("button", { name: "Close" }).click();
+    await panel.waitFor({ state: "detached" });
+  };
+  expect(/^\d+ repl/.test((await root.locator(".msg-thread-n").textContent()) ?? ""), 'in a room, a message with replies shows an "N replies" line');
+  await root.locator(".msg-thread").click();
+  await panel.locator(`[data-seq="${SIDE_REPLY}"]`).waitFor();
+  const shown = await inPanel();
+  expect(shown[0] === ROOT && shown.includes(SIDE_REPLY) && shown.includes(LATER_REPLY), `"N replies" opens the thread: the message, then its replies (${shown.join(", ")})`);
+  await closePanel();
+  await root.locator(".msg-body").hover();
+  expect((await root.getByRole("button", { name: "Reply in thread" }).count()) === 1, 'a hovered message has a "Reply in thread" button');
+  expect((await root.getByRole("button", { name: "Reply", exact: true }).count()) === 1, "and a Reply button that quotes it");
+  await row(LATER_REPLY).locator(".msg-body").hover();
+  await row(LATER_REPLY).getByRole("button", { name: "Reply in thread" }).click();
+  await panel.locator(`[data-seq="${ROOT}"]`).waitFor();
+  expect((await inPanel())[0] === ROOT, "on a reply, Reply in thread opens the thread of the message it answers");
+  expect((await panel.getByRole("button", { name: "Reply in thread" }).count()) === 0 && (await panel.locator(".msg-thread").count()) === 0, "inside the thread, no row offers a thread of its own");
+  await closePanel();
+
+  expect((await row(SIDE_REPLY).count()) === 1, "a reply the CLI marks thread-only still shows in the room");
+  expect((await row(SIDE_REPLY).locator(".msg-quote").count()) === 0, "right under the message it answers, a reply needs no quote");
+  const quoted = async (seq: number): Promise<string> => (await row(seq).locator(".msg-quote-text").allTextContents()).join(" ");
+  const rootText = (await root.locator(".msg-text").first().textContent()) ?? "";
+  const later = (await quoted(LATER_REPLY)).replace(/…$/, "").slice(0, 20);
+  expect(later.length > 0 && rootText.includes(later), "a reply further down quotes the message it answers");
+  expect((await row(NESTED_REPLY).count()) === 1, "a reply to a reply shows inline too");
+  expect((await quoted(AFTER_NESTED)).startsWith("Where the first load stands"), "a reply after a reply to a reply quotes its own message");
+
+  await row(LATER_REPLY).locator(".msg-text").first().click({ button: "right" });
+  const menu = page.getByRole("menu");
+  await menu.waitFor();
+  expect((await menu.getByRole("menuitem", { name: "Reply", exact: true }).count()) === 1, "the message menu has Reply");
+  await menu.getByRole("menuitem", { name: "Reply in thread" }).click();
+  await panel.locator(`[data-seq="${ROOT}"]`).waitFor();
+  expect((await inPanel())[0] === ROOT, 'and "Reply in thread", which opens the same thread');
+  await page.close();
+}
+
+try {
+  await flatChat();
+  await roomThreads();
 } finally {
   await browser.close();
   server.stop(true);

@@ -98,6 +98,10 @@ async function roomsAndTabs() {
   await page.keyboard.press("ControlOrMeta+BracketRight");
   await settle(page);
   expect((await room(page)).includes("releases"), "⌘] goes forward to the hit's room again");
+  await settle(page, 700);
+  await page.reload();
+  await page.locator("article.msg").first().waitFor();
+  expect((await room(page)).includes("releases"), "a restart in a room reopens that room");
   await page.context().close();
 }
 

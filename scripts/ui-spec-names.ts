@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, webkit, type Browser, type Page } from "playwright-core";
+import { chromium, webkit, type Browser, type Locator, type Page } from "playwright-core";
 import { serveDist } from "./serve-dist.ts";
 
 const at = process.argv.indexOf("--dist");
@@ -42,6 +42,14 @@ async function tabTo(page: Page, sel: string, scope: string, has: string): Promi
   return false;
 }
 
+async function tabToLine(page: Page, line: Locator): Promise<boolean> {
+  for (let i = 0; i < 200; i++) {
+    await page.keyboard.press("Tab");
+    if (await line.evaluate((el) => el === document.activeElement)) return true;
+  }
+  return false;
+}
+
 async function run(browser: Browser): Promise<string | null> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
@@ -51,7 +59,9 @@ async function run(browser: Browser): Promise<string | null> {
       await line.waitFor({ timeout: 60_000 });
       const meta = await line.locator(".v2-spec-line-meta").innerText();
       if (!WORKERS.every((name) => meta.includes(name))) return `the board doesn't name who works on the spec (got "${meta}")`;
-      await line.focus();
+      const inside = await page.locator(LINE).locator("button, a[href], input, select, textarea, [tabindex]").count();
+      if (inside > 0) return `${inside} focusable elements sit inside the board's lines`;
+      if (!(await tabToLine(page, line))) return "the Tab key never reaches the spec on the board";
       await page.keyboard.press(key);
       await page.waitForSelector(".spec-page", { timeout: 10_000 });
       return null;
