@@ -10,8 +10,7 @@ import { useChannelList, type ChannelRow } from "@kiwi/channel/list.ts"
 import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
 import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel.ts"
-import { isMuted } from "~/live/mute"
-import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
+import { badgeTotal, newsTotal, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
@@ -27,6 +26,7 @@ import { askAgain } from "~/live/paced"
 import { OpenPending, pendingTitle } from "~/live/pending"
 import { useWaitingJoins } from "~/live/pending-joins"
 import { usePrefs } from "~/live/prefs"
+import { useRowNews } from "~/live/question-count"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
@@ -45,28 +45,9 @@ const OPEN_LINK = "kiwi://open/"
 const STATE: Record<ChannelRow["state"], ChannelTile["state"]> = { member: "member", pending: "waiting", agents: "gone", elsewhere: "gone" }
 
 function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly HomeChannel[]): ChannelTile[] {
-  const marks = useMarks()
-  const openNews = useOpenNews()
   const icons = useIcons()
   const owned = useOwned()
-  const waiting = useMemo(() => new Map(home.flatMap((h) => (h.loading ? [] : [[h.code, h.asks.length] as const]))), [home])
-  const news = useMemo(
-    () =>
-      rows.map((r) => {
-        const seen = rowNews(r, marks, openNews)
-        const live = seen.open ? undefined : waiting.get(r.code)
-        const n = live === undefined ? seen : { ...seen, needs: live }
-        return isMuted(muted, r.code) ? { ...n, fresh: false, count: n.mentions, muted: true } : n
-      }),
-    [rows, marks, openNews, muted, waiting]
-  )
-  useEffect(() => startMarks(rows), [rows])
-  useEffect(() => {
-    for (const r of rows) {
-      const live = waiting.get(r.code)
-      if (live !== undefined) markNeeds(r.room, live)
-    }
-  }, [rows, waiting, marks])
+  const news = useRowNews(rows, muted, home)
   const total = newsTotal(news)
   useTabNews(total, badgeTotal(news))
   useEffect(() => titleCount(total), [total])
@@ -83,7 +64,7 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
           unread: n ? (n.open ? n.count : n.fresh ? "some" : 0) : 0,
           needsYou: n?.needs ?? 0,
           last: r.ts,
-          ...(n && "muted" in n ? { muted: true as const } : {}),
+          ...(n?.muted ? { muted: true as const } : {}),
           ...(owned[r.code] === undefined ? {} : { own: owned[r.code] }),
           ...(r.head === undefined ? {} : { head: r.head }),
         }
