@@ -176,7 +176,7 @@ export const messageCommands: Record<string, Command> = {
         const replyTo = re.length ? yield* s.authorOf(re[0]!, messages, state) : undefined;
         const offDuty = offDutyHint(state, [...(to ?? []), ...(dm ? [dm] : []), ...(replyTo && replyTo !== s.me ? [replyTo] : []), ...mentionsOf(body)]);
         const notes = [general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
-        const readBy = openDirect(state, s.me, { re: re[0], to: chosen.dm ? to?.[0] : undefined });
+        const readBy = openDirect(state, s.me, { re: re[0], to: chosen.dm ? to?.[0] : undefined }, s.savedPlaces);
         const thread = re.length ? undefined : chosen.task;
         if (doc) {
           const seq = yield* s.sendToDoc(body, doc, {
@@ -231,10 +231,10 @@ export const messageCommands: Record<string, Command> = {
         const imgs = yield* images;
         const files = yield* attachments(s);
         const { messages, state } = yield* s.state();
+        const readBy = openDirect(state, s.me, { re: seq }, s.savedPlaces);
         const placed = yield* s.replyPlaced(seq, body, kind, imgs, files?.length ? { files } : {}, kind === "msg" ? docPlaceOf(state, { re: [seq] }) : null);
         out(`sent #${placed.seq}`);
         if (placed.under) out(`${placed.under.by} answered #${seq} first (#${placed.under.answer}): yours went under that answer`);
-        const readBy = openDirect(state, s.me, { re: seq });
         if (readBy) err(readBy);
         const orig = messages.find((m) => m.seq === seq);
         const author = yield* s.authorOf(seq, messages, state);

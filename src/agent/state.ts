@@ -569,6 +569,10 @@ export class SessionState {
     return Effect.map(this.ch.fx.page(since, limit), (page) => page.filter((m) => this.mayShow(state, m)));
   }
 
+  get savedPlaces(): FoldBase["olderPlaces"] {
+    return this.base?.olderPlaces;
+  }
+
   readonly message = Effect.fn("AgentSession.message")({ self: this }, function* (this: SessionState, seq: number, messages: readonly Message[], state: ChannelState) {
     const held = messages.find((m) => m.seq === seq);
     if (held || !this.base || seq > this.base.n || seq < 1) return held ?? null;

@@ -162,8 +162,8 @@ describe("agents in threads", () => {
       ["reply", theirs, "yes"],
       ["reply", own, "and more"],
     ]) {
-      const { out, err } = await said(dev, ...way);
-      expect({ way, inOut: times(out), inErr: times(err) }).toEqual({ way, inOut: 0, inErr: 1 });
+      const { out, err, code } = await said(dev, ...way);
+      expect({ way, code, inOut: times(out), inErr: times(err) }).toEqual({ way, code: 0, inOut: 0, inErr: 1 });
     }
     const alone = await said(dev, "send", "--dm", "human", "--wait", "1s", "there?");
     expect({ code: alone.code, inOut: times(alone.out), inErr: times(alone.err), late: alone.err.split("no answer to").length - 1 }).toEqual({ code: 2, inOut: 0, inErr: 1, late: 1 });
@@ -176,8 +176,8 @@ describe("agents in threads", () => {
     }
     await ok(owner, "--as", "human", "reply", asked!, "yes, here");
     const answered = await waiting;
-    expect({ inOut: times(answered.out), inErr: times(answered.err) }).toEqual({ inOut: 0, inErr: 1 });
-    expect(answered.out).toContain("yes, here");
+    expect({ code: answered.code, inErr: times(answered.err) }).toEqual({ code: 0, inErr: 1 });
+    expect([JSON.parse(answered.out)].flat()).toMatchObject([{ body: "yes, here" }]);
 
     const general = seqOf(await ok(owner, "--as", "human", "send", "hello all"));
     const between = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
@@ -187,8 +187,8 @@ describe("agents in threads", () => {
       ["send", "--dm", "dev2", "between us again"],
       ["reply", between, "and again"],
     ]) {
-      const { out, err } = await said(dev, ...way);
-      expect({ way, times: times(out + err) }).toEqual({ way, times: 0 });
+      const { out, err, code } = await said(dev, ...way);
+      expect({ way, code, times: times(out + err) }).toEqual({ way, code: 0, times: 0 });
     }
   });
 

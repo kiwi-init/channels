@@ -955,8 +955,13 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         let re = opts.re.as_ref().and_then(|r| r.first().copied());
         let me = s.me().to_string();
         let to = opts.to.as_ref().and_then(|t| t.first()).filter(|_| opts.dm);
-        read_by =
-            kiwi_core::state::places::open_direct(&view.state, &me, re, to.map(String::as_str));
+        read_by = kiwi_core::state::places::open_direct(
+            &view.state,
+            &me,
+            re,
+            to.map(String::as_str),
+            s.saved_places(),
+        );
         // messages.ts notes: a long line in #general is told so.
         let general = opts.task.is_none()
             && !opts.dm
@@ -1706,6 +1711,8 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         extra.block = Some(json!({ "th": at.th, "id": id }));
         block = Some((at.clone(), id));
     }
+    let read_by =
+        kiwi_core::state::places::open_direct(&state, s.me(), Some(seq), None, s.saved_places());
     let placed: Placed = match s
         .reply_placed(&shared.store, seq, &body, &kind, extra)
         .await
@@ -1735,7 +1742,6 @@ async fn reply(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             text.push_str(&format!("\n{n}"));
         }
     }
-    let read_by = kiwi_core::state::places::open_direct(&state, s.me(), Some(seq), None);
     done_beside(text, json!({ "seq": placed.seq }), read_by)
 }
 

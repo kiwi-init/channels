@@ -561,19 +561,36 @@ pub fn in_general(state: &ChannelState, seq: i64) -> bool {
         && state.room_of.get(&seq).map_or(GENERAL_ROOM, String::as_str) == GENERAL_ROOM
 }
 
+fn where_is(state: &ChannelState, seq: i64, saved: Option<&Value>) -> Option<Whereabouts> {
+    let Some(place) = state.place_of.get(&seq) else {
+        return unpack_places(saved?).get(&seq).cloned();
+    };
+    let room = state.room_of.get(&seq).cloned();
+    Some(Whereabouts {
+        place: place.clone(),
+        room: room.map_or(RoomThen::None, RoomThen::Known),
+        root: None,
+    })
+}
+
 pub fn open_direct(
     state: &ChannelState,
     me: &str,
     re: Option<i64>,
     to: Option<&str>,
+    saved: Option<&Value>,
 ) -> Option<&'static str> {
     let mine = root_of(me, &state.members);
     let place = match re {
-        Some(re) => state
-            .place_of
-            .get(&re)
-            .filter(|_| state.room_of.get(&re).is_none_or(|r| r == GENERAL_ROOM))?
-            .clone(),
+        Some(re) => {
+            let at = where_is(state, re, saved)?;
+            let general = match &at.room {
+                RoomThen::None => true,
+                RoomThen::Unknown => false,
+                RoomThen::Known(room) => room == GENERAL_ROOM,
+            };
+            general.then_some(at.place)?
+        }
         None => dm_place(&mine, &root_of(to?, &state.members)),
     };
     let Place::Dm { with } = place else {

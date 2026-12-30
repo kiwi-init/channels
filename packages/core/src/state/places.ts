@@ -230,12 +230,17 @@ export function inGeneral(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: 
   return placeKey(state.placeOf.get(seq) ?? MAIN) === placeKey(MAIN) && (state.roomOf.get(seq) ?? GENERAL_ROOM) === GENERAL_ROOM;
 }
 
-export function openDirect(state: Pick<ChannelState, "members" | "placeOf" | "roomOf">, me: string, sent: { re?: number | undefined; to?: string | undefined }): string | null {
+function whereIs(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number, saved: unknown): Frozen<Whereabouts> | undefined {
+  const place = state.placeOf.get(seq);
+  return place ? { place, room: state.roomOf.get(seq) } : unpackPlaces(saved).get(seq);
+}
+
+export function openDirect(state: Pick<ChannelState, "members" | "placeOf" | "roomOf">, me: string, sent: { re?: number | undefined; to?: string | undefined }, saved?: unknown): string | null {
   const mine = rootOf(me, state.members);
   const { re, to } = sent;
-  const inGeneralRoom = re !== undefined && (state.roomOf.get(re) ?? GENERAL_ROOM) === GENERAL_ROOM;
-  const place = re === undefined ? (to === undefined ? undefined : dmPlace(mine, rootOf(to, state.members))) : inGeneralRoom ? state.placeOf.get(re) : undefined;
-  const others = place?.kind === "dm" ? place.with.filter((name) => name !== mine) : [];
+  const direct = to === undefined ? undefined : { place: dmPlace(mine, rootOf(to, state.members)) };
+  const { place, room = GENERAL_ROOM }: Partial<Frozen<Whereabouts>> = (re === undefined ? direct : whereIs(state, re, saved)) ?? {};
+  const others = place?.kind === "dm" && room === GENERAL_ROOM ? place.with.filter((name) => name !== mine) : [];
   const toPerson = others.some((name) => {
     const m = state.members.get(name);
     return !!m && isPerson(m);
