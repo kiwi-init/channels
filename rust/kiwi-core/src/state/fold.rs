@@ -56,7 +56,6 @@ use crate::state::repos::repos_of;
 use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
-    talk_of,
 };
 use crate::state::tasks::{
     FromWho, ReviewMark, back_to_review, check_change_refusal, close_cancelled,
