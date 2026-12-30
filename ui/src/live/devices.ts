@@ -68,10 +68,11 @@ export function useDeviceLists(codes: readonly string[]): void {
     let live = true
     const pass = async () => {
       const signIn = signInTurn()
+      const over = () => !live || signIn.over()
       const b = bridge()
       if (!b?.deviceNews) return
       const news = await b.deviceNews().catch(() => null)
-      if (!live || signIn.over()) return
+      if (over()) return
       if (JSON.stringify(news) !== JSON.stringify(deviceNews.get())) deviceNews.set(news)
       if (!news) return
       tell(news)
@@ -81,15 +82,18 @@ export function useDeviceLists(codes: readonly string[]): void {
       const { goneOwn, placeList, postBranches, postList } = await import("@kiwi/app/device-lists.ts")
       for (const code of codes) {
         const m = loadMember(code)
-        if (!m || !live) continue
+        if (over()) return
+        if (!m) continue
         const link = linkOf(m)
         await postList(code, news.links, link).catch(() => false)
+        if (over()) return
         await postBranches(code, news.links, news.branches ?? [], link).catch(() => 0)
+        if (over()) return
         await goneOwn(code, { links: news.links, branches: news.branches ?? [] }, link).catch(() => [])
       }
-      if (!live) return
+      if (over()) return
       placing ??= placeList(codes, news.links, (code) => {
-        const m = loadMember(code)
+        const m = over() ? null : loadMember(code)
         return m && !m.relay ? linkOf(m) : null
       }).finally(() => (placing = null))
       await placing

@@ -34,10 +34,12 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
     getToken: () => signInToken(),
     signOut: async () => {
       stopSignIn();
+      storeSignIns.end();
+      const leaving = store.github?.token;
       const dev = !!(await relayConfig(store.relayUrl).catch(() => null))?.dev;
       mutate((s) => {
         s.signin = undefined;
-        if (!dev && s.github) s.github = { ...s.github, token: "" };
+        if (!dev && s.github && s.github.token === leaving) s.github = { ...s.github, token: "" };
       });
       storeSignIns.end();
       await forgetThisApp().catch(() => {

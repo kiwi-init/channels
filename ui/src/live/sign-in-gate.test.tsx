@@ -17,6 +17,7 @@ const container = () => ({
 
 let answer: () => Promise<GithubStatus> = async () => ({ available: false, account: null })
 let asked = 0
+let signOuts = 0
 let rows: () => Promise<{ id: string; label: string; os: string; as: string; until: number; thisOne: boolean }[]> = async () => []
 const settle = () => new Promise((r) => setTimeout(r, 0))
 const saved = { window: Reflect.get(globalThis, "window"), act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT") }
@@ -31,6 +32,7 @@ const page = Object.assign(new EventTarget(), {
       return answer()
     },
     devices: () => rows(),
+    signOut: async () => void signOuts++,
   },
 })
 Reflect.set(globalThis, "window", page)
@@ -45,6 +47,7 @@ afterAll(() => {
 
 beforeEach(() => {
   asked = 0
+  signOuts = 0
   github.set(null)
   githubCode.set(null)
   githubBusy.set(null)
@@ -151,7 +154,7 @@ describe("the sign-in gate at the start", () => {
     const loading = devices.load()
     loadUsage(() => new Promise((ok) => held.push(() => ok(usage))), true)
     await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
-    expect([devices.get(), usageNow(), enrollingNow()]).toEqual([null, null, null])
+    expect([devices.get(), usageNow(), enrollingNow(), signOuts]).toEqual([null, null, null, 1])
     for (const free of held) free()
     await loading
     await settle()
@@ -166,6 +169,7 @@ describe("the sign-in gate at the start", () => {
     await act(async () => githubCode.set(code))
     await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
     expect(app.shown()).toEqual({ stage: "sign-in", code, problem: null })
+    expect(signOuts).toBe(0)
     await app.close()
   })
 })

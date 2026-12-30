@@ -5,7 +5,7 @@ import { signInCalls } from "../desktop/src/ipc/signin.ts";
 import { storeCalls } from "../desktop/src/ipc/store.ts";
 import { signIns } from "../desktop/src/sign-ins.ts";
 import { signInToken, storeSignIns } from "../desktop/src/signin.ts";
-import { openStore, store, type StoreFile } from "../desktop/src/store.ts";
+import { mutate, openStore, store, type StoreFile } from "../desktop/src/store.ts";
 
 const CLIENT = "Iv23liClient";
 const serve = (config: object) => Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json(config) });
@@ -104,6 +104,37 @@ describe("on a relay that takes GitHub sign-in", () => {
     await signInCalls(host).signOut();
     expect(store.github?.token).toBe("");
     expect(await signInToken()).toBeNull();
+  });
+
+  test("signing out ends the sign-in before the relay answers, and leaves a link made meanwhile", async () => {
+    let answer: () => void = () => {};
+    const asked = Promise.withResolvers<void>();
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        new Promise<Response>((ok) => {
+          answer = () => ok(Response.json({ githubClientId: CLIENT, githubSignIn: true }));
+          asked.resolve();
+        }),
+    });
+    try {
+      const relay = slow.url.origin;
+      open({ relayUrl: relay, github: link(relay) });
+      const turn = storeSignIns.now();
+      const leaving = signInCalls(host).signOut();
+      expect(turn.over()).toBe(true);
+      await asked.promise;
+      const between = storeSignIns.now();
+      const next = { ...link(relay), token: `ghu_${"c".repeat(36)}` };
+      mutate((s) => (s.github = next));
+      answer();
+      await leaving;
+      expect(between.over()).toBe(true);
+      expect(store.github?.token).toBe(next.token);
+    } finally {
+      slow.stop(true);
+    }
   });
 
   test("a link made on another relay signs nobody in here", async () => {

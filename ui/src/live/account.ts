@@ -216,6 +216,11 @@ function signInGone(): void {
   githubCode.set(null)
   githubBusy.set(null)
   githubGate.set("needed")
+  void bridge()
+    ?.signOut()
+    .catch(() => {
+      // The app couldn't let go of the lost sign-in: the page asks for a new one all the same, and that one replaces it.
+    })
 }
 
 async function askGate(): Promise<boolean> {
