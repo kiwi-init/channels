@@ -18,6 +18,7 @@ use crate::serde_util::is_false;
 use crate::state::asks::lead_answer_of;
 use crate::state::people::is_person;
 use crate::state::places::thread_members;
+use crate::state::rooms::message_sent_to;
 use crate::state::specs::{
     changed_after_approval, free_agents, hears_about_spec, on_spec, spec_of_comment,
 };
@@ -324,7 +325,7 @@ pub fn wants(me: &str, m: &Message, state: Option<&ChannelState>, d: &Delivery) 
     }
     if !event {
         if let Some(s) = state {
-            if !sent_here(s, room_of(state, m), me) {
+            if !message_sent_to(s, m, me) {
                 return false;
             }
         }

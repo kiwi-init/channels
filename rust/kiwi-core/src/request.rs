@@ -6,6 +6,7 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::room_rules::root_of;
 use crate::state::people::{fully_trusted, human_of, is_person};
+use crate::state::rooms::message_sent_to;
 use crate::state::tasks::{open_round, task_id};
 use crate::state::types::{ChannelState, Place, Task};
 use crate::wire::{Message, TaskState, ignored};
@@ -39,6 +40,9 @@ pub enum PersonWords {
     Deleted {
         seq: i64,
         by: String,
+    },
+    Outside {
+        seq: i64,
     },
     Closed {
         seq: i64,
@@ -121,6 +125,9 @@ fn words_at(state: &ChannelState, me: &str, messages: &Held, seq: i64) -> Person
     let Some(said) = said.filter(|_| !ignored(state.trust.get(&seq).copied())) else {
         return PersonWords::Closed { seq };
     };
+    if !message_sent_to(state, said, me) {
+        return PersonWords::Outside { seq };
+    }
     if state.deleted.contains_key(&seq) {
         return PersonWords::Deleted {
             seq,
@@ -191,6 +198,9 @@ impl Reader<'_> {
 
     fn head(&self, w: &PersonWords, what: &str) -> String {
         match w {
+            PersonWords::Outside { seq } => {
+                format!("  {what}#{seq} is from a room you are not in")
+            }
             PersonWords::Closed { seq } => format!(
                 "  {what}#{seq} can't be opened here ({} show {seq} says why)",
                 self.mc

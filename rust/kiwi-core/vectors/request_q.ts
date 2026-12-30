@@ -11,6 +11,7 @@ const dir = new URL("./", import.meta.url);
 const cases = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(await Bun.file(new URL("fold.json.gz", dir)).bytes()))) as Case[];
 const MAXES = [4000, 1000, 400, 150, 60, 20];
 const NOW = 9_000_000;
+const HUT = "the key hangs in the hut";
 
 const pk = (name: string) => name[0]!.repeat(43);
 const seat = (name: string, over: Partial<Roster[number]>): Roster[number] => ({ name, pk: pk(name), owner: false, at: 1, active: true, kind: "agent", ...over });
@@ -58,6 +59,13 @@ function written(noted = false): Message[] {
   ev("max", { op: "msg.delete", seq: gone });
   ev("ann", { op: "task.update", task: t2, state: "doing" });
   if (noted) [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
+  const members = ["jon", "kim"].map((name) => ({ name, pk: pk(name) }));
+  ev("jon", { op: "room.create", id: "hutroom1", name: "hut", members });
+  const inside = say("kim", HUT, { room: "hutroom1" });
+  const erased = say("kim", HUT, { room: "hutroom1" });
+  ev("kim", { op: "msg.delete", seq: erased });
+  add("Asked in the hut", "ann", [inside]);
+  add("Taken back in the hut", "ann", [erased]);
   return log.filter((m) => m.seq !== unread);
 }
 
@@ -99,6 +107,9 @@ const own = (["plain", "old", "noted"] as const).map((name) => {
   }
   return { name, messages, state, now: NOW, answers: answers(state, messages, NOW) };
 });
+const outside = json(own.map((o) => o.answers.filter((a) => a.me !== "jon")));
+if (outside.includes(HUT)) throw new Error("the hut's words reach someone outside it");
+if (!outside.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const perTest = new Map<string, number>();
 const recorded = cases.flatMap((c, i) => {
   const folded = fold(structuredClone(c.messages), c.roster, c.now, c.roomsFloor, c.guardFloor);

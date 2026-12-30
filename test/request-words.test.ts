@@ -6,7 +6,7 @@ import { signRequest } from "@kiwi/core/auth.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { seal } from "@kiwi/core/crypto.ts";
 import { formatTask, formatTasks } from "@kiwi/core/format.ts";
-import { sign, type Identity } from "@kiwi/core/identity.ts";
+import { generateIdentity, sign, type Identity } from "@kiwi/core/identity.ts";
 import { PROTOCOL_VERSION } from "@kiwi/core/protocol.ts";
 import { REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
 import { requestLines, taskWords } from "@kiwi/core/request.ts";
@@ -16,7 +16,7 @@ import { firstPrompt } from "../src/loop/work.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { OPEN_POLICY } from "../src/relay/policy.ts";
 import { OldRoom } from "./old-rooms.ts";
-import { joinAgent, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
+import { joinAgent, joinPerson, pairComputer, setupChannel, type OwnerSetup } from "./owner.ts";
 
 setDefaultTimeout(60_000);
 
@@ -125,6 +125,40 @@ test("a request from a private room is read by the agent that can open it, and b
   expect(Object.entries({ ...first, ...restarted }).filter(([, text]) => text.includes(PRIVATE))).toEqual([]);
   expect(restarted.started).toBe(`  request #${letter} can't be opened here (kiwi show ${letter} says why)`);
   expect(restarted.start).toContain(`#${letter} can't be opened here`);
+});
+
+test("a request from a members-only room is read by its members, and an agent outside it gets only the number", async () => {
+  const room = await s.ownerCh.makeRoom("spare keys", [pick(wren.id)]);
+  await s.ownerCh.history(0);
+  const asked = await s.ownerCh.send(PRIVATE, { room });
+  const task = await s.ownerCh.send("", { re: [asked], ev: { op: "task.add", title: "Water the plants", owner: "wren" } });
+  const later = await s.ownerCh.send("the can is in the shed", { task });
+  const inside = await told(wren, task);
+  expect(["show", "json", "started", "start", "brief", "loop"].filter((k) => !inside[k as keyof typeof inside].includes(PRIVATE))).toEqual([]);
+
+  await s.ownerCh.send("", { ev: { op: "task.update", task, owner: "finch" } });
+  const outside = await told(finch, task);
+  expect(Object.entries(outside).filter(([, text]) => /blue pot|spare keys/.test(text))).toEqual([]);
+  expect(outside.started).toStartWith(`  request #${asked} is from a room you are not in\n  a person wrote #${later} by `);
+  expect(["show", "started", "start", "brief", "loop"].filter((k) => !outside[k as keyof typeof outside].includes(`request #${asked} is from a room you are not in`))).toEqual([]);
+  expect(JSON.parse(outside.json).words.request).toEqual({ kind: "outside", seq: asked });
+});
+
+test("a request from two people's direct conversation reaches neither person's agents, only the two of them", async () => {
+  const theirs = await generateIdentity("tia-person");
+  const tia = await joinPerson(s, "tia", theirs);
+  const robin = await joinAgent(s, "robin", await pairComputer(theirs));
+  const room = await tia.ch.makeDm(pick(s.owner));
+  await s.ownerCh.history(0);
+  const asked = await tia.ch.send(PRIVATE, { room });
+  const task = await s.ownerCh.send("", { re: [asked], ev: { op: "task.add", title: "Water the plants", owner: "wren" } });
+  for (const who of [wren, finch, robin]) {
+    const outside = await told(who, task);
+    expect(Object.entries(outside).filter(([, text]) => text.includes(PRIVATE))).toEqual([]);
+    expect(outside.started).toBe(`  request #${asked} is from a room you are not in`);
+  }
+  expect((await told({ id: s.owner, ch: s.ownerCh }, task)).started).toContain(PRIVATE);
+  expect((await told(tia, task)).started).toContain(PRIVATE);
 });
 
 test("checkpoints and open work keep their place in the start text, and the quotes take what is left", async () => {

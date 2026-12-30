@@ -4,6 +4,7 @@ import { inlineText } from "./membership.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
 import { rootOf } from "./room-rules.ts";
+import { messageSentTo } from "./state/rooms.ts";
 
 const UNDER_NAMED = 8;
 const CUT_MIN = 80;
@@ -19,6 +20,7 @@ export interface WordSeqs {
 type PersonWords =
   | { kind: "said"; seq: number; by: string; directs: boolean; ts: number; text: string; edited?: true }
   | { kind: "deleted"; seq: number; by: string }
+  | { kind: "outside"; seq: number }
   | { kind: "closed"; seq: number };
 
 export interface TaskWords {
@@ -67,6 +69,7 @@ export function inThread(state: ChannelState, task: number, messages: readonly M
 function wordsAt(state: ChannelState, me: string, messages: ReadonlyMap<number, Message>, seq: number): PersonWords {
   const said = messages.get(seq);
   if (!said || ignored(state.trust.get(seq))) return { kind: "closed", seq };
+  if (!messageSentTo(state, said, me)) return { kind: "outside", seq };
   if (state.deleted.has(seq)) return { kind: "deleted", seq, by: said.from };
   const edit = state.edits.get(seq);
   return { kind: "said", seq, by: said.from, directs: directs(state, me, said.from), ts: said.rts ?? said.ts, text: edit?.body ?? String(said.body ?? ""), ...(edit ? { edited: true as const } : {}) };
@@ -85,6 +88,8 @@ export function taskWords(state: ChannelState, t: Frozen<Task>, me: string, mess
 
 function headOf(w: PersonWords, what: string, state: ChannelState, me: string, now: number, mc: string): string {
   switch (w.kind) {
+    case "outside":
+      return `${what}#${w.seq} is from a room you are not in`;
     case "closed":
       return `${what}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
     case "deleted":
