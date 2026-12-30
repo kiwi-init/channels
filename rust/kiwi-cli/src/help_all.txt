@@ -224,6 +224,7 @@ This computer
                                                  to check against your app's (--fingerprint KEY: check it without asking; --user: a
                                                  dev relay's sign-in name). A computer that is someone else's device refuses until kiwi unpair
   kiwi unpair                                    stop taking asks from your app: the relay forgets this computer
+  kiwi remote on|off|status                      let your other computers start agents here, in any folder (off by default)
   kiwi upgrade                                   install the latest stable CLI release (alias: kiwi update)
   kiwi cleanup [--quiet]                         remove what older installs and updates left behind (the installer runs it)
   kiwi daemon                                    this computer's hub: key, cert, and every agent's seat (starts on its own)

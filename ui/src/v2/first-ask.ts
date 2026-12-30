@@ -5,7 +5,7 @@ import { store } from "~/live/value"
 import type { Channel, Where } from "~/model"
 import { useActions } from "~/nav"
 
-export type Starting = { kind: "starting"; at: number; log?: string } | { kind: "failed"; why: string }
+export type Starting = { kind: "starting"; at: number; log?: string; on?: string } | { kind: "failed"; why: string }
 
 export const starts = store<ReadonlyMap<string, Starting>>(new Map())
 export const firstAsks = store<ReadonlyMap<string, string>>(new Map())

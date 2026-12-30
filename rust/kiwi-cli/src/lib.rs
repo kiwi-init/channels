@@ -833,6 +833,7 @@ mod tests {
             "prompt",
             "login",
             "unpair",
+            "remote on",
             "setup",
             "cleanup",
             "upgrade",

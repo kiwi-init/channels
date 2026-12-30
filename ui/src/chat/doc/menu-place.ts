@@ -32,13 +32,3 @@ export function menuPlace(at: Caret, size: { width: number; height: number }, ho
     maxHeight: size.height > room ? room : undefined,
   }
 }
-
-export function frameOf(el: Element): Box {
-  const feed = el.closest(".feed")?.getBoundingClientRect()
-  return {
-    top: Math.max(feed?.top ?? 0, 0),
-    bottom: Math.min(feed?.bottom ?? innerHeight, innerHeight),
-    left: Math.max(feed?.left ?? 0, 0),
-    right: Math.min(feed?.right ?? innerWidth, innerWidth),
-  }
-}

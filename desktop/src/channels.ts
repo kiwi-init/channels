@@ -105,6 +105,11 @@ const keyring = new Keyring({
     await asked({ type: "forget", code });
     await Promise.all(gone.map(forgetDocs));
   },
+  aside: {
+    put: async (code) => void (await asked({ type: "aside", code })),
+    back: async (code) => void (await asked({ type: "back", code })),
+    closing: async (code, on) => void (await asked({ type: "closing", code, on })),
+  },
   prove: async (code, memberPk): Promise<JoinClaims | null> => (await asked({ type: "prove", code, memberPk })).claim ?? null,
   githubToken: async () => (await asked({ type: "githubToken" })).token ?? null,
   person: () => person,
@@ -139,6 +144,7 @@ parent.on("message", (e) => {
       mine = m.mine;
       loadMemory();
       void keyring.finishCreating().catch(() => {});
+      void keyring.settleClosing().catch(() => {});
       return;
     case "seats":
       seats = m.seats;

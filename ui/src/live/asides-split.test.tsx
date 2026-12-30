@@ -1,6 +1,6 @@
 import "~/i18n/en/v2"
 
-import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
@@ -11,7 +11,9 @@ import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { dmPlace, fold, placeKey, type Roster } from "@kiwi/core/state.ts"
 import { unreadIn } from "~/chat/conversation"
 import { makeActions } from "~/live/actions"
+import { asideIn, writtenAside } from "~/live/aside"
 import { OpenMember } from "~/live/channel"
+import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
 import { openedChannel } from "~/live/store"
 import type { Where } from "~/model"
 
@@ -24,6 +26,9 @@ const everyone: Roster = [
 ]
 const said = (seq: number, from = "win"): Wire => ({ v: 1, id: `w${seq}`, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body: `said ${seq}`, ts: NOW + seq, rts: NOW + seq }) as Wire
 const direct = (seq: number): Wire => ({ ...said(seq), to: ["jow"], dm: true }) as Wire
+const leads = (seq: number, member: string, lead: boolean): Wire =>
+  ({ ...said(seq, "jow"), kind: "event", body: "", ev: { op: "scope.set", member, pk: `pk-${member}`, scopes: null, lead, wasLead: !lead } }) as Wire
+const takesOver = (seq: number, member: string): Wire[] => [leads(seq, member === "win" ? "owl" : "win", false), leads(seq + 1, member, true)]
 const winChat: Where = { kind: "dm", with: "win" }
 
 interface Now {
@@ -285,6 +290,145 @@ test("reading the one chat where only its newest part is loaded says nothing to 
   const ch = await opened("split-tail", { messages: [said(8000, "jow"), said(9000, "owl")], lead: null })
   await ch.show(general)
   expect(seenIn("split-tail")).toMatchObject({ main: 9000, "aside:win": 10 })
+})
+
+test("an unread post of the agent that takes over as orchestrator stays unread until the chat is opened", async () => {
+  const ch = await withUnread("split-handover")
+  await ch.show(null)
+  const log = [...ch.log, ...takesOver(40, "win")]
+  await ch.now({ messages: log, lead: "win" }, null)
+  expect(ch.one()).toEqual({ unread: 1, fresh: [20] })
+  await ch.show(general)
+  expect(ch.one()).toEqual({ unread: 0, fresh: [] })
+  await ch.now({ messages: [...log, ...takesOver(50, "owl"), said(60, "owl")], lead: "owl" }, null)
+  expect(ch.win()).toMatchObject({ unread: 0 })
+  expect(ch.one()).toEqual({ unread: 1, fresh: [60] })
+})
+
+test.each(["open", "menu"])("what an agent wrote as orchestrator and nobody saw stays unread when its own chat is read (%s) and its role is taken away then", async (way) => {
+  const room = `split-role-gone-${way}`
+  markSeenIn(room, { main: 5 })
+  const event = (seq: number, ev: Wire["ev"]): Wire => ({ ...said(seq, "jow"), kind: "event", body: "", ev }) as Wire
+  const log = [said(10, "owl"), event(15, { op: "lead.standby", name: "win", on: true }), event(20, { op: "lead.duty", to: "win", from: 0 }), said(30, "owl")]
+  const owl = () => openedChannel("kiwi")?.directs.find((d) => d.with === "owl")
+  const ch = await opened(room, { messages: log, lead: "win" })
+  expect(ch.one()).toEqual({ unread: 1, fresh: [10] })
+  expect(owl()?.unread).toBe(1)
+  if (way === "open") await ch.show({ kind: "dm", with: "owl" })
+  else await act(async () => makeActions().markRead("kiwi", { kind: "dm", with: "owl" }))
+  expect(ch.one()).toEqual({ unread: 1, fresh: [10] })
+  await ch.now({ messages: [...log, event(40, { op: "role.set", member: "owl", role: null })], lead: "win" }, null)
+  expect((ch.one()?.unread ?? 0) + (owl()?.unread ?? 0)).toBe(2)
+  await ch.show(general)
+  await ch.show({ kind: "dm", with: "owl" })
+  expect([ch.one()?.unread, owl()?.unread]).toEqual([0, 0])
+})
+
+describe("however the lead changes, a post nobody saw stays unread and never moves into the orchestrator's chat", () => {
+  type Step = { from: string; ev?: Wire["ev"]; gone?: string; dm?: true }
+  const post = (from: string): Step => ({ from })
+  const by = (from: string, ev: Wire["ev"]): Step => ({ from, ev })
+  const role = (member: string, to: string | null) => by("jow", { op: "role.set", member, role: to })
+  const persona = (member: string, lead: boolean, wasLead: boolean) => by("jow", { op: "scope.set", member, pk: `pk-${member}`, scopes: null, lead, wasLead })
+  const standby = by("jow", { op: "lead.standby", name: "win", on: true })
+  const duty = (from: string, to: string, since: number) => by(from, { op: "lead.duty", to, from: since })
+  const removed = (member: string) => by("jow", { op: "member.gone", member, pk: `pk-${member}` })
+  const whisper = (from: string): Step => ({ from, dm: true })
+  const both = [post("owl"), post("win")]
+  const LOGS: Record<string, Step[]> = {
+    "roles, back and forth": [...both, role("win", "lead"), ...both, role("owl", "lead"), ...both, role("win", "lead"), ...both, role("win", null), ...both],
+    "a role, then a personality": [...both, role("win", "lead"), ...both, persona("win", true, true), ...both, persona("win", false, true), ...both],
+    personalities: [...both, persona("owl", false, true), ...both, persona("win", true, false), ...both, persona("win", false, true), persona("owl", true, false), ...both],
+    "duty handed on by the owner, then the role taken away": [...both, standby, duty("jow", "win", 0), ...both, role("owl", null), ...both],
+    "duty handed on by the lead and back": [...both, standby, duty("owl", "win", 0), ...both, duty("win", "owl", 14), ...both, role("owl", null), ...both],
+    "the one on duty is removed": [...both, standby, duty("jow", "win", 0), ...both, removed("win"), post("owl"), role("owl", null), post("owl")],
+    "the one on duty is gone without a word": [...both, standby, duty("jow", "win", 0), ...both, { from: "owl", gone: "win" }, post("owl"), role("owl", null), post("owl")],
+    "private messages in between": [...both, whisper("owl"), standby, duty("jow", "win", 0), whisper("owl"), whisper("win"), post("owl"), whisper("owl"), role("owl", null), whisper("owl"), ...both],
+    "the lead is removed": [...both, removed("owl"), post("win"), role("win", "lead"), post("win")],
+  }
+  const chats: readonly (Where | null)[] = [null, general, { kind: "dm", with: "owl" }, winChat]
+
+  test.each(Object.keys(LOGS))("%s", async (name) => {
+    for (let walk = 0; walk < 40; walk++) {
+      let dice = walk * 7919 + 13
+      const next = () => (dice = (dice * 1103515245 + 12345) % 2147483648) >> 16
+      const seen = new Set<number>()
+      const aside = new Set<number>()
+      const otherDevice = (where: Where, messages: Wire[]) => {
+        const state = fold(messages, members, NOW)
+        const asideOf = asideIn(state, messages)
+        const upTo = lastIn(messages, state, "jow", where, asideOf)
+        if (!upTo) return
+        const apart = state.lead ? { messages, seen: seenIn(room), writer: writtenAside(state, messages) } : undefined
+        const marks = marksOf(state, where, "jow", upTo, apart)
+        markSeenIn(room, marks)
+        const posts = messages.filter((m) => m.kind !== "event" && !m.dm)
+        const olderThanShown = (m: { seq: number; from: string }) => posts.some((x) => x.from === m.from && x.seq >= m.seq && asideOf(x) === (where.kind === "dm" ? where.with : undefined))
+        for (const m of openedChannel("kiwi")?.messages ?? []) {
+          if (m.where.kind === "room" && (olderThanShown(m) || (isGeneral(where) && !m.aside && m.seq <= upTo))) seen.add(m.seq)
+        }
+      }
+      const log: Wire[] = [said(10, "jow")]
+      let members = everyone
+      const room = `walk-${name}-${walk}`
+      const now = (): Now => ({ messages: [...log], roster: members, lead: fold(log, members, NOW).lead })
+      markSeenIn(room, { main: 10 })
+      const ch = await opened(room, now())
+      for (const [i, step] of (LOGS[name] ?? []).entries()) {
+        const seq = i + 11
+        log.push(step.ev ? ({ ...said(seq, step.from), kind: "event", body: "", ev: step.ev } as Wire) : { ...said(seq, step.from), ...(step.dm ? { to: ["jow"], dm: true as const } : {}) })
+        if (step.gone) members = members.map((r) => (r.name === step.gone ? { ...r, active: false } : r))
+        await ch.now(now(), null)
+        const there = chats[next() % chats.length] ?? null
+        if (there && walk % 2) await act(async () => otherDevice(there, log.slice(next() % log.length)))
+        const chat = chats[next() % chats.length] ?? null
+        if (chat) await ch.show(chat)
+        const channel = openedChannel("kiwi")
+        if (!channel) throw new Error("the channel isn't open")
+        const posts = channel.messages.filter((m) => !m.system && m.from !== "jow" && m.where.kind === "room")
+        const at = (who: string | undefined) => posts.filter((m) => m.aside === who).map((m) => m.seq)
+        const moved = posts.filter((m) => aside.has(m.seq) && !m.aside && m.from !== channel.lead).map((m) => m.seq)
+        expect({ after: seq, moved: channel.lead ? moved : [] }).toEqual({ after: seq, moved: [] })
+        for (const m of posts) if (m.aside) aside.add(m.seq)
+        if (chat) for (const seq of at(chat.kind === "dm" ? chat.with : undefined)) seen.add(seq)
+        await ch.show(null)
+        const fresh = ch.one()?.fresh ?? []
+        const where = `${name}, walk ${walk}, after #${seq}`
+        expect({ where, lost: at(undefined).filter((seq) => !seen.has(seq) && !fresh.includes(seq)) }).toEqual({ where, lost: [] })
+        for (const who of ["owl", "win"]) {
+          const unseen = at(who).filter((seq) => !seen.has(seq)).length
+          expect({ where, who, short: unseen > (openedChannel("kiwi")?.directs.find((d) => d.with === who)?.unread ?? 0) }).toEqual({ where, who, short: false })
+        }
+      }
+      await act(async () => root?.unmount())
+      root = null
+      spy?.mockRestore()
+    }
+  })
+})
+
+test.each(["open", "menu"])("reading the orchestrator's chat (%s) where its earlier posts aren't loaded says nothing to other devices about them", async (way) => {
+  const room = `split-lead-tail-${way}`
+  markSeenIn(room, { main: 10, "aside:win": 10 })
+  const ch = await opened(room, { messages: [...takesOver(8000, "win"), said(9000, "jow"), said(9010), direct(9020)], lead: "win" })
+  if (way === "open") {
+    await ch.show(general)
+    await ch.show(winChat)
+  } else {
+    await act(async () => makeActions().markRead("kiwi", general))
+    await act(async () => makeActions().markRead("kiwi", winChat))
+  }
+  expect(seenIn(room)).toMatchObject({ main: 9010, "aside:win": 10 })
+})
+
+test.each(["open", "menu"])("reading only an agent's direct message (%s) says nothing to other devices about its posts", async (way) => {
+  const room = `split-direct-tail-${way}`
+  markSeenIn(room, { main: 10 })
+  const ch = await opened(room, { messages: [...takesOver(8000, "win"), { ...direct(8010), from: "owl", pk: "pk-owl" }], lead: "win" })
+  const owlChat: Where = { kind: "dm", with: "owl" }
+  if (way === "open") await ch.show(owlChat)
+  else await act(async () => makeActions().markRead("kiwi", owlChat))
+  expect(seenIn(room)).toEqual({ main: 10, [placeKey(dmPlace("jow", "owl"))]: 8010 })
 })
 
 test("marking the one chat as read from the menu clears an agent's skipped post too", async () => {

@@ -6,7 +6,7 @@ import { cx } from "~/kit/bits"
 import { useApp } from "~/nav"
 import { t } from "~/i18n/i18n"
 import { useNoMatch } from "~/start/no-match"
-import { computerName } from "~/start/own-name"
+import { startNaming } from "~/start/own-name"
 
 const Enroll = lazy(() => import("~/start/enroll"))
 const NoMatch = lazy(() => import("~/start/enroll").then((m) => ({ default: m.NoMatch })))
@@ -60,16 +60,8 @@ function OwnName() {
   const { app } = useApp()
   const setName = app.actions.setName
   const [failed, setFailed] = useState(false)
-  const asked = useRef(false)
-  useEffect(() => {
-    if (asked.current) return
-    asked.current = true
-    void computerName()
-      .then(setName)
-      .then((made) => {
-        if (!made) setFailed(true)
-      })
-  }, [setName])
+  const asked = useRef<Promise<boolean> | null>(null)
+  useEffect(() => startNaming(asked, setName, () => setFailed(true)), [setName])
   if (failed) return <NameForm />
   return (
     <main className="start-first">

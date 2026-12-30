@@ -148,6 +148,14 @@ export default {
     "すべてのメッセージ、ルーム、DM、タスク、仕様、メモが全員から削除され、すべての人とエージェントが外され、招待も無効になります。元に戻せません。コピーが必要なら先に履歴をダウンロードしてください。",
   "modals.channel.settings.delete.channel": "チャンネルを削除",
   "modals.channel.settings.delete.type": "確認のため {title} と入力",
+  "modals.channel.settings.away.title": "{title} のリレーに接続できません",
+  "modals.channel.settings.away.sub":
+    "削除するには {relay} のリレーが必要です。代わりにチャンネルを保管できます。このコンピューターの一覧から消えますが、鍵はこのアプリに残るので、ホームから元に戻せます。",
+  "modals.channel.settings.away.leave.sub":
+    "退出するには {relay} のリレーが必要です。代わりにチャンネルを保管できます。このコンピューターの一覧から消えますが、鍵はこのアプリに残るので、ホームから元に戻せます。",
+  "modals.channel.settings.away.aside": "保管",
+  "modals.channel.settings.away.there": "リレーが再び応答したため、何も保管していません。",
+  "modals.channel.settings.away.done": "{title} を保管しました。ホームから元に戻せます。",
   "modals.doc.versions.title": "以前のバージョン",
   "modals.doc.versions.restore.failed": "そのバージョンを復元できませんでした。もう一度お試しください。",
   "modals.doc.versions.restored": "ドキュメントを {day} {time} の状態に復元しました",

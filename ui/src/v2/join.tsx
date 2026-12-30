@@ -10,14 +10,16 @@ import type { InviteInfo } from "~/model"
 import { useApp } from "~/nav"
 import { inviteCode } from "~/start/join"
 import { joinName, nameProblemOf } from "~/start/join-name"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
 const focusNow = (el: HTMLElement | null) => el?.focus({ preventScroll: true })
+let keptText = ""
 
 export function JoinSheet() {
   const { app, nav, go } = useApp()
-  const [text, setText] = useState(nav.invite ?? "")
+  const [text, setText] = useState(() => nav.invite ?? keptText)
   const [busy, setBusy] = useState(!!nav.invite)
   const [failed, setFailed] = useState<string | null>(null)
   const [invite, setInvite] = useState<InviteInfo | null>(null)
@@ -27,23 +29,19 @@ export function JoinSheet() {
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEscape(true, close, { modal: true })
   const code = inviteCode(text)
   const bad = text.trim() !== "" && !code
   const problem = nameProblemOf(name)
   const nameProblem = problem === "allowed" ? t("start.join.name.allowed", { max: 32 }) : problem === "reserved" ? t("start.join.name.reserved") : null
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy && !e.defaultPrevented) go({ to: "dialog", dialog: null })
-    }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [busy, go])
-
   const inspect = async (c: string) => {
     try {
       const info = await app.actions.inviteInfo(c)
-      if (info.state === "member") return go({ to: "channel", code: info.code })
+      if (info.state === "member") {
+        keptText = ""
+        return go({ to: "channel", code: info.code })
+      }
       if (info.state === "gone") setFailed(t("v2.join.gone"))
       else {
         haptic("alignment")
@@ -74,7 +72,9 @@ export function JoinSheet() {
     setFailed(null)
     haptic("generic")
     try {
-      go({ to: "channel", code: await app.actions.joinChannel(invite.code, name.trim()) })
+      const joined = await app.actions.joinChannel(invite.code, name.trim())
+      keptText = ""
+      go({ to: "channel", code: joined })
     } catch (err) {
       setFailed(`${t("start.join.send.failed")} ${plainWhy(err)}`)
       setBusy(false)
@@ -84,7 +84,7 @@ export function JoinSheet() {
   const owner = invite?.owner
   const heading = !invite ? t("v2.join.title") : owner ? t("v2.join.invited.by", { owner }) : t("v2.join.invited")
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !text.trim() && close()}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !text.trim())}>
       <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={heading}>
         <form
           className="v2-new-form"
@@ -140,6 +140,7 @@ export function JoinSheet() {
                 placeholder={t("start.join.placeholder")}
                 value={text}
                 onChange={(e) => {
+                  keptText = e.target.value
                   setText(e.target.value)
                   setFailed(null)
                 }}
@@ -147,7 +148,9 @@ export function JoinSheet() {
                   const pasted = inviteCode(e.clipboardData.getData("text"))
                   if (!pasted || busy) return
                   e.preventDefault()
-                  setText(e.clipboardData.getData("text").trim())
+                  const trimmed = e.clipboardData.getData("text").trim()
+                  keptText = trimmed
+                  setText(trimmed)
                   setBusy(true)
                   setFailed(null)
                   void inspect(pasted)

@@ -131,6 +131,16 @@ export function leavingOnPurpose(code: string): void {
   leaving.add(code)
 }
 
+export function staying(code: string): void {
+  leaving.delete(code)
+}
+
+export function clearGone(code: string): void {
+  if (gone?.code !== code) return
+  gone = null
+  for (const l of goneListeners) l()
+}
+
 export function markGone(next: GoneChannel): void {
   if (leaving.has(next.code) || gone?.code === next.code) return
   gone = next

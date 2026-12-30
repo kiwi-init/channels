@@ -452,7 +452,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const fan = (i: number, n: number): CSSProperties => {
     const o = i - (n - 1) / 2
     const tilt = Math.min(3, 20 / Math.max(n, 1))
-    return { "--n": Math.max(n, 2), "--tilt": `${(o * tilt).toFixed(2)}deg`, "--drop": `${((o * o * tilt) / 3).toFixed(1)}px`, zIndex: i + 1 } as CSSProperties
+    return { "--n": Math.max(n, 2), "--tilt": `${(o * tilt).toFixed(2)}deg`, "--drop": `${((o * o * tilt) / 3).toFixed(1)}px`, "--card-z": i + 1 } as CSSProperties
   }
   const cardMeta = (target: Target): string => {
     if (target.kind === "harness") return target.installed ? t("v2.route.ondemand") : t("v2.agents.missing", { harness: targetName(target) })

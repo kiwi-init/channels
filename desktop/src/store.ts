@@ -6,6 +6,7 @@ import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, Person
 import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import { asideSeats } from "./public-channel.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
 
@@ -13,6 +14,7 @@ export interface StoreFile {
   relayUrl: string;
   person: PersonView | null;
   channels: ChannelIdentityView[];
+  aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
   pending: PendingItem[];
@@ -105,7 +107,8 @@ export function onChannelList(changed: () => void): () => void {
   return () => void listeners.delete(changed);
 }
 
-export const listedChannels = (s: StoreFile): { label: string; code: string }[] => s.channels.flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
+export const listedChannels = (s: StoreFile): { label: string; code: string }[] =>
+  [...s.channels, ...asideSeats(s.aside)].flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
 
 export const snapshot = (): StoreSnapshot => snapshotOf(store);
 export const mutate = (fn: (s: StoreFile) => void) => {
