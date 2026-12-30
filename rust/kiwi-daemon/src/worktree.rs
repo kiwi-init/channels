@@ -153,7 +153,7 @@ fn lines_of(dir: &Path, args: &[&str]) -> Result<usize, String> {
 
 /// The branch of a worktree whose repository has no remote: its commits are only there.
 pub fn only_here(dir: &Path) -> Option<String> {
-    worktree_git_dir(dir)?;
+    worktree_git_dir(&repo_top(dir).ok()??)?;
     if lines_of(dir, &["remote"]) != Ok(0) {
         return None;
     }
@@ -580,6 +580,9 @@ mod tests {
         let dir = create(repo.path(), home.path(), "main", "fox", "kiwi/fox", None).unwrap();
         assert_eq!(unpushed(&dir), Ok(None));
         assert_eq!(only_here(&dir).as_deref(), Some("kiwi/fox"));
+        let below = dir.join("api");
+        std::fs::create_dir(&below).unwrap();
+        assert_eq!(only_here(&below).as_deref(), Some("kiwi/fox"));
         assert_eq!(only_here(repo.path()), None);
         std::fs::write(dir.join("new.txt"), "x").unwrap();
         let left = unpushed(&dir).unwrap().unwrap();

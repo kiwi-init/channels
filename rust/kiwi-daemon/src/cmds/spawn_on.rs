@@ -169,13 +169,9 @@ pub(super) async fn start(
     let place = json!({ "pk": there.to.device, "label": label });
     remember(shared, &w, &handle, place).await;
     let forget = || forget_spawned(&shared.home, w.alias, &handle);
-    match there.ask(ask("start", args)).await {
-        Ok(said) => {
-            if let Err(why) = answered(said, &label) {
-                let _ = forget();
-                return Err(fail(why));
-            }
-        }
+    let said = there.ask(ask("start", args)).await;
+    match said.and_then(|said| start_answered(said, &label)) {
+        Ok(()) => {}
         Err(Lost::Never(why)) => {
             let _ = forget();
             return Err(fail(why));
@@ -206,6 +202,16 @@ pub(super) async fn start(
         lines,
         data: data.as_object().cloned().unwrap_or_default(),
     })
+}
+
+/// A computer that says "unknown" still works on the start, so it may come.
+fn start_answered(said: Value, label: &str) -> Result<(), Lost> {
+    let unsure = said.get("why").and_then(Value::as_str) == Some("unknown");
+    match answered(said, label) {
+        Ok(_) => Ok(()),
+        Err(why) if unsure => Err(Lost::Unsure(why)),
+        Err(why) => Err(Lost::Never(why)),
+    }
 }
 
 async fn remember(shared: &Arc<Shared>, w: &Want<'_>, handle: &str, place: Value) {
@@ -319,6 +325,16 @@ pub(super) async fn end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_the_other_computer_still_works_on_may_come() {
+        let said = |v: Value| start_answered(v, "Studio");
+        assert!(said(json!({ "ok": true, "handle": "fox" })).is_ok());
+        let unknown = said(json!({ "ok": false, "why": "unknown" }));
+        assert!(matches!(unknown, Err(Lost::Unsure(_))));
+        let failed = said(json!({ "ok": false, "why": "failed", "left": "join failed" }));
+        assert!(matches!(failed, Err(Lost::Never(_))));
+    }
 
     #[test]
     fn a_folder_is_one_the_project_already_uses_there() {

@@ -2052,10 +2052,10 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             let ending = super::spawn_on::end(shared, &seat, &alias, &name, &why, &on);
             Box::pin(ending).await?
         }
-        None => end_here(shared, &alias, &name, &why)
+        None => end_here(shared, &alias, &name)
             .await
             .map_err(|kept| fail(kept.text(&name, "")))?
-            .with(format!("ended @{name}: {why}")),
+            .said(&name, &why),
     };
     lines.extend(forget_or_say(shared, &alias, &name).await);
     {
@@ -2067,6 +2067,9 @@ pub async fn end_spawned(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             &shared.store,
             &match &unsure {
                 Some(unsure) => format!("Closed @{name}: {why}. {unsure}"),
+                None if stopping => {
+                    format!("Ending @{name}: {why}. It stops as soon as its turn does.")
+                }
                 None => format!("Ended @{name}: {why}"),
             },
             kiwi_core::send::SendOptions::default(),
@@ -2087,10 +2090,12 @@ pub(super) struct Ending {
 }
 
 impl Ending {
-    fn with(mut self, first: String) -> Ending {
-        if !self.stopping {
-            self.lines.insert(0, first);
-        }
+    fn said(mut self, name: &str, why: &str) -> Ending {
+        let first = match self.stopping {
+            true => format!("@{name} ends as soon as its turn does: {why}"),
+            false => format!("ended @{name}: {why}"),
+        };
+        self.lines.insert(0, first);
         self
     }
 }
@@ -2137,12 +2142,14 @@ pub(crate) async fn end_for_other_computer(
     let Some((alias, agent)) = hosted_in(shared, room, name) else {
         return Ok(("not-running", Vec::new()));
     };
-    let ended = end_here(shared, &alias, &agent, "asked by the orchestrator").await?;
+    let ended = end_here(shared, &alias, &agent).await?;
     let _ = forget_or_say(shared, &alias, &agent).await;
-    match ended.stopping {
-        true => Ok(("stopping", Vec::new())),
-        false => Ok(("stopped", ended.lines)),
-    }
+    let how = if ended.stopping {
+        "stopping"
+    } else {
+        "stopped"
+    };
+    Ok((how, ended.lines))
 }
 
 fn runner_dir(home: &Path, alias: &str, name: &str) -> Result<Option<PathBuf>, String> {
@@ -2157,12 +2164,7 @@ fn runner_dir(home: &Path, alias: &str, name: &str) -> Result<Option<PathBuf>, S
     Ok(mine.and_then(|v| v.get("dir")?.as_str().map(PathBuf::from)))
 }
 
-async fn end_here(
-    shared: &Arc<Shared>,
-    alias: &str,
-    name: &str,
-    why: &str,
-) -> Result<Ending, KeptOn> {
+async fn end_here(shared: &Arc<Shared>, alias: &str, name: &str) -> Result<Ending, KeptOn> {
     let listed = runner_dir(&shared.home, alias, name).map_err(KeptOn::Unknown)?;
     let dir = listed.or_else(|| shared.agent(alias, name).map(|h| h.spec.dir.clone()));
     let mut only_here = None;
@@ -2198,7 +2200,6 @@ async fn end_here(
             }
             stop_for_good(&sh, &a, &n).await;
         });
-        lines.push(format!("@{name} ends as soon as its turn does: {why}"));
     } else {
         let ended = stop_for_good(shared, alias, name).await;
         if let Some(kept) = ended
@@ -2273,7 +2274,7 @@ mod tests {
         ]);
         for text in ["{".to_string(), listed.to_string()] {
             std::fs::write(&runners, &text).unwrap();
-            let kept = end_here(&d.shared, "main", "fox", "done").await.err();
+            let kept = end_here(&d.shared, "main", "fox").await.err();
             assert!(matches!(&kept, Some(KeptOn::Unknown(_))), "{text}");
             let said = kept.unwrap().text("fox", " on Studio");
             assert!(said.contains("it wasn't ended"), "{said}");
