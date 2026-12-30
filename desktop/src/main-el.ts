@@ -51,6 +51,7 @@ import { hearPageErrors } from "./page-errors.ts";
 import { quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
+import { appSecretTool } from "./secret-tool.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
@@ -117,16 +118,27 @@ async function openTheStore(): Promise<void> {
   for (const note of [plainNote(opened), unmarkedNote(opened)]) if (note) logMainLine(note);
 }
 
+const OPENING_ENDS_MS = 5_000;
+
 let waitsForKeyring = false;
+let opening: Promise<void> | null = null;
 
 async function openTheStoreInView(): Promise<void> {
-  const opening = openTheStore();
-  if (process.platform !== "win32" && !(await openedWithin(opening, KEYRING_GRACE_MS))) {
+  opening = openTheStore().finally(() => (opening = null));
+  const inTime = process.platform === "win32" || (await openedWithin(opening, KEYRING_GRACE_MS));
+  if (!inTime && !quitting) {
     logMainLine(`the keyring hasn't answered in ${KEYRING_GRACE_MS} ms, so the window says it's waiting for it`);
     waitsForKeyring = true;
     createWindow();
   }
   await opening;
+}
+
+async function endOpening(): Promise<void> {
+  const pending = opening;
+  if (pending) liveWindow()?.hide();
+  await appSecretTool.end();
+  if (pending) await openedWithin(pending, OPENING_ENDS_MS);
 }
 
 let oldPage: OldRead | null = null;
@@ -184,10 +196,14 @@ function openOutside(url: string): void {
   void openInBrowser(ext, (u) => host.openExternal(u)).catch((e: unknown) => logMainError(new Error(`could not open ${ext} in the system browser`, { cause: e })));
 }
 
-function startAgain(): void {
+function openAfterThis(): void {
   const appImage = runningAppImage();
   if (appImage) host.app.relaunch(appImage);
   else app.relaunch();
+}
+
+function startAgain(): void {
+  openAfterThis();
   app.quit();
 }
 
@@ -200,7 +216,7 @@ const takeWay = wayTaker(
 );
 
 function fromUnreadablePage(url: string): boolean {
-  if (!waitsForKeyring && !brokenStore()) return false;
+  if (!brokenStore()) return false;
   if (url === ASK_AGAIN_URL) startAgain();
   else {
     const way = wayOf(url);
@@ -211,7 +227,7 @@ function fromUnreadablePage(url: string): boolean {
 }
 
 function shownPage(index: string): string {
-  if (waitsForKeyring) return keyringPage(index, process.platform, "waiting");
+  if (waitsForKeyring) return keyringPage(index, process.platform, "waiting", false);
   const broken = unreadableStore();
   if (!broken) return index;
   const ways = waysBack(opened);
@@ -444,7 +460,12 @@ else {
     const link = opensChannel(url);
     if (link) appWindow.open(link);
   });
-  app.on("second-instance", (_e, argv) => appWindow.open(linkIn(argv)));
+  let opensAgain = false;
+  app.on("second-instance", (_e, argv) => {
+    if (!quitting || !opening) return appWindow.open(linkIn(argv));
+    if (!opensAgain) openAfterThis();
+    opensAgain = true;
+  });
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
@@ -457,7 +478,10 @@ else {
   app.on("quit", () => dropCopy(unused));
   const mayEnd = quitOnce({
     stopWork: stopCliWork,
-    flushKeys: () => keys.flush(),
+    flushKeys: async () => {
+      await endOpening();
+      await keys.flush();
+    },
     keysStopped: () => {
       keysStopped = true;
     },
@@ -479,6 +503,7 @@ else {
       lockSession();
       listen();
       await openTheStoreInView();
+      if (quitting) return;
       const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
       if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
       attachKeys((m) => keys.tell(m));

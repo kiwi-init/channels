@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 
 import type { LegacyName, LegacyPassword } from "./legacy-store.ts";
 import { childEnv } from "./child-env.ts";
-import { secretToolLibsecret } from "./secret-tool.ts";
+import { appSecretTool } from "./secret-tool.ts";
 import type { LibsecretLookup } from "./secrets.ts";
 
 export type DBusCall = (dest: string, path: string, method: string, args: readonly string[], timeoutMs: number) => Promise<string | null>;
@@ -71,7 +71,7 @@ export const legacyPassword =
   (
     platform: NodeJS.Platform = process.platform,
     kwallet: (name: LegacyName) => Promise<string[]> = kwalletKeys,
-    libsecret: (name: LegacyName) => string[] | Promise<string[]> = (name) => libsecretKeys(name, secretToolLibsecret),
+    libsecret: (name: LegacyName) => string[] | Promise<string[]> = (name) => libsecretKeys(name, appSecretTool.libsecret),
   ): LegacyPassword =>
   async (name) => {
     if (platform !== "linux") return [];
