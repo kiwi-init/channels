@@ -874,9 +874,10 @@ mod tests {
         )
         .unwrap();
         let nonce = peek_invite(&token).unwrap().nonce;
-        let (url, _) = relay(owner.clone(), kiwi_proto::crypto::new_channel_key(), nonce).await;
+        let key = kiwi_proto::crypto::new_channel_key();
         let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
         for first in [true, false] {
+            let (url, _) = relay(owner.clone(), key.clone(), nonce.clone()).await;
             let made = OnceLock::new();
             join(
                 home.path(),
