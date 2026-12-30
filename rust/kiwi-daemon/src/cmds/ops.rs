@@ -40,7 +40,7 @@ async fn off_thread(
 }
 
 /// `VERSION_MS` in harness-inventory.ts.
-const VERSION_LIMIT: Duration = Duration::from_secs(5);
+pub const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 /// Answer this group's paths; `None` for any other path.
 pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
