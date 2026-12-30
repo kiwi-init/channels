@@ -43,6 +43,7 @@ export interface TurnAsk {
   room: string;
   agent: string;
   agentPk: string;
+  on?: string;
 }
 
 export interface TurnSend extends TurnAsk {
@@ -130,8 +131,8 @@ export function readTurns(v: unknown): TurnsAnswer {
 
 export function turnAsk(v: unknown): TurnAsk | null {
   const r = raw(v);
-  const [room, agent, agentPk] = [text(r?.["room"]), text(r?.["agent"]), text(r?.["agentPk"])];
-  return room && agent && agentPk ? { room, agent, agentPk } : null;
+  const [room, agent, agentPk, on] = [text(r?.["room"]), text(r?.["agent"]), text(r?.["agentPk"]), text(r?.["on"])];
+  return room && agent && agentPk ? { room, agent, agentPk, ...(on ? { on } : {}) } : null;
 }
 
 export function turnSend(v: unknown): TurnSend | null {

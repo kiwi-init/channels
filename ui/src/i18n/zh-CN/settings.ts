@@ -375,6 +375,6 @@ export default {
   "settings.personalities.deleted": "已删除 {name}",
   "settings.appearance.sample": "Aa",
   "settings.computers.remote": "允许你的其他电脑在这里启动智能体",
-  "settings.computers.remote.hint": "它们可以看到这台电脑的文件夹名称，并在任何文件夹里启动智能体。",
+  "settings.computers.remote.hint": "它们可以看到这台电脑的文件夹名称，并在任何文件夹里启动智能体，还可以查看并回复在这里运行的智能体。",
   "settings.computers.remote.failed": "未更改",
 } satisfies Catalog

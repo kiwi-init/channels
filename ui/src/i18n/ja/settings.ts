@@ -385,6 +385,6 @@ export default {
   "settings.personalities.deleted": "{name} を削除しました",
   "settings.appearance.sample": "Aa",
   "settings.computers.remote": "ほかのコンピューターからここでエージェントを起動できるようにする",
-  "settings.computers.remote.hint": "このコンピューターのフォルダー名を見て、どのフォルダーでもエージェントを起動できます。",
+  "settings.computers.remote.hint": "このコンピューターのフォルダー名を見て、どのフォルダーでもエージェントを起動できます。ここで動いているエージェントのセッションを読んで返信することもできます。",
   "settings.computers.remote.failed": "変更されませんでした",
 } satisfies Catalog

@@ -25,7 +25,9 @@ describe("v2 shell follows tokens.css, window chrome and design rules", () => {
   test("floating window buttons sit in the bar, past its tools, so the bar never covers them", () => {
     expect(hasRule(':root[data-wm="floating"] .v2-bar', "var(--wm-w)")).toBe(true)
     expect(shell).not.toContain("createPortal")
-    expect(shell).toMatch(/end=\{floating \? <WindowControls/)
+    expect(shell).toMatch(/controls = floating \? <WindowControls/)
+    expect(shell).toMatch(/<CrashedBar [^>]*(?:=>[^>]*)*end=\{controls\}/)
+    expect(shell.match(/end=\{controls\}/g)).toHaveLength(2)
   })
 
   test("breakpoints follow the text size and nothing scrolls sideways", () => {

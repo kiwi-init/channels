@@ -202,6 +202,20 @@ test("with the relay down, what you type goes straight in and its answer shows, 
   expect(openedChannel("kiwi")?.people.find((p) => p.name === "atlas")?.presence).toBe("online")
 })
 
+test("an orchestrator on another computer is written to on that computer", async () => {
+  const d = daemon()
+  const lead = roster.find((m) => m.name === "atlas")!
+  Object.assign(lead, { from: { pk: "studio-pk", label: "Studio" } })
+  try {
+    const ch = await opened()
+    await ch.say("ship it")
+    expect(d.sends.map((s) => s.on)).toEqual(["studio-pk"])
+    expect(ch.relayed).toEqual([])
+  } finally {
+    Reflect.deleteProperty(lead, "from")
+  }
+})
+
 test("after the app is closed and reopened with the relay still down, both are there again, once", async () => {
   const d = daemon()
   const first = await opened()

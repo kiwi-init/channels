@@ -52,7 +52,10 @@ const read = (page: Page, feed: string, row: number | null): Promise<Seen> =>
       if (!box) throw new Error(`no ${feed}`);
       const view = box.getBoundingClientRect();
       const rows = [...box.querySelectorAll<HTMLElement>("[data-seq]")];
-      const el = row === null ? rows.find((r) => r.getBoundingClientRect().bottom > view.top + 1) : rows.find((r) => Number(r.dataset.seq) === row);
+      const el =
+        row === null
+          ? (rows.find((r) => r.getBoundingClientRect().top >= view.top && r.getBoundingClientRect().bottom <= view.bottom) ?? rows.find((r) => r.getBoundingClientRect().bottom > view.top + 1))
+          : rows.find((r) => Number(r.dataset.seq) === row);
       const rect = el?.getBoundingClientRect();
       return {
         top: box.scrollTop,

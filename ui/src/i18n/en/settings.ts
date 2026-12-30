@@ -385,7 +385,7 @@ const words = {
   "settings.personalities.deleted": "Deleted {name}",
   "settings.appearance.sample": "Aa",
   "settings.computers.remote": "Let your other computers start agents here",
-  "settings.computers.remote.hint": "They can see this computer's folder names and start an agent in any of them.",
+  "settings.computers.remote.hint": "They can see this computer's folder names and start an agent in any of them, and read and answer the agents running here.",
   "settings.computers.remote.failed": "Not changed",
 } as const satisfies Record<string, Msg>
 

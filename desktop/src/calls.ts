@@ -95,7 +95,7 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     stopAgent: (stop) => t.call("stopAgent", stop),
     switchAgent: (to) => t.call("switchAgent", to),
     agentSession: (ask) => t.call("agentSession", ask),
-    agentsDoing: (room) => t.call("agentsDoing", room),
+    agentsDoing: (room, on) => t.call("agentsDoing", room, on),
     leadReach: (ask) => t.call("leadReach", ask),
     leadSend: (send) => t.call("leadSend", send),
     leadWithdraw: (ask, payload) => t.call("leadWithdraw", ask, payload),
