@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { quitOnce, type QuitSteps } from "../desktop/src/quit-once.ts";
+import { endAfterFailure, quitOnce, type QuitSteps } from "../desktop/src/quit-once.ts";
 
 function quitting(own: Partial<QuitSteps> = {}): { mayEnd: () => boolean; did: string[]; ended: Promise<void> } {
   const did: string[] = [];
@@ -79,4 +79,33 @@ describe("quitting", () => {
     await q.ended;
     expect(q.did).toEqual(["stopWork", "flushKeys", "log not saved", "look", "quit true"]);
   });
+});
+
+test("after a failed start the message comes first, and the app ends only when the keyring calls have ended", async () => {
+  const seen: string[] = [];
+  let written = (): void => {};
+  const ended = endAfterFailure({
+    say: () => void seen.push("say"),
+    end: () => new Promise<void>((resolve) => (written = resolve)),
+    log: (e) => void seen.push(`log ${String(e)}`),
+    exit: () => void seen.push("exit"),
+  });
+  await Bun.sleep(5);
+  expect(seen).toEqual(["say"]);
+  written();
+  await ended;
+  expect(seen).toEqual(["say", "exit"]);
+});
+
+test("a message that can't be shown or a store that fails late still lets the app end", async () => {
+  const seen: string[] = [];
+  await endAfterFailure({
+    say: () => {
+      throw new Error("no display");
+    },
+    end: () => Promise.reject(new Error("no store")),
+    log: (e) => void seen.push(`log ${(e as Error).message}`),
+    exit: () => void seen.push("exit"),
+  });
+  expect(seen).toEqual(["log no display", "log no store", "exit"]);
 });
