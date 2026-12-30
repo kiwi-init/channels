@@ -19,7 +19,7 @@ import { HomeMembers } from "~/live/home"
 import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
 import { forgetUnsent, restoreUnsent, returnUnsent, unsentIn } from "~/live/unsent"
-import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
+import { GoneElsewhere, isGoneMark, ownerOf, type RecordShelf } from "~/live/unsent-shelf"
 import type { SendExtras, Upload, Where } from "~/model"
 
 const NOW = 1_800_000_000_000
@@ -114,8 +114,12 @@ afterEach(async () => {
 
 const offline: Answer = () => Promise.reject(new Error("offline"))
 
+const askedLead: string[] = []
+
 const lineOf = (up: boolean) =>
-  ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [], send: async () => "unsure" }) as unknown as ReturnType<typeof leadTurns.useLeadLine>
+  ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [], send: async ({ id }: { id: string }) => (askedLead.push(id), "unsure") }) as unknown as ReturnType<
+    typeof leadTurns.useLeadLine
+  >
 
 async function opened() {
   const relay = new Map<string, string>()
@@ -599,6 +603,31 @@ describe("one message, one record (#3603)", () => {
     await after.arrived({ v: 1, id: "the-first-one", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW, rts: NOW } as Wire)
     await after.retry()
     expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyTo: 5 }])
+  })
+
+  test("a retry of one that another window sent or deleted goes to nobody, neither the channel nor the orchestrator's computer (#3688)", async () => {
+    const rows = new Map<string, unknown>()
+    const shelf: RecordShelf = {
+      all: async () => [...rows],
+      put: async (owner, row) => {
+        if (isGoneMark(rows.get(`${owner}\n${row.id}`))) throw new GoneElsewhere()
+      },
+      drop: async () => {},
+      clear: async () => {},
+    }
+    for (const direct of [true, false]) {
+      askedLead.length = 0
+      rows.set(`${me}\na`, { key: 1, where: general, text: "ship it", at: NOW, id: "a", failed: "no answer", byHand: true, ...(direct ? { direct: true } : {}) })
+      await restoreUnsent(shelf)
+      const ch = await opened()
+      await ch.live()
+      rows.set(`${me}\na`, { gone: NOW })
+      expect(unsentIn(me)).toHaveLength(1)
+      await ch.retry()
+      await ch.pass(0)
+      expect([askedLead, ch.tried, unsentIn(me)]).toEqual([[], [], []])
+      await act(async () => root?.unmount())
+    }
   })
 
   test("a message deleted, or taken back into the box, while it waits its turn is not sent", async () => {

@@ -10,7 +10,7 @@ import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { limitWords, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
-import { isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
+import { GoneElsewhere, isGoneMark, isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
@@ -28,6 +28,7 @@ let inNote = new Set<string>()
 let notedOnDisk = new Set<string>()
 let loans = new Map<string, Loan>()
 let atBox = new Set<string>()
+let droppedHere = new Set<string>()
 let writes = new Map<string, Promise<boolean>>()
 let busy = new Map<string, Promise<boolean>>()
 let loaded: Promise<void> = Promise.resolve()
@@ -64,7 +65,10 @@ async function load(): Promise<void> {
   const rows = shelf ? await shelf.all().catch(() => null) : []
   if (shelf !== kept.shelf || notes !== kept.notes) return
   const all = new Map([...notes].map(([key, value]) => [key, { value, isStored: false }]))
-  for (const [key, value] of rows ?? []) all.set(key, { value, isStored: true })
+  for (const [key, value] of rows ?? []) {
+    all.set(key, { value, isStored: true })
+    if (isGoneMark(value)) dropNote(key)
+  }
   const found = [...all].flatMap(([key, { value, isStored }]) => {
     const place = placeOf(key)
     const row = rowIn(value)
@@ -100,6 +104,7 @@ function start(): Promise<void> {
   notedOnDisk = new Set(kept.notes.keys())
   loans = new Map()
   atBox = new Set()
+  droppedHere = new Set()
   writes = new Map()
   busy = new Map()
   loaded = load()
@@ -161,18 +166,37 @@ function write(owner: Owner, row: Pending, keep: boolean, isNew = false, signal?
     if (box) await attached.settled()
     if (signal?.aborted || (keep && isOver(owner, row.at))) return false
     if (!keep && !stored.has(key)) dropNote(key)
-    await (keep ? shelf.put(owner, row, box, signal) : shelf.drop(owner, row.id, box))
-    if (keep) stored.add(key)
+    if (keep) {
+      await shelf.put(owner, row, box, signal, droppedHere.has(key))
+      stored.add(key)
+    } else {
+      await shelf.drop(owner, row.id, box)
+      stored.delete(key)
+      droppedHere.add(key)
+    }
     dropNote(key)
     return true
   }
-  const done = (writes.get(key) ?? Promise.resolve()).then(act).catch(() => false)
+  const done = (writes.get(key) ?? Promise.resolve()).then(act).catch((err: unknown) => {
+    if (err instanceof GoneElsewhere) letGo(owner, row.id)
+    return false
+  })
   writes.set(key, done)
   busy.set(key, done)
   void done.then((went) => {
     if (busy.get(key) === done) busy.delete(key)
     if (went && writes.get(key) === done) writes.delete(key)
   })
+}
+
+function letGo(owner: Owner, id: string): void {
+  const key = keyOf(owner, id)
+  stored.delete(key)
+  dropNote(key)
+  const left = unsentIn(owner).filter((p) => p.id !== id)
+  if (left.length) byOwner.set(owner, left)
+  else byOwner.delete(owner)
+  tell()
 }
 
 async function inTime(done: Promise<boolean>): Promise<boolean> {
@@ -265,7 +289,11 @@ export async function leaveUnsent(owner?: Owner): Promise<() => void> {
   return () => {
     undo()
     stored.clear()
-    for (const [one, list] of byOwner) for (const p of recorded(list)) write(one, p, true)
+    for (const [one, list] of byOwner)
+      for (const p of recorded(list)) {
+        droppedHere.add(keyOf(one, p.id))
+        write(one, p, true)
+      }
   }
 }
 
@@ -315,7 +343,7 @@ export async function openUnsent(member: Pick<StoredMember, "access" | "identity
   if (old.get(room) !== left) return
   const theirs = rows.filter((p) => !isOver(owner, p.at))
   changeUnsent(owner, (now) => [...theirs, ...now.filter((p) => !theirs.some((x) => x.id === p.id))])
-  const saved = await Promise.all(theirs.map((p) => onRecord(owner, p.id)))
+  const saved = await Promise.all(theirs.map(async (p) => (await onRecord(owner, p.id)) || !holds(owner, p.id)))
   if (!saved.every(Boolean) || old.get(room) !== left) return
   if (before.length) old.set(room, before)
   else old.delete(room)
@@ -465,7 +493,7 @@ async function resendPass(owner: Owner, now: number, retry: (key: number) => Pro
       await retry(key)
     } catch (err) {
       // A refusal went back to the composer, so the next one may still pass; anything else means the connection is down again and the rest wait for the next reconnect.
-      if (refusal(err) === null) return
+      if (refusal(err) === null && unsentIn(owner).some((p) => p.key === key)) return
     }
   }
 }

@@ -8,10 +8,18 @@ export const ownerOf = (room: string, pk: string): Owner => `${room}\n${pk}` as 
 
 export interface RecordShelf {
   all(): Promise<[string, unknown][]>
-  put(owner: Owner, row: Pending, box?: Lent, signal?: AbortSignal): Promise<void>
+  put(owner: Owner, row: Pending, box?: Lent, signal?: AbortSignal, overMark?: boolean): Promise<void>
   drop(owner: Owner, id: string, box?: Lent): Promise<void>
   clear(isOver: (owner: string, at: number) => boolean): Promise<void>
 }
+
+export class GoneElsewhere extends Error {}
+
+const MARK_MS = 7 * 24 * 60 * 60_000
+
+const goneMark = (): { gone: number } => ({ gone: Date.now() })
+
+export const isGoneMark = (v: unknown): v is { gone: number } => typeof v === "object" && v !== null && "gone" in v && typeof v.gone === "number"
 
 export type TextShelf = Pick<Storage, "getItem" | "setItem">
 
@@ -31,14 +39,12 @@ function takeFiles(files: IDBObjectStore, box: Lent): void {
   }
 }
 
-function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean, alsoIn?: IDBObjectStore): void {
+function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean, drop: (key: IDBValidKey) => void = (key) => void store.delete(key)): void {
   const keys = store.getAllKeys()
   const values = store.getAll()
   values.onsuccess = () => {
     for (const [i, key] of keys.result.entries()) {
-      if (!isGone(String(key), values.result[i])) continue
-      store.delete(key)
-      alsoIn?.delete(key)
+      if (isGone(String(key), values.result[i])) drop(key)
     }
   }
 }
@@ -66,24 +72,39 @@ const isPictured = (row: unknown): row is { images: null } => typeof row === "ob
 export const openShelf = (): RecordShelf | null =>
   hasDatabase()
     ? {
-        all: async () =>
-          Promise.all(
+        all: async () => {
+          const isOld = (value: unknown): boolean => isGoneMark(value) && Date.now() - value.gone > MARK_MS
+          await change(({ rows }) => dropWhere(rows, (_key, value) => isOld(value))).catch(() => {
+            // The old marks stay a little longer: the next start tries again.
+          })
+          return Promise.all(
             (await everyIn("rows")).map(async ([key, row]): Promise<[string, unknown]> => {
               if (!isPictured(row)) return [key, row]
               return [key, { ...row, images: await oneIn("pictures", key).catch(() => null) }]
             })
-          ),
-        put: (owner, row, box, signal) =>
-          change(({ rows, pictures, files }) => {
-            const key = keyOf(owner, row.id)
-            rows.put(withoutImages(row), key)
-            if (row.images?.length) pictures.put(row.images, key)
-            else if (!row.lostImages) pictures.delete(key)
-            if (box) takeFiles(files, box)
-          }, signal),
+          )
+        },
+        put: async (owner, row, box, signal, overMark) => {
+          const key = keyOf(owner, row.id)
+          const found = { mark: false }
+          await change(({ rows, pictures, files }) => {
+            const there = rows.get(key)
+            there.onsuccess = () => {
+              if (!overMark && isGoneMark(there.result)) {
+                found.mark = true
+                return
+              }
+              rows.put(withoutImages(row), key)
+              if (row.images?.length) pictures.put(row.images, key)
+              else if (!row.lostImages) pictures.delete(key)
+              if (box) takeFiles(files, box)
+            }
+          }, signal)
+          if (found.mark) throw new GoneElsewhere()
+        },
         drop: (owner, id, box) =>
           change(({ rows, pictures, files }) => {
-            rows.delete(keyOf(owner, id))
+            rows.put(goneMark(), keyOf(owner, id))
             pictures.delete(keyOf(owner, id))
             if (box) takeFiles(files, box)
           }),
@@ -91,9 +112,12 @@ export const openShelf = (): RecordShelf | null =>
           change(({ rows, pictures, files }) => {
             const isRowOver = (key: string, value: unknown): boolean => {
               const place = placeOf(key)
-              return !!place && isOver(place.owner, rowIn(value)?.at ?? 0)
+              return !!place && !isGoneMark(value) && isOver(place.owner, rowIn(value)?.at ?? 0)
             }
-            dropWhere(rows, isRowOver, pictures)
+            dropWhere(rows, isRowOver, (key) => {
+              rows.put(goneMark(), key)
+              pictures.delete(key)
+            })
             dropWhere(files, (_key, value) => isKeptFiles(value) && isOver(value.owner ?? "", value.at))
           }),
       }

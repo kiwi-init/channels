@@ -515,6 +515,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         setPending((list) => list.map((p) => (p.key === key ? { ...next, direct: true as const } : p)))
         if (opts.images?.length) attached.set(turnImages(code, id), opts.images)
         await keptOrBoxed(owner, next)
+        if (!holds(id)) {
+          attached.delete(turnImages(code, id))
+          throw new Error(t("live.channel.message.gone"))
+        }
         const sent = await line.send({ id, body, ...out })
         if (sent === "taken") {
           setPending((list) => list.filter((p) => p.key !== key))
