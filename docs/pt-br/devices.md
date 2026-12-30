@@ -56,7 +56,9 @@ kiwi spawn --role coder --on Studio
 
 `--folder DIR` escolhe uma quando há várias. Em um repositório git, cada agente que ele inicia ganha a própria worktree. `kiwi end NAME "why"` encerra um agente daqui, e se recusa enquanto ele tiver trabalho sem push.
 
-`kiwi remote off` desliga. Os agentes que já estão rodando continuam.
+Enquanto está ligado, abrir um agente que roda lá mostra a sessão real dele, ao vivo, e o que você escreve para o orquestrador vai direto para ela, como se rodasse aqui. Os dois computadores precisam estar online. Quando não dá para alcançar o outro, você vê o chat comum.
+
+`kiwi remote off` desliga tudo isso. Os agentes que já estão rodando continuam.
 
 ## Verifique um computador
 

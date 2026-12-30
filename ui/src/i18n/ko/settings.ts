@@ -383,6 +383,6 @@ export default {
   "settings.personalities.deleted": "{name} 삭제됨",
   "settings.appearance.sample": "Aa",
   "settings.computers.remote": "다른 컴퓨터가 여기서 에이전트를 시작하도록 허용",
-  "settings.computers.remote.hint": "이 컴퓨터의 폴더 이름을 보고 어느 폴더에서든 에이전트를 시작할 수 있습니다.",
+  "settings.computers.remote.hint": "이 컴퓨터의 폴더 이름을 보고 어느 폴더에서든 에이전트를 시작할 수 있습니다. 여기서 실행 중인 에이전트의 세션을 읽고 답할 수도 있습니다.",
   "settings.computers.remote.failed": "변경되지 않음",
 } satisfies Catalog

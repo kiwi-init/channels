@@ -2,6 +2,7 @@ import "~/i18n/en/github-later"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 
 import { Confirm } from "~/kit/confirm"
+import { onToast } from "~/kit/dismiss"
 import { openMenu, type MenuItem, type OpenMenu } from "~/kit/menu-open"
 
 const GUTTER = 8
@@ -53,7 +54,7 @@ export default function Menu({ menu }: { menu: OpenMenu }) {
   useEffect(() => {
     const close = () => leave(false)
     const away = (e: PointerEvent) => {
-      if (document.querySelector("dialog[open]")) return
+      if (document.querySelector("dialog[open]") || onToast(e.target)) return
       if (!(e.target instanceof Node) || !box.current?.contains(e.target)) {
         e.stopPropagation()
         leave(true)

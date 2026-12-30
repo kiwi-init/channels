@@ -346,7 +346,7 @@ export class Room {
     const task = this.reviewing(id);
     if (!state) throw new Error("this channel hasn't loaded yet");
     const digest = closedDigest(state, this.messages, task, { by: this.me });
-    const seq = await this.post(approveTask(task));
+    const seq = await this.post(approveTask(task, undefined));
     const outcome = this.outcome(seq);
     outcome
       .then((refused) => (refused === null ? this.post(digest) : null))
@@ -358,7 +358,7 @@ export class Room {
   }
 
   async sendBack(id: number, why: string): Promise<number> {
-    return this.post(sendBackTask(this.reviewing(id), why));
+    return this.post(sendBackTask(this.reviewing(id), why, undefined));
   }
 
   async allow(id: string, allow: boolean): Promise<number> {

@@ -17,6 +17,7 @@ import { askGateNow } from "~/live/account"
 import { forgetChannelStashes } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { decide } from "~/live/decide"
 import { loadPicture } from "~/live/pictures"
 import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
@@ -219,9 +220,9 @@ export function makeActions(): Actions {
     answerStep: (code, id, reply) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerStep(code, id, reply))),
     answerJoin: (code, id, yes, choice) =>
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
-    endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
-    approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
-    approveSeen: (code, id, seen) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSeen(code, id, seen)),
+    endStep: (code, id, step, on) => decide(code, id, on, t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step, on)),
+    approveTask: (code, id, approve, on, why) =>
+      decide(code, id, on, t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, on, why)),
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)
@@ -232,11 +233,12 @@ export function makeActions(): Actions {
         await run.send(`task: ${clean}`, { kind: "event", ev: { op: "task.add", title: clean }, re: [ask] })
       }),
     setSpecsOnly: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setSpecsOnly(code, on)),
-    setTaskStatus: (code, id, status) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).setTaskStatus(code, id, status)),
-    cancelTask: (code, id, why) => attempt(t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why)),
-    closeTask: (code, id, why) => attempt(t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why)),
+    finishTask: (code, id, on) => decide(code, id, on, t("live.actions.status.not.changed"), async () => (await rare()).finishTask(code, id, on)),
+    reopenTask: (code, id) => attempt(t("live.actions.status.not.changed"), async () => (await rare()).reopenTask(code, id)),
+    cancelTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.cancelled"), async () => (await rare()).cancelTask(code, id, why, on)),
+    closeTask: (code, id, why, on) => decide(code, id, on, t("live.actions.not.closed"), async () => (await rare()).closeTask(code, id, why, on)),
     editTask: (code, id, change) => attempt(t("live.actions.not.saved"), async () => (await rare()).editTask(code, id, change)),
-    deleteTask: (code, id) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id)),
+    deleteTask: (code, id, on) => decide(code, id, on, t("live.actions.not.deleted"), async () => (await rare()).deleteTask(code, id, on)),
     assignTask: (code, id, to, why) =>
       attempt(t("live.actions.not.assigned"), async () => {
         const run = need(code)
@@ -319,11 +321,12 @@ export function makeActions(): Actions {
       }),
     agentsDoing: async (code) => {
       const b = bridge()
-      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId) : null
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId, [...new Set(need(code).roster.flatMap((m) => (m.active && m.from ? [m.from.pk] : [])))]) : null
     },
     agentSession: async (code, ask) => {
       const b = bridge()
-      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId }) : null
+      const on = need(code).roster.find((m) => m.active && m.name === ask.agent)?.from?.pk
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId, ...(on ? { on } : {}) }) : null
     },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {

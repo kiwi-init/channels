@@ -371,7 +371,7 @@ async fn handle(
             ));
         }
         "turn-app" | "turn-reach" | "turn-submit" | "turn-withdraw" | "turns" => {
-            return Some(match crate::said::verb(shared, verb, p).await {
+            return Some(match crate::said::verb(shared, verb, p, None).await {
                 Ok(v) => ok(id, obj(v)),
                 Err(no) => {
                     let mut v = fail(id, no.why, None);
@@ -569,7 +569,10 @@ fn in_room(shared: &Shared, room: &str) -> Vec<crate::agent::AgentHandle> {
 
 /// A hosted agent's own session: its newest rows, or with `row` what one tool call was given and
 /// gave back. `hosted` is false for an agent this computer didn't start.
-async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+pub(crate) async fn agent_session(
+    shared: &Arc<Shared>,
+    p: &Value,
+) -> Result<Map<String, Value>, String> {
     let (Some(room), Some(agent)) = (text(p, "room"), text(p, "agent")) else {
         return Err(r#"session needs {"room", "agent", "limit"?, "seen"?, "row"?}"#.into());
     };
@@ -608,7 +611,7 @@ async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Va
 }
 
 /// What each agent hosted here for a room is doing: whether it is in a turn, and its newest step.
-async fn doing(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
+pub(crate) async fn doing(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Value>, String> {
     let Some(room) = text(p, "room") else {
         return Err(r#"doing needs {"room"}"#.into());
     };
@@ -846,9 +849,15 @@ async fn cmd(shared: &Arc<Shared>, id: u64, p: &Value) -> Value {
     }
     let caller = crate::session::holds::Caller::of(&c);
     let work = Box::pin(crate::builtin::cmd(shared, &c));
-    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller, work)).await;
+    let (ran, gone) = noting_gone(crate::session::holds::called_by(caller.clone(), work)).await;
     if let Some(r) = ran {
-        return reply_of(id, gone_text(shared, &c, (r, gone)).await);
+        let mut reply = reply_of(id, gone_text(shared, &c, (r, gone)).await);
+        if reply["ok"] == false
+            && let Some(q) = caller.question()
+        {
+            reply[kiwi_ipc::QUESTION] = json!(q);
+        }
+        return reply;
     }
     match shared.plugins.commands.as_ref() {
         Some(h) => reply_of(

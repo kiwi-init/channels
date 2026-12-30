@@ -117,6 +117,21 @@ agent                          relay                         owner's app
     whoever holds one of those app keys can run agents there until you turn the
     switch off or remove that app. The relay can't ask: it can only delay or
     drop asks.
+  - **Reading and answering an agent on another computer.** With the same switch
+    on, the person key and any app that may approve devices can open a line to
+    that computer through the relay. Over it they read the sessions of the
+    agents it runs, in full: what was said, the tools run and what those gave
+    back. They can also write to an orchestrator there, with the same signed
+    proof an app on that computer needs. A line starts with a sealed, signed ask
+    that works once. After it, every frame is sealed with a key only those two
+    hold and numbered, so the relay can't read, change, repeat or reorder one.
+    It sees which computer is asked, when, and how much. The computer checks the
+    switch and the signer before each ask and again before each answer, and a
+    changed device list closes the lines. The relay keeps nothing of a line. The
+    risk: whoever holds one of those app keys can read those sessions, and
+    whatever secrets they show, until you turn the switch off or remove that app.
+    Frames have no forward secrecy: someone who recorded them and later gets the
+    computer's machine key can open them.
   - **When the orchestrator asks.** With the switch on, another computer in the
     same device list can ask too, but only to see the folders open to one
     channel, start an agent in one, or end one it started that way. The ask is

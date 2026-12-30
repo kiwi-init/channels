@@ -23,6 +23,7 @@ import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
 import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
+import { changeRepos } from "~/live/repo-changes"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
@@ -188,12 +189,6 @@ export async function setPowers(code: string, name: string, powers: Partial<Powe
   await run.refreshRoster()
 }
 
-async function setRepos(run: Run, repos: string[]): Promise<void> {
-  if (run.isOwner) await run.ch.setGithubRepos(repos)
-  const since = await event(run, repos.length ? `repos: ${repos.join(", ")}` : "cleared the channel's repos", { op: "repos.set", repos })
-  if (run.isOwner) await run.ch.setRepos({ list: repos, since })
-}
-
 export async function setSpecsOnly(code: string, on: boolean): Promise<void> {
   await event(owner(code), on ? "turned on Tasks only from approved specs" : "turned off Tasks only from approved specs", { op: "specs.only.set", on })
 }
@@ -275,13 +270,9 @@ export async function setHold(code: string, on: boolean, note?: string): Promise
   await run.ch.setHold({ on, ...(note ? { note } : {}), since })
 }
 
-export const addRepo = (code: string, repo: string): Promise<void> => setRepos(setup(code), [...new Set([...setup(code).state.repos, repo.trim()])])
+export const addRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => [...new Set([...repos, repo.trim()])])
 
-export const removeRepo = (code: string, repo: string): Promise<void> =>
-  setRepos(
-    setup(code),
-    setup(code).state.repos.filter((r) => r !== repo)
-  )
+export const removeRepo = (code: string, repo: string): Promise<void> => changeRepos(code, (repos) => repos.filter((r) => r !== repo))
 
 async function roomFolded(run: () => Run | null, room: { id: string; name: string }): Promise<void> {
   for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (run()?.state.rooms.get(room.id)?.name === room.name) return
