@@ -294,7 +294,7 @@ export function makeActions(): Actions {
     setReviewReset: (code, on) => attempt(t("live.actions.not.changed"), async () => (await manage()).setReviewReset(code, on)),
     setResetWaived: (code, name, waived) => attempt(t("live.actions.not.changed"), async () => (await manage()).setResetWaived(code, name, waived)),
     setLanding: (code, then) => attempt(t("live.actions.landing.not.changed"), async () => (await manage()).setLanding(code, then)),
-    renameRoom: (code, id, typed) => attempt(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
+    renameRoom: (code, id, typed) => worked(t("live.actions.room.not.renamed"), async () => (await manage()).renameRoom(code, id, typed)),
     setIcon: (code, file) =>
       attempt(t("live.actions.icon.not.changed"), async () => {
         const run = owner(code)
