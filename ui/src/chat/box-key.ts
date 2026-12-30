@@ -1,4 +1,4 @@
-import { isJoinCode, loadMember } from "@kiwi/channel/store.ts"
+import { isJoinCode, loadMember, seatsIn } from "@kiwi/channel/store.ts"
 
 export function boxOf(code: string): string {
   const member = loadMember(code)
@@ -10,15 +10,16 @@ const WITHOUT_MEMBER = /^([^:]+):(?=\{|turn:)/
 export function ownKey(key: string): string | null {
   const code = WITHOUT_MEMBER.exec(key)?.[1]
   if (code === undefined) return key
-  if (!loadMember(code) && isJoinCode(code)) return null
-  return `${boxOf(code)}${key.slice(code.length + 1)}`
+  const [pk] = seatsIn(code)
+  if (pk === undefined) return isJoinCode(code) ? null : key
+  return `${code}:${pk}:${key.slice(code.length + 1)}`
 }
 
 const WITH_MEMBER = /^([^:]+):([^:]+):(?=\{|turn:)/
 
 export function isOpenBox(key: string): boolean {
   const [, code, pk] = WITH_MEMBER.exec(key) ?? []
-  return code === undefined || loadMember(code)?.identity.pk === pk
+  return code === undefined || pk === undefined || seatsIn(code).includes(pk)
 }
 
 export const boxesOf =

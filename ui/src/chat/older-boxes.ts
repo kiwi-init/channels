@@ -2,7 +2,7 @@ import "~/i18n/en/chat-later"
 import { isOpenBox, ownKey } from "~/chat/box-key"
 import { DRAFT, drafts, noteRestored } from "~/chat/drafts"
 import { OLDER_DRAFTS, olderIn, olderPlaces, type OlderShelf, putOlder, tellLater, whenSaved } from "~/chat/older"
-import { isLine, LINE, linesNow, park, showSavedLines, type Stashed } from "~/chat/stash"
+import { isLine, isWritten, linesNow, nameOf, park, showSavedLines, type Stashed } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { keysHint } from "~/kit/keys"
 
@@ -49,10 +49,13 @@ function takeFrom(on: OlderShelf, name: string, take: Take): void {
 
 const isFree = (key: string): boolean => !drafts.isTouched(key) && !drafts.get(key)?.trim()
 
+const unlessWritten = (key: string, id: string): string | null => (isWritten(key, id) ? null : nameOf(key, id))
+
 function parkOlder(key: string, text: string, at: number, name: string): string | null {
   const id = `older-${name}-${text.length}`
   const line: Stashed = { id: linesNow(key).some((had) => had.id === id) ? crypto.randomUUID() : id, text, at }
-  return park(key, line, true) ? null : `${LINE}${key}\n${line.id}`
+  park(key, line, true)
+  return unlessWritten(key, line.id)
 }
 
 const olderDraft =
@@ -65,12 +68,17 @@ const olderDraft =
       drafts.set(key, text)
       return DRAFT + key
     }
-    if (linesNow(key).some((line) => line.text === text)) return null
+    const had = linesNow(key).find((line) => line.text === text)
+    if (had) return unlessWritten(key, had.id)
     tellLater(t("chat.stash.older.draft", { keys: keysHint("S", true) }))
     return parkOlder(key, text, Date.now(), "draft")
   }
 
-const olderLine: Take = (key, one) => (isLine(one) && !linesNow(key).some((line) => line.text === one.text && line.at === one.at) ? parkOlder(key, one.text, one.at, String(one.at)) : null)
+const olderLine: Take = (key, one) => {
+  if (!isLine(one)) return null
+  const had = linesNow(key).find((line) => line.text === one.text && line.at === one.at)
+  return had ? unlessWritten(key, had.id) : parkOlder(key, one.text, one.at, String(one.at))
+}
 
 function takeAll(): void {
   drafts.showSaved()

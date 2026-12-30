@@ -8,7 +8,7 @@ import { store } from "~/live/value"
 export type Stashed = { id: string; text: string; at: number }
 type Stashes = Readonly<Record<string, readonly Stashed[]>>
 
-export const LINE = "kiwi:stash:"
+const LINE = "kiwi:stash:"
 const KEEP = 20
 const SHOT = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("shot")
 export const STASH_SHOT = SHOT === "stash" || SHOT === "stash-open" ? SHOT : null
@@ -74,27 +74,42 @@ export const showSavedLines = (): void => {
   for (const key of new Set([...Object.keys(stashes.get()), ...Object.keys(start())])) show(key, linesNow(key))
 }
 
+export const nameOf = (key: string, id: string): string => `${LINE}${key}\n${id}`
+
+export const isWritten = (key: string, id: string): boolean => {
+  try {
+    return typeof disk()?.getItem(nameOf(key, id)) === "string"
+  } catch {
+    // Not readable: nothing proves that it is there.
+    return false
+  }
+}
+
 function save(key: string, { id, text, at }: Stashed): boolean {
   if (!isOpenBox(key)) return false
+  const on = disk()
+  if (!on) return true
+  const line = JSON.stringify({ text, at })
   try {
-    disk()?.setItem(`${LINE}${key}\n${id}`, JSON.stringify({ text, at }))
+    on.setItem(nameOf(key, id), line)
+    if (on.getItem(nameOf(key, id)) !== line) return false
   } catch {
     // Full or off: the caller hears that it isn't kept.
     return false
   }
   onlyHere.delete(id)
-  noteSaved(`${LINE}${key}\n${id}`)
+  noteSaved(nameOf(key, id))
   return true
 }
 
 function drop(key: string, id: string): void {
   onlyHere.delete(id)
   try {
-    disk()?.removeItem(`${LINE}${key}\n${id}`)
+    disk()?.removeItem(nameOf(key, id))
   } catch {
     // Storage is off: nothing of it is on the disk.
   }
-  noteSaved(`${LINE}${key}\n${id}`)
+  noteSaved(nameOf(key, id))
 }
 
 export function park(key: string, line: Stashed, evenUnsaved = false): boolean {

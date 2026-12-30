@@ -88,7 +88,7 @@ class Kept extends Map<string, string> {
 
   isSaved(key: string): boolean {
     this.flush()
-    return !this.waiting.has(key) && (!this.on || (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key))
+    return !this.on || (!this.waiting.has(key) && (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key))
   }
 
   isTouched(key: string): boolean {
@@ -127,10 +127,12 @@ class Kept extends Map<string, string> {
   }
 
   private save(key: string, text: string, at: number): boolean {
-    if (text && (text.length > KEEP_CHARS || !isOpenBox(key))) return false
+    if (!this.on || (text && (text.length > KEEP_CHARS || !isOpenBox(key)))) return false
+    const saved = text.trim() ? JSON.stringify({ text, at }) : null
     try {
-      if (text.trim()) this.on?.setItem(DRAFT + key, JSON.stringify({ text, at }))
-      else this.on?.removeItem(DRAFT + key)
+      if (saved === null) this.on.removeItem(DRAFT + key)
+      else this.on.setItem(DRAFT + key, saved)
+      if (this.on.getItem(DRAFT + key) !== saved) return false
       noteSaved(DRAFT + key)
       return true
     } catch {

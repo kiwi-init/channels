@@ -110,6 +110,8 @@ export function keptWhenLost(code: string, why: "closed" | "removed"): boolean {
 
 export const isAside = (code: string): boolean => !!secrets().aside?.some((c) => c.code === code);
 
+export const seatsIn = (code: string): string[] => [...entries().filter((x) => x.access), ...(secrets().aside ?? [])].flatMap((c) => (c.code === code ? [c.pk] : []));
+
 export async function setAside(code: string): Promise<boolean> {
   const done = await ops().setAside(code);
   if (done) changed();

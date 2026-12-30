@@ -5,13 +5,13 @@ const OLDER_STASH = "kiwi:stash"
 
 export type OlderShelf = Pick<Storage, "getItem" | "setItem" | "removeItem">
 
-const waiting = new Map<string, () => void>()
+const waiting = new Map<string, (() => void)[]>()
 let notice: string | null = null
 
-export const whenSaved = (name: string, retire: () => void): void => void waiting.set(name, retire)
+export const whenSaved = (name: string, retire: () => void): void => void waiting.set(name, [...(waiting.get(name) ?? []), retire])
 
 export function noteSaved(name: string): void {
-  waiting.get(name)?.()
+  for (const retire of waiting.get(name) ?? []) retire()
   waiting.delete(name)
 }
 
@@ -53,14 +53,35 @@ export function putOlder(on: OlderShelf, name: string, all: ReadonlyMap<string, 
   else on.removeItem(name)
 }
 
+function dropIn(on: OlderShelf, name: string, mine: (key: string) => boolean): void {
+  if (typeof on.getItem(name) !== "string") return
+  const all = olderIn(on, name)
+  const left = new Map([...all].filter(([key]) => !mine(key)))
+  if (all.size && left.size === all.size) return
+  try {
+    putOlder(on, name, left)
+  } catch {
+    // Refused, though it is smaller than what is there: it is tried again with the old list out of the way.
+    on.removeItem(name)
+    putAgain(on, name, left)
+  }
+}
+
 export function dropOlder(mine: (key: string) => boolean): void {
   for (const [on, name] of olderPlaces())
     try {
-      if (on && typeof on.getItem(name) === "string") putOlder(on, name, new Map([...olderIn(on, name)].filter(([key]) => !mine(key))))
+      if (on) dropIn(on, name, mine)
     } catch {
-      // It won't take even the rest: nobody who comes after may find these words, so all of it goes.
-      on?.removeItem(name)
+      // Storage is off: nothing older can be read from it either.
     }
+}
+
+function putAgain(on: OlderShelf, name: string, left: ReadonlyMap<string, unknown>): void {
+  try {
+    putOlder(on, name, left)
+  } catch {
+    // Still refused: nobody who comes after may find the words of who left, so the list stays away.
+  }
 }
 
 export async function takeOlder(): Promise<void> {

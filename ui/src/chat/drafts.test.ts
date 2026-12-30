@@ -223,6 +223,7 @@ describe("saved drafts stay within a cap", () => {
     on.setItem = () => {}
     kept.set("k", "nobody wrote this down")
     expect(kept.isSaved("k")).toBe(false)
+    expect([kept.takeIn("l", "nor this", 1), keptDrafts(null).takeIn("l", "nor this", 1)]).toEqual([false, false])
   })
 
   test("a draft too big for the budget stays in memory, and the others are still saved", () => {

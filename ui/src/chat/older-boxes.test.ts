@@ -25,7 +25,7 @@ const was = (["localStorage", "sessionStorage"] as const).map((name) => [name, O
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: disk })
 Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: session })
 const { drafts } = await import("~/chat/drafts")
-const { dropLine, linesNow, park } = await import("~/chat/stash")
+const { dropLine, linesNow, park, stashText } = await import("~/chat/stash")
 const { takeNotice, takeOlder } = await import("~/chat/older")
 
 afterAll(() => {
@@ -117,6 +117,52 @@ test("the same words in the box are no proof of a copy: the older one goes only 
   drafts.set(box, "half a thought")
   await takeOlder()
   expect(olderNow()).toEqual({ [box]: "half a thought" })
+})
+
+test("the same box in both older lists: clearing it reaches both", async () => {
+  const both = JSON.stringify({ [box]: "half a thought" })
+  disk.held.set("kiwi:drafts", both)
+  session.held.set("kiwi:drafts", both)
+  full()
+  await takeOlder()
+  expect([drafts.get(box), disk.held.get("kiwi:drafts"), session.held.get("kiwi:drafts")]).toEqual(["half a thought", both, both])
+  drafts.set(box, "")
+  expect([disk.held.has("kiwi:drafts"), session.held.has("kiwi:drafts")]).toEqual([false, false])
+  await takeOlder()
+  expect([drafts.get(box), saved(), stashed()]).toEqual(["", [], []])
+})
+
+test("a disk that only pretends to write is no proof: the session copy stays", async () => {
+  const copy = JSON.stringify({ [box]: "half a thought", [`${box}7`]: "in a thread" })
+  session.held.set("kiwi:drafts", copy)
+  drafts.set(`${box}7`, "typed just now")
+  const { setItem } = disk
+  disk.setItem = () => {}
+  await takeOlder()
+  disk.setItem = setItem
+  expect(session.held.get("kiwi:drafts")).toBe(copy)
+})
+
+test("without a disk a stashed line is no proof: the session copy stays", async () => {
+  const copy = JSON.stringify({ [box]: "in a busy box" })
+  session.held.set("kiwi:drafts", copy)
+  drafts.set(box, "typed just now")
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: null })
+  await takeOlder()
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: disk })
+  expect(session.held.get("kiwi:drafts")).toBe(copy)
+})
+
+test("the same line, only in this window, is no proof either", async () => {
+  older({ [box]: "came back" })
+  drafts.set(box, "typed just now")
+  full()
+  stashText(box, "came back")
+  await takeOlder()
+  expect(olderNow()).toEqual({ [box]: "came back" })
+  disk.state.room = Infinity
+  stashText(box, "later")
+  expect([stashed(), olderNow()]).toEqual([["later", "came back"], null])
 })
 
 test("words that were cleared, and lines that were dropped, don't come back from an older entry that had to stay", async () => {

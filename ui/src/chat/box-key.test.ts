@@ -19,7 +19,8 @@ const localStorage = {
   },
 }
 const as = (pk: string, code = CODE) => ({ code, label: "jow", pk, at: 1, access: { roomId: "room" } }) as unknown as ChannelView
-const snapshot = (...channels: ChannelView[]) => ({ relayUrl: "", person: null, channels, aside: [], computers: [], phones: [], pending: [], personalities: [] }) as unknown as StoreSnapshot
+let aside: ChannelView[] = []
+const snapshot = (...channels: ChannelView[]) => ({ relayUrl: "", person: null, channels, aside, computers: [], phones: [], pending: [], personalities: [] }) as unknown as StoreSnapshot
 let publish: (next: StoreSnapshot) => void = () => {}
 const here = (...channels: ChannelView[]) => publish(snapshot(...channels))
 
@@ -127,17 +128,62 @@ test("leaving before the older words were taken over takes them along at once, i
   disk.delete("kiwi:drafts")
 })
 
-test("when what is left of the older words can't be written, all of them go: the next member finds nothing", () => {
-  here(as("maya"))
-  leftBy("refused")
-  disk.set("kiwi:drafts", JSON.stringify({ ...(JSON.parse(disk.get("kiwi:drafts") ?? "") as object), [left]: "elsewhere" }))
+const elsewhere = JSON.stringify({ [left]: "of another channel" })
+const refusing = (times: number) => {
   const { setItem } = localStorage
-  localStorage.setItem = () => {
-    throw new Error("QuotaExceededError")
+  localStorage.setItem = (k, v) => {
+    if (k === "kiwi:drafts" && times-- > 0) throw new Error("QuotaExceededError")
+    setItem(k, v)
   }
+  return () => void (localStorage.setItem = setItem)
+}
+
+test("leaving doesn't touch a list with nothing of who leaves", () => {
+  here(as("maya"))
+  disk.set("kiwi:drafts", elsewhere)
+  const works = refusing(Infinity)
   void leave()
-  localStorage.setItem = setItem
+  works()
+  expect(disk.get("kiwi:drafts")).toBe(elsewhere)
+  disk.delete("kiwi:drafts")
+})
+
+for (const [times, stays] of [
+  [1, elsewhere],
+  [2, undefined],
+] as const)
+  test(`leaving when the rest is refused ${times === 1 ? "once: it is written again, and somebody else's words stay" : "twice: the whole list goes"}`, () => {
+    here(as("maya"))
+    leftBy("refused")
+    disk.set("kiwi:drafts", JSON.stringify({ ...(JSON.parse(disk.get("kiwi:drafts") ?? "") as object), [left]: "of another channel" }))
+    const works = refusing(times)
+    void leave()
+    works()
+    expect(disk.get("kiwi:drafts")).toBe(stays)
+    disk.delete("kiwi:drafts")
+  })
+
+test("a channel that is set aside at the start gets its older words, and they are there when it is back", async () => {
+  aside = [as("maya")]
+  here()
+  const inRoom = leftBy("aside")
+  await takeOlder()
   expect(older()).toEqual([])
+  aside = []
+  here(as("maya"))
+  expect(inRoom()).toEqual(["half a thought", "parked"])
+})
+
+test("words typed just before a channel is set aside are saved", () => {
+  here(as("maya"))
+  const key = composerKey(CODE, { kind: "room", room: "typing" })
+  drafts.set(key, "typed just before")
+  aside = [as("maya")]
+  here()
+  drafts.flush()
+  expect(disk.get(`kiwi:draft:${key}`)).toContain("typed just before")
+  aside = []
+  here(as("maya"))
 })
 
 test("signing out takes the older words along at once", () => {
