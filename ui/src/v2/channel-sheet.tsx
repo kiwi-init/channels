@@ -17,6 +17,7 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { useUnsavedSections } from "~/v2/unsaved-sections"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
+import { useRoomsUnsaved } from "~/v2/room-drafts"
 import { RoomsPage } from "~/v2/rooms"
 import { RoutingPage } from "~/v2/routing"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
@@ -54,6 +55,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const box = useRef<HTMLDivElement>(null)
   const typed = useRef(false)
   const kept = useUnsavedSections(channel)
+  const roomsKept = useRoomsUnsaved(channel)
   const pickSection = (next: ChannelTab) => {
     if (next === section) return
     typed.current = false
@@ -85,7 +87,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                       <Icon name={icon} size={14} />
                     </span>
                     <span>{t(label)}</span>
-                    {kept.has(id) && (
+                    {(kept.has(id) || (id === "rooms" && roomsKept)) && (
                       <span className="v2-sheet-kept" role="img" aria-label={t("v2.kept.unsaved")} title={t("v2.kept.unsaved")}>
                         <Icon name="edit" size={12} />
                       </span>

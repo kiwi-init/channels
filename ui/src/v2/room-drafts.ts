@@ -1,5 +1,5 @@
-import type { Room } from "~/model"
-import { type Draft, keeper, unsaved } from "~/v2/kept-words"
+import type { Channel, Room } from "~/model"
+import { type Draft, drafts, keeper, unsaved } from "~/v2/kept-words"
 
 export interface NewRoom {
   typed: string
@@ -20,6 +20,12 @@ export const unsavedNewRoom = (draft: NewRoom | undefined): boolean => !!draft &
 
 export const unsavedRooms = (kept: ReadonlyMap<string, Draft>, rooms: readonly Pick<Room, "id" | "name">[]): string[] =>
   rooms.flatMap((r) => (unsaved(kept.get(roomField(r.id)), r.name) ? [r.id] : []))
+
+export function useRoomsUnsaved({ code, rooms, youOwn, youTrusted }: Pick<Channel, "code" | "rooms" | "youOwn" | "youTrusted">): boolean {
+  const half = unsavedNewRoom(newRooms.useIn(code).get(NEW_ROOM))
+  const renamed = unsavedRooms(drafts.useIn(code), rooms).length > 0
+  return (youOwn || !!youTrusted) && (half || renamed)
+}
 
 export async function makeRoom(code: string, { typed, only, picked }: NewRoom, add: () => Promise<string>): Promise<string> {
   const saving = {}
