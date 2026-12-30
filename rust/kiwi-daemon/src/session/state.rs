@@ -585,14 +585,19 @@ impl Session {
             return Ok(None);
         }
         let pool = self.pool.clone();
-        let (turn, saved, late) = match pool.turns.place(self.waits_until()).await {
+        let until = self.waits_until();
+        let (turn, saved, late) = match pool.turns.place(until).await {
             Place::First { turn, saved_before } => (Some(turn), saved_before, false),
             Place::Saved => (None, true, false),
             Place::Late { saved } => (None, saved, true),
             Place::Failed => return Ok(None),
         };
-        if saved && self.let_go(store) {
-            self.cached(store)?;
+        if saved {
+            let load = || match self.let_go(store) {
+                true => self.cached(store),
+                false => Ok(()),
+            };
+            pool.turns.one_by_one(until, load).await?;
             if !self.stale() {
                 return Ok(None);
             }

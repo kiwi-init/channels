@@ -52,6 +52,7 @@ struct Now {
 #[derive(Default)]
 pub(super) struct Turns {
     now: Mutex<Now>,
+    loads: tokio::sync::Mutex<()>,
 }
 
 pub(super) struct Turn {
@@ -129,6 +130,14 @@ impl Turns {
                 }
             }
         }
+    }
+
+    pub(super) async fn one_by_one<T>(&self, until: Instant, load: impl FnOnce() -> T) -> T {
+        let one = timeout_at(until, self.loads.lock()).await;
+        let loaded = load();
+        tokio::task::yield_now().await;
+        drop(one);
+        loaded
     }
 
     pub(super) fn end(&self, turn: Option<Turn>, end: End) -> Option<Turn> {
@@ -248,6 +257,21 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn sessions_load_one_by_one_and_let_others_in_between() {
+        let turns = Turns::default();
+        let loaded = std::cell::Cell::new(0);
+        let load = || loaded.set(loaded.get() + 1);
+        let until = Instant::now() + WAITS;
+        let loads = (0..20).map(|_| turns.one_by_one(until, load));
+        let mut loads = Box::pin(futures_util::future::join_all(loads));
+        let polled = std::future::poll_fn(|cx| Poll::Ready(loads.as_mut().poll(cx).is_pending()));
+        assert!(polled.await);
+        assert_eq!(loaded.get(), 1);
+        loads.await;
+        assert_eq!(loaded.get(), 20);
     }
 
     #[tokio::test(start_paused = true)]
