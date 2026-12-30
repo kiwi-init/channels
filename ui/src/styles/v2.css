@@ -3580,6 +3580,8 @@ button.v2-step-line:hover,
 .v2-index-name {
   grid-area: name;
   min-width: 0;
+  margin-bottom: -8px;
+  padding-bottom: 8px;
   overflow: hidden;
   font: 400 var(--t-index) / 1.1 var(--display);
   letter-spacing: -0.02em;
