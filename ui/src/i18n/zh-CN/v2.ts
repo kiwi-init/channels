@@ -136,7 +136,7 @@ export default {
   "v2.new.half.finish": "完成那个频道",
   "v2.new.half.finishing": "正在完成…",
   "v2.new.half.open": "打开",
-  "v2.new.half.second": "再创建一个",
+  "v2.new.half.another": "再创建一个",
   "v2.join.sent": "已发送加入请求",
   "v2.join.sent.to": "已向 {owner} 发送加入请求",
   "v2.held.too.late": "已来不及撤销：{what}",

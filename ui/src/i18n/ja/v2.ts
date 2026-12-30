@@ -136,7 +136,7 @@ export default {
   "v2.new.half.finish": "そのチャンネルを完了",
   "v2.new.half.finishing": "完了処理中…",
   "v2.new.half.open": "開く",
-  "v2.new.half.second": "もう 1 つ作成",
+  "v2.new.half.another": "もう 1 つ作成",
   "v2.join.sent": "参加リクエストを送信しました",
   "v2.join.sent.to": "参加リクエストを {owner} に送信しました",
   "v2.held.too.late": "もう元に戻せません: {what}",

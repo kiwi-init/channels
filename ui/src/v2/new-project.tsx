@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -7,10 +7,8 @@ import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
-import { relayName } from "~/kit/host-of"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
-import { useStillHere } from "~/kit/still-here"
 import { announce } from "~/kit/toasts"
 import { CommandBox, useJoinCommand } from "~/modals/add-agent"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
@@ -21,6 +19,7 @@ import { notePlace } from "~/live/remote-places"
 import { harnessesOn, lookAt, RemoteFolder, subscribeLooks, useOthers } from "~/v2/remote-folder"
 import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
+import { useMaking, type Half } from "~/v2/make-channel"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
@@ -262,21 +261,6 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   )
 }
 
-interface Half {
-  at: "waiting" | "missing" | "made"
-  code: string
-  relay: string
-}
-
-export function halfMade(app: { channels: App["channels"]; unmade?: App["unmade"] }, title: string, seen: Half | null): Half | null {
-  if (!title) return null
-  const waiting = app.unmade?.find((c) => c.here && c.unanswered && c.title === title)
-  if (waiting) return { at: "waiting", code: waiting.code, relay: relayName(waiting.relay) }
-  if (!seen) return null
-  if (app.channels.some((c) => c.code === seen.code && c.state === "member" && c.title === title)) return { ...seen, at: "made" }
-  return app.unmade?.some((c) => c.code === seen.code && c.title === title) ? { ...seen, at: "missing" } : null
-}
-
 function halfWords({ at, relay }: Half, name: string, asked: boolean): string {
   if (at === "made") return t("v2.new.half.made", { name })
   if (at === "missing") return t("v2.new.half.missing", { name, relay })
@@ -284,6 +268,10 @@ function halfWords({ at, relay }: Half, name: string, asked: boolean): string {
 }
 
 let keptName = ""
+
+function dropKept(name: string): void {
+  if (keptName === name) keptName = ""
+}
 
 export function NewProjectSheet() {
   const go = useGo()
@@ -300,59 +288,27 @@ export function NewProjectSheet() {
     setName(auto)
     setFilled(auto)
   }
-  const [busy, setBusy] = useState<"making" | "finishing" | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
-  const [seen, setSeen] = useState<Half | null>(null)
-  const [asked, setAsked] = useState<string | null>(null)
-  const here = useStillHere()
-  const close = () => !busy && go({ to: "dialog", dialog: null })
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
-  useEscape(true, close, { modal: true })
   const title = name.trim()
   const kits = useKits(pick)
+  const { busy, failed, half, offered, asked, create, submit, here } = useMaking({
+    title,
+    picks: JSON.stringify(pick),
+    ready: !!title && pickReady(pick),
+    app,
+    actions,
+    enter: (code) => {
+      dropKept(name)
+      if (here.current) go({ to: "channel", code })
+      else announce(t("v2.new.made", { name: title }))
+      if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
+      else keepPick(pick)
+    },
+  })
   const ready = !!title && pickReady(pick) && !busy
-  const half = halfMade(app, title, seen)
-  if (half?.at === "waiting" && half.code !== seen?.code) setSeen(half)
-  const enter = (code: string) => {
-    if (keptName === name) keptName = ""
-    if (here.current) go({ to: "channel", code })
-    else announce(t("v2.new.made", { name: title }))
-    if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
-    else keepPick(pick)
-  }
-  const create = async () => {
-    if (!ready) return
-    setFailed(null)
-    setAsked(null)
-    setBusy("making")
-    try {
-      enter(await actions.newChannel(title))
-    } catch (err) {
-      if (!here.current) return announce(t("v2.new.not.made", { name: title, why: plainWhy(err) }), "error")
-      setBusy(null)
-      setFailed(plainWhy(err))
-    }
-  }
-  const finish = async (code: string) => {
-    if (!ready) return
-    setFailed(null)
-    setBusy("finishing")
-    await actions.finishCreating()
-    setAsked(code)
-    setBusy(null)
-  }
-  const opens = ready && half?.at === "made" && asked === half.code ? half.code : null
-  const enterNow = useEffectEvent(enter)
-  useEffect(() => {
-    if (opens) enterNow(opens)
-  }, [opens])
-  const offered = half && half.at !== "missing" ? half : null
-  const submit = () => {
-    if (!offered) return void create()
-    if (offered.at === "waiting") return void finish(offered.code)
-    if (ready) enter(offered.code)
-  }
+  const close = () => !busy && go({ to: "dialog", dialog: null })
+  useEscape(true, close, { modal: true })
   const goLabel = () => {
     if (busy) return t(busy === "making" ? "v2.new.making" : "v2.new.half.finishing")
     if (!offered) return t("v2.new.create")
@@ -365,7 +321,7 @@ export function NewProjectSheet() {
           className="v2-new-form"
           onSubmit={(e) => {
             e.preventDefault()
-            submit()
+            void submit()
           }}
         >
           <div className="v2-new-head">
@@ -396,13 +352,13 @@ export function NewProjectSheet() {
           {failed && <p className="v2-new-failed">{failed}</p>}
           {half && (
             <p className="v2-new-note" role="status">
-              {halfWords(half, title, asked === half.code)}
+              {halfWords(half, title, asked)}
             </p>
           )}
           <footer className="v2-new-foot">
             {offered ? (
               <button type="button" className="v2-new-quiet" disabled={!ready} onClick={() => void create()}>
-                {t("v2.new.half.second")}
+                {t("v2.new.half.another")}
               </button>
             ) : (
               <button type="button" className="v2-new-quiet" disabled={!!busy} onClick={() => go({ to: "dialog", dialog: "join" })}>

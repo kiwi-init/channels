@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { agentCli, handLead, letIn, ownName } from "./drive-app.ts";
+import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import { agentCli, handLead, inviteCode, letIn, ownName } from "./drive-app.ts";
 import { newChannel, writeBlock } from "./perf-ui.ts";
 import { pageErrors } from "./page-errors.ts";
 
@@ -296,33 +297,64 @@ try {
   await listed.waitFor({ timeout: 5000 });
   step(at);
 
-  at = "when the answer to a creation got lost, the form offers to finish that channel, and a second one can still be made";
-  const losesAnswer = async (name: string) => {
+  at = "when the answer to a creation got lost, the form offers to finish that channel, and another one can still be made";
+  const roomIn = (url: string): string => new URL(url).pathname.split("/").at(-2) ?? "";
+  const isCreate = (url: URL): boolean => url.pathname.endsWith("/create");
+  const finishThat = form.getByRole("button", { name: "Finish that one" });
+  const openRoom = async (name: string): Promise<string> => {
+    await form.waitFor({ state: "detached", timeout: 15000 });
+    await page.locator(".v2-bar-title", { hasText: name }).waitFor({ timeout: 15000 });
+    return decodeJoinCode(await inviteCode(page)).roomId;
+  };
+  const losesAnswer = async (name: string): Promise<string> => {
     await sidebar.getByRole("button", { name: "New channel" }).click();
     await form.getByRole("textbox").first().fill(name);
     await form.getByPlaceholder(/code/).fill(data);
+    let room = "";
     await page.route(
-      (url) => url.pathname.endsWith("/create"),
+      isCreate,
       async (route) => {
+        room = roomIn(route.request().url());
         await route.fetch();
         await route.abort();
       },
       { times: 1 },
     );
     await form.getByRole("button", { name: "Create channel" }).click();
-    await form.getByRole("button", { name: "Finish that one" }).waitFor({ timeout: 15000 });
+    await finishThat.waitFor({ timeout: 15000 });
+    return room;
   };
   const LOST = "lost-answer";
-  await losesAnswer(LOST);
-  await form.getByRole("button", { name: "Finish that one" }).click();
-  await page.locator(".v2-bar-title", { hasText: LOST }).waitFor({ timeout: 15000 });
-  const ofLost = sidebar.getByRole("button", { name: LOST, exact: true });
-  await ofLost.waitFor({ timeout: 5000 });
-  if ((await ofLost.count()) !== 1) throw new Error("finishing the channel left two with its name");
+  const lostRoom = await losesAnswer(LOST);
+  await finishThat.click();
+  if ((await openRoom(LOST)) !== lostRoom) throw new Error("finishing opened another channel than the unfinished one");
+  if ((await sidebar.getByRole("button", { name: LOST, exact: true }).count()) !== 1) throw new Error("finishing the channel left two with its name");
   const TWICE = "made-twice";
-  await losesAnswer(TWICE);
-  await form.getByRole("button", { name: "Create a second one" }).click();
-  await page.locator(".v2-bar-title", { hasText: TWICE }).waitFor({ timeout: 15000 });
+  const firstRoom = await losesAnswer(TWICE);
+  const asking = page.waitForRequest((r) => isCreate(new URL(r.url())));
+  await form.getByRole("button", { name: "Create another" }).click();
+  const otherRoom = roomIn((await asking).url());
+  const opened = await openRoom(TWICE);
+  if (opened !== otherRoom || opened === firstRoom) throw new Error("Create another opened the unfinished channel, not the new one");
+  step(at);
+
+  at = "a channel that gets finished after its check failed never opens by typing, only with Open it";
+  const LATE = "late-answer";
+  const lateRoom = await losesAnswer(LATE);
+  const ofLate = (url: URL): boolean => url.pathname.includes(lateRoom);
+  await page.route(ofLate, (route) => route.abort());
+  await finishThat.click();
+  await form.getByText("still hasn't answered").waitFor({ timeout: 15000 });
+  await form.getByRole("textbox").first().fill("something else");
+  await page.unroute(ofLate);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.locator(".v2-side").getByText(LATE, { exact: true }).waitFor({ timeout: 40000 });
+  await form.getByRole("textbox").first().fill(LATE);
+  const openIt = form.getByRole("button", { name: "Open it" });
+  await openIt.waitFor({ timeout: 5000 });
+  if (await page.locator(".v2-bar-title", { hasText: LATE }).count()) throw new Error("typing the name opened the channel");
+  await openIt.click();
+  if ((await openRoom(LATE)) !== lateRoom) throw new Error("Open it opened another channel");
   step(at);
 
   at = "a channel whose creation never reached the relay keeps its key until its owner says twice to delete it";
@@ -337,7 +369,7 @@ try {
   await form.locator(".v2-new-failed").waitFor({ timeout: 15000 });
   await form.getByRole("button", { name: "Finish that one" }).click();
   await form.getByText("still hasn't answered").waitFor({ timeout: 15000 });
-  await form.getByRole("button", { name: "Create a second one" }).waitFor({ timeout: 5000 });
+  await form.getByRole("button", { name: "Create another" }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await page.locator(".v2-side-head").click();
   const again = page.getByRole("button", { name: `Try again to finish ${HALF}` });

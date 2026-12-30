@@ -137,7 +137,7 @@ const words = {
   "v2.new.half.finish": "Finish that one",
   "v2.new.half.finishing": "Finishing…",
   "v2.new.half.open": "Open it",
-  "v2.new.half.second": "Create a second one",
+  "v2.new.half.another": "Create another",
   "v2.join.sent": "Your request to join was sent",
   "v2.join.sent.to": "Your request to join was sent to {owner}",
   "v2.held.too.late": "Too late to undo: {what}",

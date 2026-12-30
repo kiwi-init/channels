@@ -7,7 +7,7 @@ import { retuned } from "~/v2/model-pick"
 import { usableFolder, wholeFolder } from "./folder-pick.tsx"
 import { holdFirstAsk, joinedNow } from "./first-ask.ts"
 import { otherComputers } from "./remote-folder.tsx"
-import { halfMade, nameFromFolder, pickReady, readPick, startOn, whoWords } from "./new-project.tsx"
+import { nameFromFolder, pickReady, readPick, startOn, whoWords } from "./new-project.tsx"
 
 describe("starting a coordinator again remembers what you picked", () => {
   test("the folder, harness, model and effort come back", () => {
@@ -170,31 +170,5 @@ describe("the folder button keeps focus while the system picker is open", () => 
     const src = readFileSync(join(import.meta.dir, "folder-pick.tsx"), "utf8")
     expect(src).toContain("aria-disabled={open || undefined}")
     expect(src).not.toContain("disabled={open}")
-  })
-})
-
-describe("an unfinished channel with the name being typed", () => {
-  const relay = "https://relay.example.com"
-  const plans = { code: "a", title: "plans", relay, here: true }
-  const waiting = { at: "waiting", code: "a", relay: "relay.example.com" } as const
-  const tile = { code: "a", title: "plans", state: "member" as const, unread: 0, needsYou: 0, last: 0 }
-
-  test("is offered while its relay hasn't answered, only under its own name and on this relay", () => {
-    const unmade = [{ ...plans, unanswered: true as const }]
-    expect(halfMade({ channels: [], unmade }, "plans", null)).toEqual(waiting)
-    expect(halfMade({ channels: [], unmade }, "other", null)).toBeNull()
-    expect(halfMade({ channels: [], unmade }, "", null)).toBeNull()
-    expect(halfMade({ channels: [], unmade: [{ ...plans, here: false, unanswered: true }] }, "plans", null)).toBeNull()
-  })
-
-  test("one the relay said it doesn't have is never offered, and is named only when it was offered before", () => {
-    expect(halfMade({ channels: [], unmade: [plans] }, "plans", null)).toBeNull()
-    expect(halfMade({ channels: [], unmade: [plans] }, "plans", waiting)).toEqual({ ...waiting, at: "missing" })
-  })
-
-  test("one finished while the form is open can be opened; another channel with that name isn't mistaken for it", () => {
-    expect(halfMade({ channels: [tile], unmade: [] }, "plans", waiting)).toEqual({ ...waiting, at: "made" })
-    expect(halfMade({ channels: [tile], unmade: [] }, "plans", null)).toBeNull()
-    expect(halfMade({ channels: [{ ...tile, code: "b" }], unmade: [] }, "plans", waiting)).toBeNull()
   })
 })

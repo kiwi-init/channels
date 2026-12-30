@@ -136,7 +136,7 @@ export default {
   "v2.new.half.finish": "Terminar esse",
   "v2.new.half.finishing": "Terminando…",
   "v2.new.half.open": "Abrir",
-  "v2.new.half.second": "Criar um segundo",
+  "v2.new.half.another": "Criar outro",
   "v2.join.sent": "Seu pedido para entrar foi enviado",
   "v2.join.sent.to": "Seu pedido para entrar foi enviado a {owner}",
   "v2.held.too.late": "Tarde demais para desfazer: {what}",

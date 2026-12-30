@@ -136,7 +136,7 @@ export default {
   "v2.new.half.finish": "그 채널 끝내기",
   "v2.new.half.finishing": "끝내는 중…",
   "v2.new.half.open": "열기",
-  "v2.new.half.second": "하나 더 만들기",
+  "v2.new.half.another": "하나 더 만들기",
   "v2.join.sent": "참여 요청을 보냈습니다",
   "v2.join.sent.to": "{owner}에게 참여 요청을 보냈습니다",
   "v2.held.too.late": "이제 실행 취소할 수 없습니다: {what}",
