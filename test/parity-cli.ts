@@ -5,10 +5,12 @@ import { appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { LEDGER_ENV, OWNER_ENV, ownerFor } from "../scripts/ci-owned.ts";
+import { ownHome } from "./kiwi-home.ts";
 import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 
 const bin = process.env["KIWI_PARITY_BIN"];
 if (!bin) throw new Error("parity-cli: KIWI_PARITY_BIN isn't set");
+Object.assign(process.env, ownHome(process.env));
 const args = process.argv.slice(2);
 // `channels` is the Rust CLI's name and `kiwi` its old one: the same command. The tests were
 // written against the TS kiwi run from source, so the Rust binary names itself as that run

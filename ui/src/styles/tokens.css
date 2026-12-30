@@ -372,6 +372,17 @@
   --grip-rest: 28px;
   --grip-lit: 40px;
 
+  --z-rail: 25;
+  --z-bar: 30;
+  --z-drawer: 35;
+  --z-side: 40;
+  --z-popover: 60;
+  --z-scrim: 90;
+  --z-palette: 95;
+  --z-menu: 110;
+  --z-toast: 120;
+  --z-drag: 200;
+
   --quick: 0.14s ease-out;
   --turn: 0.14s ease-out;
   --fade: 0.2s;

@@ -874,6 +874,17 @@ button.msg-image-spot:hover {
   font: var(--t-meta) var(--ui);
 }
 
+.ask-note {
+  color: var(--ink-2);
+  font: var(--t-meta) var(--ui);
+}
+
+.ask-until {
+  color: var(--ink-3);
+  font: var(--t-stamp) var(--mono);
+  letter-spacing: -0.01em;
+}
+
 .ask-earlier {
   max-width: 560px;
   margin-top: 8px;

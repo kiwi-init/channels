@@ -81,6 +81,14 @@ struct Piece {
     to: i64,
 }
 
+struct Read {
+    messages: Vec<Message>,
+    waits: Vec<(i64, i64)>,
+    gone: Option<Range>,
+    to: i64,
+    most: usize,
+}
+
 enum Next {
     Fetch { to: i64, end: i64 },
     Ready,
@@ -280,7 +288,7 @@ impl Session {
         }
     }
 
-    fn open_through(&self) -> i64 {
+    pub(super) fn open_through(&self) -> i64 {
         match &self.base {
             Some(base) => self.behind.whole_from(base.n),
             None if self.partial() => self.log_first().map_or(0, |first| first - 1),
@@ -296,6 +304,11 @@ impl Session {
         d: &Delivery,
         fetches: bool,
     ) -> Older {
+        if !self.unsaved.is_empty()
+            && let Ok(Some(read_to)) = store.cursor_read(&self.home, &self.alias, self.me())
+        {
+            self.unsaved.read_to(read_to.min(since));
+        }
         let end = self.open_through();
         if since >= end {
             self.behind.scans.retain(|(of, _)| of != d);
@@ -315,6 +328,7 @@ impl Session {
         let seen = store
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
+        self.unsaved.seen(&seen);
         let Some(scan) = self.behind.scan(d) else {
             return Older::default();
         };
@@ -322,6 +336,10 @@ impl Session {
         scan.found
             .retain(|m| m.seq > since && !seen.contains(&m.seq) && wants(&me, m, Some(state), d));
         scan.gone = scan.gone.filter(|(_, last)| *last > since);
+        self.take_unsaved(state, d, end);
+        let Some(scan) = self.behind.scan(d) else {
+            return Older::default();
+        };
         let open = scan.to < end;
         let older = Older {
             messages: scan.found.clone(),
@@ -359,7 +377,7 @@ impl Session {
         }
         let ask = Ask {
             to: scan.to,
-            end,
+            end: self.unsaved.next_from(scan.to).unwrap_or(end).min(end),
             chunk: scan.chunk,
         };
         let task = tokio::spawn(fetch_older(
@@ -385,25 +403,73 @@ impl Session {
         if !self.still_fetches(id, d) {
             return Next::Over;
         }
-        let me = self.me().to_string();
-        let read: Vec<Message> = got
+        let messages: Vec<Message> = got
             .opened
             .iter()
             .filter_map(|o| self.reader.older(o))
             .collect();
-        let read: Vec<Message> = read
+        let read = Read {
+            messages,
+            waits: got.waits,
+            gone: got.gone,
+            to: got.to,
+            most: FOUND_KEPT,
+        };
+        self.take_read(state, d, read);
+        let end = self.open_through();
+        self.take_unsaved(state, d, end);
+        let Some(scan) = self.behind.scan(d) else {
+            return Next::Over;
+        };
+        let to = scan.to;
+        if scan.found.is_empty() && scan.gone.is_none() && to < end {
+            let end = self.unsaved.next_from(to).unwrap_or(end).min(end);
+            return Next::Fetch { to, end };
+        }
+        drop(scan.running.take());
+        match scan.found.is_empty() && scan.gone.is_none() && scan.waits.is_empty() {
+            true => Next::Over,
+            false => Next::Ready,
+        }
+    }
+
+    fn take_unsaved(&mut self, state: &ChannelState, d: &Delivery, end: i64) {
+        while let Some(scan) = self.behind.scan(d) {
+            let after = scan.to;
+            if after >= end || !scan.found.is_empty() || scan.gone.is_some() {
+                return;
+            }
+            let Some(part) = self.unsaved.after(after) else {
+                return;
+            };
+            let to = part.to.min(end);
+            let rows = part.rows.iter().filter(|m| m.seq > after && m.seq <= to);
+            let read = Read {
+                messages: rows.map(|m| Message::clone(m)).collect(),
+                waits: vec![],
+                gone: None,
+                to,
+                most: usize::MAX,
+            };
+            self.take_read(state, d, read);
+        }
+    }
+
+    fn take_read(&mut self, state: &ChannelState, d: &Delivery, got: Read) {
+        let me = self.me().to_string();
+        let read: Vec<Message> = got
+            .messages
             .into_iter()
             .filter(|m| self.shown_by(state, m))
             .collect();
-        let end = self.open_through();
         let all = Delivery::default();
         let Some(scan) = self.behind.scan(d) else {
-            return Next::Over;
+            return;
         };
         let mut to = got.to;
         for m in read {
             if wants(&me, &m, Some(state), d) {
-                if scan.found.len() == FOUND_KEPT {
+                if scan.found.len() == got.most {
                     to = m.seq - 1;
                     break;
                 }
@@ -417,14 +483,6 @@ impl Session {
         scan.to = to;
         scan.gone = got.gone;
         scan.standing = standing(state, &me, to);
-        if scan.found.is_empty() && scan.gone.is_none() && to < end {
-            return Next::Fetch { to, end };
-        }
-        drop(scan.running.take());
-        match scan.found.is_empty() && scan.gone.is_none() && scan.waits.is_empty() {
-            true => Next::Over,
-            false => Next::Ready,
-        }
     }
 
     pub(super) fn handed_older(&mut self, store: &Store, gone: Option<Range>) {
@@ -437,6 +495,7 @@ impl Session {
             .ok()
             .flatten()
             .unwrap_or(0);
+        self.unsaved.seen(&seen);
         for (_, scan) in &mut self.behind.scans {
             scan.found
                 .retain(|m| m.seq > read_to && !seen.contains(&m.seq));
@@ -460,6 +519,12 @@ impl Session {
 
     pub(super) fn fetch_next(&mut self, state: &ChannelState, d: &Delivery) {
         let end = self.open_through();
+        let nothing = |s: &mut Session| s.behind.scan(d).is_some_and(|scan| scan.found.is_empty());
+        let empty = nothing(self);
+        self.take_unsaved(state, d, end);
+        if empty && !nothing(self) {
+            self.tell_older();
+        }
         self.fetch_more(state, d, end);
     }
 
@@ -780,7 +845,19 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn unread_messages_another_agent_trimmed_keep_a_session_awake() {
+    async fn two_agents_in_a_channel_hold_each_message_once() {
+        let ch = Channel::chatter(5, &[]).await;
+        let (wren, crow) = (ch.seat(&ch.wren), ch.seat(&ch.crow));
+        for seat in [&wren, &crow] {
+            seat.lock().await.state(&ch.store, 5_000).await.unwrap();
+        }
+        let (wren, crow) = (wren.lock().await, crow.lock().await);
+        let pairs = wren.log.iter().flatten().zip(crow.log.iter().flatten());
+        assert_eq!(pairs.filter(|(a, b)| Arc::ptr_eq(a, b)).count(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_session_that_rests_keeps_the_unread_messages_another_agent_trimmed() {
         let ch = Channel::chatter(700, &[11]).await;
         let wren = ch.seat(&ch.wren);
         assert_eq!(seqs(&ch.look(&wren, &for_me()).await), [11]);
@@ -790,17 +867,173 @@ pub(crate) mod tests {
         let n = ch.trimmed().await;
         assert!(n > 11);
         ch.kept.lock().unwrap().oldest = n;
-        assert!(!ch.rests(&wren).await);
+        let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table("ALTER TABLE log_base RENAME TO away");
+        assert!(!ch.rests(&wren).await, "nobody knows what the disk has");
+        table("ALTER TABLE away RENAME TO log_base");
+        assert!(ch.rests(&wren).await && !wren.lock().await.has_read());
+        table("ALTER TABLE cursors RENAME TO away");
+        let counted = wren.lock().await.unread_count(&ch.store, 5_000).await;
+        assert_eq!(counted.unwrap().0, 0);
+        table("ALTER TABLE away RENAME TO cursors");
         let u = ch.look(&wren, &for_me()).await;
-        assert_eq!(seqs(&u), [11]);
-        ch.take(&wren, &u, None).await;
-        assert!(
-            !ch.rests(&wren).await,
-            "it has not read what was for others"
-        );
-        let u = ch.look(&wren, &Delivery::default()).await;
+        assert_eq!((seqs(&u), u.open), (vec![11], false));
         ch.take(&wren, &u, None).await;
         assert!(ch.rests_in_the_end(&wren).await);
+        let u = ch.look(&wren, &Delivery::default()).await;
+        assert_eq!(seqs(&u), (12..=850).collect::<Vec<_>>());
+        ch.take(&wren, &u, None).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+        assert!(
+            ch.look(&wren, &Delivery::default())
+                .await
+                .messages
+                .is_empty()
+        );
+        assert_eq!(wren.lock().await.unsaved.len(), 0);
+    }
+
+    impl Channel {
+        fn says(&self, upto: i64) {
+            let from = self.kept.lock().unwrap().envs.len() as i64 + 1;
+            let more = (from..=upto).map(|seq| envelope(&self.ash, &self.key, seq, "said more"));
+            self.kept.lock().unwrap().envs.extend(more);
+        }
+
+        async fn moves_on(&self, upto: i64) -> i64 {
+            self.says(upto);
+            self.trimmed().await
+        }
+
+        async fn reads_all(&self, seat: &Mutex<Session>) -> Vec<i64> {
+            let all = Delivery::default();
+            let mut got = vec![];
+            loop {
+                let u = self.once(seat, &all, |u| u.has_news() || !u.open).await;
+                if !u.has_news() {
+                    return got;
+                }
+                assert!(seqs(&u).is_sorted());
+                got.extend(seqs(&u));
+                self.take(seat, &u, None).await;
+            }
+        }
+
+        async fn sleeps(&self, seat: &Mutex<Session>) {
+            seat.lock().await.state(&self.store, 5_000).await.unwrap();
+            assert!(self.rests_in_the_end(seat).await);
+        }
+    }
+
+    fn newest_first(got: &[i64], base: i64, last: i64) {
+        let (new, older): (Vec<i64>, Vec<i64>) = got.iter().partition(|seq| **seq > base);
+        assert_eq!(older, (11..=base).collect::<Vec<_>>());
+        assert_eq!(new, (base + 1..=last).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_others_moved_the_base_on() {
+        for (sent, kept, dropped) in [(1_000, (0, 500), 500), (1_300, (200, 1_000), 0)] {
+            let ch = Channel::chatter(sent, &[]).await;
+            let wren = ch.seat(&ch.wren);
+            ch.sleeps(&wren).await;
+            let base = ch.moves_on(sent + 900).await;
+            assert_eq!(base, 1_500);
+            {
+                let mut relay = ch.kept.lock().unwrap();
+                relay.oldest = dropped + 1;
+                relay.reads.clear();
+            }
+            newest_first(&ch.reads_all(&wren).await, base, sent + 900);
+            assert_eq!(ch.cursor(), sent + 900);
+            let reads = std::mem::take(&mut ch.kept.lock().unwrap().reads);
+            let here = kept.0..kept.1;
+            assert!(reads.iter().all(|(since, _)| !here.contains(since)));
+        }
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_two_rests() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        ch.sleeps(&wren).await;
+        ch.moves_on(1_900).await;
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let base = ch.moves_on(2_800).await;
+        assert!(ch.rests_in_the_end(&wren).await);
+        assert_eq!(wren.lock().await.unsaved.len(), 490 + 400);
+        newest_first(&ch.reads_all(&wren).await, base, 2_800);
+        assert_eq!(ch.cursor(), 2_800);
+    }
+
+    #[tokio::test]
+    async fn a_kept_message_shown_ahead_of_the_cursor_does_not_come_again() {
+        let ch = Channel::chatter(700, &[12]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        let base = ch.moves_on(850).await;
+        ch.kept.lock().unwrap().oldest = base;
+        assert!(ch.rests(&wren).await);
+        let u = ch.look(&wren, &for_me()).await;
+        assert_eq!(seqs(&u), [12]);
+        ch.take(&wren, &u, None).await;
+        assert_eq!(ch.cursor(), 10);
+        let mut got = ch.reads_all(&wren).await;
+        got.sort();
+        let left: Vec<i64> = (11..=850).filter(|seq| *seq != 12).collect();
+        assert_eq!(got, left);
+    }
+
+    #[tokio::test]
+    async fn a_saved_message_nobody_can_read_back_keeps_a_session_awake() {
+        let ch = Channel::chatter(700, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+        assert!(ch.moves_on(850).await < 600);
+        let table = |sql: &str| ch.store.with(|db| db.execute_batch(sql)).unwrap();
+        table("CREATE TABLE was AS SELECT msg FROM log WHERE seq = 600");
+        for damaged in ["'{}'", "'{'", "(SELECT msg FROM log WHERE seq = 601)"] {
+            table(&format!("UPDATE log SET msg = {damaged} WHERE seq = 600"));
+            assert!(!ch.rests(&wren).await, "{damaged}");
+        }
+        assert!(seqs(&ch.look(&wren, &Delivery::default()).await).contains(&600));
+        table(
+            r#"UPDATE log SET msg = (SELECT replace(msg, 'said', '\ud83d said') FROM was) WHERE seq = 600"#,
+        );
+        assert!(ch.rests_in_the_end(&wren).await);
+        let u = ch.look(&wren, &Delivery::default()).await;
+        let half = u.messages.iter().find(|m| m.seq == 600);
+        assert_eq!(half.unwrap().body, "\u{fffd} said 600");
+    }
+
+    #[tokio::test]
+    async fn a_session_with_too_many_unread_messages_to_keep_stays_awake() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let wren = ch.seat(&ch.wren);
+        ch.sleeps(&wren).await;
+        for (upto, rests) in [(1_800, true), (2_600, false)] {
+            ch.says(upto);
+            if !rests {
+                ch.kept.lock().unwrap().oldest = 501;
+            }
+            wren.lock().await.state(&ch.store, 5_000).await.unwrap();
+            assert_eq!(ch.rests(&wren).await, rests, "{upto}");
+        }
+        let here = wren.lock().await.open_through();
+        newest_first(&ch.reads_all(&wren).await, here, 2_600);
+        assert!(ch.rests_in_the_end(&wren).await);
+    }
+
+    #[tokio::test]
+    async fn unread_messages_arrive_once_and_in_order_after_a_rest_and_a_restart() {
+        let ch = Channel::chatter(1_000, &[]).await;
+        let before = ch.seat(&ch.wren);
+        ch.sleeps(&before).await;
+        let base = ch.moves_on(1_900).await;
+        drop(before);
+        let after = ch.seat(&ch.wren);
+        newest_first(&ch.reads_all(&after).await, base, 1_900);
+        assert_eq!(ch.cursor(), 1_900);
     }
 
     #[tokio::test]
@@ -992,14 +1225,51 @@ pub(crate) mod tests {
                 got.extend(seqs(&u));
                 ch.take(&wren, &u, None).await;
             }
-            assert_eq!(got, (11..=550).collect::<Vec<_>>());
+            assert_eq!(got, (11..=500).collect::<Vec<_>>());
         }
+    }
+
+    #[tokio::test]
+    async fn agents_that_trim_at_different_times_still_share_one_state() {
+        let ch = Channel::chatter(790, &[]).await;
+        let say = |upto: i64| {
+            let mut kept = ch.kept.lock().unwrap();
+            let from = kept.envs.len() as i64 + 1;
+            let more = (from..=upto).map(|s| envelope(&ch.ash, &ch.key, s, &format!("said {s}")));
+            kept.envs.extend(more.collect::<Vec<_>>());
+        };
+        let (early, late) = (ch.seat(&ch.wren), ch.seat(&ch.crow));
+        let mut early = early.lock().await;
+        let mut late = late.lock().await;
+        early.state(&ch.store, 5_000).await.unwrap();
+        late.state(&ch.store, 5_000).await.unwrap();
+        say(810);
+        early.look_again();
+        early.state(&ch.store, 5_000).await.unwrap();
+        assert_eq!(early.base.as_ref().unwrap().n, 500);
+        assert!(late.base.is_none());
+        say(1_250);
+        late.look_again();
+        late.state(&ch.store, 5_000).await.unwrap();
+        say(1_310);
+        let mut states = vec![];
+        for s in [&mut early, &mut late] {
+            s.look_again();
+            s.state(&ch.store, 5_000).await.unwrap();
+            states.push(s.state(&ch.store, 5_000).await.unwrap().state);
+        }
+        assert_eq!(early.base.as_ref().unwrap().n, 1_000);
+        assert!(Arc::ptr_eq(
+            early.kept.as_ref().unwrap(),
+            late.kept.as_ref().unwrap()
+        ));
+        assert!(states[0] == states[1]);
     }
 
     #[tokio::test]
     async fn a_scan_goes_on_past_a_chunk_with_nothing_for_the_agent() {
         let ch = Channel::chatter(850, &[500]).await;
-        assert_eq!(ch.trimmed().await, 550);
+        assert_eq!(ch.trimmed().await, 500);
         let wren = ch.seat(&ch.wren);
         assert!(ch.look(&wren, &for_me()).await.messages.is_empty());
         let u = ch.once(&wren, &for_me(), |u| u.has_news()).await;
@@ -1030,14 +1300,14 @@ pub(crate) mod tests {
         ch.trimmed().await;
         let wren = ch.seat(&ch.wren);
         let all = Delivery::default();
-        let u = ch.once(&wren, &all, |u| u.messages.len() > 300).await;
-        assert_eq!(u.messages.len(), FOUND_KEPT + 300);
+        let u = ch.once(&wren, &all, |u| u.messages.len() > 350).await;
+        assert_eq!(u.messages.len(), FOUND_KEPT + 350);
         ch.take(&wren, &u, Some(50)).await;
         assert_eq!(ch.cursor(), 50);
         let mut got = vec![];
         while ch.cursor() < 850 {
             let u = ch.once(&wren, &all, |u| u.has_news() || !u.open).await;
-            assert!(u.messages.len() <= FOUND_KEPT + 300);
+            assert!(u.messages.len() <= FOUND_KEPT + 350);
             got.extend(seqs(&u));
             ch.take(&wren, &u, None).await;
         }
@@ -1175,7 +1445,7 @@ pub(crate) mod tests {
             s.state(&ch.store, 5_000).await.unwrap();
             kiwi_core::base_wire::to_wire(s.base.as_ref().unwrap())
         };
-        ch.kept.lock().unwrap().envs.truncate(550);
+        ch.kept.lock().unwrap().envs.truncate(500);
         ch.store
             .with(|db| db.execute_batch("DELETE FROM log; DELETE FROM log_base"))
             .unwrap();
@@ -1198,7 +1468,7 @@ pub(crate) mod tests {
         ch.trimmed().await;
         let wren = ch.seat(&ch.wren);
         let count = wren.lock().await.unread_count(&ch.store, 5_000).await;
-        assert_eq!(count.unwrap(), (300, true));
+        assert_eq!(count.unwrap(), (350, true));
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(ch.kept.lock().unwrap().reads.is_empty());
     }

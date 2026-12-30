@@ -6,6 +6,7 @@ import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedView, type PhoneView } from "@kiwi/secrets/secrets.ts"
 import { useUpdate } from "@kiwi/app/update.ts"
+import { clearUsage } from "~/usage/store"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { deviceNews } from "~/live/devices"
@@ -58,22 +59,28 @@ export const enrollAsk = (() => {
     for (const l of listeners) l()
   }
   let polling: Promise<void> | null = null
+  let version = 0
   const poll = async () => {
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
+    const mine = version
     if (!b?.enrollPoll) {
       if (b) enrollTrouble.set(t("live.account.cant.approve"))
       return
     }
     try {
-      set(await b.enrollPoll())
+      const next = await b.enrollPoll()
+      if (mine !== version) return
+      set(next)
       enrollTrouble.set(null)
     } catch (err) {
+      if (mine !== version) return
       // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile.
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
+    if (mine !== version) return
     timer = setTimeout(() => void check(), value?.stage === "waiting" ? ENROLL_WAIT_MS : pageHidden() ? ENROLL_HIDDEN_MS : ENROLL_POLL_MS)
   }
   let next: Promise<void> | null = null
@@ -89,6 +96,13 @@ export const enrollAsk = (() => {
   return {
     get: () => value,
     check,
+    clear: () => {
+      version++
+      if (timer) clearTimeout(timer)
+      timer = null
+      set(null)
+      enrollTrouble.set(null)
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -129,6 +143,11 @@ export const devices = (() => {
   return {
     get: () => value,
     load,
+    clear: () => {
+      value = null
+      shown = ++asked
+      for (const l of listeners) l()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -161,6 +180,7 @@ export async function refreshGithub(still: () => boolean = () => true): Promise<
   const b = bridge()
   if (!b) {
     github.set(null)
+    relayMissed.set(false)
     return githubGate.set("off")
   }
   listenForCodes()
@@ -168,7 +188,29 @@ export async function refreshGithub(still: () => boolean = () => true): Promise<
   if (!still()) return
   github.set(s.account ? { login: s.account.login } : null)
   if (s.unreachable) return relayMissed.set(true)
+  relayMissed.set(false)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
+}
+
+export async function signedOut(): Promise<void> {
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
+  relayMissed.set(false)
+  devices.clear()
+  deviceNews.set(null)
+  enrollAsk.clear()
+  clearUsage()
+  if (githubGate.get() === "signed-in" || githubGate.get() === "needed") {
+    githubGate.set("needed")
+    return
+  }
+  try {
+    await refreshGithub()
+  } catch {
+    // The app may not answer just after sign-out: the gate stays as it was, and the next ask tries again.
+    relayMissed.set(true)
+  }
 }
 
 async function askGate(): Promise<boolean> {
@@ -193,13 +235,21 @@ export function useGithubSignIn(): GithubSignIn | null {
   useEffect(() => {
     const asking = keepAsking(askGate)
     gateAsking = asking
+    const gone = () => {
+      github.set(null)
+      githubCode.set(null)
+      githubBusy.set(null)
+      githubGate.set("needed")
+    }
     asking.now()
     window.addEventListener("focus", asking.now)
     window.addEventListener("online", asking.now)
+    window.addEventListener("mc:sign-in-gone", gone)
     return () => {
       asking.stop()
       window.removeEventListener("focus", asking.now)
       window.removeEventListener("online", asking.now)
+      window.removeEventListener("mc:sign-in-gone", gone)
     }
   }, [])
   return useMemo((): GithubSignIn | null => {

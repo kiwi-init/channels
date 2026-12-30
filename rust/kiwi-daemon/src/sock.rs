@@ -389,6 +389,12 @@ async fn handle(
         "unpair" => crate::pairing::unpair_here(shared.home.clone())
             .await
             .map(|()| Map::new()),
+        "remote" => match p.get("on").and_then(Value::as_bool) {
+            Some(on) => crate::remote::set(shared, on)
+                .await
+                .map(|()| obj(crate::remote::status(shared))),
+            None => Ok(obj(crate::remote::status(shared))),
+        },
         "cmd" => return Some(cmd(shared, id, p).await),
         "hook" => {
             let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone())

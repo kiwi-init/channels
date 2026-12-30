@@ -5,6 +5,7 @@
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
 import type { TurnAnswer, TurnAsk, TurnPayload, TurnReach, TurnSend, TurnsAnswer } from "@kiwi/core/lead-turns.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
+import type { RemoteFolders, RemoteHere, RemotePlaces, RemoteRefusal } from "@kiwi/core/remote-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
@@ -415,7 +416,7 @@ export interface MachineView {
   online: boolean | null;
 }
 
-export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
+export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" | RemoteRefusal };
 
 export type Haptic = "alignment" | "levelChange" | "generic";
 
@@ -569,6 +570,12 @@ export interface KiwiBridge {
   harnesses(): Promise<HarnessRow[]>;
   machines(): Promise<MachineView[]>;
   settingsOn(machinePk: string): Promise<FromMachine<ComputerSettings>>;
+  /** Whether your other computers may start agents on this one; pass a value to change it. */
+  remoteHere(on?: boolean): Promise<RemoteHere>;
+  placesOn(machinePk: string): Promise<FromMachine<RemotePlaces>>;
+  foldersOn(machinePk: string, folder: string): Promise<FromMachine<RemoteFolders>>;
+  startAgentOn(machinePk: string, start: AgentStart): Promise<FromMachine<{ handle: string }>>;
+  stopAgentOn(machinePk: string, stop: AgentStop): Promise<FromMachine<AgentStopped>>;
 }
 
 export interface MeaningAsk {

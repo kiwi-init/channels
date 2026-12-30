@@ -26,8 +26,9 @@ use kiwi_core::state::landing_steps::{
     step_observations, unnoted,
 };
 use kiwi_core::state::places::{
-    ThreadAsk, ThreadChoice, choose_thread, dm_place, in_general, leads_task_of, long_for_general,
-    place_from_key, place_key, summarize, tasks_awaiting_people, thread_members, went_to,
+    Outgoing, ThreadAsk, ThreadChoice, choose_thread, dm_place, in_general, leads_task_of,
+    long_for_general, not_direct, place_from_key, place_key, replied_at, summarize,
+    tasks_awaiting_people, thread_members, went_to,
 };
 use kiwi_core::state::reset::{ResetEv, no_reviewer, reset_line, reset_refusal};
 use kiwi_core::state::rooms::{find_room, no_room, room_name};
@@ -343,6 +344,9 @@ fn choice_json(c: &Result<ThreadChoice, String>) -> (Value, Value) {
             }
             if c.undm {
                 m.insert("undm".into(), json!(true));
+            }
+            if let Some(x) = c.about {
+                m.insert("about".into(), json!(x));
             }
             (Value::Object(m), json!(went_to(c)))
         }
@@ -1182,6 +1186,12 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
                 },
                 ThreadAsk {
                     body,
+                    dm: Some(dm),
+                    direct: true,
+                    ..Default::default()
+                },
+                ThreadAsk {
+                    body,
                     task: Some(5),
                     room: Some("r"),
                     ..Default::default()
@@ -1204,6 +1214,62 @@ fn state_facts(st: &ChannelState, now: i64, want: &Value, d: &mut Diffs, at: &st
         }
     }
     eq("choose", json!(chosen));
+    let mut said: Vec<i64> = st.place_of.keys().copied().collect();
+    said.drain(..said.len().saturating_sub(2));
+    said.push(987654);
+    let mut replied = Vec::new();
+    let mut direct = Vec::new();
+    for me in names.iter().take(2) {
+        replied.extend(said.iter().map(|seq| replied_at(st, me, *seq)));
+        for name in names.iter().take(2) {
+            let to = [name.to_string()];
+            let dm = Outgoing {
+                to: Some(&to),
+                dm: true,
+                ..Default::default()
+            };
+            let mut asked: Vec<Outgoing> = said
+                .iter()
+                .map(|re| Outgoing {
+                    re: std::slice::from_ref(re),
+                    ..dm
+                })
+                .collect();
+            asked.extend([
+                Outgoing {
+                    re: &said[..said.len() - 1],
+                    ..dm
+                },
+                dm,
+                Outgoing { dm: false, ..dm },
+                Outgoing {
+                    task: Some(5),
+                    ..dm
+                },
+                Outgoing {
+                    room: Some("r"),
+                    ..dm
+                },
+                Outgoing { to: None, ..dm },
+            ]);
+            direct.extend(asked.iter().map(|m| not_direct(st, me, name, m)));
+        }
+    }
+    let mut answering = Vec::new();
+    for me in &names {
+        for direct in [false, true] {
+            let a = ThreadAsk {
+                dm: Some(dm),
+                direct,
+                reply: true,
+                ..Default::default()
+            };
+            answering.push(choice_json(&choose_thread(st, me, &a)).0);
+        }
+    }
+    eq("answering", json!(answering));
+    eq("replied", json!(replied));
+    eq("direct", json!(direct));
     eq(
         "long",
         json!(

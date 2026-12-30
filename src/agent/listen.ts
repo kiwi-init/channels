@@ -122,7 +122,7 @@ export class SessionListen extends SessionState {
           case "Unread":
             if (!this.ch.unopened.has(ev.envelope.seq)) return Effect.void;
             waiting.add(ev.envelope.seq);
-            return oneAtATime.withPermit(Effect.asVoid(this.noteWaiting()));
+            return oneAtATime.withPermit(Effect.asVoid(this.saveHeard(ev.envelope.seq)));
           case "Roster":
             this.postingChecked = false;
             return aside(Effect.andThen(this.members(true), this.chores()));

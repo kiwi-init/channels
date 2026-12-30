@@ -308,7 +308,7 @@ pub enum Noun {
 pub struct Send {
     /// The text (stdin when left out)
     pub text: Option<String>,
-    /// Where it goes: #general, T7, @name, #123 or names, role:x, all
+    /// Where it goes: #general, T7, @name, #123 or names, role:x, all. Between agents, a message to @name about a task goes to the task's thread, where the whole channel can read it, also when the task came from a request in a private room
     #[arg(long, value_name = "WHERE")]
     pub to: Option<String>,
     /// In a thread: the message number it answers (#N, or several: 4,9)
@@ -376,7 +376,7 @@ pub struct Send {
     /// Post to the main conversation, not a task's thread
     #[arg(long)]
     pub main: bool,
-    /// A direct message to one other member, by name
+    /// A message for one other member, by name, kept out of the main conversation and the tasks' threads (--to @name can go to one). It is not secret: other members can read it in the log
     #[arg(long, value_name = "NAME")]
     pub dm: Option<String>,
     /// With --human: a browser link a person finishes, https with no user name or password
@@ -1340,6 +1340,8 @@ pub enum MeCmd {
     },
     /// Stop taking asks from your app
     Unpair,
+    /// Let your other computers start agents here: on, off, status
+    Remote { state: Option<String> },
 }
 
 // ---------- hooks, doctor, daemon, update ----------

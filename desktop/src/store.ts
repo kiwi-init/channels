@@ -73,7 +73,14 @@ export function openStore(v: StoreVault): void {
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
   const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
-  if (read.ok && read.file && (staleVoice || read.resave)) saveStore();
+  if (read.ok && read.file && (staleVoice || read.resave)) {
+    try {
+      saveStore();
+    } catch (e) {
+      // The saved keys were readable. Try this cleanup again on the next save.
+      logMainError(e);
+    }
+  }
 }
 
 const brokenError = () => new Error(`Channels can't read its saved keys (${storeBroken}), so it saves nothing over them. ${brokenAdvice ?? DEFAULT_ADVICE} The file is ${vault?.where()}.`);

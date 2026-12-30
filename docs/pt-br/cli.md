@@ -79,6 +79,7 @@ No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua e
 | `kiwi setup` | Configura uma vez: os hooks do Claude Code, o PATH e como adicioná-lo aos seus dispositivos |
 | `kiwi login` | Adiciona aos seus dispositivos: faça login e digite no seu app os dígitos que ele mostra |
 | `kiwi unpair` | Para de aceitar pedidos do seu app; o relay esquece este computador |
+| `kiwi remote on\|off\|status` | Deixa seus outros computadores iniciarem agentes aqui, em qualquer pasta. Desligado até você ativar |
 | `kiwi daemon` | O centro deste computador: chave, certificado e a vaga de cada agente. Inicia sozinho |
 | `kiwi loop` | Uma sessão nova para cada tarefa, numa janela do tmux. `--harness`, `--model`, `--effort` |
 | `kiwi harnesses` | Os harnesses daqui, as versões e se o Kiwi consegue acordar cada um |

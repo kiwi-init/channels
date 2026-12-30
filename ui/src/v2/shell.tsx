@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-later"
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
@@ -91,7 +92,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
+  const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isLeadChat(nav.where)
@@ -135,6 +136,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const nicks = useNicknames()
   useWindowTitle(windowTitle([thread ? wordsPlain(thread.title, nicks) : typeof crumb === "string" ? crumb : null, channel?.title], BASE_TITLE))
   useMenuKeys(side)
+  const remove = app.actions.deleteMessage
+  useEffect(() => {
+    deleteWithUndo(remove)
+    return () => deleteWithUndo(null)
+  }, [remove])
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
@@ -204,11 +210,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     ) : view ? (
                       <PageView channel={channel} view={view} />
                     ) : thread ? (
-                      <ThreadView channel={channel} task={thread} jump={find.jump} />
+                      <ThreadView channel={channel} task={thread} jump={activeJump} />
                     ) : place ? (
-                      <PlaceView channel={channel} jump={find.jump} />
+                      <PlaceView channel={channel} jump={activeJump} />
                     ) : (
-                      <LeadView channel={channel} jump={find.jump} />
+                      <LeadView channel={channel} jump={activeJump} />
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>
@@ -340,9 +346,18 @@ function ColumnGrip({
   onKeep: (size: ColumnSize) => void
   onFold?: (() => void) | undefined
 }) {
-  const [held, setHeld] = useState<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const drag = useRef<{ x: number; from: ColumnSize; icons: boolean; body: HTMLElement | null } | null>(null)
+  const [held, setHeld] = useState<{ icons: boolean } | null>(null)
   const show = (body: HTMLElement | null, to: ColumnSize) => body?.style.setProperty("--rail-w", `${shownWidth(to, limits)}px`)
   const drawn = (to: ColumnSize): ColumnSize => (onFold && to.icons ? { icons: false, width: limits.min } : to)
+  const cancel = () => {
+    const g = drag.current
+    if (!g) return
+    drag.current = null
+    show(g.body, g.from)
+    onLive(null)
+    setHeld(null)
+  }
   useEffect(() => () => onLive(null), [onLive])
   const narrowest = onFold ? limits.min : limits.icons
   return (
@@ -358,37 +373,39 @@ function ColumnGrip({
       aria-valuetext={size.icons ? t("v2.icons.only") : undefined}
       tabIndex={0}
       onPointerDown={(e) => {
+        if (e.button !== 0) return
         holdStill(e)
-        setHeld({ x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") })
+        drag.current = { x: e.clientX, from: size, icons: size.icons, body: e.currentTarget.closest<HTMLElement>(".v2-body") }
+        setHeld({ icons: size.icons })
       }}
       onPointerMove={(e) => {
-        if (!held) return
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
-        if (to.icons !== held.icons) {
+        const g = drag.current
+        if (!g) return
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
+        if (to.icons !== g.icons) {
           haptic("alignment")
-          setHeld({ ...held, icons: to.icons })
+          g.icons = to.icons
+          setHeld({ icons: to.icons })
           if (!onFold) onLive(to)
         }
-        show(held.body, drawn(to))
+        show(g.body, drawn(to))
       }}
       onPointerUp={(e) => {
-        if (!held) return
+        const g = drag.current
+        if (!g) return
+        drag.current = null
         setHeld(null)
         onLive(null)
-        const to = dragColumn(held.from, held.x - e.clientX, limits)
+        const to = dragColumn(g.from, g.x - e.clientX, limits)
         if (onFold && to.icons) {
-          show(held.body, held.from)
+          show(g.body, g.from)
           return onFold()
         }
-        show(held.body, to)
-        if (to !== held.from) onKeep(to)
+        show(g.body, to)
+        if (to !== g.from) onKeep(to)
       }}
-      onPointerCancel={() => {
-        if (!held) return
-        show(held.body, held.from)
-        onLive(null)
-        setHeld(null)
-      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onDoubleClick={() => onKeep({ icons: false, width: size.icons ? size.width : limits.start })}
       onKeyDown={(e) => {
         const next = onFold ? gripKey(e.key, size.width, limits) : columnKey(e.key, size, limits)
@@ -803,19 +820,28 @@ function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder
   return (
     <Canvas>
       <AgentSession key={`${channel.code}:${person.name}`} channel={channel} person={person} name={shown(person)} said={said}>
-        <Conversation channel={channel} jump={jump} keep={keep} also={also} quiet flat gap={AgentGap} deck={deck} placeholder={placeholder} />
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          also={also}
+          quiet
+          flat
+          gap={AgentGap}
+          deck={(draft) => (
+            <>
+              {deck?.(draft)}
+              <p className="v2-readers">{t("chat.feed.notes.dm.everyone", { name: nickname(channel, person.name) })}</p>
+            </>
+          )}
+          placeholder={placeholder}
+        />
       </AgentSession>
     </Canvas>
   )
 }
 
 export function LeadView({ channel, jump }: { channel: Channel; jump: Jump | null }) {
-  const { app } = useApp()
-  const remove = app.actions.deleteMessage
-  useEffect(() => {
-    deleteWithUndo(remove)
-    return () => deleteWithUndo(null)
-  }, [remove])
   const seat = coordinatorSeat(channel)
   useFirstAsk(channel, seat.kind === "filled")
   const direct = useMemo(() => leadDirect({ lead: channel.lead, people: channel.people }), [channel.lead, channel.people])
@@ -890,7 +916,7 @@ function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | un
   return nav.tab === "chat" ? agentAt(channel, nav.where) : undefined
 }
 
-function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
+export function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
   const people = channel.people
   const seen = channel.directs.find((d) => d.with === person.name)?.asideSeen
   const general = channel.rooms.find((r) => r.id === GENERAL.room)?.seen
@@ -940,7 +966,7 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       e.stopImmediatePropagation()
       keyRan("jump")

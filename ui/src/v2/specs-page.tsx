@@ -3,6 +3,7 @@ import "~/styles/specs.css"
 
 import { useCallback, useState, type CSSProperties } from "react"
 
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { Failed, failure, type Failure } from "~/kit/failed"
@@ -171,6 +172,7 @@ function InlineNewSpec({ channel, onClose }: { channel: Channel; onClose: () => 
         void submit()
       }}
       onKeyDown={(e) => {
+        if (composing(e)) return
         if (e.key === "Escape" && !busy) {
           e.preventDefault()
           onClose()

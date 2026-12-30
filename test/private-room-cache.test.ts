@@ -338,7 +338,7 @@ for (const why of ["older rules", "outgrown", "poisoned", "holed", "plain"])
       outgrown: { skipped: true, folded: 1 },
       poisoned: { rejected: [[1, "wren isn't a member"]] },
     };
-    if (why === "holed") changeCache(s.roomId, { kind: "dropBase" });
+    if (why === "holed") changeCache(s.roomId, { kind: "dropWrong", wrong: () => true });
     else writeFileSync(cacheFile(".base"), JSON.stringify({ ...kept.base, ...bad[why] }));
     writeFileSync(cacheFile(".form"), [cacheFile(), cacheFile(".base")].map((f) => (existsSync(f) ? statSync(f).size : "-")).join(":"));
     serveFrom(short);
@@ -543,7 +543,7 @@ test("nothing an older version saved just before a change is lost", async () => 
     { kind: "merge", messages: rows },
     { kind: "trim", base },
     { kind: "keepBase", base },
-    { kind: "dropBase" },
+    { kind: "dropWrong", wrong: () => true },
     null,
   ];
   for (const change of changes)
