@@ -6,9 +6,10 @@ use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::session::http::{Url, connects};
 use crate::session::people::{
-    Keys, Leaving, PRIVATE_LEFT, RelayHas, forget_member, identity_dir, keys_in, owner_cant_leave,
-    set_aside,
+    Keys, Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
+    owner_cant_leave, set_aside,
 };
+use crate::session::relay_api::noting_gone;
 use crate::session::send::{Post, SendError};
 use crate::session::{self, state::Session};
 use crate::store::now_ms;
@@ -132,7 +133,7 @@ pub async fn stream_cmd(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Opti
     if let Some(e) = crate::sock::held_away_refusal(shared.home.clone(), c).await {
         return Some(Err(fail(e)));
     }
-    let left = Box::pin(leave(shared, c, Some(f))).await;
+    let left = noting_gone(Box::pin(leave(shared, c, Some(f)))).await;
     Some(crate::sock::gone_text(shared, c, left).await)
 }
 
@@ -200,8 +201,14 @@ impl Forgotten {
     }
 }
 
-fn forget_here(shared: &Shared, alias: &str, me: &str, room: &str) -> Result<Forgotten, Failure> {
-    let deleted = forget_member(&shared.home, &shared.store, alias, me);
+fn forget_here(
+    shared: &Shared,
+    alias: &str,
+    me: &str,
+    seat: &SeatKey,
+) -> Result<Forgotten, Failure> {
+    let room = seat.room.as_str();
+    let deleted = forget_member(&shared.home, &shared.store, alias, me, seat);
     if let Err(e) = &deleted
         && keys_in(&shared.home, room).names.iter().any(|n| n == me)
     {
@@ -250,6 +257,11 @@ async fn gone_for_good(
                     "the relay at {at} answers, but it doesn't have this channel"
                 ));
             }
+            RelayHas::Errors(why) => {
+                return Err(fail(format!(
+                    "the relay at {at} answers with errors ({why}), so the channel may still be there and nothing was changed: try again later"
+                )));
+            }
             RelayHas::Away(why) if last => {
                 return Ok(format!("no relay answers at {at} ({why})"));
             }
@@ -263,6 +275,13 @@ async fn gone_for_good(
             RelayHas::Away(_) => {}
         }
         tokio::time::sleep_until(end.min(Instant::now() + BETWEEN_TRIES)).await;
+    }
+}
+
+fn seat_key(s: &Session) -> SeatKey {
+    SeatKey {
+        room: s.access.room.clone(),
+        pk: s.access.id.pk.clone(),
     }
 }
 
@@ -294,7 +313,8 @@ async fn owner_sets_aside(shared: &Arc<Shared>, s: &mut Session, f: &Frames, ali
         () = f.closed() => return Err(fail("stopped, so nothing was changed")),
     };
     run_here()?;
-    let name = set_aside(&shared.home, alias).map_err(fail)?;
+    let owner = seat_key(s);
+    let name = set_aside(&shared.home, alias, &owner).map_err(fail)?;
     for (agent, h) in here(|h| h == "none") {
         shared.close_seat(alias, &agent);
         h.tell(crate::agent::Ctl::Stop);
@@ -347,8 +367,8 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             channel_option(&alias)
         )));
     }
-    let room = s.access.room.clone();
-    let keys = keys_in(&shared.home, &room);
+    let key = seat_key(&s);
+    let keys = keys_in(&shared.home, &key.room);
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
     }
@@ -375,7 +395,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             away = stays_away(&relay, why, f) => away?,
             () = f.closed() => return Err(fail("stopped, so nothing was forgotten")),
         }
-        let gone = forget_here(shared, &alias, &me, &room)?;
+        let gone = forget_here(shared, &alias, &me, &key)?;
         return done(
             format!(
                 "{}\nthe relay at {at} couldn't be reached, so it may still list {me}, with its tasks in its name. To come back, {me} needs a new join code from the owner",
@@ -394,7 +414,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
         Leaving::Left { back, failed } => (back, failed),
         Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
     };
-    let gone = forget_here(shared, &alias, &me, &room)
+    let gone = forget_here(shared, &alias, &me, &key)
         .map_err(|e| fail(format!("{me} left \"{alias}\". {}", e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {

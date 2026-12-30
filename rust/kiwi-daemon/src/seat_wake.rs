@@ -1183,7 +1183,9 @@ mod tests {
     async fn a_seat_that_left_or_ended_keeps_no_note() {
         let seats = Seats::noted(&["hello"], &["gone", "wayless", "codex"]).await;
         let (home, shared) = (seats.home.path(), seats.daemon.shared.clone());
-        crate::session::people::forget_member(home, &shared.store, "main", "gone").unwrap();
+        use crate::session::people::{Forgot, forget_gone, forget_member, seat_here};
+        let gone = seat_here(home, "ROOM", "gone");
+        forget_member(home, &shared.store, "main", "gone", &gone).unwrap();
         assert_eq!(
             seats.saved(),
             [r#"["main","codex"]"#, r#"["main","wayless"]"#]
@@ -1202,7 +1204,9 @@ mod tests {
         assert!(seats.saved().is_empty());
         ways.waits(home, "main", "codex", ways.clock()).await;
         assert_eq!(seats.saved(), [r#"["main","codex"]"#]);
-        crate::session::people::wipe_channel(home, &shared.store, "main").unwrap();
+        let codex = seat_here(home, "ROOM", "codex");
+        let forgot = forget_gone(home, &shared.store, "main", "codex", &codex, true);
+        assert!(matches!(forgot, Ok(Forgot::Channel(_))), "{forgot:?}");
         assert!(seats.saved().is_empty());
         seats.end().await;
     }

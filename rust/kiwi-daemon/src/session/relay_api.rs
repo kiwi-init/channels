@@ -3,6 +3,7 @@
 //! and the same refusals.
 
 use super::http::{self, Unreachable};
+use super::people::SeatKey;
 use kiwi_core::wire::{EVENT_OPS_VERSION, OPS_PARAM};
 use kiwi_proto::Identity;
 use serde_json::Value;
@@ -119,7 +120,7 @@ impl Refusal {
 }
 
 /// relay-errors.ts gone(): the refusals that mean this seat is out of the channel.
-pub fn gone(r: Refusal) -> Refusal {
+fn gone(r: Refusal) -> Refusal {
     let Refusal::Relay(e) = &r else {
         return r;
     };
@@ -357,7 +358,33 @@ pub async fn request(
     mut c: Call<'_>,
 ) -> Result<Value, Refusal> {
     c.identity = Some(id);
-    call(relay, room, path, &c).await.map_err(gone)
+    call(relay, room, path, &c)
+        .await
+        .map_err(|r| gone_for(room, id, r))
+}
+
+tokio::task_local! {
+    static OUT: std::cell::RefCell<Option<SeatKey>>;
+}
+
+pub async fn noting_gone<T>(work: impl Future<Output = T>) -> (T, Option<SeatKey>) {
+    OUT.scope(std::cell::RefCell::new(None), async {
+        let done = work.await;
+        (done, OUT.with(|out| out.take()))
+    })
+    .await
+}
+
+pub fn gone_for(room: &str, id: &Identity, r: Refusal) -> Refusal {
+    let r = gone(r);
+    if let Refusal::Gone(_) = &r {
+        let seat = SeatKey {
+            room: room.to_string(),
+            pk: id.pk.clone(),
+        };
+        let _ = OUT.try_with(|out| out.replace(Some(seat)));
+    }
+    r
 }
 
 #[cfg(test)]

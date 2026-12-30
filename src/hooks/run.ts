@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ChannelGone } from "@kiwi/core/client.ts";
 import { Keystore } from "../config.ts";
+import { savedIdentityKey } from "../config/identities.ts";
 import { inHeadless } from "../hold.ts";
 import { claimTaken, hereAs, kimiHookHere, noteHarnessSession, noteLaunch, notePlace, offerOnce, onGrokBot, ownSeatsUnserved, sameSeat, seatsHeldAnywhere, type Binding, type Here } from "../seats.ts";
 import { writeSync } from "node:fs";
@@ -103,16 +104,18 @@ const hook = Effect.fn("Hooks.run")(function* (event: string, harness?: string) 
       Effect.catchCause(() => Effect.succeed(0)),
     );
   }
-  const one = ({ b, cfg }: Served, budget: number) =>
-    answer(kimi ? "stop" : event, input, b, cfg, who, budget).pipe(
+  const one = ({ b, cfg }: Served, budget: number) => {
+    const pk = savedIdentityKey(b.as, cfg.roomId);
+    return answer(kimi ? "stop" : event, input, b, cfg, who, budget).pipe(
       Effect.catchCause((cause) => {
         const err = Cause.squash(cause);
-        if (err instanceof ChannelGone) return Effect.as(keys.forgetGone(b.alias, b.as, err.why), null);
-        return Effect.succeed(null);
+        if (!(err instanceof ChannelGone) || !pk) return Effect.succeed(null);
+        return Effect.catchCause(Effect.as(keys.forgetGone(b.alias, b.as, { roomId: cfg.roomId, pk }, err.why), null), () => Effect.succeed(null));
       }),
       Effect.timeoutOption(deadline - 300),
       Effect.map(Option.getOrNull),
     );
+  };
   const shown = (answers: readonly Answer[]) => Effect.forEach(answers, (a) => a.shown, { discard: true, concurrency: "unbounded" });
   const work = Effect.gen(function* () {
     if (event === "session-start") yield* Effect.sync(migrateClaudeHooks);

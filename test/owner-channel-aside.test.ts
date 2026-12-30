@@ -100,8 +100,23 @@ describe("an owner's channel whose relay is gone", () => {
     expect(config(at.home)).toEqual(before);
   });
 
-  test("is set aside with every key and comes back as it was, also with the relay still away", async () => {
+  test("stays while something answers in the relay's place, whatever it says but that the channel is gone", async () => {
     await at.server.stop(true);
+    const before = { config: config(at.home), keys: keys(at.home) };
+    for (const [answer, says] of [
+      [() => new Response("bad gateway", { status: 502 }), "answers with errors"],
+      [() => new Response("<html>"), "answers with errors"],
+      [() => Response.json({ error: "not a member of this channel" }, { status: 403 }), 'still has "away"'],
+    ] as const) {
+      const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: answer });
+      const here = await run(at.relay, at.home, ...asOwner, "leave", "--here");
+      await other.stop(true);
+      expect([here.code, here.err]).toEqual([1, expect.stringContaining(says)]);
+      expect({ config: config(at.home), keys: keys(at.home) }).toEqual(before);
+    }
+  });
+
+  test("is set aside with every key and comes back as it was, also with the relay still away", async () => {
     const before = { config: config(at.home), keys: keys(at.home) };
     const aside = await run(at.relay, at.home, ...asOwner, "leave", "--here");
     expect(aside.err).toContain("until then nothing is changed");

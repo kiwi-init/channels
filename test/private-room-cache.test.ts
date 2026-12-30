@@ -235,7 +235,7 @@ test("leaving the channel keeps old private messages set aside, and rejoining br
   updateConfig((cfg) => {
     cfg.channels.gone = { ...inside.ch.access, relay: s.relay, code: s.code };
   });
-  expect(wipeChannel("gone")).toBe(true);
+  expect(wipeChannel("gone", s.roomId)).toBe(true);
   expect(PRIVATE_LEFT).toContain("still on this computer");
   expect(existsSync(cacheFile())).toBe(false);
   expect(readFileSync(cacheFile(".aside"), "utf8")).toContain(LETTER);
@@ -246,7 +246,7 @@ test("leaving the channel keeps old private messages set aside, and rejoining br
   updateConfig((cfg) => {
     cfg.channels.gone = { ...inside.ch.access, relay: s.relay, code: s.code };
   });
-  expect(wipeChannel("gone")).toBe(false);
+  expect(wipeChannel("gone", s.roomId)).toBe(false);
   expect(existsSync(cacheFile())).toBe(false);
 });
 

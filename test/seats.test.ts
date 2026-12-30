@@ -488,7 +488,10 @@ test("one seat in a folder is stored as a plain object", () => {
 test("a channel that's gone takes its seats with it, and leaves the others", () => {
   bindDirectory(dir, { alias: "ch", as: "claude", harness: "claude", session: "s1", pid: process.pid });
   bindDirectory(dir, { alias: "other", as: "claude", harness: "claude", session: "s2", pid: process.pid });
-  wipeChannel("ch");
+  updateConfig((cfg) => {
+    cfg.channels.ch = { roomId: "room-ch", ownerPk: "o", ownerXpk: "x", epoch: 0, keys: {}, relay: "http://127.0.0.1:1", code: "mc2-a" };
+  });
+  wipeChannel("ch", "room-ch");
   expect(seatsAt(loadConfig(), dir).map((b) => b.alias)).toEqual(["other"]);
 });
 

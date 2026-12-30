@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { home, safe, writePrivate } from "./paths.ts";
@@ -48,33 +48,60 @@ export function forgetIdentity(name: string, roomId: string): void {
   rmSync(join(identityDir(roomId), `${safe(name)}.json`), { force: true });
 }
 
+export interface SeatKey {
+  roomId: string;
+  pk: string;
+}
+
+interface Held {
+  name: string;
+  pk: string | null;
+}
+
 export interface Keys {
   names: string[];
+  held: Held[];
   unread: string[];
 }
 
-function nameIn(path: string): string | null {
+const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
+function heldAt(path: string): Held | null {
   try {
     const key: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return key && typeof key === "object" && "name" in key && typeof key.name === "string" && key.name ? key.name : null;
+    if (!key || typeof key !== "object") return null;
+    const name = "name" in key ? text(key.name) : null;
+    return name ? { name, pk: "pk" in key ? text(key.pk) : null } : null;
   } catch {
     // Unreadable or torn: the caller counts it as somebody's key.
     return null;
   }
 }
 
+const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
 export function keysIn(roomId: string): Keys {
   const dir = identityDir(roomId);
-  const keys: Keys = { names: [], unread: [] };
+  const keys: Keys = { names: [], held: [], unread: [] };
   if (!existsSync(dir)) return keys;
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".json")) continue;
     const path = join(dir, f);
-    const name = nameIn(path);
-    if (name) keys.names.push(name);
-    else if (existsSync(path)) keys.unread.push(path);
+    const held = heldAt(path);
+    if (held) keys.held.push(held);
+    else if (isThere(path)) keys.unread.push(path);
   }
+  keys.names = keys.held.map((k) => k.name);
   return keys;
+}
+
+export function dropKey(name: string, seat: SeatKey, alias: string): void {
+  const path = join(identityDir(seat.roomId), `${safe(name)}.json`);
+  if (!isThere(path)) return;
+  const pk = heldAt(path)?.pk;
+  if (!pk) throw new Error(`couldn't read ${path}, which may be somebody's key, so nothing was forgotten`);
+  if (pk !== seat.pk) throw new Error(`${name}'s key in "${alias}" is no longer the one it was when this began, so nothing was forgotten`);
+  rmSync(path);
 }
 
 export const identitiesIn = (roomId: string): string[] => keysIn(roomId).names;

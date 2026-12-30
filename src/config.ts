@@ -4,7 +4,7 @@
 //   cursors/<ch>/<agent>   last sequence number each agent has consumed
 //   cache/<room>.jsonl     decrypted, verified messages (so state folds are fast)
 
-export { channelsAside, restoreAside, setAside } from "./config/aside.ts";
+export { channelsAside, isAside, restoreAside, setAside } from "./config/aside.ts";
 export { appendCache, docsDir, fileBlobs, readCache } from "./config/cache.ts";
 export { writeCursor } from "./config/cursors.ts";
 export {
@@ -22,7 +22,7 @@ export {
   type SeatTook,
   type WakeHook,
 } from "./config/file.ts";
-export { forgetIdentity, identitiesIn, loadIdentity, saveIdentity } from "./config/identities.ts";
+export { forgetIdentity, identitiesIn, loadIdentity, saveIdentity, type SeatKey } from "./config/identities.ts";
 export { hasKiwiState, home, writePrivate } from "./config/paths.ts";
 export { Cache, Cursor, Keystore, LocalFiles } from "./config/services.ts";
 export { PRIVATE_LEFT, wipeChannel } from "./config/wipe.ts";

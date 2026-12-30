@@ -24,6 +24,7 @@ use crate::hooks::procs::{self, Env, Tree};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
+use crate::session::people::is_aside;
 use crate::session::relay_api::{self, Answer, Call, Refusal};
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
@@ -587,15 +588,28 @@ impl PipeUtf16 for Vec<u16> {
     }
 }
 
+pub(crate) fn aside_name(alias: &str) -> String {
+    format!(
+        "the name \"{alias}\" belongs to a channel set aside on this computer; pick a different one"
+    )
+}
+
 /// join.ts joinedAlias: the alias given, else one from the channel's title, else from its id.
 pub(crate) fn joined_alias_for(
-    channels: &Map<String, Value>,
+    cfg: &Config,
     room: &str,
     given: Option<&str>,
     title: Option<&str>,
 ) -> Result<String, String> {
-    let free = |n: &str| channels.get(n).is_none() || room_of(channels, n) == Some(room);
+    let channels = channels_of(cfg);
+    let free = |n: &str| match channels.contains_key(n) {
+        true => room_of(&channels, n) == Some(room),
+        false => !is_aside(cfg, n),
+    };
     if let Some(a) = given {
+        if !channels.contains_key(a) && is_aside(cfg, a) {
+            return Err(aside_name(a));
+        }
         if !free(a) {
             return Err(format!(
                 "the alias \"{a}\" is already another channel on this computer; pick a different one"
@@ -644,7 +658,7 @@ pub(crate) fn keep_joined(
             .map(|(a, _)| a.clone());
         let alias = match (&existing, at.alias) {
             (Some(e), None) => e.clone(),
-            _ => joined_alias_for(&channels, at.room, at.alias, at.title)?,
+            _ => joined_alias_for(cfg, at.room, at.alias, at.title)?,
         };
         let fresh = room_of(&channels, &alias) != Some(at.room);
         j::keep_in(cfg, &alias, at.relay, at.room, joined);
@@ -2221,21 +2235,23 @@ mod tests {
     #[test]
     fn aliases_from_titles_and_ids() {
         let room = "0123456789abcdefghijkl";
-        let mut ch = Map::new();
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj".into())
-        );
-        ch.insert("proj".into(), json!({"roomId": "other"}));
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj-0123".into())
-        );
-        assert_eq!(
-            joined_alias_for(&ch, room, None, None).ok(),
-            Some("ch-012345".into())
-        );
-        assert!(joined_alias_for(&ch, room, Some("proj"), None).is_err());
+        let cfg = |channels: Value, aside: Value| {
+            let cfg = json!({ "channels": channels, "aside": aside });
+            cfg.as_object().unwrap().clone()
+        };
+        let none = cfg(json!({}), json!({}));
+        let other = json!({ "proj": { "roomId": "other" } });
+        let picked = |cfg: &Config, title| joined_alias_for(cfg, room, None, title).ok();
+        assert_eq!(picked(&none, Some("Proj")), Some("proj".into()));
+        for taken in [
+            cfg(other.clone(), json!({})),
+            cfg(json!({}), other.clone()),
+            cfg(json!({}), json!({ "proj": { "roomId": room } })),
+        ] {
+            assert_eq!(picked(&taken, Some("Proj")), Some("proj-0123".into()));
+            assert_eq!(picked(&taken, None), Some("ch-012345".into()));
+            assert!(joined_alias_for(&taken, room, Some("proj"), None).is_err());
+        }
     }
 
     #[test]

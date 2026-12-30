@@ -380,9 +380,11 @@ fn keep_spawned(
             .find(|(_, ch)| ch.get("roomId").and_then(Value::as_str) == Some(task.room_id.as_str()))
             .map(|(a, _)| a.clone());
         let alias = match (&task.alias, &existing) {
-            (Some(a), _) => a.clone(),
-            (None, Some(e)) => e.clone(),
-            (None, None) => match joined_alias_for(&channels, &task.room_id, None, title) {
+            (Some(a), _) if joined_alias_for(cfg, &task.room_id, Some(a), None).is_ok() => {
+                a.clone()
+            }
+            (_, Some(e)) => e.clone(),
+            (_, None) => match joined_alias_for(cfg, &task.room_id, None, title) {
                 Ok(a) => a,
                 Err(e) => return Err(format!("alias failed: {e}")),
             },

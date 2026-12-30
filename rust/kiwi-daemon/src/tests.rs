@@ -1345,22 +1345,41 @@ fn an_owners_key_outlives_a_relay_that_forgot_the_channel_and_comes_back_when_as
 }
 
 #[test]
-fn an_owners_channel_is_not_set_aside_while_its_relay_has_it() {
+fn an_owners_channel_is_not_set_aside_while_something_answers_for_its_relay() {
     on_the_daemons_stack(async || {
         let refuses: Reply = |_| {
             Some(
                 "HTTP/1.1 403 Forbidden\r\ncontent-length: 32\r\nconnection: close\r\n\r\n{\"error\":\"no\",\"tag\":\"Forbidden\"}",
             )
         };
-        let home = tempfile::tempdir().unwrap();
-        let h = home.path();
-        let relay = relay_that(refuses).await;
-        let _d = in_channels(h, &[("away", &relay.url(), &["boss"])]).await;
-        let stays = leaves(h, "away", "boss", true).await;
-        let why = stays["error"].as_str().unwrap();
-        assert!(why.contains("still has \"away\""), "{why}");
-        let cfg = crate::hooks::config::load(h).unwrap();
-        assert!(crate::hooks::config::channel(&cfg, "away").is_some());
+        let no_member: Reply = |_| {
+            Some(
+                "HTTP/1.1 403 Forbidden\r\ncontent-length: 40\r\nconnection: close\r\n\r\n{\"error\":\"not a member of this channel\"}",
+            )
+        };
+        let bad_gateway: Reply = |_| {
+            Some("HTTP/1.1 502 Bad Gateway\r\ncontent-length: 3\r\nconnection: close\r\n\r\nbad")
+        };
+        let a_page: Reply =
+            |_| Some("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n<html>");
+        let not_http: Reply = |_| Some("hello there\r\n\r\n");
+        for (reply, says) in [
+            (refuses, "still has \"away\""),
+            (no_member, "still has \"away\""),
+            (bad_gateway, "answers with errors"),
+            (a_page, "answers with errors"),
+            (not_http, "answers with errors"),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let relay = relay_that(reply).await;
+            let _d = in_channels(h, &[("away", &relay.url(), &["boss"])]).await;
+            let stays = leaves(h, "away", "boss", true).await;
+            let why = stays["error"].as_str().unwrap();
+            assert!(why.contains(says), "{why}");
+            let cfg = crate::hooks::config::load(h).unwrap();
+            assert!(crate::hooks::config::channel(&cfg, "away").is_some());
+        }
     });
 }
 

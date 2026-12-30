@@ -13,13 +13,31 @@ export const throughProxy = (relay: string): boolean => {
   return !!(process.env[kind] || process.env[kind.toUpperCase()]);
 };
 
-export type RelayHas = { kind: "yes" } | { kind: "no" } | { kind: "away"; why: string };
+export type RelayHas = { kind: "yes" } | { kind: "no" } | { kind: "errors"; why: string } | { kind: "away"; why: string };
 
-export const relayHas = (ch: Channel) =>
+const answered = (e: unknown): RelayHas | null => {
+  if (e instanceof ChannelGone) return { kind: e.why === "closed" ? "no" : "yes" };
+  if (e instanceof RelayError) return e.tagged ? { kind: "yes" } : { kind: "errors", why: e.message };
+  return null;
+};
+
+const silent = (relay: string, why: string): Effect.Effect<RelayHas> => {
+  if (!URL.canParse(relay)) return Effect.succeed({ kind: "away", why });
+  if (throughProxy(relay)) return Effect.succeed({ kind: "errors", why });
+  return Effect.map(
+    Effect.promise(() => reach(relay)),
+    (at): RelayHas => ({ kind: at.kind === "there" ? "errors" : "away", why }),
+  );
+};
+
+export const relayHas = (ch: Channel, relay: string) =>
   ch.fx.head().pipe(
     Effect.as<RelayHas>({ kind: "yes" }),
     Effect.timeoutOrElse({ duration: ONE_TRY_MS, orElse: () => Effect.succeed<RelayHas>({ kind: "away", why: `no answer in ${ONE_TRY_MS / 1000}s` }) }),
-    Effect.catch((e) => Effect.succeed<RelayHas>(e instanceof ChannelGone ? { kind: "no" } : e instanceof RelayError && e.tagged ? { kind: "yes" } : { kind: "away", why: reason(e) })),
+    Effect.catch((e) => {
+      const has = answered(e);
+      return has ? Effect.succeed(has) : silent(relay, reason(e));
+    }),
   );
 
 const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
