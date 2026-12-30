@@ -10,8 +10,8 @@ import { LineEnd, RowSets } from "@kiwi/core/machine-line.ts";
 import { newSecret } from "@kiwi/core/mailbox.ts";
 import { WS_PROTOCOL } from "@kiwi/core/protocol.ts";
 import { askOnLine, closeLines, doingOnLine, sessionOnLine } from "../desktop/src/machine-line.ts";
-import { leadReach, leadSend, leadTurns, signedInAgain } from "../desktop/src/lead-turns.ts";
-import { store } from "../desktop/src/store.ts";
+import { leadReach, leadSend, leadTurns } from "../desktop/src/lead-turns.ts";
+import { signedInAgain, store } from "../desktop/src/store.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { LineMeter, machineScope } from "../src/relay/machine.ts";
 

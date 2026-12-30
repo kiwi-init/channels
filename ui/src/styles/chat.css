@@ -204,6 +204,10 @@ html .day.is-members {
   font: var(--t-meta) var(--ui);
 }
 
+.msg-failed.is-preparing {
+  color: var(--ink-2);
+}
+
 .msg-failed-act {
   padding: 0;
   border: 0;

@@ -5,7 +5,7 @@ import { Icon } from "~/kit/icons"
 import { keysHint } from "~/kit/keys"
 import { historyCan, useGo, useNav } from "~/nav"
 
-export function HistoryArrows() {
+export function HistoryArrows({ button = "icon-btn top-history-btn" }: { button?: string }) {
   const nav = useNav()
   const go = useGo()
   const can = historyCan(nav)
@@ -13,7 +13,7 @@ export function HistoryArrows() {
     <div className="top-history">
       <button
         type="button"
-        className="icon-btn top-history-btn"
+        className={button}
         aria-label={t("shell.history.back")}
         title={t("shell.history.back.title", { keys: keysHint("[") })}
         disabled={!can.back}
@@ -23,7 +23,7 @@ export function HistoryArrows() {
       </button>
       <button
         type="button"
-        className="icon-btn top-history-btn"
+        className={button}
         aria-label={t("shell.history.forward")}
         title={t("shell.history.forward.title", { keys: keysHint("]") })}
         disabled={!can.forward}

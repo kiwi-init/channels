@@ -49,7 +49,7 @@ import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
 import { endAfterFailure, quitOnce } from "./quit-once.ts";
-import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
+import { brokenStore, keysView, mutate, openStore, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { appSecretTool } from "./secret-tool.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
@@ -184,7 +184,7 @@ let toPage: (frame: KeysFrame) => void = () => {};
 
 const keys = keysController({
   spawn: () => utilityWorker(path.join(app.getAppPath(), "keys.mjs")),
-  init: () => ({ type: "init", relay: store.relayUrl, dir: dataDir, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) }),
+  init: () => ({ type: "init", dir: dataDir, ...keysView() }),
   answer: answerKeys,
   trouble: (text) => logMainLine(`keys process: ${text}`),
   toPage: (frame) => toPage(frame),

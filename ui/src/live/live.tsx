@@ -132,7 +132,9 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
 
 function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
   const now = relayUrl()
-  return kept?.flatMap((c) => (c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now }] : []))
+  return kept?.flatMap((c) =>
+    c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now, ...(c.unanswered ? { unanswered: true as const } : {}) }] : []
+  )
 }
 
 export function useLive(open: string | null): App {
@@ -157,7 +159,7 @@ export function useLive(open: string | null): App {
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
   const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
-  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade)) ?? [], [kept.channels])
+  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade || c.unanswered)) ?? [], [kept.channels])
   return useMemo(
     () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
     [account, channels, home, channel, gone, aside, unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]

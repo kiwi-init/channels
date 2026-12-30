@@ -22,20 +22,19 @@ const expect = (ok: boolean, what: string) => {
 
 const BACK = "Back";
 const FORWARD = "Forward";
+const BACK_KEY = engine === "webkit" ? "Meta+BracketLeft" : "Control+BracketLeft";
 
 const place = (page: Page) =>
   page.evaluate(() => {
-    if (document.querySelector(".set")) return "settings";
-    if (document.querySelector(".home-area, .home-main")) return "home";
-    if (document.querySelector(".spec-page, .spec-doc-wrap")) return "spec";
-    const box = document.querySelector<HTMLTextAreaElement>(".main .composer textarea");
-    if (box) return box.getAttribute("placeholder") ?? "a room";
-    if (document.querySelector(".main :is(.page.is-specs, .gh-rows, .spec-card-main, .board)")) return "specs";
-    return "unknown";
+    if (document.querySelector(".v2-sheet")) return "settings";
+    if (document.querySelector(".v2-home")) return "home";
+    return [...document.querySelectorAll(".v2-bar :is(.v2-bar-title, .v2-crumb-title)")].map((el) => el.textContent).join("/");
   });
 
-const feedTop = (page: Page) =>
-  page.evaluate(() => [...document.querySelectorAll(".main *")].find((el) => el.scrollHeight > el.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(el).overflowY))?.scrollTop ?? -1);
+const feedTop = (page: Page) => page.evaluate(() => document.querySelector(".v2-main .feed")?.scrollTop ?? -1);
+
+const row = (page: Page, name: string) => page.locator(".v2-side-row", { hasText: name }).first();
+const rail = (page: Page, name: string) => page.locator(".v2-rail-row", { hasText: name }).first();
 
 const arrows = (page: Page) =>
   page.evaluate(() => {
@@ -58,7 +57,7 @@ async function open(width: number, height: number, init?: () => void): Promise<P
 
 try {
   const page = await open(1440, 900);
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=specs-general&v2=1`);
   await page.locator(".top-history").first().waitFor();
   await settle(page);
   const start = await place(page);
@@ -66,46 +65,53 @@ try {
   expect(!!(await arrow(page, BACK).getAttribute("title"))?.includes("["), "Back's tooltip names its shortcut");
   expect(!!(await arrow(page, FORWARD).getAttribute("title"))?.includes("]"), "Forward's tooltip names its shortcut");
 
-  const scrolled = await page.evaluate(() => {
-    const el = [...document.querySelectorAll(".main *")].find((e) => e.scrollHeight > e.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(e).overflowY));
-    if (!el) return -1;
-    el.scrollTo(0, Math.round((el.scrollHeight - el.clientHeight) / 3));
-    return el.scrollTop;
+  await page.waitForFunction(() => {
+    const feed = document.querySelector(".v2-main .feed");
+    return !!feed && feed.scrollTop > 0 && feed.scrollHeight - feed.scrollTop - feed.clientHeight < 2;
   });
-  expect(scrolled > 0, `the ${start} conversation scrolls to ${scrolled}px from its top`);
-  await page.waitForTimeout(400);
+  const end = await feedTop(page);
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -900);
+  await page.waitForFunction((from) => (document.querySelector(".v2-main .feed")?.scrollTop ?? from) < from - 400, end);
+  await page.waitForTimeout(700);
   const startTop = await feedTop(page);
+  expect(startTop > 0 && startTop < end - 400, `the ${start} conversation is read ${Math.round(end - startTop)}px above its end`);
 
-  await page.locator(".side-row", { hasText: "design" }).first().click();
+  await rail(page, "maya").click();
   await settle(page);
-  const design = await place(page);
+  const maya = await place(page);
 
-  await page.locator(".side-row", { hasText: "Specs" }).first().click();
+  await rail(page, "Board").click();
   await settle(page);
-  await page.locator('a.pg-main[href^="kiwi-page:spec:"], .spec-card-main, .board-row').first().click();
+  const board = await place(page);
+  await page.locator(".v2-main .v2-spec-line").first().click();
   await settle(page);
-  expect((await place(page)) === "spec", "a spec opens");
+  const spec = await place(page);
+  expect(new Set([start, maya, board, spec]).size === 4, `a chat, a person, the board and a spec are four places (${[start, maya, board, spec].join(", ")})`);
 
-  await page.locator(".rail-gear").click();
+  await row(page, "Settings").click();
   await settle(page);
-  expect((await place(page)) === "settings" && (await arrows(page)).count === 1, "Settings shows the arrows");
+  expect((await place(page)) === "settings" && (await arrows(page)).count === 1, "Settings opens over them");
   expect((await arrows(page)).forward === false, "at the newest place Forward is off");
 
   const walk: string[] = [];
-  for (let i = 0; i < 4; i++) {
+  await page.keyboard.press(BACK_KEY);
+  await settle(page);
+  walk.push(await place(page));
+  for (let i = 0; i < 3; i++) {
     await arrow(page, BACK).click();
     await settle(page);
     walk.push(await place(page));
   }
-  expect(walk.join(" > ") === `spec > specs > ${design} > ${start}`, `Back walks Settings > ${walk.join(" > ")}`);
+  expect(walk.join(" > ") === `${spec} > ${board} > ${maya} > ${start}`, `Back walks Settings > ${walk.join(" > ")}`);
   const backTop = await feedTop(page);
   expect(backTop > 0 && Math.abs(backTop - startTop) <= 24, `back in ${start} the conversation is where it was (${backTop}px vs ${startTop}px)`);
   expect((await arrows(page)).forward === true, "after Back, Forward is on");
 
   await arrow(page, FORWARD).click();
   await settle(page);
-  expect((await place(page)) === design, "Forward goes one step ahead again");
-  await page.keyboard.press(engine === "webkit" ? "Meta+BracketLeft" : "Control+BracketLeft");
+  expect((await place(page)) === maya, "Forward goes one step ahead again");
+  await page.keyboard.press(BACK_KEY);
   await settle(page);
   const byKey = await place(page);
   await arrow(page, FORWARD).click();
@@ -114,13 +120,13 @@ try {
   await settle(page);
   expect(byKey === start && (await place(page)) === start, "the keyboard's Back and the arrow land on the same place");
 
-  await page.locator(".side-row", { hasText: "releases" }).first().click();
+  await row(page, "landing").click();
   await settle(page);
   expect((await arrows(page)).forward === false, "going somewhere new after Back turns Forward off");
   await page.close();
 
   const fresh = await open(1440, 900);
-  await fresh.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await fresh.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   await fresh.locator(".top-history").first().waitFor();
   await settle(fresh);
   const off = await arrows(fresh);
@@ -128,34 +134,63 @@ try {
   await fresh.close();
 
   const empty = await open(1440, 900);
-  await empty.goto(`http://127.0.0.1:${server.port}/?shot=welcome`);
+  await empty.goto(`http://127.0.0.1:${server.port}/?shot=welcome&v2=1`);
   await empty.locator(".top-history").first().waitFor();
   await settle(empty);
-  expect((await place(empty)) === "home" || (await empty.locator(".start-area").count()) > 0, "Home with no channels shows the arrows");
-  await empty.locator(".rail-gear").click();
+  expect((await place(empty)) === "home" && (await empty.locator(".v2-empty").count()) === 1, "Home with no channels shows the arrows");
+  await row(empty, "Settings").click();
   await settle(empty);
   expect((await place(empty)) === "settings", "from Home with no channels, Settings opens");
-  await arrow(empty, BACK).click();
+  await empty.keyboard.press(BACK_KEY);
   await settle(empty);
-  expect((await empty.locator(".start-area").count()) === 1 && (await empty.locator(".top-history").count()) === 1, "Back from Settings lands on Home with no channels, arrows and all");
+  expect((await place(empty)) === "home" && (await empty.locator(".top-history").count()) === 1, "Back from Settings lands on Home with no channels, arrows and all");
   await arrow(empty, FORWARD).click();
   await settle(empty);
   expect((await place(empty)) === "settings", "and Forward returns to Settings");
   await empty.close();
 
   const modal = await open(1440, 900);
-  await modal.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
+  await modal.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   await modal.locator(".top-history").first().waitFor();
   await settle(modal);
-  await modal.locator(".side-row", { hasText: "jow" }).first().click();
+  const before = await place(modal);
+  await rail(modal, "jow").click();
   await modal.locator("dialog[open]").first().waitFor();
   const open1 = await arrows(modal);
   expect(open1.back === true && open1.forward === true, "with a modal open both arrows are on, Forward too with nothing ahead");
-  const before = await place(modal);
-  await arrow(modal, FORWARD).click({ force: true });
+  await modal.keyboard.press(BACK_KEY);
   await settle(modal);
-  expect((await modal.locator("dialog[open]").count()) === 0 && (await place(modal)) === before, "Forward with a modal open closes it and stays put");
+  expect((await modal.locator("dialog[open]").count()) === 0 && (await place(modal)) === before, "Back with a modal open closes it and stays put");
   await modal.close();
+
+  const gone = await open(1440, 900);
+  await gone.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await gone.locator(".top-history").first().waitFor();
+  await settle(gone);
+  const kept = await place(gone);
+  await row(gone, "landing").click();
+  await settle(gone);
+  expect((await arrows(gone)).back === true, "from landing, Back is on");
+  await gone.getByRole("button", { name: "Channel settings" }).first().click();
+  await gone.locator(".v2-sheet").waitFor();
+  await gone.locator(".v2-sheet").getByText("General", { exact: true }).first().click();
+  await gone
+    .locator(".v2-sheet")
+    .getByText(/^(Leave this channel|Delete channel)…$/)
+    .click();
+  const sure = gone.locator("dialog[open]");
+  await sure.waitFor();
+  if (await sure.getByPlaceholder("landing").count()) await sure.getByPlaceholder("landing").fill("landing");
+  await sure.getByRole("button", { name: /^(Leave|Delete channel)$/ }).click();
+  await row(gone, "landing").waitFor({ state: "detached" });
+  await settle(gone);
+  const after = await place(gone);
+  const left = await arrows(gone);
+  expect(after === kept && left.back === false && left.forward === false, `with landing gone the app is at ${after}, and neither arrow leads back to it (back ${left.back}, forward ${left.forward})`);
+  await gone.keyboard.press(BACK_KEY);
+  await settle(gone);
+  expect((await place(gone)) === kept, "nor does the shortcut");
+  await gone.close();
 
   const sizes = [
     { width: 640, height: 480 },
@@ -175,8 +210,8 @@ try {
     const p = await open(1440, 900, look.init);
     for (const size of sizes) {
       await p.setViewportSize(size);
-      for (const shot of ["channel", "settings", "welcome"]) {
-        await p.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+      for (const shot of ["channel", "welcome"]) {
+        await p.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
         await p.locator(".top-history").first().waitFor();
         await settle(p);
         const found = await p.evaluate(() => {
@@ -189,9 +224,7 @@ try {
               .split(/\s+/)
               .join(".")}`;
           const hit = (o: DOMRect) => o.width > 0 && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top;
-          const others = [...document.querySelectorAll(".top-tools > *, .rail .tile, .top-here, .top-drawer, .set-top-title, .wm-controls, .top-find")].filter(
-            (el) => !box.contains(el) && hit(el.getBoundingClientRect()),
-          );
+          const others = [...document.querySelectorAll(".v2-bar :is(button, h1), .v2-side button, .wm-controls")].filter((el) => !box.contains(el) && hit(el.getBoundingClientRect()));
           const region = (b: Element) => {
             const c = b.getBoundingClientRect();
             for (let el = document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2); el; el = el.parentElement) {

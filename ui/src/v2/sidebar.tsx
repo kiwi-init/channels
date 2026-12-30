@@ -9,12 +9,13 @@ import { later } from "~/kit/later"
 import { openMenu } from "~/kit/menu-open"
 import { haptic } from "~/kit/haptic"
 import { announce } from "~/kit/toasts"
-import { useApp, useGo, useNav } from "~/nav"
+import { useApp, useGo, useNav, useOpenToType } from "~/nav"
 import { useDismiss } from "~/v2/dismiss"
 import { walkRows } from "~/v2/arrows"
 import { V2_PALETTE } from "~/v2/flag"
 import { readLater, useReading } from "~/v2/read-later"
 import { askedTiles, leadGone, menuAt, projectCards, sideLabel, type ProjectCard } from "~/v2/parts"
+import { HistoryArrows } from "~/v2/history"
 import { SIDE_ID, SideToggle } from "~/v2/side-toggle"
 
 const SideCards = later(() => import("~/shell/updates").then((m) => m.SideCards))
@@ -99,6 +100,7 @@ function keptSide(): boolean | null {
 export function Sidebar({ over, close, onToggle }: { over: boolean; close: () => void; onToggle: () => void }) {
   const { app } = useApp()
   const go = useGo()
+  const open = useOpenToType()
   const nav = useNav()
   const root = useRef<HTMLElement>(null)
   const all = projectCards(app.channels, app.home, app.channel)
@@ -140,6 +142,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
   return (
     <nav className={cx("v2-side", over && "is-over")} id={SIDE_ID} ref={root} aria-label={t("v2.channels")}>
       <div className="v2-side-strip">
+        <HistoryArrows />
         <SideToggle open onToggle={onToggle} />
       </div>
       <div className="v2-side-acts">
@@ -175,7 +178,7 @@ export function Sidebar({ over, close, onToggle }: { over: boolean; close: () =>
               card={card}
               keys={numbered && i < 9 ? { hint: keysHint(String(i + 1)), aria: `${onMac() ? "Meta" : "Control"}+${i + 1}`, shown: showKeys } : null}
               on={card.code === current}
-              pick={() => after(() => go({ to: "channel", code: card.code }))}
+              pick={() => after(() => open(card.code))}
               onMenu={(at) => channelMenu(card.code, at)}
               onRead={card.unread !== 0 && card.needsYou === 0 ? () => later.read([card.code]) : null}
             />

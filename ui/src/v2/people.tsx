@@ -9,7 +9,7 @@ import { showMenu } from "~/kit/menu-open"
 import { ago } from "~/kit/time"
 import { EndsShown } from "~/kit/title"
 import { memberOf, type Channel, type Direct, type Person } from "~/model"
-import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useApp, useGo, useNav, useGoToType, useOpenToType } from "~/nav"
 import { nickname, onePerPerson, seatRoot, shown } from "~/names"
 import { personGo } from "~/person-go"
 import { AccessSlider, accessOf, accessWord, stateFor, stateOf, writeAccess, type AccessState } from "~/v2/access"
@@ -70,6 +70,7 @@ function useRecent(): { recent: ReadonlyMap<string, AccessState>; keep: (name: s
 
 export function PeopleSection({ channel, listed, onPick }: { channel: Channel; listed: ReadonlySet<string>; onPick: (then: () => void) => void }) {
   const go = useGo()
+  const open = useOpenToType()
   const { app } = useApp()
   const [openEarlier, setOpenEarlier] = useState(false)
   const [tools, setTools] = useState<string | null>(null)
@@ -153,7 +154,7 @@ export function PeopleSection({ channel, listed, onPick }: { channel: Channel; l
           {openEarlier && (
             <div className="v2-rail-list">
               {rooms.map((r) => (
-                <button key={r.id} type="button" className="v2-rail-row is-off" onClick={() => onPick(() => go({ to: "where", where: { kind: "room", room: r.id } }))}>
+                <button key={r.id} type="button" className="v2-rail-row is-off" onClick={() => onPick(() => open(channel.code, { kind: "room", room: r.id }))}>
                   <span className="v2-rail-text">
                     <EndsShown className="v2-rail-name" value={`#${r.name}`} />
                   </span>
@@ -184,6 +185,7 @@ interface Manage {
 
 function PersonRow({ channel, person, onPick, manage }: { channel: Channel; person: Person; onPick: (then: () => void) => void; manage: Manage | null }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const target = personGo(channel, person.name)
@@ -197,7 +199,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
       className={cx("v2-rail-row", plain && "is-plain", current && "is-current", person.presence === "offline" && "is-off")}
       aria-current={current ? "page" : undefined}
       title={person.you ? t("shell.sidebar.your.profile") : undefined}
-      onClick={() => onPick(() => go(target))}
+      onClick={() => onPick(() => goToType(channel.code, target))}
       onContextMenu={(e) =>
         showMenu(e, shown(person), (x) => [
           unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],
@@ -263,6 +265,7 @@ function PersonRow({ channel, person, onPick, manage }: { channel: Channel; pers
 
 function EarlierRow({ channel, direct, onPick }: { channel: Channel; direct: Direct; onPick: (then: () => void) => void }) {
   const go = useGo()
+  const open = useOpenToType()
   const nav = useNav()
   const { actions } = useAct()
   const where = { kind: "dm", with: direct.with } as const
@@ -274,7 +277,7 @@ function EarlierRow({ channel, direct, onPick }: { channel: Channel; direct: Dir
       type="button"
       className={cx("v2-rail-row", current && "is-current", "is-off")}
       aria-current={current ? "page" : undefined}
-      onClick={() => onPick(() => go({ to: "where", where }))}
+      onClick={() => onPick(() => open(channel.code, where))}
       onContextMenu={(e) => showMenu(e, name, (x) => x.directGroups({ channel, go }, actions, direct, who))}
     >
       <Avatar person={who} size="sm" />

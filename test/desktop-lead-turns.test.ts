@@ -7,8 +7,8 @@ import path from "node:path";
 import { openBlob, fromBase64 } from "@kiwi/core/crypto.ts";
 import { generateIdentity, verify, type Identity } from "@kiwi/core/identity.ts";
 import { daemonSocketPath } from "../desktop/src/daemon-client.ts";
-import { digestOf, forgetThisApp, leadReach, leadSend, leadTurns, leadWithdraw, signedInAgain } from "../desktop/src/lead-turns.ts";
-import { store } from "../desktop/src/store.ts";
+import { digestOf, forgetThisApp, leadReach, leadSend, leadTurns, leadWithdraw } from "../desktop/src/lead-turns.ts";
+import { signedInAgain, store } from "../desktop/src/store.ts";
 
 type Raw = ReturnType<typeof JSON.parse>;
 
