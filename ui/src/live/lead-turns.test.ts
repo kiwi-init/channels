@@ -3,7 +3,7 @@ import type { LeadTurn, TurnAnswer, TurnSend } from "@kiwi/core/lead-turns.ts"
 
 import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { localWords } from "~/chat/local-note"
-import { aimedAt, localSeq, submit, takesDirect, withTurns, type Said } from "~/live/lead-turns"
+import { aimed, localSeq, submit, takesDirect, withTurns, type Said } from "~/live/lead-turns"
 import type { Message, Where } from "~/model"
 import { wrote, wordsRaw } from "~/words"
 
@@ -127,11 +127,13 @@ describe("submitting", () => {
 
 test("a reply points at the channel's number once there is one, and at the message's ID until then", () => {
   const seq = localSeq("q")
-  expect(aimedAt(12, [], [])).toEqual({ seq: 12 })
-  expect(aimedAt(seq, [], [turn("q", 1)])).toEqual({ id: "q" })
-  expect(aimedAt(seq, [], [turn("q", 1, { copy: { state: "published", seq: 40 } })])).toEqual({ seq: 40 })
-  expect(aimedAt(seq, [wire(41, "jow", "q")], [])).toEqual({ seq: 41 })
-  expect(aimedAt(-999_999, [], [])).toEqual({})
+  const at = (replyTo: number, messages: readonly Said[], turns: readonly LeadTurn[]) => aimed({ replyTo }, { messages, turns, lead: "atlas" })
+  expect(at(12, [], [])).toEqual({ replyTo: 12 })
+  expect(at(seq, [], [turn("q", 1)])).toEqual({ replyId: "q", replyFrom: "jow" })
+  expect(at(seq, [], [turn("q", 1, { copy: { state: "published", seq: 40 } })])).toEqual({ replyTo: 40, replyFrom: "jow" })
+  expect(at(seq, [wire(41, "jow", "q")], [turn("q", 1)])).toEqual({ replyTo: 41, replyFrom: "jow" })
+  expect(at(seq, [wire(41, "someone", "q")], [turn("q", 1)])).toEqual({ replyId: "q", replyFrom: "jow" })
+  expect(at(-999_999, [], [])).toEqual({})
 })
 
 test("a message says when its copy is late, refused or unknown, and stays quiet while all is well", () => {

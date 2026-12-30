@@ -65,6 +65,7 @@ export default {
   "chat.message.attachments.lost": "Não confirmada, e não foi possível ler os anexos",
   "chat.message.send.without": "Enviar sem os anexos",
   "chat.message.preparing": "Preparando o envio…",
+  "chat.message.awaits": "Aguardando a mensagem a que esta responde…",
   "chat.message.remove": "Remover",
   "chat.message.retry": "Tentar de novo",
   "chat.message.back.to.draft": "Voltar ao rascunho",

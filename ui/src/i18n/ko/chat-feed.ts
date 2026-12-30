@@ -65,6 +65,7 @@ export default {
   "chat.message.attachments.lost": "확인되지 않음: 첨부 파일을 읽을 수 없습니다",
   "chat.message.send.without": "첨부 없이 보내기",
   "chat.message.preparing": "보낼 준비를 하는 중…",
+  "chat.message.awaits": "답장할 메시지를 기다리는 중…",
   "chat.message.remove": "제거",
   "chat.message.retry": "다시 시도",
   "chat.message.back.to.draft": "초안으로 되돌리기",

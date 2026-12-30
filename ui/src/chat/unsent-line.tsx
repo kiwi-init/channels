@@ -19,10 +19,10 @@ const canGoAgain = (channel: Channel, m: Message): boolean => !notTheirs(m) && (
 
 export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
-  if (m.preparing)
+  if (m.preparing || m.awaits)
     return (
       <p className="msg-failed is-preparing" role="status">
-        {t("chat.message.preparing")}
+        {t(m.preparing ? "chat.message.preparing" : "chat.message.awaits")}
       </p>
     )
   if (m.failed === undefined) return null
