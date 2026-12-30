@@ -405,17 +405,14 @@ async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
     }
 }
 
-fn forget_made(home: &Path, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+fn forget_made(
+    home: &Path,
+    task: &SpawnTask,
+    made: &OnceLock<kiwi_proto::Identity>,
+    unused: impl FnOnce() -> bool,
+) {
     if let Some(id) = made.get() {
-        j::drop_made(home, &task.room_id, id);
-    }
-}
-
-fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
-    forget_made(&shared.home, task, made);
-    if let Some(tree) = &task.worktree {
-        let root = crate::paths::agents_dir(&shared.home);
-        crate::worktree::remove(tree, &root, &shared.folders_in_use());
+        j::drop_made_if(home, &task.room_id, id, unused);
     }
 }
 
@@ -427,25 +424,26 @@ fn undo(
     made: &OnceLock<kiwi_proto::Identity>,
     turn: Option<(&str, crate::seat_turns::Turn)>,
 ) {
+    let unused = || {
+        let last = |(alias, turn)| shared.turns.is_last_start(alias, &task.handle, turn);
+        turn.is_none_or(last) && hosted_in(shared, &task.room_id, &task.handle).is_none()
+    };
     let take_back = || {
-        if hosted_in(shared, &task.room_id, &task.handle).is_some() {
+        if !unused() {
             return;
         }
-        forget_key(shared, task, made);
+        forget_made(&shared.home, task, made, unused);
+        if let Some(tree) = &task.worktree {
+            let root = crate::paths::agents_dir(&shared.home);
+            crate::worktree::remove(tree, &root, &shared.folders_in_use());
+        }
         if task.gate.is_some() {
             crate::remote::not_started(shared, &task.room_id, &task.handle);
         }
     };
     shared
         .joining
-        .if_only(&task.start, &task.room_id, &task.handle, || match turn {
-            Some((alias, turn)) => {
-                shared
-                    .turns
-                    .if_last_start(alias, &task.handle, turn, take_back);
-            }
-            None => take_back(),
-        });
+        .if_only(&task.start, &task.room_id, &task.handle, take_back);
 }
 
 fn undo_remote(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
@@ -2678,17 +2676,20 @@ mod tests {
         let fox = kiwi_proto::Identity::generate("fox");
         made.set(fox.clone()).unwrap();
         j::save_identity(home, "r1", &kiwi_proto::Identity::generate("fox")).unwrap();
-        forget_made(home, &task, &nothing);
-        forget_made(home, &task, &made);
+        let unused = || true;
+        forget_made(home, &task, &nothing, unused);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
         j::save_identity(home, "r1", &fox).unwrap();
         let owned = json!({"channels": {"main": {"ownerPk": fox.pk, "roomId": "r1"}}});
         std::fs::write(home.join("config.json"), owned.to_string()).unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::write(home.join("config.json"), "{}").unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, || false);
+        assert!(path.exists());
+        forget_made(home, &task, &made, unused);
         assert!(!path.exists());
     }
 

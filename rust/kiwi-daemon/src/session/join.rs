@@ -171,12 +171,19 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
 
 /// Drops a key this join made. When the file holds another one by now, it stays.
 pub fn drop_made(home: &Path, room: &str, id: &Identity) {
+    drop_made_if(home, room, id, || true);
+}
+
+/// `unused` is asked while nobody else can change a key file or a seat's hold.
+pub fn drop_made_if(home: &Path, room: &str, id: &Identity, unused: impl FnOnce() -> bool) {
     let seat = super::people::SeatKey {
         room: room.into(),
         pk: id.pk.clone(),
     };
     let _ = crate::hooks::config::update(home, |cfg| {
-        super::key_files::drop_key(home, cfg, &id.name, &seat)
+        if unused() {
+            let _ = super::key_files::drop_key(home, cfg, &id.name, &seat);
+        }
     });
 }
 

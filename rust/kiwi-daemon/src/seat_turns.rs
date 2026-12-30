@@ -16,12 +16,21 @@ struct Seat {
     starting: bool,
 }
 
+/// `forgot` is what the stop took away before another start could begin.
+pub(crate) struct Stop<T> {
+    pub(crate) turn: Turn,
+    pub(crate) was_starting: bool,
+    pub(crate) forgot: T,
+}
+
 impl Seat {
-    fn stop(&mut self, next: u64, forget: impl FnOnce()) -> (Turn, bool) {
+    fn stop<T>(&mut self, next: u64, forget: impl FnOnce() -> T) -> Stop<T> {
         self.last = next;
-        let was_starting = std::mem::take(&mut self.starting);
-        forget();
-        (Turn(next), was_starting)
+        Stop {
+            turn: Turn(next),
+            was_starting: std::mem::take(&mut self.starting),
+            forgot: forget(),
+        }
     }
 }
 
@@ -77,19 +86,19 @@ impl SeatTurns {
 
     /// Ends every start under way; `forget` runs before another one can begin. Also says
     /// whether there was one.
-    pub(crate) fn stop(&self, alias: &str, name: &str, forget: impl FnOnce()) -> (Turn, bool) {
+    pub(crate) fn stop<T>(&self, alias: &str, name: &str, forget: impl FnOnce() -> T) -> Stop<T> {
         self.with(alias, name, |s, next| s.stop(next, forget))
     }
 
     /// The same for a stop that was asked for at `asked`: a start somebody asked for after
     /// that is not the one it means, and goes on.
-    pub(crate) fn stop_asked_at(
+    pub(crate) fn stop_asked_at<T>(
         &self,
         alias: &str,
         name: &str,
         asked: Turn,
-        forget: impl FnOnce(),
-    ) -> Option<(Turn, bool)> {
+        forget: impl FnOnce() -> T,
+    ) -> Option<Stop<T>> {
         self.with(alias, name, |s, next| {
             (s.asked_for < asked.0).then(|| s.stop(next, forget))
         })
@@ -110,13 +119,9 @@ impl SeatTurns {
         self.with(alias, name, |s, _| (s.last == turn.0).then(f))
     }
 
-    /// Runs `f` if no other start came after `turn`, whether or not a stop did.
-    pub(crate) fn if_last_start(&self, alias: &str, name: &str, turn: Turn, f: impl FnOnce()) {
-        self.with(alias, name, |s, _| {
-            if s.started == turn.0 {
-                f();
-            }
-        });
+    /// Whether `turn` is the last start, also when a stop came after it.
+    pub(crate) fn is_last_start(&self, alias: &str, name: &str, turn: Turn) -> bool {
+        self.with(alias, name, |s, _| s.started == turn.0)
     }
 
     /// Runs `f` while no start, stop or end can begin.
@@ -263,7 +268,7 @@ mod tests {
         assert!(!called_off && !second.is_called_off());
         assert!(turns.is_last("main", "fox", turn));
         let stopped = turns.stop_asked_at("main", "fox", asked, || {});
-        assert!(stopped.is_some_and(|(_, was_starting)| was_starting));
+        assert!(stopped.is_some_and(|s| s.was_starting));
         assert!(!turns.is_last("main", "fox", turn));
     }
 
@@ -308,22 +313,18 @@ mod tests {
         let turns = SeatTurns::default();
         let start = turns.start("main", "fox");
         assert!(turns.is_last("main", "fox", start));
-        let (stop, was_starting) = turns.stop("main", "fox", || {});
-        assert!(was_starting);
+        let stop = turns.stop("main", "fox", || {});
+        assert!(stop.was_starting);
         assert_eq!(turns.if_last("main", "fox", start, || ()), None);
         turns.settled("main", "fox", start);
-        assert!(turns.is_last("main", "fox", stop));
-        assert!(!turns.stop("main", "fox", || {}).1);
+        assert!(turns.is_last("main", "fox", stop.turn));
+        assert!(!turns.stop("main", "fox", || {}).was_starting);
     }
 
     #[test]
     fn a_start_that_lost_to_a_stop_is_undone_unless_another_start_came() {
         let turns = SeatTurns::default();
-        let undone = |turn| {
-            let mut ran = false;
-            turns.if_last_start("main", "fox", turn, || ran = true);
-            ran
-        };
+        let undone = |turn| turns.is_last_start("main", "fox", turn);
         let start = turns.start("main", "fox");
         assert!(undone(start));
         turns.stop("main", "fox", || {});
@@ -332,7 +333,7 @@ mod tests {
         turns.settled("main", "fox", next);
         turns.stop("main", "fox", || {});
         assert!(!undone(start) && undone(next));
-        let (switch, _) = turns.stop("main", "fox", || {});
+        let switch = turns.stop("main", "fox", || {}).turn;
         assert!(turns.goes_on("main", "fox", switch, || {}));
         assert!(!undone(next));
     }
@@ -351,7 +352,7 @@ mod tests {
     #[test]
     fn a_switch_does_not_go_on_after_another_stop() {
         let turns = SeatTurns::default();
-        let (switch, _) = turns.stop("main", "fox", || {});
+        let switch = turns.stop("main", "fox", || {}).turn;
         turns.stop("main", "fox", || {});
         let mut kept = false;
         assert!(!turns.goes_on("main", "fox", switch, || kept = true));

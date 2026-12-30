@@ -418,5 +418,6 @@ export default {
   "v2.there.why.not.allowed": "그 컴퓨터는 이 컴퓨터의 요청을 받지 않습니다. 둘 다 아직 내 기기에 있는지 확인하세요.",
   "v2.there.why.no.answer": "그 컴퓨터가 응답하지 않습니다. 켜져 있고 온라인이며 최신 Channels를 실행하는지 확인하세요.",
   "v2.there.why.failed": "그 컴퓨터에서 문제가 발생했습니다. 다시 시도하세요.",
+  "v2.there.why.newer": "이 에이전트가 새로 시작되어 중지하지 않았습니다. 그래도 중지하려면 다시 중지하세요.",
   "v2.there.why.busy": "그 컴퓨터에 대기 중인 요청이 너무 많습니다. 1분 후 다시 시도하세요.",
 } satisfies Catalog

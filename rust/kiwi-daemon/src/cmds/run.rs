@@ -1,12 +1,12 @@
 use super::join::{canonical_harness, env_of};
 use super::spawn::{find_harness, forwarded_extra_env, new_token};
 use super::{Out, arg, done, fail, pos};
-use crate::agent::{AgentSpec, Ctl, SeatSpec};
+use crate::agent::{AgentHandle, AgentSpec, Ctl, SeatSpec};
 use crate::hooks::config;
 use crate::hooks::procs::{Env, Procs, System, alive_off_thread, start_off_thread};
 use crate::hooks::seats;
 use crate::keys::ProtoKeys;
-use crate::seat_turns::Turn;
+use crate::seat_turns::{Stop, Turn};
 use crate::session::card::Detected;
 use crate::store::{AgentRow, now_ms};
 use crate::{Failure, Shared};
@@ -137,18 +137,18 @@ fn put_seat(path: &Path, alias: &str, name: &str, entry: Value) {
 /// a start still under way gives way. Says whether a person had stopped it before.
 pub(crate) fn forget_for_good(shared: &Shared, alias: &str, name: &str) -> (Turn, bool) {
     let home = &shared.home;
-    let mut was_stopped = false;
-    let (turn, _) = shared.turns.stop(alias, name, || {
-        was_stopped = read_list(&stopped_path(home))
+    let stop = shared.turns.stop(alias, name, || {
+        let was_stopped = read_list(&stopped_path(home))
             .iter()
             .any(|v| is_seat(v, alias, name));
         for path in [runners_path(home), stopped_path(home), uncleared_path(home)] {
             drop_seat(&path, alias, name);
         }
+        was_stopped
     });
     clear_claim(home, alias, name);
     shared.store.drop_waits(alias, Some(name));
-    (turn, was_stopped)
+    (stop.turn, stop.forgot)
 }
 
 fn room_of(home: &Path, alias: &str) -> Option<String> {
@@ -353,15 +353,19 @@ fn runner_pid_in_config(home: &Path, alias: &str, name: &str) -> Option<u32> {
     None
 }
 
-async fn seat_hold_cleared(home: &Path, alias: &str, name: &str) -> bool {
-    let (home, alias, name) = (home.to_path_buf(), alias.to_string(), name.to_string());
-    crate::codex_queue::on_blocking_pool(move || clear_seat_hold(&home, &alias, &name))
+/// Takes the seat's hold away, unless a start came after the stop that `turn` made.
+async fn seat_hold_cleared(shared: &Arc<Shared>, alias: &str, name: &str, turn: Turn) -> bool {
+    let (shared, alias, name) = (shared.clone(), alias.to_string(), name.to_string());
+    crate::codex_queue::on_blocking_pool(move || clear_seat_hold(&shared, &alias, &name, turn))
         .await
         .is_ok()
 }
 
-fn clear_seat_hold(home: &Path, alias: &str, name: &str) {
-    let _ = config::update(home, |cfg| {
+fn clear_seat_hold(shared: &Shared, alias: &str, name: &str, turn: Turn) {
+    let _ = config::update(&shared.home, |cfg| {
+        if !shared.turns.is_last(alias, name, turn) {
+            return;
+        }
         let dirs: Vec<String> = cfg
             .get("bindings")
             .and_then(Value::as_object)
@@ -640,40 +644,36 @@ fn signal_external_runner(_pid: u32) -> bool {
 }
 
 async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> (&'static str, Turn) {
-    let (turn, was_starting) = shared.turns.stop(alias, name, || {
-        forget_runner(&shared.home, alias, name);
-        drop_seat(&uncleared_path(&shared.home), alias, name);
-    });
-    (stop_now(shared, alias, name, was_starting).await, turn)
+    let stop = shared
+        .turns
+        .stop(alias, name, || take_away(shared, alias, name));
+    let turn = stop.turn;
+    (stop_running(shared, alias, name, stop).await, turn)
 }
 
-async fn stop_now(
+/// Everything here that would keep or start the agent. Returns the one that runs.
+fn take_away(shared: &Shared, alias: &str, name: &str) -> Option<AgentHandle> {
+    forget_runner(&shared.home, alias, name);
+    drop_seat(&uncleared_path(&shared.home), alias, name);
+    clear_claim(&shared.home, alias, name);
+    let _ = shared.store.drop_agent(alias, name);
+    let mut map = shared.agents.lock().unwrap();
+    let key = (alias.to_string(), name.to_string());
+    map.get(&key)
+        .is_some_and(|h| h.spec.harness != "none")
+        .then(|| map.remove(&key))
+        .flatten()
+}
+
+async fn stop_running(
     shared: &Arc<Shared>,
     alias: &str,
     name: &str,
-    was_starting: bool,
+    stop: Stop<Option<AgentHandle>>,
 ) -> &'static str {
-    match stop_running(shared, alias, name).await {
-        "not-running" if was_starting => "stopped",
-        how => how,
-    }
-}
-
-async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static str {
-    clear_claim(&shared.home, alias, name);
-    let _ = shared.store.drop_agent(alias, name);
-
-    let hosted = {
-        let mut map = shared.agents.lock().unwrap();
-        let key = (alias.to_string(), name.to_string());
-        if map.get(&key).is_some_and(|h| h.spec.harness != "none") {
-            map.remove(&key)
-        } else {
-            None
-        }
-    };
-
-    if let Some(handle) = hosted {
+    let turn = stop.turn;
+    let is_last = || shared.turns.is_last(alias, name, turn);
+    if let Some(handle) = stop.forgot {
         let deadline = Instant::now() + STOP_WAIT;
         let mut done = handle.done.clone();
         handle.tell(Ctl::Stop);
@@ -687,7 +687,7 @@ async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static
             }
         }
         let notify = shared.plugins.harness.ended_notify();
-        while shared.plugins.harness.is_live(alias, name) {
+        while is_last() && shared.plugins.harness.is_live(alias, name) {
             let rem = deadline.saturating_duration_since(Instant::now());
             if rem.is_zero() {
                 break;
@@ -703,27 +703,32 @@ async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static
                 tokio::time::sleep(rem.min(Duration::from_millis(50))).await;
             }
         }
-        if !seat_hold_cleared(&shared.home, alias, name).await {
+        if !seat_hold_cleared(shared, alias, name, turn).await {
             return "stopping";
         }
-        return if shared.plugins.harness.is_live(alias, name) {
-            "stopping"
+        let runs_on = if is_last() {
+            shared.plugins.harness.is_live(alias, name)
         } else {
-            "stopped"
+            !*done.borrow()
         };
+        return if runs_on { "stopping" } else { "stopped" };
     }
 
     let Ok(held) = runner_pid_off_thread(&shared.home, alias, name).await else {
         return "stopping";
     };
     let Some(pid) = held else {
-        if !seat_hold_cleared(&shared.home, alias, name).await {
+        if !seat_hold_cleared(shared, alias, name, turn).await {
             return "stopping";
         }
-        return "not-running";
+        return if stop.was_starting {
+            "stopped"
+        } else {
+            "not-running"
+        };
     };
     if pid == std::process::id() {
-        if !seat_hold_cleared(&shared.home, alias, name).await {
+        if !seat_hold_cleared(shared, alias, name, turn).await {
             return "stopping";
         }
         return "stopped";
@@ -740,7 +745,7 @@ async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static
         }
         let _ = crate::paths::write_private(&stop_file, b"now");
     } else if !signal_external_runner(pid) {
-        if !seat_hold_cleared(&shared.home, alias, name).await {
+        if !seat_hold_cleared(shared, alias, name, turn).await {
             return "stopping";
         }
         return "stopped";
@@ -750,7 +755,7 @@ async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static
     while alive_off_thread(pid).await && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if !alive_off_thread(pid).await && seat_hold_cleared(&shared.home, alias, name).await {
+    if !alive_off_thread(pid).await && seat_hold_cleared(shared, alias, name, turn).await {
         "stopped"
     } else {
         "stopping"
@@ -1114,48 +1119,69 @@ pub(crate) async fn note_end(shared: &Arc<Shared>, alias: &str, name: &str, why:
     }
 }
 
-/// Stops the agent of that name in the room, also one that still joins it. `None` when this
-/// computer has neither.
+#[derive(Debug)]
+pub(crate) enum InRoom {
+    NotJoined,
+    BeforeItJoined,
+    Overtaken { alias: String },
+    Stopped { alias: String, how: &'static str },
+}
+
+/// Stops the agent of that name in the room, also one that still joins it.
 pub(crate) async fn stop_in_room(
     shared: &Arc<Shared>,
     room: &str,
     name: &str,
-) -> Result<Option<(Option<String>, &'static str)>, Failure> {
+) -> Result<InRoom, Failure> {
     let (called_off, asked) = shared.joining.call_off(room, name, || shared.turns.now());
     let (home, room) = (shared.home.clone(), room.to_string());
     let alias = crate::codex_queue::on_blocking_pool(move || alias_of_room(&home, &room))
         .await
         .map_err(|e| fail(format!("couldn't read this computer's channels ({e})")))??;
     let Some(alias) = alias else {
-        return Ok(called_off.then_some((None, "stopped")));
+        return Ok(match called_off {
+            true => InRoom::BeforeItJoined,
+            false => InRoom::NotJoined,
+        });
     };
-    let how = match stop_seat(shared, &alias, name, asked).await {
-        "not-running" if called_off => "stopped",
-        how => how,
-    };
-    Ok(Some((Some(alias), how)))
+    Ok(match stop_seat(shared, &alias, name, asked).await {
+        None => InRoom::Overtaken { alias },
+        Some("not-running") if called_off => InRoom::Stopped {
+            alias,
+            how: "stopped",
+        },
+        Some(how) => InRoom::Stopped { alias, how },
+    })
 }
 
-async fn stop_seat(shared: &Arc<Shared>, alias: &str, name: &str, asked: Turn) -> &'static str {
+/// `None` when somebody started the agent again after `asked`: that start goes on.
+async fn stop_seat(
+    shared: &Arc<Shared>,
+    alias: &str,
+    name: &str,
+    asked: Turn,
+) -> Option<&'static str> {
     let ran = runs_in(shared, alias, name);
-    let stop = shared.turns.stop_asked_at(alias, name, asked, || {
-        forget_runner(&shared.home, alias, name);
-        drop_seat(&uncleared_path(&shared.home), alias, name);
-    });
-    let Some((turn, was_starting)) = stop else {
-        return "stopped";
-    };
-    let how = stop_now(shared, alias, name, was_starting).await;
+    let stop = shared
+        .turns
+        .stop_asked_at(alias, name, asked, || take_away(shared, alias, name))?;
+    let turn = stop.turn;
+    let how = stop_running(shared, alias, name, stop).await;
     if how != "not-running" {
         if let Some(ran) = ran {
             keep_stopped(shared, alias, name, ran, turn).await;
         }
         note_end(shared, alias, name, STOPPED, turn).await;
     }
-    how
+    Some(how)
 }
 
 async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let newer = |name: &str, alias: &str| {
+        fail(format!(
+            "a newer start of {name} in {alias} took over, so it wasn't stopped: stop it again if you still want to"
+        ))
+    };
     let (alias, name, how) = if let Some(code) = arg(c, "code") {
         let Some(name) = arg(c, "as") else {
             return Err(fail(format!(
@@ -1163,19 +1189,22 @@ async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 usage()
             )));
         };
-        let stopped = stop_in_room(shared, &room_of_code(code)?, name).await?;
-        let (alias, how) = stopped.ok_or_else(not_joined_here)?;
-        let Some(alias) = alias else {
-            return done(
-                format!("stopped {name} before it joined"),
-                json!({ "handle": name, "stopped": how }),
-            );
-        };
-        (alias, name.to_string(), how)
+        match stop_in_room(shared, &room_of_code(code)?, name).await? {
+            InRoom::NotJoined => return Err(not_joined_here()),
+            InRoom::BeforeItJoined => {
+                return done(
+                    format!("stopped {name} before it joined"),
+                    json!({ "handle": name, "stopped": "stopped" }),
+                );
+            }
+            InRoom::Overtaken { alias } => return Err(newer(name, &alias)),
+            InRoom::Stopped { alias, how } => (alias, name.to_string(), how),
+        }
     } else {
         let asked = shared.turns.now();
         let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
         let how = stop_seat(shared, &alias, &name, asked).await;
+        let how = how.ok_or_else(|| newer(&name, &alias))?;
         (alias, name, how)
     };
     let text = match how {
@@ -1481,19 +1510,63 @@ mod tests {
         let seat = json!({
             "bindings": { "/p": { "alias": "main", "as": "fox", "runner": true, "hold": { "key": "k" } } }
         });
+        let d = Daemon::start(home.path(), Plugins::default())
+            .await
+            .unwrap();
+        let turn = d.shared.turns.now();
+        d.shared.turns.start("main", "fox");
+        let stop = d.shared.turns.stop("main", "fox", || {}).turn;
+        std::fs::write(home.path().join("config.json"), seat.to_string()).unwrap();
+        assert!(seat_hold_cleared(&d.shared, "main", "fox", turn).await);
+        let holds = || {
+            let cfg = config::load(home.path()).unwrap();
+            cfg["bindings"]["/p"].get("hold").is_some()
+        };
+        assert!(holds(), "a stop from before the last start leaves its hold");
+        std::fs::remove_file(home.path().join("config.json")).unwrap();
         let blocked = crate::blocked_config::block(home.path(), &seat.to_string());
         let ran = blocked.ran.clone();
         tokio::spawn(async move {
             let _ = ran.send(());
         });
-        let cleared = seat_hold_cleared(home.path(), "main", "fox").await;
+        let cleared = seat_hold_cleared(&d.shared, "main", "fox", stop).await;
         assert!(
             blocked.progressed(),
             "another task waited for the hold to clear"
         );
-        assert!(cleared);
-        let cfg = config::load(home.path()).unwrap();
-        assert!(cfg["bindings"]["/p"].get("hold").is_none());
+        assert!(cleared && !holds());
+        d.shared.stop();
+        d.wait().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_stop_that_a_newer_start_overtook_says_so_and_leaves_it_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::start(home.path(), Plugins::default())
+            .await
+            .unwrap();
+        let (shared, room) = (&d.shared, "ROOM");
+        let config = json!({ "channels": { "main": { "roomId": room } } });
+        let blocked = crate::blocked_config::block(home.path(), &config.to_string());
+        let (ran, starts) = (blocked.ran.clone(), shared.clone());
+        tokio::spawn(async move {
+            starts.turns.start("main", "fox");
+            let _ = ran.send(());
+        });
+        let said = stop_in_room(shared, room, "fox").await.unwrap();
+        assert!(matches!(said, InRoom::Overtaken { alias } if alias == "main"));
+        assert!(shared.turns.stop("main", "fox", || {}).was_starting);
+        let said = stop_in_room(shared, room, "fox").await.unwrap();
+        assert!(matches!(
+            said,
+            InRoom::Stopped {
+                how: "not-running",
+                ..
+            }
+        ));
+        d.shared.stop();
+        d.wait().await;
     }
 
     async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Out {

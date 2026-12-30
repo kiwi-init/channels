@@ -340,11 +340,12 @@ async fn stop(shared: &Arc<Shared>, args: &Map<String, Value>) -> Value {
     else {
         return no("bad-args");
     };
+    use cmds::run::InRoom;
     match cmds::run::stop_in_room(shared, &jc.room_id, handle).await {
-        Ok(found) => {
-            let how = found.map_or("not-running", |(_, how)| how);
-            json!({ "ok": true, "stopped": how })
-        }
+        Ok(InRoom::NotJoined) => json!({ "ok": true, "stopped": "not-running" }),
+        Ok(InRoom::BeforeItJoined) => json!({ "ok": true, "stopped": "stopped" }),
+        Ok(InRoom::Stopped { how, .. }) => json!({ "ok": true, "stopped": how }),
+        Ok(InRoom::Overtaken { .. }) => no("newer"),
         Err(_) => no("failed"),
     }
 }
