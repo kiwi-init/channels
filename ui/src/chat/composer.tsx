@@ -207,12 +207,13 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       ...(inThread !== undefined ? { inThread } : {}),
       ...(replyTo ? { replyTo: replyTo.seq } : {}),
       ...(files.length ? { images: files } : {}),
+      box: attached.lend(key),
     }
     const back = (t: string, f: readonly Upload[]) => giveBack(key, t, f, stashText) === "stash" && setCue({ key, back: false, left: 0, lost: f.length })
-    if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files)) actions.send(channel.code, where, sent, Object.keys(opts).length ? opts : undefined)
+    if (!say?.(said, replyTo ? { re: replyTo.seq, quote: excerpt } : null, back, files, opts.box)) actions.send(channel.code, where, sent, opts)
     s.forget()
     replying?.set(null)
-    setFiles([])
+    setFilesNow([])
     setCue(null)
     update("")
     forgetUndo(area.current)

@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 type Reply = { id: number; ok: boolean; value?: unknown; error?: unknown };
-type Seat = { code?: string };
-type HostAsk = { type: string; id: number; entry?: Seat; code?: string };
+type Seat = { code?: string; creating?: true; access?: unknown };
+type HostAsk = { type: string; id: number; entry?: Seat; code?: string; how?: { access?: unknown } };
 
 const USAGE =
   "usage: bun desktop/scripts/package-probe.ts RUNTIME KIWI_JS KEYS_JS (RUNTIME: the app's MacOS/bun, or MacOS/main on the JavaScriptCore host, which runs PACKAGE_PROBE_SELF: this file bundled for it)";
@@ -28,8 +28,13 @@ async function drive(keysJs: string, relay: string): Promise<string> {
         else seats.push(m.entry);
       }
       if (m.type === "forget") seats.splice(0, seats.length, ...seats.filter((s) => s.code !== m.code));
-      say({ to: "host", m: { type: "done", id: m.id } });
-      if (m.type === "save" || m.type === "forget") say({ to: "host", m: { type: "seats", seats, person: null, mine: [] } });
+      const made = m.type === "settle" ? seats.find((s) => s.code === m.code) : undefined;
+      if (made) {
+        delete made.creating;
+        made.access = m.how?.access;
+      }
+      say({ to: "host", m: { type: "done", id: m.id, settled: !!made } });
+      if (m.type === "save" || m.type === "forget" || m.type === "settle") say({ to: "host", m: { type: "seats", relay, seats, person: null, mine: [] } });
       return;
     }
     if (d.from === "port" && d.data && "id" in d.data) waiting.get(d.data.id)?.answer(d.data);

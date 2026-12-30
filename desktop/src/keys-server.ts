@@ -4,6 +4,7 @@ import type { JoinClaims } from "@kiwi/core/membership.ts";
 import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts";
 import type { ChannelIdentityView, HistoryAround, HistorySearch, KeysPush, KeysReply } from "./bridge.ts";
 import type { FoldInputs } from "./search-types.ts";
+import type { Settled } from "./seats.ts";
 import { isCall, wireError, type Keyring } from "./keyring.ts";
 import { fromWire, toWire } from "./wire.ts";
 
@@ -46,6 +47,8 @@ export function serveKeys(k: Keyring, push: (p: KeysPush) => void): KeysSession 
         return k.joinStatus(text(r.code));
       case "forget":
         return k.forget(text(r.code));
+      case "deleteUnmade":
+        return k.deleteUnmade(text(r.code));
       case "relayHas":
         return k.relayHas(text(r.code));
       case "setAside":
@@ -163,18 +166,19 @@ export function serveKeys(k: Keyring, push: (p: KeysPush) => void): KeysSession 
 
 export type HostToKeys =
   | { type: "init"; relay: string; dir: string; seats: ChannelIdentityView[]; person: string | null; mine: string[] }
-  | { type: "seats"; seats: ChannelIdentityView[]; person: string | null; mine: string[] }
+  | { type: "seats"; relay: string; seats: ChannelIdentityView[]; person: string | null; mine: string[] }
   | { type: "flush" }
   | { type: "relay"; relay: string }
   | { type: "nudge" }
   | { type: "ping" }
   | { type: "port" }
-  | { type: "done"; id: number; error?: string; claim?: JoinClaims | null; token?: string | null };
+  | { type: "done"; id: number; error?: string; claim?: JoinClaims | null; token?: string | null; settled?: boolean };
 
 export type KeysToHost =
   | { type: "save"; id: number; entry: ChannelIdentityView; approvedRequest: string | undefined }
   | { type: "access"; id: number; code: string; pk: string; access: ChannelAccess }
   | { type: "forget"; id: number; code: string }
+  | { type: "settle"; id: number; code: string; how: Settled }
   | { type: "aside"; id: number; code: string }
   | { type: "back"; id: number; code: string }
   | { type: "closing"; id: number; code: string; on: boolean }

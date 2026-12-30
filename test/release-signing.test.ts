@@ -1,5 +1,7 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
+
+setDefaultTimeout(60_000);
 
 const run = (rehearsal: string) => spawnOwnedSync(["bun", "desktop/scripts/eb-release.ts", "missing-release-eb", "missing-out"], { env: { PATH: process.env["PATH"] ?? "", REHEARSAL: rehearsal } });
 

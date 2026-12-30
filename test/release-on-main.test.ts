@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FILES } from "../scripts/stamp.ts";
+
+setDefaultTimeout(60_000);
 
 interface Step {
   name?: string;

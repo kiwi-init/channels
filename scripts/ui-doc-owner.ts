@@ -1,15 +1,13 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type BrowserContext, type Page, type WebSocketRoute } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName, SEND } from "./perf-ui.ts";
+import { approve, chatOpen, composer, inviteCode, newChat, openApp, ownName, SEND } from "./drive-app.ts";
 import { pageErrors } from "./page-errors.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const arg = (name: string): string | undefined => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const DIST = harnessDist(arg("dist"));
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
@@ -18,25 +16,7 @@ const KEY_MS = 90;
 const SETTLE_MS = 2500;
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-owner-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-for (const opener of ["open", "xdg-open"]) {
-  writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(cli, "bin", opener), 0o755);
-}
-const cliEnv = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-
-const kiwi = (args: string[]): Promise<string> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args.join(" ").slice(0, 60)} exited ${code}: ${out.trim().split("\n").pop()}`)))));
-};
-const bot = (...args: string[]): Promise<string> => kiwi(["-c", "owner", "--as", "bot", ...args]);
-
 const { relay, port } = await startLocalRelay(join(data, "relay"), DIST, { rateLimits: false });
 const BASE = `http://127.0.0.1:${port}/`;
 const browser = ENGINE === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
@@ -80,30 +60,9 @@ async function person(name: string, base: string, from?: Person): Promise<Person
   });
   const page = await context.newPage();
   await pageErrors(page, (e) => errors.push(`${name}: ${e}`));
-  await page.goto(base);
-  if (!from) {
-    await firstRun(page);
-    handles.set(name, await ownName(page));
-  }
+  await openApp(page, base);
+  if (!from) handles.set(name, await ownName(page));
   return { name, label: from ? `${name}'s other window` : name, page, slow };
-}
-
-async function joinAs(p: Person, base: string, code: string, owner: Page): Promise<void> {
-  await p.page.goto(`${base}#${code}`);
-  await p.page.getByRole("button", { name: "Ask to join" }).click({ timeout: 20000 });
-  let inside = false;
-  const waiting = p.page
-    .locator(".thread-doc")
-    .first()
-    .waitFor({ state: "attached", timeout: 120000 })
-    .then(() => void (inside = true));
-  await letIn(owner, () => !inside);
-  await waiting;
-}
-
-async function general(p: Person): Promise<void> {
-  await p.page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
-  await p.page.locator(".thread-doc").first().waitFor({ state: "attached", timeout: 30000 });
 }
 
 async function typeIn(p: Person, text: string): Promise<void> {
@@ -113,13 +72,14 @@ async function typeIn(p: Person, text: string): Promise<void> {
 
 async function shown(p: Person): Promise<string[]> {
   return p.page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".main article.msg, .main .thread-doc section.blk:not(.is-hidden)")]
+    [...document.querySelectorAll<HTMLElement>(".v2-main article.msg, .v2-main .thread-doc section.blk:not(.is-hidden)")]
       .slice(-6)
       .map((r) => `${r.tagName.toLowerCase()} ${JSON.stringify(r.innerText.slice(0, 80))}`),
   );
 }
 
 let failed = 0;
+let bot: (...args: string[]) => Promise<string> = () => Promise.reject(new Error("no agent in the channel yet"));
 interface Posted {
   from: string;
   body: string;
@@ -182,16 +142,16 @@ const want = (name: string): boolean => !ONLY || ONLY.split(",").includes(name);
 
 try {
   const jow = await person("jow", BASE);
-  const code = await newChannel(jow.page, "owner");
-  let botIn = false;
-  const joining = kiwi(["join", code, "owner", "--relay", BASE, "--as", "bot"]).then(() => void (botIn = true));
-  await letIn(jow.page, () => !botIn);
-  await joining;
+  const kiwi = await newChat(jow.page, "owner", data);
+  bot = (...args) => kiwi(["-c", "owner", "--as", "bot", ...args]);
+  const code = await inviteCode(jow.page);
   const harry = await person("harry", BASE);
-  await joinAs(harry, BASE, code, jow.page);
-  await general(jow);
-  await general(harry);
-  console.log("ok  jow and harry each have #general open, in their own browser");
+  await harry.page.goto(`${BASE}?v2=1#${code}`);
+  await harry.page.getByRole("button", { name: "Ask to join" }).click({ timeout: 20000 });
+  await approve(jow.page, await ownName(harry.page));
+  await chatOpen(harry.page);
+  await chatOpen(jow.page);
+  console.log("ok  jow and harry each have the orchestrator's chat open, in their own browser");
 
   if (want("enter")) {
     await composer(harry.page).click();
@@ -218,7 +178,7 @@ try {
 
   if (want("windows")) {
     const more = [await person("jow", BASE, jow), await person("jow", BASE, jow)];
-    for (const w of more) await general(w);
+    for (const w of more) await chatOpen(w.page);
     await typeIn(more[0]!, "jow rascunho na segunda janela");
     await bothSend("jow drafts in his 2nd window while jow and harry send from their first", jow, harry, "jow com tres janelas", "harry com tres janelas do jow");
     await composer(more[1]!.page).click();

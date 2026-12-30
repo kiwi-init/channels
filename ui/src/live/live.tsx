@@ -157,9 +157,10 @@ export function useLive(open: string | null): App {
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
   const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
+  const unmade = useMemo(() => asideOf(kept.channels.filter((c) => c.unmade)) ?? [], [kept.channels])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, aside, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, unmade, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 

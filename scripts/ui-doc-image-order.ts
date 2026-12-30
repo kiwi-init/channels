@@ -1,45 +1,26 @@
 #!/usr/bin/env bun
-import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { chromium, webkit, type Page } from "playwright-core";
 import { AgentSession, runAgent } from "../src/agent.ts";
 import { loadConfig } from "../src/config.ts";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, firstRun, letIn, newChannel, ownName, SEND } from "./perf-ui.ts";
+import { composer, newChat, openApp, ownName, SEND } from "./drive-app.ts";
 
-const ROOT = resolve(import.meta.dir, "..");
 const DIST = harnessDist(process.argv.find((a) => a.startsWith("--dist="))?.slice(7));
 const ENGINE = process.argv.includes("--webkit") ? "webkit" : "chromium";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAEUlEQVR4nGMwXlWOFTEMpAQAoiQ/wY/S5UcAAAAASUVORK5CYII=";
 
 const data = mkdtempSync(join(tmpdir(), "kiwi-doc-image-order-"));
-const cli = join(data, "cli");
-mkdirSync(join(cli, "bin"), { recursive: true });
 mkdirSync(join(data, "relay"));
-writeFileSync(join(cli, "bin", "open"), "#!/bin/sh\nexit 0\n");
-writeFileSync(join(cli, "bin", "xdg-open"), "#!/bin/sh\nexit 0\n");
-chmodSync(join(cli, "bin", "open"), 0o755);
-chmodSync(join(cli, "bin", "xdg-open"), 0o755);
-process.env.KIWI_HOME = join(cli, "home");
+process.env.KIWI_HOME = join(data, "cli", "home");
 const picture = join(data, "agent.png");
 writeFileSync(picture, Buffer.from(PNG, "base64"));
 const report = join(data, "report.txt");
 writeFileSync(report, "a report\n");
 const SHOTS = process.argv.find((a) => a.startsWith("--shots="))?.slice(8);
-const cliEnv = { KIWI_MODEL: "test-model", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
-
-const kiwi = (args: string[]): Promise<string> => {
-  const p = spawn("bun", ["src/cli/main.ts", ...args], { cwd: ROOT, env: cliEnv });
-  let out = "";
-  const on = (d: Buffer) => void (out += d.toString("utf8"));
-  p.stdout.on("data", on);
-  p.stderr.on("data", on);
-  return new Promise((ok, fail) => p.on("exit", (code) => (code === 0 ? ok(out) : fail(new Error(`kiwi ${args.join(" ")} exited ${code}: ${out.trim()}`)))));
-};
-
 const { relay, port } = await startLocalRelay(join(data, "relay"), DIST, { rateLimits: false });
 const BASE = `http://127.0.0.1:${port}/`;
 const browser = ENGINE === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
@@ -68,7 +49,7 @@ interface Seen {
 
 const seen = (page: Page, text: string): Promise<Seen | null> =>
   page.evaluate((want) => {
-    const pane = document.querySelector(".main");
+    const pane = document.querySelector(".v2-main");
     if (!pane) return null;
     const walker = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -92,7 +73,7 @@ const watchLine = (page: Page, text: string): Promise<void> =>
     (window as Window & { lineFrames?: LineFrame[] }).lineFrames = frames;
     const t0 = performance.now();
     const tick = (): void => {
-      const pane = document.querySelector(".main");
+      const pane = document.querySelector(".v2-main");
       const walker = pane ? document.createTreeWalker(pane, NodeFilter.SHOW_TEXT) : null;
       let row: Element | null = null;
       for (let n = walker?.nextNode(); n; n = walker?.nextNode()) {
@@ -120,10 +101,9 @@ const check = (what: string, why: string | null): void => {
 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
-  await page.goto(BASE);
-  await firstRun(page);
+  await openApp(page, BASE);
   const me = await ownName(page);
-  const code = await newChannel(page, "order");
+  const kiwi = await newChat(page, "order", data);
   await composer(page).click();
   await paste(page, "shot.png");
   await page.locator(".composer .compose-file").first().waitFor({ timeout: 10000 });
@@ -150,10 +130,6 @@ try {
   const shot = process.argv.find((a) => a.startsWith("--shot="))?.slice(7);
   if (shot) await page.screenshot({ path: shot });
 
-  let botIn = false;
-  const joining = kiwi(["join", code, "order", "--relay", BASE, "--as", "bot"]).then(() => void (botIn = true));
-  await letIn(page, () => !botIn);
-  await joining;
   await kiwi(["-c", "order", "--as", "bot", "send", "--to", "#general", "an agent's picture", "--image", picture]);
   await page.waitForTimeout(3500);
   const agent = await seen(page, "an agent's picture");
@@ -162,9 +138,9 @@ try {
   await composer(page).click();
   await paste(page, "plan.png");
   await page
-    .locator(".main .composer input[type=file]")
+    .locator(".v2-main .composer input[type=file]")
     .setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n") });
-  await page.locator(".main .composer .compose-file", { hasText: "notes.pdf" }).waitFor({ timeout: 10000 });
+  await page.locator(".v2-main .composer .compose-file", { hasText: "notes.pdf" }).waitFor({ timeout: 10000 });
   await page.keyboard.type("a line with a picture and a file");
   await watchLine(page, "a line with a picture and a file");
   await page.keyboard.press(SEND);
@@ -189,7 +165,7 @@ try {
           : null,
   );
   const both = await seen(page, "a line with a picture and a file");
-  const chips = await page.locator(".main [data-seq]", { hasText: "a line with a picture and a file" }).getByText("notes.pdf", { exact: true }).count();
+  const chips = await page.locator(".v2-main [data-seq]", { hasText: "a line with a picture and a file" }).getByText("notes.pdf", { exact: true }).count();
   check(
     "a sent line with a picture and a file shows each once",
     !both ? "the line isn't on screen" : both.images !== 1 ? `its row shows ${both.images} images` : chips !== 1 ? `its row names notes.pdf ${chips} times` : null,
@@ -225,7 +201,7 @@ try {
 
   await composer(page).click();
   await paste(page, "only.png");
-  await page.locator(".main .composer .compose-file").first().waitFor({ timeout: 10000 });
+  await page.locator(".v2-main .composer .compose-file").first().waitFor({ timeout: 10000 });
   await page.keyboard.press(SEND);
   await page.waitForTimeout(3500);
   const alone = (await runAgent(bot.state())).messages.find((m) => m.imgs?.some((i) => i.name === "only.png"));
@@ -236,8 +212,11 @@ try {
   );
 
   await kiwi(["-c", "order", "--as", "bot", "send", "--to", `@${me}`, "a report for you", "--attach", report]);
-  await page.locator(".side-member", { hasText: "bot" }).first().click();
-  const direct = page.locator(".main article.msg", { hasText: "a report for you" }).filter({ visible: true });
+  await page
+    .getByRole("button", { name: /^bot\b/ })
+    .first()
+    .click();
+  const direct = page.locator(".v2-main article.msg", { hasText: "a report for you" }).filter({ visible: true });
   const there = await direct
     .first()
     .waitFor({ timeout: 15000 })

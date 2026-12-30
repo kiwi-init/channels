@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test"
 
 import { type Go, navigate, startNav } from "~/nav"
 import { caughtUp, closesSheet, type Draft, drafts, forgetKeptWords, keeper, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
+import { catchUpOn } from "~/v2/unsaved-sections"
 
 const forms = keeper<{ name: string }>()
 
@@ -93,13 +94,20 @@ describe("words go only when the save has succeeded", () => {
     for (const ok of [true, false]) {
       drafts.keep("garden", "note:release", mine)
       const newer: Draft = { text: "tag v2 now", base: "tag v2" }
-      await saveDraft("garden", "note:release", mine, async () => {
+      const mineSaved = await saveDraft("garden", "note:release", mine, async () => {
         drafts.drop("garden", "note:release")
         drafts.keep("garden", "note:release", newer)
         return ok
       })
+      expect(mineSaved).toBe(false)
       expect(drafts.get("garden", "note:release")).toBe(newer)
     }
+    drafts.keep("garden", "note:release", mine)
+    const cancelled = await saveDraft("garden", "note:release", mine, async () => {
+      drafts.drop("garden", "note:release")
+      return true
+    })
+    expect(cancelled).toBe(false)
   })
 
   test("a draft the saved text caught up with starts from it, so a later change does not bring it back", () => {
@@ -108,6 +116,18 @@ describe("words go only when the save has succeeded", () => {
     expect(unsaved(met, "tag v3")).toBeUndefined()
     expect(caughtUp(mine, "tag v3")).toBe(mine)
     expect(caughtUp(mine, undefined)).toBe(mine)
+  })
+
+  test("cleared instructions stay cleared while the channel is still loading", () => {
+    const cleared: Draft = { text: "", base: "ship v2" }
+    drafts.keep("garden", "goal", cleared)
+    catchUpOn({ code: "garden", loading: true })
+    expect(unsaved(drafts.get("garden", "goal"), "ship v2")).toBe(cleared)
+    catchUpOn({ code: "garden", goal: "ship v2" })
+    expect(unsaved(drafts.get("garden", "goal"), "ship v2")).toBe(cleared)
+    catchUpOn({ code: "garden" })
+    expect(drafts.get("garden", "goal")).toEqual({ text: "", base: "" })
+    forgetKeptWords()
   })
 
   test("a save that ends after the person signed out brings nothing back", async () => {

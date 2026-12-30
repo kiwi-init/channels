@@ -11,6 +11,22 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+export function zombie(pid: number): boolean {
+  if (process.platform === "win32") return false;
+  try {
+    if (!existsSync("/proc/self/stat"))
+      return Bun.spawnSync(["ps", "-o", "state=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" })
+        .stdout.toString()
+        .trim()
+        .startsWith("Z");
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+  } catch {
+    // No such process, or no ps to ask: nothing says it ended without being cleared away.
+    return false;
+  }
+}
+
 function linuxStart(pid: number): string | null {
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
   const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];

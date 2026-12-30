@@ -83,6 +83,11 @@ export async function forgetPending(code: string): Promise<void> {
   changed();
 }
 
+export async function deleteUnmade(code: string): Promise<void> {
+  await ops().deleteUnmade(code);
+  changed();
+}
+
 export function pendingChannels(): PendingJoin[] {
   return entries().flatMap((e) => asPending(e) ?? []);
 }
@@ -111,14 +116,21 @@ export async function bringBack(code: string): Promise<void> {
   changed();
 }
 
+const forgetters = new Set<(member: StoredMember) => Promise<void>>();
+export const whenForgotten = (forget: (member: StoredMember) => Promise<void>): void => void forgetters.add(forget);
+
 export async function forgetChannel(code: string): Promise<void> {
   const member = loadMember(code);
-  if (member) void forgetHistory(member.access.roomId, member.identity.pk).catch(() => {});
+  const forgetting = member ? [...forgetters].map((forget) => forget(member)) : [];
+  if (member) {
+    void forgetHistory(member.access.roomId, member.identity.pk).catch(() => {});
+  }
   localStorage.removeItem(MEMBER_KEY(code));
   localStorage.removeItem(PENDING_KEY(code));
   dropWrite(RECENT_KEY(code));
   localStorage.removeItem(RECENT_KEY(code));
   changed();
+  await Promise.all(forgetting);
   await ops().forget(code);
   changed();
 }

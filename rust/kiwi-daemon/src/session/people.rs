@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::key_files::{drop_key, key_stays, key_still, keys_fit};
+use super::key_files::{drop_key, key_stays, key_still, keys_fit, keys_staying};
 use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
@@ -299,8 +299,14 @@ impl Deleting {
         self.note(p, std::fs::remove_dir_all(p));
     }
 
-    fn file(&mut self, p: &Path) {
-        self.note(p, std::fs::remove_file(p));
+    fn held(&mut self, p: &Path, remove: fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
+        config::last_look()?;
+        let done = remove(p);
+        if done.is_ok() {
+            config::changed(p.display());
+        }
+        self.note(p, done);
+        Ok(())
     }
 
     fn all_gone(self) -> Result<(), String> {
@@ -331,14 +337,20 @@ fn drop_channel(
     let room = config::channel(cfg, alias)
         .and_then(|c| config::s(c, "roomId"))
         .map(str::to_string);
+    config::last_look()?;
     if let Some(room) = room {
         super::key_files::drop_room_keys(home, cfg, &room)?;
     }
-    drop_entry(home, store, cfg, alias, files);
-    Ok(())
+    drop_entry(home, store, cfg, alias, files)
 }
 
-fn drop_entry(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: &mut Deleting) {
+fn drop_entry(
+    home: &Path,
+    store: &Store,
+    cfg: &mut Config,
+    alias: &str,
+    files: &mut Deleting,
+) -> Result<(), String> {
     if let Some(chs) = cfg.get_mut("channels").and_then(Value::as_object_mut) {
         chs.shift_remove(alias);
     }
@@ -346,8 +358,12 @@ fn drop_entry(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: 
         cfg.shift_remove("default");
     }
     drop_seats(cfg, |b| config::alias(b) == alias);
-    files.dir(&cursor_dir(home, alias));
-    store.drop_waits(alias, None);
+    files.held(&cursor_dir(home, alias), |p| std::fs::remove_dir_all(p))?;
+    config::last_look()?;
+    if store.drop_waits(alias, None) {
+        config::changed(format!("what agents wait for in {alias}"));
+    }
+    Ok(())
 }
 
 fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bool {
@@ -382,14 +398,18 @@ fn drop_member(
     if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
         return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
     }
+    config::last_look()?;
     let stays = key_stays(home, cfg, name, seat)?.is_some();
     if !stays {
         drop_key(home, cfg, name, seat)?;
     }
     let cursor = cursor_dir(home, alias).join(safe(name));
-    files.file(&cursor);
-    files.file(&PathBuf::from(format!("{}.seen", cursor.display())));
-    files.dir(&docs_dir(home, room).join(safe(name)));
+    let seen = PathBuf::from(format!("{}.seen", cursor.display()));
+    files.held(&cursor, |p| std::fs::remove_file(p))?;
+    files.held(&seen, |p| std::fs::remove_file(p))?;
+    files.held(&docs_dir(home, room).join(safe(name)), |p| {
+        std::fs::remove_dir_all(p)
+    })?;
     let Keys {
         names: mut held,
         unread,
@@ -402,7 +422,7 @@ fn drop_member(
         .collect();
     if held.is_empty() && unread.is_empty() {
         match stays {
-            true => drop_entry(home, store, cfg, alias, files),
+            true => drop_entry(home, store, cfg, alias, files)?,
             false => drop_channel(home, store, cfg, alias, files)?,
         }
         return Ok(true);
@@ -429,7 +449,10 @@ fn drop_member(
             ch.insert("as".into(), next);
         }
     }
-    store.drop_waits(alias, Some(name));
+    config::last_look()?;
+    if store.drop_waits(alias, Some(name)) {
+        config::changed(format!("what {name} waits for in {alias}"));
+    }
     Ok(false)
 }
 
@@ -455,7 +478,7 @@ pub fn forget_member(
 pub enum Forgot {
     OwnerStays,
     UnreadStays,
-    OthersStay,
+    OthersStay(Vec<String>),
     Agent(bool),
     Channel(bool),
 }
@@ -479,7 +502,7 @@ pub fn forget_gone(
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
             OwnerKey::NotHere
                 if closed
-                    && key_stays(home, cfg, name, seat)?.is_none()
+                    && keys_staying(home, cfg, &seat.room).is_empty()
                     && key_still(home, cfg, name, seat)?
                     && keys_fit(home, &seat.room) =>
             {
@@ -490,7 +513,9 @@ pub fn forget_gone(
             here => {
                 whole = drop_member(home, store, cfg, alias, name, seat, &mut files)?;
                 Ok(match here {
-                    OwnerKey::NotHere if closed && !whole => Forgot::OthersStay,
+                    OwnerKey::NotHere if closed && !whole => {
+                        Forgot::OthersStay(keys_staying(home, cfg, &seat.room))
+                    }
                     OwnerKey::NotHere => Forgot::Channel(false),
                     _ => Forgot::Agent(false),
                 })
@@ -729,6 +754,36 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_whose_lock_was_taken_over_leaves_the_rest() {
+        let home = tempfile::tempdir().unwrap();
+        let (first, second) = (home.path().join("first"), home.path().join("second"));
+        std::fs::write(&first, "1").unwrap();
+        std::fs::write(&second, "2").unwrap();
+        let remove = |p: &Path| std::fs::remove_file(p);
+        let mut files = Deleting::default();
+        let key = identity_dir(home.path(), "r1").join("ash.json");
+        let ash = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
+        write(&key, ash);
+        let said = config::update(home.path(), |cfg| {
+            super::super::key_files::drop_room_keys(home.path(), cfg, "r1").unwrap();
+            files.held(&first, remove).unwrap();
+            files.held(&home.path().join("absent"), remove).unwrap();
+            let owner = home.path().join("config.lock").join("owner");
+            std::fs::write(owner, "4242:another").unwrap();
+            assert!(files.held(&second, remove).is_err());
+        })
+        .unwrap_err();
+        let gone = format!(
+            "Already changed before that: {}, {}",
+            key.display(),
+            first.display()
+        );
+        assert!(said.ends_with(&gone), "{said}");
+        assert!(!key.exists() && !first.exists() && second.exists());
+        files.all_gone().unwrap();
+    }
+
+    #[test]
     fn forgetting_the_last_agent_wipes_the_channel() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
@@ -826,11 +881,19 @@ mod tests {
                             _ => {
                                 let closed = how == "closed";
                                 let said = forget_gone(h, &store, "Main", "ash", &ash(), closed);
-                                let expected = match closed && others {
-                                    true => Forgot::OthersStay,
-                                    false => Forgot::Channel(false),
-                                };
-                                assert_eq!(said, Ok(expected));
+                                match said.unwrap() {
+                                    Forgot::OthersStay(keys) => {
+                                        assert!(closed && others);
+                                        assert!(keys[0].starts_with(&format!(
+                                            "ash's key stays in {}, because {why}",
+                                            file.display()
+                                        )));
+                                    }
+                                    said => {
+                                        assert!(!(closed && others));
+                                        assert_eq!(said, Forgot::Channel(false));
+                                    }
+                                }
                             }
                         }
                         let left = config::load(h).unwrap();
@@ -846,6 +909,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_agent_leaves_a_closed_channel_while_anothers_key_has_to_stay() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        let half = json!({"name": "ash", "pk": "ash-pk", "xsk": "ash-xsk"});
+        let whole = json!({"name": "ash", "pk": "ash-pk", "sk": "ash-sk"});
+        let finch = SeatKey {
+            room: "r1".into(),
+            pk: "finch-pk".into(),
+        };
+        let mine = json!({"roomId": "r2", "ownerPk": "ash-pk"});
+        for (mine, key) in [(mine, half), (json!("torn"), whole)] {
+            let main = json!({"roomId": "r1", "ownerPk": "boss-pk", "as": "finch"});
+            let cfg = json!({"channels": {"Main": main}, "aside": {"mine": mine}});
+            write(&h.join("config.json"), cfg);
+            let theirs = identity_dir(h, "r1").join("ash.json");
+            let own = identity_dir(h, "r1").join("finch.json");
+            write(&theirs, key.clone());
+            write(&own, json!({"name": "finch", "pk": "finch-pk"}));
+            let said = forget_gone(h, &store, "Main", "finch", &finch, true).unwrap();
+            let Forgot::OthersStay(keys) = said else {
+                panic!("{said:?}");
+            };
+            let named = format!("ash's key stays in {}, because", theirs.display());
+            assert!(keys.iter().any(|k| k.starts_with(&named)), "{keys:?}");
+            assert_eq!(held_at(&theirs).unwrap().key, key);
+            assert_eq!(own.exists(), key.get("sk").is_some());
+            let left = config::load(h).unwrap();
+            let main = config::channel(&left, "Main").unwrap();
+            assert_eq!(config::s(main, "as"), Some("ash"));
         }
     }
 
@@ -1047,7 +1144,7 @@ mod tests {
             &[("finch", json!({"name": "finch", "pk": "finch-pk"}))],
         );
         let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
-        assert_eq!(forgot, Ok(Forgot::OthersStay));
+        assert_eq!(forgot, Ok(Forgot::OthersStay(vec![])));
         assert!(identity_dir(h, "r1").join("finch.json").exists());
         assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
         owned(h, "r1", &[]);
@@ -1140,7 +1237,7 @@ mod tests {
         let key = |name: &str| json!({"name": name, "pk": format!("{name}-pk")});
         owned(h, "r1", &[("ash", key("ash")), ("robin", key("finch"))]);
         let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
-        assert_eq!(forgot, Ok(Forgot::OthersStay));
+        assert_eq!(forgot, Ok(Forgot::OthersStay(vec![])));
         assert!(!identity_dir(h, "r1").join("ash.json").exists());
         assert!(identity_dir(h, "r1").join("robin.json").exists());
     }

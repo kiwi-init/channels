@@ -74,12 +74,28 @@ function keepChannel(old: ChannelIdentityView, next: ChannelIdentityView): void 
 }
 
 export const REQUEST_GONE = "this join request was cancelled or replaced";
+export const STILL_MAKING = "you made this channel in this app and it isn't finished yet, so its key stays: you can't ask to join it";
+
+export const isMaking = (c: ChannelIdentityView): boolean => !!c.creating && !c.access;
+
+export type Settled = { kind: "made"; pk: string; relay: string; access: ChannelAccess } | { kind: "unmade"; pk: string; relay: string } | { kind: "drop" };
+
+export function settleSeat(stored: ChannelIdentityView[], code: string, how: Settled, relay: string): ChannelIdentityView[] | null {
+  const seat = stored.find((c) => c.code === code && isMaking(c));
+  if (!seat) return null;
+  if (how.kind === "drop") return seat.unmade ? stored.filter((c) => c !== seat) : null;
+  if (seat.pk !== how.pk || (seat.relay ?? relay) !== how.relay) return null;
+  if (how.kind === "unmade") return stored.map((c) => (c === seat ? { ...seat, unmade: true } : c));
+  return acceptSeat(stored, { ...omit(seat, "creating", "unmade"), access: how.access });
+}
 
 export function acceptSeat(stored: ChannelIdentityView[], entry: ChannelIdentityView, approvedRequest?: string): ChannelIdentityView[] {
   const code = entry.code;
   if (approvedRequest !== undefined && !stored.some((c) => c.code === code && c.pk === entry.pk && !c.access && (c.requestId ?? "") === approvedRequest)) throw new Error(REQUEST_GONE);
   const other = code ? stored.find((c) => c.code === code && c.access && c.pk !== entry.pk) : undefined;
   if (other) throw new Error(`this app is already in this channel as ${other.idName ?? other.label}`);
+  const making = code ? stored.find((c) => c.code === code && isMaking(c)) : undefined;
+  if (making && (making.pk !== entry.pk || (!entry.access && !entry.creating))) throw new Error(STILL_MAKING);
   const replaced = stored.filter((c) => c.pk === entry.pk && c.code === code);
   for (const same of replaced) {
     if (same.sk !== entry.sk || (same.xsk !== undefined && same.xsk !== entry.xsk)) throw new Error(`the keys of a saved channel can't change (${entry.label})`);

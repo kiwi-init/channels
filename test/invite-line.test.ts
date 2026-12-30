@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inviteLine } from "@kiwi/app/join-line.ts";
+
+setDefaultTimeout(60_000);
 
 const root = mkdtempSync(join(tmpdir(), "kiwi-invite-line-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

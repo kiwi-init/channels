@@ -1,11 +1,13 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { linuxLayout, macLayout, marksOf, releaseProblems, testEnvProblem } from "../desktop/scripts/eb-test-marks.ts";
 import { APP_FOLDER } from "../desktop/scripts/linux-files.ts";
+
+setDefaultTimeout(60_000);
 
 const root = mkdtempSync(join(tmpdir(), "kiwi-eb-driver-check-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

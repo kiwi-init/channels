@@ -12,7 +12,7 @@ import type { ChannelIdentityView, FollowEvent } from "../desktop/src/bridge.ts"
 import { useHost } from "../desktop/src/host.ts";
 import { Keyring, type KeyHost } from "../desktop/src/keyring.ts";
 import { answerKeys, type KeysAnswer } from "../desktop/src/keys-host.ts";
-import { acceptSeat, channelAccess, movedRelay, putAside, takeBack, withAccess, withClosing } from "../desktop/src/seats.ts";
+import { acceptSeat, channelAccess, movedRelay, putAside, takeBack, settleSeat, withAccess, withClosing } from "../desktop/src/seats.ts";
 import { asideSeats } from "../desktop/src/public-channel.ts";
 import { listedChannels, openStore, snapshot, store, type StoreFile } from "../desktop/src/store.ts";
 import { startRelay } from "../src/relay/bun.ts";
@@ -51,6 +51,11 @@ async function app(name: string) {
     save: async (entry, approved) => void (held.channels = acceptSeat(held.channels, entry, approved)),
     access: async (code, pk, access) => void (held.channels = withAccess(held.channels, code, pk, access)),
     forget: async (code) => void (held.channels = held.channels.filter((c) => c.code !== code)),
+    settle: async (code, how) => {
+      const next = settleSeat(held.channels, code, how, held.at);
+      if (next) held.channels = next;
+      return !!next;
+    },
     aside: {
       put: async (code) => void Object.assign(held, putAside(held, code, held.at)),
       back: async (code) => void Object.assign(held, takeBack(held, code, held.at)),

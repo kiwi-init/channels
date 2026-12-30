@@ -3,18 +3,18 @@ import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { bringBack, canSetAside, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { bringBack, canSetAside, deleteUnmade, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
 import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { deletePersonality, savePersonalities } from "@kiwi/app/personalities.ts"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { createPerson, bridge, secrets } from "@kiwi/secrets/secrets.ts"
-import { forgetChannelDrafts } from "~/chat/drafts"
+import { giveBack } from "~/chat/drafts"
 import { forgetChannelFeeds } from "~/chat/doc/finished"
 import { notifyForgetChannelDocs } from "~/chat/doc/give-back"
 import { askGateNow } from "~/live/account"
-import { forgetChannelStashes } from "~/chat/stash"
+import { stashText } from "~/chat/stash"
 import { forgetKeptWords } from "~/v2/kept-words"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
@@ -31,7 +31,8 @@ import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
-import { clearGone, closeOpened, leavingOnPurpose, openedRun, staying, type Run } from "~/live/store"
+import { clearGone, closeOpened, leavingOnPurpose, openedRun, runWhenOpened, staying, type Run } from "~/live/store"
+import { owedLater } from "~/live/unsent"
 import { answerOnce, forgetAnswers } from "~/live/answering"
 import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
@@ -61,9 +62,7 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
 const worked = async (what: string, run: () => Promise<unknown>): Promise<boolean> => (await tried(what, async () => (await run(), true))) ?? false
 
 function forgetTyped(code: string): void {
-  forgetChannelStashes(code)
   forgetKeptWords(code)
-  void forgetChannelDrafts(code)
   forgetChannelFeeds(code)
   notifyForgetChannelDocs(code)
 }
@@ -121,12 +120,20 @@ async function sends(run: Run, ...all: TaskSend[]): Promise<void> {
   for (const { body, opts } of all) await run.send(body, opts)
 }
 
+const HELD_WAIT_MS = 5_000
+
 export function makeActions(): Actions {
   return {
     send: async (code, where, text, opts) => {
-      const run = openedRun(code)
+      const run = openedRun(code) ?? (opts?.held === undefined ? null : await runWhenOpened(code, HELD_WAIT_MS))
+      if (!run && opts?.held !== undefined) {
+        const member = loadMember(code)
+        if (member) owedLater(member, opts.held)
+        return true
+      }
       if (!run) {
         announce(t("live.actions.not.sent.open"), "error")
+        if (opts?.box !== undefined) giveBack(opts.box.key, text, opts.images ?? [], stashText)
         return false
       }
       try {
@@ -137,7 +144,7 @@ export function makeActions(): Actions {
       }
       return true
     },
-    holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts) ?? (() => {}),
+    holdLine: (code, where, text, opts) => openedRun(code)?.hold?.(where, text, opts),
     retry: (code, seq) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -387,6 +394,7 @@ export function makeActions(): Actions {
       return "aside"
     },
     bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
+    deleteUnmade: async (code) => (await tried(t("live.actions.delete.failed"), () => deleteUnmade(code).then(() => true))) ?? false,
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),

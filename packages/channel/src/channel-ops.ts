@@ -29,6 +29,7 @@ function lazyLocalOps(): ChannelOps {
     requestJoin: (code, name) => local().then((o) => o.requestJoin(code, name)),
     joinStatus: (code) => local().then((o) => o.joinStatus(code)),
     forget: (code) => local().then((o) => o.forget(code)),
+    deleteUnmade: (code) => local().then((o) => o.deleteUnmade(code)),
     relayHas: (code) => local().then((o) => o.relayHas(code)),
     setAside: (code) => local().then((o) => o.setAside(code)),
     bringBack: (code) => local().then((o) => o.bringBack(code)),

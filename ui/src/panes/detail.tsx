@@ -34,6 +34,7 @@ import { viewImage as openImage } from "~/chat/image-view"
 import { moverWords, quietWords, useTaskNow } from "~/tasks/mover"
 import { useAsShown } from "~/tasks/as-shown"
 import { roundWords } from "~/tasks/round-words"
+import { reasonKey, useReason } from "~/tasks/drafts"
 import { SendBack } from "~/tasks/send-back"
 import { useShown, type Live } from "~/tasks/settled"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
@@ -340,6 +341,12 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
     return { ...text, seal: m.seal }
   }, [channel, kind, id, repo, number, x])
   const close = () => setDialog(null)
+  const reason = reasonKey(channel.code, id, "send-back")
+  const [, setReason] = useReason(reason)
+  const discard = () => {
+    setReason("")
+    close()
+  }
   const [asShown, lookAgain] = useAsShown(dialog === "send-back" || dialog === "delete", live.on, task?.onScreen)
   const sendBack = (why: string) => {
     if (!task) return
@@ -364,8 +371,8 @@ export function Detail({ channel, view }: { channel: Channel; view: DetailView }
         }}
         onClose={close}
       />
-      <Modal open={dialog === "send-back"} onClose={close} label={t("panels.task.send.back")} title={t("panels.task.send.back")}>
-        {dialog === "send-back" && <SendBack onSend={sendBack} onCancel={close} />}
+      <Modal open={dialog === "send-back"} onClose={discard} label={t("panels.task.send.back")} title={t("panels.task.send.back")}>
+        {dialog === "send-back" && <SendBack reason={reason} onSend={sendBack} onCancel={close} />}
       </Modal>
     </>
   )

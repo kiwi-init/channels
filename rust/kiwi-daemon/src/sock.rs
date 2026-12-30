@@ -816,9 +816,13 @@ pub(crate) async fn gone_text(
                 Ok(Forgot::UnreadStays) => format!(
                     "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
                 ),
-                Ok(Forgot::OthersStay) => format!(
-                    "{why}. {name} is no longer in it on this machine; the other keys of \"{alias}\" stay"
-                ),
+                Ok(Forgot::OthersStay(keys)) => {
+                    let stay = format!(
+                        "{name} is no longer in it on this machine; the other keys of \"{alias}\" stay"
+                    );
+                    let said: Vec<String> = [why.clone(), stay].into_iter().chain(keys).collect();
+                    said.join(". ")
+                }
                 Ok(Forgot::Agent(kept)) => with_private(
                     format!("{why}; {key}. The owner's key of \"{alias}\" stays"),
                     kept,

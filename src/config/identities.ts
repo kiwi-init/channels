@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
-import { lockedConfig, type Config } from "./file.ts";
+import { changing, lockedConfig, type Config } from "./file.ts";
 import { home, safe, writePrivate } from "./paths.ts";
 
 const nobody: ReadonlySet<string> = new Set();
@@ -86,12 +86,17 @@ function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): v
     if (places.some((dir) => keysAt(dir).held.some((k) => fits(k) && sameKey(k.key, key)))) continue;
     let free = name;
     let copy = keyPath(free, roomId);
-    try {
+    const copying = (step: () => void) => {
+      try {
+        step();
+      } catch (cause) {
+        throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
+      }
+    };
+    copying(() => {
       for (let n = 2; isThere(copy); n++) copy = keyPath((free = `${name.slice(0, 28)}-${n}`), roomId);
-      writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n");
-    } catch (cause) {
-      throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
-    }
+    });
+    changing(copy, () => copying(() => writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n")));
     const saved = heldAt(copy);
     if (saved?.name !== free || !sameKey(saved.key, key)) throw new Error(`the copy of ${name}'s key in ${copy} isn't the same key, so nothing was changed`);
   }
@@ -125,14 +130,20 @@ function changeKey(name: string, roomId: string, was: string | null, next: Ident
   if (kept && kept !== next?.xsk) throw new Error(`another command changed ${name}'s key in this channel meanwhile, so nothing was changed: try again`);
   if (held && cfg) keepCopies(cfg, held, roomId);
   if (next) {
-    writePrivate(path, JSON.stringify(next, null, 2) + "\n");
+    changing(path, () => writePrivate(path, JSON.stringify(next, null, 2) + "\n"));
     const saved = heldAt(path);
     if (!saved || !sameKey(saved.key, next)) throw new Error(`${path} doesn't hold the key that was just written there`);
-  } else if (held) rmSync(path);
+  } else if (held) changing(path, () => rmSync(path));
   return held !== null;
 }
 
 export const keyStill = (cfg: Config, name: string, seat: SeatKey): boolean => holds(name, seat, ownersOf(cfg, seat.roomId)) !== null;
+
+export const keysStaying = (cfg: Config, roomId: string): string[] =>
+  keysIn(roomId).held.flatMap((k) => {
+    const why = staysPut(cfg, k, roomId);
+    return why ? [`${k.name}'s key ${why}`] : [];
+  });
 
 export const keysFit = (roomId: string): boolean => keysIn(roomId).held.every(fits);
 
@@ -151,7 +162,7 @@ export function dropRoomKeys(cfg: Config, roomId: string, closed?: string): void
     return holds(name, { roomId, pk }, owners) ?? [];
   });
   for (const k of checked) keepCopies(cfg, k, roomId);
-  for (const k of checked) rmSync(k.path);
+  for (const { path } of checked) changing(path, () => rmSync(path));
   try {
     rmdirSync(identityDir(roomId));
   } catch {

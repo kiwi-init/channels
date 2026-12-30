@@ -121,7 +121,7 @@ export const mutate = (fn: (s: StoreFile) => void) => {
   store = next;
   const shell = host();
   shell.push("store", snapshot());
-  shell.tellKeys({ type: "seats", seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
+  shell.tellKeys({ type: "seats", relay: store.relayUrl, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
   if (relisted) for (const changed of listeners) changed();
 };
 

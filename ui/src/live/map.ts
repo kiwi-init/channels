@@ -78,6 +78,7 @@ import type {
   Issue,
   JoinAsk,
   Load,
+  Lent,
   Message,
   Person,
   PullRequest,
@@ -552,13 +553,17 @@ export interface Pending {
   inThread?: number
   side?: true
   replyTo?: number
+  replyId?: string
   seq?: number
   failed?: string
   resend?: true
+  unsure?: true
   direct?: true
   images?: Upload[]
   lostImages?: true
-  id?: string
+  byHand?: true
+  box?: Lent
+  id: string
   first?: number
   block?: DocBlockRef
   media?: BlockFiles
@@ -760,7 +765,7 @@ export function messagesOf(
       at: p.at,
       text: wrote(p.text),
       where: p.where,
-      ...(p.failed !== undefined ? { failed: p.failed } : { pending: true }),
+      ...(p.failed !== undefined ? { failed: p.failed, ...(p.unsure ? { unsure: true as const } : {}) } : { pending: true }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),

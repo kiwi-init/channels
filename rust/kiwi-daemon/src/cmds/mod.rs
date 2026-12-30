@@ -30,7 +30,7 @@ pub mod saved;
 pub mod seat_list;
 pub mod shrink;
 pub mod spawn;
-mod spawn_on;
+pub(crate) mod spawn_on;
 pub mod stream;
 pub mod talk;
 pub mod talk_stream;
