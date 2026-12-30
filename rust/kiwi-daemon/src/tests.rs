@@ -1365,6 +1365,16 @@ fn an_owners_channel_is_set_aside_after_errors_or_silence_but_not_while_its_rela
                 "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 32\r\nconnection: close\r\n\r\n{\"error\":\"bad\",\"tag\":\"Internal\"}",
             )
         };
+        let says_closed: Reply = |_| {
+            Some(
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 35\r\nconnection: close\r\n\r\n{\"error\":\"bad\",\"tag\":\"ChannelGone\"}",
+            )
+        };
+        let says_removed: Reply = |_| {
+            Some(
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 33\r\nconnection: close\r\n\r\n{\"error\":\"bad\",\"tag\":\"NotMember\"}",
+            )
+        };
         let a_page: Reply =
             |_| Some("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n<html>");
         let not_http: Reply = |_| Some("hello there\r\n\r\n");
@@ -1382,7 +1392,14 @@ fn an_owners_channel_is_set_aside_after_errors_or_silence_but_not_while_its_rela
             let cfg = crate::hooks::config::load(h).unwrap();
             assert!(crate::hooks::config::channel(&cfg, "away").is_some());
         }
-        for reply in [bad_gateway, tagged, a_page, not_http] {
+        for reply in [
+            bad_gateway,
+            tagged,
+            says_closed,
+            says_removed,
+            a_page,
+            not_http,
+        ] {
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
             let relay = relay_that(reply).await;

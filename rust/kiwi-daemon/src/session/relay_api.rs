@@ -282,7 +282,9 @@ async fn once(
             .and_then(|e| e.as_str().map(str::to_string))
             .unwrap_or_else(|| format!("the relay returned {}", res.status)),
         tagged: tag.is_some(),
-        tag: tag.unwrap_or_else(|| tag_for_status(res.status).to_string()),
+        tag: tag
+            .filter(|_| res.status < 500)
+            .unwrap_or_else(|| tag_for_status(res.status).to_string()),
         retry_after: retry,
     }))
 }

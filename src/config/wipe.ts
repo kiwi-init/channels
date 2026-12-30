@@ -40,6 +40,7 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
+  if (seat.pk === c.ownerPk) throw new Error(`${name}'s key owns "${alias}", so nothing was forgotten`);
   const key = heldStill(name, seat, alias);
   if (key) rmSync(key);
   rmSync(cursorPath(alias, name), { force: true });

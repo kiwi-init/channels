@@ -28,6 +28,7 @@ export const fail = (cause: Cause.Cause<unknown>) =>
       const forgot = tried.value;
       if (forgot.kind === "owner-stays") return stop(ownerStays(alias, name), 4);
       if (forgot.kind === "agent-forgotten") return stop(`${err.message}; forgot ${forgot.name}'s key on this machine. The owner's key of "${alias}" stays`, 4);
+      if (forgot.kind === "others-stay") return stop(`${err.message}. ${name}'s key was already gone from this machine, so the other keys of "${alias}" stay`, 4);
       if (forgot.kind === "unread-stays") return stop(`${err.message}. A key of "${alias}" on this computer can't be read, and it may be the owner's, so nothing was deleted here`, 4);
       return stop(forgot.privateLeft ? `${gone}\n${PRIVATE_LEFT}` : gone, 4);
     }

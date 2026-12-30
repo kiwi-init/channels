@@ -75,6 +75,28 @@ test("the owner's key stays whatever its file is called, and a key in doubt keep
   expect(existsSync(identityDir("r1"))).toBe(false);
 });
 
+test("the owner's key stays when its file carries another name", () => {
+  const boss = { roomId: "r1", pk: "boss-pk" };
+  const cfg = kept("r1", { ash: { name: "boss", pk: "boss-pk" }, boss: ashKey });
+  for (const why of ["closed", "removed"] as const) {
+    expect(forgetGone("main", "ash", boss, why).kind).toBe("owner-stays");
+    expect(() => forgetGone("main", "ash", ash, why)).toThrow("no longer");
+  }
+  expect(() => forgetMember("main", "ash", boss)).toThrow('owns "main"');
+  for (const file of ["ash", "boss"]) expect(existsSync(fileOf("r1", file))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
+});
+
+test("a closed answer to a key that left meanwhile keeps the other keys", () => {
+  const cfg = kept("r1", { finch: { name: "finch", pk: "finch-pk" } });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("others-stay");
+  expect(existsSync(fileOf("r1", "finch"))).toBe(true);
+  expect(loadConfig()).toEqual(cfg);
+  kept("r1", {});
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
+  expect(loadConfig().channels).toEqual({});
+});
+
 test("a torn file beside the owner's key keeps the agent's key too", () => {
   kept("r1", { ash: ashKey, boss: { name: "boss", pk: "boss-pk" }, odd: {} });
   expect(forgetGone("main", "ash", ash, "closed").kind).toBe("unread-stays");

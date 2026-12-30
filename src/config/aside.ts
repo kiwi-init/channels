@@ -12,24 +12,26 @@ function ownerKey(c: ChannelConfig, asking: string): OwnerKey {
   return { kind: certain ? "not-here" : "unread" };
 }
 
-export type Forgotten = { kind: "forgotten"; privateLeft: boolean } | { kind: "agent-forgotten"; name: string } | { kind: "owner-stays" } | { kind: "unread-stays" };
+export type Forgotten = { kind: "forgotten"; privateLeft: boolean } | { kind: "agent-forgotten"; name: string } | { kind: "others-stay" } | { kind: "owner-stays" } | { kind: "unread-stays" };
 
 export function forgetGone(alias: string, name: string, seat: SeatKey, why: "closed" | "removed"): Forgotten {
   let forgot: Forgotten = { kind: "unread-stays" };
   let whole = false;
   updateConfig((cfg) => {
-    const owner = ownerKey(entryOf(cfg, alias, seat.roomId, "nothing was forgotten"), name);
-    if (owner.kind === "unread") return;
-    if (owner.kind === "named" && owner.name === name) {
+    const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
+    const owner = ownerKey(c, name);
+    if (seat.pk === c.ownerPk || (owner.kind === "named" && owner.name === name)) {
       forgot = { kind: "owner-stays" };
       return;
     }
-    if (owner.kind === "not-here" && why === "closed") {
-      heldStill(name, seat, alias);
+    if (owner.kind === "unread") return;
+    const closed = owner.kind === "not-here" && why === "closed";
+    if (closed && heldStill(name, seat, alias)) {
       dropChannel(cfg, alias, seat.roomId);
       whole = true;
     } else whole = dropMember(cfg, alias, name, seat);
-    forgot = owner.kind === "named" ? { kind: "agent-forgotten", name } : { kind: "forgotten", privateLeft: false };
+    if (owner.kind === "named") forgot = { kind: "agent-forgotten", name };
+    else forgot = closed && !whole ? { kind: "others-stay" } : { kind: "forgotten", privateLeft: false };
   });
   const privateLeft = whole && dropRoom(seat.roomId);
   return privateLeft ? { kind: "forgotten", privateLeft } : forgot;

@@ -801,6 +801,9 @@ pub(crate) async fn gone_text(
                 Ok(Forgot::UnreadStays) => format!(
                     "{why}. A key of \"{alias}\" on this computer can't be read, and it may be the owner's, so nothing was deleted here"
                 ),
+                Ok(Forgot::OthersStay) => format!(
+                    "{why}. {name}'s key was already gone from this machine, so the other keys of \"{alias}\" stay"
+                ),
                 Ok(Forgot::Agent(kept)) => with_private(
                     format!(
                         "{why}; forgot {name}'s key on this machine. The owner's key of \"{alias}\" stays"

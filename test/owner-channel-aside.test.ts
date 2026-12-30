@@ -121,6 +121,22 @@ describe("an owner's channel whose relay is gone", () => {
     expect({ config: config(at.home), keys: keys(at.home) }).toEqual(before);
   });
 
+  test("an error that calls the channel closed or the key removed is still an error: no key goes, and the owner waits", async () => {
+    const before = { config: config(at.home), keys: keys(at.home) };
+    for (const tag of ["ChannelGone", "NotMember"]) {
+      const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "bad gateway", tag }, { status: 502 }) });
+      const said = await run(at.relay, at.home, ...asLead, "status");
+      const aside = await run(at.relay, at.home, ...asOwner, "leave", "--here");
+      await other.stop(true);
+      expect(said.code).not.toBe(4);
+      expect([aside.code, aside.err]).toEqual([0, expect.stringContaining("until then nothing is changed")]);
+      expect(aside.out).toContain("answers with errors (");
+      expect(keys(at.home)).toEqual(before.keys);
+      expect((await run(at.relay, at.home, "channel", "restore", "away")).code).toBe(0);
+      expect(config(at.home).channels).toEqual(before.config.channels);
+    }
+  });
+
   test("is set aside after 30 s of errors too, says so even when silence follows, and comes back", async () => {
     const before = { config: config(at.home), keys: keys(at.home) };
     const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "bad gateway", tag: "Internal" }, { status: 502 }) });

@@ -384,6 +384,9 @@ fn drop_member(
     let c = entry_of(cfg, alias, room, so)?;
     let owner = config::s(c, "owner").map(str::to_string);
     let person = config::s(c, "person").map(str::to_string);
+    if config::s(c, "ownerPk") == Some(seat.pk.as_str()) {
+        return Err(format!("{name}'s key owns \"{alias}\", so {so}"));
+    }
     let path = key_path(home, room, name);
     if still_held(&path, alias, name, seat)? {
         let mut deleting = Deleting::default();
@@ -455,6 +458,7 @@ pub fn forget_member(
 pub enum Forgot {
     OwnerStays,
     UnreadStays,
+    OthersStay,
     Agent(bool),
     Channel(bool),
 }
@@ -471,11 +475,14 @@ pub fn forget_gone(
     let mut whole = false;
     let forgot = config::update(home, |cfg| -> Result<Forgot, String> {
         let c = entry_of(cfg, alias, &seat.room, "nothing was forgotten")?;
+        let owns = config::s(c, "ownerPk") == Some(seat.pk.as_str());
         match owner_key(home, c, name) {
+            _ if owns => Ok(Forgot::OwnerStays),
             OwnerKey::Named(owner) if owner == name => Ok(Forgot::OwnerStays),
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
-            OwnerKey::NotHere if closed => {
-                still_held(&key_path(home, &seat.room, name), alias, name, seat)?;
+            OwnerKey::NotHere
+                if closed && still_held(&key_path(home, &seat.room, name), alias, name, seat)? =>
+            {
                 drop_channel(home, store, cfg, alias, &mut files);
                 whole = true;
                 Ok(Forgot::Channel(false))
@@ -483,6 +490,7 @@ pub fn forget_gone(
             here => {
                 whole = drop_member(home, store, cfg, alias, name, seat, &mut files)?;
                 Ok(match here {
+                    OwnerKey::NotHere if closed && !whole => Forgot::OthersStay,
                     OwnerKey::NotHere => Forgot::Channel(false),
                     _ => Forgot::Agent(false),
                 })
@@ -938,6 +946,50 @@ mod tests {
         let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
         assert_eq!(forgot, Ok(Forgot::Channel(false)));
         assert!(!identity_dir(h, "r1").exists());
+    }
+
+    #[test]
+    fn the_owners_key_stays_when_its_file_carries_another_name() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        let key = |name: &str| json!({"name": name, "pk": format!("{name}-pk")});
+        let boss = SeatKey {
+            room: "r1".into(),
+            pk: "boss-pk".into(),
+        };
+        owned(h, "r1", &[("ash", key("boss")), ("boss", key("ash"))]);
+        for closed in [true, false] {
+            let forgot = forget_gone(h, &store, "Main", "ash", &boss, closed);
+            assert_eq!(forgot, Ok(Forgot::OwnerStays));
+            assert!(forget_gone(h, &store, "Main", "ash", &ash(), closed).is_err());
+        }
+        let why = forget_member(h, &store, "Main", "ash", &boss).unwrap_err();
+        assert!(why.contains("owns \"Main\""), "{why}");
+        for file in ["ash.json", "boss.json"] {
+            assert!(identity_dir(h, "r1").join(file).exists());
+        }
+        assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
+    }
+
+    #[test]
+    fn a_closed_answer_to_a_key_that_left_meanwhile_keeps_the_other_keys() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        owned(
+            h,
+            "r1",
+            &[("finch", json!({"name": "finch", "pk": "finch-pk"}))],
+        );
+        let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
+        assert_eq!(forgot, Ok(Forgot::OthersStay));
+        assert!(identity_dir(h, "r1").join("finch.json").exists());
+        assert!(config::channel(&config::load(h).unwrap(), "Main").is_some());
+        owned(h, "r1", &[]);
+        let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
+        assert_eq!(forgot, Ok(Forgot::Channel(false)));
+        assert!(config::channel(&config::load(h).unwrap(), "Main").is_none());
     }
 
     #[test]
