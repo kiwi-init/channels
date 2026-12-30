@@ -55,6 +55,11 @@ import {
   MACHINE_ASKS_PER_MINUTE,
   MACHINE_BOX_TTL_MS,
   MACHINE_UNSEEN_MS,
+  frameFromApp,
+  frameFromMachine,
+  LineMeter,
+  lineGone,
+  LINES_MAX,
   machineAlarmAt,
   onMachineHttp,
   onPersonHttp,
@@ -66,8 +71,20 @@ import {
   type MachineStore,
   type PersonMachine,
 } from "./machine.ts";
-import { bookPerson, onBookHttp, signedBookRequest, type BookStore, type StoredSlot } from "./book.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountStore, type FreshRecord } from "./account.ts";
+import { bookMoved, bookPerson, onBookHttp, signedBookRequest, vouchingAccount, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
+import {
+  ACCOUNT_ASKS_PER_MINUTE,
+  accountUser,
+  earlyNote,
+  isAccountPath,
+  onAccountHttp,
+  sameBranches,
+  sameEnrollment,
+  sameFresh,
+  type AccountNote,
+  type AccountStore,
+  type FreshRecord,
+} from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
@@ -512,8 +529,17 @@ export class People extends DurableObject<Env> {
   }
 }
 
+const branchRows = (sql: SqlStorage): DeviceLink[][] => (sql.exec("SELECT links FROM branches ORDER BY n").toArray() as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
+
+function writeBranches(sql: SqlStorage, branches: readonly DeviceLink[][]): void {
+  sql.exec("DELETE FROM branches");
+  branches.forEach((links, n) => sql.exec("INSERT INTO branches (n, links) VALUES (?, ?)", n, JSON.stringify(links)));
+}
+
 /** One paired computer: the person bound to it, its sealed asks for a few minutes, and its daemon's socket. */
 export class MachineInbox extends DurableObject<Env> {
+  private readonly meters = new WeakMap<WebSocket, { up: LineMeter; down: LineMeter }>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS binding (k INTEGER PRIMARY KEY CHECK (k = 1), person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
@@ -528,6 +554,20 @@ export class MachineInbox extends DurableObject<Env> {
 
   private live(): WebSocket[] {
     return this.ctx.getWebSockets("machine");
+  }
+
+  private lines(id?: string): WebSocket[] {
+    return this.ctx.getWebSockets(id === undefined ? "line" : `line:${id}`).filter((ws) => ws.readyState === WebSocket.OPEN);
+  }
+
+  private dropLines(): void {
+    for (const ws of this.lines()) close(ws, 4002, "that computer went away");
+  }
+
+  private meter(ws: WebSocket): { up: LineMeter; down: LineMeter } {
+    const had = this.meters.get(ws) ?? { up: new LineMeter(), down: new LineMeter() };
+    this.meters.set(ws, had);
+    return had;
   }
 
   private async schedule(): Promise<void> {
@@ -573,6 +613,7 @@ export class MachineInbox extends DurableObject<Env> {
         if (links) sql.exec("INSERT OR REPLACE INTO links (k, links) VALUES (1, ?)", JSON.stringify(links));
         else sql.exec("DELETE FROM links");
       },
+      vouched: async (person) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).vouchedLists(),
       pending: async (_mpk, since) => (sql.exec("SELECT COUNT(*) AS n FROM boxes WHERE at >= ?", since).toArray()[0] as { n: number }).n,
       boxes: async (_mpk, since) => sql.exec("SELECT id, box, at FROM boxes WHERE at >= ? ORDER BY at", since).toArray() as unknown as MachineBox[],
       addBox: async (_mpk, b) => {
@@ -590,6 +631,8 @@ export class MachineInbox extends DurableObject<Env> {
       close: () => {
         for (const ws of this.live()) close(ws, 4000, "unpaired");
       },
+      lines: () => this.lines().length,
+      dropLines: () => this.dropLines(),
     };
   }
 
@@ -599,6 +642,7 @@ export class MachineInbox extends DurableObject<Env> {
     sql.exec("DELETE FROM binding");
     sql.exec("DELETE FROM boxes");
     sql.exec("DELETE FROM links");
+    this.dropLines();
     for (const ws of this.live()) close(ws, 4000, "unpaired");
     await this.schedule();
   }
@@ -619,8 +663,15 @@ export class MachineInbox extends DurableObject<Env> {
       const out = await onMachineHttp(req, store, { perMachine: (key) => allowPerMinute(key, MACHINE_ASKS_PER_MINUTE) });
       if (out instanceof Response) return out;
       if (!out) return withCors(errorResponse(new NotFound({ message: "not found" })));
-      for (const old of this.live()) close(old, 4001, "replaced by a newer connection");
       const { 0: client, 1: server } = new WebSocketPair();
+      if ("line" in out) {
+        if (!this.live().length || this.lines().length >= LINES_MAX) return withCors(errorResponse(new TooMany({ message: "that computer can't take another line now" })));
+        this.ctx.acceptWebSocket(server, ["line", `line:${out.id}`]);
+        server.serializeAttachment({ line: out.id });
+        return new Response(null, { status: 101, webSocket: client, headers: wsHeaders(req) });
+      }
+      this.dropLines();
+      for (const old of this.live()) close(old, 4001, "replaced by a newer connection");
       this.ctx.acceptWebSocket(server, ["machine"]);
       server.serializeAttachment({ since: Date.now() });
       for (const b of await store.boxes(out.upgrade, Date.now() - MACHINE_BOX_TTL_MS)) send(server, JSON.stringify({ box: b }));
@@ -630,9 +681,41 @@ export class MachineInbox extends DurableObject<Env> {
     }
   }
 
+  private newest(): WebSocket | undefined {
+    const since = (ws: WebSocket): number => (ws.deserializeAttachment() as { since?: number } | null)?.since ?? 0;
+    return this.live()
+      .filter((ws) => ws.readyState === WebSocket.OPEN)
+      .sort((a, b) => since(b) - since(a))[0];
+  }
+
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const raw = typeof data === "string" ? data : new TextDecoder().decode(data);
+    const { line } = (ws.deserializeAttachment() ?? {}) as { line?: string };
+    if (line !== undefined) {
+      const frame = this.meter(ws).up.takes(raw, Date.now()) ? frameFromApp(raw, line) : null;
+      const machine = this.newest();
+      if (frame === null) close(ws, 4003, "that isn't a frame a line takes");
+      else if (machine) send(machine, frame);
+      return;
+    }
+    const said = ws === this.newest() ? frameFromMachine(raw) : null;
+    const to = said ? this.lines(said.id)[0] : undefined;
+    if (!said || !to) return;
+    if (said.frame === null) close(to, 4002, "that computer closed the line");
+    else if (this.meter(to).down.takes(said.frame, Date.now())) send(to, said.frame);
+    else close(to, 4003, "too much on one line");
+  }
+
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
     close(ws, code === 1005 ? 1000 : code, "");
+    const { line } = (ws.deserializeAttachment() ?? {}) as { line?: string };
+    if (line !== undefined) {
+      const machine = this.newest();
+      if (machine) send(machine, lineGone(line));
+      return;
+    }
     if (this.live().some((x) => x !== ws)) return;
+    this.dropLines();
     this.ctx.storage.sql.exec("UPDATE binding SET seen_at = ?", Date.now());
     await this.schedule();
   }
@@ -652,11 +735,40 @@ export class PersonMachines extends DurableObject<Env> {
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_links (k INTEGER PRIMARY KEY CHECK (k = 1), links TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_slots (device TEXT PRIMARY KEY, at INTEGER NOT NULL, boxes TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS told_lists (account TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (account, n))");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS book_claims (k INTEGER PRIMARY KEY CHECK (k = 1), claims TEXT NOT NULL)");
+  }
+
+  private claims(): ListClaim[] {
+    const row = this.ctx.storage.sql.exec("SELECT claims FROM book_claims").toArray()[0] as { claims: string } | undefined;
+    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  }
+
+  async vouchedLists(): Promise<DeviceLink[][]> {
+    const rows = this.ctx.storage.sql.exec("SELECT links FROM told_lists WHERE account = ? ORDER BY n", vouchingAccount(this.claims())).toArray() as { links: string }[];
+    return rows.map((r) => JSON.parse(r.links) as DeviceLink[]);
+  }
+
+  async takeLists(account: string, lists: readonly DeviceLink[][]): Promise<void> {
+    const { sql } = this.ctx.storage;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM told_lists WHERE account = ?", account);
+      const accounts = this.claims().map((c) => c.account);
+      for (const row of sql.exec("SELECT DISTINCT account FROM told_lists").toArray() as { account: string }[])
+        if (!accounts.includes(row.account)) sql.exec("DELETE FROM told_lists WHERE account = ?", row.account);
+      if (!accounts.includes(account)) return;
+      lists.forEach((links, n) => sql.exec("INSERT INTO told_lists (account, n, links) VALUES (?, ?, ?)", account, n, JSON.stringify(links)));
+    });
+  }
+
+  async claim(claim: ListClaim): Promise<void> {
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO book_claims (k, claims) VALUES (1, ?)", JSON.stringify(withClaim(this.claims(), claim)));
   }
 
   private books(): BookStore {
     const sql = this.ctx.storage.sql;
     return {
+      claims: async () => this.claims(),
       links: async () => {
         const row = sql.exec("SELECT links FROM book_links").toArray()[0] as { links: string } | undefined;
         return row ? (JSON.parse(row.links) as unknown[]) : null;
@@ -667,11 +779,15 @@ export class PersonMachines extends DurableObject<Env> {
           at: r.at,
           boxes: JSON.parse(r.boxes) as Record<string, string>,
         })),
-      keep: async (_person, links, slot, drop) =>
+      keep: async (_person, was, links, slot, drop) =>
         this.ctx.storage.transactionSync(() => {
+          const held = sql.exec("SELECT links FROM book_links").toArray()[0] as { links: string } | undefined;
+          const own = sql.exec("SELECT at FROM book_slots WHERE device = ?", slot.device).toArray()[0] as { at: number } | undefined;
+          if (bookMoved(held?.links ?? null, was, own?.at ?? null, slot.at)) return false;
           sql.exec("INSERT OR REPLACE INTO book_links (k, links) VALUES (1, ?)", JSON.stringify(links));
           sql.exec("INSERT OR REPLACE INTO book_slots (device, at, boxes) VALUES (?, ?, ?)", slot.device, slot.at, JSON.stringify(slot.boxes));
           for (const device of drop) sql.exec("DELETE FROM book_slots WHERE device = ?", device);
+          return true;
         }),
     };
   }
@@ -696,6 +812,7 @@ export class PersonMachines extends DurableObject<Env> {
       const store = {
         machines: async (person: string) => (await this.listed(person)).map((l) => l.machine),
         lists: async (person: string) => (await this.listed(person)).flatMap((l) => (l.links ? [l.links] : [])),
+        vouched: () => this.vouchedLists(),
       };
       return (await onBookHttp(req, this.books())) ?? (await onPersonHttp(req, store)) ?? withCors(errorResponse(new NotFound({ message: "not found" })));
     } catch (err) {
@@ -709,11 +826,17 @@ export class Account extends DurableObject<Env> {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS links (seq INTEGER PRIMARY KEY, link TEXT NOT NULL)");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS ask (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS branches (n INTEGER PRIMARY KEY, links TEXT NOT NULL)");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS recovery");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS vault");
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS fresh (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS move");
     ctx.storage.sql.exec("DROP TABLE IF EXISTS adoptions");
+    if (!ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'note'").toArray().length) {
+      ctx.storage.sql.exec("CREATE TABLE note (k INTEGER PRIMARY KEY CHECK (k = 1), rec TEXT NOT NULL)");
+      const first = ctx.storage.sql.exec("SELECT link FROM links WHERE seq = 1").toArray()[0] as { link: string } | undefined;
+      if (first) ctx.storage.sql.exec("INSERT INTO note (k, rec) VALUES (1, ?)", JSON.stringify(earlyNote(JSON.parse(first.link) as DeviceLink)));
+    }
   }
 
   private freshRecord(): FreshRecord | null {
@@ -729,12 +852,25 @@ export class Account extends DurableObject<Env> {
   private store(): AccountStore {
     const sql = this.ctx.storage.sql;
     return {
+      note: async () => {
+        const row = sql.exec("SELECT rec FROM note").toArray()[0] as { rec: string } | undefined;
+        return row ? (JSON.parse(row.rec) as AccountNote) : null;
+      },
+      setNote: async (_user, note) => void sql.exec("INSERT OR REPLACE INTO note (k, rec) VALUES (1, ?)", JSON.stringify(note)),
+      claimPerson: (person, claim) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).claim(claim),
       links: async () => (sql.exec("SELECT link FROM links ORDER BY seq").toArray() as { link: string }[]).map((r) => JSON.parse(r.link) as unknown),
       extend: async (_user, from, links) => {
         if ((sql.exec("SELECT COUNT(*) AS n FROM links").toArray()[0] as { n: number }).n !== from) return false;
         links.forEach((l, i) => sql.exec("INSERT INTO links (seq, link) VALUES (?, ?)", from + i + 1, JSON.stringify(l)));
         return true;
       },
+      branches: async () => branchRows(sql),
+      setBranches: async (_user, next, prev) =>
+        this.ctx.storage.transactionSync(() => {
+          if (!sameBranches(branchRows(sql), prev)) return false;
+          writeBranches(sql, next);
+          return true;
+        }),
       enrollment: async () => this.enrollment(),
       setEnrollment: async (_user, next, prev) => {
         if (!sameEnrollment(this.enrollment(), prev)) return false;
@@ -751,8 +887,9 @@ export class Account extends DurableObject<Env> {
         await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).revoke()));
       },
       tellComputers: async (keys, links) => {
-        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links as DeviceLink[])));
+        await Promise.all(keys.map((pk) => this.env.MACHINES.get(this.env.MACHINES.idFromName(pk)).takeList(pk, links)));
       },
+      tellLists: (account, person, lists) => this.env.PERSON_MACHINES.get(this.env.PERSON_MACHINES.idFromName(person)).takeLists(account, lists),
       fresh: async () => this.freshRecord(),
       setFresh: async (_user, next, prev) => {
         if (!sameFresh(this.freshRecord(), prev)) return false;
@@ -763,7 +900,7 @@ export class Account extends DurableObject<Env> {
         const rec = this.freshRecord();
         if (rec?.pending?.id !== start.id) return false;
         this.ctx.storage.transactionSync(() => {
-          for (const table of ["links", "ask"]) sql.exec(`DELETE FROM ${table}`);
+          for (const table of ["links", "branches", "ask"]) sql.exec(`DELETE FROM ${table}`);
           start.links.forEach((l, i) => sql.exec("INSERT INTO links (seq, link) VALUES (?, ?)", i + 1, JSON.stringify(l)));
           sql.exec("INSERT OR REPLACE INTO fresh (k, rec) VALUES (1, ?)", JSON.stringify({ pending: null, lastAt: rec.lastAt }));
         });
@@ -855,10 +992,10 @@ function muxSocket(req: Request, env: Env): Response {
   if (req.headers.get("upgrade") !== "websocket") return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
   const origin = new URL(req.url).origin;
   const ip = req.headers.get("cf-connecting-ip");
-  const dial: DialRoom = async (room, query, auth, on) => {
+  const dial: DialRoom = async (room, query, auth, on, signal) => {
     const headers = new Headers({ upgrade: "websocket", "sec-websocket-protocol": `${WS_PROTOCOL}, ${auth}` });
     if (ip) headers.set("cf-connecting-ip", ip);
-    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers }), env);
+    const res = await relayWorker.fetch(new Request(`${origin}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`, { headers, signal }), env);
     const ws = res.webSocket;
     if (!ws) {
       const why = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${res.status})`;
@@ -976,6 +1113,10 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
   try {
     return withCors(await stub().fetch(req));
   } catch (err) {
+    const busy = read
+      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
+      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
+    if (req.signal.aborted) return withCors(errorResponse(busy));
     const e = err as Error & { retryable?: boolean; overloaded?: boolean };
     // No room id or path in the log: only what went wrong.
     console.error(JSON.stringify({ at: "room-stub", method: req.method, retryable: !!e.retryable, overloaded: !!e.overloaded, error: e.message }));
@@ -984,12 +1125,9 @@ async function toRoom(env: Env, roomId: string, req: Request): Promise<Response>
       try {
         return withCors(await stub().fetch(req));
       } catch (again) {
-        console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
+        if (!req.signal.aborted) console.error(JSON.stringify({ at: "room-stub-retry", method: req.method, error: (again as Error).message }));
       }
     }
-    const busy = read
-      ? new Refused({ status: 503, message: "the channel is busy or restarting; try again in a moment", tag: "Internal" })
-      : new Refused({ status: 503, message: "the channel is busy or restarting, and this may have gone through: look before you send it again", tag: "Internal" });
     return withCors(errorResponse(busy));
   }
 }

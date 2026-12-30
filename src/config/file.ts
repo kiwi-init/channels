@@ -98,6 +98,7 @@ interface PendingJoin {
 export interface Config {
   default?: string;
   channels: Record<string, ChannelConfig>;
+  aside?: unknown;
   pending?: Record<string, PendingJoin>;
   asking?: Record<string, { as: string; at: number }>;
   bindings?: Record<string, SeatRecord | SeatRecord[]>;

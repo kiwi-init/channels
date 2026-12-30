@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import { formatSpec, formatSpecs, planningText, specLine } from "@kiwi/core/spec-lines.ts";
-import { parseDuration } from "@kiwi/core/format.ts";
+import { parseDuration, reachesOf } from "@kiwi/core/format.ts";
 import { specTasks, taskId } from "@kiwi/core/state.ts";
 import { oneLook } from "../../agent.ts";
 import { args, opt } from "../args.ts";
@@ -15,11 +15,12 @@ const USAGE = [
   '       kiwi spec tick N "words" [--undo]      tick the box under Done when whose line says those words',
   "       kiwi spec ready N [--undo]             mark #N's spec ready once its reviews pass: only then does its approve card reach the person",
   "       kiwi spec start N                      take an approved spec that waits for an agent, and plan it",
-  '       kiwi spec comment N "…" [--on "line"]  comment on #N\'s spec, on one line of it',
   '       kiwi spec cancel N "why"               cancel #N\'s spec and its open tasks (the lead or a person who approves it)',
   "       kiwi spec close N                      close #N's spec once every Done when box is ticked",
   '       kiwi spec delete N ["why"]             take a spec written by mistake off the list, and cancel its open tasks',
 ].join("\n");
+
+const NO_COMMENTS = 'specs have no comments any more: say it in your task\'s thread (kiwi send --to T7 "…") and the orchestrator settles it, or as the orchestrator, in your chat (kiwi send "…")';
 
 const askArg = (i: number) =>
   Effect.gen(function* () {
@@ -33,8 +34,8 @@ export const specCommands: Record<string, Command> = {
     oneLook(
       Effect.gen(function* () {
         const s = yield* readSession();
-        const { state } = yield* s.state();
-        out(formatSpecs(state, opt.all));
+        const [{ state }, online] = yield* Effect.all([s.state(), s.who()], { concurrency: "unbounded" });
+        out(formatSpecs(state, opt.all, reachesOf(online)));
       }),
     ),
 
@@ -46,9 +47,9 @@ export const specCommands: Record<string, Command> = {
         const s = yield* sub === "show" ? readSession() : session();
         if (sub === "show") {
           const ask = yield* askArg(2);
-          const { state } = yield* s.state();
+          const [{ state }, online] = yield* Effect.all([s.state(), s.who()], { concurrency: "unbounded" });
           const spec = state.specs.get(ask) ?? (yield* die(`#${ask} has no spec: kiwi spec write ${ask} --file spec.md writes one`));
-          return out(formatSpec(state, spec));
+          return out(formatSpec(state, spec, reachesOf(online), s.me));
         }
         if (sub === "write" || sub === "set") {
           const ask = yield* askArg(2);
@@ -75,13 +76,10 @@ export const specCommands: Record<string, Command> = {
           const { spec, lease } = yield* s.startSpec(ask, parseDuration(opt.ttl ?? PLAN_TTL));
           const { state } = yield* s.state();
           if (lease.holder !== s.me) return yield* die(`${lease.holder} is already planning #${ask}: take one of its tasks once they're up (kiwi spec show ${ask})`, 3);
-          return out(planningText(state, spec));
+          return out(planningText(state, spec, undefined, state.lead === s.me));
         }
         if (sub === "comment") {
-          const ask = yield* askArg(2);
-          const said = args.slice(3).join(" ").trim() || (yield* die('say the comment: kiwi spec comment N "…" --on "the line it\'s about"'));
-          const seq = yield* s.commentSpec(ask, said, opt.on);
-          return out(`commented on #${ask}'s spec: #${seq}`);
+          return yield* die(NO_COMMENTS);
         }
         if (sub === "cancel" || sub === "close" || sub === "delete") {
           const ask = yield* askArg(2);

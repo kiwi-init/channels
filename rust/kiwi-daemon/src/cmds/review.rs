@@ -14,12 +14,12 @@ use crate::store::{Store, now_ms};
 use crate::{SeatSession, Shared};
 use kiwi_core::checks::{run_pin, well_formed_run_id};
 use kiwi_core::flow::gate_head;
-use kiwi_core::format::task_state_word;
+use kiwi_core::format::{Online, reaches_of, task_state_word};
 use kiwi_core::gate_text::{gate_name_ok, gate_note, wait_reason_refusal};
 use kiwi_core::membership::inline_text;
 use kiwi_core::reentry::lead_checkpoint_refusal;
 use kiwi_core::room_rules::is_person;
-use kiwi_core::send::SendOptions;
+use kiwi_core::serde_util::OMap;
 use kiwi_core::spec_lines::{format_spec, format_specs, planning_text, spec_line};
 use kiwi_core::stage::linked_pr;
 use kiwi_core::state::ChannelState;
@@ -31,6 +31,7 @@ use kiwi_core::state::types::{Member, RoundResult, StepProgress, Task};
 use kiwi_core::steps::{parse_span, span_text, step_by_id, well_formed_step_id};
 use kiwi_core::task_show::step_lines;
 use kiwi_core::wire::{SpecVerdict, TaskState, Verdict};
+use kiwi_harness::Quiet;
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -144,7 +145,6 @@ pub fn tick_done_when(text: &str, words: &str, done: bool) -> Result<String, Str
 
 const STARTED_GONE: &str = "--started is gone: Kiwi no longer orders a run's start against its approval, so task proof T7 --run ID is enough";
 const LANDED_USAGE: &str = "usage: kiwi task landed T7 [--step ID] [--link https://…] [\"note\"]";
-const SPEC_USAGE: &str = "usage: kiwi specs [--all]                     the open specs and where each stands\n       kiwi spec show N                       #N's spec in full: its stage, Done when and tasks\n       kiwi spec write N --file spec.md       write or rewrite the spec of the person's message #N (or the text, or - for stdin)\n       kiwi spec tick N \"words\" [--undo]      tick the box under Done when whose line says those words\n       kiwi spec ready N [--undo]             mark #N's spec ready once its reviews pass: only then does its approve card reach the person\n       kiwi spec start N                      take an approved spec that waits for an agent, and plan it\n       kiwi spec comment N \"…\" [--on \"line\"]  comment on #N's spec, on one line of it\n       kiwi spec cancel N \"why\"               cancel #N's spec and its open tasks (the lead or a person who approves it)\n       kiwi spec close N                      close #N's spec once every Done when box is ticked\n       kiwi spec delete N [\"why\"]             take a spec written by mistake off the list, and cancel its open tasks";
 
 pub fn streams(c: &CmdParams) -> bool {
     let p: Vec<&str> = c.path.iter().map(String::as_str).collect();
@@ -169,7 +169,7 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["task", "spec", "ready"] => Some(spec_ready(shared, c).await),
         ["task", "spec", "cancel" | "close" | "delete"] => Some(spec_end(shared, c).await),
         ["task", "spec", "start"] => Some(spec_start(shared, c).await),
-        ["task", "spec", "comment"] => Some(spec_comment(shared, c).await),
+        ["task", "spec", "comment"] => Some(Err(fail(NO_COMMENTS))),
         ["task", "wait"] => Some(task_wait(shared, c).await),
         ["task", "checkpoint"] => Some(task_checkpoint(shared, c).await),
         ["task", "proof"] => Some(task_proof(shared, c).await),
@@ -223,22 +223,48 @@ async fn fresh_view(
     Ok((seat, state))
 }
 
+async fn online_for(shared: &Shared, seat: &SeatSession) -> Result<OMap<String, Online>, Failure> {
+    let (alias, me) = {
+        let s = seat.lock().await;
+        (s.alias.clone(), s.me().to_string())
+    };
+    crate::presence::online(shared, &alias, &me).await
+}
+
 /// `kiwi specs [--all]`: the open specs and where each stands.
 async fn specs(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let (_, state) = fresh_view(shared, c).await?;
-    done(format_specs(&state, flag(c, "all")), Value::Null)
+    let (seat, state) = fresh_view(shared, c).await?;
+    let online = online_for(shared, &seat).await?;
+    done(
+        format_specs(
+            &state,
+            flag(c, "all"),
+            reaches_of(&online).as_ref().map(|r| r as _),
+        ),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec show N`: #N's spec in full: its stage, Done when and tasks.
 async fn spec_show(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     let ask = ask_arg(c, 0, "usage: kiwi spec show N")?;
-    let (_, state) = fresh_view(shared, c).await?;
+    let (seat, state) = fresh_view(shared, c).await?;
     let spec = state.specs.get(&ask).ok_or_else(|| {
         fail(format!(
             "#{ask} has no spec: kiwi spec write {ask} --file spec.md writes one"
         ))
     })?;
-    done(format_spec(&state, spec), Value::Null)
+    let online = online_for(shared, &seat).await?;
+    let me = seat.lock().await.me().to_string();
+    done(
+        format_spec(
+            &state,
+            spec,
+            reaches_of(&online).as_ref().map(|r| r as _),
+            Some(&me),
+        ),
+        Value::Null,
+    )
 }
 
 /// The ask number at positional `i`, or the usage line.
@@ -336,7 +362,10 @@ async fn spec_write(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .specs
         .get(&ask)
         .ok_or_else(|| fail(format!("#{ask} has no spec after the write")))?;
-    done(format!("wrote {}", spec_line(state, spec)), Value::Null)
+    done(
+        format!("wrote {}", spec_line(state, spec, None)),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec tick N "words" [--undo]`: tick the box under Done when whose line says those words.
@@ -366,7 +395,7 @@ async fn spec_tick(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         match write_spec(&mut s, &shared.store, &state, ask, &ticked, Some(spec.v)).await {
             Ok(after) => {
                 let now = after.unwrap_or_else(|| state.clone());
-                break spec_line(&now, now.specs.get(&ask).unwrap_or(&spec));
+                break spec_line(&now, now.specs.get(&ask).unwrap_or(&spec), None);
             }
             Err(f) => {
                 s.look_again();
@@ -453,7 +482,10 @@ async fn spec_ready(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         (true, _) => "no longer ready",
         (false, _) => "ready for approval",
     };
-    done(format!("{text}: {}", spec_line(&now, spec)), Value::Null)
+    done(
+        format!("{text}: {}", spec_line(&now, spec, None)),
+        Value::Null,
+    )
 }
 
 /// `kiwi spec cancel|close|delete N`: end #N's spec. Cancel and delete need the reason for
@@ -557,7 +589,7 @@ async fn spec_end(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         );
     }
     let line = match after.specs.get(&ask) {
-        Some(spec) => spec_line(&after, spec),
+        Some(spec) => spec_line(&after, spec, None),
         None => format!("#{ask}"),
     };
     let word = if sub == "close" {
@@ -784,6 +816,7 @@ fn parse_pinned(c: &CmdParams, sub: &str) -> Result<Pinned, Failure> {
 fn branch_areas(task: i64, prefix: Option<&str>, cwd: &Path) -> Option<Vec<String>> {
     let git = |args: &[&str]| -> Option<String> {
         let out = StdCommand::new("git")
+            .quiet()
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -1047,6 +1080,7 @@ fn is_full_sha(s: &str) -> bool {
 
 fn git_in(cwd: &Path, args: &[&str]) -> (bool, String) {
     match StdCommand::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -1375,41 +1409,7 @@ async fn task_landed(shared: &Arc<Shared>, c: &CmdParams) -> Out {
     done(lines.join("\n"), Value::Null)
 }
 
-async fn spec_comment(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    let ask = ask_arg(c, 0, SPEC_USAGE)?;
-    let said = words_after(c, 1);
-    let said = said.trim();
-    if said.is_empty() {
-        return Err(fail(
-            "say the comment: kiwi spec comment N \"…\" --on \"the line it's about\"",
-        ));
-    }
-    let (seat, state) = fresh_view(shared, c).await?;
-    if !state.specs.contains_key(&ask) {
-        return Err(fail(format!("#{ask} has no spec to comment on")));
-    }
-    let quote = opt_str(c, "on").map(str::trim).filter(|s| !s.is_empty());
-    let body = match quote {
-        Some(q) => {
-            let quoted = q
-                .split('\n')
-                .map(|l| format!("> {l}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("{quoted}\n\n{said}")
-        }
-        None => said.to_string(),
-    };
-    let mut s = seat.lock().await;
-    let placed = s
-        .reply_placed(&shared.store, ask, &body, "msg", SendOptions::default())
-        .await
-        .map_err(|e| fail(e.text()))?;
-    done(
-        format!("commented on #{ask}'s spec: #{}", placed.seq),
-        Value::Null,
-    )
-}
+const NO_COMMENTS: &str = "specs have no comments any more: say it in your task's thread (kiwi send --to T7 \"…\") and the orchestrator settles it, or as the orchestrator, in your chat (kiwi send \"…\")";
 
 /// The words after the first positional: the text a verb takes.
 fn rest_words(c: &CmdParams) -> String {
@@ -1746,6 +1746,7 @@ async fn run_gate_command(
     f: &Frames,
 ) -> GateRun {
     let mut cmd = TokioCommand::new("sh");
+    cmd.quiet();
     cmd.args(["-c", command])
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -2130,5 +2131,13 @@ async fn spec_start(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         .specs
         .get(&ask)
         .ok_or_else(|| fail(format!("#{ask} has no spec")))?;
-    done(planning_text(&fresh, spec, "kiwi"), Value::Null)
+    done(
+        planning_text(
+            &fresh,
+            spec,
+            "kiwi",
+            fresh.lead.as_deref() == Some(me.as_str()),
+        ),
+        Value::Null,
+    )
 }

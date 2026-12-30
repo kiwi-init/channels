@@ -6,6 +6,7 @@ import { folded } from "@kiwi/core/state/fold-on.ts"
 import { rendered } from "~/live/rendered"
 import { keptBoard, PER_MESSAGE, SEAT_COUNTERS } from "~/live/board"
 import { groupsOf, historyOf, issuesOf, prsOf, tasksFrom } from "~/live/map"
+import type { AgentState } from "~/agent-state"
 import { freeOf, specsOf } from "~/live/specs"
 import { rng, roster, SEC, stream, T0 } from "../../../test/fold-stream.ts"
 
@@ -13,7 +14,7 @@ const boardOf = (board: ChannelState, state: ChannelState, messages: readonly Wi
   groups: groupsOf(board, me, now),
   tasks: tasksFrom(board, new Set(), me, historyOf(state, messages, me), now),
   specs: specsOf(board, me),
-  free: freeOf(board),
+  free: freeOf(board, new Map([...state.members.keys()].map((name): [string, AgentState] => [name, { kind: "listening" }]))),
   prs: prsOf(board),
   issues: issuesOf(board),
 })
@@ -168,4 +169,15 @@ describe("the task board is kept between chat messages (T17818)", () => {
     }
     expect(rolled).toBeGreaterThan(0)
   })
+})
+
+test("an agent that sleeps is free; one that is starting, off, deaf or ended is not", () => {
+  const state = fold([], roster(), T0)
+  const agent = [...state.members.values()].find((m) => m.kind === "agent" && freeOf(state, new Map([[m.name, { kind: "asleep" }]])).includes(m.name))
+  if (!agent) throw new Error("the stream has no free agent")
+  const frees = (s: AgentState) => freeOf(state, new Map([[agent.name, s]])).includes(agent.name)
+  expect(frees({ kind: "listening" })).toBe(true)
+  for (const kind of ["starting", "off", "deaf"] as const) expect(frees({ kind })).toBe(false)
+  expect(frees({ kind: "ended", why: "done" })).toBe(false)
+  expect(freeOf(state, new Map())).toEqual([])
 })

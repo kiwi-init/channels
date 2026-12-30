@@ -61,15 +61,29 @@ export function localOps(): ChannelOps {
   const keyring = new PageKeyring({
     relay: relayUrl,
     seats,
-    save: async (entry) => {
+    save: async (entry, approvedRequest) => {
       const { acceptSeat } = await import("../../../desktop/src/seats.ts");
-      writeLocal({ channels: acceptSeat(seats(), entry) });
+      writeLocal({ channels: acceptSeat(seats(), entry, approvedRequest) });
     },
     access: async (code, pk, access) => {
       const { withAccess } = await import("../../../desktop/src/seats.ts");
       writeLocal({ channels: withAccess(seats(), code, pk, access) });
     },
     forget: async (code) => void writeLocal({ channels: seats().filter((c) => c.code !== code) }),
+    aside: {
+      put: async (code) => {
+        const { putAside } = await import("../../../desktop/src/seats.ts");
+        writeLocal(putAside(readLocal(), code, relayUrl()));
+      },
+      back: async (code) => {
+        const { takeBack } = await import("../../../desktop/src/seats.ts");
+        writeLocal(takeBack(readLocal(), code, relayUrl()));
+      },
+      closing: async (code, on) => {
+        const { withClosing } = await import("../../../desktop/src/seats.ts");
+        writeLocal({ channels: withClosing(seats(), code, on) });
+      },
+    },
     prove: async (code, memberPk) => {
       const p = readLocal().person;
       return p ? { person: await personClaimFor(p, code, memberPk) } : null;
@@ -80,5 +94,6 @@ export function localOps(): ChannelOps {
     budget,
   });
   void keyring.finishCreating().catch(() => {});
+  void keyring.settleClosing().catch(() => {});
   return keyring;
 }

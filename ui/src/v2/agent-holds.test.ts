@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { makeHolds, stillStarting, type Clock, type Held } from "./agent-holds.ts"
+import { makeHolds, type Clock, type Held } from "./agent-holds.ts"
 
 function fakeClock(): Clock & { run: () => void; pending: () => number } {
   const timers = new Map<number, () => void>()
@@ -64,16 +64,5 @@ describe("a Stop or Switch waits in the row with Undo before it's sent", () => {
     expect(sent).toEqual(["stop nova", "switch claude sumi"])
     expect(shown.at(-1)).toEqual([])
     expect(clock.pending()).toBe(0)
-  })
-})
-
-describe("an agent started from a chip shows as Starting until it joins", () => {
-  test("a row whose agent is in the list goes; the ones still on their way stay", () => {
-    const starting = [
-      { id: 1, role: "coder", harness: "claude" as const, handle: "quill" },
-      { id: 2, role: "coder", harness: "claude" as const },
-      { id: 3, role: "tester", harness: "codex" as const, handle: "otto" },
-    ]
-    expect(stillStarting(starting, new Set(["quill", "atlas"])).map((s) => s.id)).toEqual([2, 3])
   })
 })

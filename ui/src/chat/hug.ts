@@ -64,15 +64,7 @@ function measure(bubble: HTMLElement): Measured {
   return { width: need > 0 && need + SLACK < box.width ? Math.ceil(need) + SLACK : null, natural: box.width, grow }
 }
 
-function roomFor(bubble: HTMLElement): number {
-  const { width, maxWidth } = bubble.style
-  bubble.style.width = "100000px"
-  bubble.style.maxWidth = "100%"
-  const room = bubble.getBoundingClientRect().width
-  bubble.style.width = width
-  bubble.style.maxWidth = maxWidth
-  return room
-}
+const roomCache = new WeakMap<Element, { width: number; look: string; room: number }>()
 
 function holds(last: Fitted, room: number, tall: number): boolean {
   if (last.tall !== tall) return false
@@ -82,46 +74,125 @@ function holds(last: Fitted, room: number, tall: number): boolean {
 }
 
 const rows = new Map<Element, Hugged>()
-let fonts: Promise<unknown> | null = null
+const faces = new WeakSet<FontFace>()
+let known = 0
+let refitting = false
 
-function refitAfterFonts(): void {
-  if (!("fonts" in document) || document.fonts.status !== "loading") return
-  const ready = document.fonts.ready
-  if (ready === fonts) return
-  fonts = ready
-  void ready.then(() => fit(rows.keys(), true))
+function refitAll(): void {
+  if (refitting) return
+  refitting = true
+  queueMicrotask(() => {
+    refitting = false
+    settleAfter(fit(rows.keys(), true))
+  })
 }
 
-function fit(due: Iterable<Element>, all = false): void {
+function refitAsFontsArrive(): void {
+  if (!("fonts" in document) || document.fonts.size === known) return
+  known = document.fonts.size
+  document.fonts.forEach((face) => {
+    if (face.status === "loaded" || faces.has(face)) return
+    faces.add(face)
+    face.loaded.then(refitAll, () => {
+      // a font that never arrives changes no line
+    })
+  })
+}
+
+function fit(due: Iterable<Element>, all = false): HTMLElement[] {
   const seen = [...due].flatMap((row) => {
     const hugged = rows.get(row)
-    return hugged?.bubble.isConnected && row instanceof HTMLElement ? [{ row, hugged, tall: row.offsetHeight }] : []
+    if (!hugged?.bubble.isConnected || !(row instanceof HTMLElement)) return []
+    const parent = row.parentElement
+    return [{ row, hugged, parent, parentWidth: parent?.clientWidth ?? 0, tall: row.offsetHeight, was: row.getBoundingClientRect().height }]
   })
+  if (seen.length === 0) return []
+  const look = typeof document === "undefined" ? "" : lettering(document.documentElement)
   const rooms = new Map<Element | null, number>()
-  const stale = seen.flatMap(({ row, hugged, tall }) => {
-    let room = rooms.get(row.parentElement)
-    if (room === undefined) {
-      room = roomFor(hugged.bubble)
-      rooms.set(row.parentElement, room)
+  const missing: { parent: Element | null; parentWidth: number; bubble: HTMLElement; width: string; maxWidth: string }[] = []
+  const pending = new Set<Element | null>()
+  for (const { parent, parentWidth, hugged } of seen) {
+    if (rooms.has(parent) || pending.has(parent)) continue
+    const cached = !all && parent ? roomCache.get(parent) : undefined
+    if (cached && cached.width === parentWidth && cached.look === look) {
+      rooms.set(parent, cached.room)
+      continue
     }
+    pending.add(parent)
+    missing.push({ parent, parentWidth, bubble: hugged.bubble, width: hugged.bubble.style.width, maxWidth: hugged.bubble.style.maxWidth })
+  }
+  if (missing.length > 0) {
+    for (const item of missing) {
+      item.bubble.style.width = "100000px"
+      item.bubble.style.maxWidth = "100%"
+    }
+    const widths = missing.map((item) => item.bubble.getBoundingClientRect().width)
+    for (const [i, item] of missing.entries()) {
+      item.bubble.style.width = item.width
+      item.bubble.style.maxWidth = item.maxWidth
+      const room = widths[i] ?? 0
+      rooms.set(item.parent, room)
+      if (item.parent) roomCache.set(item.parent, { width: item.parentWidth, look, room })
+    }
+  }
+  const stale = seen.flatMap(({ row, hugged, parent, tall, was }) => {
+    const room = rooms.get(parent) ?? 0
     if (!all && hugged.last && holds(hugged.last, room, tall)) {
       hugged.last.room = room
       return []
     }
-    return [{ row, hugged, room }]
+    return [{ row, hugged, room, was }]
   })
+  if (stale.length === 0) {
+    refitAsFontsArrive()
+    return []
+  }
   for (const { hugged } of stale) hugged.bubble.style.width = ""
   const loose = stale.map(({ row, hugged, room }) => ({ row, hugged, room, tall: row.offsetHeight, ...measure(hugged.bubble) }))
   for (const { hugged, width } of loose) if (width !== null) hugged.bubble.style.width = `${width}px`
-  for (const { row, hugged, room, tall, width, natural, grow } of loose) {
-    const kept = width !== null && row.offsetHeight === tall
+  const checked = loose.map((item) => ({ ...item, kept: item.width !== null && item.row.offsetHeight === item.tall }))
+  for (const { hugged, room, tall, width, natural, grow, kept } of checked) {
     if (width !== null && !kept) hugged.bubble.style.width = ""
     hugged.last = { room, tall, width: kept ? width : null, natural, grow }
   }
-  refitAfterFonts()
+  const changed = stale.flatMap(({ row, was }) => (row.getBoundingClientRect().height === was ? [] : [row]))
+  refitAsFontsArrive()
+  return changed
 }
 
-const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => fit(entries.map((e) => e.target)))
+const feeds = new Set<(rows: readonly HTMLElement[]) => void>()
+
+export function onRefit(settle: (rows: readonly HTMLElement[]) => void): () => void {
+  feeds.add(settle)
+  return () => void feeds.delete(settle)
+}
+
+function settleAfter(changed: readonly HTMLElement[]): void {
+  if (changed.length === 0) return
+  if (watch) {
+    for (const row of changed) watch.unobserve(row)
+    requestAnimationFrame(() => {
+      for (const row of changed) if (rows.has(row)) watch.observe(row)
+    })
+  }
+  for (const settle of feeds) settle(changed)
+}
+
+const watch: ResizeObserver | null = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => settleAfter(fit(entries.map((e) => e.target))))
+
+const lettering = ({ lang, dataset, style }: HTMLElement): string => [lang, dataset.font, style.getPropertyValue("--text-scale")].join()
+
+function refitOnNewLettering(root: HTMLElement): void {
+  let was = lettering(root)
+  new MutationObserver(() => {
+    const now = lettering(root)
+    if (now === was) return
+    was = now
+    settleAfter(fit(rows.keys(), true))
+  }).observe(root, { attributes: true, attributeFilter: ["lang", "data-font", "style"] })
+}
+
+if (watch && typeof MutationObserver !== "undefined") refitOnNewLettering(document.documentElement)
 
 export function useHug(ref: RefObject<HTMLElement | null>, on: boolean, content: unknown): void {
   useLayoutEffect(() => {
@@ -130,7 +201,7 @@ export function useHug(ref: RefObject<HTMLElement | null>, on: boolean, content:
     if (!bubble || !row) return
     rows.set(row, { bubble, last: null })
     if (watch) watch.observe(row)
-    else fit([row])
+    else settleAfter(fit([row]))
     return () => {
       watch?.unobserve(row)
       rows.delete(row)

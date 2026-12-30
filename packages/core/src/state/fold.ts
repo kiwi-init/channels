@@ -18,6 +18,7 @@ import {
   type Power,
   type Trust,
 } from "../protocol.ts";
+import { DELETED } from "../as-kept.ts";
 import { inlineText } from "../membership.ts";
 import { canPost, refusal, scopesOf, type Scope } from "../scopes.ts";
 import { applyEvent, type FoldCtx } from "./fold-events.ts";
@@ -29,13 +30,13 @@ import { stepsOfThen, waitFromOlder, type LandingStep } from "../steps.ts";
 import { omit } from "../omit.ts";
 import { dmPlace, MAIN, summarize } from "./places.ts";
 import { rootOf, sentTo } from "../room-rules.ts";
-import { askHeadOf, askOfMessage, fileTask, readHandedOver } from "./asks.ts";
+import { askHeadOf, askOfMessage, fileTask, readHandedOver, withRoom } from "./asks.ts";
 import { handoverCheckpointRefusal } from "./lead.ts";
 import { cancelledWithSpec, closesOnItsOwn, foldSpec, noteSpecComment, specGate } from "./specs.ts";
 import { backToReview, checkChangeRefusal, closeCancelled, landingTouchedByAsk, landingTouchedByClose, taskId } from "./tasks.ts";
 import { linkSafe, prKey, releasesFrom, repoKey, runKey } from "./github.ts";
 import { reposOf } from "./repos.ts";
-import { roomName, specRoom, specRoomId } from "./rooms.ts";
+import { namedByNumber, roomName, specRoom, specRoomId } from "./rooms.ts";
 import { settle, type LeftLine } from "./leases.ts";
 import { eventCounts, messageCounts } from "./assignments.ts";
 import { nudge, QUIET_MS, roll, rolled, tick, timedStep, waitEndedBy, wakeGot, type ClockView } from "./clocks.ts";
@@ -97,7 +98,7 @@ import type {
   DutyNote,
 } from "./types.ts";
 import { inRoom } from "../room-rules.ts";
-import { DUTY_SAID_MAX, keptOffDuty, newlyTicked } from "./duty-notes.ts";
+import { DUTY_SAID_MAX, keptOffDuty, newlyTicked, withoutDeleted } from "./duty-notes.ts";
 import { packAuthors, unpackAuthors } from "./authors.ts";
 import { same } from "./same.ts";
 
@@ -386,7 +387,7 @@ export function cursor(
   let duty: Duty | null = from?.duty ?? null;
   let checkpoint: LeadCheckpoint | null = from?.checkpoint ?? null;
   const dutyLeft = new Map<string, number>(from?.offDuty?.left);
-  const dutyNotes: DutyNote[] = [...(from?.offDuty?.notes ?? [])];
+  let dutyNotes = withoutDeleted(from?.offDuty?.notes ?? [], new Map(from?.deleted));
   const dutyNote = (note: DutyNote): void => void (dutyLeft.size && dutyNotes.push(note));
   const closedNote = (task: Pick<Task, "id" | "title">, seq: number): void => dutyNote({ kind: "closed", task: task.id, title: task.title, seq });
   const standbys = new Map<string, Standby>(from?.standbys);
@@ -475,7 +476,8 @@ export function cursor(
   const permBySeq = new Map<number, Message>();
   const threadOf = shown<number, number>(from?.threadOf);
   const threadPeople = shown<number, Set<string>>(from?.threadPeople.map(([seq, people]) => [seq, new Set(people)]));
-  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, h]));
+  const roomOf = shown<number, string>(from?.roomOf);
+  const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
   const checks = shown<number, CheckState>(from?.checks?.map((c) => [c.seq, checkFrom(c)]));
@@ -497,13 +499,12 @@ export function cursor(
     if (!ROOM_ID_RE.test(r.id) || !name || ([...rooms.values()].filter((x) => x.spec === undefined).length >= MAX_ROOMS && !rooms.has(r.id))) continue;
     rooms.set(r.id, { ...(rooms.get(r.id) ?? known.get(r.id) ?? { id: r.id, createdBy: null, at: 0 }), name });
   }
-  for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, r);
+  for (const [id, r] of known) if (!rooms.has(id)) rooms.set(id, namedByNumber(r));
   const nameTaken = (name: string, except?: string) => [...rooms.values()].some((r) => r.id !== except && !r.members && r.spec === undefined && r.name.toLowerCase() === name.toLowerCase());
-  const roomOf = shown<number, string>(from?.roomOf);
   const openSpecRoom = (ask: number, by: string, at: number) => {
     const spec = specs.get(ask);
     if (!spec || spec.room || (roomOf.get(ask) ?? GENERAL_ROOM) !== GENERAL_ROOM || (placeOf.get(ask) ?? MAIN).kind !== "main") return;
-    const room = rooms.get(specRoomId(ask)) ?? specRoom(rooms, spec, askHeads.get(ask), by, at);
+    const room = rooms.get(specRoomId(ask)) ?? specRoom(ask, by, at);
     rooms.set(room.id, room);
     specs.set(ask, { ...spec, room: room.id });
   };
@@ -906,7 +907,7 @@ export function cursor(
         const root = parent === undefined ? m.seq : (threadOf.get(parent) ?? parent);
         threadOf.set(m.seq, root);
         noteSpecComment(specs, parent, root, m);
-        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, at));
+        if (isPerson(member)) askHeads.set(m.seq, askHeadOf(m, at, roomOf.get(m.seq)));
         let people = threadPeople.get(root);
         if (!people) threadPeople.set(root, (people = new Set()));
         people.add(m.from);
@@ -946,6 +947,9 @@ export function cursor(
         else {
           deleted.set(ev.seq, at);
           edits.delete(ev.seq);
+          const head = askHeads.get(ev.seq);
+          if (head) askHeads.set(ev.seq, { ...head, words: DELETED });
+          dutyNotes = withoutDeleted(dutyNotes, deleted);
         }
         return;
       }

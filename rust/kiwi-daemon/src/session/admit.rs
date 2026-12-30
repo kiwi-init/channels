@@ -568,6 +568,7 @@ mod tests {
                 card: json!({}),
                 wait: Duration::from_secs(15),
                 store: Some(&store),
+                say: &|_| (),
             },
         )
         .await

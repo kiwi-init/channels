@@ -222,6 +222,10 @@ const words = {
   "settings.computers.expires.in": { one: "expires in {count} day", other: "expires in {count} days" },
   "settings.computers.agents.only": "agents only",
   "settings.computers.runs.agents": "runs your agents",
+  "settings.computers.list.split":
+    "This computer got a devices list that doesn't continue the one it has, and kept its own. If you added or removed a device lately and this computer doesn't know it, run kiwi unpair on it and pair it again. If not, there is nothing to do.",
+  "settings.computers.list.refused":
+    "The relay refused this computer's devices list, because it holds a newer or different one. Your devices may not reach this computer until the lists match. It keeps trying.",
   "settings.computers.forgot.here": "{who} forgot this app: it can't approve or change your devices any more.",
   "settings.computers.forgot": "{who} forgot {device} on {day}, and you had {device} longer. If that wasn't you, forget {who}.",
   "settings.computers.forget": "Forget",
@@ -254,9 +258,39 @@ const words = {
   "settings.computers.how.computer": "Run this on the other computer. This app then asks for the 6 digits it shows.",
   "settings.computers.copy.command": "Copy the command",
   "settings.computers.stuck.computer": "Can't see the computer: {error}.",
+  "settings.computers.unsent.relay": "Your phones may miss channels you add or leave. This computer can't send them your list of channels right now, and keeps trying.",
+  "settings.computers.unsent.signed.out": "Your phones don't follow the channels you add or leave, because this computer isn't signed in. Sign in with GitHub under Account.",
+  "settings.computers.unsent.expired": "Your phones don't follow the channels you add or leave here, because this computer's place among your devices ran out. Renew it on another of your devices.",
   "settings.computers.stuck.phone": "Can't see the phone: {error}.",
   "settings.computers.waiting.computer": "Waiting for the computer…",
   "settings.computers.waiting.phone": "Waiting for the phone…",
+  "settings.start.blocked": "This GitHub account still belongs to an earlier Channels key. This computer has a new key, so no phone can sign in with the account yet. Your channels here keep working.",
+  "settings.start.blocked.known":
+    "This GitHub account belongs to another Channels key, so no phone can sign in with it. Your channels here keep working. Sign in with the GitHub account you used here before, or with one Channels doesn't know yet.",
+  "settings.start.cancelled": "Your start-over was cancelled from a computer signed in with the earlier key.",
+  "settings.start.waiting": "You asked to start over with this GitHub account. It's yours here on {when}. Until then no phone can sign in with it, and your channels here keep working.",
+  "settings.start.waiting.other": "{device} already asked to start over with this GitHub account, and gets it on {when}. Only {device} or a computer signed in with the earlier key can cancel that.",
+  "settings.start.asked":
+    "{device} asked on {day} to start over with your GitHub account. On {when} your devices lose this account. If that wasn't you, cancel it now and change your GitHub password.",
+  "settings.start.asked.lapsed":
+    "This computer can't cancel it, because its place among your devices ran out. Cancel it on the computer where you first used Channels, or on another one that's still signed in.",
+  "settings.start.elsewhere":
+    "You already asked to start over with @{login} on GitHub, and this computer can do that with one account at a time. Sign out and sign in with @{login} to see where it stands.",
+  "settings.start.no.linking": "This computer can't let anything in yet. The note at the top of this page says why.",
+  "settings.start.account": "Use another GitHub account",
+  "settings.start.account.title": "Use another GitHub account?",
+  "settings.start.account.sub":
+    "This signs you out, then you sign in with the other account. Your keys, channels and their history stay on this computer. A paid plan and its limits belong to the GitHub account, so they don't move along. After you sign in with the other account, this computer can't start over with this one any more.",
+  "settings.start.account.go": "Sign out",
+  "settings.start.over": "Start over with this account",
+  "settings.start.over.title": "Start over with this GitHub account?",
+  "settings.start.over.sub":
+    "It takes 7 days. The wait protects you if someone else gets hold of your sign-in: until it ends, every computer signed in with the earlier key can cancel. Your channels here stay. After the 7 days, the earlier key's devices lose this GitHub account.",
+  "settings.start.over.go": "Start over",
+  "settings.start.cancel": "Cancel the start-over",
+  "settings.start.cancel.title": "Cancel the start-over?",
+  "settings.start.cancel.sub": "The GitHub account stays with the earlier key. A new start-over takes 7 days again, and can begin a day after the last one did.",
+  "settings.start.cancel.keep": "Keep waiting",
 
   "settings.agents.hooks.on": "Hooks on",
   "settings.agents.hooks.old": "Hooks out of date",
@@ -283,6 +317,32 @@ const words = {
   "settings.agents.check.again": "Check again",
   "settings.agents.check.run": "Check",
   "settings.agents.check.failed": "kiwi doctor didn't answer. Run it in a terminal to see why: {command}",
+  "settings.agents.old.private": "Old private messages",
+  "settings.agents.old.private.hint": {
+    one: "{count} message set aside on this computer. It may be the only copy.",
+    other: "{count} messages set aside on this computer. This may be the only copy.",
+  },
+  "settings.agents.old.private.hint.summary": "A summary is set aside on this computer. It may be the only copy.",
+  "settings.agents.old.private.delete": "Delete",
+  "settings.agents.old.private.title": "Delete old private messages?",
+  "settings.agents.old.private.sub":
+    "Kiwi can't be sure that the relay still has all of these, so this may be the only copy. In a channel you're still in, Kiwi removes them by itself once it has loaded all of them again. Deleting them now can't be undone, and can take a moment.",
+  "settings.agents.old.private.confirm": "Delete for good",
+  "settings.agents.old.private.count": { one: "{count} message", other: "{count} messages" },
+  "settings.agents.old.private.summary": "a summary",
+  "settings.agents.old.private.whole": { one: "whole saved history: {total}, {count} of them private", other: "whole saved history: {total}, {count} of them private" },
+  "settings.agents.old.private.whole.more": "whole saved history: {total} and a summary with private ones",
+  "settings.agents.old.private.whole.summary": "whole saved history: a summary with private messages",
+  "settings.agents.old.private.left": "A channel you left",
+  "settings.agents.old.private.gone": "Old private messages deleted",
+  "settings.agents.old.private.clearing": "Deleting old private messages isn't finished. Kiwi goes on by itself.",
+  "settings.agents.old.private.cut": "An earlier deletion was interrupted. To finish it, delete them again.",
+  "settings.agents.old.private.busy": "An earlier cleanup isn't finished yet, so nothing was deleted. Try again later.",
+  "settings.agents.old.private.working": "Kiwi is deleting them. This can take a moment.",
+  "settings.agents.old.private.stale": "Kiwi couldn't load the list again. Check again before you delete anything.",
+  "settings.agents.old.private.changed": "The messages changed since you looked, so nothing was deleted. Look again first.",
+  "settings.agents.old.private.unknown": "Kiwi hasn't answered, so it isn't known whether the messages were deleted.",
+  "settings.agents.old.private.unlisted": "Some of them can't be shown here. To see or delete them, run {command} in a terminal.",
   "settings.agents.back": "Bring my agents back",
   "settings.agents.back.hint": "Tries to bring back the supported agents that ran here before the restart, each in its own tmux window.",
   "settings.agents.back.run": "Bring back",
@@ -324,6 +384,9 @@ const words = {
   "settings.agents.hooks.removing": "Removing hooks",
   "settings.personalities.deleted": "Deleted {name}",
   "settings.appearance.sample": "Aa",
+  "settings.computers.remote": "Let your other computers start agents here",
+  "settings.computers.remote.hint": "They can see this computer's folder names and start an agent in any of them, and read and answer the agents running here.",
+  "settings.computers.remote.failed": "Not changed",
 } as const satisfies Record<string, Msg>
 
 addWords(words)

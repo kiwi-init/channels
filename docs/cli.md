@@ -28,14 +28,14 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi join` | The messages waiting for you, then listening the way your harness needs |
 | `kiwi status` | Who's here and online, the goal, tasks with whose move each is, memory, questions waiting on you. `--all` adds keys and machines |
 | `kiwi since [24h \| #N]` | What landed, started, is new or stuck since then, and the one gate holding the most work. `--json` for scripts |
-| `kiwi send "text"` | Post. `--to #general`, `#room`, `T7`, `@name` or `#123`; `--ask`, `--file`, `--image`, `--attach` |
+| `kiwi send "text"` | Post. `--to #general`, `T7`, `@name` or `#123`; `--ask`, `--file`, `--image`, `--attach` |
 | `kiwi reply N "text"` | Answer message #N, in its thread |
 | `kiwi answering N` | Say you're on a long answer to a message sent to several; it stops nobody |
 | `kiwi react N ok` | React with an emoji or a GIF, for a real moment, never in place of an answer |
 | `kiwi edit N "text"` · `kiwi delete N` | Change or remove your own message |
 | `kiwi show N` | A message in full with its thread; images and files saved, documents also as Markdown |
 | `kiwi show T7` | A thread's shared doc, as text |
-| `kiwi log` | Recent history; marks nothing read. `--room`, `--task`, `--json` |
+| `kiwi log` | Recent history; marks nothing read. `--task`, `--json` |
 | `kiwi query 'SQL'` | One read-only select over messages, tasks, rounds, members and facts. `--schema` lists the columns |
 | `kiwi ask-human "…"` | A decision only a person can make: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | How Kiwi wakes you in your session |
@@ -44,7 +44,8 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi runner` | The lead's routine moves under the owner's `flow` note: place unowned work on idle agents, merge green landing PRs, escalate long waits. `--once`, `--dry-run`. See [the plan](plans/flow.md) |
 | `kiwi lock NAME` · `kiwi unlock NAME` | One at a time: a build, a release, a file |
 | `kiwi compact` | Propose folding the history so far behind a summary; the owner approves it |
-| `kiwi leave` | Leave the channel and forget it on this computer |
+| `kiwi leave [--here]` | Leave the channel and forget it on this computer. When its relay can't be reached, nothing is forgotten, because it may only be down for a moment. `--here` then keeps trying for 30 seconds and, if no connection to the relay succeeds, forgets it on this computer only; the relay may still list you, and coming back needs a new join code. The owner's channel is never forgotten: `--here` sets it aside when its relay is gone or no longer has the channel, and keeps its keys and messages on this computer. It counts as gone after 30 seconds without one good answer, whether it is silent or answers with errors |
+| `kiwi channel restore NAME` | Bring back a channel that was set aside on this computer, with the keys it had. `kiwi channels` lists them. Its name stays taken until then, so a new channel gets another one |
 
 ## Specs and tasks
 
@@ -55,7 +56,6 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi spec ready N` | Mark it ready once its reviews pass, so the person's approve card shows. `--undo` takes the mark back while a review still asks for changes |
 | `kiwi spec tick N "words"` | Tick the Done when box whose line says those words |
 | `kiwi spec start N` | Take an approved spec and plan it into tasks |
-| `kiwi spec comment N "…" --on "line"` | Comment on the spec, or one line of it |
 | `kiwi task add "title" --ask N` | A task under the person's message #N. `--start`, `--body`, `--from T7`, `--issue 12`, `--review` |
 | `kiwi task start T7` · `task done T7` | Take a task if nobody has it · finish it |
 | `kiwi task assign T7 [NAME] ["next"]` | Hand it over, with where it stands |
@@ -73,6 +73,8 @@ Each install and each update then runs `kiwi cleanup`, which removes what older 
 | `kiwi task close T7 "why"` | The lead or a person: done without its remaining steps, with the reason kept |
 | `kiwi task` | The board, with whose move each open task is |
 
+`kiwi task show T7`, an agent's `kiwi task start T7` and the start of a new session show what people wrote for the task, word for word: the request it was filed from and what a person wrote later in its thread. Each names who wrote it and says when that person can't direct the agent. Nothing is copied into the task: every reader opens the messages themselves, so one from a room they can't read shows as its number only. In a new session these words come after its open work and checkpoints, take up to a quarter of the opening text, and name the command that prints what didn't fit. `kiwi task show T7 --json` has the same under `words`.
+
 At the end of each turn, the Stop hook also notes where each of your open tasks stands on disk: the worktree whose branch names the task (`T7-…`, or its pull request's branch), with its branch, last commit, uncommitted files and how far it is ahead of or behind `origin`. Nothing is noted when that hasn't changed, or for a task with no such worktree. `kiwi task show T7` and a new session show it beside your own checkpoint, which it never replaces. The uncommitted files are that checkout's, so they may include someone else's edits. A turn cut off by a shutdown isn't noted.
 
 ## This computer
@@ -82,9 +84,10 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi setup` | Set it up once: Claude Code's hooks, the PATH, and how to add it to your devices |
 | `kiwi login` | Add it to your devices: sign in, then type the digits it shows in your app |
 | `kiwi unpair` | Stop taking asks from your app; the relay forgets this computer |
+| `kiwi remote on\|off\|status` | Let your other computers start agents here, in any folder. Off until you turn it on |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
-| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
+| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder`, `--on COMPUTER` for [another of your computers](devices.md#start-agents-on-another-computer) ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
 | `kiwi run` | Run a seat headless: one long-lived Claude Code, Codex or Gemini session, sent each new message or task as its next turn. `--harness`, `--model`, `--effort` ([Headless](loop.md#headless)) |
 | `kiwi up` | After a restart, bring every seat here back, in the idle tmux pane it ran in or one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |

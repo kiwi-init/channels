@@ -19,7 +19,10 @@ use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 
-const ROOM: &str = "0123456789abcdef0123456789abcdef";
+#[path = "restored_tests.rs"]
+mod restored;
+
+pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
 #[derive(Default)]
 struct Room {
@@ -30,14 +33,16 @@ struct Room {
     page: usize,
     broken: usize,
     asked: usize,
+    reads: usize,
     last: String,
     beacons: Vec<Value>,
     sockets: usize,
+    no_mux: bool,
 }
 
-struct FakeRelay {
+pub(crate) struct FakeRelay {
     url: String,
-    owner: Identity,
+    pub(crate) owner: Identity,
     seats: Vec<Identity>,
     room: Mutex<Room>,
     frames: broadcast::Sender<String>,
@@ -45,7 +50,7 @@ struct FakeRelay {
 }
 
 impl FakeRelay {
-    async fn start(names: &[&str], first: &str) -> Arc<FakeRelay> {
+    pub(crate) async fn start(names: &[&str], first: &str) -> Arc<FakeRelay> {
         let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = Arc::new(FakeRelay {
             url: format!("http://{}", l.local_addr().unwrap()),
@@ -83,12 +88,32 @@ impl FakeRelay {
         }
         let head = String::from_utf8_lossy(&buf[..n]).to_string();
         if head.starts_with("GET /v1/mux ") {
-            return self.mux(s).await;
+            if !self.room.lock().unwrap().no_mux {
+                return self.mux(s).await;
+            }
+            let _ = s.read(&mut buf).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await;
+            return;
         }
         if head.contains("/ws?") {
             return self.socket(s, &head).await;
         }
         let _ = s.read(&mut buf).await;
+        if head.starts_with(&format!("GET /v1/rooms/{ROOM}/messages?")) {
+            let body = self.messages(&head);
+            let _ = s
+                .write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await;
+            return;
+        }
         let (status, body) = match self.member_asking(&head) {
             Some(member) => {
                 {
@@ -113,6 +138,32 @@ impl FakeRelay {
                 .as_bytes(),
             )
             .await;
+    }
+
+    fn messages(&self, head: &str) -> String {
+        let query = head.split_whitespace().nth(1).unwrap();
+        let query = query.split_once('?').unwrap().1;
+        let part = |k: &str| {
+            query
+                .split('&')
+                .find_map(|p| p.strip_prefix(k)?.parse::<u64>().ok())
+        };
+        let (since, limit) = (part("since=").unwrap(), part("limit=").unwrap_or(1_000));
+        let mut room = self.room.lock().unwrap();
+        room.reads += 1;
+        let found: Vec<Value> = room
+            .log
+            .iter()
+            .filter(|(seq, _)| *seq > since)
+            .take(usize::try_from(limit).unwrap())
+            .map(|(_, f)| serde_json::from_str(f).unwrap())
+            .collect();
+        let head = room.log.last().map_or(3, |(seq, _)| *seq);
+        json!({"head": head, "messages": found}).to_string()
+    }
+
+    pub(crate) fn reads(&self) -> usize {
+        self.room.lock().unwrap().reads
     }
 
     fn member(&self, token: &str, path: &str) -> &Identity {
@@ -309,13 +360,16 @@ impl FakeRelay {
     }
 
     fn post(&self, seq: u64, epoch: u64, key: &str) {
-        let sealed = seal(
+        self.say(
+            seq,
+            epoch,
             key,
-            ROOM,
-            &json!({"from": "kit", "text": format!("m{seq}")}),
-            false,
-        )
-        .unwrap();
+            json!({"from": "kit", "text": format!("m{seq}")}),
+        );
+    }
+
+    pub(crate) fn say(&self, seq: u64, epoch: u64, key: &str, m: Value) {
+        let sealed = seal(key, ROOM, &m, false).unwrap();
         let f =
             json!({"t": "msg", "seq": seq, "ts": 9, "e": epoch, "iv": sealed.iv, "ct": sealed.ct})
                 .to_string();
@@ -342,7 +396,7 @@ impl FakeRelay {
             .collect()
     }
 
-    fn home(&self, key: &str) -> tempfile::TempDir {
+    pub(crate) fn home(&self, key: &str) -> tempfile::TempDir {
         let home = tempfile::tempdir().unwrap();
         let ids = home.path().join("identities").join(safe(ROOM));
         std::fs::create_dir_all(&ids).unwrap();
@@ -624,10 +678,14 @@ async fn a_seat_closed_mid_fetch_on_a_mux_does_not_keep_the_others_waiting() {
     a_closed_seat_leaves_the_refresh_to_the_others(true).await;
 }
 
-async fn a_long_wait_for_a_key_loses_no_message(use_mux: bool) {
+async fn a_long_wait_for_a_key_loses_no_message(use_mux: bool, offers_mux: bool) {
     let (k0, k1) = (new_channel_key(), new_channel_key());
     let relay = FakeRelay::start(&["wren"], &k0).await;
-    relay.room.lock().unwrap().page = 150;
+    {
+        let mut room = relay.room.lock().unwrap();
+        room.page = 150;
+        room.no_mux = !offers_mux;
+    }
     let home = relay.home(&k0);
     let hub = RelayHub::new(use_mux);
     let seat = relay.host(home.path(), &hub, "wren", Arc::new(Rec::default()));
@@ -656,16 +714,26 @@ async fn a_long_wait_for_a_key_loses_no_message(use_mux: bool) {
     relay.post(902, 1, &k1);
     assert_eq!(fed(&mut feed).await, 902);
     assert_eq!(hub.relays().len(), 1);
+    seat.tell(agent::Ctl::Stop);
+    until("the stopped seat left the relay", || {
+        hub.relays().is_empty()
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn more_messages_than_the_queue_holds_all_arrive_in_order() {
-    a_long_wait_for_a_key_loses_no_message(false).await;
+    a_long_wait_for_a_key_loses_no_message(false, true).await;
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn more_messages_than_the_queue_holds_all_arrive_in_order_on_a_mux() {
-    a_long_wait_for_a_key_loses_no_message(true).await;
+    a_long_wait_for_a_key_loses_no_message(true, true).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn more_messages_than_the_queue_holds_all_arrive_in_order_from_a_relay_without_a_mux() {
+    a_long_wait_for_a_key_loses_no_message(true, false).await;
 }
 
 #[test]

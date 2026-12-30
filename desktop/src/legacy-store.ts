@@ -86,6 +86,11 @@ export async function readLegacyAt(file: string, name: LegacyName, platform: Nod
   return { kind: "unreadable", file, why: keys.length > 1 ? `none of the ${keys.length} keys your keychain holds for it opened it (${failed})` : `its key didn't open it (${failed})` };
 }
 
+export function legacyFile(platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): string | null {
+  const files = legacyDirs(platform, home, env).flatMap(({ dir }) => LEGACY_FILES.map((name) => path.join(dir, name)));
+  return files.find((file) => fs.existsSync(file)) ?? null;
+}
+
 export async function readLegacyStore(password: LegacyPassword, platform: NodeJS.Platform = process.platform, home: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): Promise<LegacyRead> {
   const asked = new Map<LegacyName, Promise<string[]>>();
   const once: LegacyPassword = (name) => {

@@ -6,6 +6,7 @@ import type { AgentSession } from "./agent.ts";
 import { loadJson, memberLoad } from "@kiwi/core/load.ts";
 import { ignored, type Message } from "@kiwi/core/protocol.ts";
 import { reviewBody } from "@kiwi/core/format.ts";
+import { asKept } from "./agent/shared.ts";
 import { launcher } from "./launcher.ts";
 import { taskId, type ChannelState } from "@kiwi/core/state.ts";
 
@@ -246,6 +247,6 @@ export const sessionQuery = Effect.fn("query.sessionQuery")(function* (s: AgentS
   yield* s.unheld;
   const { messages, state } = yield* s.state();
   yield* s.unheld;
-  const tables = queryTables({ me: s.me, messages, state });
+  const tables = queryTables({ me: s.me, messages: messages.map((m) => asKept(m, state)), state });
   return yield* Effect.promise(() => queryIsolated(checked.sql, tables));
 });

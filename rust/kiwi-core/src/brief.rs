@@ -20,7 +20,7 @@ use crate::spec_lines::planning_text;
 use crate::state::specs::{changed_since_approval, set_aside_by_spec, spec_planner, spec_queue};
 use crate::state::tasks::{lander_of, open_round, task_id};
 use crate::state::{ChannelState, Fact, Task};
-use crate::wire::TaskState;
+use crate::wire::{Message, TaskState};
 
 // ---- src/loop/work.ts (pure parts) ----
 
@@ -195,7 +195,7 @@ fn unread_line(n: i64, lead: bool, mc: &str) -> String {
     )
 }
 
-fn work_text(work: &Work, state: &ChannelState, mc: &str) -> String {
+fn work_text(work: &Work, state: &ChannelState, me: &str, mc: &str) -> String {
     match work {
         Work::Answering => String::new(),
         Work::Coding { task } => {
@@ -225,11 +225,29 @@ fn work_text(work: &Work, state: &ChannelState, mc: &str) -> String {
             )
         }
         Work::Planning { ask } => match state.specs.get(ask) {
-            Some(spec) => planning_text(state, spec, mc),
+            Some(spec) => planning_text(state, spec, mc, state.lead.as_deref() == Some(me)),
             None => format!(
                 "Spec #{ask} is approved and waits for a plan: read it with `{mc} spec show {ask}`."
             ),
         },
+    }
+}
+
+const APPROVED_IS_GO: &str = "The approval is the go-ahead: the moment it comes, split the spec into tasks and start agents on them, without asking anyone again.";
+
+/// How the orchestrator turns an ask into work.
+fn hands_out(state: &ChannelState, mc: &str) -> String {
+    let spec = format!(
+        "write a spec under the person's message (`{mc} spec write N --file spec.md`, then `{mc} spec ready N`) and wait for a person to approve it"
+    );
+    if state.specs_only.is_none() {
+        format!(
+            "Give a small, clear ask straight to an agent: file it (`{mc} task add \"…\" --ask N --owner NAME`), no spec needed. When an ask is big, unclear or hard to undo, {spec}. {APPROVED_IS_GO}"
+        )
+    } else {
+        format!(
+            "This channel files tasks only from approved specs, so for each ask {spec}. {APPROVED_IS_GO}"
+        )
     }
 }
 
@@ -291,7 +309,7 @@ pub fn nudge(seen: &Seen, me: &str, last: Option<&str>, mc: &str, now: i64) -> N
         };
     }
     let parts: Vec<String> = [
-        work_text(&work, state, mc),
+        work_text(&work, state, me, mc),
         if seen.for_me > 0 {
             unread_line(seen.for_me, lead, mc)
         } else {
@@ -454,49 +472,115 @@ pub fn role_brief(state: &ChannelState, role: Option<&str>) -> String {
     .join(" ")
 }
 
-#[allow(clippy::too_many_arguments)]
+pub fn with_role(state: &ChannelState, role: Option<&str>, text: String) -> String {
+    let mut parts = vec![role_brief(state, role), text];
+    parts.retain(|p| !p.is_empty());
+    parts.join("\n\n")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Briefing {
+    pub text: String,
+    pub standing: String,
+}
+
+impl From<String> for Briefing {
+    fn from(text: String) -> Briefing {
+        Briefing {
+            text,
+            standing: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Given<'a> {
+    pub first: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub messages: Option<&'a [Message]>,
+}
+
 pub fn brief_text(
     state: &ChannelState,
     me: &str,
     alias: &str,
-    first: Option<&str>,
     now: i64,
     mc: &str,
-    role: Option<&str>,
+    given: Given,
 ) -> String {
+    briefing(state, me, alias, now, mc, given).text
+}
+
+pub const TALK: &str = "What a person writes to you arrives here as your next message, in their own words; one that came through the channel starts with their name and its number. The last thing you write in that turn, after your last tool call, is posted in your chat as your answer to them, so end the turn with the answer itself and don't send it as well. If you post to people in your chat during the turn, that post is the answer and your closing words stay here; a post to agents isn't one. Nothing else you write or run here is posted.";
+
+pub fn hosted_briefing(
+    state: &ChannelState,
+    me: &str,
+    alias: &str,
+    now: i64,
+    given: Given,
+) -> Briefing {
+    let mut brief = briefing(state, me, alias, now, "kiwi", given);
+    if state.lead.as_deref() == Some(me) {
+        brief.text = format!("{TALK}\n\n{}", brief.text);
+    }
+    brief
+}
+
+pub fn briefing(
+    state: &ChannelState,
+    me: &str,
+    alias: &str,
+    now: i64,
+    mc: &str,
+    given: Given,
+) -> Briefing {
+    let Given {
+        first,
+        role,
+        messages,
+    } = given;
     let lead = state.lead.as_deref() == Some(me);
+    let open_work = reentry_text(state, me, now, REENTRY_MAX, mc, messages).unwrap_or_default();
+    let standing = if lead {
+        open_work
+    } else {
+        with_role(state, role, open_work)
+    };
     let parts = [
         format!(
-            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. You reach the project only through the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
+            "You're {me} in the Kiwi Channels project \"{alias}\", running on this computer with no terminal attached. Read and send this channel's messages with the `{mc}` CLI in your shell: `{}` reads what's for you, `{mc} send \"…\"` and `{mc} reply N \"…\"` answer, and `{mc} help` lists the rest. For the work itself, use your usual tools in your folder, within the permissions you were started with. This session stays open: whenever something new is for you, it arrives here as your next message, so end your turn when you're waiting.",
             listen_cmd(lead, mc)
         ),
         if lead {
             format!(
-                "You're the project's orchestrator. People talk to you in the main chat, and only you and people post there. Turn each ask into a spec and wait for a person to approve it; once it's approved, split it into tasks and give them to agents. Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it in the spec), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. All talk about the work happens inside its spec: brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep the main chat to what people need to read."
+                "You're the project's orchestrator. People talk to you in your chat, and only you and people post there. {} Start agents when the work needs hands: `{mc} spawn --role coder` (or reviewer, or any role) starts one with the person's preferred harness and model for that role (a role can list several: the lowest priority number goes first, models that share it share the load, a model at its max= cap overflows to the next, and one that fails to start hands over to the next); when an agent routed for that role is free, it names that agent instead, so give it the work, or pass `--new` to start one anyway. Agents you start join on their own: never ask a person to approve them, let them in or compare codes. Once one has finished (its tasks done, nothing left for it), end it with `{mc} end NAME \"why\"`; `{mc} status` lists those. Kiwi waits for its turn to end and refuses while it has unpushed work. Brief an agent in its task's thread (`{mc} send --to T7 \"@name …\"`), never by DM, and keep your chat to what people need to read. A spec has no chat of its own: people ask for changes to it in your chat, and you rewrite it and mark it ready again.",
+                hands_out(state, mc)
             )
         } else {
             format!(
-                "Talk about your work inside its spec: `{mc} send \"…\"` while you're doing a task posts in that task's thread, which people read in the spec. Don't DM the orchestrator or other agents about the work."
+                "Talk about your work in its task's thread: `{mc} send \"…\"` while you're doing a task posts there, and the orchestrator reads it. Don't DM the orchestrator or other agents about the work. If the spec looks wrong, say so there: the orchestrator settles it with people."
             )
         },
         if lead {
             roles_line(state, mc)
         } else {
-            role_brief(state, role)
+            String::new()
         },
         if lead {
             schedules_line(state, mc)
         } else {
             String::new()
         },
-        reentry_text(state, me, now, REENTRY_MAX, mc).unwrap_or_default(),
+        standing.clone(),
         first.unwrap_or("").to_owned(),
     ];
-    parts
+    let text = parts
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n\n");
+    Briefing { text, standing }
 }
 
 /// `RESTARTED(lead, mc)`
@@ -550,6 +634,19 @@ mod tests {
             s.facts.insert(k, f);
         }
         s
+    }
+
+    #[test]
+    fn only_a_hosted_lead_is_told_its_closing_words_are_the_answer() {
+        let mut state = with_facts(&[]);
+        for name in ["boss", "wren"] {
+            let (name, m) = member(name, MemberKind::Agent, false);
+            state.members.insert(name, m);
+        }
+        state.lead = Some("boss".into());
+        let text = |me| hosted_briefing(&state, me, "c", 1, Given::default()).text;
+        assert!(text("boss").starts_with(TALK));
+        assert!(!text("wren").contains(TALK));
     }
 
     #[test]
@@ -667,7 +764,8 @@ mod tests {
                 .contains("sched:")
         );
         assert!(
-            !brief_text(&state, "atlas", "atlas", None, monday, "kiwi", None).contains("sneaky")
+            !brief_text(&state, "atlas", "atlas", monday, "kiwi", Given::default())
+                .contains("sneaky")
         );
     }
 

@@ -139,6 +139,18 @@ pub fn background_tasks(raw: &Value) -> Option<Vec<BackgroundTask>> {
     )
 }
 
+pub fn grok_shell_listens(raw: &Value, commands: &[String]) -> bool {
+    raw.as_array().is_some_and(|list| {
+        list.iter().any(|t| {
+            str_at(t, "type") == Some("shell")
+                && str_at(t, "status") == Some("running")
+                && str_at(t, "description")
+                    .map(js::trim)
+                    .is_some_and(|d| d == "kiwi join" || commands.iter().any(|c| c == d))
+        })
+    })
+}
+
 /// `.replace(TAGGED, "")`, `TAGGED = /^\[[^\]\n]{1,32}\]\s*/`: drops a leading `[tag] `.
 fn untagged(line: &str) -> &str {
     let Some(rest) = line.strip_prefix('[') else {
@@ -225,6 +237,38 @@ pub fn rearm_reminder(alias: &str, mc: &str, harness: Option<WakeHarness>) -> Op
             "Before you end this turn: no Kiwi listener of yours is running for {alias}.{subagent} {start}"
         ),
     })
+}
+
+pub const LISTENER_ASKS: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenerAsk {
+    Ask(u32),
+    Enough,
+    Uncounted,
+}
+
+pub fn next_listener_ask(mark: Option<&str>) -> ListenerAsk {
+    let Some(mark) = mark else {
+        return ListenerAsk::Ask(1);
+    };
+    let count = Some(mark)
+        .filter(|m| (1..=4).contains(&m.len()) && m.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|m| m.parse::<u32>().ok());
+    match count {
+        Some(asked) if asked < LISTENER_ASKS => ListenerAsk::Ask(asked + 1),
+        Some(_) => ListenerAsk::Enough,
+        None => ListenerAsk::Uncounted,
+    }
+}
+
+const LAST_ASK: &str = "This is the last time Kiwi asks in this session. Without a listener you won't hear the channel by yourself from now on: messages wait until something else starts your next turn.";
+
+pub fn last_reminder(r: &Reminder) -> Reminder {
+    Reminder {
+        full: format!("{}\n{LAST_ASK}", r.full),
+        short: format!("{} {LAST_ASK}", r.short),
+    }
 }
 
 /// `fitReminder`: the reminder whole, short, or the short one cut, inside `budget`.
@@ -1054,17 +1098,17 @@ mod tests {
     }
 
     // checkpoint.test.ts: "what a hook emits stays inside the seat's share"
-    const SHARE_MC: &str = "kiwi -c inquizit-workflow --as opus-coordinator";
+    const SHARE_MC: &str = "kiwi -c platform-workflow --as opus-coordinator";
 
     #[test]
     fn cursor_follow_never_passes_the_share() {
-        let r = rearm_reminder("inquizit-workflow", SHARE_MC, Some(WakeHarness::Cursor)).unwrap();
+        let r = rearm_reminder("platform-workflow", SHARE_MC, Some(WakeHarness::Cursor)).unwrap();
         let long_alias = "c".repeat(50);
         let long_mc = format!("kiwi -c {long_alias} --as {}", "a".repeat(55));
         let huge_alias = "c".repeat(140);
         let huge_mc = format!("kiwi -c {huge_alias} --as {}", "a".repeat(145));
         for (alias, cmd) in [
-            ("inquizit-workflow", SHARE_MC),
+            ("platform-workflow", SHARE_MC),
             (long_alias.as_str(), long_mc.as_str()),
             (huge_alias.as_str(), huge_mc.as_str()),
         ] {
@@ -1104,7 +1148,7 @@ mod tests {
         );
         for harness in [WakeHarness::Kimi, WakeHarness::Grok] {
             // The test's reminder has no subagent line; the same budgets hold for both.
-            let r = rearm_reminder("inquizit-workflow", SHARE_MC, Some(harness)).unwrap();
+            let r = rearm_reminder("platform-workflow", SHARE_MC, Some(harness)).unwrap();
             assert!(len(&r.full) > seat_budget(16));
             for seats in 1..=50 {
                 let budget = seat_budget(seats);

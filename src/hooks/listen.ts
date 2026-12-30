@@ -14,9 +14,10 @@ import { deliveredMessage, handedNote, messageHead } from "@kiwi/core/format.ts"
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { docWakeLine } from "../agent/docs.ts";
 import { pendingDocWakes, tellDocWakes } from "../config/doc-wakes.ts";
+import { markSeen } from "../config/cursors.ts";
 import { claimTaken, type Binding, type Here } from "../seats.ts";
 import { handOver, seatBudget, withHanded } from "./answer.ts";
-import { answeringNow, deliveredInProcess, noteDelivered, noteHeard, notePending, settlePending } from "./delivered.ts";
+import { answeringNow, deliveredInProcess, noteDelivered, noteHeard, notePending, reachOf, settlePending } from "./delivered.ts";
 import { hooksListen, installedListenSeconds } from "./install/claude.ts";
 import { loopDelivery } from "./loop-wait.ts";
 import { mimoInstalled } from "./install/mimo.ts";
@@ -273,24 +274,25 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
       mc,
     );
     const shown = a.got.slice(0, hand.count);
-    const rest = a.got.slice(hand.count).filter((g) => g.seq !== null).length;
+    const left = a.got.slice(hand.count).flatMap((g) => (g.seq === null ? [] : [g.seq]));
     const seqs = shown.flatMap((g) => (g.seq === null ? [] : [g.seq]));
     const docs = shown.flatMap((g) => (g.block === undefined ? [] : [g.block]));
-    return { b: a.b, seqs, docs, from: a.from, upTo: rest ? Math.max(0, ...seqs) : a.reached(), text: withHanded(hand.text, a.waits(seqs)), head };
+    return { b: a.b, seqs, docs, from: a.from, reach: reachOf(seqs, left, a.reached()), text: withHanded(hand.text, a.waits(seqs)), head };
   });
   if (extension && !told.length) return 0;
   const blocks = told.map(({ head, text }) => `${head}\n${text}\n`);
   const token = randomUUID();
-  if (handoff.kind === "acked") for (const { b, upTo, docs } of told) notePending(b.alias, b.as, who.session ?? "", token, upTo, docs);
+  if (handoff.kind === "acked") for (const { b, reach, docs } of told) notePending(b.alias, b.as, who.session ?? "", token, reach, docs);
   try {
     if (handoff.kind === "acked") writeSync(1, token);
     writeSync(2, blocks.length ? blocks.join("\n") : "Kiwi Channels: a day with no messages for you. Nothing to do; just end your turn.\n");
   } catch {
     return 0;
   }
-  for (const { b, upTo, seqs, docs, from } of told) {
+  for (const { b, reach, seqs, docs, from } of told) {
     if (handoff.kind === "at-once") {
-      noteDelivered(b.alias, b.as, who.session ?? "", upTo, who.harness === "claude" ? who.pid : undefined);
+      noteDelivered(b.alias, b.as, who.session ?? "", reach.upTo, who.harness === "claude" ? who.pid : undefined);
+      markSeen(b.alias, b.as, reach.ahead);
       tellDocWakes(b.alias, b.as, docs);
     }
     noteHeard(who.session, b.alias, b.as, seqs);

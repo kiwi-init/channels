@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { CLAUDE_KIT } from "@kiwi/core/kits.ts"
 
 import { demoFile, demoImage, putDemoFile, putDemoImage } from "~/demo/doc-media"
@@ -12,6 +12,7 @@ import { omit } from "@kiwi/core/omit.ts"
 import { INVITE_TTL_MS } from "@kiwi/core/invite.ts"
 
 import { stepReplyText } from "@kiwi/app/step-reply.ts"
+import { spawnIn, START_WAIT_MS, startingIn } from "~/v2/spawning"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
@@ -19,6 +20,7 @@ import { withMarkdownNodes } from "~/demo/markdown-nodes.ts"
 import { withSigns } from "~/demo/signs"
 import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
+import { withTwins } from "./twins.ts"
 import { withDepartedReviewer } from "./departed-reviewer.ts"
 import { demoAround, demoFetchOlder, demoOlder } from "~/demo/older"
 import { withSpecs } from "~/demo/specs"
@@ -27,18 +29,41 @@ import { CALM_CHANNELS, CALM_TILES } from "~/demo/home-calm"
 import { openedTab, TABS_3, TABS_8 } from "~/demo/tabs"
 import { DEMO_FROZEN } from "~/demo/shots"
 import { notAnsweringWhy, placedWhy, type LauncherAnswer, type UpChoices, type UpOutcome, type UpPick } from "@kiwi/core/up-outcome.ts"
-import type { Account, Actions, App, BackRun, Enrolling, Finding, GithubSignIn, ThisComputer, Channel, ChannelTile, GoneChannel, Message, Person, Prefs, Spec, Task, TaskStep, Usage } from "~/model"
+import type {
+  Account,
+  Actions,
+  App,
+  BackRun,
+  Enrolling,
+  Finding,
+  GithubSignIn,
+  ThisComputer,
+  Channel,
+  ChannelTile,
+  AsideChannel,
+  GoneChannel,
+  Message,
+  OldPrivate,
+  Person,
+  Prefs,
+  Spec,
+  Task,
+  TaskStep,
+  Usage,
+  Where,
+} from "~/model"
 import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
 import { demoDocs, openDemoDoc } from "~/demo/doc-hub"
 import { keepDemoDocLines, withDemoDocLines } from "~/demo/doc-lines"
 import { muteKey } from "~/live/mute"
-import { specLineTest } from "~/specs/quote"
 import { wordsRaw, wrote } from "~/words"
 import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
+
+const demoStart = () => ({ id: "demo-start", label: "studio-laptop", os: "Linux", at: Date.now() - 86_400_000, ends: Date.now() + 6 * 86_400_000 })
 
 function demoInvite(as: { nick?: string; persona?: string }): string {
   const persona = as.persona ? { persona: { id: as.persona, name: as.persona, hash: "0".repeat(32) } } : {}
@@ -82,6 +107,7 @@ interface State {
   enrolling?: Enrolling | null
   signIn?: GithubSignIn | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -145,6 +171,24 @@ const COMPUTER: ThisComputer = {
   pick: true,
   launcher: true,
   run: { at: "idle" },
+}
+
+const OLD_PRIVATE: OldPrivate = {
+  kind: "listed",
+  mark: "demo",
+  cleanup: "finished",
+  copies: [
+    { channel: "kiwi", messages: 12, whole: null, first: Date.UTC(2025, 9, 9, 12), last: Date.UTC(2025, 10, 1, 12) },
+    { channel: null, messages: 3, whole: 120, first: Date.UTC(2025, 8, 3, 12), last: Date.UTC(2025, 8, 21, 12) },
+  ],
+}
+
+const NO_OLD_PRIVATE: OldPrivate = { kind: "listed", mark: "demo", copies: [], cleanup: "finished" }
+
+function oldPrivateAtFirst(scenario: Scenario): OldPrivate {
+  if (scenario === "old-private-unlisted") return { kind: "unlisted" }
+  if (scenario === "old-private-unfinished") return { kind: "listed", mark: "demo", copies: [], cleanup: "later" }
+  return scenario === "old-private-cut-off" ? { kind: "listed", mark: "demo", copies: [{ channel: "kiwi", messages: 12, whole: null, first: null, last: null }], cleanup: "cut-off" } : OLD_PRIVATE
 }
 
 const FINDINGS: Finding[] = [
@@ -280,7 +324,47 @@ const LEAD_OFF: Partial<Person> = { presence: "offline", activity: { state: "idl
 const LEAD_BUSY: Partial<Person> = { activity: { state: "working", tool: "Bash", since: Date.now() - 2 * 60_000 } }
 const LEAD_BACK: Partial<Person> = { presence: "online", activity: { state: "idle" }, reach: "listening", lastSeen: Date.now() }
 
+const COMMANDS: Readonly<Record<string, Partial<Person>>> = {
+  atlas: { reach: "running", activity: { state: "idle", tool: "waits for its command: Run the full test suite", command: { kind: "waits", what: "Run the full test suite" } } },
+  win: { reach: "running", activity: { state: "idle", tool: "its command was ended after 2 hours", command: { kind: "ended", after: 2 * 60 * 60_000 } } },
+}
+const withCommands = (c: Channel): Channel => ({ ...c, people: c.people.map((p) => ({ ...p, ...COMMANDS[p.name] })) })
 const withLead = (c: Channel, more: Partial<Person>): Channel => ({ ...c, people: c.people.map((p) => (p.name === c.lead ? { ...p, ...more } : p)) })
+
+const withMarks = (c: Channel): Channel => {
+  const marked = withLead(withSpecs(c, false, true), LEAD_OFF)
+  return { ...marked, people: marked.people.map((p) => (p.name === "sumi" ? { ...p, activity: { state: "idle" as const, limit: "Kimi's weekly limit is used up until Monday 09:00." } } : p)) }
+}
+
+function withStoppedLead(c: Channel): Channel {
+  const at = Date.now() - 6 * 60_000
+  const seq = Math.max(...c.messages.map((m) => m.seq)) + 1
+  return {
+    ...withLead(c, { ...LEAD_OFF, deaf: true }),
+    facts: [...(c.facts ?? []), { key: `ended.${c.lead}`, value: "stopped", by: c.lead ?? "", at }],
+    messages: [
+      ...c.messages,
+      {
+        seq,
+        from: "jow",
+        at: at + 60_000,
+        text: wrote("@atlas how far is the release?"),
+        where: { kind: "room", room: "general" },
+        sign: { gone: "The lead was stopped; start it to get an answer" },
+        canChange: true,
+      },
+    ],
+  }
+}
+
+function withoutLead(c: Channel, youOwn: boolean): Channel {
+  return { ...c, lead: undefined, youOwn, people: c.people.map((p) => (p.role === "lead" ? { ...p, role: undefined } : p)) }
+}
+
+function underTheRule<C extends Channel>(c: C): C {
+  const agents = new Set(c.people.filter((p) => p.kind === "agent" && p.name !== c.lead).map((p) => p.name))
+  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: m.from } : m)) }
+}
 
 function withLeftOut(c: Channel): Channel {
   const at = Date.now() - 20_000
@@ -536,11 +620,48 @@ function withCompact(c: Channel, approved: boolean): Channel {
   }
 }
 
+function withDirect(c: Channel, detour: boolean): Channel {
+  if (detour) return { ...c, detour: { code: "not_here", why: "this computer isn't paired with a person" } }
+  const at = (min: number) => Date.now() - min * 60_000
+  const where: Where = { kind: "room", room: "general" }
+  const lead = c.lead ?? "atlas"
+  return {
+    ...c,
+    connection: "connecting",
+    messages: [
+      ...c.messages,
+      { seq: -901, from: c.you, at: at(0.6), text: wrote("What's left before the release?"), where, local: { id: "demo-ask", copy: { state: "waiting" }, mine: true } },
+      {
+        seq: -902,
+        from: lead,
+        at: at(0.5),
+        text: wrote("Two things: the installer check on Linux, and maya's sign-off. Both should land today."),
+        where,
+        inThread: -901,
+        local: { id: "demo-answer", copy: { state: "waiting" } },
+      },
+      { seq: -903, from: c.you, at: at(0.4), text: wrote("Good. Hold the announcement until both are in."), where, local: { id: "demo-held", copy: { state: "waiting" }, mine: true, held: true } },
+    ],
+  }
+}
+
 export type Scenario =
   | "full"
   | "agent-limit"
+  | "twins"
   | "lead-off"
+  | "lead-stopped"
   | "lead-busy"
+  | "agent-session"
+  | "rail-marks"
+  | "lead-session"
+  | "lead-rest"
+  | "lead-direct"
+  | "lead-detour"
+  | "no-lead"
+  | "no-lead-member"
+  | "no-rule"
+  | "agent-command"
   | "side-unread"
   | "slow-open"
   | "specs-behind"
@@ -589,16 +710,35 @@ export type Scenario =
   | "enroll-desktop-check"
   | "devices-forgotten"
   | "forgot-here"
+  | "list-unsent"
+  | "list-unsent-out"
+  | "list-notes"
   | "link-stuck"
+  | "start-blocked"
+  | "old-private-unlisted"
+  | "old-private-deleting"
+  | "old-private-lost"
+  | "old-private-unfinished"
+  | "old-private-cut-off"
+  | "start-waiting"
+  | "start-asked"
+  | "start-asked-lapsed"
+  | "start-elsewhere"
+  | "relay-away"
+  | "relay-lost"
+  | "set-aside"
   | "github-sign-in"
   | "github-code"
   | "github-signed-in"
   | "github-gate"
+  | "github-unreachable"
   | "task-body"
   | "activity-unknown"
   | "task-quote"
   | "task-quote-read-only"
   | "github-checking"
+  | "agent-late"
+  | "waiting-failing"
   | "thread-fetching"
   | "thread-unloaded"
   | "specs"
@@ -737,82 +877,91 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
                                       ? withCompact(DEMO_CHANNEL, scenario === "compacted")
                                       : scenario === "specs-behind"
                                         ? behindOf(withSpecs(DEMO_CHANNEL, false))
-                                        : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
-                                          ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
-                                          : scenario === "forgotten-computer"
-                                            ? {
-                                                ...DEMO_CHANNEL,
-                                                asks: [
-                                                  {
-                                                    kind: "join" as const,
-                                                    id: "join-dudu",
-                                                    at: Date.now() - 30 * 60_000,
-                                                    name: "dudu",
-                                                    who: "agent" as const,
-                                                    harness: "claude" as const,
-                                                    runs: "Claude Code · claude-opus-5-5",
-                                                    machine: "MacBook-Pro-de-Davi",
-                                                    sponsor: "harry",
-                                                    revoked: true as const,
-                                                    said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
-                                                    code: "604-218",
-                                                  },
-                                                  ...DEMO_CHANNEL.asks,
-                                                ],
-                                              }
-                                            : scenario === "invite-failed"
+                                        : scenario === "rail-marks"
+                                          ? withMarks(DEMO_CHANNEL)
+                                          : scenario === "specs" || scenario === "spec-changed" || scenario === "spec-not-ready"
+                                            ? withSpecs(DEMO_CHANNEL, scenario === "spec-changed", scenario !== "spec-not-ready")
+                                            : scenario === "forgotten-computer"
                                               ? {
                                                   ...DEMO_CHANNEL,
                                                   asks: [
                                                     {
                                                       kind: "join" as const,
-                                                      id: "join-quill",
-                                                      at: Date.now() - 5 * 60_000,
-                                                      name: "quill",
+                                                      id: "join-dudu",
+                                                      at: Date.now() - 30 * 60_000,
+                                                      name: "dudu",
                                                       who: "agent" as const,
                                                       harness: "claude" as const,
                                                       runs: "Claude Code · claude-opus-5-5",
-                                                      said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
-                                                      pin: { failed: true as const },
-                                                      code: "317-552",
+                                                      machine: "MacBook-Pro-de-Davi",
+                                                      sponsor: "harry",
+                                                      revoked: true as const,
+                                                      said: { machine: "macOS arm64 · 10 cores · 16 GB", repo: "Davi-Vicente/D2N@main", outside: true },
+                                                      code: "604-218",
                                                     },
                                                     ...DEMO_CHANNEL.asks,
                                                   ],
                                                 }
-                                              : scenario === "review-reset"
-                                                ? withReviewReset(DEMO_CHANNEL)
-                                                : scenario === "checkpoints"
-                                                  ? withCheckpoints(DEMO_CHANNEL)
-                                                  : scenario === "task-wait"
-                                                    ? withTaskWait(DEMO_CHANNEL)
-                                                    : scenario === "task-held"
-                                                      ? withHeldStep(DEMO_CHANNEL)
-                                                      : scenario === "lead-duty"
-                                                        ? withLeadDuty(DEMO_CHANNEL)
-                                                        : scenario === "event-runs"
-                                                          ? withEventRuns(DEMO_CHANNEL)
-                                                          : scenario === "own-bubbles"
-                                                            ? withOwnBubbles(DEMO_CHANNEL)
-                                                            : scenario === "signs"
-                                                              ? withSigns(DEMO_CHANNEL)
-                                                              : scenario === "theirs"
-                                                                ? withTheirs(DEMO_CHANNEL)
-                                                                : scenario === "lead-off" || scenario === "lead-busy"
-                                                                  ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
-                                                                  : DEMO_CHANNEL,
+                                              : scenario === "invite-failed"
+                                                ? {
+                                                    ...DEMO_CHANNEL,
+                                                    asks: [
+                                                      {
+                                                        kind: "join" as const,
+                                                        id: "join-quill",
+                                                        at: Date.now() - 5 * 60_000,
+                                                        name: "quill",
+                                                        who: "agent" as const,
+                                                        harness: "claude" as const,
+                                                        runs: "Claude Code · claude-opus-5-5",
+                                                        said: { machine: "Linux x64 · 8 cores · 16 GB", repo: "interlinked/site@main", outside: true },
+                                                        pin: { failed: true as const },
+                                                        code: "317-552",
+                                                      },
+                                                      ...DEMO_CHANNEL.asks,
+                                                    ],
+                                                  }
+                                                : scenario === "review-reset"
+                                                  ? withReviewReset(DEMO_CHANNEL)
+                                                  : scenario === "checkpoints"
+                                                    ? withCheckpoints(DEMO_CHANNEL)
+                                                    : scenario === "task-wait"
+                                                      ? withTaskWait(DEMO_CHANNEL)
+                                                      : scenario === "task-held"
+                                                        ? withHeldStep(DEMO_CHANNEL)
+                                                        : scenario === "lead-duty"
+                                                          ? withLeadDuty(DEMO_CHANNEL)
+                                                          : scenario === "event-runs"
+                                                            ? withEventRuns(DEMO_CHANNEL)
+                                                            : scenario === "own-bubbles"
+                                                              ? withOwnBubbles(DEMO_CHANNEL)
+                                                              : scenario === "signs"
+                                                                ? withSigns(DEMO_CHANNEL)
+                                                                : scenario === "theirs"
+                                                                  ? withTheirs(DEMO_CHANNEL)
+                                                                  : scenario === "lead-off" || scenario === "lead-busy"
+                                                                    ? withLead(DEMO_CHANNEL, scenario === "lead-off" ? LEAD_OFF : LEAD_BUSY)
+                                                                    : scenario === "lead-stopped"
+                                                                      ? withStoppedLead(DEMO_CHANNEL)
+                                                                      : DEMO_CHANNEL,
       DEMO_EMPTY,
-      DEMO_WAITING,
+      scenario === "waiting-failing" && DEMO_WAITING.waiting ? { ...DEMO_WAITING, waiting: { ...DEMO_WAITING.waiting, problem: "Couldn't check the request. Still trying…" } } : DEMO_WAITING,
       DEMO_INTERLINKED,
       scenario === "member" ? DEMO_GUEST_MEMBER : DEMO_GUEST,
     ].map((c) => [c.code, { ...c, docs: demoDocs(c.code) }])
   )
   if (scenario === "markdown-nodes") channels.set("kiwi", { ...withMarkdownNodes(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "opening-first") channels.set("kiwi", { ...DEMO_EMPTY, code: "kiwi", title: DEMO_CHANNEL.title, people: [], connection: "connecting", loading: true, docs: demoDocs("kiwi") })
+  if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "lead-direct" || scenario === "lead-detour") channels.set("kiwi", { ...withDirect(DEMO_CHANNEL, scenario === "lead-detour"), docs: demoDocs("kiwi") })
+  if (scenario === "no-lead" || scenario === "no-lead-member") channels.set("kiwi", { ...withoutLead(DEMO_CHANNEL, scenario === "no-lead"), docs: demoDocs("kiwi") })
+  if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
     channels.set("kiwi", { ...withDepartedReviewer(DEMO_CHANNEL, scenario === "departed-reviewer-readonly"), docs: demoDocs("kiwi") })
+  if (scenario !== "no-lead" && scenario !== "no-lead-member" && scenario !== "no-rule") for (const [code, c] of channels) channels.set(code, underTheRule(c))
   if (scenario === "updates")
     return { account: { ...DEMO_ACCOUNT, uiUpdate: { version: "dev-1542" }, update: { version: "2026.10.7", ready: true, state: "ready" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "update-ready") return { account: { ...DEMO_ACCOUNT, update: { version: "2026.10.7", ready: true } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
@@ -850,6 +999,14 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       prefs,
       seq: 1000,
     }
+  if (scenario === "list-notes") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listNotes: ["split", "refused"] }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "list-unsent") return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, listUnsent: "relay" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-blocked") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "blocked", can: true, cancelled: false } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-waiting") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "waiting", mine: true, ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-elsewhere") return { account: { ...DEMO_ACCOUNT, startOver: { kind: "elsewhere", login: "ojowwalker77" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "start-asked" || scenario === "start-asked-lapsed")
+    return { account: { ...DEMO_ACCOUNT, devices: DEMO_DEVICES, startOver: { kind: "asked", can: scenario === "start-asked", ...demoStart() } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
+  if (scenario === "list-unsent-out") return { account: { ...DEMO_ACCOUNT, listUnsent: "signed-out" }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "forgot-here") return { account: { ...DEMO_ACCOUNT, forgotHere: { by: "Jow's MacBook Air" } }, tiles: DEMO_TILES, channels, prefs, seq: 1000 }
   if (scenario === "enroll-desktop") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "asking" } }
   if (scenario === "enroll-desktop-digits") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "digits", digits: "482915" } }
@@ -857,6 +1014,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, enrolling: { stage: "check", person: { name: "Jow", fingerprint: "3f9a 0c41 77e2 b8d5 1a06" } } }
   if (scenario === "signed-out") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000 }
   if (scenario === "github-checking") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "checking" } }
+  if (scenario === "github-unreachable") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "unreachable" } }
   if (scenario === "github-sign-in") return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "sign-in", code: null, problem: null } }
   if (scenario === "github-code")
     return { account: null, tiles: [], channels: new Map(), prefs, seq: 1000, signIn: { stage: "sign-in", code: { code: "8F3A-29KD", url: "https://github.com/login/device" }, problem: null } }
@@ -868,6 +1026,21 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     const { folders, tabOrder } = ownPrefs()
     return { ...base, prefs: { ...base.prefs, folders, tabOrder }, tiles: scenario === "tabs-3" ? TABS_3 : TABS_8 }
   }
+  if (scenario === "relay-away")
+    return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels: new Map([...channels].map(([code, c]) => [code, { ...c, connection: "reconnecting" }])), prefs, seq: 1000 }
+  if (scenario === "relay-lost") return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: "closed", lost: true } }
+  if (scenario === "set-aside")
+    return {
+      account: DEMO_ACCOUNT,
+      tiles: DEMO_TILES,
+      channels,
+      prefs,
+      seq: 1000,
+      aside: [
+        { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
+        { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
+      ],
+    }
   if (scenario === "closed" || scenario === "removed")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES.filter((t) => t.code !== "studio"), channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: scenario } }
   const tiles = scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: 4 } : t.code === "landing" ? { ...t, unread: 2 } : t)) : DEMO_TILES
@@ -948,6 +1121,11 @@ const tabsDemo = (scenario: Scenario): boolean => scenario === "tabs-3" || scena
 export function useDemo(scenario: Scenario, open: string | null, look: Partial<Prefs> = {}, usage: Partial<Usage> = {}): App {
   const [state, setState] = useState(() => {
     const s = initial(scenario, look)
+    if (scenario === "agent-late" && !startingIn("kiwi").length) {
+      const never = { start: () => new Promise<string>(() => {}), stop: () => {} }
+      void spawnIn("kiwi", "coder", "claude", never, Date.now() - START_WAIT_MS)
+      void spawnIn("kiwi", "tester", "codex", never)
+    }
     return { ...s, channels: withDemoDocLines(s.channels) }
   })
   const [shownUsage] = useState(usage)
@@ -962,6 +1140,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
   const shown = scenario !== "slow-open" || arrived === open ? open : null
 
   const [left, setLeft] = useState(open)
+  const aside = useRef<OldPrivate | null>(oldPrivateAtFirst(scenario))
   if (left !== open) {
     setLeft(open)
     if (tabsDemo(scenario) && open) setState((s) => ({ ...s, tiles: openedTab(s.tiles, open, left) }))
@@ -1016,6 +1195,22 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         channels.set(code, f(c, s.seq + 1))
         return { ...s, channels, seq: s.seq + 1 }
       })
+    const approveTask: Actions["approveTask"] = (code, id, approve, why) =>
+      edit(code, (c) => ({
+        ...c,
+        asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
+        tasks: c.tasks.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                status: approve ? "done" : "doing",
+                youReview: undefined,
+                notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
+                rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
+              }
+            : t
+        ),
+      }))
     const editTask = (code: string, id: number, f: (t: Task) => Task) => edit(code, (c) => ({ ...c, tasks: c.tasks.map((t) => (t.id === id ? f(t) : t)) }))
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
     return {
@@ -1027,9 +1222,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           const root = opts?.inThread ?? (target ? (target.inThread ?? target.seq) : undefined)
           const replyTo = opts?.replyTo !== undefined && opts.replyTo !== root ? opts.replyTo : undefined
           const images = opts?.images?.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name }))
-          const spec = root === undefined ? undefined : c.specs?.find((x) => x.ask === root)
-          const asked = spec ? c.messages.find((m) => m.seq === spec.ask) : undefined
-          const line = spec && (replyTo !== undefined ? !!target?.specLine : specLineTest(wordsRaw(spec.text), asked ? wordsRaw(asked.text) : "")(text))
           const next = post(c, seq, {
             from: c.you,
             text: wrote(text),
@@ -1039,7 +1231,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             pending: true,
             canChange: true,
             ...(root !== undefined && opts?.side ? { side: true as const } : {}),
-            ...(spec ? (line ? { specLine: true as const } : { onSpec: spec.ask }) : {}),
             ...(images?.length ? { images } : {}),
             ...(opts?.block ? { block: opts.block.id } : {}),
           })
@@ -1056,6 +1247,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       retry: (code, seq) => edit(code, (c) => ({ ...c, messages: c.messages.map((m) => (m.seq === seq ? { ...m, failed: undefined } : m)) })),
       loadImage: () => {},
+      takeBack: (code, id) => edit(code, (c) => ({ ...c, messages: c.messages.filter((m) => m.local?.id !== id) })),
       openDoc: (code, thread, th, on) => openDemoDoc(code, thread, th, on),
       keepDocLines: (code, thread, lines) => keepDemoDocLines(code, thread, lines),
       findDoc: async () => null,
@@ -1115,11 +1307,13 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(stepReplyText(reply)), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
         })),
-      answerQuestion: (code, id, text) =>
+      answerQuestion: async (code, id, text) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.map((a) => (a.kind === "question" && a.id === id ? { ...a, answer: { text: wrote(text), by: c.you, at: Date.now(), shownIn: "card" as const } } : a)),
-        })),
+        }))
+        return true
+      },
       overrule: (code, id, text) =>
         edit(code, (c) => ({
           ...c,
@@ -1167,22 +1361,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             return steps.every((s) => s.state === "done" || s.state === "skipped") ? { ...task, steps, status: "done" as const, mover: undefined, quiet: undefined } : { ...task, steps }
           }),
         })),
-      approveTask: (code, id, approve, why) =>
-        edit(code, (c) => ({
-          ...c,
-          asks: c.asks.filter((a) => !(a.kind === "review" && a.task === id)),
-          tasks: c.tasks.map((t) =>
-            t.id === id
-              ? {
-                  ...t,
-                  status: approve ? "done" : "doing",
-                  youReview: undefined,
-                  notes: why ? [...t.notes, { by: c.you, at: Date.now(), text: wrote(why) }] : t.notes,
-                  rounds: t.rounds.map((r) => (r.result === "open" ? { ...r, judge: c.you, result: approve ? "approved" : "rejected", at: Date.now() } : r)),
-                }
-              : t
-          ),
-        })),
+      approveTask,
+      approveSeen: (code, id) => approveTask(code, id, true),
       addTask: (code, ask, title) =>
         edit(code, (c) => {
           const id = Math.max(0, ...c.tasks.map((t) => t.id)) + 1
@@ -1276,7 +1456,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             editors: [c.you],
             stage: "draft",
             backs: [],
-            comments: [],
             tasks: [],
             canJudge: true,
           }
@@ -1423,6 +1602,14 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         return log
       },
       cancelCoordinator: async () => {},
+      agentsDoing: async () => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoDoing() : scenario === "lead-session" ? demo.leadDoing() : scenario === "lead-rest" ? demo.restDoing() : null
+      },
+      agentSession: async (_code, ask) => {
+        const demo = await import("~/demo/session")
+        return scenario === "agent-session" ? demo.demoSession(ask) : scenario === "lead-session" ? demo.leadSession(ask) : scenario === "lead-rest" ? demo.restSession(ask) : null
+      },
       stopAgent: (code, handle) => {
         if (scenario === "lead-off") return void edit(code, (c) => (c.lead === handle ? withLead(c, { ...LEAD_OFF, lastSeen: Date.now() }) : c))
         edit(code, (c) => ({ ...c, people: c.people.filter((p) => p.name !== handle) }))
@@ -1459,7 +1646,6 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         )
         return name || null
       },
-      forkRoom: async (_code, ask) => ask.from,
       setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: c.you, at: Date.now() }] })),
       clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
       renameChannel: (code, title) => {
@@ -1479,7 +1665,22 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           invite: demoInvite(as),
         }),
       inviteLink: async (code) => `https://channels.kiwiinit.com/#${code}-x7Qp2LmR`,
-      leaveChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      leaveChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
+      setAside: async (code) => {
+        setState((s) => ({
+          ...s,
+          tiles: s.tiles.filter((t) => t.code !== code),
+          aside: [...(s.aside ?? []), { code, title: s.tiles.find((t) => t.code === code)?.title ?? code, relay: "https://relay.example.com", here: true }],
+        }))
+        return "aside"
+      },
+      bringBack: async (code) => {
+        setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
+        return true
+      },
       newChannel: async (title) => {
         if (title.toLowerCase() === "offline") throw new Error("the relay returned 503")
         const code = title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
@@ -1574,7 +1775,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       signOut: () => setState((s) => ({ ...s, account: null, tiles: [] })),
       setNewMembers: (code, can) => edit(code, (c) => ({ ...c, newMembers: can })),
       setNewPowers: (code, powers) => edit(code, (c) => ({ ...c, newPowers: powers })),
-      closeChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      closeChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
       enrollAnswer: () => setState((s) => (s.account?.enrollAsk ? { ...s, account: { ...s.account, enrollAsk: { ...s.account.enrollAsk, stage: "digits" } } } : s)),
       enrollConfirm: async (_id, digits) => {
         if (digits === "000000") throw new Error("the relay didn't answer")
@@ -1585,14 +1789,19 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       forgetDevice: (ids) => setState((s) => (s.account ? { ...s, account: { ...s.account, devices: s.account.devices?.filter((d) => !ids.includes(d.id)) } } : s)),
       renewDevice: (...ids) =>
         setState((s) => (s.account ? { ...s, account: { ...s.account, devices: s.account.devices?.map((d) => (ids.includes(d.id) ? { ...d, until: Date.now() + 90 * 86_400_000 } : d)) } } : s)),
+      startOver: () => setState((s) => (s.account ? { ...s, account: { ...s.account, startOver: { kind: "waiting", mine: true, ...demoStart() } } } : s)),
+      cancelStartOver: () =>
+        setState((s) => (s.account ? { ...s, account: { ...s.account, startOver: s.account.startOver?.kind === "waiting" ? { kind: "blocked", can: true, cancelled: false } : undefined } } : s)),
       signInWithGithub: () => {
         setState((s) => ({ ...s, signIn: { stage: "sign-in", code: { code: "8F3A-29KD", url: "https://github.com/login/device" }, problem: null } }))
         setTimeout(() => setState((s) => (s.signIn?.stage === "sign-in" && s.signIn.code ? { ...s, signIn: s.account ? null : { stage: "signed-in", login: "ojowwalker77" } } : s)), 1500)
       },
       cancelGithubSignIn: () => setState((s) => (s.signIn?.stage === "sign-in" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
-      enrollBegin: () => {
+      retrySignInCheck: () => setState((s) => (s.signIn?.stage === "unreachable" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
+      enrollBegin: async () => {
         setState((s) => ({ ...s, enrolling: { stage: "asking" } }))
         setTimeout(() => setState((s) => (s.enrolling ? { ...s, enrolling: { stage: "digits", digits: "482915" } } : s)), 1500)
+        return true
       },
       enrollKeep: () => setState((s) => ({ ...s, enrolling: null })),
       enrollCancel: () => setState((s) => ({ ...s, enrolling: null })),
@@ -1604,6 +1813,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),
       setContextLine: (on) => setComputer((c) => ({ ...c, contextLine: on })),
       launchedFrom: async (ids) => DEMO_LAUNCHED.filter((a) => ids.includes(a.from)),
+      remoteHere: async (on) => ({ on: on ?? false, online: true }),
+      placesOn: async () => ({ on: true, home: "/home/jow", recent: [], harnesses: HARNESSES }),
+      foldersOn: async (_id, folder) => ({
+        path: folder,
+        parent: folder.split("/").slice(0, -1).join("/") || null,
+        folders: folder === "/home/jow" ? ["code", "Documents", "Downloads"] : folder.endsWith("/code") ? ["channels", "landing", "todo"] : ["src", "test"],
+        more: false,
+        git: false,
+      }),
       computerSettings: () =>
         new Promise((done) =>
           setTimeout(
@@ -1617,6 +1835,17 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             400
           )
         ),
+      oldPrivate: () => {
+        const now = aside.current
+        aside.current ??= OLD_PRIVATE
+        return Promise.resolve(now)
+      },
+      deleteOldPrivate: () => {
+        if (scenario === "old-private-deleting") return new Promise(() => {})
+        const lost = scenario === "old-private-lost"
+        aside.current = lost ? null : NO_OLD_PRIVATE
+        return Promise.resolve(lost ? "unknown" : "deleted")
+      },
       checkComputer: () => new Promise((done) => setTimeout(() => done(FINDINGS), 400)),
       bringAgentsBack: () => {
         setComputer((c) => ({ ...c, run: { at: "working" } }))
@@ -1677,6 +1906,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     home,
     channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
+    aside: state.aside ?? [],
     prefs: state.prefs,
     harnesses: HARNESSES,
     personas: PERSONAS,

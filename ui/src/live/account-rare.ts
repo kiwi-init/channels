@@ -4,8 +4,9 @@ import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, selfEnroll } from "~/live/account"
+import { devices, enrollAsk, forgetAccount, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
 import { postDevicesNow } from "~/live/devices"
+import { endSignIn, signInTurn } from "~/live/sign-in"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
 import type { KeptAgent, LaunchedAgent } from "~/model"
@@ -13,6 +14,7 @@ import type { KeptAgent, LaunchedAgent } from "~/model"
 const ENROLLING_MS = 2_000
 
 let enrollTimer: ReturnType<typeof setTimeout> | null = null
+let enrollTurn = 0
 let enrollRun: { done: (d: EnrollDone) => void } | null = null
 
 export type EnrollDone = { person: { name: string }; channels: { label: string; code: string }[] }
@@ -23,27 +25,40 @@ const enrollBridge = () => {
   return b
 }
 
-export async function enrollBegin(signIn: () => Promise<unknown>, done: (d: EnrollDone) => void): Promise<void> {
+export async function enrollBegin(toSignIn: () => Promise<unknown>, done: (d: EnrollDone) => void): Promise<void> {
   const b = enrollBridge()
-  await signIn()
-  await b.enrollBegin()
+  const signIn = signInTurn()
+  const turn = ++enrollTurn
+  const over = () => signIn.over() || turn !== enrollTurn
+  try {
+    await toSignIn()
+    if (over()) return
+    await b.enrollBegin()
+  } catch (err) {
+    // Cancelled or signed out meanwhile: nobody waits for this request any more.
+    if (over()) return
+    throw err
+  }
+  if (over()) return
   if (enrollTimer) clearTimeout(enrollTimer)
   const mine = { done }
   enrollRun = mine
+  const ended = () => signIn.over() || enrollRun !== mine
   selfEnroll.set({ stage: "asking" })
   const tick = async () => {
     enrollTimer = null
+    if (ended()) return
     let next: Awaited<ReturnType<typeof b.enrollStatus>>
     try {
       next = await b.enrollStatus()
     } catch (err) {
-      if (enrollRun !== mine) return
+      if (ended()) return
       enrollRun = null
       selfEnroll.set(null)
       announce(t("live.account.enroll.failed", { why: err instanceof Error ? err.message : String(err) }), "error")
       return
     }
-    if (enrollRun !== mine) return
+    if (ended()) return
     if (!next || next.stage === "gone" || next.stage === "done") {
       enrollRun = null
       selfEnroll.set(null)
@@ -63,10 +78,13 @@ export async function enrollKeep(): Promise<void> {
   if (selfEnroll.get()?.stage !== "check" || !mine) return
   enrollRun = null
   selfEnroll.set(null)
-  mine.done(await enrollBridge().enrollKeep())
+  const signIn = signInTurn()
+  const kept = await enrollBridge().enrollKeep()
+  if (!signIn.over()) mine.done(kept)
 }
 
 export async function enrollCancel(): Promise<void> {
+  enrollTurn++
   if (enrollTimer) clearTimeout(enrollTimer)
   enrollTimer = null
   enrollRun = null
@@ -117,6 +135,21 @@ export async function renewDevice(...ids: string[]): Promise<void> {
   postDevicesNow()
 }
 
+export async function startOver(): Promise<void> {
+  const b = bridge()
+  if (!b?.startOver) throw new Error(t("live.account.start.needs.update"))
+  await b.startOver()
+  postDevicesNow()
+}
+
+export async function cancelStartOver(id: string): Promise<void> {
+  const b = bridge()
+  if (!b?.cancelStartOver) throw new Error(t("live.account.start.needs.update"))
+  await b.cancelStartOver(id)
+  postDevicesNow()
+  announce(t("live.account.start.cancelled"))
+}
+
 const enrolling = () => {
   const b = bridge()
   if (!b?.enrollPoll) throw new Error(t("live.account.approve.needs.update"))
@@ -143,12 +176,32 @@ export async function enrollDeny(id: string): Promise<void> {
   await enrollAsk.check()
 }
 
-let linkDropped = false
+interface Turn {
+  dropped: boolean
+}
+let latest: Turn = { dropped: true }
 
-export function dropGithubCode(): void {
-  linkDropped = true
+async function stopGithub(): Promise<Turn> {
+  const mine: Turn = { dropped: true }
+  latest = mine
   githubCode.set(null)
   githubBusy.set(null)
+  const b = bridge()
+  if (b && typeof b.githubCancel === "function") await b.githubCancel()
+  if (latest === mine) githubCode.set(null)
+  return mine
+}
+
+async function showWhatIsLinked(turn: Turn): Promise<void> {
+  try {
+    await refreshGithub(() => latest === turn)
+  } catch {
+    // The app didn't say: the page keeps what it showed, and the next look at the account asks again.
+  }
+}
+
+export async function dropGithubCode(): Promise<void> {
+  await showWhatIsLinked(await stopGithub())
 }
 
 export async function linkGithub(): Promise<void> {
@@ -156,26 +209,35 @@ export async function linkGithub(): Promise<void> {
   if (!b) throw new Error(t("live.account.github.desktop"))
   listenForCodes()
   githubBusy.set(null)
-  linkDropped = false
+  const mine: Turn = { dropped: false }
+  latest = mine
   try {
     const s = await b.githubLink()
+    if (latest !== mine) {
+      if (latest.dropped) await showWhatIsLinked(latest)
+      return
+    }
     github.set(s.account ? { login: s.account.login } : null)
     if (s.signIn) githubGate.set(s.account ? "signed-in" : "needed")
     if (s.account) announce(t("live.account.github.signed.in", { login: s.account.login }))
   } catch (err) {
-    if (linkDropped) return
+    if (latest !== mine) return
     githubBusy.set(err instanceof Error ? err.message : String(err))
     throw err
   } finally {
-    if (!linkDropped) githubCode.set(null)
+    if (latest === mine) githubCode.set(null)
   }
 }
 
 export async function unlinkGithub(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.github.desktop"))
+  await stopGithub()
+  endSignIn()
   const s = await b.githubUnlink()
+  forgetAccount()
   github.set(s.account ? { login: s.account.login } : null)
+  if (s.signIn || githubGate.get() === "signed-in") githubGate.set(s.account ? "signed-in" : "needed")
 }
 
 export async function dismissMoved(): Promise<void> {
@@ -211,6 +273,14 @@ export async function applyUi(): Promise<void> {
 export async function signOut(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
+  const turn = await stopGithub()
+  endSignIn()
   await b.signOut()
+  if (latest === turn) {
+    github.set(null)
+    if (githubGate.get() === "signed-in") githubGate.set("needed")
+  }
+  forgetAccount()
   announce(t("live.account.signed.out"))
+  await showWhatIsLinked(turn)
 }

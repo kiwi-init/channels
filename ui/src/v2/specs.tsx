@@ -74,9 +74,7 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
           {active ? (
             <span className="v2-rail-meta">{HELD_WORDS[active.meta.kind]()}</span>
           ) : (
-            spec.stage !== "working" && (
-              <span className={cx("v2-rail-meta", needs && "is-needs")}>{spec.stage === "queued" && spec.planner ? t("v2.specs.stage.planning") : STAGE_WORDS[spec.stage]()}</span>
-            )
+            <span className={cx("v2-rail-meta", needs && "is-needs")}>{spec.stage === "queued" && spec.planner ? t("v2.specs.stage.planning") : STAGE_WORDS[spec.stage]()}</span>
           )}
         </span>
         {!active && !quick && marks.length > 0 && (
@@ -105,14 +103,11 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
 function Group({ channel, title, specs, needs, onPick }: { channel: Channel; title: string; specs: Spec[]; needs?: boolean; onPick?: (() => void) | undefined }) {
   if (!specs.length) return null
   return (
-    <>
-      <p className={cx("v2-spec-group", needs && "is-needs")}>{title}</p>
-      <div className="v2-rail-list">
-        {specs.map((s) => (
-          <SpecRow key={s.ask} channel={channel} spec={s} needs={needs} onPick={onPick} />
-        ))}
-      </div>
-    </>
+    <div className="v2-rail-list" role="group" aria-label={title}>
+      {specs.map((s) => (
+        <SpecRow key={s.ask} channel={channel} spec={s} needs={needs} onPick={onPick} />
+      ))}
+    </div>
   )
 }
 
@@ -137,7 +132,6 @@ export function SpecsSection({ channel, onPick }: { channel: Channel; onPick?: (
             {t("v2.specs")}
           </button>
         </h2>
-        {open > 0 && <span className={cx("v2-rail-count", "num", groups.needs.length > 0 && "is-needs")}>{open}</span>}
         <button
           type="button"
           className="v2-rail-act is-icon"

@@ -4,12 +4,12 @@ import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
 import { useCommands } from "~/chat/use-commands"
 import { EditHere, startEditing } from "~/chat/editing"
-import { lastOwn } from "~/chat/compose-edit"
+import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
 import { preview, useReplying } from "~/chat/reply"
-import { attached, composerKey, drafts, giveBack, tooLong, useGivenBack, useRestored } from "~/chat/drafts"
+import { attached, composerKey, drafts, giveBack, tooLong, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -36,7 +36,7 @@ type Cue = { key: string; back: boolean; left: number; lost?: number }
 
 export interface Draft {
   text: string
-  clear: () => void
+  lend: () => Loan
 }
 
 type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null; deck?: ((draft: Draft) => ReactNode) | undefined }
@@ -159,6 +159,19 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     s.moved(at)
     drafts.set(key, value)
   }
+  const lend = (): Loan => {
+    drafts.set(key, text)
+    const loan = drafts.lend(key)
+    update("")
+    return {
+      gone: loan.gone,
+      back: () => {
+        if (!loan.back()) return false
+        giveBack(key, text, [], stashText)
+        return true
+      },
+    }
+  }
   const { attach, paste, reading, dropping, dropZone } = useAttach({
     files,
     setFiles,
@@ -189,7 +202,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const say = doc ? sayerAt(`${channel.code}\n${doc}`) : null
+    const say = doc && !goesStraight(channel.direct, where, files) ? sayerAt(`${channel.code}\n${doc}`) : null
     const opts = {
       ...(inThread !== undefined ? { inThread } : {}),
       ...(replyTo ? { replyTo: replyTo.seq } : {}),
@@ -239,7 +252,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   return (
     <div className="compose" ref={box}>
-      {deck?.({ text, clear: () => update("") })}
+      {deck?.({ text, lend })}
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (

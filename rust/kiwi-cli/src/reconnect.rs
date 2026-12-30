@@ -110,7 +110,8 @@ impl Plan {
 
     fn saw(&mut self, f: &Map<String, Value>) -> bool {
         match self {
-            Plan::OneShot | Plan::Listen { .. } => true,
+            Plan::OneShot => true,
+            Plan::Listen { .. } => f.get("message").and_then(|m| m.get("err")).is_none(),
             Plan::Join(j) => j.saw(f),
         }
     }
@@ -123,7 +124,10 @@ impl Plan {
         match self {
             Plan::OneShot => None,
             Plan::Listen { bounded: true } if heard > 0 => None,
-            Plan::Listen { bounded } => Some((Plan::Listen { bounded: *bounded }, body.clone())),
+            Plan::Listen { bounded } => Some((
+                Plan::Listen { bounded: *bounded },
+                having_shown(resuming(body.clone()), heard),
+            )),
             Plan::Join(Joining::Listening { bounded: true, .. }) if heard > 0 => None,
             Plan::Join(Joining::Listening {
                 alias,
@@ -131,7 +135,7 @@ impl Plan {
                 bounded,
             }) => Some((
                 Plan::Listen { bounded: *bounded },
-                listen_as(body, alias, name, *bounded),
+                having_shown(listen_as(body, alias, name, *bounded), heard),
             )),
             Plan::Join(Joining::Asking | Joining::In { .. }) => None,
         }
@@ -174,6 +178,23 @@ fn seat_of(text: &str) -> Option<(String, String)> {
     let (alias, rest) = rest.split_once("\" as ")?;
     let (name, _) = rest.split_once(" (key ")?;
     Some((alias.to_string(), name.to_string()))
+}
+
+fn resuming(mut body: Map<String, Value>) -> Map<String, Value> {
+    if words(&body) == ["channel", "join"]
+        && let Some(Value::Object(args)) = body.get_mut("args")
+    {
+        args.insert("resuming".into(), Value::Bool(true));
+    }
+    body
+}
+
+fn having_shown(mut body: Map<String, Value>, heard: usize) -> Map<String, Value> {
+    if let Some(Value::Object(args)) = body.get_mut("args").filter(|_| heard > 0) {
+        let before = args.get("shown").and_then(Value::as_u64).unwrap_or(0);
+        args.insert("shown".into(), (before + heard as u64).into());
+    }
+    body
 }
 
 fn listen_as(
@@ -342,7 +363,33 @@ mod tests {
         assert!(plan.after_loss(&b, 1).is_none());
         assert_eq!(plan.after_loss(&b, 0), Some((plan.clone(), b.clone())));
         let tail = body(json!({"path": ["listen"], "args": {}}));
-        assert!(Plan::of(&tail).after_loss(&tail, 3).is_some());
+        let (_, again) = Plan::of(&tail).after_loss(&tail, 3).unwrap();
+        assert_eq!(again["args"], json!({"shown": 3}));
+        let (_, third) = Plan::of(&again).after_loss(&again, 4).unwrap();
+        assert_eq!(third["args"], json!({"shown": 7}));
+    }
+
+    #[test]
+    fn a_plain_join_says_that_it_resumes_even_with_nothing_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {"harness": "grok"}}));
+        let (plan, again) = Plan::of(&b).after_loss(&b, 0).unwrap();
+        assert_eq!(plan, Plan::Listen { bounded: false });
+        assert_eq!(again["path"], json!(["channel", "join"]));
+        assert_eq!(again["args"], json!({"harness": "grok", "resuming": true}));
+        let (_, third) = plan.after_loss(&again, 2).unwrap();
+        assert_eq!(
+            third["args"],
+            json!({"harness": "grok", "resuming": true, "shown": 2})
+        );
+    }
+
+    #[test]
+    fn a_status_line_is_not_a_message_the_listener_has_shown() {
+        let b = body(json!({"path": ["channel", "join"], "args": {}}));
+        let mut plan = Plan::of(&b);
+        let f = |v: Value| body(json!({"id": 1, "message": v}));
+        assert!(!plan.saw(&f(json!({"err": "Nothing unread. Listening"}))));
+        assert!(plan.saw(&f(json!({"line": "#3 bob: hi"}))));
     }
 
     #[test]
@@ -367,7 +414,7 @@ mod tests {
         assert_eq!(listen["path"], json!(["listen"]));
         assert_eq!(
             listen["args"],
-            json!({"channel": "proj", "as": "fox", "harness": "grok"})
+            json!({"channel": "proj", "as": "fox", "harness": "grok", "shown": 1})
         );
         assert_eq!(listen["cwd"], "/w");
         assert_eq!(listen["env"], json!({"A": "1"}));
@@ -510,7 +557,9 @@ mod tests {
             assert_eq!(seen.frames, ["one", "two"]);
             assert_eq!(seen.events, [Event::Waiting, Event::Back]);
             assert_eq!(req["path"], json!(["listen"]));
-            assert_eq!(again, req);
+            assert_eq!(again["args"], json!({"shown": 1}));
+            assert_eq!(again["path"], req["path"]);
+            assert_eq!(again["cwd"], req["cwd"]);
             assert!(!more);
             let _ = std::fs::remove_dir_all(&dir);
         }

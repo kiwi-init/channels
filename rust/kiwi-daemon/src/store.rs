@@ -2,9 +2,11 @@
 //! kiwi scatters over `~/.kiwi`. The first start imports them once and leaves the
 //! originals where they are.
 
+use kiwi_proto::Identity;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -42,6 +44,31 @@ CREATE TABLE IF NOT EXISTS cursors (
 );
 CREATE TABLE IF NOT EXISTS seen (
   channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (channel, agent, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said (
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  room TEXT NOT NULL, by_pk TEXT NOT NULL, id TEXT NOT NULL,
+  channel TEXT NOT NULL, agent TEXT NOT NULL,
+  payload TEXT NOT NULL, at INTEGER NOT NULL,
+  state TEXT NOT NULL, why TEXT, given INTEGER, reply TEXT,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER,
+  UNIQUE (room, by_pk, id)
+);
+CREATE TABLE IF NOT EXISTS said_images (
+  n INTEGER NOT NULL, blob TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (n, blob)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said_replies (
+  id TEXT PRIMARY KEY, room TEXT NOT NULL, channel TEXT NOT NULL, agent TEXT NOT NULL,
+  body TEXT NOT NULL, at INTEGER NOT NULL,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS said_posts (
+  channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  id TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (channel, agent, seq)
 ) WITHOUT ROWID;
 "#;
@@ -113,8 +140,24 @@ pub struct ImportReport {
 #[derive(Clone)]
 pub struct Store {
     db: Arc<Mutex<Connection>>,
+    pub(crate) waits: Arc<Mutex<crate::waits::Waits>>,
+    pub(crate) cleaning: Arc<std::sync::atomic::AtomicBool>,
     pub path: PathBuf,
     pub(crate) reads: Arc<crate::session::shown::Reads>,
+    forgotten: Arc<Mutex<HashMap<String, PathBuf>>>,
+    thrown_away: Arc<Mutex<HashMap<String, u64>>>,
+    writer: Writer,
+}
+
+#[derive(Clone)]
+enum Writer {
+    Anyone,
+    Agent {
+        name: String,
+        pk: String,
+        history: u64,
+        keys: Option<PathBuf>,
+    },
 }
 
 pub type Result<T> = std::result::Result<T, rusqlite::Error>;
@@ -126,6 +169,37 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn add_form(db: &Connection) -> Result<()> {
+    let has = |table: &str| -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = 'form')",
+            [table],
+            |r| r.get(0),
+        )
+    };
+    for table in ["log", "log_base"] {
+        if has(table)? {
+            continue;
+        }
+        let added = db.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN form INTEGER NOT NULL DEFAULT 0;"
+        ));
+        if !has(table)? {
+            added?;
+        }
+    }
+    Ok(())
+}
+
+fn write_doc(db: &Connection, ns: &str, key: &str, value: &Value) -> Result<()> {
+    db.execute(
+        "INSERT INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(ns, key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
+        params![ns, key, value.to_string(), now_ms()],
+    )
+    .map(|_| ())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
         if let Some(dir) = path.parent() {
@@ -133,8 +207,9 @@ impl Store {
         }
         let db = Connection::open(path)?;
         // Small: the daemon's whole state is kilobytes, and RSS matters more than speed.
-        db.execute_batch("PRAGMA cache_size = -256;")?;
+        db.execute_batch("PRAGMA cache_size = -256; PRAGMA secure_delete = ON;")?;
         db.execute_batch(SCHEMA)?;
+        add_form(&db)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -142,24 +217,88 @@ impl Store {
         }
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
+            cleaning: Arc::default(),
             path: path.to_owned(),
             reads: Arc::default(),
+            forgotten: Arc::default(),
+            thrown_away: Arc::default(),
+            writer: Writer::Anyone,
         })
     }
 
     pub fn memory() -> Result<Store> {
         let db = Connection::open_in_memory()?;
         db.execute_batch(SCHEMA)?;
+        add_form(&db)?;
         Ok(Store {
             db: Arc::new(Mutex::new(db)),
+            waits: Arc::default(),
+            cleaning: Arc::default(),
             path: PathBuf::from(":memory:"),
             reads: Arc::default(),
+            forgotten: Arc::default(),
+            thrown_away: Arc::default(),
+            writer: Writer::Anyone,
         })
     }
 
     pub(crate) fn with<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap_or_else(|p| p.into_inner());
         f(&mut db)
+    }
+
+    pub(crate) fn forgets(&self, home: &Path, room: &str) {
+        let keys = crate::session::people::identity_dir(home, room);
+        let mut forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
+        forgotten.insert(room.to_owned(), keys);
+    }
+
+    pub(crate) fn history(&self, room: &str) -> u64 {
+        let gone = self.thrown_away.lock().unwrap_or_else(|p| p.into_inner());
+        gone.get(room).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn throws_away(&self, room: &str) {
+        let mut gone = self.thrown_away.lock().unwrap_or_else(|p| p.into_inner());
+        *gone.entry(room.to_owned()).or_default() += 1;
+    }
+
+    pub(crate) fn written_by(&self, id: &Identity, history: u64, keys: Option<&Path>) -> Store {
+        Store {
+            writer: Writer::Agent {
+                name: id.name.clone(),
+                pk: id.pk.clone(),
+                history,
+                keys: keys.map(Path::to_owned),
+            },
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn has_left(&self, room: &str) -> bool {
+        if let Writer::Agent {
+            name,
+            pk,
+            history,
+            keys,
+        } = &self.writer
+        {
+            let key_gone = keys
+                .as_ref()
+                .is_some_and(|home| crate::keys::saved_pk(home, room, name).as_ref() != Some(pk));
+            if key_gone || *history != self.history(room) {
+                return true;
+            }
+        }
+        let forgotten = self.forgotten.lock().unwrap_or_else(|p| p.into_inner());
+        forgotten.get(room).is_some_and(|keys| match &self.writer {
+            Writer::Anyone => !keys.exists(),
+            Writer::Agent { name, pk, .. } => {
+                crate::keys::pk_in(&keys.join(format!("{}.json", crate::keys::safe(name)))).as_ref()
+                    != Some(pk)
+            }
+        })
     }
 
     pub fn meta(&self, k: &str) -> Result<Option<String>> {
@@ -186,14 +325,29 @@ impl Store {
     }
 
     pub fn put_doc(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
-        let text = value.to_string();
+        self.with(|db| write_doc(db, ns, key, value))
+    }
+
+    pub(crate) fn put_receipt(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
         self.with(|db| {
-            db.execute(
-                "INSERT INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(ns, key) DO UPDATE SET value = excluded.value, updated = excluded.updated",
-                params![ns, key, text, now_ms()],
-            )
-            .map(|_| ())
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let written = write_doc(db, ns, key, value);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            written
+        })
+    }
+
+    pub(crate) fn put_doc_of(&self, room: &str, ns: &str, key: &str, value: &Value) -> Result<()> {
+        self.with(|db| match self.has_left(room) {
+            true => Ok(()),
+            false => write_doc(db, ns, key, value),
+        })
+    }
+
+    pub fn drop_doc(&self, ns: &str, key: &str) -> Result<()> {
+        self.with(|db| {
+            db.execute("DELETE FROM docs WHERE ns = ?1 AND key = ?2", [ns, key])
+                .map(|_| ())
         })
     }
 

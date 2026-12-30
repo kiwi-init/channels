@@ -1,6 +1,7 @@
 import type { Channel, ChannelTile, Harness, HomeAgent, HomeChannel, Message, Person, QuestionAsk, Room, Spec, Task, TaskStatus, Where } from "~/model"
 import { crewOf, type Crew } from "~/crew"
 import { t } from "~/i18n/i18n"
+import { needsYou } from "~/specs/read"
 import { openAsks } from "~/needs/open"
 
 const ORDER: Record<TaskStatus, number> = { waiting: 0, doing: 1, review: 2, landing: 3, todo: 4, done: 5 }
@@ -32,6 +33,9 @@ export function coordinatorSeat(channel: Pick<Channel, "lead" | "people" | "load
   return { kind: channel.loading || channel.rosterPending ? "opening" : "empty" }
 }
 
+export const wantsLead = (channel: Pick<Channel, "lead" | "people" | "loading" | "rosterPending" | "youOwn" | "starting">): boolean =>
+  !!channel.youOwn && channel.starting === undefined && coordinatorSeat(channel).kind === "empty"
+
 export function openDecisions(channel: Pick<Channel, "asks" | "you">): QuestionAsk[] {
   return openAsks(channel)
     .filter((a): a is QuestionAsk => a.kind === "question" && a.options.length > 0 && !a.step && !a.handoff && a.task === undefined && (!a.askedOf || a.askedOf.includes(channel.you)))
@@ -51,17 +55,15 @@ export const answerKey = (e: Pick<KeyboardEvent, "code" | "altKey" | "metaKey" |
   return i >= 0 && i < options ? i : null
 }
 
-export const mainChatKeeps = (channel: Pick<Channel, "lead" | "people">): ((m: Pick<Message, "from" | "system">) => boolean) => {
-  if (!channel.lead) return () => true
-  const agents = new Set(channel.people.filter((p) => p.kind === "agent" && p.name !== channel.lead).map((p) => p.name))
-  return (m) => !!m.system || !agents.has(m.from)
-}
+export const leadChatKeeps = (m: Pick<Message, "system" | "aside">): boolean => !m.aside || !!m.system
 
-export type LeadState = "working" | "deaf" | "off" | null
+export const hasChat = (channel: Pick<Channel, "messages" | "partial">): boolean => !!channel.partial || channel.messages.some((m) => !m.system && isLeadChat(m.where))
+
+export type LeadState = "working" | "deaf" | "stopped" | "off" | null
 
 export const leadStateOf = (lead: string | null, agents: readonly Pick<HomeAgent, "name" | "state">[]): LeadState => {
   const state = lead ? agents.find((a) => a.name === lead)?.state : undefined
-  return state === "working" || state === "deaf" ? state : state === "away" ? "off" : null
+  return state === "working" || state === "deaf" || state === "stopped" ? state : state === "away" ? "off" : null
 }
 
 export interface ProjectCard {
@@ -125,6 +127,7 @@ export function gripKey(key: string, width: number, column: { min: number; max: 
 export function leadGone(card: Pick<ProjectCard, "lead" | "coordinator">): string | undefined {
   if (!card.coordinator) return undefined
   if (card.lead === "deaf") return t("live.receipts.silent", { names: card.coordinator, count: 1 })
+  if (card.lead === "stopped") return t("v2.lead.side.stopped", { name: card.coordinator })
   return card.lead === "off" ? t("v2.lead.side.off", { name: card.coordinator }) : undefined
 }
 
@@ -138,10 +141,12 @@ export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread
   return parts.join(", ")
 }
 
-export const roomsOf = (channel: Pick<Channel, "rooms">): Room[] =>
-  channel.rooms.filter((r) => r.id !== "general").sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.name.localeCompare(b.name))
+export const roomNews = (r: Pick<Room, "mentions" | "muted" | "unread">): number => (r.muted ? r.mentions : r.unread)
 
-export const isMainChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
+export const roomsWithNews = (channel: Pick<Channel, "rooms">): Room[] =>
+  channel.rooms.filter((r) => r.id !== "general" && roomNews(r) > 0).sort((a, b) => roomNews(b) - roomNews(a) || a.name.localeCompare(b.name))
+
+export const isLeadChat = (where: Where): boolean => where.kind === "room" && where.room === "general"
 
 export interface SpecGroups {
   needs: Spec[]
@@ -150,12 +155,10 @@ export interface SpecGroups {
   resolved: Spec[]
 }
 
-const waitsOnYou = (s: Spec): boolean => !!s.canJudge && !s.result && ((s.stage === "draft" && s.ready?.v === s.v) || (!!s.changed && s.ready?.v === s.v) || s.stage === "delivered")
-
 export function specGroupsOf(channel: Pick<Channel, "specs">): SpecGroups {
   const all = [...(channel.specs ?? [])].sort((a, b) => b.at - a.at)
-  const needs = all.filter(waitsOnYou)
-  const rest = all.filter((s) => !waitsOnYou(s))
+  const needs = all.filter(needsYou)
+  const rest = all.filter((s) => !needsYou(s))
   return {
     needs,
     working: rest.filter((s) => s.stage === "working" || s.stage === "draft" || s.stage === "delivered" || (s.stage === "queued" && !!s.planner)),

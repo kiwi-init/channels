@@ -70,3 +70,23 @@ test("a landing note of exactly 500 characters ends the step and the task (#2161
   expect(task && currentStep(task)).toBeUndefined();
   expect(task && landedLine(task, "s1")).toBe(`ended step s1 of T${id}: T${id} is done`);
 });
+
+test("what was asked to be direct never goes out anywhere else, whatever its other options say (#3480)", async () => {
+  const task = await ev(owner.ownerCh, { op: "task.add", title: "open work", owner: "dev" });
+  const aside = await run(dev.send("between us", { to: ["jon"], dm: true, direct: "jon" }));
+  const before = await head();
+  const elsewhere = "wouldn't go to your direct thread with jon";
+  const refusals: [string, () => Promise<unknown>][] = [
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon" }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, task }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { to: ["*"], direct: "jon" }))],
+    [elsewhere, () => run(dev.send("KEEPSAFE", { direct: "jon" }))],
+    [`#${task} is`, () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, re: [task] }))],
+    ["can't go with --dm", () => run(dev.send("KEEPSAFE", { to: ["jon"], direct: "jon", dm: true, esc: true, kind: "blocking" }))],
+    ["can't go with --dm", () => run(dev.escalate("KEEPSAFE", undefined, undefined, { direct: "jon" }))],
+    ["never goes into a shared doc", () => run(dev.sendToDoc("KEEPSAFE", { key: "main", th: "x" }, { to: ["jon"], direct: "jon" }))],
+  ];
+  for (const [why, sent] of refusals) expect(await said(sent())).toEqual({ refused: expect.stringContaining(why) });
+  expect(await head()).toBe(before);
+  expect(await said(run(dev.send("still between us", { to: ["jon"], direct: "jon", dm: true, re: [aside] })))).toEqual({ ok: true });
+});

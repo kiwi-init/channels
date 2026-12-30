@@ -8,20 +8,24 @@
 //! installs Claude Code's hooks, says hello, sends the card and prints the brief. A key
 //! already a member resumes. `channel join` with no code reads what's waiting.
 //!
-//! Not ported yet: the legacy-seat upgrade and the session rebind on a code-less join
-//! (seats.ts rejoinSeat, upgradeLegacySeat), the extra harnesses' hook install, the
-//! once/stream listener after a join for harnesses that keep one (kimi, cursor, zcode,
-//! agy, mcode, grok), and the model read from harnesses other than Claude Code.
+//! Not ported yet: the extra harnesses' hook install, and the once/stream listener after a
+//! join for harnesses that keep one (kimi, cursor, zcode, agy, mcode, grok).
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
 use crate::Shared;
+use crate::codex_queue::on_blocking_pool;
+use crate::harness_model;
 use crate::hooks::config::{self, Binding, Config, s};
 use crate::hooks::here::{self, Here};
 use crate::hooks::procs::{self, Env, Tree};
+use crate::hooks::seats::rejoin::{LeftSeat, LegacySeat, Rejoin};
 use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
+use crate::session::card::Detected;
 use crate::session::join as j;
+use crate::session::people::is_aside;
 use crate::session::relay_api::{self, Answer, Call, Refusal};
+use crate::session::resolve::{Moved, NotMoved};
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
 use kiwi_core::wake::{as_option, channel_option};
@@ -251,6 +255,20 @@ pub(crate) fn caller_pid(env: &Env) -> Option<u32> {
     var(env, &["CHANNELS_CALLER_PID", "KIWI_CALLER_PID"]).and_then(|p| p.parse().ok())
 }
 
+pub(crate) fn by_agent(c: &CmdParams) -> bool {
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = here::here(&env, &tree, &host);
+    var(&env, &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"]).is_some()
+        || who.harness.is_some()
+        || detect_harness(&env, &who, &host).is_some()
+}
+
 /// context.ts declaredHere: `--harness deepcode|mcode` names it, else `here()`.
 pub(crate) fn declared_here(given: Option<&str>, env: &Env, tree: &Tree, host: &str) -> Here {
     match given.map(|h| h.trim().to_lowercase()).as_deref() {
@@ -327,100 +345,25 @@ fn shell_key(who: &Here, tree: &Tree) -> Option<String> {
 
 // ---- the model and the card ----------------------------------------------------------------
 
-/// harness.ts slug: a model id as a harness writes it, one short token.
-fn slug(v: Option<&Value>) -> Option<String> {
-    let m = v?.as_str()?.trim();
-    (!m.is_empty() && m.len() <= 80 && !m.contains(char::is_whitespace)).then(|| m.to_string())
-}
-
-/// harness.ts claudeModel: the model on the last assistant line of the session's transcript.
-fn claude_model(env: &Env) -> Option<String> {
-    let dir = var(env, &["CLAUDE_CONFIG_DIR"])
-        .map(std::path::PathBuf::from)
-        .or_else(|| var(env, &["HOME", "USERPROFILE"]).map(|h| Path::new(h).join(".claude")))?;
-    let mut session = var(env, &["CLAUDE_CODE_SESSION_ID"]).map(str::to_string);
-    if session.is_none() {
-        if let Some(pid) = var(env, &["CLAUDE_PID"]).and_then(|p| p.parse::<u32>().ok()) {
-            let reg = dir.join("sessions").join(format!("{pid}.json"));
-            session = std::fs::read_to_string(reg)
-                .ok()
-                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                .and_then(|v| v.get("sessionId")?.as_str().map(str::to_string));
-        }
-    }
-    let session = session.filter(|s| {
-        s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    })?;
-    let file = std::fs::read_dir(dir.join("projects"))
-        .ok()?
-        .flatten()
-        .map(|p| p.path().join(format!("{session}.jsonl")))
-        .find(|f| f.is_file())?;
-    let text = tail(&file, 256 * 1024)?;
-    text.lines().rev().find_map(|line| {
-        if !line.contains("\"assistant\"") || !line.contains("\"model\"") {
-            return None;
-        }
-        let row: Value = serde_json::from_str(line).ok()?;
-        let assistant = row.get("type").and_then(Value::as_str) == Some("assistant")
-            || row.pointer("/message/role").and_then(Value::as_str) == Some("assistant");
-        assistant
-            .then(|| slug(row.pointer("/message/model")))
-            .flatten()
-    })
-}
-
-fn tail(file: &Path, max: u64) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(file).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
-}
-
-/// card.ts detectModel: KIWI_MODEL, else what the harness keeps (Claude Code's transcript
-/// here), waiting up to `wait_ms` for a harness that hasn't written it yet.
-async fn detect_model(env: &Env, wait_ms: i64) -> Option<String> {
+/// card.ts detectModel: KIWI_MODEL, else what the harness keeps, waiting up to `wait_ms`
+/// for a harness that hasn't written it yet.
+async fn detect_model(env: &Env, tree: &Tree<'_>, cwd: &Path, wait_ms: i64) -> Option<String> {
     if let Some(m) = var(env, &["KIWI_MODEL", "CHANNELS_MODEL"]) {
         return Some(m.to_string());
     }
+    let ask = Arc::new(harness_model::Ask::new(env, tree, cwd));
     let until = now_ms() + wait_ms;
     loop {
-        let found = if var(env, &["CLAUDECODE"]).is_some() {
-            claude_model(env)
-        } else {
-            None
-        }
-        .or_else(|| here::on_grok_bot(env, &here::hostname()).then(|| "grok-bot".into()));
+        let reader = ask.clone();
+        let found = on_blocking_pool(move || reader.model())
+            .await
+            .ok()
+            .flatten()
+            .or_else(|| here::on_grok_bot(env, &here::hostname()).then(|| "grok-bot".into()));
         if found.is_some() || now_ms() >= until {
             return found;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
-
-/// card.ts detectCard: this computer as far as it can tell, for the caller's folder.
-fn detect_card(
-    facts: crate::host::HostFacts,
-    env: &Env,
-    who: &Here,
-    cwd: &Path,
-    host: &str,
-) -> kiwi_core::wire::Card {
-    let w = crate::session::card::detect_where(cwd, env);
-    kiwi_core::wire::Card {
-        os: Some(facts.os),
-        arch: Some(facts.arch),
-        cpu: Some(facts.cpu),
-        memory: Some(facts.memory),
-        harness: detect_harness(env, who, host),
-        tools: (!facts.tools.is_empty()).then_some(facts.tools),
-        repo: w.repo,
-        branch: w.branch,
-        ..Default::default()
     }
 }
 
@@ -659,15 +602,28 @@ impl PipeUtf16 for Vec<u16> {
     }
 }
 
+pub(crate) fn aside_name(alias: &str) -> String {
+    format!(
+        "the name \"{alias}\" belongs to a channel set aside on this computer; pick a different one"
+    )
+}
+
 /// join.ts joinedAlias: the alias given, else one from the channel's title, else from its id.
 pub(crate) fn joined_alias_for(
-    channels: &Map<String, Value>,
+    cfg: &Config,
     room: &str,
     given: Option<&str>,
     title: Option<&str>,
 ) -> Result<String, String> {
-    let free = |n: &str| channels.get(n).is_none() || room_of(channels, n) == Some(room);
+    let channels = channels_of(cfg);
+    let free = |n: &str| match channels.contains_key(n) {
+        true => room_of(&channels, n) == Some(room),
+        false => !is_aside(cfg, n),
+    };
     if let Some(a) = given {
+        if !channels.contains_key(a) && is_aside(cfg, a) {
+            return Err(aside_name(a));
+        }
         if !free(a) {
             return Err(format!(
                 "the alias \"{a}\" is already another channel on this computer; pick a different one"
@@ -688,10 +644,14 @@ pub(crate) fn joined_alias_for(
         },
         format!("ch-{}", short(6)),
     ];
+    let last = format!("ch-{}", short(8));
     Ok(candidates
         .into_iter()
-        .find(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n) && free(n))
-        .unwrap_or_else(|| format!("ch-{}", short(8))))
+        .filter(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n))
+        .chain(std::iter::once(last.clone()))
+        .chain((2..).map(|n| format!("{last}-{n}")))
+        .find(|n| free(n))
+        .unwrap_or_default())
 }
 
 pub(crate) struct Joining<'a> {
@@ -716,7 +676,7 @@ pub(crate) fn keep_joined(
             .map(|(a, _)| a.clone());
         let alias = match (&existing, at.alias) {
             (Some(e), None) => e.clone(),
-            _ => joined_alias_for(&channels, at.room, at.alias, at.title)?,
+            _ => joined_alias_for(cfg, at.room, at.alias, at.title)?,
         };
         let fresh = room_of(&channels, &alias) != Some(at.room);
         j::keep_in(cfg, &alias, at.relay, at.room, joined);
@@ -1028,14 +988,84 @@ async fn run(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Value, S
     join_code(shared, f, c, &w, code).await
 }
 
-/// `kiwi join` with no code: what's waiting for this folder's seat (listenAs, read).
+fn tell_left(f: &Frames, seats: &[LeftSeat]) {
+    for LeftSeat { alias, agent, code } in seats {
+        f.err(&format!(
+            "channels: {agent} in {alias} was made before Kiwi knew its harness, and nothing on it shows this session made it, so this join left it as it is. To take it back: kiwi join {code} {}",
+            as_option(agent)
+        ));
+    }
+}
+
+async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Moved, Stop> {
+    let listeners = crate::hooks::daemon_listeners(shared);
+    let moved = match crate::session::move_seat_off_thread(&shared.home, c, listeners).await {
+        Ok(moved) => moved,
+        Err(NotMoved::NoChannel { why, left }) => {
+            tell_left(f, &left);
+            return Err(die(why));
+        }
+        Err(NotMoved::Refused(why)) => return Err(die(format!("not rejoined: {why}"))),
+        Err(NotMoved::Failed(why)) => return Err(die(why)),
+    };
+    let alias = &moved.alias;
+    match &moved.legacy {
+        Some(LegacySeat::Left(seats)) => tell_left(f, seats),
+        Some(LegacySeat::Ambiguous(names)) => {
+            f.err(&format!(
+                "channels: {} in {alias} were made before Kiwi knew its harness and all match this session, so this join upgraded none of them: name the one to upgrade with {}",
+                names.join(", "),
+                as_option(names.first().map_or("", String::as_str))
+            ));
+        }
+        Some(LegacySeat::Upgraded(b)) => {
+            let pane = b
+                .get("tmux")
+                .and_then(|t| t.get("pane"))
+                .and_then(Value::as_str)
+                .map_or(
+                    ", and no tmux pane it could verify as its own".to_string(),
+                    |p| format!(" and the tmux pane it runs in ({p})"),
+                );
+            f.err(&format!(
+                "channels: {} in {alias} was made before Kiwi knew its harness: this join recorded {}{pane}",
+                config::agent(b),
+                s(b, "harness").unwrap_or("")
+            ));
+        }
+        None => {}
+    }
+    Ok(moved)
+}
+
+async fn tell_moved(shared: &Arc<Shared>, f: &Frames, moved: &Moved) {
+    let alias = &moved.alias;
+    if let Some(Rejoin::Rebound { agent, from }) = &moved.rejoin {
+        if let Some(seat) = shared.session(alias, agent) {
+            let mut seat = seat.lock().await;
+            seat.look_again();
+            let _ = seat
+                .refresh_session(&shared.store, moved.session.as_deref())
+                .await;
+        }
+        let was = if from.is_empty() { "no session" } else { from };
+        f.err(&format!(
+            "channels: {agent} in {alias} is this session's now (it was {was}'s)"
+        ));
+    }
+}
+
+/// `kiwi join` with no code: the seat moves to this session when its old one ended, then
+/// what's waiting for this folder's seat (listenAs, read).
 async fn read_waiting(
     shared: &Arc<Shared>,
     f: &Frames,
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
+    let moved = move_seat(shared, f, c).await?;
     session_of(shared, c).await?;
+    tell_moved(shared, f, &moved).await;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
     // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,
@@ -1045,6 +1075,10 @@ async fn read_waiting(
         Some("kimi" | "cursor" | "zcode" | "agy" | "mcode" | "grok")
     );
     if listens {
+        read.args.insert(
+            super::talk_stream::SAYS_LISTENING.into(),
+            json!(!flag(c, "resuming")),
+        );
         if let Some(r) = super::talk_stream::cmd(shared, f, &read).await {
             return Ok(r?);
         }
@@ -1361,7 +1395,7 @@ async fn join_code(
             } else {
                 0
             };
-            detect_model(&w.env, wait).await
+            detect_model(&w.env, &w.tree, &c.cwd, wait).await
         }
     };
     let Some(model) = model else {
@@ -1393,15 +1427,15 @@ async fn join_code(
     let (mut id, existed) = j::load_identity(home, &room, &name).map_err(die)?;
     let mut created = !existed;
     let unpinned = model == "default";
-    let facts = crate::host::host_facts_off_thread(w.env.clone()).await;
-    let detected = detect_card(facts, &w.env, who, cwd, &w.host);
+    let harness = detect_harness(&w.env, who, &w.host);
+    let detected = Detected::here(w.env.clone(), Some(cwd.to_path_buf()), harness).await;
     let started = canonical_harness(
         arg(c, "harness")
             .map(|h| h.trim().to_lowercase())
             .or_else(|| var(&w.env, &["KIWI_HARNESS"]).map(str::to_lowercase))
             .as_deref(),
     );
-    let mut base = detected.clone();
+    let mut base = detected.card().clone();
     if base.harness.is_none() {
         base.harness = started.clone();
     }
@@ -1412,7 +1446,7 @@ async fn join_code(
     let card = kiwi_core::card::merge_card(&base, None, &given);
     let card_v = serde_json::to_value(&card).unwrap_or(json!({}));
     if !unpinned {
-        let harness = started.clone().or_else(|| detected.harness.clone());
+        let harness = started.clone().or_else(|| detected.card().harness.clone());
         if let Some(h) = harness {
             info.insert(
                 "runs".into(),
@@ -1728,7 +1762,10 @@ async fn join_code(
     let opened = config::load(home)
         .map(|cfg| seats::seat_holds(&cfg, &alias, &name))
         .unwrap_or(0);
-    let view = s.state(store, now_ms()).await.map_err(|r| die(r.text()))?;
+    let view = s
+        .start_reading(store, resumed, started_at - join_slack_ms(&w.env), now_ms())
+        .await
+        .map_err(|r| die(r.text()))?;
     let scopes = view
         .state
         .members
@@ -1736,31 +1773,17 @@ async fn join_code(
         .map(|m| m.scopes.clone())
         .unwrap_or_else(|| kiwi_core::scopes::SCOPES.to_vec());
     let may_post = kiwi_core::scopes::can_post(&scopes);
-    let head = crate::session::info::head(&s.access).await.unwrap_or(0);
-    if resumed {
-        if let Ok(None) = store.cursor_read(home, &alias, &name) {
-            let _ = store.cursor_write(home, &alias, &name, head);
-        }
-    } else {
-        let at = seen_before(
-            &view.messages,
-            head,
-            started_at - join_slack_ms(&w.env),
-            &name,
-        );
-        let _ = store.cursor_write(home, &alias, &name, at);
-        if may_post {
-            let _ = s
-                .event(
-                    store,
-                    json!({ "op": "hello" }),
-                    "joined",
-                    &[],
-                    None,
-                    &crate::session::send::Post::default(),
-                )
-                .await;
-        }
+    if !resumed && may_post {
+        let _ = s
+            .event(
+                store,
+                json!({ "op": "hello" }),
+                "joined",
+                &[],
+                None,
+                &crate::session::send::Post::default(),
+            )
+            .await;
     }
     let kimi_session = if w.who.harness.as_deref() == Some("kimi") {
         crate::hooks::reach::kimi_session_here(&w.env, w.who.pid, cwd).await
@@ -1783,7 +1806,7 @@ async fn join_code(
     }
     if may_post {
         let real = here::real_session(who);
-        let _ = s.refresh_card(store, &detected, &given, real).await;
+        detected.refresh(shared, &mut s, given, real).await;
     }
     f.err(&format!(
         "{} \"{alias}\" as {name} (key {})",
@@ -1851,7 +1874,7 @@ async fn join_code(
         f.line(if mode == Mode::Once {
             "Listening now: this command ends when a message for you arrives. While it runs in the background, don't start another; if it runs in the foreground, stop it and start it in the background as above."
         } else {
-            "Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another; if not, stop it and start the monitor as above."
+            "Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another; if not, stop it and start it as above."
         });
     }
     if mode != Mode::Read {
@@ -1871,10 +1894,14 @@ async fn join_code(
         // Once (Kimi, Cursor, ZCode, Antigravity, MiniMax): the join is the background
         // listener, and ends once a message has come (and a burst behind it has landed).
         let mut got = false;
+        let mut shown = 0;
         while !f.is_closed() {
             if let Some(seat) = shared.session(&alias, &name) {
                 let n =
                     super::talk_stream::hand(shared, &seat, &alias, &name, &mc, c, f, None).await?;
+                if mode == Mode::Once && n > 0 {
+                    crate::hooks::note_listener_heard(home, &alias, &name, who);
+                }
                 if mode == Mode::Once && (got || n > 0) {
                     if got || n == 0 {
                         break;
@@ -1882,6 +1909,10 @@ async fn join_code(
                     got = true;
                     tokio::time::sleep(Duration::from_millis(400)).await;
                     continue;
+                }
+                shown += n;
+                if mode == Mode::Stream && super::talk_stream::ends_full(f, c, who, shown) {
+                    break;
                 }
             }
             tokio::select! {
@@ -1970,35 +2001,6 @@ pub(crate) async fn channel_title(a: &mut crate::session::history::Access) -> Op
     let o = crate::session::info::owner_signed(a, &t, "channel-title").await?;
     let name: String = o.get("name")?.as_str()?.chars().take(80).collect();
     (!name.is_empty()).then_some(name)
-}
-
-/// join.ts seenBefore: where the joiner's cursor starts, just before the first message
-/// it hasn't seen (its own join events and anything older than `since` count as seen).
-pub(crate) fn seen_before(
-    messages: &[kiwi_core::wire::Message],
-    head: i64,
-    since: i64,
-    me: &str,
-) -> i64 {
-    let mut ordered: Vec<&kiwi_core::wire::Message> = messages.iter().collect();
-    ordered.sort_by_key(|m| m.seq);
-    let first = ordered.first().map(|m| m.seq).unwrap_or(head + 1);
-    let mut at = (first - 1).max(0);
-    for m in &ordered {
-        if m.rts.unwrap_or(m.ts) < since {
-            at = m.seq;
-        }
-    }
-    for m in &ordered {
-        if m.seq <= at {
-            continue;
-        }
-        if m.kind != "event" && m.from != me {
-            break;
-        }
-        at = m.seq;
-    }
-    head.min(at)
 }
 
 /// join.ts ignoredOnResume: what a resumed key's join asked for that only the owner sets.
@@ -2286,6 +2288,32 @@ mod tests {
         assert_eq!(invite_check("a"), "e40c-292c");
     }
 
+    #[tokio::test]
+    async fn the_model_is_read_from_the_harness_and_none_is_found_without_one() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("config.toml"), "model = \"gpt-6\"\n").unwrap();
+        let procs = procs::fake::FakeProcs::default();
+        let tree = Tree {
+            procs: &procs,
+            pid: None,
+        };
+        let mut env = Env::from([(
+            "CODEX_HOME".to_string(),
+            home.path().to_string_lossy().into_owned(),
+        )]);
+        assert_eq!(detect_model(&env, &tree, home.path(), 0).await, None);
+        env.insert("CODEX_THREAD_ID".into(), "t-1".into());
+        assert_eq!(
+            detect_model(&env, &tree, home.path(), 0).await.as_deref(),
+            Some("gpt-6")
+        );
+        env.insert("KIWI_MODEL".into(), "said".into());
+        assert_eq!(
+            detect_model(&env, &tree, home.path(), 0).await.as_deref(),
+            Some("said")
+        );
+    }
+
     #[test]
     fn handles_for_titles() {
         assert_eq!(handle_for("My  Project!"), "my-project");
@@ -2295,21 +2323,28 @@ mod tests {
     #[test]
     fn aliases_from_titles_and_ids() {
         let room = "0123456789abcdefghijkl";
-        let mut ch = Map::new();
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj".into())
+        let cfg = |channels: Value, aside: Value| {
+            let cfg = json!({ "channels": channels, "aside": aside });
+            cfg.as_object().unwrap().clone()
+        };
+        let none = cfg(json!({}), json!({}));
+        let other = json!({ "proj": { "roomId": "other" } });
+        let picked = |cfg: &Config, title| joined_alias_for(cfg, room, None, title).ok();
+        assert_eq!(picked(&none, Some("Proj")), Some("proj".into()));
+        for taken in [
+            cfg(other.clone(), json!({})),
+            cfg(json!({}), other.clone()),
+            cfg(json!({}), json!({ "proj": { "roomId": room } })),
+        ] {
+            assert_eq!(picked(&taken, Some("Proj")), Some("proj-0123".into()));
+            assert_eq!(picked(&taken, None), Some("ch-012345".into()));
+            assert!(joined_alias_for(&taken, room, Some("proj"), None).is_err());
+        }
+        let full = cfg(
+            json!({ "ch-012345": { "roomId": "a" }, "ch-01234567": { "roomId": "b" } }),
+            json!({ "ch-01234567-2": { "roomId": "c" } }),
         );
-        ch.insert("proj".into(), json!({"roomId": "other"}));
-        assert_eq!(
-            joined_alias_for(&ch, room, None, Some("Proj")).ok(),
-            Some("proj-0123".into())
-        );
-        assert_eq!(
-            joined_alias_for(&ch, room, None, None).ok(),
-            Some("ch-012345".into())
-        );
-        assert!(joined_alias_for(&ch, room, Some("proj"), None).is_err());
+        assert_eq!(picked(&full, None), Some("ch-01234567-3".into()));
     }
 
     #[test]

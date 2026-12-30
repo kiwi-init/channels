@@ -12,11 +12,13 @@ import { setDebugOptions, useDebugOptions } from "~/kit/debug"
 import { Details, failedToast, failure, type Failure } from "~/kit/failed"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
+import { hostOf } from "~/kit/host-of"
 import { copyText } from "~/kit/toasts"
 import type { Account, Prefs, Theme, UpdateCheck } from "~/model"
 import { useApp } from "~/nav"
 import { Confirm, InlineEdit } from "~/settings/controls"
 import { acts, choices, code, esc, field, fine, join, link, main, note, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
+import { useStartOver } from "~/settings/start-over"
 import { Themes } from "~/settings/themes"
 import { useLook } from "~/kit/look"
 import { uiVersion } from "~/settings/ui-version"
@@ -29,16 +31,7 @@ import { useUsage, type SeenUsage } from "~/usage/store"
 import { canUpgrade, levelOf, planHint, planName, resetsIn, seemsUnlimited, upgradeLabel, usageHint, usedOf } from "~/usage/words"
 import { setV2Look, v2LookOn, v2Offered } from "~/v2/flag"
 import { FontPicker, SettingsHeld, SizeSlider } from "~/v2/settings-controls"
-import { changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
-
-function hostOf(url: string): string {
-  try {
-    return new URL(/^[a-z]+:\/\//i.test(url) ? url : `https://${url}`).host || url
-  } catch {
-    // Not a URL yet: the relay refuses it with its own words after the confirm.
-    return url
-  }
-}
+import { canUnlink, changeUndoable, holdUnlink, settingsHoldId, useSettingsHeld } from "~/v2/settings-state"
 
 function useFingerprint(pk: string | undefined): string | null {
   const [shown, setShown] = useState<{ pk: string; key: string } | null>(null)
@@ -78,6 +71,7 @@ function accountPage(
   usage: SeenUsage | null,
   loginKey: string | null,
   unlinking: boolean,
+  startOver: string,
   a: Acts,
   hooks: { unlink: () => void; signOut: () => void; linkGithub: () => void }
 ): string {
@@ -88,11 +82,11 @@ function accountPage(
     row({ label: t("settings.sections.name"), tip: t("settings.sections.name.tip"), line: esc(account.name) }),
     row({
       label: "GitHub",
-      hint: account.githubSignIn ? say("settings.sections.github.sign.in") : github ? "" : say("settings.sections.github.why"),
+      hint: account.githubSignIn === "yes" ? say("settings.sections.github.sign.in") : github ? "" : say("settings.sections.github.why"),
       line: unlinking
         ? ""
         : github
-          ? [esc(`@${github.login}`), account.githubSignIn ? "" : a.act(t("settings.sections.github.unlink"), hooks.unlink)].filter(Boolean).join(" ")
+          ? [esc(`@${github.login}`), canUnlink(account) ? a.act(t("settings.sections.github.unlink"), hooks.unlink) : ""].filter(Boolean).join(" ")
           : main(a.act(t("settings.sections.github.link"), hooks.linkGithub)),
       nested: unlinking ? [field("unlink-hold")] : [],
     }),
@@ -115,6 +109,7 @@ function accountPage(
   ]
   return join([
     `# ${esc(t("settings.settings.account"))}`,
+    startOver,
     rows.filter(Boolean).join("\n"),
     account.keysUnsealed ? note(esc(KEYS_UNSEALED)) : "",
     a.act(t("settings.sections.sign.out"), hooks.signOut),
@@ -126,6 +121,7 @@ export function AccountPage() {
   const [leaving, setLeaving] = useState(false)
   const usage = useUsage(app.actions.myUsage)
   const loginKey = useFingerprint(app.account?.personPk)
+  const over = useStartOver()
   const held = useSettingsHeld()
   const unlinkKey = settingsHoldId("unlink-github")
   const unlinkHeld = held.find((h) => h.id === unlinkKey) ?? null
@@ -138,7 +134,7 @@ export function AccountPage() {
     haptic("generic")
     holdUnlink(actions, t("settings.account.unlinking", { login: account.github.login }))
   }
-  const md = accountPage(account, usage, loginKey, !!unlinkHeld, a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
+  const md = accountPage(account, usage, loginKey, !!unlinkHeld, over.md(a), a, { unlink: startUnlink, signOut: () => setLeaving(true), linkGithub: actions.linkGithub })
   const near = usage ? levelOf(usage) !== "calm" : false
   return (
     <>
@@ -167,6 +163,7 @@ export function AccountPage() {
           actions.signOut()
         }}
       />
+      {over.dialogs}
     </>
   )
 }
@@ -522,7 +519,7 @@ export function AboutPage() {
       />
       <Confirm
         open={moving !== null}
-        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") })}
+        title={t("settings.sections.relay.change.ask", { relay: hostOf(moving ?? "") ?? moving ?? "" })}
         sub={t("settings.sections.relay.change.sub")}
         action={t("settings.sections.relay.change.yes")}
         onClose={() => setMoving(null)}

@@ -12,6 +12,8 @@ export function lineOf(state: AgentState): StateLine {
   switch (state.kind) {
     case "ended":
       return { tone: "off", word: t("v2.agents.ended", { why: state.why }) }
+    case "stopped":
+      return { tone: "off", word: t("v2.agents.stopped") }
     case "starting":
       return { tone: "unsure", word: t("v2.agents.starting") }
     case "deaf":
@@ -23,6 +25,7 @@ export function lineOf(state: AgentState): StateLine {
     case "working":
       return { tone: "working", word: state.text, ...(state.since ? { since: state.since } : {}) }
     case "waiting":
+    case "command":
       return { tone: "listening", word: state.text }
     case "unsure":
       return { tone: "unsure", word: t("doing.unknown") }

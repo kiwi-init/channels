@@ -4,7 +4,7 @@
 
 use super::marks::{Marks, context_used};
 use crate::doc_wakes::DocWakes;
-use crate::session::state::Session;
+use crate::session::state::{Session, View};
 use crate::store::Store;
 use kiwi_core::agent_brief::{Brief, brief_text};
 use kiwi_core::agent_state::Delivery;
@@ -41,6 +41,14 @@ pub async fn unread_text(
     let me = s.me().to_string();
     let wakes = DocWakes::new(&s.home, &s.alias, &me);
     let docs = wakes.pending();
+    let gone = u.gone.map(crate::session::behind::gone_note);
+    let max = max - gone.as_deref().map_or(0, |g| len(g) + 1);
+    if gone.is_some() && max <= 0 {
+        return Ok(UnreadText {
+            text: String::new(),
+            messages: 0,
+        });
+    }
     let t = text::unread_text(&u.messages, &docs, &u.state, &me, mc, max, now);
     if t.messages == u.messages.len() {
         s.commit(store, &u, None).await;
@@ -52,9 +60,17 @@ pub async fn unread_text(
     let shown: Vec<String> = docs[..t.docs].iter().map(|w| w.block.clone()).collect();
     let _ = wakes.tell(&shown);
     Ok(UnreadText {
-        text: t.text,
+        text: joined_lines(gone, t.text),
         messages: t.messages,
     })
+}
+
+fn joined_lines(gone: Option<String>, text: String) -> String {
+    match gone {
+        Some(gone) if text.is_empty() => gone,
+        Some(gone) => format!("{gone}\n{text}"),
+        None => text,
+    }
 }
 
 /// answer.ts seatBudget: the context budget split across the seats one hook serves.
@@ -235,7 +251,7 @@ pub async fn start(
     budget: i64,
     now: i64,
 ) -> Option<String> {
-    let state = s.state(store, now).await.ok()?.state;
+    let View { messages, state } = s.state(store, now).await.ok()?;
     let agent = f.agent;
     let seat = state.members.get(agent);
     let persona_now = seat.and_then(|m| m.persona.clone());
@@ -264,10 +280,33 @@ pub async fn start(
         context_line: f.context_line,
         member_rooms: Some(member_rooms),
     });
+    let brief = match s.missing_private() {
+        Some(missing) => format!("{brief}\n{missing}"),
+        None => brief,
+    };
     let budgets = text::start_budgets(&s.alias, budget, len(&brief));
+    let said = match budgets.reentry > 0 {
+        true => s.start_messages(&messages, &state).await,
+        false => messages,
+    };
     let reentry = match f.fresh {
-        Some(_) if budgets.reentry > 0 => {
-            kiwi_core::reentry::reentry_text(&state, agent, now, budgets.reentry as usize, f.mc)
+        Some(_) if budgets.reentry > 0 => kiwi_core::reentry::reentry_text(
+            &state,
+            agent,
+            now,
+            budgets.reentry as usize,
+            f.mc,
+            Some(&said),
+        ),
+        None if budgets.reentry > 0 && state.lead.as_deref() == Some(agent) => {
+            kiwi_core::reentry::resumed_text(
+                &state,
+                agent,
+                now,
+                budgets.reentry as usize,
+                f.mc,
+                Some(&said),
+            )
         }
         _ => None,
     };
@@ -315,10 +354,7 @@ pub async fn stop(
 ) -> Option<String> {
     let (mc, rearm) = (f.mc, f.rearm);
     if f.followup {
-        let unread = s
-            .unread(store, now, d)
-            .await
-            .is_ok_and(|u| !u.messages.is_empty())
+        let unread = s.unread(store, now, d).await.is_ok_and(|u| u.has_news())
             || !DocWakes::new(&s.home, &s.alias, s.me())
                 .pending()
                 .is_empty();

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { keepAnswersIn } from "@kiwi/core/client.ts";
+import type { Noted } from "../src/config/cache.ts";
 import { oneLook, openSession, runAgent, type Agent, type AgentSession } from "../src/agent.ts";
 import { appendCache, Cache, Keystore, readCache } from "../src/config.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
@@ -95,17 +96,17 @@ const measure = async (label: string, run: () => Promise<unknown>): Promise<Traf
 const inProcess = async (label: string, run: (s: AgentSession) => Effect.Effect<unknown, unknown, Agent>) => {
   let reads = 0;
   const counted = {
-    read: (roomId: string) =>
+    aside: () => Effect.succeed(false),
+    load: (roomId: string) =>
       Effect.sync(() => {
         reads++;
-        return readCache(roomId);
+        return { log: readCache(roomId), base: null, aside: false, unopened: [], mark: "" };
       }),
     append: (roomId: string, messages: Message[]) => Effect.sync(() => appendCache(roomId, messages)),
-    base: () => Effect.succeed(null),
-    replace: () => Effect.void,
-    keepBase: () => Effect.void,
-    dropBase: () => Effect.void,
-    trim: () => Effect.void,
+    clearOutgrown: () => Effect.succeed(null),
+    unopened: () => Effect.succeed([]),
+    save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+    change: () => Effect.succeed(true),
   };
   const was = process.env.KIWI_HOME;
   process.env.KIWI_HOME = agent;
@@ -162,7 +163,8 @@ describe("one fetch of the log per agent command", () => {
     let failNext = true;
     const written: number[] = [];
     const flaky = {
-      read: (roomId: string) => Effect.sync(() => readCache(roomId)),
+      aside: () => Effect.succeed(false),
+      load: (roomId: string) => Effect.sync(() => ({ log: readCache(roomId), base: null, aside: false, unopened: [], mark: "" })),
       append: (roomId: string, messages: Message[]) =>
         Effect.sync(() => {
           if (failNext) {
@@ -170,13 +172,12 @@ describe("one fetch of the log per agent command", () => {
             throw new Error("disk full");
           }
           written.push(...messages.map((m) => m.seq));
-          appendCache(roomId, messages);
+          return appendCache(roomId, messages);
         }),
-      base: () => Effect.succeed(null),
-      replace: () => Effect.void,
-      keepBase: () => Effect.void,
-      dropBase: () => Effect.void,
-      trim: () => Effect.void,
+      clearOutgrown: () => Effect.succeed(null),
+      unopened: () => Effect.succeed([]),
+      save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+      change: () => Effect.succeed(true),
     };
     const was = process.env.KIWI_HOME;
     process.env.KIWI_HOME = agent;

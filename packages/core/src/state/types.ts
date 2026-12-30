@@ -238,6 +238,7 @@ export interface AskHead {
   by: string;
   words: string;
   at: number;
+  room?: string;
   goal?: string;
   goalBy?: string;
 }
@@ -575,6 +576,7 @@ export interface FoldBase {
   folded?: number;
   rules?: number;
   skipped?: true;
+  publicOnly?: true;
 }
 
 export interface RoomsFloor {

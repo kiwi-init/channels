@@ -16,10 +16,21 @@ pub struct ProtoKeys {
     pub home: PathBuf,
 }
 
+pub(crate) fn pk_in(path: &Path) -> Option<String> {
+    let key: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    key.get("pk")?.as_str().map(str::to_owned)
+}
+
+pub(crate) fn saved_pk(home: &Path, room: &str, name: &str) -> Option<String> {
+    let dir = home.join("identities");
+    let file = format!("{}.json", safe(name));
+    pk_in(&dir.join(safe(room)).join(&file)).or_else(|| pk_in(&dir.join(&file)))
+}
+
 const SETTLED: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
@@ -27,7 +38,7 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(m: &std::fs::Metadata) -> Stamp {
+    pub(crate) fn of(m: &std::fs::Metadata) -> Stamp {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         Stamp {
@@ -240,15 +251,15 @@ impl Dialer for ProtoKeys {
         let ch = self.channel(&seat.room)?;
         let epoch = ch.get("epoch").and_then(Value::as_u64).unwrap_or(0);
         let key = ch.get("keys")?.get(epoch.to_string())?.as_str()?;
-        let mut p = kiwi_proto::crypto::open(
+        let p = kiwi_proto::crypto::open_sent(
             key,
             &seat.room,
             frame.get("iv")?.as_str()?,
             frame.get("ct")?.as_str()?,
         )?;
-        p.as_object_mut()?.shift_remove("e");
-        let ok = kiwi_proto::identity::verify(&p);
-        Some((p, ok))
+        let p = p.without("e");
+        let ok = p.value.is_object() && p.verify();
+        p.value.is_object().then_some((p.value, ok))
     }
 
     /// live.ts presenceOn: `{v, type: "presence", from, ops, ts, ...fields}` signed, then

@@ -222,4 +222,5 @@
     <string name="only_owner_lets_in">参加を許可できるのはチャンネルのオーナーだけです。</string>
     <string name="join_code">コード</string>
     <string name="lock_turned_off">オフ</string>
+    <string name="two_lists">このスマートフォンはあなたのデバイスの異なるリストを 2 つ見つけ、どちらが正しいか判断できません。「あなた」でサインアウトしてから、もう一度サインインしてください。</string>
 </resources>

@@ -221,6 +221,10 @@ export default {
   "settings.computers.expires.in": { one: "expira em {count} dia", other: "expira em {count} dias" },
   "settings.computers.agents.only": "só agentes",
   "settings.computers.runs.agents": "roda seus agentes",
+  "settings.computers.list.split":
+    "Este computador recebeu uma lista de dispositivos que não continua a que ele tem e manteve a dele. Se você adicionou ou removeu um dispositivo há pouco tempo e este computador não sabe disso, rode kiwi unpair nele e pareie de novo. Se não, não há nada a fazer.",
+  "settings.computers.list.refused":
+    "O relay recusou a lista de dispositivos deste computador porque tem uma mais nova ou diferente. Seus dispositivos podem não alcançar este computador até as listas coincidirem. Ele continua tentando.",
   "settings.computers.forgot.here": "{who} esqueceu este app: ele não pode mais aprovar nem mudar seus dispositivos.",
   "settings.computers.forgot": "{who} esqueceu {device} em {day}, e você tinha {device} há mais tempo. Se não foi você, esqueça {who}.",
   "settings.computers.forget": "Esquecer",
@@ -253,9 +257,42 @@ export default {
   "settings.computers.how.computer": "Rode isto no outro computador. Este app então pede os 6 dígitos que ele mostra.",
   "settings.computers.copy.command": "Copiar o comando",
   "settings.computers.stuck.computer": "Não dá para ver o computador: {error}.",
+  "settings.computers.unsent.relay": "Seus celulares podem não ver os canais em que você entra ou de que sai. Este computador não está conseguindo enviar a lista de canais e continua tentando.",
+  "settings.computers.unsent.signed.out":
+    "Seus celulares não acompanham os canais em que você entra ou de que sai, porque este computador não está conectado à sua conta. Entre com o GitHub em Conta.",
+  "settings.computers.unsent.expired":
+    "Seus celulares não acompanham os canais em que você entra ou de que sai aqui, porque o prazo deste computador entre os seus dispositivos venceu. Renove em outro dispositivo seu.",
   "settings.computers.stuck.phone": "Não dá para ver o celular: {error}.",
   "settings.computers.waiting.computer": "Esperando o computador…",
   "settings.computers.waiting.phone": "Esperando o celular…",
+  "settings.start.blocked":
+    "Esta conta do GitHub ainda pertence a uma chave anterior do Channels. Este computador tem uma chave nova, então nenhum celular consegue entrar com a conta por enquanto. Seus canais aqui continuam funcionando.",
+  "settings.start.blocked.known":
+    "Esta conta do GitHub pertence a outra chave do Channels, então nenhum celular consegue entrar com ela. Seus canais aqui continuam funcionando. Entre com a conta do GitHub que você usava aqui antes, ou com uma que o Channels ainda não conheça.",
+  "settings.start.cancelled": "Seu recomeço foi cancelado em um computador conectado com a chave anterior.",
+  "settings.start.waiting":
+    "Você pediu para recomeçar com esta conta do GitHub. Ela passa a ser sua aqui em {when}. Até lá, nenhum celular consegue entrar com ela, e seus canais aqui continuam funcionando.",
+  "settings.start.waiting.other": "{device} já pediu para recomeçar com esta conta do GitHub, e fica com ela em {when}. Só {device} ou um computador conectado com a chave anterior pode cancelar.",
+  "settings.start.asked":
+    "{device} pediu em {day} para recomeçar com a sua conta do GitHub. Em {when}, seus dispositivos perdem esta conta. Se não foi você, cancele agora e troque sua senha do GitHub.",
+  "settings.start.asked.lapsed":
+    "Este computador não pode cancelar, porque o lugar dele entre os seus dispositivos venceu. Cancele no computador em que você usou o Channels pela primeira vez, ou em outro que ainda esteja conectado.",
+  "settings.start.elsewhere": "Você já pediu para recomeçar com @{login} no GitHub, e este computador só pode fazer isso com uma conta por vez. Saia e entre com @{login} para ver em que pé está.",
+  "settings.start.no.linking": "Este computador ainda não pode aprovar nada. O aviso no topo desta página diz por quê.",
+  "settings.start.account": "Usar outra conta do GitHub",
+  "settings.start.account.title": "Usar outra conta do GitHub?",
+  "settings.start.account.sub":
+    "Você sai desta conta e depois entra com a outra. Suas chaves, seus canais e o histórico deles continuam neste computador. Um plano pago e seus limites pertencem à conta do GitHub, então não vão junto. Depois de entrar com a outra conta, este computador não pode mais recomeçar com esta.",
+  "settings.start.account.go": "Sair",
+  "settings.start.over": "Recomeçar com esta conta",
+  "settings.start.over.title": "Recomeçar com esta conta do GitHub?",
+  "settings.start.over.sub":
+    "Leva 7 dias. A espera protege você se outra pessoa conseguir seu login: até o fim dela, qualquer computador conectado com a chave anterior pode cancelar. Seus canais aqui continuam. Depois dos 7 dias, os dispositivos da chave anterior perdem esta conta do GitHub.",
+  "settings.start.over.go": "Recomeçar",
+  "settings.start.cancel": "Cancelar o recomeço",
+  "settings.start.cancel.title": "Cancelar o recomeço?",
+  "settings.start.cancel.sub": "A conta do GitHub fica com a chave anterior. Um novo recomeço leva 7 dias outra vez, e só pode começar um dia depois do início do último.",
+  "settings.start.cancel.keep": "Continuar esperando",
 
   "settings.agents.hooks.on": "Hooks ativados",
   "settings.agents.hooks.old": "Hooks desatualizados",
@@ -282,6 +319,32 @@ export default {
   "settings.agents.check.again": "Verificar de novo",
   "settings.agents.check.run": "Verificar",
   "settings.agents.check.failed": "O kiwi doctor não respondeu. Rode no terminal para ver por quê: {command}",
+  "settings.agents.old.private": "Mensagens privadas antigas",
+  "settings.agents.old.private.hint": {
+    one: "{count} mensagem guardada à parte neste computador. Pode ser a única cópia.",
+    other: "{count} mensagens guardadas à parte neste computador. Esta pode ser a única cópia.",
+  },
+  "settings.agents.old.private.hint.summary": "Há um resumo guardado à parte neste computador. Pode ser a única cópia.",
+  "settings.agents.old.private.delete": "Excluir",
+  "settings.agents.old.private.title": "Excluir as mensagens privadas antigas?",
+  "settings.agents.old.private.sub":
+    "O Kiwi não tem como garantir que o relay ainda tem todas elas, então esta pode ser a única cópia. Nos canais em que você ainda está, o Kiwi as remove sozinho assim que tiver carregado todas de novo. Excluí-las agora não pode ser desfeito e pode demorar um pouco.",
+  "settings.agents.old.private.confirm": "Excluir de vez",
+  "settings.agents.old.private.count": { one: "{count} mensagem", other: "{count} mensagens" },
+  "settings.agents.old.private.summary": "um resumo",
+  "settings.agents.old.private.whole": { one: "todo o histórico salvo: {total}, sendo {count} privada", other: "todo o histórico salvo: {total}, sendo {count} privadas" },
+  "settings.agents.old.private.whole.more": "todo o histórico salvo: {total} e um resumo com mensagens privadas",
+  "settings.agents.old.private.whole.summary": "todo o histórico salvo: um resumo com mensagens privadas",
+  "settings.agents.old.private.left": "Um canal que você deixou",
+  "settings.agents.old.private.gone": "Mensagens privadas antigas excluídas",
+  "settings.agents.old.private.clearing": "A exclusão das mensagens privadas antigas ainda não terminou. O Kiwi continua sozinho.",
+  "settings.agents.old.private.cut": "Uma exclusão anterior foi interrompida. Para terminar, exclua de novo.",
+  "settings.agents.old.private.busy": "Uma limpeza anterior ainda não terminou, então nada foi excluído. Tente de novo mais tarde.",
+  "settings.agents.old.private.working": "O Kiwi está excluindo as mensagens. Isso pode demorar um pouco.",
+  "settings.agents.old.private.stale": "O Kiwi não conseguiu recarregar a lista. Verifique de novo antes de excluir.",
+  "settings.agents.old.private.changed": "As mensagens mudaram desde que você olhou, então nada foi excluído. Confira de novo antes.",
+  "settings.agents.old.private.unknown": "O Kiwi não respondeu, então não se sabe se as mensagens foram excluídas.",
+  "settings.agents.old.private.unlisted": "Algumas delas não podem ser mostradas aqui. Para ver ou excluir, rode {command} em um terminal.",
   "settings.agents.back": "Trazer meus agentes de volta",
   "settings.agents.back.hint": "Tenta trazer de volta os agentes compatíveis que rodavam aqui antes de reiniciar, cada um na própria janela do tmux.",
   "settings.agents.back.run": "Trazer de volta",
@@ -324,4 +387,7 @@ export default {
   "settings.agents.hooks.removing": "Removendo hooks",
   "settings.personalities.deleted": "{name} excluída",
   "settings.appearance.sample": "Aa",
+  "settings.computers.remote": "Deixar seus outros computadores iniciarem agentes aqui",
+  "settings.computers.remote.hint": "Eles podem ver os nomes das pastas deste computador e iniciar um agente em qualquer uma, além de ler e responder os agentes que rodam aqui.",
+  "settings.computers.remote.failed": "Não mudou",
 } satisfies Catalog

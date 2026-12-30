@@ -52,12 +52,42 @@ pub struct SessionSpec {
     /// Claude Code's `--permission-prompt-tool`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_tool: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Image>,
     /// The whole environment the harness runs with. Build it with [`crate::env::agent_env`].
     #[serde(default)]
     pub env: Vec<(String, String)>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Image {
+    pub mime: String,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub text: String,
+    pub images: Vec<Image>,
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Said {
+        Said {
+            text: text.to_owned(),
+            images: Vec::new(),
+        }
+    }
+}
+
 impl SessionSpec {
+    pub(crate) fn first(&self) -> Said {
+        Said {
+            text: self.brief.clone(),
+            images: self.images.clone(),
+        }
+    }
+
     pub fn new(
         kind: HarnessKind,
         bin: impl Into<PathBuf>,
@@ -75,6 +105,7 @@ impl SessionSpec {
             resume: None,
             mcp: None,
             approval_tool: None,
+            images: Vec::new(),
             env: Vec::new(),
         }
     }
@@ -114,6 +145,22 @@ pub enum AgentEvent {
         name: String,
         summary: String,
     },
+    Thought {
+        text: String,
+    },
+    /// What a tool call was given and gave back, as far as the harness said it.
+    ToolDetail {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+        /// Whether it worked, once it ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ok: Option<bool>,
+    },
     TurnEnd {
         ok: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,6 +169,10 @@ pub enum AgentEvent {
         error: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<TurnUsage>,
+    },
+    Compacted,
+    Background {
+        running: Vec<String>,
     },
     Exit {
         code: Option<i32>,
@@ -168,6 +219,14 @@ impl AgentEvent {
         }
     }
 
+    /// Says more about a session than its log keeps.
+    pub fn is_detail(&self) -> bool {
+        matches!(
+            self,
+            AgentEvent::Thought { .. } | AgentEvent::ToolDetail { .. }
+        )
+    }
+
     /// One line for the agent's log, as `kiwi run` writes it.
     pub fn log_line(&self) -> String {
         match self {
@@ -180,9 +239,21 @@ impl AgentEvent {
                 format!("said: {}", flat.chars().take(400).collect::<String>())
             }
             AgentEvent::Tool { summary, .. } => format!("tool: {summary}"),
+            AgentEvent::Thought { .. } => "thinking".into(),
+            AgentEvent::ToolDetail { ok, .. } => match ok {
+                Some(false) => "a tool failed".into(),
+                _ => "a tool reported".into(),
+            },
             AgentEvent::TurnEnd { ok: true, .. } => "turn ended".into(),
             AgentEvent::TurnEnd { error, .. } => {
                 format!("turn failed: {}", error.as_deref().unwrap_or("unknown"))
+            }
+            AgentEvent::Compacted => "context compacted".into(),
+            AgentEvent::Background { running } if running.is_empty() => {
+                "nothing runs in the background".into()
+            }
+            AgentEvent::Background { running } => {
+                format!("in the background: {}", running.join(", "))
             }
             AgentEvent::Exit { code, error } => {
                 let code = code

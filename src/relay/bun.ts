@@ -15,9 +15,26 @@ import { clockLayer, MAX_REQUEST_BYTES, MAX_SNAPSHOT_REQUEST_BYTES } from "./htt
 import { devHostOk, devHumanAuth, devRequestOk, githubHumanAuth, Human, HUMAN_HEADER, type HumanAuth } from "./human.ts";
 import { MAILBOX_TTL_MS } from "@kiwi/core/mailbox.ts";
 import { corsPreflight, onMailboxHttp, withCors, type MailboxStore } from "./mailbox.ts";
-import { ACCOUNT_ASKS_PER_MINUTE, accountUser, isAccountPath, onAccountHttp, sameEnrollment, sameFresh, type AccountStore, type FreshRecord } from "./account.ts";
+import {
+  ACCOUNT_ASKS_PER_MINUTE,
+  accountUser,
+  isAccountPath,
+  earlyNote,
+  onAccountHttp,
+  sameBranches,
+  sameEnrollment,
+  sameFresh,
+  type AccountNote,
+  type AccountStore,
+  type FreshRecord,
+} from "./account.ts";
 import { ENROLL_TTL_MS, type Enrollment } from "@kiwi/core/enroll.ts";
 import {
+  frameFromApp,
+  frameFromMachine,
+  LineMeter,
+  lineGone,
+  LINES_MAX,
   MACHINE_ASKS_PER_MINUTE,
   MACHINE_BOX_TTL_MS,
   MACHINE_UNSEEN_MS,
@@ -35,7 +52,8 @@ import { allow as allowPerMinute, utcDay } from "./room/limits.ts";
 import { clientAddress, parseTrustProxy, trustProxyFromArgs, trustProxyHint, trustsAProxy, untrustedProxy, writeAllowed, type TrustProxy } from "./address.ts";
 import { onAdminHttp, type PeopleAdmin } from "./admin.ts";
 import { onStripeHttp, type StripeBook } from "./stripe.ts";
-import { onBookHttp, type BookStore, type StoredSlot } from "./book.ts";
+import type { DeviceLink } from "@kiwi/core/devices.ts";
+import { bookMoved, onBookHttp, vouchingAccount, withClaim, type BookStore, type ListClaim, type StoredSlot } from "./book.ts";
 import { PeopleBook, type LeaseAsk } from "./people.ts";
 import { Policy, policyFrom, type RelayPolicy, type RoomPolicy } from "./policy.ts";
 import {
@@ -78,8 +96,34 @@ import { GithubApp, githubAppFrom, GithubPush, githubPushFrom, type GithubAppApi
 import { pushConfigFrom, pusherFrom, type Pusher } from "./push.ts";
 import { edgePage, PAGE_CACHE_SECONDS, PAGE_PATH, type PageCache } from "./pages.ts";
 
+// A mux's room is a real room socket on this same server, so every check a room socket
+// gets (signature, membership, limits) runs unchanged.
+export const dialRoomAt =
+  (address: () => string): DialRoom =>
+  (room, query, auth, on, signal) =>
+    new Promise((resolve) => {
+      const at = `${address()}/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
+      const ws = new WebSocket(`ws://${at}`, [WS_PROTOCOL, auth]);
+      signal.addEventListener("abort", () => ws.close());
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
+      };
+      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+      ws.onclose = (e) => {
+        if (opened) return on.closed(e.code, e.reason);
+        if (signal.aborted) return;
+        // The upgrade was refused: ask the same path over HTTP to learn why.
+        fetch(`http://${at}`, { headers: { authorization: `Bearer ${auth}` }, signal })
+          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
+          .catch(() => on.closed(4500, "the room didn't open"));
+      };
+    });
+
 interface SocketData {
   machine?: string;
+  line?: { mpk: string; id: string; meter: LineMeter; back: LineMeter };
   /** A /v1/mux connection: its rooms are loopback room sockets, piped. */
   mux?: MuxSession;
   roomId: string;
@@ -143,29 +187,60 @@ export function startRelay(
   const file = (roomId: string) => join(dataDir, `${roomId}.sqlite`);
   // Signed-in people's owned channels (room ids and join codes only): the quota on POST /create.
   const people = new Database(join(dataDir, "people.sqlite"), { create: true });
-  people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
-  // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
-  // boxes the relay can't read. Expired rows are deleted on read and below.
-  people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
-  people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
-  if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
-  people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
-  people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
-  people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
-  people.run("DROP TABLE IF EXISTS account_recovery");
-  people.run("DROP TABLE IF EXISTS account_vaults");
-  people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
-  people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
-  people.run("DROP TABLE IF EXISTS account_moves");
-  people.run("DROP TABLE IF EXISTS account_adoptions");
+  people.transaction(() => {
+    people.run("CREATE TABLE IF NOT EXISTS owned (user TEXT NOT NULL, room TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY (user, room))");
+    // One-time pairing mailboxes (src/relay/mailbox.ts): id-hashed, sealed
+    // boxes the relay can't read. Expired rows are deleted on read and below.
+    people.run("CREATE TABLE IF NOT EXISTS mailboxes (id TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS github_routes (repo TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY (repo, room))");
+    people.run("CREATE TABLE IF NOT EXISTS machines (mpk TEXT PRIMARY KEY, person TEXT NOT NULL, mxpk TEXT NOT NULL, cert_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)");
+    if (!(people.query("PRAGMA table_info(machines)").all() as { name: string }[]).some((c) => c.name === "label")) people.run("ALTER TABLE machines ADD COLUMN label TEXT NOT NULL DEFAULT ''");
+    people.run("CREATE INDEX IF NOT EXISTS machines_person ON machines (person)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_floors (mpk TEXT PRIMARY KEY, cert_at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_boxes (mpk TEXT NOT NULL, id TEXT NOT NULL, box TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (mpk, id))");
+    people.run("CREATE TABLE IF NOT EXISTS revoked_keys (pk TEXT PRIMARY KEY)");
+    people.run("CREATE TABLE IF NOT EXISTS machine_links (mpk TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS person_lists (person TEXT NOT NULL, account TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (person, account, n))");
+    people.run("CREATE TABLE IF NOT EXISTS account_links (user TEXT NOT NULL, seq INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (user, seq))");
+    people.run("CREATE TABLE IF NOT EXISTS account_branches (user TEXT NOT NULL, n INTEGER NOT NULL, links TEXT NOT NULL, PRIMARY KEY (user, n))");
+    people.run("DROP TABLE IF EXISTS account_recovery");
+    people.run("DROP TABLE IF EXISTS account_vaults");
+    people.run("CREATE TABLE IF NOT EXISTS account_asks (user TEXT PRIMARY KEY, rec TEXT NOT NULL, at INTEGER NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS account_fresh (user TEXT PRIMARY KEY, rec TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_links (person TEXT PRIMARY KEY, links TEXT NOT NULL)");
+    people.run("CREATE TABLE IF NOT EXISTS book_slots (person TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, boxes TEXT NOT NULL, PRIMARY KEY (person, device))");
+    people.run("CREATE TABLE IF NOT EXISTS book_claims (person TEXT PRIMARY KEY, claims TEXT NOT NULL)");
+    if (!people.query("SELECT 1 FROM sqlite_master WHERE name = 'account_notes'").get()) {
+      people.run("CREATE TABLE account_notes (user TEXT PRIMARY KEY, note TEXT NOT NULL)");
+      for (const r of people.query("SELECT user, link FROM account_links WHERE seq = 1").all() as { user: string; link: string }[]) {
+        people.query("INSERT INTO account_notes (user, note) VALUES (?, ?)").run(r.user, JSON.stringify(earlyNote(JSON.parse(r.link) as DeviceLink)));
+      }
+    }
+    people.run("DROP TABLE IF EXISTS account_moves");
+    people.run("DROP TABLE IF EXISTS account_adoptions");
+  })();
   const machineSockets = new Map<string, { ws: ServerWebSocket<SocketData>; since: number }>();
+  const lineSockets = new Map<string, Map<string, ServerWebSocket<SocketData>>>();
+  const dropLines = (mpk: string) => {
+    for (const ws of [...(lineSockets.get(mpk)?.values() ?? [])]) ws.close(4002, "that computer went away");
+  };
+  const onMachineFrame = (mpk: string, ws: ServerWebSocket<SocketData>, raw: string) => {
+    const said = frameFromMachine(raw);
+    const to = said && machineSockets.get(mpk)?.ws === ws ? lineSockets.get(mpk)?.get(said.id) : undefined;
+    if (!said || !to) return;
+    if (said.frame === null) return void to.close(4002, "that computer closed the line");
+    if (to.data.line!.back.takes(raw, clock())) to.send(said.frame);
+    else to.close(4003, "too much on one line");
+  };
   const instance = crypto.randomUUID();
+  const claimsOf = (person: string): ListClaim[] => {
+    const row = people.query("SELECT claims FROM book_claims WHERE person = ?").get(person) as { claims: string } | null;
+    return row ? (JSON.parse(row.claims) as ListClaim[]) : [];
+  };
+  const vouchedLists = (person: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM person_lists WHERE person = ? AND account = ? ORDER BY n").all(person, vouchingAccount(claimsOf(person))) as { links: string }[]).map(
+      (r) => JSON.parse(r.links) as DeviceLink[],
+    );
   const machines: MachineStore = {
     binding: async (mpk) => {
       const row = people.query("SELECT person, mxpk, label, cert_at, seen_at FROM machines WHERE mpk = ?").get(mpk) as MachineRow | null;
@@ -191,6 +266,7 @@ export function startRelay(
       if (links) people.query("INSERT OR REPLACE INTO machine_links (mpk, links) VALUES (?, ?)").run(mpk, JSON.stringify(links));
       else people.query("DELETE FROM machine_links WHERE mpk = ?").run(mpk);
     },
+    vouched: async (person) => vouchedLists(person),
     pending: async (mpk, since) => (people.query("SELECT COUNT(*) AS n FROM machine_boxes WHERE mpk = ? AND at >= ?").get(mpk, since) as { n: number }).n,
     boxes: async (mpk, since) => people.query("SELECT id, box, at FROM machine_boxes WHERE mpk = ? AND at >= ? ORDER BY at").all(mpk, since) as MachineBox[],
     addBox: async (mpk, b) => void people.query("INSERT INTO machine_boxes (mpk, id, box, at) VALUES (?, ?, ?, ?)").run(mpk, b.id, b.box, b.at),
@@ -200,9 +276,13 @@ export function startRelay(
     close: (mpk) => {
       machineSockets.get(mpk)?.ws.close(4000, "unpaired");
       machineSockets.delete(mpk);
+      dropLines(mpk);
     },
+    lines: (mpk) => lineSockets.get(mpk)?.size ?? 0,
+    dropLines,
   };
   const books: BookStore = {
+    claims: async (person) => claimsOf(person),
     links: async (person) => {
       const row = people.query("SELECT links FROM book_links WHERE person = ?").get(person) as { links: string } | null;
       return row ? (JSON.parse(row.links) as unknown[]) : null;
@@ -213,11 +293,15 @@ export function startRelay(
         at: r.at,
         boxes: JSON.parse(r.boxes) as Record<string, string>,
       })),
-    keep: async (person, links, slot, drop) =>
+    keep: async (person, was, links, slot, drop) =>
       people.transaction(() => {
+        const held = people.query("SELECT links FROM book_links WHERE person = ?").get(person) as { links: string } | null;
+        const own = people.query("SELECT at FROM book_slots WHERE person = ? AND device = ?").get(person, slot.device) as { at: number } | null;
+        if (bookMoved(held?.links ?? null, was, own?.at ?? null, slot.at)) return false;
         people.query("INSERT OR REPLACE INTO book_links (person, links) VALUES (?, ?)").run(person, JSON.stringify(links));
         people.query("INSERT OR REPLACE INTO book_slots (person, device, at, boxes) VALUES (?, ?, ?, ?)").run(person, slot.device, slot.at, JSON.stringify(slot.boxes));
         for (const device of drop) people.query("DELETE FROM book_slots WHERE person = ? AND device = ?").run(person, device);
+        return true;
       })(),
   };
   const personMachines: PersonMachinesStore = {
@@ -226,7 +310,8 @@ export function startRelay(
         personMachine(r.mpk, bindingOf(r), machineSockets.get(r.mpk)?.since ?? null),
       ),
     lists: async (person) =>
-      (people.query("SELECT l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { links: string }[]).map((r) => JSON.parse(r.links) as unknown[]),
+      (people.query("SELECT l.links FROM machine_links l JOIN machines m ON m.mpk = l.mpk WHERE m.person = ?").all(person) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]),
+    vouched: async (person) => vouchedLists(person),
   };
   const enrollmentOf = (user: string): Enrollment | null => {
     const row = people.query("SELECT rec FROM account_asks WHERE user = ?").get(user) as { rec: string } | null;
@@ -236,7 +321,23 @@ export function startRelay(
     const row = people.query("SELECT rec FROM account_fresh WHERE user = ?").get(user) as { rec: string } | null;
     return row ? (JSON.parse(row.rec) as FreshRecord) : null;
   };
+  const branchesOf = (user: string): DeviceLink[][] =>
+    (people.query("SELECT links FROM account_branches WHERE user = ? ORDER BY n").all(user) as { links: string }[]).map((r) => JSON.parse(r.links) as DeviceLink[]);
   const accounts: AccountStore = {
+    branches: async (user) => branchesOf(user),
+    setBranches: async (user, next, prev) =>
+      people.transaction(() => {
+        if (!sameBranches(branchesOf(user), prev)) return false;
+        people.query("DELETE FROM account_branches WHERE user = ?").run(user);
+        next.forEach((links, n) => people.query("INSERT INTO account_branches (user, n, links) VALUES (?, ?, ?)").run(user, n, JSON.stringify(links)));
+        return true;
+      })(),
+    note: async (user) => {
+      const row = people.query("SELECT note FROM account_notes WHERE user = ?").get(user) as { note: string } | null;
+      return row ? (JSON.parse(row.note) as AccountNote) : null;
+    },
+    setNote: async (user, note) => void people.query("INSERT OR REPLACE INTO account_notes (user, note) VALUES (?, ?)").run(user, JSON.stringify(note)),
+    claimPerson: async (person, claim) => void people.query("INSERT OR REPLACE INTO book_claims (person, claims) VALUES (?, ?)").run(person, JSON.stringify(withClaim(claimsOf(person), claim))),
     links: async (user) => (people.query("SELECT link FROM account_links WHERE user = ? ORDER BY seq").all(user) as { link: string }[]).map((r) => JSON.parse(r.link) as unknown),
     extend: async (user, from, links) =>
       people.transaction(() => {
@@ -261,6 +362,15 @@ export function startRelay(
     tellComputers: async (keys, links) => {
       for (const pk of keys) await takeNewerList(machines, pk, links, Date.now());
     },
+    tellLists: async (account, person, lists) =>
+      people.transaction(() => {
+        people.query("DELETE FROM person_lists WHERE person = ? AND account = ?").run(person, account);
+        const accounts = claimsOf(person).map((c) => c.account);
+        for (const row of people.query("SELECT DISTINCT account FROM person_lists WHERE person = ?").all(person) as { account: string }[])
+          if (!accounts.includes(row.account)) people.query("DELETE FROM person_lists WHERE person = ? AND account = ?").run(person, row.account);
+        if (!accounts.includes(account)) return;
+        lists.forEach((links, n) => people.query("INSERT INTO person_lists (person, account, n, links) VALUES (?, ?, ?, ?)").run(person, account, n, JSON.stringify(links)));
+      })(),
     fresh: async (user) => freshOf(user),
     setFresh: async (user, next, prev) => {
       if (!sameFresh(freshOf(user), prev)) return false;
@@ -271,7 +381,7 @@ export function startRelay(
       people.transaction(() => {
         const rec = freshOf(user);
         if (rec?.pending?.id !== start.id) return false;
-        for (const table of ["account_links", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
+        for (const table of ["account_links", "account_branches", "account_asks"]) people.query(`DELETE FROM ${table} WHERE user = ?`).run(user);
         start.links.forEach((l, i) => people.query("INSERT INTO account_links (user, seq, link) VALUES (?, ?, ?)").run(user, i + 1, JSON.stringify(l)));
         people.query("INSERT OR REPLACE INTO account_fresh (user, rec) VALUES (?, ?)").run(user, JSON.stringify({ pending: null, lastAt: rec.lastAt }));
         return true;
@@ -357,11 +467,14 @@ export function startRelay(
   };
   /** Creates in flight, by room: a refused one removes the file only when no other create of that id is still running. */
   const creating = new Map<string, number>();
-  const book = new PeopleBook({
-    run: (q, ...p) => void people.query(q).run(...p),
-    all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
-    transaction: <T>(work: () => T): T => people.transaction(work)(),
-  });
+  const book = people.transaction(
+    () =>
+      new PeopleBook({
+        run: (q, ...p) => void people.query(q).run(...p),
+        all: <T>(q: string, ...p: SqlParam[]) => people.query(q).all(...p) as T[],
+        transaction: <T>(work: () => T): T => people.transaction(work)(),
+      }),
+  )();
   const ownedCount = (user: string) => (people.query("SELECT COUNT(*) AS n FROM owned WHERE user = ?").get(user) as { n: number }).n;
   const noteOf = (user: string) => book.note(book.summary(user, utcDay(clock()), ownedCount(user), clock()));
   const leaseNoted = (user: string, ask: LeaseAsk) => {
@@ -552,27 +665,10 @@ export function startRelay(
   }
 
   let proxyHinted = false;
-  // A mux's room is a real room socket on this same server, so every check a room socket
-  // gets (signature, membership, limits) runs unchanged.
-  const dialLoopback: DialRoom = (room, query, auth, on) =>
-    new Promise((resolve) => {
-      const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
-      const path = `/v1/rooms/${room}/ws${query ? `?${query}` : ""}`;
-      const ws = new WebSocket(`ws://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, [WS_PROTOCOL, auth]);
-      let opened = false;
-      ws.onopen = () => {
-        opened = true;
-        resolve({ send: (f) => ws.readyState === WebSocket.OPEN && ws.send(f), close: (code, reason) => ws.close(code, reason) });
-      };
-      ws.onmessage = (e) => on.frame(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
-      ws.onclose = (e) => {
-        if (opened) return on.closed(e.code, e.reason);
-        // The upgrade was refused: ask the same path over HTTP to learn why.
-        fetch(`http://${host.includes(":") ? `[${host}]` : host}:${server.port}${path}`, { headers: { authorization: `Bearer ${auth}` } })
-          .then(async (r) => on.closed(r.status === 426 ? 4500 : refusedCode(r.status), ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `refused (${r.status})`))
-          .catch(() => on.closed(4500, "the room didn't open"));
-      };
-    });
+  const dialLoopback = dialRoomAt(() => {
+    const host = !server.hostname || server.hostname === "0.0.0.0" || server.hostname === "::" ? "127.0.0.1" : server.hostname;
+    return `${host.includes(":") ? `[${host}]` : host}:${server.port}`;
+  });
   const server = Bun.serve<SocketData>({
     port: opts.port ?? 8787,
     hostname: opts.hostname ?? "0.0.0.0",
@@ -634,7 +730,8 @@ export function startRelay(
           return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
         }
         if (machine) {
-          const data: SocketData = { machine: machine.upgrade, roomId: "", pk: machine.upgrade, since: 0, presence: false, reads: false, echo: false, watch: false };
+          const to = "line" in machine ? { line: { mpk: machine.line, id: machine.id, meter: new LineMeter(), back: new LineMeter() } } : { machine: machine.upgrade };
+          const data: SocketData = { ...to, roomId: "", pk: "line" in machine ? machine.line : machine.upgrade, since: 0, presence: false, reads: false, echo: false, watch: false };
           if (server.upgrade(req, { data, headers: wsHeaders(req) })) return undefined;
           return withCors(errorResponse(new UpdateRequired({ message: "expected websocket" })));
         }
@@ -710,6 +807,13 @@ export function startRelay(
     websocket: {
       idleTimeout: 120,
       open(ws) {
+        if (ws.data.line) {
+          const { mpk, id } = ws.data.line;
+          const lines = lineSockets.get(mpk) ?? new Map<string, ServerWebSocket<SocketData>>();
+          lineSockets.set(mpk, lines.set(id, ws));
+          if (!machineSockets.has(mpk) || lines.size > LINES_MAX) ws.close(4002, "that computer went away");
+          return;
+        }
         if (ws.data.roomId === "" && !ws.data.machine) {
           ws.data.mux = muxSession((f) => void ws.send(f), dialLoopback);
           return;
@@ -717,6 +821,7 @@ export function startRelay(
         const mpk = ws.data.machine;
         if (mpk) {
           machineSockets.get(mpk)?.ws.close(4001, "replaced by a newer connection");
+          dropLines(mpk);
           machineSockets.set(mpk, { ws, since: clock() });
           for (const b of people.query("SELECT id, box, at FROM machine_boxes WHERE mpk = ? AND at >= ? ORDER BY at").all(mpk, clock() - MACHINE_BOX_TTL_MS) as MachineBox[]) {
             ws.send(JSON.stringify({ box: b }));
@@ -739,7 +844,14 @@ export function startRelay(
         const raw = typeof data === "string" ? data : new TextDecoder().decode(data);
         if (ws.data.mux) return ws.data.mux.message(raw);
         if (raw === PING) return void ws.send(PONG);
-        if (ws.data.machine) return;
+        if (ws.data.machine) return onMachineFrame(ws.data.machine, ws, raw);
+        if (ws.data.line) {
+          const { mpk, id, meter } = ws.data.line;
+          const frame = meter.takes(raw, clock()) ? frameFromApp(raw, id) : null;
+          if (frame === null) ws.close(4003, "that isn't a frame a line takes");
+          else if (lineSockets.get(mpk)?.get(id) === ws) machineSockets.get(mpk)?.ws.send(frame);
+          return;
+        }
         const db = storeFor(ws.data.roomId, false);
         let fx: Effects;
         try {
@@ -752,10 +864,18 @@ export function startRelay(
       },
       close(ws) {
         if (ws.data.mux) return ws.data.mux.close();
+        if (ws.data.line) {
+          const { mpk, id } = ws.data.line;
+          lineSockets.get(mpk)?.delete(id);
+          if (!lineSockets.get(mpk)?.size) lineSockets.delete(mpk);
+          machineSockets.get(mpk)?.ws.send(lineGone(id));
+          return;
+        }
         const mpk = ws.data.machine;
         if (mpk) {
           if (machineSockets.get(mpk)?.ws !== ws) return;
           machineSockets.delete(mpk);
+          dropLines(mpk);
           people.query("UPDATE machines SET seen_at = ? WHERE mpk = ?").run(clock(), mpk);
           return;
         }

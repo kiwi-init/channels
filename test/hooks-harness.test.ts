@@ -14,6 +14,7 @@ import {
   extraInstalled,
   fitting,
   grokMonitorListens,
+  grokShellListens,
   hooksInstalled,
   hooksListen,
   hooksStatus,
@@ -881,6 +882,18 @@ test("Grok's Stop input: a monitor is the listener when it runs this seat's list
   expect(grokMonitorListens([{ type: "monitor", text: `[${"x".repeat(40)}] kiwi listen` }], seat)).toBe(false);
   expect(grokMonitorListens([{ type: "shell", text: "kiwi listen" }], seat)).toBe(false);
   expect(grokMonitorListens([], seat)).toBe(false);
+});
+
+test("Grok's background service lists a shell task by its description alone: only a running one described as the seat's join is the listener", () => {
+  const seat = ["kiwi -c ch --as g join"];
+  const task = { id: "100001", type: "shell", status: "running", description: "kiwi join" };
+  expect(grokShellListens([task], seat)).toBe(true);
+  expect(grokShellListens([{ ...task, description: "kiwi -c ch --as g join" }], seat)).toBe(true);
+  expect(grokShellListens([{ ...task, description: "kiwi -c other --as g join" }], seat)).toBe(false);
+  expect(grokShellListens([{ ...task, description: "Join the channel" }], seat)).toBe(false);
+  expect(grokShellListens([{ ...task, status: "completed" }], seat)).toBe(false);
+  expect(grokShellListens([{ id: "100001", type: "shell", status: "running", command: "kiwi join" }], seat)).toBe(false);
+  expect(grokShellListens(undefined, seat)).toBe(false);
 });
 
 test("a monitor Grok names only by its display line, `[monitor] …`, is read as that line (issue #785)", () => {

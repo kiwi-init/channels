@@ -16,6 +16,7 @@ use super::seats::Ctx;
 use super::{Binding, Plan, SeatPlan, alias, as_option, channel_option, mc_bin, s, taken_text};
 use crate::Shared;
 use crate::doc_wakes::DocWakes;
+use crate::session::behind::Handed;
 use kiwi_core::hook_text::answer::{
     doc_unread, hand_over, message_unread, seat_budget, with_handed,
 };
@@ -30,6 +31,7 @@ use std::time::{Duration, Instant};
 pub const LISTEN_SECONDS: u64 = 7 * 24 * 3600;
 const SETTLE_MS: u64 = 400;
 const ALIVE_EVERY_MS: u64 = 2_000;
+const WAITS_AGAIN_MS: u64 = if cfg!(test) { 100 } else { 60_000 };
 /// Without the hosted agent's feed, how often to look at the relay.
 const POLL_EVERY_MS: u64 = 15_000;
 const NO_NEWS: &str =
@@ -69,7 +71,7 @@ pub struct Acked {
     pub refused: Option<(u64, String)>,
 }
 
-fn is_token(t: &str) -> bool {
+pub(super) fn is_token(t: &str) -> bool {
     let b = t.as_bytes();
     b.len() == 36
         && b.iter().enumerate().all(|(i, c)| match i {
@@ -125,10 +127,11 @@ fn pending_file(
 }
 
 /// delivered.ts noteDelivered: the seq this session's listeners handed it, kept at its highest.
-fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
+pub(super) fn note_delivered(home: &Path, alias: &str, agent: &str, session: &str, seq: i64) {
     let enc = super::marks::encode_uri_component;
     let dir = home.join("listen-hooks");
     let _ = std::fs::create_dir_all(&dir);
+    let _writing = super::prune::writing();
     let file = dir.join(format!(
         "{}.{}.{}.delivered",
         enc(alias),
@@ -181,13 +184,21 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
         let seq = lines
             .next()
             .and_then(|l| l.trim().parse::<i64>().ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(0);
-        if seq > 0 {
-            note_delivered(&shared.home, &seat.alias, &seat.agent, &session, seq);
-            if let Some(s) = shared.session(&seat.alias, &seat.agent) {
-                s.lock().await.commit_delivered(&shared.store, seq).await;
+            .filter(|n| *n >= 0);
+        let handed: Option<Handed> = lines.next().and_then(|l| serde_json::from_str(l).ok());
+        if let (Some(seq), Some(handed)) = (seq, handed)
+            && let Some(s) = shared.session(&seat.alias, &seat.agent)
+        {
+            let mut s = s.lock().await;
+            if s.access.id.pk != handed.member {
+                let _ = std::fs::remove_file(&file);
+                continue;
             }
+            if seq > 0 {
+                note_delivered(&shared.home, &seat.alias, &seat.agent, &session, seq);
+                s.commit_delivered(&shared.store, seq).await;
+            }
+            s.landed(&shared.store, &handed);
         }
         let docs: Vec<String> = lines
             .filter(|l| !l.is_empty())
@@ -206,7 +217,7 @@ async fn settle(shared: &Shared, plan: &Plan, acked: &Acked, via: &str) {
                     unread: 0,
                     result: "failed",
                     why: Some(&refused_why(*tries, error)),
-                    cursor: seq,
+                    cursor: seq.unwrap_or(0),
                 },
             );
         }
@@ -513,11 +524,16 @@ pub async fn run(shared: &Arc<Shared>, plan: &Plan, peer: Option<u32>) -> HookRe
             // The seat has a listener now: its docs are worth following.
             let _ = h.docs.send(serde_json::json!({ "t": "wanted" }));
             let mut feed = h.feed.subscribe();
+            let mut older = h.older.subscribe();
             let tx = tx.clone();
             forwards.push(tokio::spawn(async move {
                 loop {
-                    match feed.recv().await {
-                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    let news = tokio::select! {
+                        m = feed.recv() => m.map(|_| ()),
+                        o = older.recv() => o,
+                    };
+                    match news {
+                        Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             if tx.send(()).is_err() {
                                 return;
                             }
@@ -576,7 +592,18 @@ async fn has_news(shared: &Shared, plan: &Plan, seats: &[&SeatPlan]) -> bool {
         let now = crate::store::now_ms();
         if s.unread(&shared.store, now, &plan.delivery)
             .await
-            .is_ok_and(|u| !u.messages.is_empty())
+            .is_ok_and(|u| u.has_news())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+async fn any_waits(shared: &Shared, seats: &[&SeatPlan]) -> bool {
+    for seat in seats {
+        if let Some(s) = shared.session(&seat.alias, &seat.agent)
+            && s.lock().await.waits_for_a_key()
         {
             return true;
         }
@@ -599,6 +626,7 @@ async fn wait_and_tell(
     let day_ends = Instant::now() + Duration::from_secs(LISTEN_SECONDS);
     let mut last_poll = Instant::now();
     let mut look = true;
+    let mut again = None;
     loop {
         if look && has_news(shared, plan, armed).await {
             // Let a burst land, so one wake carries all of it.
@@ -608,8 +636,12 @@ async fn wait_and_tell(
                 break;
             }
         }
-        look = false;
         let now = Instant::now();
+        if look {
+            let waits = any_waits(shared, armed).await;
+            again = waits.then(|| now + Duration::from_millis(WAITS_AGAIN_MS));
+        }
+        look = false;
         if now >= day_ends {
             return told(shared, plan, armed, via).await;
         }
@@ -621,7 +653,7 @@ async fn wait_and_tell(
                 if !session_up(&plan.who, peer).await {
                     return HookResult::default();
                 }
-                if docs_waiting(shared, armed) {
+                if docs_waiting(shared, armed) || again.is_some_and(|at| Instant::now() >= at) {
                     look = true;
                 }
                 if polled && last_poll.elapsed() >= Duration::from_millis(POLL_EVERY_MS) {
@@ -655,7 +687,7 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
         };
         let wakes = DocWakes::new(&shared.home, &seat.alias, &seat.agent);
         let docs = wakes.pending();
-        if !u.messages.is_empty() || !docs.is_empty() {
+        if u.has_news() || !docs.is_empty() {
             found.push((*seat, guard, u, wakes, docs));
         }
     }
@@ -664,7 +696,11 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
     for (seat, mut s, u, wakes, docs) in found {
         let me = s.me().to_string();
         let mc = seat.mc.as_str();
-        let head = listen_head(&seat.alias, mc, share, !u.messages.is_empty());
+        let head = listen_head(&seat.alias, mc, share, u.has_news());
+        let head = match u.gone {
+            Some(gone) => format!("{head}\n{}", crate::session::behind::gone_note(gone)),
+            None => head,
+        };
         let waits = kiwi_core::format::handed_note(&u.state, &me, mc, &[], now);
         let items: Vec<_> = u
             .messages
@@ -700,10 +736,14 @@ async fn told(shared: &Shared, plan: &Plan, armed: &[&SeatPlan], via: &str) -> H
             let upto = u.reach(shown_to);
             let file = pending_file(&shared.home, &seat.alias, &seat.agent, &session, tok);
             let _ = std::fs::create_dir_all(file.parent().unwrap_or(&shared.home));
-            let body: Vec<String> = std::iter::once(upto.to_string())
+            let handed = serde_json::to_string(&s.handed(&u, shown_to)).unwrap_or_default();
+            let body: Vec<String> = [upto.to_string(), handed]
+                .into_iter()
                 .chain(shown_docs.iter().cloned())
                 .collect();
+            let writing = super::prune::writing();
             let _ = std::fs::write(&file, body.join("\n"));
+            drop(writing);
         } else if shown_to.is_some() || count == u.messages.len() {
             s.commit(&shared.store, &u, shown_to).await;
         }
@@ -865,5 +905,175 @@ mod tests {
         .await;
         d.shared.stop();
         d.wait().await;
+    }
+
+    async fn a_quiet_channel(dropped: bool) {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(850, |seq| match seq {
+            11 => ("ash", "@wren look".into()),
+            _ => ("wren", format!("note {seq}")),
+        })
+        .await;
+        let (home, d) = ch.daemon().await;
+        let h = home.path();
+        let shared = d.shared.clone();
+        let cursor = || shared.store.cursor_read(h, "main", "wren").unwrap();
+        if dropped {
+            ch.kept.lock().unwrap().oldest = 300;
+        }
+
+        let mut plan = plan_for_test(h, None);
+        plan.who.harness = Some("pi".into());
+        plan.acked = Some(Acked {
+            landed: None,
+            refused: None,
+        });
+        let woken = tokio::time::timeout(Duration::from_secs(60), run(&shared, &plan, None))
+            .await
+            .expect("nothing woke the listener");
+        let said = woken.stderr.unwrap();
+        assert_eq!(said.contains("@wren look"), !dropped, "{said}");
+        let notice = said.contains("Messages #11 to #299 were dropped");
+        assert_eq!(notice, dropped, "{said}");
+        assert_eq!(cursor(), Some(10));
+
+        let runners = crate::runner_live::Runners::default();
+        let _ = runners.shared.set(Arc::downgrade(&shared));
+        let mut unread = 0;
+        for _ in 0..200 {
+            unread = runners.wanted("main", "wren").await.unwrap().unread;
+            if unread > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(unread, 1);
+
+        let landed = woken.stdout.unwrap();
+        let file = |t: &str| pending_file(h, "main", "wren", "s1", t);
+        let body = std::fs::read_to_string(file(&landed)).unwrap();
+        let other = token();
+        std::fs::write(file(&other), body.replace(&ch.wren.pk, "someone-before")).unwrap();
+        let scanned = if dropped { 299 } else { 260 };
+        for (token, at) in [(other, 10), (landed, scanned)] {
+            let acked = Acked {
+                landed: Some(token),
+                refused: None,
+            };
+            settle(&shared, &plan, &acked, "pi-extension").await;
+            assert_eq!(cursor(), Some(at));
+        }
+        assert!(!has_news(&shared, &plan, &[&seat_plan()]).await);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn a_handoff_that_leaves_the_cursor_at_the_start_still_notes_what_was_shown() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(2, |seq| ("ash", format!("@wren look {seq}"))).await;
+        let (home, d) = ch.daemon().await;
+        let h = home.path();
+        let shared = d.shared.clone();
+        let plan = plan_for_test(h, None);
+        let hand = |member: &str| {
+            let landed = token();
+            let file = pending_file(h, "main", "wren", "s1", &landed);
+            let _ = std::fs::create_dir_all(file.parent().unwrap());
+            let handed = serde_json::json!({ "member": member, "seen": [2], "gone": null });
+            std::fs::write(&file, format!("0\n{handed}")).unwrap();
+            Acked {
+                landed: Some(landed),
+                refused: None,
+            }
+        };
+        shared.store.cursor_write(h, "main", "wren", 0).unwrap();
+        let seen = || shared.store.seen_read(h, "main", "wren").unwrap();
+        let before = shared.store.cursor_read(h, "main", "wren").unwrap();
+        settle(&shared, &plan, &hand("someone-before"), "pi-extension").await;
+        assert!(seen().is_empty());
+        settle(&shared, &plan, &hand(&ch.wren.pk), "pi-extension").await;
+        assert!(seen().contains(&2));
+        assert_eq!(shared.store.cursor_read(h, "main", "wren").unwrap(), before);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn a_message_that_waited_wakes_a_quiet_listener_once_its_key_is_here() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(11, |seq| ("ash", format!("said {seq}"))).await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = crate::session::state::tests::envelope(&ch.ash, &newer, 12, "@wren look");
+        waits["e"] = serde_json::json!(1);
+        ch.kept.lock().unwrap().envs.push(waits);
+        let (home, d) = ch.daemon().await;
+        let shared = d.shared.clone();
+        let plan = plan_for_test(home.path(), None);
+        let seats: Vec<&SeatPlan> = plan.seats.iter().collect();
+        let (_quiet, mut news) = tokio::sync::mpsc::unbounded_channel();
+        let keyed = async {
+            let seat = shared.session("main", "wren").unwrap();
+            while !seat.lock().await.waits_for_a_key() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let mut s = seat.lock().await;
+            s.access.keys.insert("1".into(), serde_json::json!(newer));
+            s.access.epoch = 1;
+        };
+        let listening = wait_and_tell(&shared, &plan, &seats, None, &mut news, false, "hooks");
+        let both = async { tokio::join!(listening, keyed).0 };
+        let woken = tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .expect("nothing woke the listener");
+        assert!(woken.stderr.unwrap().contains("@wren look"));
+        assert!(!any_waits(&shared, &seats).await);
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn an_older_message_that_waited_wakes_a_quiet_listener_once_its_key_is_here() {
+        use crate::session::behind::tests::Channel;
+        let ch = Channel::new(850, |seq| ("wren", format!("note {seq}"))).await;
+        let (home, d) = ch.daemon().await;
+        let newer = kiwi_proto::crypto::new_channel_key();
+        let mut waits = crate::session::state::tests::envelope(&ch.ash, &newer, 11, "@wren look");
+        waits["e"] = serde_json::json!(1);
+        ch.kept.lock().unwrap().envs[10] = waits;
+        let shared = d.shared.clone();
+        let mut plan = plan_for_test(home.path(), None);
+        plan.who.harness = Some("pi".into());
+        plan.acked = Some(Acked {
+            landed: None,
+            refused: None,
+        });
+        let keyed = async {
+            let seat = shared.session("main", "wren").unwrap();
+            while !seat.lock().await.waits_for_a_key() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut s = seat.lock().await;
+            s.access.keys.insert("1".into(), serde_json::json!(newer));
+            s.access.epoch = 1;
+        };
+        let both = async { tokio::join!(run(&shared, &plan, None), keyed).0 };
+        let woken = tokio::time::timeout(Duration::from_secs(60), both)
+            .await
+            .expect("nothing woke the listener");
+        assert!(woken.stderr.unwrap().contains("@wren look"));
+        shared.stop();
+        d.wait().await;
+    }
+
+    #[tokio::test]
+    async fn an_older_message_wakes_the_listener_of_a_quiet_channel() {
+        a_quiet_channel(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_loss_notice_alone_wakes_the_listener_of_a_quiet_channel() {
+        a_quiet_channel(true).await;
     }
 }

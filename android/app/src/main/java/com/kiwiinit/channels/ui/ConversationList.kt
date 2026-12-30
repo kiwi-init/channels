@@ -107,6 +107,11 @@ fun ConversationList(model: AppModel, open: (Spot) -> Unit, tasks: (String) -> U
                         Text(why, style = MaterialTheme.typography.bodyMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
                     }
                 }
+                if (model.twoLists) {
+                    item(key = "two-lists") {
+                        Text(stringResource(R.string.two_lists), style = MaterialTheme.typography.bodyMedium, color = tone.alert, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
                 if (channels.isEmpty()) item(key = "empty") { Empty(model) }
                 for (room in channels) {
                     item(key = "head-${room.code}") { ChannelHeader(room) }

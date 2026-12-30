@@ -6,9 +6,17 @@
 //! or against a scripted peer in a unit test.
 
 use crate::kind::HarnessKind;
-use crate::spec::{AgentEvent, Capabilities};
+use crate::spec::{AgentEvent, Capabilities, Said};
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Answered {
+    #[default]
+    Oldest,
+    These(Vec<usize>),
+    OldestAtLeast,
+}
 
 /// What one step of an adapter produced.
 #[derive(Debug, Default)]
@@ -16,6 +24,7 @@ pub struct Out {
     /// Lines to write to the harness's stdin, without the newline.
     pub writes: Vec<String>,
     pub events: Vec<AgentEvent>,
+    pub answered: Answered,
     /// The session can't go on: end the process.
     pub kill: bool,
     /// The harness showed a sign of life (output, a moving screen): its stall clock restarts.
@@ -45,6 +54,9 @@ pub trait Harness: Send {
     fn start(&mut self, out: &mut Out);
     /// A new message for the agent. Harnesses that take one turn at a time queue it.
     fn send(&mut self, text: &str, out: &mut Out);
+    fn say(&mut self, said: &Said, out: &mut Out) {
+        self.send(&said.text, out);
+    }
     /// Asks the running turn to stop. Returns false if this harness can't.
     fn interrupt(&mut self, out: &mut Out) -> bool;
     /// One line the harness wrote to stdout.
@@ -65,14 +77,14 @@ pub trait Harness: Send {
 /// Same as `Turns` in `src/headless/turns.ts`.
 #[derive(Debug, Default)]
 pub struct Turns {
-    queue: VecDeque<String>,
+    queue: VecDeque<Said>,
     busy: bool,
     ready: bool,
 }
 
 impl Turns {
-    pub fn push(&mut self, text: &str) {
-        self.queue.push_back(text.to_owned());
+    pub fn push(&mut self, said: impl Into<Said>) {
+        self.queue.push_back(said.into());
     }
     pub fn ready(&mut self) {
         self.ready = true;
@@ -80,17 +92,20 @@ impl Turns {
     pub fn ended(&mut self) {
         self.busy = false;
     }
+    pub fn waiting(&self) -> bool {
+        !self.queue.is_empty()
+    }
     pub fn busy(&self) -> bool {
         self.busy
     }
     /// The next prompt to run, if the harness can take one now.
-    pub fn take(&mut self) -> Option<String> {
+    pub fn take(&mut self) -> Option<Said> {
         if !self.ready || self.busy {
             return None;
         }
-        let text = self.queue.pop_front()?;
+        let said = self.queue.pop_front()?;
         self.busy = true;
-        Some(text)
+        Some(said)
     }
 }
 
@@ -175,10 +190,10 @@ mod tests {
         t.push("b");
         assert_eq!(t.take(), None);
         t.ready();
-        assert_eq!(t.take().as_deref(), Some("a"));
+        assert_eq!(t.take(), Some("a".into()));
         assert_eq!(t.take(), None);
         t.ended();
-        assert_eq!(t.take().as_deref(), Some("b"));
+        assert_eq!(t.take(), Some("b".into()));
         t.ended();
         assert_eq!(t.take(), None);
     }

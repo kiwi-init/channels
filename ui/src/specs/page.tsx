@@ -3,6 +3,7 @@ import "~/styles/specs.css"
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 
+import { replyNextTo } from "~/chat/reply-next"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
@@ -11,17 +12,14 @@ import { MoreButton } from "~/kit/more-button"
 import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
 import type { Channel, Spec } from "~/model"
-import { type SpecPart, useAct, useNav } from "~/nav"
+import { type SpecPart, useAct, useNav, useOpenToType } from "~/nav"
 import { nickname, Shown } from "~/names"
 import { SpecMark } from "~/specs/card"
 import { cancelConfirm, openTasks, withTasks } from "~/specs/cancel"
-import { CommentBox } from "~/specs/comment-box"
 import { SpecDiff, SpecDoc } from "~/specs/doc"
-import { ForkFromHere } from "~/specs/fork"
 import { Inline } from "~/specs/inline"
 import { Boxes, Progress } from "~/specs/progress"
-import { chatOf, freeCount, mirrorOf, stageLine, tasksOf } from "~/specs/read"
-import { Talk } from "~/specs/talk"
+import { freeCount, mirrorOf, stageLine, tasksOf } from "~/specs/read"
 import {
   holdSpecAction,
   holdSpecDelete,
@@ -38,9 +36,9 @@ import {
 } from "~/v2/spec-holds"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 
-type More = "chat" | "work" | "text"
+type More = "work" | "text"
 
-const MORE_OF: Record<SpecPart, More | null> = { spec: null, inside: "chat", result: "work" }
+const MORE_OF: Record<SpecPart, More | null> = { spec: null, inside: "work", result: "work" }
 
 const writerOf = (spec: Spec): string => (spec.changed ? spec.edited.by : (spec.editors[0] ?? spec.edited.by))
 
@@ -105,7 +103,6 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
   const shown = tactile ? liveSpec(spec, saved?.text ?? null, hold?.meta.kind ?? null) : spec
   const line = stageLine(channel, shown)
   const mirror = mirrorOf(wordsRaw(shown.text))
-  const talk = chatOf(channel, spec).length
   const work = tasksOf(channel, spec).filter((task) => !task.cancelled)
   const done = work.filter((task) => task.status === "done").length
   const markPop = useSpecPulse(hold?.meta.kind ?? shown.stage)
@@ -145,7 +142,6 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
               {t("specs.page.edit")}
             </button>
           )}
-          <ForkFromHere channel={channel} spec={spec} />
           <SpecMenu channel={channel} spec={spec} onEdit={edit} tactile={tactile} stillHere={() => here.current === spec.ask} held={!!activeHold} />
         </span>
       </header>
@@ -172,7 +168,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
       )}
 
       <blockquote className="mirror-words">
-        <Shown value={spec.words} />
+        {spec.words !== null && <Shown value={spec.words} />}
         <cite>
           {t("specs.page.asked.by", { who: nickname(channel, spec.by), when: ago(spec.at) })}
           {spec.approved && !spec.changed && ` · ${t("specs.page.approved.by", { who: nickname(channel, spec.approved.by), when: ago(spec.approved.at) })}`}
@@ -202,10 +198,6 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
       )}
 
       <nav className="spec-links" aria-label={t("specs.mirror.more")}>
-        <button type="button" aria-expanded={more === "chat"} onClick={() => toggle("chat")}>
-          {t("specs.page.inside")}
-          {talk > 0 && <span className="num">{talk}</span>}
-        </button>
         {work.length > 0 && (
           <button type="button" aria-expanded={more === "work"} onClick={() => toggle("work")}>
             {t("specs.inside.work")}
@@ -227,16 +219,7 @@ export function SpecPage({ channel, spec, tactile }: { channel: Channel; spec: S
 
       {more && (
         <div className={cx("spec-more", `is-${more}`)}>
-          {more === "chat" ? (
-            <>
-              <Talk channel={channel} spec={spec} />
-              {!spec.result && <CommentBox channel={channel} spec={spec} placeholder={t("specs.chat.placeholder")} />}
-            </>
-          ) : more === "work" ? (
-            <Progress channel={channel} spec={spec} bare />
-          ) : (
-            <SpecDoc channel={channel} spec={shown} editing={editing} onEditing={setEditing} onSave={onSave} />
-          )}
+          {more === "work" ? <Progress channel={channel} spec={spec} bare /> : <SpecDoc channel={channel} spec={shown} editing={editing} onEditing={setEditing} onSave={onSave} />}
         </div>
       )}
     </div>
@@ -348,12 +331,16 @@ function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel
 
 function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel; spec: Spec; onChanges: () => void; tactile?: boolean; hold?: SpecHold | null }) {
   const { actions } = useAct()
-  const [say, setSay] = useState<"off" | "back" | null>(null)
+  const openToType = useOpenToType()
+  const [say, setSay] = useState<"back" | null>(null)
   const [note, setNote] = useState("")
   const [showDiff, setShowDiff] = useState(true)
   const free = freeCount(channel)
   const judge = !!spec.canJudge
-  const writer = nickname(channel, writerOf(spec))
+  const askChange = () => {
+    replyNextTo(channel.code, spec.ask)
+    openToType(channel.code, { kind: "room", room: "general" })
+  }
   const runApprove = () => {
     if (tactile) {
       holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
@@ -399,7 +386,7 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
     </button>
   )
   const off = (
-    <button type="button" className="btn is-quiet" aria-expanded={say === "off"} onClick={() => setSay(say === "off" ? null : "off")}>
+    <button type="button" className="btn is-quiet" onClick={askChange}>
       {t("specs.mirror.off")}
     </button>
   )
@@ -495,11 +482,6 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
       {tactile && spec.changed && spec.approved && showDiff && (
         <div className="v2-spec-gate-diff">
           <SpecDiff before={wordsPlain(spec.approved.text, channel.nicknames)} after={wordsPlain(spec.text, channel.nicknames)} />
-        </div>
-      )}
-      {say === "off" && (
-        <div className="spec-gate-say">
-          <CommentBox channel={channel} spec={spec} autoFocus placeholder={t("specs.mirror.off.placeholder", { who: writer })} onSent={() => setSay(null)} />
         </div>
       )}
       {say === "back" && (

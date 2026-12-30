@@ -6,12 +6,13 @@ import WebKit
 enum EngineError: LocalizedError {
     case missing
     case refused(String)
+    case sent(String)
     case garbled
 
     var errorDescription: String? {
         switch self {
         case .missing: spoken("The app is missing its engine. Reinstall Channels.")
-        case .refused(let why): why
+        case .refused(let why), .sent(let why): why
         case .garbled: spoken("The engine answered something this app can't read.")
         }
     }
@@ -23,6 +24,7 @@ enum Push {
     case gone(String)
     case log(String)
     case removed(String)
+    case twoLists(Bool)
     case kept(String, Data)
 }
 
@@ -74,7 +76,10 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard let text = raw as? String, let data = text.data(using: .utf8),
             let reply = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { throw EngineError.garbled }
-        guard reply["ok"] as? Bool == true else { throw EngineError.refused(reply["error"] as? String ?? spoken("Something went wrong.")) }
+        guard reply["ok"] as? Bool == true else {
+            let why = reply["error"] as? String ?? spoken("Something went wrong.")
+            throw reply["sent"] as? Bool == true ? EngineError.sent(why) : EngineError.refused(why)
+        }
         return try JSONSerialization.data(withJSONObject: reply["value"] ?? NSNull(), options: .fragmentsAllowed)
     }
 
@@ -157,6 +162,8 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             Task { await fetchForEngine(id, url, body) }
         case "removed":
             onPush(.removed(object["by"] as? String ?? spoken("another device")))
+        case "twoLists":
+            onPush(.twoLists(object["on"] as? Bool ?? false))
         case "kept":
             guard let code = object["code"] as? String, let sealed = object["sealed"], let blob = try? JSONSerialization.data(withJSONObject: sealed) else {
                 return dropped("a kept push without a code or sealed view")

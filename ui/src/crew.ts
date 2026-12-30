@@ -11,6 +11,7 @@ function homeState(state: AgentState): HomeAgent["state"] {
     case "working":
     case "waiting":
     case "deaf":
+    case "stopped":
       return state.kind
     case "ended":
     case "off":
@@ -18,6 +19,7 @@ function homeState(state: AgentState): HomeAgent["state"] {
     case "starting":
     case "unarmed":
     case "limit":
+    case "command":
     case "unsure":
     case "listening":
     case "asleep":
@@ -27,7 +29,7 @@ function homeState(state: AgentState): HomeAgent["state"] {
   }
 }
 
-export function crewOf(c: Pick<Channel, "lead" | "people" | "nicknames" | "facts" | "turns">): Crew {
+export function crewOf(c: Pick<Channel, "lead" | "people" | "nicknames" | "facts">): Crew {
   const lead = c.lead ?? null
   return {
     lead,

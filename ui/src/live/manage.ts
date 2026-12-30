@@ -8,11 +8,11 @@ import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
-import { memberName } from "@kiwi/app/format.ts"
 import { removeComputer } from "@kiwi/app/computers.ts"
 import { loadMember } from "@kiwi/channel/store.ts"
 import { inviteLine } from "@kiwi/app/join-line.ts"
@@ -22,11 +22,11 @@ import { appCan } from "~/live/app-can"
 import type { Actions, JoinChoice, Powers } from "~/model"
 import { BRANCH_PREFIX_RE, isLanding, MAX_QUIET_MINUTES, POWERS, quietMinutes, ROOM_ID_RE } from "@kiwi/core/protocol.ts"
 import { newRoomId, sponsorsAgent } from "@kiwi/core/state.ts"
-import { forkName } from "@kiwi/core/fork.ts"
 import { cleanRoomName, roomProblem, roomsAfter } from "@kiwi/app/rooms.ts"
 import { roomProblemWords } from "~/live/room-problem"
 import { SENT } from "~/sent"
 import { revokedComputer } from "@kiwi/app/forgotten-computers.ts"
+import { nameIn } from "~/live/map"
 import { forgottenComputer } from "@kiwi/core/client/requests.ts"
 import { checkpointAskFor } from "@kiwi/core/state/checkpoint-asks.ts"
 import { handEvent, standbyEvent } from "@kiwi/core/duty.ts"
@@ -90,7 +90,10 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 }
 
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
-  const { run } = agentManager(code, name)
+  const { m } = agentManager(code, name)
+  await retireRole(code, m.pk)
+  const { run, m: now } = agentManager(code, name)
+  if (now.pk !== m.pk) throw new Error(t("live.run.not.member", { name }))
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
 }
 
@@ -120,13 +123,15 @@ export async function removeMember(code: string, name: string): Promise<void> {
   const run = plainly(() => need(code))
   if (!run.isOwner && !sponsorsAgent(run.state.members, run.me, name)) throw new Plain(t("live.manage.remove.owner.only"))
   const m = plainly(() => memberOf(run, name))
+  await retireRole(code, m.pk)
   const held = heldBy(run.state, name)
+  const called = nameIn(run.state, name)
   const lead = run.state.lead && run.state.lead !== name ? [run.state.lead] : undefined
   if (held.length) await run.send(handBackText(run.state, name, "removed", held), lead ? { to: lead } : {})
   const renewed = run.isOwner ? await run.ch.remove(m.pk).then(() => true, removeRefused) : await event(run, `removed ${name}`, { op: "member.gone", member: m.name, pk: m.pk }).then(() => true)
   await run.refreshRoster()
-  if (renewed) announce(t("live.manage.removed", { name: m.display || name }))
-  else announce(t("live.manage.removed.key.later", { name: m.display || name }), "error")
+  if (renewed) announce(t("live.manage.removed", { name: called }))
+  else announce(t("live.manage.removed.key.later", { name: called }), "error")
 }
 
 export const removeMemberSaying = (code: string, name: string): Promise<void> => removeMember(code, name).catch((err: unknown) => failedToast(t("live.actions.remove.member.failed", { name }), err))
@@ -230,7 +235,7 @@ export async function setTapToAnswer(code: string, on: boolean): Promise<void> {
 }
 
 export async function setMainLeadOnly(code: string, on: boolean): Promise<void> {
-  await event(owner(code), on ? "the main chat is for the coordinator and people" : "every agent posts in the main chat again", { op: "main.lead.set", on })
+  await event(owner(code), on ? "the orchestrator's chat is for it and people" : "every agent posts in the orchestrator's chat again", { op: "main.lead.set", on })
 }
 
 export async function askCheckpoints(code: string, running: readonly string[]): Promise<void> {
@@ -323,17 +328,6 @@ export async function addRoom(code: string, typed: string, members?: string[]): 
   return room.id
 }
 
-export async function addForkRoom(code: string, from: string, at: number): Promise<{ id: string; name: string }> {
-  const run = plainly(() => setup(code))
-  const source = run.state.rooms.get(from)
-  if (!source) throw new Plain(t("live.fork.no.room"))
-  const room = { id: newRoomId(), name: forkName(run.state.rooms.values(), source.name) }
-  const since = await event(run, `forked #${source.name}`, { op: "room.create", ...room, forkedFrom: { room: from, at } })
-  await roomFolded(() => openedRun(code), room)
-  if (run.isOwner) await run.ch.setRooms({ list: roomsAfter(open(openedRun(code)?.state.rooms.values() ?? run.state.rooms.values()), room), since })
-  return room
-}
-
 export async function renameRoom(code: string, id: string, typed: string): Promise<void> {
   const run = setup(code)
   if (!run.state.rooms.has(id)) throw new Error(t("live.manage.room.missing"))
@@ -383,7 +377,7 @@ export const exportHistory: Actions["exportHistory"] = async (code, kind) => {
   const state = await checkedState(history, run.foldFrom, () => run.ch.snapshot().catch(() => null), run.state)
   const at = new Date()
   const title = openedChannel(code)?.title
-  const text = kind === "log" ? log.text : transcript({ title, log, state, nameOf: (from) => memberName(state.members.get(from), from), at })
+  const text = kind === "log" ? log.text : transcript({ title, log, state, nameOf: (from) => nameIn(state, from), at })
   const name = logFileName(title, at, kind)
   if (b) {
     const saved = await b.saveFile(name, text)

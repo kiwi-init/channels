@@ -7,7 +7,7 @@ import { loadJson, loadSummary, memberLoad, showsLoad } from "./load.ts";
 import { inlineText, runsLine, type Runs } from "./membership.ts";
 import { snapshotLines } from "./task-snapshot.ts";
 import { fileMarker, GENERAL_ROOM, ignored, imageMarker, isRunning, powerChange, unarmedAlert } from "./protocol.ts";
-import type { Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
+import type { Activity, Card, GithubNote, Message, OldTaskState, Reach, TaskState, Trust, Unarmed } from "./protocol.ts";
 import { describeScopes, presetOf, readScopes, SCOPE_LABELS, type Scope } from "./scopes.ts";
 import { rootOf, sentTo } from "./room-rules.ts";
 import {
@@ -17,6 +17,7 @@ import {
   fullyTrusted,
   handedTo,
   heldBy,
+  askWords,
   holdsWork,
   askedOfPeopleByOthers,
   humanOf,
@@ -34,13 +35,15 @@ import {
   type ReviewRound,
   type Task,
 } from "./state.ts";
+import { endWords } from "./finished.ts";
 import { evidenceOf, prLines, refText, stageOf, stageText } from "./stage.ts";
-import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf } from "./state/specs.ts";
+import { changedSinceApproval, changedAfterApproval, freeAgents, specOfComment, specPlanner, specStage, specTitleOf, type Reaches } from "./state/specs.ts";
 import { commentsLine, commentsWaiting, specLine } from "./spec-lines.ts";
 import { landingWaits, reviewStillRequired, rulesText } from "./prs.ts";
 import { currentStep, holdOf, spanText, stepById, stepMove, timedOf, type LandingStep, type StepEdit } from "./steps.ts";
 import { artifactWords, runSight } from "./state/landing-steps.ts";
 import { resetLine } from "./state/reset.ts";
+import { requestLines, taskWords } from "./request.ts";
 import { sayEvent, type EventKey, type EventSay } from "./event-words.ts";
 import { moverOf, moverTag, moverText } from "./mover.ts";
 import { agentJson, agentStates, unplacedLine, unplacedTasks, waitingText } from "./agent-state.ts";
@@ -178,6 +181,7 @@ export function describeEvent(m: Message, state?: ChannelState, nameOf: (handle:
     case "doc.open":
       return say("doc.open", { thread: inlineText(ev.thread, 60) });
     case "turn":
+      if (ev.ok === false) return say("turn.failed", { session: ev.session.slice(0, 8) });
       return ev.commit ? say("turn", { session: ev.session.slice(0, 8), commit: ev.commit.slice(0, 7) }) : say("turn.nocommit", { session: ev.session.slice(0, 8) });
     case "room.rename": {
       // Rooms are named by id in the event; say which one it was, by its name now if it has another.
@@ -438,10 +442,11 @@ export function messageHead(m: Message, trust?: Trust, state?: ChannelState, me?
   const kind = m.step ? " [step]" : m.stepReply ? ` [step: ${m.stepReply.outcome}]` : m.esc ? " [escalation]" : m.kind === "msg" ? "" : ` [${inlineText(m.kind, 20)}]`;
   const spec = m.kind === "event" || !state ? undefined : specOfComment(state, m.seq);
   const replyTo = m.re?.length ? ` re #${m.re.map((n) => Number(n) || 0).join(",#")}` : "";
-  const re = spec ? ` comment on #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
+  const re = spec ? ` about #${spec.ask}'s spec${m.re?.length === 1 && m.re[0] === spec.ask ? "" : replyTo}` : replyTo;
   // Which room, once there's more than one: every chat line then says it, general included.
   const roomId = m.kind === "event" ? undefined : (state?.roomOf.get(m.seq) ?? m.room ?? GENERAL_ROOM);
-  const room = roomId && state && state.rooms.size > 1 ? ` [#${inlineText(state.rooms.get(roomId)?.name ?? roomId, 40)}]` : "";
+  const shownRoom = (id: string) => (state?.rooms.get(id)?.spec === undefined ? id : GENERAL_ROOM);
+  const room = roomId && state && [...state.rooms.values()].filter((r) => r.spec === undefined).length > 1 ? ` [#${inlineText(state.rooms.get(shownRoom(roomId))?.name ?? roomId, 40)}]` : "";
   // Where it sits, unless main: [T7] for a task's thread, [direct] for a direct thread.
   const place = state?.placeOf.get(m.seq);
   const at = place?.kind === "task" ? ` [${taskId(place.task)}]` : place?.kind === "dm" ? " [direct]" : "";
@@ -526,7 +531,8 @@ function takeSpec(m: Message, state?: ChannelState, me?: string): string {
   const spec = state.specs.get(ev.ask);
   const seat = state.members.get(me);
   if (!spec || !seat || isPerson(seat) || specStage(state, spec) !== "queued" || changedSinceApproval(spec) || specPlanner(state, ev.ask)) return "";
-  return state.lead === me || freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
+  if (state.lead === me) return `; that's the go-ahead, so get its agents working now: kiwi spec start ${ev.ask}`;
+  return freeAgents(state).includes(me) ? `; it waits for an agent, so take it now: kiwi spec start ${ev.ask}` : "";
 }
 
 function stepName(state: ChannelState | undefined, task: number, id: string): string {
@@ -638,15 +644,16 @@ export function reviewRuleWarning(state: ChannelState, check: string): string | 
     : null;
 }
 
-export function askLine(head: Frozen<AskHead> | null): string {
+export function askLine(state: Pick<ChannelState, "rooms" | "members">, head: Frozen<AskHead> | null, me: string | undefined): string {
   if (!head) return "unfiled (no person's message holds these)";
-  const words = inlineText(head.words, head.goal ? 60 : 120);
-  const said = `#${head.id} ${inlineText(head.by, 40)}: ${words ? `“${words}”` : "(no text)"}`;
+  const kept = askWords(state, head, me);
+  const words = inlineText(kept ?? "", head.goal ? 60 : 120);
+  const said = `#${head.id} ${inlineText(head.by, 40)}: ${kept === null ? "(words not shown)" : words ? `“${words}”` : "(no text)"}`;
   return head.goal ? `${inlineText(head.goal, 80)} (from ${said})` : said;
 }
 
-function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, indent: string, now?: number): string[] {
-  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(g.head)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
+function groupedLines(state: ChannelState, tasks: Frozen<Task[]>, me: string | undefined, indent: string, now?: number): string[] {
+  return askGroups(state, tasks).flatMap((g) => [`${indent}${askLine(state, g.head, me)}`, ...g.tasks.map((t) => `${indent}${taskLine(state, t, now)}`)]);
 }
 
 /** `build.cmd = cargo test  (win, 2h ago, 5h left)`. A value with several lines keeps its tail marked. */
@@ -667,9 +674,28 @@ export function presenceAnswers(on: { client: string; reach?: Reach; wake?: stri
   return on.client !== "daemon" || on.reach !== "unreachable" || (isWakeVia(on.wake) && !wakesInSession(on.wake));
 }
 
-export function presenceWords(on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed }, now = Date.now()): string {
+export function reachesOf(online: ReadonlyMap<string, Parameters<typeof presenceAnswers>[0]>): Reaches | undefined {
+  if (!online.size) return undefined;
+  return (name) => {
+    const on = online.get(name);
+    return !!on && presenceAnswers(on);
+  };
+}
+
+const RUNNING_WORDS: Record<Activity["state"], string> = { working: "working; reads its messages when this turn ends", waiting: "waiting for a person", idle: "idle", unknown: "activity unknown" };
+
+export function presenceWords(
+  on: { client: string; reach?: Reach; readAt?: number; wake?: string; unarmed?: Unarmed; untaken?: Unarmed; activity?: Pick<Activity, "state" | "limit" | "tool"> },
+  now = Date.now(),
+): string {
   if (on.client !== "daemon") return `online (${inlineText(on.client, 40)})`;
-  const wake = isWakeVia(on.wake) ? `wakes via ${wakeWords(on.wake)}` : on.reach === "running" ? "working; reads its messages when this turn ends" : "can't be woken";
+  const wake = on.activity?.limit
+    ? `blocked: ${inlineText(on.activity.limit, 300)}`
+    : isWakeVia(on.wake)
+      ? `wakes via ${wakeWords(on.wake)}`
+      : on.reach === "running"
+        ? RUNNING_WORDS[on.activity?.state ?? "unknown"] + (on.activity?.state === "idle" && on.activity.tool ? `; ${inlineText(on.activity.tool, 60)}` : "")
+        : "can't be woken";
   const alert = unarmedAlert(on.unarmed, now);
   const unarmed = alert ? ` · listener not armed for ${ago(on.unarmed?.since ?? now, now).replace(/ ago$/, "")}: ${inlineText(alert, 200)}` : "";
   const untaken = on.untaken ? ` · wake not taken for ${ago(on.untaken.since, now).replace(/ ago$/, "")}: ${inlineText(on.untaken.why, 300)}` : "";
@@ -681,7 +707,7 @@ export interface Snapshot {
   check: string;
   me: string;
   state: ChannelState;
-  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia }>;
+  online: Map<string, { client: string; role?: string; reach?: Reach; readAt?: number; wake?: WakeVia; activity?: Pick<Activity, "state" | "limit" | "tool"> }>;
   localSeatNotes?: ReadonlyMap<string, string>;
   unread: number;
   now?: number;
@@ -718,7 +744,7 @@ export function formatRooms(state: ChannelState, me: string): string {
   const count = new Map<string, number>();
   for (const id of state.roomOf.values()) count.set(id, (count.get(id) ?? 0) + 1);
   return [...state.rooms.values()]
-    .filter((r) => !r.dm && !r.self && sentTo(r, me, state.members))
+    .filter((r) => !r.dm && !r.self && r.spec === undefined && sentTo(r, me, state.members))
     .map((r) => `#${inlineText(r.name, 40)} (id ${r.id})${r.members ? ` · members only: ${r.members.map((m) => m.name).join(", ")}` : ""} · ${count.get(r.id) ?? 0} messages`)
     .join("\n");
 }
@@ -769,6 +795,8 @@ export function leadLine(state: ChannelState, me: string): string | null {
   if (lead === me && away) return `you are the lead on duty, standing in for ${away}: ${LEAD_DUTIES}`;
   if (lead === me) return `you are the lead: ${LEAD_DUTIES}`;
   const home = away ? `lead on duty: ${lead} (the channel's own lead, ${away}, is off duty)` : `lead: ${lead}`;
+  const end = endWords(state, lead);
+  if (end) return `${home} · ${end}. No lead is running until a person starts it again`;
   return `${home}, who keeps the board. Talk to people directly; mention ${lead} for anything nobody owns`;
 }
 
@@ -872,7 +900,8 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     const m = state.members.get(name);
     const on = online.get(name);
     const local = localSeatNotes?.get(name);
-    const where = on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
+    const end = endWords(state, name);
+    const where = end ? end : on ? presenceWords(on, now) : local ? `not listening on this computer · ${inlineText(local, 200)}` : m ? `last seen ${ago(m.lastSeen, now)}` : "online";
     const role = m?.persona ? `${inlineText(m.persona.name, 40)} (${ROLE_LABEL[m.persona.role]})` : "";
     const key = all && m?.pk ? ` · key ${m.pk.slice(0, 8)}` : "";
     const kind =
@@ -886,7 +915,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     // How busy they are, so work goes to whoever's free (people only when they hold tasks).
     const load = memberLoad(state, name);
     const waiting = waitingText(agentOf.get(name) ?? { name, state: "idle" });
-    const loadParts = [...(showsLoad(m, load) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
+    const loadParts = [...(showsLoad(m, load) && !(end && load.level === "free" && !load.waiting.length) ? [loadSummary(load)] : []), ...(waiting ? [waiting] : [])];
     if (loadParts.length) out.push(`      ${loadParts.join(" · ")}`);
     const reset = resetLine(state, name);
     if (reset) out.push(`      ${reset}`);
@@ -925,13 +954,20 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
     out.push("", `your unanswered questions (${mine.length}):`);
     for (const a of mine) out.push(`  #${a.seq} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
   }
+  const listed = new Set([...handed.map((h) => h.ask), ...toMe, ...others, ...mine].map((a) => a.seq));
+  const between = state.lead === me ? state.openAsks.filter((a) => !listed.has(a.seq)) : [];
+  if (between.length) {
+    out.push("", `other open questions (${between.length}), as you are the lead — read one with: kiwi show N`);
+    for (const a of between) out.push(`  #${a.seq} ${a.from} → ${a.to?.join(",") ?? "all"}: ${inlineText(a.body, 140)}`);
+  }
 
   const specs = [...state.specs.values()].filter((sp) => !sp.result).sort((a, b) => a.ask - b.ask);
   if (specs.length) {
     out.push("", `specs (${specs.length} open) — read one with: kiwi spec show N`);
     const waiting = new Map(commentsWaiting(state, me).map((w) => [w.spec.ask, w.seqs]));
+    const reaches = reachesOf(online);
     for (const sp of specs) {
-      out.push(`  ${specLine(state, sp)}`);
+      out.push(`  ${specLine(state, sp, reaches)}`);
       const seqs = waiting.get(sp.ask);
       if (seqs) out.push(`    ${commentsLine(sp.ask, seqs)}`);
     }
@@ -946,7 +982,7 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   if (!active.length) out.push('  none — add one with: kiwi task add "…" --ask N');
   const order = ["doing", "review", "landing", "todo"];
   active.sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.id - b.id);
-  out.push(...groupedLines(state, active, "  ", now));
+  out.push(...groupedLines(state, active, me, "  ", now));
   if (state.leases.size) {
     out.push("", "leases:");
     for (const l of [...state.leases.values()].sort((a, b) => a.name.localeCompare(b.name))) out.push(`  ${leaseLine(l, me, now)}`);
@@ -966,13 +1002,13 @@ export function formatStatus({ alias, check, me, state, online, localSeatNotes, 
   return out.join("\n");
 }
 
-export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number } = {}): string {
+export function formatTasks(state: ChannelState, check: string, opts: { all?: boolean; owner?: string; now?: number; me?: string } = {}): string {
   let tasks = [...state.tasks.values()];
   if (!opts.all) tasks = tasks.filter((t) => t.state !== "done" && !t.archived);
   if (opts.owner) tasks = tasks.filter((t) => t.owner === opts.owner);
   const warning = reviewRuleWarning(state, check);
   if (!tasks.length) return warning ? `${warning}\nno tasks` : "no tasks";
-  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, "", opts.now)].join("\n");
+  return [...(warning ? [warning] : []), ...groupedLines(state, tasks, opts.me, "", opts.now)].join("\n");
 }
 
 export function roundTag(t: Frozen<Task> | undefined, seq: number, named: number | undefined, say: EventSay = sayEvent): string {
@@ -1002,7 +1038,7 @@ export function reviewBody(m: Message): string | null {
 }
 
 /** One task in full. `_state` is kept so callers needn't change (it used to resolve dependencies). */
-export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = []): string {
+export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(), messages: readonly Message[] = [], me?: string): string {
   const out = [
     `${taskId(t.id)} ${inlineText(t.title, 200)}`,
     `  status: ${statusWord(statusOf(state, t))} (${stateWord(t.state)})${t.owner ? ` · owner: ${inlineText(t.owner, 40)}` : t.leftBy ? ` · unassigned: ${inlineText(t.leftBy, 40)} left the channel` : " · unassigned"} · created by ${inlineText(t.createdBy, 40)} ${ago(t.createdAt, now)}`,
@@ -1017,7 +1053,8 @@ export function formatTask(state: ChannelState, t: Frozen<Task>, now = Date.now(
   if (stage.pr) out.push(...prLines(state, stage.pr));
   const evidence = evidenceOf(state, t, messages);
   if (evidence.length) out.push(`  evidence: ${evidence.map((r) => refText(state, r)).join(" · ")}`);
-  out.push(`  ask: ${askLine(t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null)}`);
+  out.push(`  ask: ${askLine(state, t.ask !== undefined ? (state.askHeads.get(t.ask) ?? null) : null, me)}`);
+  if (me) out.push(...requestLines(taskWords(state, t, me, messages), state, me, now, "kiwi"));
   if (t.from !== undefined) out.push(`  from ${taskId(t.from)}${state.tasks.get(t.from) ? `: ${inlineText(state.tasks.get(t.from)!.title, 120)}` : ""}`);
   const followUps = [...state.tasks.values()].filter((x) => x.from === t.id).map((x) => taskId(x.id));
   if (followUps.length) out.push(`  follow-ups: ${followUps.join(", ")}`);

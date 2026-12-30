@@ -1,5 +1,8 @@
+import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
+import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
+import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import type { Kit, KitState } from "@kiwi/core/kits.ts"
 import type { TextFont } from "@kiwi/app/theme.ts"
@@ -16,7 +19,7 @@ import type { PipeIn } from "@kiwi/core/doc/held-pipe.ts"
 import type { DocLine, DocLines } from "@kiwi/channel/kept.ts"
 import type { DocBlockRef, GithubNote, Step, StepReply, Unarmed } from "@kiwi/core/protocol.ts"
 import type { CheckpointDaily } from "@kiwi/core/checkpoint-schedule.ts"
-import type { DocEvent } from "../../desktop/src/bridge.ts"
+import type { DocEvent, StartOverView } from "../../desktop/src/bridge.ts"
 
 export type Harness = "claude" | "codex" | "opencode" | "gemini" | "cursor" | "grok" | "kimi" | "mimo" | "pi" | "grok-bot" | "zcode" | "agy" | "mcode" | "other"
 
@@ -32,6 +35,7 @@ export type Color = (typeof COLORS)[number]
 
 export interface Activity {
   state: CoreActivity["state"]
+  command?: CoreActivity["command"]
   tool?: string
   since?: number
   context?: { used: number; window?: number }
@@ -60,6 +64,7 @@ export interface Person {
   name: string
   kind: Kind
   display?: string
+  called?: string
   role?: string
   duty?: "on" | "off" | "standby"
   standby?: boolean
@@ -161,9 +166,12 @@ export interface ReviewRound {
   by: string
   judge?: string
   at: number
+  commit?: string
   result: "open" | "approved" | "rejected" | "withdrawn"
   summary?: Words
 }
+
+export type SeenRound = Pick<ReviewRound, "n" | "commit">
 
 export type TaskMove =
   | "created"
@@ -269,7 +277,7 @@ interface SpecMark {
 export interface Spec {
   ask: number
   title: Words
-  words: Words
+  words: Words | null
   by: string
   at: number
   text: Words
@@ -283,12 +291,10 @@ export interface Spec {
   changed?: true
   result?: SpecMark & { verdict: "accepted" | "dropped"; note?: Words; auto?: true }
   backs: (SpecMark & { note: Words })[]
-  comments: number[]
   tasks: number[]
   planner?: string
   queue?: number
   canJudge?: true
-  room?: string
 }
 
 export interface SpecAsk {
@@ -300,7 +306,7 @@ export interface SpecAsk {
 }
 
 type TaskGroupHead =
-  | { kind: "ask"; id: number; by: string; words: string; goal?: string; mayName: boolean }
+  | { kind: "ask"; id: number; by: string; words: string | null; goal?: string; mayName: boolean }
   | { kind: "unfiled" }
   | { kind: "next"; name?: string }
   | { kind: "release"; tag: string; at: number }
@@ -326,19 +332,9 @@ export interface Room {
   unread: number
   mentions: number
   seen?: number
+  fresh?: readonly number[]
   members?: string[]
   muted?: true
-  forkedFrom?: { room: string; at: number }
-}
-
-export interface ForkAsk {
-  from: string
-  at: number
-  commit: string
-  folder: string
-  harness: SpawnHarness
-  model?: string
-  effort?: string
 }
 
 export interface OlderHit {
@@ -360,6 +356,7 @@ export interface Direct {
   unread: number
   last: number
   seen?: number
+  asideSeen?: number
   membersOnly?: true
   doc?: string
 }
@@ -431,8 +428,19 @@ export interface ThreadItem {
   people: string[]
 }
 
+export type LocalCopy = { state: "waiting" | "refused" | "unknown" | "published"; why?: string }
+
+export interface Local {
+  id: string
+  copy: LocalCopy
+  mine?: true
+  held?: true
+  unheard?: string
+}
+
 export interface Message {
   seq: number
+  local?: Local
   from: string
   at: number
   text: Words
@@ -444,8 +452,6 @@ export interface Message {
   replyTo?: number
   inThread?: number
   side?: true
-  onSpec?: number
-  specLine?: true
   thread?: { replies: number; last: number; people: string[] }
   task?: number
   prs?: PullRequest[]
@@ -461,6 +467,7 @@ export interface Message {
   failed?: string
   mentionsYou?: boolean
   leftOut?: string
+  aside?: string
   forged?: true
   fromDoc?: true
   receipt?: string
@@ -503,7 +510,7 @@ export interface QuestionAsk {
   irreversible?: true
   options: Words[]
   holds: number[]
-  heads?: readonly ({ readonly id: number; readonly by: string; readonly words: string } | undefined)[]
+  heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
   typed?: { text: Words; by: string; at: number; seq: number }
@@ -591,7 +598,7 @@ export type HomeAct =
   | { kind: "options"; options: { shown: string; answer: string }[] }
   | { kind: "allow" }
   | { kind: "approve-spec"; ask: number; v: number }
-  | { kind: "approve-task"; task: number }
+  | { kind: "approve-task"; task: number; seen: SeenRound | null }
   | { kind: "open" }
 
 export interface HomeAsk {
@@ -606,7 +613,7 @@ export interface HomeAgent {
   name: string
   nick: string
   person: Person
-  state: "working" | "waiting" | "idle" | "deaf" | "away"
+  state: "working" | "waiting" | "idle" | "deaf" | "stopped" | "away"
   doing: string
   since?: number
   task: { id: number; title: string } | null
@@ -679,6 +686,8 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  direct?: { images: boolean }
+  detour?: { code: string | null; why: string }
   starting?: number
   goal?: string
   facts?: Fact[]
@@ -714,6 +723,7 @@ export interface Channel {
   nicknames: ReadonlyMap<string, string>
   messages: Message[]
   since?: number
+  partial?: true
   leftOut?: Message[]
   tasks: Task[]
   taskGroups: TaskGroup[]
@@ -728,7 +738,14 @@ export interface Channel {
   loading?: boolean
   rosterPending?: true
   behind?: true
-  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; owner?: string }
+  waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
+}
+
+export interface RemoteLook {
+  on: boolean
+  home: string | null
+  recent: string[]
+  harnesses: App["harnesses"]
 }
 
 export interface Computer {
@@ -747,7 +764,7 @@ export interface Account {
   handle?: string
   email?: string
   github?: { login: string }
-  githubSignIn?: boolean
+  githubSignIn?: "yes" | "no"
   computers: Computer[]
   version: string
   update?: { version: string; ready: boolean; state?: "downloading" | "ready" | "available"; progress?: number; blocked?: true; stuck?: true }
@@ -763,6 +780,9 @@ export interface Account {
   devices?: Device[]
   forgotten?: { label: string; by: string; at: number }[]
   forgotHere?: { by: string }
+  listUnsent?: "relay" | "signed-out" | "expired"
+  listNotes?: ListNote[]
+  startOver?: StartOverView
   githubCode?: { code: string; url: string }
 }
 
@@ -842,6 +862,8 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  direct?: true
+  inChannel?: true
 }
 
 export interface Folder {
@@ -858,6 +880,7 @@ export interface Actions {
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void
+  takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
   followThread(code: string, root: number, on: boolean): void
@@ -874,11 +897,12 @@ export interface Actions {
   editMessage(code: string, seq: number, text: string): void
   deleteMessage(code: string, seq: number): void
   answerPermission(code: string, id: string, allow: boolean): void
-  answerQuestion(code: string, id: string, text: string): void
+  answerQuestion(code: string, id: string, text: string): Promise<boolean>
   overrule(code: string, id: string, text: string): void
   answerStep(code: string, id: string, reply: StepReply): void
   answerJoin(code: string, id: string, letIn: boolean, choice?: JoinChoice): void
   approveTask(code: string, task: number, approve: boolean, why?: string): void
+  approveSeen(code: string, task: number, seen: SeenRound | null): void
   endStep(code: string, task: number, step: string): void
   addTask(code: string, ask: number, title: string): void
   setTaskStatus(code: string, task: number, status: TaskStatus): void
@@ -932,14 +956,17 @@ export interface Actions {
   removeRepo(code: string, repo: string): void
   inviteLink(code: string): Promise<string>
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
-  leaveChannel(code: string): void
+  leaveChannel(code: string): Promise<Ended>
+  setAside(code: string): Promise<AsideAnswer>
+  bringBack(code: string): Promise<boolean>
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
-  forkRoom(code: string, ask: ForkAsk): Promise<string>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
   switchAgent(code: string, handle: string, harness: SpawnHarness): void
+  agentsDoing(code: string): Promise<AgentDoing[] | null>
+  agentSession(code: string, ask: Omit<SessionAsk, "room">): Promise<SessionAnswer | null>
   inviteInfo(typed: string): Promise<InviteInfo>
   joinChannel(code: string, name?: string): Promise<string>
   setName(name: string): Promise<boolean>
@@ -955,6 +982,7 @@ export interface Actions {
   linkGithub(): void
   signInWithGithub(): void
   cancelGithubSignIn(): void
+  retrySignInCheck(): void
   unlinkGithub(): void
   installUpdate(): void
   checkUpdate(): Promise<UpdateCheck | null>
@@ -970,22 +998,29 @@ export interface Actions {
   enrollDeny(id: string): void
   forgetDevice(ids: string[], keep?: KeptAgent[]): void
   renewDevice(...ids: string[]): void
-  enrollBegin(): void
+  startOver(): void
+  cancelStartOver(id: string): void
+  enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
-  closeChannel(code: string): void
+  closeChannel(code: string): Promise<Ended>
   saveTheme(theme: CustomTheme): void
   deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
   deletePersonality(id: string): void
   setHooks(harness: HookHarness, on: boolean): Promise<void>
   checkComputer(): Promise<Finding[] | null>
+  oldPrivate(): Promise<OldPrivate | null>
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>
   bringAgentsBack(): Promise<BackRun>
   backChoices(): Promise<UpChoices>
   bringPickedBack(picks: readonly UpPick[]): Promise<BackRun>
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>
   setContextLine(on: boolean): void
   computerSettings(id: string): Promise<[string, string[]][]>
+  remoteHere(on?: boolean): Promise<RemoteHere>
+  placesOn(id: string): Promise<RemoteLook>
+  foldersOn(id: string, folder: string): Promise<RemoteFolders>
   launchedFrom(ids: string[]): Promise<LaunchedAgent[]>
   myUsage(): Promise<Usage | null>
 }
@@ -1003,6 +1038,18 @@ export interface Usage {
   billingUrl?: string | null
   people?: { total: number; today: number }
 }
+
+export interface OldPrivateCopy {
+  channel: string | null
+  messages: number
+  whole: number | null
+  first: number | null
+  last: number | null
+}
+
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" }
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown"
 
 export type Finding = { ok: true; what: string } | { ok: false; what: string; how: string }
 
@@ -1022,6 +1069,18 @@ export interface GoneChannel {
   code: string
   title: string
   why: "closed" | "removed"
+  lost?: true
+}
+
+export type Ended = "done" | "away" | "failed"
+
+type AsideAnswer = "aside" | "there" | "failed"
+
+export interface AsideChannel {
+  code: string
+  title: string
+  relay: string
+  here: boolean
 }
 
 export interface App {
@@ -1030,6 +1089,7 @@ export interface App {
   home: HomeChannel[]
   channel: Channel | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]
@@ -1041,7 +1101,11 @@ export interface App {
 }
 
 /** Signing in with GitHub, the first thing on a relay that takes it: where it stands. */
-export type GithubSignIn = { stage: "checking" } | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null } | { stage: "signed-in"; login: string }
+export type GithubSignIn =
+  | { stage: "checking" }
+  | { stage: "unreachable" }
+  | { stage: "sign-in"; code: { code: string; url: string } | null; problem: string | null }
+  | { stage: "signed-in"; login: string }
 
 export function memberOf(channel: Pick<Channel, "people" | "former">, name: string): Person | undefined {
   return channel.people.find((p) => p.name === name) ?? channel.former?.find((p) => p.name === name)

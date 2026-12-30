@@ -236,4 +236,5 @@
     <string name="only_owner_lets_in">Só o dono do canal pode deixar entrar.</string>
     <string name="join_code">Código</string>
     <string name="lock_turned_off">Desativado</string>
+    <string name="two_lists">Este celular encontrou duas listas diferentes dos seus dispositivos e não consegue saber qual está certa. Saia da conta em Você e entre de novo.</string>
 </resources>

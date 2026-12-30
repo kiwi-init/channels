@@ -1,5 +1,6 @@
 import "~/i18n/en/shell-later"
 import "~/i18n/en/specs"
+import "~/styles/panes.css"
 import ArrowSquareOutGlyph from "@phosphor-icons/core/light/arrow-square-out-light.svg"
 import { Suspense, useCallback, useMemo, type ReactNode } from "react"
 
@@ -18,7 +19,7 @@ import { inert, pieces, seal, useLookup, type Lookup, type Seal } from "~/panes/
 import { usePane } from "~/panes/place"
 import type { DetailView, View } from "~/panes/place"
 import { statusOf } from "~/shell/sidebar"
-import { openImage } from "~/specs/comment-item"
+import { viewImage as openImage } from "~/chat/image-view"
 import { wordsPlain, wordsRaw, wrote } from "~/words"
 import { t, wordsVersion } from "~/i18n/i18n"
 import { TASK_TICK_MS } from "~/tasks/tick"

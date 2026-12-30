@@ -9,7 +9,7 @@ import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { askAgain, SOON_MS } from "~/live/paced"
 import { store } from "~/live/value"
-import type { BackRun, Finding, ThisComputer } from "~/model"
+import type { BackRun, Finding, OldPrivate, OldPrivateGone, ThisComputer } from "~/model"
 
 const computer = store<ThisComputer | null>(null)
 const lastRun = store<BackRun>({ at: "idle" })
@@ -104,6 +104,13 @@ export async function setHooks(harness: HookHarness, on: boolean): Promise<void>
 }
 
 export const checkComputer = (): Promise<Finding[] | null> => need().doctor()
+
+export async function oldPrivate(): Promise<OldPrivate | null> {
+  const b = bridge()
+  return b && typeof b.oldPrivate === "function" ? b.oldPrivate() : null
+}
+
+export const deleteOldPrivate = (mark: string): Promise<OldPrivateGone> => need().deleteOldPrivate(mark)
 
 const plan = store<UpOutcome[] | null>(null)
 

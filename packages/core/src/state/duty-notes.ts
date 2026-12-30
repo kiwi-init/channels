@@ -1,3 +1,4 @@
+import { DELETED } from "../as-kept.ts";
 import type { DutyNote, OffDuty } from "./types.ts";
 
 export const DUTY_SAID_MAX = 160;
@@ -14,6 +15,9 @@ export function newlyTicked(before: string, after: string): number {
   const was = tickedBoxes(before);
   return [...tickedBoxes(after)].filter((box) => !was.has(box)).length;
 }
+
+export const withoutDeleted = (notes: readonly DutyNote[], deleted: ReadonlyMap<number, number>): DutyNote[] =>
+  notes.map((n) => (n.kind === "answer" && deleted.has(n.seq) ? { ...n, said: DELETED } : n));
 
 export function keptOffDuty(left: ReadonlyMap<string, number>, notes: readonly DutyNote[]): OffDuty | null {
   if (!left.size) return null;

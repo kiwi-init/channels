@@ -51,6 +51,9 @@ class ScreensTest {
     fun list() = shoot("list") { Home(it, open = {}, tasks = {}) }
 
     @Test
+    fun listTwoDeviceLists() = shoot("list-two-device-lists", { it.twoLists = true }) { Home(it, open = {}, tasks = {}) }
+
+    @Test
     fun listLongNames() = shoot("list-long-names", {
         val room = it.rooms.getValue(DEV)
         it.rooms[DEV] = room.copy(

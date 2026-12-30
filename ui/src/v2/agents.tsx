@@ -1,27 +1,34 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { harnessName } from "@kiwi/app/harness.ts"
 import { cleanNeeds, fits } from "@kiwi/core/needs.ts"
 import { NO_AREA, type Score } from "@kiwi/core/outcomes.ts"
 import { prefFor, ROLE_NAMES, rolesOf } from "@kiwi/core/roles.ts"
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
-import { taskId } from "@kiwi/core/state.ts"
+import type { AgentDoing } from "@kiwi/core/agent-session.ts"
 
-import { stateIn, tickOf, type AgentState } from "~/agent-state"
+import { endedWhy, stateIn, tickOf } from "~/agent-state"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
-import { lineOf } from "~/v2/lead-state"
-import { makeHolds, stillStarting, type Held, type Starting } from "~/v2/agent-holds"
+import { lineOf, tally } from "~/v2/lead-state"
+import { AgentPeek, usePeek } from "~/v2/agent-peek"
+import { busySince, nowLine } from "~/v2/now-line"
+import { useDoingNow } from "~/live/doing-now"
+import { makeHolds, type Held } from "~/v2/agent-holds"
+import { Spin } from "~/v2/spin"
+import { forgetJoined, forgetStarting, hasJoined, isLate, spawnIn, startingIn, subscribeStarting, undoStarting, type Starting } from "~/v2/spawning"
 import { HarnessLogo } from "~/kit/harness-logo"
-import { Title } from "~/kit/title"
 import { spawnChoices } from "~/live/harness-rows"
-import type { Channel, Person, Task } from "~/model"
+import type { Channel, Person } from "~/model"
 import { showMenu } from "~/kit/menu-open"
-import { useNow } from "~/kit/time"
+import { ago, useElapsedNow, useNow } from "~/kit/time"
 import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
 import { seatRoot, shown } from "~/names"
-import { personGo } from "~/person-go"
+import { GENERAL, setStartCard } from "~/v2/first-ask"
+import { agentGo } from "~/v2/lead-place"
+import { wantsLead } from "~/v2/parts"
+import { PlaceTray } from "~/v2/remote-place"
 import { t } from "~/i18n/i18n"
 
 export type RoleName = (typeof ROLE_NAMES)[number]
@@ -67,10 +74,10 @@ function useHolds(commit: (name: string, held: Held) => void): { held: ReadonlyM
 
 const holdStyle = { "--hold": `${UNDO_HOLD_MS}ms` } as CSSProperties
 
-function Undo({ name, onUndo }: { name: string; onUndo: () => void }) {
+function Undo({ name, label = t("v2.agents.undo"), onUndo }: { name: string; label?: string; onUndo: () => void }) {
   return (
-    <button type="button" className="v2-rail-act v2-agent-undo" aria-label={`${t("v2.agents.undo")} · ${name}`} onClick={onUndo}>
-      {t("v2.agents.undo")}
+    <button type="button" className="v2-rail-act v2-agent-undo" aria-label={`${label} · ${name}`} onClick={onUndo}>
+      {label}
     </button>
   )
 }
@@ -95,13 +102,12 @@ function SwitchHarness({ person, onSwitch }: { person: Person; onSwitch: (harnes
   )
 }
 
-const ON_TASK: ReadonlySet<AgentState["kind"]> = new Set(["working", "waiting", "listening", "asleep"])
+const AGE_TICK_MS = 30_000
 
 function AgentRow({
   channel,
   person,
-  lead,
-  on,
+  doing,
   held,
   onStop,
   onSwitch,
@@ -109,8 +115,7 @@ function AgentRow({
 }: {
   channel: Channel
   person: Person
-  lead: boolean
-  on?: Task | undefined
+  doing?: AgentDoing | undefined
   held?: Held | undefined
   onStop?: () => void
   onSwitch?: (harness: SpawnHarness) => void
@@ -119,42 +124,34 @@ function AgentRow({
   const go = useGo()
   const nav = useNav()
   const { actions } = useAct()
-  useNow(tickOf(person))
   const state = stateIn(channel, person)
   const line = lineOf(state)
+  const busy = doing ? doing.working : state.kind === "working"
+  const now = useElapsedNow(busySince(person, doing), busy, tickOf(person) ?? AGE_TICK_MS)
+  const doingNow = nowLine(state, person, doing, now)
   const limit = limitOf(person, state.kind === "ended")
-  const working = state.kind === "working"
+  const working = doingNow.busy
   const off = state.kind === "ended" || person.presence === "offline"
-  const meta = held
-    ? held.kind === "stop"
-      ? t("v2.agents.stopping")
-      : t("v2.agents.switching")
-    : state.kind === "listening"
-      ? ((lead ? t("v2.agents.coordinator") : person.role) ?? person.model ?? (person.harness ? harnessName(person.harness) : undefined))
-      : line.word
-  const detail = [
-    line.why,
-    [person.harness ? harnessName(person.harness) : undefined, person.model].filter(Boolean).join(" · "),
-    [person.machine, machineLine(person)].filter(Boolean).join(" · "),
-    person.specs,
-  ]
-    .filter(Boolean)
-    .join("\n")
-  const target = personGo(channel, person.name)
+  const change = held && (held.kind === "stop" ? t("v2.agents.stopping") : t("v2.agents.switching"))
+  const facts = [line.why, person.harness ? harnessName(person.harness) : undefined, person.model, person.machine].filter((f): f is string => !!f)
+  const row = useRef<HTMLDivElement>(null)
+  const peek = usePeek(row)
+  const target = agentGo(channel, person.name)
   const where = target.to === "where" ? target.where : null
   const current = !!where && nav.tab === "chat" && sameWhere(nav.where, where)
   const unread = channel.directs.find((d) => d.with === seatRoot(channel, person.name))?.unread ?? 0
   return (
-    <div className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
+    <div ref={row} className={cx("v2-rail-row v2-agent-row", current && "is-current", held && "is-held")} style={held ? holdStyle : undefined}>
       <button
         type="button"
         className="v2-agent-open"
-        title={detail || undefined}
+        aria-description={facts.join(", ") || undefined}
+        {...peek.on}
         aria-current={current ? "page" : undefined}
         onClick={() => go(target)}
         onContextMenu={(e) =>
           showMenu(e, shown(person), (x) => [
-            unread > 0 && where ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, where) }] : [],
+            unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, { kind: "dm", with: seatRoot(channel, person.name) }) }] : [],
             x.personItems({ channel, go }, person),
           ])
         }
@@ -163,17 +160,18 @@ function AgentRow({
           <HarnessLogo key={held?.kind === "switch" ? held.to : person.harness} harness={held?.kind === "switch" ? held.to : person.harness} size={14} />
         </span>
         <span className="v2-rail-text">
-          <span className="v2-rail-name">{shown(person)}</span>
-          {on && !held && ON_TASK.has(state.kind) ? (
-            <span className={cx("v2-rail-meta", working && "is-live")} title={state.kind === "listening" ? undefined : line.word}>
-              {taskId(on.id)} <Title value={on.title} bare />
-            </span>
-          ) : (
-            meta && <span className={cx("v2-rail-meta", working && "is-live", !held && line.tone === "trouble" && "is-needs")}>{meta}</span>
-          )}
+          <span className="v2-agent-head">
+            <span className="v2-rail-name">{shown(person)}</span>
+            {!held && doingNow.at && <span className="v2-agent-age num">{working ? tally(now - doingNow.at) : ago(doingNow.at, now)}</span>}
+          </span>
+          <span className={cx("v2-rail-meta v2-agent-now", working && "is-live", !held && doingNow.trouble && "is-needs")}>
+            {working && !held && <Spin />}
+            {change ?? doingNow.text}
+          </span>
         </span>
         {unread > 0 && <span className="v2-rail-count num is-needs">{unread}</span>}
       </button>
+      {peek.box && !held && <AgentPeek code={channel.code} agent={person.name} hosted={!!doing} line={doingNow} facts={facts} box={peek.box} />}
       {held && onUndo ? (
         <Undo name={shown(person)} onUndo={onUndo} />
       ) : (
@@ -197,48 +195,39 @@ function AgentRow({
   )
 }
 
-export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts" | "turns">): Person[] {
-  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && stateIn(channel, p).kind !== "ended"))
+export function shownAgents(channel: Pick<Channel, "people" | "lead" | "facts">): Person[] {
+  return agentsOf(channel).filter((p) => p.name === channel.lead || (p.presence !== "offline" && endedWhy(channel, p.name, p.joined) === null))
 }
 
-let startingId = 0
-
-export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean }) {
+export function AgentList({ channel, tray, canSpawn = true, onPick = (then) => then() }: { channel: Channel; tray?: boolean; canSpawn?: boolean; onPick?: (then: () => void) => void }) {
   const { app } = useApp()
   const agents = shownAgents(channel)
+  const doing = useDoingNow(channel.code)
   const { held, hold, undo } = useHolds((name, h) => (h.kind === "stop" ? app.actions.stopAgent(channel.code, name) : app.actions.switchAgent(channel.code, name, h.to)))
-  const [starting, setStarting] = useState<readonly Starting[]>([])
-  const names = new Set(agents.map((p) => p.name))
-  const undone = useRef(new Set<number>())
-  const handles = useRef(new Map<number, string>())
-  const forget = (id: number) => setStarting((list) => list.filter((s) => s.id !== id))
+  const rows = () => startingIn(channel.code)
+  const starting = useSyncExternalStore(subscribeStarting, rows, rows)
+  const now = useNow(starting.length ? 5_000 : null)
+  const here = agents.map((p) => p.name).join(" ")
+  const known = channel.people.map((p) => p.name).join(" ")
+  useEffect(() => forgetJoined(channel.code, new Set(here.split(" ")), new Set(known.split(" ")), now), [channel.code, here, known, now, starting])
   const spawn = (role: string, harness: SpawnHarness) => {
-    const id = ++startingId
     haptic("alignment")
-    setStarting((list) => [...stillStarting(list, names), { id, role, harness }])
-    void app.actions.spawnAgent(channel.code, role, roleWord(role)).then((handle) => {
-      if (!handle) return forget(id)
-      if (undone.current.has(id)) {
-        app.actions.stopAgent(channel.code, handle)
-        return forget(id)
-      }
-      handles.current.set(id, handle)
-      haptic("generic")
-      setStarting((list) => list.map((s) => (s.id === id ? { ...s, handle } : s)))
+    const start = () => app.actions.spawnAgent(channel.code, role, roleWord(role))
+    const stop = (handle: string) => app.actions.stopAgent(channel.code, handle)
+    void spawnIn(channel.code, role, harness, { start, stop }).then((handle) => {
+      if (handle) haptic("generic")
     })
   }
-  const cancel = (id: number) => {
+  const cancel = (s: Starting & { late: boolean }) => {
     haptic("levelChange")
-    const handle = handles.current.get(id)
-    if (handle) app.actions.stopAgent(channel.code, handle)
-    else undone.current.add(id)
-    forget(id)
+    if (s.late) forgetStarting(channel.code, s.id)
+    else undoStarting(channel.code, s.id, (handle) => app.actions.stopAgent(channel.code, handle))
   }
-  const shownStarting = stillStarting(starting, names)
-  const doing = (name: string) => channel.tasks.find((k) => k.owner === name && k.status === "doing")
+  const [hereNow, knownNow] = [new Set(here.split(" ")), new Set(known.split(" "))]
+  const shownStarting = starting.filter((s) => !hasJoined(s, hereNow, knownNow, now)).map((s) => ({ ...s, late: isLate(s, now) }))
   return (
     <>
-      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting} onSpawn={spawn} />}
+      {tray && channel.youOwn && <SpawnTray channel={channel} starting={shownStarting.filter((s) => !s.late)} canSpawn={canSpawn} onSpawn={spawn} onPick={onPick} />}
       {agents.length === 0 && shownStarting.length === 0 ? (
         <p className="v2-rail-empty">{t("v2.agents.none")}</p>
       ) : (
@@ -246,15 +235,15 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
           {shownStarting.map((s) => (
             <div key={s.id} className="v2-rail-row v2-agent-row is-starting">
               <span className="v2-agent-open">
-                <span className="v2-rail-logo is-working">
+                <span className={cx("v2-rail-logo", !s.late && "is-working")}>
                   <HarnessLogo harness={s.harness} size={14} />
                 </span>
                 <span className="v2-rail-text">
                   <span className="v2-rail-name">{roleWord(s.role)}</span>
-                  <span className="v2-rail-meta is-live">{t("v2.agents.starting")}</span>
+                  <span className={cx("v2-rail-meta", s.late ? "is-needs" : "is-live")}>{s.late ? t("v2.agents.start.late") : t("v2.agents.starting")}</span>
                 </span>
               </span>
-              <Undo name={roleWord(s.role)} onUndo={() => cancel(s.id)} />
+              <Undo name={roleWord(s.role)} label={s.late ? t("v2.agents.dismiss") : t("v2.agents.undo")} onUndo={() => cancel(s)} />
             </div>
           ))}
           {agents.map((p) => (
@@ -262,8 +251,7 @@ export function AgentList({ channel, tray }: { channel: Channel; tray?: boolean 
               key={p.name}
               channel={channel}
               person={p}
-              lead={p.name === channel.lead}
-              on={doing(p.name)}
+              doing={doing?.get(p.name)}
               held={held.get(p.name)}
               onUndo={() => undo(p.name)}
               {...(channel.youOwn ? { onStop: () => hold(p.name, { kind: "stop" }), onSwitch: (h: SpawnHarness) => hold(p.name, { kind: "switch", to: h }) } : {})}
@@ -287,11 +275,33 @@ export function spawnChips(facts: Channel["facts"]): { role: RoleName; harness: 
   })
 }
 
-function SpawnTray({ channel, starting, onSpawn }: { channel: Channel; starting: readonly Starting[]; onSpawn: (role: string, harness: SpawnHarness) => void }) {
+function SpawnTray({
+  channel,
+  starting,
+  canSpawn,
+  onSpawn,
+  onPick,
+}: {
+  channel: Channel
+  starting: readonly Starting[]
+  canSpawn: boolean
+  onSpawn: (role: string, harness: SpawnHarness) => void
+  onPick: (then: () => void) => void
+}) {
   const go = useGo()
+  const startLead = () => {
+    haptic("alignment")
+    setStartCard(channel.code, "form")
+    onPick(() => go({ to: "where", where: GENERAL }))
+  }
   return (
     <div className="v2-spawn" role="group" aria-label={t("v2.spawn.title")}>
-      {spawnChips(channel.facts).map(({ role, harness, model, effort }) => {
+      {wantsLead(channel) && (
+        <button type="button" className="v2-spawn-chip v2-spawn-lead" onClick={startLead}>
+          {t("v2.new.start")}
+        </button>
+      )}
+      {(canSpawn ? spawnChips(channel.facts) : []).map(({ role, harness, model, effort }) => {
         const count = starting.filter((s) => s.role === role).length
         return (
           <button
@@ -311,7 +321,8 @@ function SpawnTray({ channel, starting, onSpawn }: { channel: Channel; starting:
           </button>
         )
       })}
-      <button type="button" className="v2-spawn-chip is-quiet" onClick={() => go({ to: "modal", modal: { kind: "add-agent" } })}>
+      {canSpawn && <PlaceTray code={channel.code} />}
+      <button type="button" className="v2-spawn-chip is-quiet" onClick={() => onPick(() => go({ to: "modal", modal: { kind: "add-agent" } }))}>
         {t("v2.spawn.more")}
       </button>
     </div>

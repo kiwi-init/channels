@@ -28,6 +28,7 @@ export const DEMO_ACCOUNT: Account = {
   name: "jow",
   handle: "ojowwalker77",
   github: { login: "ojowwalker77" },
+  githubSignIn: "no",
   version: "2026.10.6-livewire.5",
   key: "kM3x9Q2a",
   relay: "https://channels.kiwiinit.com",
@@ -892,9 +893,9 @@ const releases: Message[] = [
 ]
 
 const dm: Message[] = [
-  { seq: 130, from: "atlas", at: m(30), text: wrote("Heads up: maya's agent ridge has been offline since yesterday. Want me to take its task?"), where: { kind: "dm", with: "atlas" } },
-  { seq: 131, from: "jow", at: m(29), text: wrote("yes, take it"), where: { kind: "dm", with: "atlas" }, receipt: "atlas is on it", canChange: true },
-  { seq: 132, from: "jow", at: m(28), text: wrote("and tell maya"), where: { kind: "dm", with: "atlas" }, failed: "the relay didn't answer" },
+  { seq: 116, from: "atlas", at: m(6.9), text: wrote("Heads up: maya's agent ridge has been offline since yesterday. Want me to take its task?"), where: { kind: "dm", with: "atlas" } },
+  { seq: 117, from: "jow", at: m(6.8), text: wrote("yes, take it"), where: { kind: "dm", with: "atlas" }, receipt: "atlas is on it", canChange: true },
+  { seq: 118, from: "jow", at: m(6.7), text: wrote("and tell maya"), where: { kind: "dm", with: "atlas" }, failed: "the relay didn't answer" },
   { seq: 133, from: "atlas", at: m(27), text: wrote("Taking ridge's task. Can you review the installer changes after?"), where: { kind: "theirs", between: ["atlas", "win"] } },
   { seq: 134, from: "win", at: m(26), text: wrote("Yes, send the PR when it's up."), where: { kind: "theirs", between: ["atlas", "win"] } },
   { seq: 135, from: "maya", at: m(55), text: wrote("did ridge's PR get anywhere?"), where: { kind: "dm", with: "maya" } },
@@ -1230,7 +1231,7 @@ export const DEMO_CHANNEL: Channel = {
     { id: "launch-plan", name: "launch-plan", unread: 1, mentions: 0, members: ["jow", "maya", "atlas"] },
   ],
   directs: [
-    { with: "atlas", unread: 0, last: m(29) },
+    { with: "atlas", unread: 0, last: m(6.7) },
     { with: "maya", unread: 1, last: m(50), membersOnly: true, doc: "dm:jow~maya" },
     { with: "scout", unread: 0, last: m(60 * 20) },
   ],
@@ -1404,7 +1405,6 @@ export const DEMO_INTERLINKED: Channel = {
       edits: 2,
       editors: ["quill"],
       ready: { by: "quill", at: m(12), v: 3 },
-      comments: [],
       stage: "draft",
       backs: [],
       tasks: [],

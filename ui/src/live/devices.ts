@@ -5,11 +5,13 @@ import { linkOf } from "@kiwi/channel/channel-ops.ts"
 import { bridge, type DeviceNewsView } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { signInTurn } from "~/live/sign-in"
 import { whileShown } from "~/live/shown"
 import { store } from "~/live/value"
 
 const POST_EVERY_MS = 30_000
 const POST_HIDDEN_EVERY_MS = 600_000
+const UNSENT_PASSES = 2
 const TOLD_KEY = "mc.devices.told"
 
 export const deviceNews = store<DeviceNewsView | null>(null)
@@ -26,6 +28,14 @@ function told(): Set<string> {
     // Storage is off or the value is damaged: a notice may show once more, which is better than never.
     return new Set()
   }
+}
+
+let placing: Promise<string[]> | null = null
+let unsentFor = 0
+
+function tellUnsent(news: DeviceNewsView): void {
+  unsentFor = news.unsent ? unsentFor + 1 : 0
+  if (unsentFor === UNSENT_PASSES) announce(t("live.devices.unsent"), "error")
 }
 
 function tell(news: DeviceNewsView): void {
@@ -57,23 +67,36 @@ export function useDeviceLists(codes: readonly string[]): void {
   useEffect(() => {
     let live = true
     const pass = async () => {
+      const signIn = signInTurn()
+      const over = () => !live || signIn.over()
       const b = bridge()
       if (!b?.deviceNews) return
       const news = await b.deviceNews().catch(() => null)
-      if (!live) return
+      if (over()) return
       if (JSON.stringify(news) !== JSON.stringify(deviceNews.get())) deviceNews.set(news)
       if (!news) return
       tell(news)
+      tellUnsent(news)
       const codes = key ? key.split(" ") : []
       if (!codes.length) return
-      const { goneOwn, postList } = await import("@kiwi/app/device-lists.ts")
+      const { goneOwn, placeList, postBranches, postList } = await import("@kiwi/app/device-lists.ts")
       for (const code of codes) {
         const m = loadMember(code)
-        if (!m || !live) continue
+        if (over()) return
+        if (!m) continue
         const link = linkOf(m)
         await postList(code, news.links, link).catch(() => false)
-        await goneOwn(code, news.links, link).catch(() => [])
+        if (over()) return
+        await postBranches(code, news.links, news.branches ?? [], link).catch(() => 0)
+        if (over()) return
+        await goneOwn(code, { links: news.links, branches: news.branches ?? [] }, link).catch(() => [])
       }
+      if (over()) return
+      placing ??= placeList(codes, news.links, (code) => {
+        const m = over() ? null : loadMember(code)
+        return m && !m.relay ? linkOf(m) : null
+      }).finally(() => (placing = null))
+      await placing
     }
     kick = () => void pass()
     void pass()

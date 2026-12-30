@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { brokenLaunchers, classify, endedAgentFiles, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
+import { brokenLaunchers, classify, cpuPct, endedAgentFiles, judge, kiwiBinaries, launcherTargets, parsePs, parseWin, pathLines, psSeconds, report, stateBytes } from "../scripts/footprint.ts";
 
 const made: string[] = [];
 const scratch = (): string => {
@@ -221,4 +221,27 @@ test.skipIf(process.platform === "win32")("a process that listens on TCP is caug
   } finally {
     server.stop(true);
   }
+});
+
+test("cpuPct measures delta CPU across a kind or role over the elapsed window", () => {
+  const mk = (pid: number, kind: "app" | "kiwi", role: string, ticks: number) => ({
+    pid,
+    ppid: 1,
+    exe: role,
+    argv: [role],
+    rssKb: 1024,
+    ticks,
+    ageS: 60,
+    kind,
+    role,
+  });
+  const before = new Map([
+    [1, mk(1, "app", "app main", 100)],
+    [2, mk(2, "app", "app gpu", 200)],
+    [3, mk(3, "kiwi", "daemon", 50)],
+  ]);
+  const after = [mk(1, "app", "app main", 130), mk(2, "app", "app gpu", 320), mk(3, "kiwi", "daemon", 110)];
+  expect(cpuPct(before, after, 10_000, "app")).toBe(15);
+  expect(cpuPct(before, after, 10_000, "kiwi", "daemon")).toBe(6);
+  expect(cpuPct(before, after, 0, "app")).toBe(0);
 });

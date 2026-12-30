@@ -35,7 +35,6 @@ const spec = (more: Partial<Spec> = {}): Spec => ({
   stage: "draft",
   ready: { by: "atlas", at: 1000, v: 1 },
   backs: [],
-  comments: [],
   tasks: [],
   canJudge: true,
   ...more,
@@ -43,7 +42,7 @@ const spec = (more: Partial<Spec> = {}): Spec => ({
 
 afterEach(() => {
   jest.useRealTimers()
-  while (undoHeld()) continue
+  for (const h of heldNow()) undoHeld(h.id)
   resetSpecHoldsForTest()
 })
 
@@ -55,6 +54,8 @@ describe("spec holds and quick actions", () => {
     expect(specQuickKind(spec({ stage: "delivered", ready: undefined }))).toBe("accept")
     expect(specQuickKind(spec({ stage: "delivered", canJudge: false }))).toBeNull()
     expect(specWaitsOnYou(spec({ stage: "accepted" }))).toBe(false)
+    expect(specWaitsOnYou(spec({ ready: { by: "atlas", at: 1000, v: 0 } }))).toBe(false)
+    expect(specQuickKind(spec({ ready: { by: "atlas", at: 1000, v: 0 } }))).toBeNull()
   })
 
   test("holdSpecAction commits on flush and cancels cleanly on undo", () => {
@@ -175,7 +176,7 @@ describe("spec holds and quick actions", () => {
 
   test("Undo from outside (the palette) clears the held decision and gives back the send-back note", () => {
     holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row" }, () => {})
-    expect(undoHeld()?.id).toBe("spec:kiwi:150")
+    expect(undoHeld("spec:kiwi:150")?.label).toBe("Sending back")
     expect(undoSpecAction("kiwi", 150)).toBeNull()
     expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
   })
@@ -192,7 +193,7 @@ describe("spec holds and quick actions", () => {
       () => wordsRaw(s.text),
       (text) => writes.push(text)
     )
-    expect(undoHeld()?.id).toBe("spec-boxes:kiwi:150")
+    expect(undoHeld("spec-boxes:kiwi:150")).not.toBeNull()
     toggleSpecBox(
       "kiwi",
       s,

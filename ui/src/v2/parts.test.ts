@@ -1,8 +1,24 @@
 import "~/i18n/en/v2"
 import { describe, expect, test } from "bun:test"
 import { homeOf } from "~/home"
-import type { Channel, ChannelTile, HomeChannel, Person, Spec, Task } from "~/model"
-import { answerKey, gripKey, mainChatKeeps, menuAt, projectCards, sideLabel, specGroupsOf, specHarnesses, stateOf, threadsOf, windowTitle } from "~/v2/parts"
+import type { Channel, ChannelTile, HomeChannel, Message, Person, Room, Spec, Task } from "~/model"
+import {
+  answerKey,
+  gripKey,
+  hasChat,
+  leadChatKeeps,
+  menuAt,
+  projectCards,
+  roomNews,
+  roomsWithNews,
+  sideLabel,
+  specGroupsOf,
+  specHarnesses,
+  stateOf,
+  threadsOf,
+  wantsLead,
+  windowTitle,
+} from "~/v2/parts"
 
 const task = (id: number, more: Partial<Task> = {}): Task => ({
   id,
@@ -66,21 +82,30 @@ describe("the projects home", () => {
   })
 })
 
-describe("the main chat is the user and the coordinator, nobody else", () => {
-  const people = [
-    { name: "jow", kind: "human" },
-    { name: "atlas", kind: "agent" },
-    { name: "win", kind: "agent" },
-  ] as Person[]
+describe("the orchestrator's chat", () => {
+  const general = { kind: "room", room: "general" } as const
 
-  test("agents other than the coordinator are kept out, people and notices stay", () => {
-    const keeps = mainChatKeeps({ lead: "atlas", people })
-    expect([{ from: "jow" }, { from: "atlas" }, { from: "win" }, { from: "win", system: true }].map(keeps)).toEqual([true, true, false, true])
+  test("leaves out what another agent posted, and keeps what the channel says about it", () => {
+    expect([{}, { system: true }, { aside: "win" }, { aside: "win", system: true }].map(leadChatKeeps)).toEqual([true, true, false, true])
   })
 
-  test("with no coordinator yet, everything shows", () => {
-    expect(mainChatKeeps({ people })({ from: "win" })).toBe(true)
+  test("a channel has a chat once somebody writes in it, or when its history starts before what is loaded", () => {
+    const said = (more: Partial<Message>) => [{ seq: 1, from: "win", where: general, ...more }] as Message[]
+    expect(hasChat({ messages: [] })).toBe(false)
+    expect(hasChat({ messages: said({ system: true }) })).toBe(false)
+    expect(hasChat({ messages: said({ where: { kind: "dm", with: "win" } }) })).toBe(false)
+    expect(hasChat({ messages: said({}) })).toBe(true)
+    expect(hasChat({ messages: [], partial: true })).toBe(true)
   })
+})
+
+test("the Agents menu offers an orchestrator to the owner alone, and only while there is none", () => {
+  const base = { youOwn: true, people: [] as Person[] }
+  expect(wantsLead(base)).toBe(true)
+  expect(wantsLead({ ...base, youOwn: false })).toBe(false)
+  expect(wantsLead({ ...base, starting: 1 })).toBe(false)
+  expect(wantsLead({ ...base, rosterPending: true })).toBe(false)
+  expect(wantsLead({ ...base, lead: "atlas", people: [{ name: "atlas", kind: "agent" } as Person] })).toBe(false)
 })
 
 const spec = (ask: number, more: Partial<Spec> = {}): Spec => ({
@@ -96,7 +121,6 @@ const spec = (ask: number, more: Partial<Spec> = {}): Spec => ({
   editors: ["atlas"],
   stage: "draft",
   backs: [],
-  comments: [],
   tasks: [],
   ...more,
 })
@@ -119,6 +143,13 @@ describe("a project's specs, as rooms: what waits on you, what's working, what's
     expect(g.working.map((s) => s.ask)).toEqual([9, 7, 4, 2])
     expect(g.next.map((s) => s.ask)).toEqual([6, 5])
     expect(g.resolved.map((s) => s.ask)).toEqual([8])
+  })
+
+  test("a ready mark from an older version doesn't put a draft in needs you", () => {
+    const stale = spec(10, { stage: "draft", canJudge: true, ready: { by: "atlas", at: 10, v: 99 } })
+    const g = specGroupsOf({ specs: [stale] })
+    expect(g.needs).toEqual([])
+    expect(g.working.map((s) => s.ask)).toEqual([10])
   })
 
   test("a spec shows the harnesses of the agents on its tasks and its planner, once each", () => {
@@ -225,5 +256,16 @@ describe("answerKey", () => {
     expect(answerKey(key("KeyA", { ctrlKey: true }), 2)).toBeNull()
     expect(answerKey(key("KeyA", { shiftKey: true }), 2)).toBeNull()
     expect(answerKey(key("KeyA", { isComposing: true }), 2)).toBeNull()
+  })
+})
+
+describe("an old room shows only while it has news", () => {
+  test("rooms with something unread are listed, a muted one only for a mention, and never the one the orchestrator reads", () => {
+    const room = (id: string, more: Partial<Room> = {}): Room => ({ id, name: id, unread: 0, mentions: 0, ...more })
+    const rooms = [room("general", { unread: 4 }), room("quiet"), room("design", { unread: 2 }), room("ops", { unread: 9, muted: true }), room("qa", { unread: 3, mentions: 1, muted: true })]
+    expect(roomsWithNews({ rooms }).map((r) => [r.id, roomNews(r)])).toEqual([
+      ["design", 2],
+      ["qa", 1],
+    ])
   })
 })

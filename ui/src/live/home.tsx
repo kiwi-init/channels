@@ -11,7 +11,7 @@ import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { sendOptions } from "~/live/channel"
 import { dmRoomOf } from "~/live/dm"
-import { asksOf, factsOf, peopleOf } from "~/live/map"
+import { asksOf, factsOf, namesIn, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
 import { useStarting } from "~/live/starting"
 import { useBoard } from "~/live/board"
@@ -25,7 +25,6 @@ import { backWords, composerKey, giveBack } from "~/chat/drafts"
 import { stashText } from "~/chat/stash"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
-import { nicknamesOf } from "~/names"
 
 export function HomeMembers({ except = null }: { except?: string | null }) {
   const { channels } = useSecrets()
@@ -52,6 +51,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     foldFrom,
     older,
     keepDocLines,
+    synced,
   } = useChannel(member, undefined, true)
   const messages = useMemo(() => withReach(reach, shown, state.openAsks), [reach, shown, state.openAsks])
   const me = member.identity.name
@@ -64,12 +64,12 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const joined = useMemo(() => peopleOf(state, roster, online, me, wakes, asleep), [state, roster, online, me, wakes, asleep])
   const facts = useMemo(() => factsOf({ facts: state.facts }), [state.facts])
   const turns = useMemo(() => turnsOf(messages), [messages])
-  const people = useStarting(joined, facts, turns)
+  const people = useStarting(joined, facts)
   const asks = useMemo(() => asksOf(state, messages, me, isOwner, requests, roster, pins), [state, messages, me, isOwner, requests, roster, pins])
   const tasks = useTasksNow(state, asks.held, me, messages)
   const board = useBoard(state)
   const specs = useMemo(() => specsOf(board, me), [board, me])
-  const nicknames = useMemo(() => nicknamesOf(state.members.values()), [state.members])
+  const nicknames = useMemo(() => namesIn(state), [state])
   const lead = state.lead
   const summary = useMemo(
     () =>
@@ -117,9 +117,13 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   }, [])
   const discard = useCallback((key: number) => void changeUnsent(roomId, (list) => list.filter((p) => p.key !== key)), [roomId])
 
+  const takeBack = useCallback(async (): Promise<void> => {
+    throw new Error(t("live.home.open.to.retry"))
+  }, [])
+
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({ code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
+    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

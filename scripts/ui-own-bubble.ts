@@ -59,12 +59,12 @@ interface Seen {
 const see = (page: Page): Promise<Seen> =>
   page.evaluate(() => {
     const probe = document.createElement("i");
-    probe.style.background = "var(--bg-3)";
-    document.body.append(probe);
+    probe.style.background = "var(--wash-2)";
+    document.querySelector(".v2")?.append(probe);
     const fill = getComputedStyle(probe).backgroundColor;
     probe.remove();
-    const feed = document.querySelector<HTMLElement>(".main .feed");
-    const rows = [...document.querySelectorAll<HTMLElement>(".main article.msg")];
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
+    const rows = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg")];
     const mine = rows.flatMap((row) => {
       const bubble = row.querySelector<HTMLElement>(".msg-text");
       const body = row.querySelector<HTMLElement>(".msg-body");
@@ -164,7 +164,7 @@ async function checks(page: Page, at: string): Promise<void> {
   expect(off.length === 0 && named.size === 5, `${at}: the bubble, the picture, the task chip, the reactions, the replies line and the quote all end on one right edge${off.join("")}`);
   expect(
     seen.mine.every((b) => b.fill === seen.fill),
-    `${at}: the bubble's fill is bg-3, with no tint (${seen.mine[0]?.fill} against ${seen.fill})`,
+    `${at}: the bubble's fill is wash-2, with no tint (${seen.mine[0]?.fill} against ${seen.fill})`,
   );
   const runs = seen.mine.flatMap((b, i) => {
     const prev = seen.mine[i - 1];
@@ -179,7 +179,7 @@ async function checks(page: Page, at: string): Promise<void> {
   expect(seen.theirsGap >= 16, `${at}: your message keeps its distance from someone else's above it (${px(seen.theirsGap)})`);
   expect(seen.sideways <= 0, `${at}: the conversation does not scroll sideways (${seen.sideways}px)`);
   const grew = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".main article.msg.is-mine")].flatMap((row) => {
+    [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine")].flatMap((row) => {
       const bubble = row.querySelector<HTMLElement>(".msg-text");
       if (!bubble?.style.width) return [];
       const fitted = row.getBoundingClientRect().height;
@@ -202,7 +202,7 @@ async function sweep(page: Page): Promise<{ steps: number; wrong: string[] }> {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const found = await page.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>(".main article.msg.is-mine")].flatMap((row) => {
+      [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine")].flatMap((row) => {
         const bubble = row.querySelector<HTMLElement>(".msg-text");
         const body = row.querySelector<HTMLElement>(".msg-body");
         if (!bubble || !body) return [];
@@ -271,7 +271,7 @@ function watchPaints(): void {
   const drawn = { frame: 0, width: 0 };
   const after = new MessageChannel();
   after.port1.onmessage = (said: MessageEvent<number>) => {
-    const mine = [...document.querySelectorAll<HTMLElement>(".main article.msg.is-mine .msg-text")];
+    const mine = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine .msg-text")];
     if (mine.length === 0) return;
     if (said.data !== drawn.frame || window.innerWidth !== drawn.width) {
       painted.unseen += 1;
@@ -304,7 +304,7 @@ function watchPaints(): void {
 const settle = async (page: Page): Promise<void> => {
   await page.evaluate(() => document.fonts.ready);
   await page.waitForFunction(() =>
-    [...document.querySelectorAll(".main article.msg.is-mine .msg-text")].every((bubble) => !bubble.querySelector(".md-plain") && bubble.querySelector(".md")?.textContent?.trim()),
+    [...document.querySelectorAll(".v2-main article.msg.is-mine .msg-text")].every((bubble) => !bubble.querySelector(".md-plain") && bubble.querySelector(".md")?.textContent?.trim()),
   );
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 };
@@ -341,7 +341,7 @@ async function fontRefit(page: Page, width: number): Promise<string> {
   await page.waitForTimeout(300);
   const status = await page.evaluate(() => {
     const probe = (window as Window & { bubbleProbe?: Probe }).bubbleProbe;
-    const bubble = [...document.querySelectorAll<HTMLElement>(".main article.msg.is-mine .msg-text")].find((b) => b.style.width);
+    const bubble = [...document.querySelectorAll<HTMLElement>(".v2-main article.msg.is-mine .msg-text")].find((b) => b.style.width);
     if (!probe || !bubble) return "no fitted bubble to watch";
     probe.watch = new MutationObserver((seen) => {
       probe.writes += seen.length;
@@ -368,8 +368,8 @@ try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw in ${theme}: ${e}`));
     await page.addInitScript(watchPaints);
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=${theme}`);
-    await page.locator(".main article.msg.is-mine .msg-thread").waitFor();
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=${theme}`);
+    await page.locator(".v2-main article.msg.is-mine .msg-thread").waitFor();
     const early = await see(page);
     const fonts = await page.evaluate(() => document.fonts.status);
     console.log(

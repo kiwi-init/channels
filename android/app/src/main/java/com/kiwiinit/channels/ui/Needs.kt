@@ -55,6 +55,7 @@ import com.kiwiinit.channels.engine.EngineException
 import com.kiwiinit.channels.engine.NeedView
 import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
+import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.engine.TaskView
 import com.kiwiinit.channels.model.AppModel
 import com.kiwiinit.channels.model.Buzz
@@ -268,13 +269,14 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
     val tone = Tone.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val unsent = stringResource(R.string.send_failed)
     var busy by remember(review.task) { mutableStateOf(false) }
-    var failed by remember(review.task) { mutableStateOf(false) }
+    var failed by remember(review.task) { mutableStateOf<String?>(null) }
     var why by remember(review.task) { mutableStateOf<String?>(null) }
 
     fun act(work: suspend () -> Unit) {
         busy = true
-        failed = false
+        failed = null
         view.buzz(Buzz.Tap)
         scope.launch {
             try {
@@ -282,7 +284,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                 why = null
                 view.buzz(Buzz.Done)
             } catch (e: EngineException) {
-                failed = true
+                failed = if (e is SentException) e.message else unsent
                 view.buzz(Buzz.Fail)
             }
             busy = false
@@ -358,7 +360,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                 }
             }
         }
-        if (failed) Text(stringResource(R.string.send_failed), style = MaterialTheme.typography.labelMedium, color = tone.alert)
+        failed?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = tone.alert) }
     }
 }
 

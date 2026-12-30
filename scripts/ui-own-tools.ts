@@ -65,7 +65,7 @@ interface Tools {
 
 const rowsOf = (page: Page): Promise<{ seq: string; mine: boolean }[]> =>
   page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".main article.msg")].flatMap((row) =>
+    [...document.querySelectorAll<HTMLElement>(".v2-main article.msg")].flatMap((row) =>
       row.querySelector(":scope > .msg-tools") ? [{ seq: row.dataset.seq ?? "", mine: row.classList.contains("is-mine") }] : [],
     ),
   );
@@ -74,7 +74,7 @@ const read = (page: Page, seq: string, parts: readonly (readonly [string, string
   page.evaluate(
     ({ seq, parts }) => {
       const box = (r: DOMRect) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
-      const row = document.querySelector<HTMLElement>(`.main article.msg[data-seq="${seq}"]`);
+      const row = document.querySelector<HTMLElement>(`.v2-main article.msg[data-seq="${seq}"]`);
       const body = row?.querySelector<HTMLElement>(":scope > .msg-body");
       if (!row || !body) throw new Error(`no row #${seq}`);
       const bubble = row.querySelector<HTMLElement>(".msg-text");
@@ -109,7 +109,7 @@ const wordsOf = (page: Page): Promise<{ seq: string; box: Box }[]> =>
   page.evaluate(() => {
     const out: { seq: string; box: Box }[] = [];
     const range = document.createRange();
-    for (const row of document.querySelectorAll<HTMLElement>(".main article.msg")) {
+    for (const row of document.querySelectorAll<HTMLElement>(".v2-main article.msg")) {
       const body = row.querySelector<HTMLElement>(":scope > .msg-body");
       if (!body) continue;
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -125,7 +125,7 @@ const wordsOf = (page: Page): Promise<{ seq: string; box: Box }[]> =>
 const tools = (page: Page, seq: string, x: number, y: number): Promise<Tools> =>
   page.evaluate(
     ({ seq, x, y }) => {
-      const el = document.querySelector<HTMLElement>(`.main article.msg[data-seq="${seq}"] > .msg-tools`);
+      const el = document.querySelector<HTMLElement>(`.v2-main article.msg[data-seq="${seq}"] > .msg-tools`);
       if (!el) throw new Error(`no tools on #${seq}`);
       const r = el.getBoundingClientRect();
       return {
@@ -142,12 +142,12 @@ const mid = (b: Box): [number, number] => [(b.left + b.right) / 2, (b.top + b.bo
 const covered = (a: Box, b: Box): number => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
 
 async function into(page: Page, seq: string): Promise<void> {
-  await page.locator(`.main article.msg[data-seq="${seq}"]`).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.locator(`.v2-main article.msg[data-seq="${seq}"]`).evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 }
 
 async function away(page: Page): Promise<void> {
-  const top = await page.evaluate(() => document.querySelector(".top")?.getBoundingClientRect().bottom ?? 0);
+  const top = await page.evaluate(() => document.querySelector(".v2-bar")?.getBoundingClientRect().bottom ?? 0);
   await page.mouse.move((page.viewportSize()?.width ?? 1200) / 2, Math.max(4, top / 2));
 }
 
@@ -269,14 +269,14 @@ async function theirs(page: Page, seq: string, rem: number): Promise<string[]> {
 
 async function keys(page: Page): Promise<string> {
   await away(page);
-  const seq = await page.evaluate(() => document.querySelector<HTMLElement>(".main article.msg.is-mine:has(.msg-thread)")?.dataset.seq ?? "");
+  const seq = await page.evaluate(() => document.querySelector<HTMLElement>(".v2-main article.msg.is-mine:has(.msg-thread)")?.dataset.seq ?? "");
   if (!seq) return "no message of yours has a replies line to focus";
   await into(page, seq);
-  await page.locator(`.main article.msg[data-seq="${seq}"] .msg-thread`).focus();
+  await page.locator(`.v2-main article.msg[data-seq="${seq}"] .msg-thread`).focus();
   if (!(await tools(page, seq, 0, 0)).shown) return `focus on the replies line of #${seq} does not show them`;
   const inside = await page.evaluate((seq) => {
-    document.querySelector<HTMLElement>(`.main article.msg[data-seq="${seq}"] > .msg-tools .msg-tool`)?.focus();
-    return !!document.activeElement?.closest(`.main article.msg[data-seq="${seq}"] > .msg-tools`);
+    document.querySelector<HTMLElement>(`.v2-main article.msg[data-seq="${seq}"] > .msg-tools .msg-tool`)?.focus();
+    return !!document.activeElement?.closest(`.v2-main article.msg[data-seq="${seq}"] > .msg-tools`);
   }, seq);
   if (!inside) return `with the replies line of #${seq} focused, a tool cannot take focus`;
   if (!(await tools(page, seq, 0, 0)).shown) return `with a tool of #${seq} focused they are hidden`;
@@ -288,11 +288,11 @@ try {
   for (const width of [1440, 760]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     await pageErrors(page, (e) => fails.push(`page threw at ${width}: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&theme=dark`);
-    await page.locator(".main article.msg.is-mine .msg-thread").waitFor();
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=own-bubbles&v2=1&theme=dark`);
+    await page.locator(".v2-main article.msg.is-mine .msg-thread").waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForFunction(() =>
-      [...document.querySelectorAll(".main article.msg.is-mine .msg-text")].every((bubble) => !bubble.querySelector(".md-plain") && bubble.querySelector(".md")?.textContent?.trim()),
+      [...document.querySelectorAll(".v2-main article.msg.is-mine .msg-text")].every((bubble) => !bubble.querySelector(".md-plain") && bubble.querySelector(".md")?.textContent?.trim()),
     );
     await page.waitForTimeout(400);
     const rem = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));

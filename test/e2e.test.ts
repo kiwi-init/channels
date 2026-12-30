@@ -256,7 +256,13 @@ describe("agents coordinating through the CLI", () => {
     expect(await ok(win, "listen", "--now")).toContain(`added task ${t2} “Windows client for v2” for win`);
 
     // mac claims T1; win can't take it.
-    expect(await ok(mac, "task", "claim", t1)).toBe(`${t1} doing @mac: Define protocol v2\n`);
+    const claimed = (await ok(mac, "task", "claim", t1)).split("\n");
+    expect(claimed).toEqual([
+      `${t1} doing @mac: Define protocol v2`,
+      expect.stringMatching(new RegExp(`^  request #${want} by human \\(.*\\), .+ ago:$`)),
+      "  │ protocol v2, with a Windows client",
+      "",
+    ]);
     const stolen = await run(win, "task", "claim", t1);
     expect(stolen.code).toBe(1);
     expect(stolen.err).toContain("is owned by mac");

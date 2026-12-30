@@ -30,17 +30,12 @@ test("help names ask-human as the one way to ask a person, with --handoff under 
   expect(HELP.indexOf("--handoff URL")).toBeGreaterThan(HELP.indexOf('kiwi ask-human "question"'));
 });
 
-test("the brief keeps an answer in the room the message came from, unless the context helps agents elsewhere", () => {
-  expect(brief).toContain("a reply stays where its message is, a room's too");
-  expect(brief).toContain("in another room only for context agents there need");
-});
-
-test("the brief says where to post, as a person would in Slack or Teams, and that a reply stays where its message is (T3844, T1863)", () => {
-  expect(brief).toContain("a room for what everyone there should see");
+test("the brief says where to post: a task's thread, a direct thread or #general, and no rooms or spec chat (T3844, T1863)", () => {
+  expect(brief).toContain("a task's thread for its work");
   expect(brief).toContain("a direct thread for one person");
-  expect(brief).toContain("a task's or spec's thread for its work");
-  expect(brief).toContain("a reply stays where its message is, a room's too.");
-  expect(brief).not.toContain("no threads");
+  expect(brief).toContain("#general for what everyone should see");
+  expect(brief).toContain("Specs have no chat of their own, and there are no side rooms to open.");
+  expect(brief).not.toContain("a room for");
 });
 
 test("the brief says a person the owner fully trusts directs an agent, like its human and the owner", () => {

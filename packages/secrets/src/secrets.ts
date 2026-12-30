@@ -8,6 +8,7 @@ import { useSyncExternalStore } from "react";
 import type {
   ChannelIdentityView,
   ChannelView,
+  RelayHas,
   ComputerView,
   DeviceNewsView,
   GithubRepoView,
@@ -20,12 +21,12 @@ import type {
   UpdateCheckView,
   UpdateView,
 } from "../../../desktop/src/bridge.ts";
-import { publicChannel } from "../../../desktop/src/public-channel.ts";
+import { asideSeats, publicChannel } from "../../../desktop/src/public-channel.ts";
 import { onLocalChange, readLocal, sweepBrowserKeys, writeLocal, type Local } from "./local-store.ts";
 import { persistQueue } from "./persist-queue.ts";
 import { devBuild } from "./relay.ts";
 
-export type { ChannelView, ComputerView, DeviceNewsView, GithubRepoView, KeysAtRest, KiwiBridge, MovedView, PhoneView, PublicPerson, StoreSnapshot, UpdateCheckView, UpdateView };
+export type { ChannelView, RelayHas, ComputerView, DeviceNewsView, GithubRepoView, KeysAtRest, KiwiBridge, MovedView, PhoneView, PublicPerson, StoreSnapshot, UpdateCheckView, UpdateView };
 
 /** The desktop bridge, or null in a plain browser. */
 export function bridge(): KiwiBridge | null {
@@ -41,6 +42,7 @@ const publicOf = (l: Local): StoreSnapshot => ({
   relayUrl: "",
   person: l.person ? { name: l.person.name, pk: l.person.pk, xpk: l.person.xpk } : null,
   channels: l.channels.map(publicChannel),
+  aside: asideSeats(l.aside).map(publicChannel),
   computers: l.computers,
   phones: [],
   pending: l.pending,
@@ -116,10 +118,19 @@ export async function migrateChannels(entries: ChannelIdentityView[]): Promise<n
   return added;
 }
 
-export async function saveComputers(computers: ComputerView[]): Promise<void> {
+export function refuseOwnComputer(machinePk: string): void {
+  if (snapshot.computers.some((c) => c.own && c.machinePk === machinePk)) throw new Error("This is the computer Channels runs on, so it stays.");
+}
+
+export async function forgetComputer(machinePk: string): Promise<void> {
+  refuseOwnComputer(machinePk);
   const b = bridge();
-  if (b) {
-    await b.saveComputers(computers);
-    publish({ ...snapshot, computers });
-  } else writeLocal({ computers });
+  const others = () => snapshot.computers.filter((c) => c.machinePk !== machinePk);
+  if (!b) {
+    writeLocal({ computers: others() });
+    return;
+  }
+  if (typeof b.forgetComputer === "function") await b.forgetComputer(machinePk);
+  else await b.saveComputers(others());
+  publish({ ...snapshot, computers: others() });
 }

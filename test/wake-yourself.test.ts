@@ -1,11 +1,12 @@
 import { spawnOwned } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { daemonListeners, daemonSock } from "../src/daemon.ts";
 import { seatBudget } from "../src/hooks/answer.ts";
+import { LISTENS_ON, LISTENS_ONCE } from "../src/hooks/reach.ts";
 import { startRelay } from "../src/relay/bun.ts";
 
 setDefaultTimeout(90_000);
@@ -37,6 +38,11 @@ const scratch = (tag: string) => {
   return d;
 };
 
+const forgetAsks = (home: string) => {
+  const dir = join(home, "hook-state");
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (f.endsWith(".listener-asks")) rmSync(join(dir, f));
+};
+
 type Env = Record<string, string>;
 type Ran = { code: number; out: string; err: string };
 
@@ -52,6 +58,16 @@ function spawn(home: string, args: string[], env: Env = {}, cwd = home, stdin?: 
     stdout: "pipe",
     stderr: "pipe",
   });
+}
+
+function bothStreams(p: ReturnType<typeof spawn>): () => string {
+  let text = "";
+  const take = async (from: ReadableStream<Uint8Array>) => {
+    for await (const chunk of from) text += new TextDecoder().decode(chunk);
+  };
+  void take(p.stdout);
+  void take(p.stderr);
+  return () => text;
 }
 
 async function run(home: string, args: string[], env: Env = {}, cwd = home, stdin?: string, via: string[] = []): Promise<Ran> {
@@ -101,6 +117,12 @@ function youAre(out: string): string {
 
 async function listenersOf(home: string, agent: string) {
   return (await daemonListeners(daemonSock(home)).catch(() => [])).filter((l) => l.kind === "listen" && l.agent === agent);
+}
+
+function daemonPid(home: string): number | null {
+  const lock = join(home, "daemon.lock");
+  const pid = existsSync(lock) ? Number(readFileSync(lock, "utf8").trim()) : 0;
+  return pid > 0 ? pid : null;
 }
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -190,6 +212,7 @@ describe("Kimi Code keeps its own listener running", () => {
     expect(deaf.err).toContain("If you are a subagent, ignore this and end your turn.");
 
     const listener = kimi.background(["join"]);
+    await until(() => listener.err().includes(LISTENS_ONCE), "the listener saying that it listens");
     await until(async () => (await listenersOf(h, me)).some((l) => l.pid === kimi.pid && l.harness === "kimi"), "the listener held for this Kimi session");
     const armed = await kimi.hook(["hook", "kimi-stop"], stopInput);
     expect(armed).toEqual({ code: 0, out: "", err: "" });
@@ -363,7 +386,10 @@ describe("Grok keeps its own monitor running", () => {
     await until(() => joined().includes("You're \""), "the brief");
     const me = youAre(joined());
     expect(joined()).toMatch(/start the monitor tool with command `([^`]+)`, description "\1", persistent: true/);
-    await until(() => joined().includes("Listening now: each message for you prints here as it arrives. If this command is your monitor, don't start another"), "join saying it listens");
+    await until(
+      () => joined().includes("Listening now: each message for you prints here as it arrives. If this command is your monitor, or your Shell command with notify_on_output, don't start another"),
+      "join saying it listens",
+    );
     await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "join streaming for this Grok session");
     await ok(owner, ["send", "--to", me, "streamed by join"]);
     await until(() => joined().includes("streamed by join"), "join printing the message");
@@ -371,6 +397,7 @@ describe("Grok keeps its own monitor running", () => {
     expect(Object.keys(file.hooks)).toEqual(["Stop"]);
 
     const stop = async (extra: Record<string, unknown>) => {
+      forgetAsks(h);
       const r = await run(
         h,
         ["hook", "stop"],
@@ -457,6 +484,342 @@ describe("Grok keeps its own monitor running", () => {
     await monitor.exited;
     await until(async () => (await listenersOf(h, me)).length === 0, "the monitor's join gone");
     expect(await stop({ backgroundTasks: [{ id: "m8", type: "monitor", status: "running", description: listen.replace(/ join$/, " listen") }] })).toBeNull();
+  });
+});
+
+describe("Grok on its background service, which has no monitor tool", () => {
+  test("the Shell command Kiwi asks for wakes Grok once per message, and counts as the listener only while it runs in this session", async () => {
+    const owner = scratch("grok-shell-own");
+    const code = created(await ok(owner, ["create", "grok-shell", "--as", "boss"]));
+    const h = scratch("grok-shell");
+    const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-shell-home") };
+    const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+    shells.push(joining);
+    const file = bothStreams(joining);
+    await until(() => file().includes("if you have none, with the Shell tool"), "the Shell hint");
+    const notify = JSON.parse(/notify_on_output: (\{.*?"\})/.exec(file())![1]!) as { pattern: string; reason: string };
+    expect(notify.reason.split(" ").length).toBeLessThanOrEqual(5);
+    const matched = (output: string) => [...output.matchAll(new RegExp(notify.pattern, "gm"))].map((m) => m[0]);
+    const wakes = () => matched(file());
+    expect(wakes()).toEqual([]);
+
+    await approve(owner);
+    await until(() => file().includes("Listening now"), "join saying it listens");
+    const me = youAre(file());
+    expect(wakes().filter((w) => w.startsWith("joined "))).toHaveLength(1);
+    await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "join streaming for this Grok session");
+    const before = wakes().length;
+    await ok(owner, ["send", "--to", me, "first line\n#7 second line\njoined third line"]);
+    await until(() => file().includes("third line"), "the whole message in the output file");
+    const woke = wakes().slice(before);
+    expect(woke).toHaveLength(1);
+    expect(woke[0]).toContain("first line");
+    expect(woke[0]).not.toContain("second line");
+
+    const stop = async (task: Record<string, unknown>) => {
+      forgetAsks(h);
+      const r = await run(
+        h,
+        ["hook", "stop"],
+        G,
+        h,
+        JSON.stringify({
+          hook_event_name: "Stop",
+          hookEventName: "stop",
+          session_id: "g1",
+          cwd: h,
+          stopHookActive: false,
+          stop_hook_active: false,
+          reason: "end_turn",
+          backgroundTasks: [{ id: "100001", type: "shell", status: "running", ...task }],
+          sessionCrons: [],
+        }),
+      );
+      expect(r.code).toBe(0);
+      return r.out ? (JSON.parse(r.out) as { reason: string }).reason : null;
+    };
+    const asked = "no Kiwi listener of yours is running for grok-shell";
+    expect(await stop({ description: "kiwi join" })).toBeNull();
+    const reminder = await stop({ description: "Join the channel" });
+    expect(reminder).toContain(asked);
+    const told = /call the Shell tool instead with command `([^`]+)`, description "([^"]+)"/.exec(reminder!)!;
+    expect(told[1]).toBe(told[2]!);
+    expect(seatJoins("grok-shell", me)).toContain(told[1]!);
+    expect(reminder).toContain("read the output file the wake names");
+    expect(reminder).toContain("log -n 100` (it marks nothing read)");
+    expect(reminder).toContain("ends by itself after 90 messages");
+    expect(await stop({ description: told[2] })).toBeNull();
+    expect(await stop({ description: told[2], status: "completed" })).toContain(asked);
+    expect(await stop({ command: told[1] })).toContain(asked);
+
+    process.kill(-joining.pid, "SIGKILL");
+    await joining.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "the crashed join gone");
+    expect(await stop({ description: told[2] })).toContain(asked);
+
+    const again = spawn(h, ["join"], G);
+    shells.push(again);
+    const second = bothStreams(again);
+    await until(() => second().includes(LISTENS_ON), "the new listener saying that it listens");
+    await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the new listener held");
+    expect(await stop({ description: told[2] })).toBeNull();
+    expect(matched(second())).toEqual([]);
+    await ok(owner, ["send", "--to", me, "after the restart"]);
+    await until(() => second().includes("after the restart"), "the message in the new output file");
+    expect(matched(second())).toHaveLength(1);
+
+    process.kill(-again.pid, "SIGKILL");
+    await again.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "the second listener gone");
+    await ok(owner, ["send", "--to", me, "while nothing listened"]);
+    const late = spawn(h, ["join"], G);
+    shells.push(late);
+    const third = bothStreams(late);
+    await until(() => third().includes("while nothing listened"), "the waiting message");
+    await ok(owner, ["send", "--to", me, "one more"]);
+    await until(() => third().includes("one more"), "the next message");
+    expect(third()).not.toContain("Nothing unread");
+  });
+});
+
+describe("A listener whose daemon restarts", () => {
+  for (const before of [0, 1])
+    test(`says once that it listens, and shows every message once, with ${before} shown before the restart`, async () => {
+      const owner = scratch("grok-again-own");
+      const code = created(await ok(owner, ["create", "grok-again", "--as", "boss"]));
+      const h = scratch("grok-again");
+      const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-again-home") };
+      const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+      shells.push(joining);
+      const joined = bothStreams(joining);
+      await approve(owner);
+      await until(() => joined().includes("Listening now"), "join saying it listens");
+      const me = youAre(joined());
+      process.kill(-joining.pid, "SIGKILL");
+      await joining.exited;
+      await until(async () => (await listenersOf(h, me)).length === 0, "the first join gone");
+
+      const listener = spawn(h, ["join"], G);
+      shells.push(listener);
+      const said = bothStreams(listener);
+      const times = (text: string) => said().split(text).length - 1;
+      await until(() => said().includes(LISTENS_ON), "the listener saying that it listens");
+      if (before) {
+        await ok(owner, ["send", "--to", me, "before the restart"]);
+        await until(() => said().includes("before the restart"), "the message before the restart");
+      }
+      const daemon = daemonPid(h);
+      if (daemon === null) throw new Error("no daemon to restart");
+      process.kill(daemon, "SIGTERM");
+      await until(() => daemonPid(h) !== daemon, "the daemon gone");
+      await ok(h, ["--as", me, "log", "-n", "1"], G);
+      await until(() => daemonPid(h) !== null, "another daemon running");
+      await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "the listener held again");
+      await ok(owner, ["send", "--to", me, "after the restart"]);
+      await until(() => said().includes("after the restart"), "the message after the restart");
+      expect(times("before the restart")).toBe(before);
+      expect(times("after the restart")).toBe(1);
+      expect(times(LISTENS_ON)).toBe(1);
+    });
+});
+
+describe("Grok wakes an agent at most 100 times for one command", () => {
+  const TOTAL = 97;
+
+  for (const first of ["the join that let it in", "a plain join"])
+    test(`${first} ends by itself after 90 messages, the Stop hook asks for a new one, and nothing is lost or shown twice`, async () => {
+      const owner = scratch("grok-full-own");
+      const code = created(await ok(owner, ["create", "grok-full", "--as", "boss"]));
+      const h = scratch("grok-full");
+      const G = { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-full-home") };
+      const joining = spawn(h, ["join", code, "--timeout", "40s"], G);
+      shells.push(joining);
+      const joined = bothStreams(joining);
+      await approve(owner);
+      await until(() => joined().includes("Listening now"), "join saying it listens");
+      const me = youAre(joined());
+      const listening = () => until(async () => (await listenersOf(h, me)).some((l) => l.session === "g1"), "a listener held");
+      let listener = joining;
+      let file = joined;
+      if (first === "a plain join") {
+        process.kill(-joining.pid, "SIGKILL");
+        await joining.exited;
+        await until(async () => (await listenersOf(h, me)).length === 0, "the first join gone");
+        listener = spawn(h, ["join"], G);
+        shells.push(listener);
+        file = bothStreams(listener);
+      }
+      await listening();
+
+      const numbers = Array.from({ length: TOTAL }, (_, i) => i + 1);
+      const sendAll = async (some: number[]) => {
+        for (let i = 0; i < some.length; i += 8) await Promise.all(some.slice(i, i + 8).map((n) => ok(owner, ["send", "--to", me, `busy-${n}.`])));
+      };
+      const seen = (text: string) => [...text.matchAll(/busy-(\d+)\./g)].map((m) => Number(m[1]));
+      await sendAll(numbers.slice(0, 80));
+      await until(() => seen(file()).length === 80, "80 messages");
+      expect(file()).not.toContain("This listener ends here");
+      await sendAll(numbers.slice(80));
+      expect(await listener.exited).toBe(0);
+      await until(() => file().includes("This listener ends here"), "the last line");
+      await until(async () => (await listenersOf(h, me)).length === 0, "the full listener gone");
+      expect(seen(file()).length).toBeGreaterThanOrEqual(90);
+      const stop = await run(
+        h,
+        ["hook", "stop"],
+        G,
+        h,
+        JSON.stringify({
+          hook_event_name: "Stop",
+          session_id: "g1",
+          cwd: h,
+          stop_hook_active: false,
+          reason: "end_turn",
+          backgroundTasks: [{ id: "100001", type: "shell", status: "completed", description: "kiwi join" }],
+        }),
+      );
+      const handed = (JSON.parse(stop.out) as { reason: string }).reason;
+      expect(handed).toContain("no Kiwi listener of yours is running for grok-full");
+
+      const second = spawn(h, ["join"], G);
+      shells.push(second);
+      const rest = bothStreams(second);
+      await listening();
+      await ok(owner, ["send", "--to", me, "after the restart"]);
+      await until(() => rest().includes("after the restart"), "the new listener hearing");
+      expect(rest()).not.toContain("This listener ends here");
+      expect([...seen(file()), ...seen(handed), ...seen(rest())].toSorted((a, b) => a - b)).toEqual(numbers);
+    });
+});
+
+describe("A harness that can't start its listener still ends its turn", () => {
+  const LAST = "you won't hear the channel by yourself from now on";
+
+  test("Grok without the monitor tool is asked three times in a session, the last time saying what it means, and then only for unread messages", async () => {
+    const owner = scratch("grok-cap-own");
+    const code = created(await ok(owner, ["create", "grok-cap", "--as", "boss"]));
+    const h = scratch("grok-cap");
+    const joining = spawn(h, ["join", code, "--timeout", "40s"], { GROK_SESSION_ID: "g1", KIWI_GROK_DIR: scratch("grok-cap-home") });
+    shells.push(joining);
+    const joined = printed(joining);
+    await approve(owner);
+    await until(() => joined().includes("You're \""), "the brief");
+    const me = youAre(joined());
+    const stop = async (session: string, type: string, command = `${KIWI} join`) => {
+      const r = await run(
+        h,
+        ["hook", "stop"],
+        { GROK_SESSION_ID: session, KIWI_GROK_DIR: h },
+        h,
+        JSON.stringify({ hook_event_name: "Stop", session_id: session, cwd: h, stop_hook_active: false, reason: "end_turn", backgroundTasks: [{ id: "t", type, status: "running", command }] }),
+      );
+      expect(r.code).toBe(0);
+      return r.out ? (JSON.parse(r.out) as { reason: string }).reason : null;
+    };
+    const asks = async (session: string, type = "shell") => {
+      const said = await stop(session, type);
+      return said === null ? "ends" : said.includes(LAST) ? "last" : said.includes("no Kiwi listener of yours is running for grok-cap") ? "asked" : said;
+    };
+
+    const first = [];
+    for (let i = 0; i < 5; i++) first.push(await asks("g1"));
+    expect(first).toEqual(["asked", "asked", "last", "ends", "ends"]);
+    expect(readFileSync(join(h, "stop.log"), "utf8")).toContain(`grok-cap\t${me}\tgrok: asked 3 times for a listener and none came: the turn may end`);
+
+    await ok(owner, ["send", "--to", me, "still handed over"]);
+    await until(() => joined().includes("still handed over"), "the running join printing it");
+    joining.kill();
+    await joining.exited;
+    await until(async () => (await listenersOf(h, me)).length === 0, "join gone");
+    await ok(owner, ["send", "--to", me, "unread at stop"]);
+    const unread = await stop("g1", "shell");
+    expect(unread).toContain("unread at stop");
+    expect(unread).not.toContain("no Kiwi listener of yours is running");
+
+    expect(await asks("g1", "monitor")).toBe("ends");
+    expect([await asks("g1"), await asks("g1"), await asks("g1"), await asks("g1")]).toEqual(["asked", "asked", "last", "ends"]);
+
+    const rejoining = spawn(h, ["join", code, "--as", me], { GROK_SESSION_ID: "g2", KIWI_GROK_DIR: h });
+    shells.push(rejoining);
+    await until(async () => (await listenersOf(h, me)).some((l) => l.session === "g2"), "a new Grok session taking the seat");
+    rejoining.kill();
+    await rejoining.exited;
+    expect(await asks("g2")).toBe("asked");
+  });
+
+  test("Cursor is asked three times too, a listener that shows up starts the count over, and an ask that can't be counted isn't made", async () => {
+    const owner = scratch("cursor-cap-own");
+    const code = created(await ok(owner, ["create", "cursor-cap", "--as", "boss"]));
+    const h = scratch("cursor-cap");
+    const C = { CURSOR_AGENT: "1", CURSOR_CONVERSATION_ID: "chat-1", KIWI_CURSOR_DIR: scratch("cursor-cap-home") };
+    const joining = spawn(h, ["join", code, "--timeout", "40s"], C);
+    shells.push(joining);
+    const joined = printed(joining);
+    await approve(owner);
+    await until(() => joined().includes("You're \""), "the brief");
+    const me = youAre(joined());
+    const listens = async () => (await listenersOf(h, me)).some((l) => l.session === "chat-1");
+    await until(listens, "join listening for this chat");
+    joining.kill();
+    await joining.exited;
+    await until(async () => !(await listens()), "join gone");
+    const asks = async () => {
+      const r = await run(
+        h,
+        ["hook", "stop"],
+        {},
+        h,
+        JSON.stringify({ conversation_id: "chat-1", hook_event_name: "stop", cursor_version: "2026.10.18", workspace_roots: [h], status: "completed", loop_count: 0 }),
+      );
+      expect(r.code).toBe(0);
+      return !r.out ? "ends" : r.out.includes(LAST) ? "last" : r.out.includes("no Kiwi listener of yours is running for cursor-cap") ? "asked" : r.out;
+    };
+
+    expect([await asks(), await asks(), await asks(), await asks()]).toEqual(["asked", "asked", "last", "ends"]);
+
+    const oneShot = spawn(h, ["join"], C);
+    shells.push(oneShot);
+    const handed = printed(oneShot);
+    await until(listens, "the one-shot listener held for this chat");
+    await ok(owner, ["send", "--to", me, "one for the chat"]);
+    expect(await oneShot.exited).toBe(0);
+    expect(handed()).toContain("one for the chat");
+    await until(async () => !(await listens()), "the one-shot listener gone");
+    expect([await asks(), await asks(), await asks(), await asks()]).toEqual(["asked", "asked", "last", "ends"]);
+
+    const listener = spawn(h, ["join"], C);
+    shells.push(listener);
+    await until(listens, "the listener held for this chat");
+    expect(await asks()).toBe("ends");
+    listener.kill();
+    await listener.exited;
+    await until(async () => !(await listens()), "the listener gone");
+    expect(await asks()).toBe("asked");
+
+    const marks = readdirSync(join(h, "hook-state")).filter((f) => f.endsWith(".listener-asks"));
+    expect(marks).toHaveLength(1);
+    const mark = join(h, "hook-state", marks[0] ?? "");
+    writeFileSync(mark, "many");
+    expect(await asks()).toBe("ends");
+    expect(readFileSync(mark, "utf8")).toBe("many");
+    rmSync(mark);
+    mkdirSync(mark);
+    expect([await asks(), await asks()]).toEqual(["ends", "ends"]);
+    rmSync(mark, { recursive: true });
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      writeFileSync(mark, "3");
+      chmodSync(mark, 0o200);
+      expect([await asks(), await asks()]).toEqual(["ends", "ends"]);
+      chmodSync(mark, 0o600);
+      expect(readFileSync(mark, "utf8")).toBe("3");
+      rmSync(mark);
+    }
+    expect(await asks()).toBe("asked");
+
+    rmSync(join(h, "hook-state"), { recursive: true, force: true });
+    writeFileSync(join(h, "hook-state"), "not a folder");
+    expect(await asks()).toBe("ends");
+    expect(readFileSync(join(h, "stop.log"), "utf8")).toContain("cursor: couldn't count the asks for a listener: the turn may end");
   });
 });
 
@@ -583,6 +946,7 @@ describe("Antigravity CLI keeps its own listener running outside tmux, and binds
 
     await ok(owner, ["send", "--to", me, "wakes the agy listener"]);
     expect(await new Response(listener.stdout).text()).toContain("wakes the agy listener");
+    expect(await new Response(listener.stderr).text()).toContain(LISTENS_ONCE);
     expect(await listener.exited).toBe(0);
     await until(async () => (await listenersOf(h, me)).length === 0, "the listener gone");
     expect((await stop())?.decision).toBe("continue");

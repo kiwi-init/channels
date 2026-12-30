@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "kiwi-cache-"));
 process.env.KIWI_HOME = dir;
-const { appendCache, readCache } = await import("../src/config.ts");
+const { appendCache, loadIdentity, readCache } = await import("../src/config.ts");
 afterAll(() => {
   delete process.env.KIWI_HOME;
   rmSync(dir, { recursive: true, force: true });
@@ -18,8 +18,9 @@ const lines = (room: string) =>
     .trim()
     .split("\n").length;
 
-test("two listeners appending the same messages store each one once", () => {
+test("two listeners appending the same messages store each one once", async () => {
   const room = "a".repeat(32);
+  await loadIdentity("ash", room);
   appendCache(room, [msg(1), msg(2)]);
   appendCache(room, [msg(1), msg(2), msg(3)]); // a second listener catching up
   appendCache(room, [msg(3)]);
@@ -27,8 +28,9 @@ test("two listeners appending the same messages store each one once", () => {
   expect(readCache(room).map((m) => m.seq)).toEqual([1, 2, 3]);
 });
 
-test("a cache with copies from older versions is rewritten without them", () => {
+test("a cache with copies from older versions is rewritten without them", async () => {
   const room = "b".repeat(32);
+  await loadIdentity("ash", room);
   writeFileSync(join(dir, "cache", `${room}.jsonl`), [1, 2, 2, 3, 3, 3].map((s) => JSON.stringify(msg(s))).join("\n") + "\n");
   expect(readCache(room).map((m) => m.seq)).toEqual([1, 2, 3]);
   expect(lines(room)).toBe(3);

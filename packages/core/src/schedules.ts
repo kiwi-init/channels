@@ -188,4 +188,4 @@ export function dueSchedules(facts: ReadonlyMap<string, { value: string; ts?: nu
 }
 
 export const scheduledText = (s: Schedule, run: Run, mc = "kiwi"): string =>
-  `Scheduled task "${s.name}" (${whenText(s.when)}, this run ${run.id}) is due. A person set it up to run on its own, so do it now as if they had just asked in the main chat, then post the result there: ${s.prompt}\n\n(\`${mc} schedule\` lists every scheduled task.)`;
+  `Scheduled task "${s.name}" (${whenText(s.when)}, this run ${run.id}) is due. A person set it up to run on its own, so do it now as if they had just asked in your chat, then post the result there: ${s.prompt}\n\n(\`${mc} schedule\` lists every scheduled task.)`;

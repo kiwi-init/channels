@@ -37,14 +37,57 @@ const WORKING: [&str; 6] = [
     "plan",
 ];
 
-/// `sessionsOf`.
-fn sessions_of(cwd: &Path, env: &BTreeMap<String, String>) -> PathBuf {
-    let home = match files::var(env, "GROK_HOME") {
+fn grok_home(env: &BTreeMap<String, String>) -> PathBuf {
+    match files::var(env, "GROK_HOME") {
         Some(d) => PathBuf::from(d),
         None => files::home_of(env).join(".grok"),
-    };
-    home.join("sessions")
+    }
+}
+
+/// `sessionsOf`.
+fn sessions_of(cwd: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    grok_home(env)
+        .join("sessions")
         .join(encode_uri_component(&cwd.to_string_lossy()))
+}
+
+fn hosted_session(host: &Path, pid: u32, nonce: &str, since: i64) -> Option<(String, PathBuf)> {
+    let leases = host.join("session-leases");
+    let recent: Vec<(String, PathBuf)> = files::names(&leases)
+        .into_iter()
+        .filter_map(|name| Some((name.strip_suffix(".lock")?.to_owned(), leases.join(&name))))
+        .filter(|(_, lease)| files::mtime_ms(lease).is_some_and(|at| at >= since - CLOCK_MS))
+        .collect();
+    let leased = |lease: &Path| {
+        std::fs::read_to_string(lease)
+            .is_ok_and(|text| text.lines().next().and_then(|l| l.trim().parse().ok()) == Some(pid))
+    };
+    let projects = host.join("projects");
+    let told = |id: &str| {
+        files::names(&projects).iter().any(|project| {
+            let transcripts = projects.join(project).join("agent-transcripts");
+            files::holds(&transcripts.join(id).join(format!("{id}.jsonl")), nonce)
+        })
+    };
+    recent
+        .iter()
+        .find(|(_, lease)| leased(lease))
+        .or_else(|| recent.iter().find(|(id, _)| told(id)))
+        .map(|(id, _)| (id.clone(), host.join("sessions").join(id)))
+}
+
+fn hosted_idle(dir: &Path) -> Idle {
+    if let Some(at) = files::mtime_ms(&dir.join("grok-started-run")) {
+        return Idle {
+            idle: false,
+            since: Some(at),
+        };
+    }
+    let since = files::mtime_ms(&dir.join("grok-last-active-at"));
+    Idle {
+        idle: since.is_some(),
+        since,
+    }
 }
 
 /// `grokSession`: the session started since `since` whose chat or updates hold the nonce.
@@ -144,7 +187,15 @@ impl Recipe for Grok {
     }
 
     fn started(&self, pid: u32, since: i64, nonce: &str) -> Option<Started> {
-        let (session, dir) = grok_session(&self.env, &self.dir, nonce, since)?;
+        let host = grok_home(&self.env).join("agent-host");
+        let (session, dir, idle): (String, PathBuf, fn(&Path) -> Idle) =
+            match hosted_session(&host, pid, nonce, since) {
+                Some((session, dir)) => (session, dir, hosted_idle),
+                None => {
+                    let (session, dir) = grok_session(&self.env, &self.dir, nonce, since)?;
+                    (session, dir, grok_idle)
+                }
+            };
         Some(Started {
             id: session.clone(),
             bound: Bound {
@@ -153,7 +204,7 @@ impl Recipe for Grok {
                 pid: Some(pid as u64),
                 served: None,
             },
-            idle: Box::new(move || grok_idle(&dir)),
+            idle: Box::new(move || idle(&dir)),
         })
     }
 }
@@ -218,5 +269,71 @@ mod tests {
         )
         .unwrap();
         assert!((s.idle)().idle);
+    }
+
+    fn put(file: PathBuf, text: &str) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    fn on(home: &Path) -> Grok {
+        let env = [("GROK_HOME".into(), home.to_string_lossy().into_owned())].into();
+        Grok::new(&env, Path::new("/w"))
+    }
+
+    const HOSTED: &str = "0190a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b";
+
+    #[test]
+    fn a_session_on_the_agent_host_is_found_by_its_lease_and_followed_to_the_end_of_its_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = tmp.path().join("agent-host");
+        let dir = host.join("sessions").join(HOSTED);
+        let since = crate::store::now_ms();
+        put(
+            host.join("session-leases/other.lock"),
+            "7\n/s/daemon-7.sock\n8\n1\nx",
+        );
+        let g = on(tmp.path());
+        assert!(g.started(41, since, "nonce-1").is_none());
+        put(
+            host.join(format!("session-leases/{HOSTED}.lock")),
+            "41\n/s/daemon-41.sock\n42\n1\nx",
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = g.started(41, since, "nonce-1").unwrap();
+        assert_eq!((s.id.as_str(), s.bound.pid), (HOSTED, Some(41)));
+        assert_eq!((s.idle)(), Idle::default(), "its first turn hasn't begun");
+        put(dir.join("grok-last-active-at"), "now");
+        put(dir.join("grok-started-run"), "run");
+        assert!(!(s.idle)().idle);
+        std::fs::remove_file(dir.join("grok-started-run")).unwrap();
+        let after = (s.idle)();
+        assert!(after.idle);
+        assert_eq!(
+            after.since,
+            files::mtime_ms(&dir.join("grok-last-active-at"))
+        );
+        let much_later = since + 3_600_000;
+        assert!(
+            g.started(41, much_later, "nonce-1").is_none(),
+            "an old lease that names a reused pid"
+        );
+    }
+
+    #[test]
+    fn a_session_leased_to_another_process_is_found_by_the_prompt_in_its_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = tmp.path().join("agent-host");
+        let since = crate::store::now_ms();
+        put(host.join(format!("session-leases/{HOSTED}.lock")), "40\n");
+        put(
+            host.join(format!(
+                "projects/w/agent-transcripts/{HOSTED}/{HOSTED}.jsonl"
+            )),
+            r#"{"role":"user","message":{"content":[{"type":"text","text":"do it (Kiwi loop launch nonce-1)"}]}}"#,
+        );
+        let g = on(tmp.path());
+        assert!(g.started(41, since, "nonce-2").is_none());
+        assert_eq!(g.started(41, since, "nonce-1").unwrap().id, HOSTED);
     }
 }

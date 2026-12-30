@@ -132,6 +132,18 @@ export class Channel {
     return this.core.relay;
   }
 
+  get unopened(): Map<number, number> {
+    return this.core.unopened;
+  }
+
+  get skipped(): Set<number> {
+    return this.core.skipped;
+  }
+
+  get keyless(): ReadonlySet<number> {
+    return this.core.keyless;
+  }
+
   dropped(seq: number): boolean {
     return this.core.malformed.has(seq);
   }
@@ -194,6 +206,10 @@ export class Channel {
     return this.core.isOwner;
   }
 
+  keepLetters(): ReadonlyMap<number, Message> {
+    return (this.core.letters ??= new Map());
+  }
+
   set opensRooms(on: boolean) {
     this.core.opensRooms = on;
   }
@@ -232,8 +248,9 @@ export class Channel {
     info: MemberInfo,
     /** The claims sealed into the request: an agent's computer claim, a person's person claim. */
     claims?: JoinClaims,
+    beforeSend?: () => void,
   ): Promise<{ roomId: string; requestId: string; ownerPk: string; computer: string | null }> {
-    return run(Channel.fx.requestJoin(relay, code, id, info, claims));
+    return run(Channel.fx.requestJoin(relay, code, id, info, claims, beforeSend));
   }
 
   /** Check a join request. Once approved, returns this member's access. */

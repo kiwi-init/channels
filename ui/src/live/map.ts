@@ -36,6 +36,7 @@ import {
   isPerson,
   landerOf,
   MAIN,
+  askWords,
   mayNameGoal,
   outsideRepos,
   placeKey,
@@ -59,6 +60,8 @@ import { reviewsFor, taskActions } from "@kiwi/channel/task-actions.ts"
 import { taskGroups } from "@kiwi/app/views.ts"
 import { roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
 import { canonicalHarness, harnessName } from "@kiwi/app/harness.ts"
+import { endedKey, isEnded } from "@kiwi/core/finished.ts"
+import { toldApart } from "~/names"
 import type { Online } from "@kiwi/channel/online.ts"
 import { howHere } from "@kiwi/channel/presence.ts"
 import type {
@@ -98,9 +101,10 @@ import type {
 } from "~/model"
 import { mentions } from "~/live/mention"
 import { phraseOf } from "~/live/said"
-import { specLineTest } from "~/specs/quote"
+import { asideIn, type AsideOf } from "~/live/aside"
+import { shownRoomOf } from "~/live/spec-room"
 import { shownSame, type Words, wrote } from "~/words"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt } from "@kiwi/app/threads.ts"
 
 type Seen = Readonly<Record<string, number>>
 
@@ -143,6 +147,7 @@ function activityOf(here: Online | undefined): Activity | undefined {
     ...(a.context ? { context: a.context.window ? { used: a.context.used, window: a.context.window } : { used: a.context.used } } : {}),
     ...(a.harness ? { harness: a.harness } : {}),
     ...(a.limit ? { limit: a.limit } : {}),
+    ...(a.command ? { command: a.command } : {}),
   }
 }
 
@@ -170,6 +175,30 @@ function displayOf(state: ChannelState, m: StateMember): { display?: string } {
   return was ? { display: was.display || was.name } : {}
 }
 
+const apart = new WeakMap<ChannelState["members"], ReadonlyMap<string, string>>()
+
+function apartIn(state: ChannelState): ReadonlyMap<string, string> {
+  const known = apart.get(state.members)
+  if (known) return known
+  const agents = [...state.members.values()].filter((m) => !isPerson(m) && m.kind !== "computer")
+  const called = toldApart(
+    agents.map((m) => {
+      const harness = m.runs?.harness ?? m.card?.harness ?? m.turn?.harness
+      const ended = isEnded(state, m.name) ? state.facts.get(endedKey(m.name))?.ts : undefined
+      return {
+        name: m.name,
+        display: m.display,
+        model: modelOf(m.runs?.model, m.turn?.model, m.card?.model),
+        harness: harness && harnessName(canonicalHarness(harness) ?? harness),
+        from: m.joined,
+        until: ended ?? (m.active ? Infinity : m.lastSeen),
+      }
+    })
+  )
+  apart.set(state.members, called)
+  return called
+}
+
 function seatOfIn(state: ChannelState, m: StateMember): { seatOf?: string } {
   const root = rootOf(m.name, state.members)
   return root !== m.name && state.members.get(root)?.active ? { seatOf: root } : {}
@@ -195,10 +224,12 @@ function personOf(state: ChannelState, m: StateMember, record: RosterMember | un
   const specs = m.card ? specsOf(m.card) : ""
   const load = loadOf(state, m)
   const shares = human ? [] : sharedWith(state.members, m.name)
+  const called = apartIn(state).get(m.name)
   return {
     name: m.name,
     kind: human ? "human" : "agent",
     ...displayOf(state, m),
+    ...(called ? { called } : {}),
     ...(m.name === state.lead ? { role: "lead" } : m.owner ? { role: "owner" } : m.persona ? { role: m.persona.name } : {}),
     ...dutyOf(state, m.name),
     ...(color ? { color } : {}),
@@ -267,51 +298,31 @@ export function formerOf(state: ChannelState, me: string): Person[] {
     .map((m) => ({ ...personOf(state, m, undefined, undefined, me, new Map()), presence: "offline" as const, left: true }))
 }
 
-interface SpecMarks {
-  lines: ReadonlySet<number>
-  onLine: (ask: number, body: string) => boolean
+const asideSeenAt = (seen: Seen, agent: string, asidesFrom: number, together: number): number => Math.max(seenAt(seen, asideKey(agent), asidesFrom), together)
+
+export function asideReadIn(writer: AsideOf, seen: Seen, asidesFrom: number, together: number): (m: Wire) => number | undefined {
+  return (m) => {
+    const agent = writer(m)
+    return agent === undefined ? undefined : asideSeenAt(seen, agent, asidesFrom, together)
+  }
 }
 
-function specMarksOf(state: ChannelState, messages: readonly Wire[]): SpecMarks {
-  const lines = new Set<number>()
-  const asked = new Map<number, string>()
-  const tests = new Map<number, (body: string) => boolean>()
-  const bodyOf = (m: Wire): string => state.edits.get(m.seq)?.body ?? m.body
-  const onLine = (ask: number, body: string): boolean => {
-    const spec = state.specs.get(ask)
-    if (!spec) return false
-    const test = tests.get(ask) ?? specLineTest(spec.text, asked.get(ask))
-    tests.set(ask, test)
-    return test(body)
-  }
-  if (!state.specs.size) return { lines, onLine }
-  for (const m of messages) {
-    if (m.kind === "event") continue
-    if (state.specs.has(m.seq)) asked.set(m.seq, bodyOf(m))
-    const root = state.threadOf.get(m.seq)
-    if (root === undefined || root === m.seq || !state.specs.has(root)) continue
-    const to = m.re?.[0]
-    if (to !== undefined && to !== root ? lines.has(to) : onLine(root, bodyOf(m))) lines.add(m.seq)
-  }
-  return { lines, onLine }
-}
-
-export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number): Room[] {
+export function roomsOf(state: ChannelState, messages: readonly Wire[], me: string, seen: Seen, from: number, asideOf?: AsideOf, asideRead?: (m: Wire) => number | undefined): Room[] {
+  const fresh: number[] = []
   const unread = new Map<string, number>()
   const mentions = new Map<string, number>()
-  const { lines } = specMarksOf(state, messages)
   for (const m of messages) {
     if (m.kind === "event" || m.from === me || ignored(state.trust.get(m.seq))) continue
     if ((state.placeOf.get(m.seq) ?? MAIN).kind !== "main") continue
-    if (lines.has(m.seq)) continue
-    const id = roomOfMessage(state, m)
+    const id = shownRoomOf(state, m)
     const room = state.rooms.get(id)
-    if (room?.dm || room?.self) continue
-    if (m.seq <= seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from)) continue
+    if (room?.dm || room?.self || asideOf?.(m)) continue
+    if (m.seq <= (asideRead?.(m) ?? seenAt(seen, roomSeenKey(id), id === GENERAL_ROOM ? 0 : from))) continue
+    if (asideRead && id === GENERAL_ROOM) fresh.push(m.seq)
     unread.set(id, (unread.get(id) ?? 0) + 1)
     if (mentionsYou(m, me)) mentions.set(id, (mentions.get(id) ?? 0) + 1)
   }
-  const rooms = [...state.rooms.values()].filter((r) => !r.dm && !r.self && sentTo(r, me, state.members))
+  const rooms = [...state.rooms.values()].filter((r) => !r.dm && !r.self && r.spec === undefined && sentTo(r, me, state.members))
   const list = rooms.some((r) => r.id === GENERAL_ROOM) ? rooms : [{ id: GENERAL_ROOM, name: GENERAL_ROOM }, ...rooms]
   return list.map((r) => ({
     id: r.id,
@@ -319,8 +330,8 @@ export function roomsOf(state: ChannelState, messages: readonly Wire[], me: stri
     unread: unread.get(r.id) ?? 0,
     mentions: mentions.get(r.id) ?? 0,
     seen: seenAt(seen, roomSeenKey(r.id), r.id === GENERAL_ROOM ? 0 : from),
+    ...(asideRead && r.id === GENERAL_ROOM ? { fresh } : {}),
     ...("members" in r && r.members ? { members: r.members.map((m) => m.name) } : {}),
-    ...("forkedFrom" in r && r.forkedFrom ? { forkedFrom: { room: r.forkedFrom.room, at: r.forkedFrom.at } } : {}),
   }))
 }
 
@@ -335,12 +346,13 @@ export function taskMentionsOf(state: ChannelState, messages: readonly Wire[], m
   return out
 }
 
-export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen): Direct[] {
+export function directsOf(state: ChannelState, messages: readonly Wire[], seat: string, seen: Seen, asideOf?: AsideOf, asidesFrom = 0, together = 0): Direct[] {
   const me = rootOf(seat, state.members)
   const at = new Map<string, number>()
   const membersOnly = new Set<string>()
   const unread = new Map<string, number>()
   const marks = new Map<string, number>()
+  const asides = new Map<string, number>()
   for (const m of messages) {
     const place = state.placeOf.get(m.seq)
     if (place?.kind !== "dm" || !place.with.includes(me) || ignored(state.trust.get(m.seq))) continue
@@ -358,6 +370,15 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
     membersOnly.add(other)
     if (rootOf(m.from, state.members) !== me && m.kind !== "event" && m.seq > seenAt(seen, key)) unread.set(other, (unread.get(other) ?? 0) + 1)
   }
+  for (const m of asideOf ? messages : []) {
+    const other = asideOf?.(m)
+    if (!other) continue
+    const read = asideSeenAt(seen, other, asidesFrom, together)
+    at.set(other, Math.max(at.get(other) ?? 0, m.ts))
+    marks.set(other, seenAt(seen, placeKey(dmPlace(me, other))))
+    asides.set(other, read)
+    if (m.seq > read) unread.set(other, (unread.get(other) ?? 0) + 1)
+  }
   for (const s of state.places.values()) {
     if (s.place.kind !== "dm" || !s.place.with.includes(me)) continue
     const other = s.place.with[0] === me ? s.place.with[1] : s.place.with[0]
@@ -366,7 +387,16 @@ export function directsOf(state: ChannelState, messages: readonly Wire[], seat: 
   return [...at]
     .map(([name, last]) => {
       const doc = dmDocOf(state, seat, name)
-      return { with: name, unread: unread.get(name) ?? 0, last, seen: marks.get(name) ?? 0, ...(membersOnly.has(name) ? { membersOnly: true as const } : {}), ...(doc ? { doc } : {}) }
+      const asideSeen = asides.get(name)
+      return {
+        with: name,
+        unread: unread.get(name) ?? 0,
+        last,
+        seen: marks.get(name) ?? 0,
+        ...(asideSeen === undefined ? {} : { asideSeen }),
+        ...(membersOnly.has(name) ? { membersOnly: true as const } : {}),
+        ...(doc ? { doc } : {}),
+      }
     })
     .sort((a, b) => b.last - a.last)
 }
@@ -392,10 +422,7 @@ const sayEvent: EventSay = (key, vars) => t(`events.${key}`, vars)
 
 const eventWhat = (m: Wire, state: ChannelState): string => describeEvent(m, state, (handle) => nameIn(state, handle), sayEvent)
 
-function nameIn(state: ChannelState, name: string): string {
-  const m = state.members.get(name)
-  return m?.display || name
-}
+export const nameIn = (state: ChannelState, name: string): string => apartIn(state).get(name) ?? (state.members.get(name)?.display || name)
 
 function eventText(m: Wire, state: ChannelState): string {
   const ev = m.ev
@@ -528,6 +555,7 @@ export interface Pending {
   seq?: number
   failed?: string
   resend?: true
+  direct?: true
   images?: Upload[]
   lostImages?: true
   id?: string
@@ -546,14 +574,7 @@ function whereOf(state: ChannelState, m: Wire, seat: string): Where {
   if (place.kind === "task") return { kind: "task", task: place.task }
   if (place.kind === "dm") return place.with.includes(me) ? { kind: "dm", with: place.with[0] === me ? place.with[1] : place.with[0] } : { kind: "theirs", between: place.with }
   const other = dmRoomWith(state, seat, m)
-  return other ? { kind: "dm", with: other } : { kind: "room", room: roomOfMessage(state, m) }
-}
-
-function pendingSpecMark(state: ChannelState, marks: SpecMarks, p: Pick<Pending, "inThread" | "replyTo" | "text">): Pick<Message, "onSpec" | "specLine"> {
-  const root = p.inThread ?? (p.replyTo === undefined ? undefined : (state.threadOf.get(p.replyTo) ?? p.replyTo))
-  if (root === undefined || !state.specs.has(root)) return {}
-  const line = p.replyTo !== undefined && p.replyTo !== root ? marks.lines.has(p.replyTo) : marks.onLine(root, p.text)
-  return line ? { specLine: true } : { onSpec: root }
+  return other ? { kind: "dm", with: other } : { kind: "room", room: shownRoomOf(state, m) }
 }
 
 interface Thread {
@@ -571,7 +592,7 @@ interface KeptRow {
   froms: string
   thread: Thread | undefined
   ask: string | undefined
-  line: boolean
+  aside: string | undefined
 }
 
 type Seats = ChannelState["members"]
@@ -632,7 +653,7 @@ export function messagesOf(
 ): Message[] {
   const bySeq = new Map<number, Wire>()
   for (const m of messages) bySeq.set(m.seq, m)
-  if (!current(cache, state, [me, state.rooms, pictures, wordsVersion()])) cache.rows.clear()
+  if (!current(cache, state, [me, state.rooms, pictures, wordsVersion(), [...apartIn(state)].join("\n")])) cache.rows.clear()
   const watch = watcher(state, IN_CONTEXT)
   for (const seq of cache.rows.keys()) if (!bySeq.has(seq)) cache.rows.delete(seq)
   const threads = new Map<number, Thread>()
@@ -652,7 +673,7 @@ export function messagesOf(
     if (!t.people.includes(m.from)) t.people.push(m.from)
     threads.set(root, t)
   }
-  const marks = specMarksOf(state, messages)
+  const asideOf = asideIn(state, messages)
   const out: Message[] = []
   for (const m of messages) {
     if (ignored(state.trust.get(m.seq)) || isOverlay(m)) continue
@@ -664,7 +685,7 @@ export function messagesOf(
     const froms = !event && m.re?.length ? m.re.map((seq) => bySeq.get(seq)?.from ?? "").join("\u0000") : ""
     const thread = event ? undefined : threads.get(m.seq)
     const ask = event ? undefined : askOf.get(m.seq)
-    const line = !event && marks.lines.has(m.seq)
+    const aside = asideOf(m)
     const was = cache.rows.get(m.seq)
     if (
       was &&
@@ -674,19 +695,28 @@ export function messagesOf(
       was.froms === froms &&
       sameThread(was.thread, thread) &&
       was.ask === ask &&
-      was.line === line &&
+      was.aside === aside &&
       unchanged(state, was.reads)
     ) {
       out.push(was.row)
       continue
     }
     const reads: Reads = []
-    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, line)
+    const built = event ? eventRow(watch(reads), m, me) : row(watch(reads), m, root, quoted, quotedEvent, thread, ask, aside)
     const kept = was && shownSame(built, was.row) ? was.row : built
-    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, line })
+    cache.rows.set(m.seq, { row: kept, wire: m, reads, root, quotedEvent, froms, thread, ask, aside })
     out.push(kept)
   }
-  function row(seen: ChannelState, m: Wire, root: number | undefined, quoted: number | undefined, quotedEvent: boolean, thread: Thread | undefined, ask: string | undefined, line: boolean): Message {
+  function row(
+    seen: ChannelState,
+    m: Wire,
+    root: number | undefined,
+    quoted: number | undefined,
+    quotedEvent: boolean,
+    thread: Thread | undefined,
+    ask: string | undefined,
+    aside: string | undefined
+  ): Message {
     const gone = seen.deleted.has(m.seq)
     const changed = seen.edits.get(m.seq)
     const text = gone ? "" : (changed?.body ?? m.body)
@@ -708,7 +738,6 @@ export function messagesOf(
       ...(said ? { said } : {}),
       ...(root !== undefined ? { inThread: root } : {}),
       ...(root !== undefined && m.side ? { side: true as const } : {}),
-      ...(line ? { specLine: true as const } : root !== undefined && seen.specs.has(root) ? { onSpec: root } : {}),
       ...(quoted !== undefined && quoted !== root && !quotedEvent ? { replyTo: quoted } : {}),
       ...(thread ? { thread } : {}),
       ...(m.kind === "done" && m.task !== undefined && !seen.rejected.has(m.seq) ? { task: m.task, done: true } : {}),
@@ -717,6 +746,7 @@ export function messagesOf(
       ...(!gone && m.files?.length ? { files: m.files } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(ask ? { ask } : {}),
+      ...(aside ? { aside } : {}),
       ...(mentionsYou(m, me) ? { mentionsYou: true } : {}),
       ...(m.block ? { block: m.block.id } : {}),
       ...(m.lean ? { partial: true as const } : {}),
@@ -733,7 +763,6 @@ export function messagesOf(
       ...(p.failed !== undefined ? { failed: p.failed } : { pending: true }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
-      ...pendingSpecMark(state, marks, p),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),
       ...(p.images?.length ? { images: p.images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       ...(p.block ? { block: p.block.id } : {}),
@@ -998,6 +1027,7 @@ export function tasksFrom(state: ChannelState, held: ReadonlySet<number>, me: st
         n: r.n,
         by: r.by,
         ...(r.result.kind === "open" || r.result.kind === "withdrawn" ? { at: r.ts } : { judge: r.result.by, at: r.result.ts }),
+        ...(r.at ? { commit: r.at } : {}),
         result: r.result.kind,
         ...(r.summary ? { summary: wrote(r.summary) } : {}),
       })),
@@ -1027,7 +1057,7 @@ export function groupsOf(state: ChannelState, me: string, now = Date.now()): Tas
           key: g.key,
           tasks,
           head: h.ask
-            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: h.ask.words.trim(), ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
+            ? { kind: "ask", id: h.ask.id, by: h.ask.by, words: askWords(state, h.ask, me)?.trim() ?? null, ...(h.ask.goal ? { goal: h.ask.goal } : {}), mayName: mayNameGoal(state, me, h.ask) }
             : { kind: "unfiled" },
         }
       case "next":
@@ -1047,14 +1077,18 @@ interface AsksMap {
   settled: Settled[]
 }
 
-const SETTLED_FOR = 86_400_000
+function outsideRoom(state: ChannelState, m: Wire, me: string): boolean {
+  const id = roomOfMessage(state, m)
+  const room = state.rooms.get(id)
+  return room ? !!room.members && !sentTo(room, me, state.members) : state.secret.has(id)
+}
 
-function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean, now: number): Settled[] {
+function settledOf(messages: readonly Wire[], bySeq: ReadonlyMap<number, Wire>, replies: ReadonlyMap<number, readonly Wire[]>, me: string, ignore: (m: Wire) => boolean): Settled[] {
   const out: Settled[] = []
   for (const m of messages) {
-    if (m.esc || m.kind === "event" || now - m.ts > SETTLED_FOR || ignore(m)) continue
+    if (m.esc || m.kind === "event" || ignore(m)) continue
     const handed = handedAskOf(m, (seq) => bySeq.get(seq))
-    if (!handed) continue
+    if (!handed || ignore(handed)) continue
     const body = String(handed.body ?? "")
     const overrule = (replies.get(m.seq) ?? []).find((r) => r.from === me && r.kind !== "event" && !ignore(r))
     out.push({
@@ -1093,6 +1127,7 @@ export function asksOf(
   pins: ReadonlyMap<string, string | null>,
   now = Date.now()
 ): AsksMap {
+  const hidden = (m: Wire): boolean => ignored(state.trust.get(m.seq)) || state.deleted.has(m.seq) || outsideRoom(state, m, me)
   const open = new Set(state.openAsks.filter((m) => holdsWork(state, m)).map((m) => m.seq))
   const pending = new Set(state.openAsks.map((m) => m.seq))
   const decides = answersDecisions(state.members, me)
@@ -1116,7 +1151,7 @@ export function asksOf(
     if (m.ev?.op === "ask.close" && !state.rejected.has(m.seq) && !ignored(state.trust.get(m.seq)) && !closes.has(m.ev.ask))
       closes.set(m.ev.ask, { by: m.from, at: m.ts, ...(m.ev.why ? { why: m.ev.why } : {}) })
   for (const m of messages) {
-    if (m.from === me || (!m.permission && !isQuestion(m)) || ignored(state.trust.get(m.seq))) continue
+    if (m.from === me || (!m.permission && !isQuestion(m)) || hidden(m)) continue
     const place = state.placeOf.get(m.seq)
     const task = place?.kind === "task" ? place.task : m.task
     const id = String(m.seq)
@@ -1159,7 +1194,7 @@ export function asksOf(
     const toMe = handed ? !!sentTo?.includes(me) : !m.to?.length || m.to.includes(me) || m.to.includes("*") || (decides && !!m.esc && !m.handoff)
     if (!toMe) continue
     const tapOnly = state.tapToAnswer && !!m.esc
-    const chat = (replies.get(m.seq) ?? []).filter((r) => r.kind !== "event")
+    const chat = (replies.get(m.seq) ?? []).filter((r) => r.kind !== "event" && !hidden(r))
     const said = chat.filter((r) => (recorded ? r.from === me : answersAsk(state.members, m, r.from)))
     const answer = recorded ? chat.find((r) => r.seq === recorded.answer?.seq) : said.find((r) => !tapOnly || r.pick || r.stepReply)
     const typed = tapOnly && !answer ? said.at(-1) : undefined
@@ -1182,7 +1217,10 @@ export function asksOf(
       ...(m.decision === "irreversible" ? { irreversible: true as const } : {}),
       options: (m.choices ?? []).map(wrote),
       holds,
-      heads: holds.map((id) => state.askHeads.get(id)),
+      heads: holds.flatMap((id) => {
+        const head = state.askHeads.get(id)
+        return head ? [{ id, by: head.by, words: askWords(state, head, me) }] : []
+      }),
       ...(m.step ? { step: m.step } : {}),
       ...(m.handoff ? { handoff: { url: m.handoff.url, label: handoffLabel(m.handoff), expiresAt: m.handoff.expiresAt } } : {}),
       ...(task !== undefined ? { task } : {}),
@@ -1234,7 +1272,7 @@ export function asksOf(
   const me_ = state.members.get(me)
   for (const t of reviewsFor(state.tasks.values(), me, !!me_ && isPerson(me_))) asks.push({ kind: "review", id: `review-${t.id}`, at: t.updatedAt, from: t.owner ?? t.createdBy, task: t.id })
   if (owner) asks.push(...quietAsks(state, now))
-  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, (m) => ignored(state.trust.get(m.seq)), now) : []
+  const settled = decides || owner ? settledOf(messages, bySeq, replies, me, hidden) : []
   return { asks, askOf, held, settled }
 }
 
@@ -1254,5 +1292,7 @@ function quietAsks(state: ChannelState, now: number): QuietAsk[] {
   }
   return out
 }
+
+export const namesIn = (state: ChannelState): ReadonlyMap<string, string> => new Map([...state.members.keys()].map((name) => [name, nameIn(state, name)]))
 
 export const modelOf = (...said: (string | undefined)[]): string | undefined => said.find((m) => !!m && m !== "default")

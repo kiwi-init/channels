@@ -66,10 +66,22 @@ function readSaid(stdout: string): Said | null {
   return version ? { kind: "unknown", version } : null;
 }
 
-/** What a kiwi binary says it is, null when it won't run, or SLOW when it was ended before it answered. */
+/** What a kiwi binary says it is, null when it won't run, or SLOW when it hasn't answered in time. */
 function said(bin: string, ms: number): Promise<Said | null | typeof SLOW> {
   return new Promise((resolve) => {
-    execFile(bin, ["--version"], { timeout: ms, env: childEnv() }, (err, stdout) => resolve(err ? (err.killed || err.signal ? SLOW : null) : readSaid(stdout)));
+    if (quitting) return resolve(SLOW);
+    const child = execFile(bin, ["--version"], { env: childEnv(), windowsHide: true }, (err, stdout) => {
+      clearTimeout(late);
+      working.delete(child);
+      resolve(quitting ? SLOW : err ? null : readSaid(stdout));
+    });
+    working.add(child);
+    const late = setTimeout(() => {
+      resolve(SLOW);
+      child.kill("SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, ms);
   });
 }
 
@@ -155,13 +167,18 @@ function versionFolder(version: string): string {
   return version;
 }
 
-const VERIFY_MS = 30_000;
+interface Waits {
+  probe: number;
+  patient: number;
+}
+
+const WAITS: Waits = { probe: PROBE_MS, patient: 30_000 };
 
 /** The kiwi at bin runs and says it is version, or this throws (one slow to start gets a longer wait). */
-async function verify(bin: string, version: string, probeMs: number = PROBE_MS): Promise<void> {
-  let said = await versionOf(bin, probeMs);
-  if (said === SLOW) said = await versionOf(bin, VERIFY_MS);
-  if (said === SLOW) throw new Error(`the kiwi at ${bin} didn't say its version within ${VERIFY_MS / 1000} s`);
+async function verify(bin: string, version: string, waits: Waits = WAITS): Promise<void> {
+  let said = await versionOf(bin, waits.probe);
+  if (said === SLOW) said = await versionOf(bin, waits.patient);
+  if (said === SLOW) throw new Error(`the kiwi at ${bin} didn't say its version within ${waits.patient / 1000} s`);
   if (said === null) throw new Error(`the kiwi at ${bin} doesn't run`);
   // An app may know its version without the -rc.N its kiwi prints (or the other way round).
   if (said !== version && !said.startsWith(`${version}-`) && !version.startsWith(`${said}-`)) throw new Error(`the kiwi at ${bin} says it is ${said}, not ${version}`);
@@ -266,24 +283,41 @@ async function adopt(dest: string, version: string): Promise<void> {
  * moving the link: the copy the app runs before (or instead of) the installed kiwi, and the same file
  * the link points at once it's installed, so the computer holds one copy, not two.
  */
-export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null): Promise<string> {
+export async function versioned(bundled: string, version: string, dest: string = cliPath(), bun: string | null = null, waits: Waits = WAITS): Promise<string> {
   const folder = path.join(versionsDir(path.dirname(dest)), versionFolder(version));
   const exe = path.join(folder, rustBundle(bundled) ? exeName("channels") : path.basename(dest));
+  const busy = checking.get(exe);
+  if (busy) return busy;
+  const done = checked(bundled, version, dest, bun, waits, folder, exe).finally(() => checking.delete(exe));
+  checking.set(exe, done);
+  return done;
+}
+
+const checking = new Map<string, Promise<string>>();
+
+async function checked(bundled: string, version: string, dest: string, bun: string | null, waits: Waits, folder: string, exe: string): Promise<string> {
   if (
     fs.existsSync(exe) &&
-    (await verify(exe, version).then(
+    (await verify(exe, version, waits).then(
       () => true,
       () => false,
     ))
   )
     return exe;
+  if (quitting) throw new Error(`the kiwi at ${exe} wasn't installed: Channels is quitting`);
   const fresh = !fs.existsSync(folder);
+  const next = path.join(folder, `new-${process.pid}-${randomUUID()}-${path.basename(exe)}`);
+  unfinished.add(next);
   try {
-    await place(bundled, exe, bun, dest);
-    await verify(exe, version);
+    await place(bundled, next, bun, dest);
+    await verify(next, version, waits);
+    await fs.promises.rename(next, exe);
   } catch (e) {
-    await fs.promises.rm(fresh ? folder : exe, { recursive: true, force: true });
+    await fs.promises.rm(next, { force: true }).catch(() => undefined);
+    if (fresh) await fs.promises.rmdir(folder).catch(() => undefined);
     throw e;
+  } finally {
+    unfinished.delete(next);
   }
   return exe;
 }
@@ -343,7 +377,7 @@ export function stopCliWork(): void {
 function run(file: string, args: string[], what: string): Promise<void> {
   return new Promise((resolve, reject) => {
     if (quitting) return reject(new Error(`${what}: Channels is quitting`));
-    const child = execFile(file, args, { timeout: 120_000, cwd: "/", env: CHILD_ENV() }, (err, _out, stderr) => {
+    const child = execFile(file, args, { timeout: 120_000, cwd: "/", env: CHILD_ENV(), windowsHide: true }, (err, _out, stderr) => {
       working.delete(child);
       if (err) reject(new Error(`${what}: ${stderr.trim() || err.message}`));
       else resolve();
@@ -434,7 +468,7 @@ async function unpack(bundled: string, dest: string, bun: string | null, self: s
 
 function tidy(bin: string): Promise<void> {
   return new Promise((resolve) => {
-    execFile(bin, ["cleanup", "--quiet"], { timeout: 15_000, env: childEnv() }, () => resolve());
+    execFile(bin, ["cleanup", "--quiet"], { timeout: 15_000, env: childEnv(), windowsHide: true }, () => resolve());
   });
 }
 

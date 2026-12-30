@@ -130,12 +130,16 @@ export async function seal(key: string, roomId: string, payload: object, opts: {
 
 /** Decrypt an envelope to its JSON payload, or null if it isn't valid for this channel. */
 export async function open(key: string, roomId: string, iv: string, ct: string): Promise<unknown> {
+  return (await openSent(key, roomId, iv, ct))?.payload ?? null;
+}
+
+export async function openSent(key: string, roomId: string, iv: string, ct: string): Promise<{ payload: unknown } | null> {
   try {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv), additionalData: enc.encode(roomId) }, await aesKey(key), fromB64url(ct));
     const bytes = new Uint8Array(pt);
-    if (bytes[0] !== PACKED) return JSON.parse(dec.decode(bytes));
+    if (bytes[0] !== PACKED) return { payload: JSON.parse(dec.decode(bytes)) };
     const plain = await inflate(bytes.subarray(1));
-    return plain ? JSON.parse(dec.decode(plain)) : null;
+    return plain ? { payload: JSON.parse(dec.decode(plain)) } : null;
   } catch {
     return null;
   }

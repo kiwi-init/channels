@@ -221,6 +221,10 @@ export default {
   "settings.computers.expires.in": { other: "{count} 日後に期限切れ" },
   "settings.computers.agents.only": "エージェント専用",
   "settings.computers.runs.agents": "あなたのエージェントを実行",
+  "settings.computers.list.split":
+    "このコンピューターは、手元のデバイス一覧の続きではない一覧を受け取り、手元の一覧を残しました。最近デバイスを追加または削除し、それがこのコンピューターに反映されていない場合は、このコンピューターで kiwi unpair を実行してから、もう一度ペアリングしてください。そうでなければ、何もする必要はありません。",
+  "settings.computers.list.refused":
+    "リレーが、より新しい、または異なる一覧を持っているため、このコンピューターのデバイス一覧を拒否しました。一覧が一致するまで、ほかのデバイスからこのコンピューターに届かないことがあります。再試行を続けます。",
   "settings.computers.forgot.here": "{who} がこのアプリを削除しました。今後はデバイスの承認や変更ができません。",
   "settings.computers.forgot": "{who} が {day} に {device} を削除しました。{device} はあなたの方が長く使っているデバイスです。心当たりがなければ、{who} を削除してください。",
   "settings.computers.forget": "削除",
@@ -253,9 +257,42 @@ export default {
   "settings.computers.how.computer": "もう一方のコンピューターでこれを実行してください。表示された6桁の数字を、このアプリが尋ねます。",
   "settings.computers.copy.command": "コマンドをコピー",
   "settings.computers.stuck.computer": "コンピューターが見つかりません: {error}。",
+  "settings.computers.unsent.relay": "追加や退出したチャンネルがスマートフォンに反映されないことがあります。このコンピューターは今チャンネルの一覧を送れず、再試行を続けています。",
+  "settings.computers.unsent.signed.out": "このコンピューターがサインインしていないため、追加や退出したチャンネルがスマートフォンに反映されません。「アカウント」でGitHubにサインインしてください。",
+  "settings.computers.unsent.expired": "このコンピューターのデバイスとしての期限が切れたため、ここで追加や退出したチャンネルがスマートフォンに反映されません。別のデバイスで更新してください。",
   "settings.computers.stuck.phone": "スマートフォンが見つかりません: {error}。",
   "settings.computers.waiting.computer": "コンピューターを待っています…",
   "settings.computers.waiting.phone": "スマートフォンを待っています…",
+  "settings.start.blocked":
+    "このGitHubアカウントは、まだ以前のChannelsの鍵のものです。このコンピューターの鍵は新しいため、このアカウントではまだスマートフォンからサインインできません。ここにあるチャンネルは引き続き使えます。",
+  "settings.start.blocked.known":
+    "このGitHubアカウントは別のChannelsの鍵のものなので、スマートフォンからサインインできません。ここにあるチャンネルは引き続き使えます。以前ここで使っていたGitHubアカウントか、Channelsでまだ使っていないアカウントでサインインしてください。",
+  "settings.start.cancelled": "やり直しは、以前の鍵でサインインしているコンピューターから取り消されました。",
+  "settings.start.waiting":
+    "このGitHubアカウントでのやり直しを申請しました。{when} からここで使えます。それまでこのアカウントではスマートフォンからサインインできませんが、ここにあるチャンネルは引き続き使えます。",
+  "settings.start.waiting.other":
+    "{device} がこのGitHubアカウントでのやり直しをすでに申請していて、{when} に引き継ぎます。取り消せるのは {device} か、以前の鍵でサインインしているコンピューターだけです。",
+  "settings.start.asked":
+    "{day} に {device} が、あなたのGitHubアカウントでのやり直しを申請しました。{when} に、あなたのデバイスはこのアカウントを使えなくなります。心当たりがなければ、今すぐ取り消してGitHubのパスワードを変更してください。",
+  "settings.start.asked.lapsed":
+    "このコンピューターはデバイスとしての期限が切れているため、取り消せません。最初にChannelsを使ったコンピューターか、まだサインインしている別のコンピューターで取り消してください。",
+  "settings.start.elsewhere":
+    "すでにGitHubの @{login} でのやり直しを申請しています。このコンピューターでは一度に1つのアカウントでしかできません。現在の状況を確認するには、サインアウトして @{login} でサインインしてください。",
+  "settings.start.no.linking": "このコンピューターはまだ何も承認できません。理由はこのページの上部にあります。",
+  "settings.start.account": "別のGitHubアカウントを使う",
+  "settings.start.account.title": "別のGitHubアカウントを使いますか?",
+  "settings.start.account.sub":
+    "いったんサインアウトし、別のアカウントでサインインします。鍵、チャンネル、その履歴はこのコンピューターに残ります。有料プランとその上限はGitHubアカウントのものなので、引き継がれません。別のアカウントでサインインすると、このコンピューターではこのアカウントでのやり直しができなくなります。",
+  "settings.start.account.go": "サインアウト",
+  "settings.start.over": "このアカウントでやり直す",
+  "settings.start.over.title": "このGitHubアカウントでやり直しますか?",
+  "settings.start.over.sub":
+    "7日かかります。サインインを他人に奪われた場合に備えた待ち時間で、終わるまでは以前の鍵でサインインしているどのコンピューターからでも取り消せます。ここにあるチャンネルは残ります。7日が過ぎると、以前の鍵のデバイスはこのGitHubアカウントを使えなくなります。",
+  "settings.start.over.go": "やり直す",
+  "settings.start.cancel": "やり直しを取り消す",
+  "settings.start.cancel.title": "やり直しを取り消しますか?",
+  "settings.start.cancel.sub": "GitHubアカウントは以前の鍵のままになります。次のやり直しにもまた7日かかり、前回の開始から1日たつまで始められません。",
+  "settings.start.cancel.keep": "このまま待つ",
 
   "settings.agents.hooks.on": "フック: オン",
   "settings.agents.hooks.old": "フックが古い",
@@ -282,6 +319,29 @@ export default {
   "settings.agents.check.again": "再チェック",
   "settings.agents.check.run": "チェック",
   "settings.agents.check.failed": "kiwi doctor が応答しませんでした。原因を確認するには、ターミナルで実行してください: {command}",
+  "settings.agents.old.private": "以前の非公開メッセージ",
+  "settings.agents.old.private.hint": { other: "このコンピューターに {count} 件のメッセージが別に保管されています。これが唯一のコピーかもしれません。" },
+  "settings.agents.old.private.hint.summary": "このコンピューターに要約が別に保管されています。これが唯一のコピーかもしれません。",
+  "settings.agents.old.private.delete": "削除",
+  "settings.agents.old.private.title": "以前の非公開メッセージを削除しますか？",
+  "settings.agents.old.private.sub":
+    "リレーにすべて残っているか Kiwi には確認できないため、これが唯一のコピーかもしれません。参加中のチャンネルでは、すべてを再読み込みできた時点で Kiwi が自動的に削除します。今削除すると元に戻せません。少し時間がかかることがあります。",
+  "settings.agents.old.private.confirm": "完全に削除",
+  "settings.agents.old.private.count": { other: "メッセージ {count} 件" },
+  "settings.agents.old.private.summary": "要約",
+  "settings.agents.old.private.whole": { other: "保存された履歴全体: {total}（うち非公開 {count} 件）" },
+  "settings.agents.old.private.whole.more": "保存された履歴全体: {total}と、非公開メッセージを含む要約",
+  "settings.agents.old.private.whole.summary": "保存された履歴全体: 非公開メッセージを含む要約",
+  "settings.agents.old.private.left": "退出したチャンネル",
+  "settings.agents.old.private.gone": "以前の非公開メッセージを削除しました",
+  "settings.agents.old.private.clearing": "以前の非公開メッセージの削除がまだ終わっていません。Kiwi が自動で続けます。",
+  "settings.agents.old.private.cut": "以前の削除が中断されました。完了するには、もう一度削除してください。",
+  "settings.agents.old.private.busy": "前の後片付けがまだ終わっていないため、何も削除していません。後でもう一度試してください。",
+  "settings.agents.old.private.working": "Kiwi が削除しています。少し時間がかかることがあります。",
+  "settings.agents.old.private.stale": "Kiwi は一覧を再読み込みできませんでした。削除する前に再チェックしてください。",
+  "settings.agents.old.private.changed": "確認した後にメッセージが変わったため、何も削除していません。もう一度確認してください。",
+  "settings.agents.old.private.unknown": "Kiwi から応答がないため、メッセージが削除されたかどうかは分かりません。",
+  "settings.agents.old.private.unlisted": "ここに表示できないものがあります。確認や削除をするには、ターミナルで {command} を実行してください。",
   "settings.agents.back": "エージェントを呼び戻す",
   "settings.agents.back.hint": "再起動前にここで動いていた対応エージェントを、それぞれ自分の tmux ウィンドウで戻そうとします。",
   "settings.agents.back.run": "呼び戻す",
@@ -324,4 +384,7 @@ export default {
   "settings.agents.hooks.removing": "フックを削除中",
   "settings.personalities.deleted": "{name} を削除しました",
   "settings.appearance.sample": "Aa",
+  "settings.computers.remote": "ほかのコンピューターからここでエージェントを起動できるようにする",
+  "settings.computers.remote.hint": "このコンピューターのフォルダー名を見て、どのフォルダーでもエージェントを起動できます。ここで動いているエージェントのセッションを読んで返信することもできます。",
+  "settings.computers.remote.failed": "変更されませんでした",
 } satisfies Catalog

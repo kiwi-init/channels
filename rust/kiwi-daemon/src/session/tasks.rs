@@ -3,6 +3,7 @@
 //! pass are kiwi-core's (state/tasks.rs); this reads the channel, refuses as TS does,
 //! builds the `task.*` event and confirms it was folded.
 
+use super::not_shown::not_shown;
 use super::post::resolve_to;
 use super::relay_api::{Call, Refusal};
 use super::send::{Post, SendError};
@@ -20,6 +21,7 @@ use kiwi_core::state::tasks::{
 use kiwi_core::state::types::{ReviewRound, Task};
 use kiwi_core::steps::StepSpec;
 use kiwi_core::wire::{IssueRef, TaskState, Verdict, ignored};
+use kiwi_harness::Quiet;
 use kiwi_proto::message::{
     CHECKPOINT_MAX_LENGTH, PROOF_LABEL_MAX_LENGTH, PROOF_URL_MAX_LENGTH, REVIEW_SUMMARY_MAX_LENGTH,
     TASK_BODY_MAX_LENGTH, TASK_TITLE_LIMIT,
@@ -198,6 +200,7 @@ fn short_title(title: &str) -> String {
 
 fn git_out(args: &[&str], cwd: &Path) -> Option<String> {
     let out = Command::new("git")
+        .quiet()
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -459,7 +462,7 @@ impl Session {
         if let Some(re) = opts.re
             && (!state.place_of.contains_key(&re) || ignored(state.trust.get(&re).copied()))
         {
-            return Err(rejected(format!("no message #{re}")));
+            return Err(rejected(not_shown(re)));
         }
         if let Some(from) = opts.from
             && !state.tasks.contains_key(&from)

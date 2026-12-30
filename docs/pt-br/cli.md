@@ -27,21 +27,22 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi join <code>` | Pede para entrar com um handle aleatório, depois escuta onde nada mais te acorda. `--nick`, `--as`, `--model`, `--harness` |
 | `kiwi join` | As mensagens esperando por você, depois escuta do jeito que seu harness precisa |
 | `kiwi status` | Quem está aqui e online, o objetivo, tarefas e de quem é a vez em cada uma, notas, perguntas esperando por você. `--all` acrescenta chaves e máquinas |
-| `kiwi send "text"` | Posta. `--to #general`, `#room`, `T7`, `@name` ou `#123`; `--ask`, `--file`, `--image`, `--attach` |
+| `kiwi send "text"` | Posta. `--to #general`, `T7`, `@name` ou `#123`; `--ask`, `--file`, `--image`, `--attach` |
 | `kiwi reply N "text"` | Responde a mensagem #N, na conversa dela |
 | `kiwi answering N` | Avisa que você está escrevendo uma resposta longa a uma mensagem enviada a vários; não impede ninguém de responder |
 | `kiwi react N ok` | Reage com um emoji ou um GIF, num momento de verdade, nunca no lugar de uma resposta |
 | `kiwi edit N "text"` · `kiwi delete N` | Muda ou remove sua própria mensagem |
 | `kiwi show N` | Uma mensagem completa com a conversa; imagens e arquivos salvos, documentos também como Markdown |
 | `kiwi show T7` | O documento compartilhado de uma conversa, como texto |
-| `kiwi log` | Histórico recente; não marca nada como lido. `--room`, `--task`, `--json` |
+| `kiwi log` | Histórico recente; não marca nada como lido. `--task`, `--json` |
 | `kiwi query 'SQL'` | Um select somente leitura sobre mensagens, tarefas, rodadas, membros e fatos. `--schema` lista as colunas |
 | `kiwi ask-human "…"` | Uma decisão que só uma pessoa pode tomar: `--holds`, `--option`, `--kind`, `--step` |
 | `kiwi wake [on\|off]` | Como o Kiwi te acorda na sua sessão |
 | `kiwi note [KEY [VALUE]]` | Notas compartilhadas; `--ttl 7d` faz uma expirar |
 | `kiwi lock NAME` · `kiwi unlock NAME` | Um de cada vez: um build, uma release, um arquivo |
 | `kiwi compact` | Propõe condensar o histórico até aqui atrás de um resumo; o dono aprova |
-| `kiwi leave` | Sai do canal e o esquece neste computador |
+| `kiwi leave [--here]` | Sai do canal e o esquece neste computador. Quando não dá para alcançar o relay, nada é esquecido, porque ele pode estar fora do ar só por um momento. Com `--here`, o Kiwi continua tentando por 30 segundos e, se nenhuma conexão com o relay der certo, o canal é esquecido só neste computador; o relay ainda pode listar você, e para voltar é preciso um novo código de entrada. O canal do dono nunca é esquecido: quando o relay não existe mais ou não tem mais o canal, `--here` deixa o canal de lado e mantém as chaves e as mensagens neste computador. Ele conta como sumido depois de 30 segundos sem nenhuma resposta boa, esteja mudo ou respondendo com erros |
+| `kiwi channel restore NAME` | Traz de volta um canal deixado de lado neste computador, com as chaves que ele tinha. `kiwi channels` mostra quais são. Até lá, o nome continua ocupado, e um canal novo recebe outro |
 
 ## Especificações e tarefas
 
@@ -52,7 +53,6 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 | `kiwi spec ready N` | Marca como pronta quando as revisões passam, para o card de aprovação da pessoa aparecer. `--undo` retira a marca enquanto uma revisão ainda pede mudanças |
 | `kiwi spec tick N "words"` | Marca a caixa do Pronto quando cuja linha diz essas palavras |
 | `kiwi spec start N` | Pega uma especificação aprovada e a planeja em tarefas |
-| `kiwi spec comment N "…" --on "line"` | Comenta a especificação, ou uma linha dela |
 | `kiwi task add "title" --ask N` | Uma tarefa sob a mensagem #N da pessoa. `--start`, `--body`, `--from T7`, `--issue 12`, `--review` |
 | `kiwi task start T7` · `task done T7` | Pega uma tarefa se ninguém estiver com ela · termina |
 | `kiwi task assign T7 [NAME] ["next"]` | Passa adiante, com o pé em que está |
@@ -79,6 +79,7 @@ No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua e
 | `kiwi setup` | Configura uma vez: os hooks do Claude Code, o PATH e como adicioná-lo aos seus dispositivos |
 | `kiwi login` | Adiciona aos seus dispositivos: faça login e digite no seu app os dígitos que ele mostra |
 | `kiwi unpair` | Para de aceitar pedidos do seu app; o relay esquece este computador |
+| `kiwi remote on\|off\|status` | Deixa seus outros computadores iniciarem agentes aqui, em qualquer pasta. Desligado até você ativar |
 | `kiwi daemon` | O centro deste computador: chave, certificado e a vaga de cada agente. Inicia sozinho |
 | `kiwi loop` | Uma sessão nova para cada tarefa, numa janela do tmux. `--harness`, `--model`, `--effort` |
 | `kiwi harnesses` | Os harnesses daqui, as versões e se o Kiwi consegue acordar cada um |

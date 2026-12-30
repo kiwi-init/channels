@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Start } from "./feed-notes.tsx"
+import { LookContext } from "../kit/look.ts"
 import { DEMO_CHANNEL } from "../demo/data.ts"
 import { withDepartedDms } from "../demo/departed-dms.ts"
 import { dmInRoom, dmRoomOf } from "../live/dm.ts"
@@ -28,6 +29,17 @@ describe("DM introductory wording preserves a departed human's kind (#2389)", ()
     const c = { ...channel, former: [...(channel.former ?? []), { ...prior, name: "atlas", kind: "human" as const }] }
     const html = renderToStaticMarkup(<Start channel={c} where={{ kind: "dm", with: "atlas" }} />)
     expect(html).toContain("Everyone in the channel can read your messages with atlas.")
+  })
+
+  test("the orchestrator's empty chat says who can read it", () => {
+    const start = (lead: string) =>
+      renderToStaticMarkup(
+        <LookContext value="logos">
+          <Start channel={{ ...channel, lead }} where={{ kind: "room", room: "general" }} />
+        </LookContext>
+      )
+    expect(start("atlas")).toContain("Everyone in the channel can read your messages with atlas.")
+    expect(start("")).not.toContain("can read your messages")
   })
 
   test("posting classification stays current-only; a departed human's existing room is still found", () => {

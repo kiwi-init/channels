@@ -1,7 +1,7 @@
 import "~/i18n/en/live-later"
 import { crewOf, type Crew } from "~/crew"
 import { liveOf, restOf } from "~/doing"
-import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel } from "~/model"
+import type { Ask, Channel, HomeAct, HomeAgent, HomeAsk, HomeChannel, SeenRound, Task } from "~/model"
 import { nickname } from "~/names"
 import { openAsks } from "~/needs/open"
 import { nowOf, stageWords } from "~/now"
@@ -20,7 +20,12 @@ function clip(text: string, max = CLIP): string {
   return line.length <= max ? line : `${cutText(line, max - 1).trimEnd()}…`
 }
 
-function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
+function seenRound(task: Task): SeenRound | null {
+  const last = task.rounds.at(-1)
+  return last?.result === "open" ? { n: last.n, ...(last.commit ? { commit: last.commit } : {}) } : null
+}
+
+export function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct } {
   switch (a.kind) {
     case "question": {
       const plain = !a.irreversible && !a.step && !a.handoff && a.options.length > 0 && a.options.length <= OPTIONS_SHOWN
@@ -36,7 +41,7 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
       return {
         what: t("live.home.review", { id: String(a.task) }),
         text: clip(task ? wordsPlain(task.title, c.nicknames) : `T${a.task}`),
-        act: task ? { kind: "approve-task", task: a.task } : { kind: "open" },
+        act: task ? { kind: "approve-task", task: a.task, seen: seenRound(task) } : { kind: "open" },
       }
     }
     case "quiet": {
@@ -54,7 +59,7 @@ function lineOf(c: Source, a: Ask): { what: string; text: string; act: HomeAct }
   }
 }
 
-const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, deaf: 3, away: 4 }
+const AGENT_ORDER: Record<HomeAgent["state"], number> = { working: 0, waiting: 1, idle: 2, deaf: 3, stopped: 4, away: 5 }
 
 function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeAgent {
   const live = liveOf(p)
@@ -66,7 +71,7 @@ function agentOf(c: Source, { person: p, state }: Crew["agents"][number]): HomeA
     nick: nickname(c, p.name),
     person: p,
     state,
-    doing: state === "away" ? t("doing.offline") : state === "deaf" ? t("doing.deaf.short") : (live?.text ?? restOf(p)),
+    doing: state === "away" ? t("doing.offline") : state === "deaf" ? t("doing.deaf.short") : state === "stopped" ? t("v2.agents.stopped") : (live?.text ?? restOf(p)),
     ...(live?.since ? { since: live.since } : {}),
     task: task ? { id: task.id, title: wordsPlain(task.title, c.nicknames) } : null,
   }

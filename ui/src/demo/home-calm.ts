@@ -7,6 +7,7 @@ const now = Date.now()
 const m = (min: number): number => now - min * 60_000
 
 const jow = DEMO_EMPTY.people[0] as Person
+const reader: Person[] = DEMO_CHANNEL.people.filter((p) => p.name === "maya").map((p) => ({ ...p, readOnly: true }))
 
 const away = (name: string, harness: Person["harness"]): Person => ({
   name,
@@ -33,7 +34,7 @@ const hyper = away("hyper", "claude")
 
 export const CALM_CHANNELS: Channel[] = [
   { ...DEMO_CHANNEL, asks: [] },
-  quiet("reedy", "Reedy", [jow]),
+  quiet("reedy", "Reedy", [jow, ...reader]),
   quiet("kiwinotes", "kiwinotes", [jow, away("megabrain", "codex")]),
   quiet("omnirad", "OmniRad", [jow, hyper], {
     asks: [

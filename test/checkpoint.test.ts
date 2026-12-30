@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { AgentLive, AgentSession } from "../src/agent.ts";
-import { formatTask } from "@kiwi/core/format.ts";
+import { formatStatus, formatTask, formatTasks } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
 import { CHECKPOINT_MAX_LENGTH, wellFormedEvent, type Event, type Message } from "@kiwi/core/protocol.ts";
 import { leadCheckpointRefusal, REENTRY_MAX, reentryText } from "@kiwi/core/reentry.ts";
@@ -22,6 +22,12 @@ let seq = 0;
 async function ev(from: string, e: Event): Promise<Message> {
   seq++;
   const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "event" as const, body: "", ts: seq, ev: e });
+  return { ...p, seq, rts: seq, sigOk: await verify(p) };
+}
+
+async function asks(from: string, body: string, to?: string[]): Promise<Message> {
+  seq++;
+  const p = await sign(ids[from]!, { v: 1 as const, id: crypto.randomUUID(), from, kind: "ask" as const, body, ts: seq, ...(to ? { to } : {}) });
   return { ...p, seq, rts: seq, sigOk: await verify(p) };
 }
 
@@ -100,7 +106,71 @@ describe("what a new session is told about its work", () => {
     expect(reentryText(fold(log, roster), "ana")).toBeNull();
     const text = reentryText(s, "ana")!;
     expect(text).toContain("The board you keep as lead:");
-    expect(text).toContain("and 3 more: kiwi task");
+    for (const t of log) expect(text).toContain(`T${t.seq} open @bo: Board item`);
+    expect(text).not.toContain("also open");
+  });
+
+  test("a board of any size, in any room, shows, names or counts every open task and question", async () => {
+    const led: Roster = roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r));
+    const mine = await ev("jon", { op: "task.add", title: "The lead's own", owner: "ana" });
+    const point = await ev("ana", { op: "task.update", task: mine.seq, note: "OWN-CHECKPOINT next: merge", checkpoint: true });
+    const items: Message[] = [];
+    for (let i = 0; i < 150; i++) items.push(i % 5 === 4 ? await asks("bo", `question ${i} ${"q".repeat(i)}`) : await ev("jon", { op: "task.add", title: `item ${i} ${"t".repeat(i)}`, owner: "bo" }));
+    const own = await ev("ana", { op: "fact.set", key: leadCheckpointKey("ana"), value: "LEAD-NOTE next: merge order" });
+    for (const size of [1, 2, 5, 12, 13, 30, 80, 150])
+      for (const withOwn of [false, true]) {
+        const board = items.slice(0, size);
+        const s = fold(withOwn ? [mine, point, ...board, own] : board, led);
+        const tasks = board.filter((m) => m.ev).length + (withOwn ? 1 : 0);
+        for (const max of [150, 200, 260, 400, 700, 1_000, 1_500, 2_500, REENTRY_MAX, 9_000]) {
+          const text = reentryText(s, "ana", Date.now(), max)!;
+          expect(text.length).toBeLessThanOrEqual(max);
+          const named = (id: string) => new RegExp(`${id}\\b`).test(text);
+          const left = { task: 0, question: 0 };
+          for (const m of board) if (!named(m.ev ? `T${m.seq}` : `#${m.seq}`)) left[m.ev ? "task" : "question"]++;
+          if (withOwn && !named(`T${mine.seq}`)) left.task++;
+          const at = `size ${size}, own ${withOwn}, max ${max}:\n${text}`;
+          const counted = (what: string, how: string) => Number(new RegExp(`(\\d+) ${what}s? \\(kiwi ${how}\\)`).exec(text)?.[1] ?? 0);
+          expect([counted("task", "task"), at]).toEqual([left.task, at]);
+          expect([counted("question", "status"), at]).toEqual([left.question, at]);
+          expect(left.task).toBeLessThanOrEqual(tasks);
+          if (withOwn && !text.startsWith("Your open work")) {
+            expect([text.includes("OWN-CHECKPOINT") || new RegExp(`Not shown here.*T${mine.seq}\\b`).test(text), at]).toEqual([true, at]);
+            expect([text.includes("LEAD-NOTE") || /Not shown here.*your lead checkpoint/.test(text), at]).toEqual([true, at]);
+          }
+        }
+      }
+  });
+
+  test("the commands a cut board names list every item it only counted, questions between two other agents too", async () => {
+    ids.cy ??= await generateIdentity("cy");
+    const led: Roster = [...roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r)), { name: "cy", pk: ids.cy.pk, owner: false, at: 3, active: true, kind: "agent" }];
+    const log: Message[] = [];
+    for (let i = 0; i < 40; i++) {
+      log.push(await ev("jon", { op: "task.add", title: `item ${i}`, owner: "bo" }));
+      log.push(await asks("bo", `question ${i}`, [["cy"], ["jon"], ["ana"], undefined][i % 4]));
+    }
+    log.push(await asks("ana", "the lead's own question", ["cy"]));
+    const s = fold(log, led);
+    expect(reentryText(s, "ana", Date.now(), 200)).toMatch(/also open: .*#\d+ and 40 tasks \(kiwi task\), \d+ questions \(kiwi status\)$/);
+    const status = (me: string) => formatStatus({ alias: "c", check: "x", me, state: s, online: new Map(), unread: 0 });
+    const tasks = formatTasks(s, "x");
+    for (const m of log) expect(m.ev ? tasks : status("ana")).toMatch(new RegExp(m.ev ? `\\bT${m.seq}\\b` : `^  #${m.seq} `, "m"));
+    expect(status("ana")).toContain("other open questions (10), as you are the lead");
+    expect(status("bo")).not.toContain("other open questions");
+  });
+
+  test("work someone else owns that waits to be landed is on the board, also over a compacted history", async () => {
+    const led: Roster = roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r));
+    const t = await ev("jon", { op: "task.add", title: "Land me", owner: "bo", review: "jon", then: "merge" });
+    const round = await ev("bo", { op: "task.update", task: t.seq, state: "review", at: "a1b2c3d" });
+    const pass = await ev("jon", { op: "task.update", task: t.seq, state: "done", verdict: "approved", round: 1, at: "a1b2c3d" });
+    const s = fold([t, round, pass], led);
+    expect(s.tasks.get(t.seq)!.state).toBe("landing");
+    const line = new RegExp(`^T${t.seq} .*@bo: Land me$`, "m");
+    expect(reentryText(s, "ana")).toMatch(line);
+    const compacted = { ...s, compact: { through: pass.seq, summary: "what came before", seq: pass.seq } } as typeof s;
+    for (const max of [200, REENTRY_MAX]) expect(reentryText(compacted, "ana", Date.now(), max)).toMatch(line);
   });
 
   test("a lead checkpoint is the lead's only, with text within the limit, naming every open task and question", async () => {
@@ -108,9 +178,7 @@ describe("what a new session is told about its work", () => {
     const t = await ev("jon", { op: "task.add", title: "Open one", owner: "bo" });
     const done = await ev("jon", { op: "task.add", title: "Closed one", owner: "bo" });
     const closed = await ev("bo", { op: "task.update", task: done.seq, state: "done" });
-    seq++;
-    const p = await sign(ids.bo!, { v: 1 as const, id: crypto.randomUUID(), from: "bo", kind: "ask" as const, body: "which branch?", ts: seq });
-    const ask: Message = { ...p, seq, rts: seq, sigOk: await verify(p) };
+    const ask = await asks("bo", "which branch?");
     const s = fold([t, done, closed, ask], led);
     expect(s.openAsks.map((m) => m.seq)).toEqual([ask.seq]);
     const all = `T${t.seq} waits on bo; #${ask.seq} is bo's question`;
@@ -123,22 +191,24 @@ describe("what a new session is told about its work", () => {
     expect(leadCheckpointRefusal(s, "ana", `#${ask.seq} only`)).toEndWith(`leaves out T${t.seq}`);
   });
 
-  test("the lead's own lead checkpoint comes before the board, cut past the limit with a pointer, named even by the shortest re-entry", async () => {
+  test("the lead's own lead checkpoint comes after the board, cut past the limit with a pointer, named even by the shortest re-entry", async () => {
     const led: Roster = roster.map((r) => (r.name === "ana" ? { ...r, role: "lead" } : r));
     const key = leadCheckpointKey("ana");
     const t = await ev("jon", { op: "task.add", title: "Board item", owner: "bo" });
     const note = await ev("ana", { op: "fact.set", key, value: "waiting on bo for T1\nnext: merge order" });
     const text = reentryText(fold([t, note], led), "ana")!;
     expect(text.startsWith("Where your work stands, from the channel")).toBe(true);
-    expect(text).toMatch(new RegExp(`\\nYour lead checkpoint, \\S+ ago \\(#${note.seq}\\):\\n  │ waiting on bo for T1\\n  │ next: merge order\\nThe board you keep as lead:`));
+    expect(text).toMatch(
+      new RegExp(`\\nThe board you keep as lead:\\nT${t.seq} open @bo: Board item\\nYour lead checkpoint, \\S+ ago \\(#${note.seq}\\):\\n  │ waiting on bo for T1\\n  │ next: merge order$`),
+    );
     expect(reentryText(fold([t, note], roster), "ana")).toBeNull();
     const long = await ev("ana", { op: "fact.set", key, value: `${"z".repeat(1_490)} CRITICAL_LAST_STEP` });
     const cut = reentryText(fold([t, long], led), "ana")!;
     expect(cut).not.toContain("CRITICAL_LAST_STEP");
     expect(cut).toContain(`  │ (cut here: kiwi note "${key}" has all of it)`);
-    const shortest = `Your open work: kiwi task; your lead checkpoint: kiwi note "${key}"`;
+    const shortest = `Your open work: 1 task (kiwi task); your lead checkpoint: kiwi note "${key}"`;
     expect(reentryText(fold([t, long], led), "ana", Date.now(), shortest.length)).toBe(shortest);
-    expect(reentryText(fold([t, long], led), "ana", Date.now(), shortest.length - 1)).toBe("Your open work: kiwi task");
+    expect(reentryText(fold([t, long], led), "ana", Date.now(), shortest.length - 1)).toBe("Your open work: 1 task (kiwi task)");
   });
 
   test("a lead's own tasks too big for the room are left out before its lead checkpoint, whatever the room", async () => {
@@ -206,7 +276,7 @@ describe("what a new session is told about its work", () => {
       expect(left.length).toBeGreaterThan(0);
       for (const id of shown) expect(text).toContain(`step ${mine.indexOf(id)}\n  │ ${"y".repeat(1_000)}`);
       if (!text.includes("Not shown here")) {
-        expect(text).toBe("Your open work: kiwi task");
+        expect(text).toBe(max < 36 ? "Your open work: kiwi task" : "Your open work: 21 tasks (kiwi task)");
         continue;
       }
       const footer = text.slice(text.indexOf("Not shown here"));
@@ -215,7 +285,7 @@ describe("what a new session is told about its work", () => {
         expect(footer).toContain(`and ${left.length - 8} more of your tasks (kiwi task lists them all`);
         for (const id of left.slice(0, 8)) expect(footer).toContain(`T${id}`);
       } else expect(footer).toContain(`(kiwi task show T${left[0]})`);
-      expect(text.includes("The board you keep as lead:") !== footer.includes("the board (kiwi task)")).toBe(true);
+      expect(text.includes("The board you keep as lead:") !== footer.includes("the board: 1 task (kiwi task)")).toBe(true);
       for (const id of shown) expect(footer).not.toMatch(new RegExp(`T${id}\\b`));
       expect(text).not.toContain("T7 has the rest");
     }
@@ -298,13 +368,13 @@ describe("handing unread messages to a hook", () => {
 });
 
 describe("what a hook emits stays inside the seat's share", () => {
-  const mc = "kiwi -c inquizit-workflow --as opus-coordinator";
+  const mc = "kiwi -c platform-workflow --as opus-coordinator";
   const reminderFor = (harness: "kimi" | "grok") => {
     const how = wakeYourself(mc, harness)!;
     const start = startListener(mc, harness)!;
     return {
-      full: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow, so nothing would wake you when a message for you arrives.\n${how}`,
-      short: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow. ${start}`,
+      full: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow, so nothing would wake you when a message for you arrives.\n${how}`,
+      short: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow. ${start}`,
     };
   };
   const head = `Before stopping: unread Kiwi Channels messages for you. Handle them (answer with \`${mc} reply N "…"\`):`;
@@ -312,15 +382,15 @@ describe("what a hook emits stays inside the seat's share", () => {
   test("Cursor's stop follow-up, nudge and reminder together, never passes the share, from one seat to fifty", () => {
     const start = startListener(mc, "cursor")!;
     const r = {
-      full: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow, so nothing would wake you when a message for you arrives.\n${wakeYourself(mc, "cursor")!}`,
-      short: `Before you end this turn: no Kiwi listener of yours is running for inquizit-workflow. ${start}`,
+      full: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow, so nothing would wake you when a message for you arrives.\n${wakeYourself(mc, "cursor")!}`,
+      short: `Before you end this turn: no Kiwi listener of yours is running for platform-workflow. ${start}`,
     };
     const longAlias = "c".repeat(50);
     const longMc = `kiwi -c ${longAlias} --as ${"a".repeat(55)}`;
     const hugeAlias = "c".repeat(140);
     const hugeMc = `kiwi -c ${hugeAlias} --as ${"a".repeat(145)}`;
     for (const [alias, cmd] of [
-      ["inquizit-workflow", mc],
+      ["platform-workflow", mc],
       [longAlias, longMc],
       [hugeAlias, hugeMc],
     ] as const)
@@ -385,7 +455,7 @@ describe("what a hook emits stays inside the seat's share", () => {
     const text = reentryText(fold([t, point], roster), "ana", Date.now(), REENTRY_MAX, mc)!;
     expect(text).toContain(`(cut here: ${mc} task show T${t.seq} has all of it)`);
     expect(reentryText(fold([t, point], roster), "ana", Date.now(), 120, mc)).toBe(`Not shown here, to keep this short: T${t.seq} (${mc} task show T${t.seq})`);
-    expect(reentryText(fold([t, point], roster), "ana", Date.now(), 80, mc)).toBe(`Your open work: ${mc} task`);
+    expect(reentryText(fold([t, point], roster), "ana", Date.now(), 80, mc)).toBe(`Your open work: 1 task (${mc} task)`);
   });
 });
 

@@ -17,12 +17,13 @@ import { handlers } from "./ipc/handlers.ts";
 import { ASK_AGAIN_URL, keyringPage, type KeyringState } from "./keyring-wait.ts";
 import { openInBrowser } from "./open.ts";
 import { bunBridge } from "./rpc-eb.ts";
+import { takeWay } from "./store-open-eb.ts";
 import { snapshot, store } from "./store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
-import { ownAppImage } from "./update-asset.ts";
+import { ownAppImage, startsAgain } from "./update-asset.ts";
 import { channelUi, uiFromChannel, uiViewsRoot } from "./ui-engine-eb.ts";
 import { showWithin } from "./show-guard.ts";
-import { unreadablePage, type Unreadable } from "./unreadable-store.ts";
+import { unreadablePage, wayOf, type Unreadable } from "./unreadable-store.ts";
 import { minWindowWidth } from "./window-size.ts";
 import { trackOf, v2Mark } from "./update-track.ts";
 
@@ -54,9 +55,7 @@ let showCantRead: (u: Unreadable) => void = () => {};
 export const showUnreadable = (u: Unreadable): void => showCantRead(u);
 
 function askAgain(): void {
-  ebHost.app.relaunch(
-    ownAppImage(process.env["APPIMAGE"], process.env["APPDIR"], process.execPath) ?? path.join(path.dirname(process.execPath), process.platform === "win32" ? "launcher.exe" : "launcher"),
-  );
+  ebHost.app.relaunch(ownAppImage(process.env["APPIMAGE"], process.env["APPDIR"], process.execPath) ?? startsAgain(process.platform, process.execPath));
   Utils.quit();
 }
 
@@ -122,6 +121,8 @@ export async function createWindow(keyring: KeyringState | null = null, unreadab
   webview.on("will-navigate", (e) => {
     const nav = navigation(detailOf(e));
     if (nav.kind === "refused" && nav.url === ASK_AGAIN_URL) return askAgain();
+    const way = nav.kind === "refused" ? wayOf(nav.url) : null;
+    if (way) return void takeWay(way, askAgain);
     if (nav.kind === "refused" && nav.url !== RULES_CANARY) openOutside(nav.url);
     if (nav.kind !== "breach") return;
     closing = true;
