@@ -650,15 +650,18 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   useEffect(() => {
     const poster: Poster = {
       me,
-      post: (text, block, reply, media) =>
-        actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}) }),
+      post: (text, block, reply, media, more) =>
+        actions.send(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, { block, ...(reply ? { replyTo: reply.re } : {}), ...(media ? { media } : {}), ...more }),
       posted: (block) => known.current.has(block),
-      waits: (text, block, reply, media) =>
+      waits: (text, block, reply, media, more) =>
         actions.holdLine?.(code, here.current, reply?.quote ? withExcerpt(reply.quote, text) : text, {
           block: { th: "", id: block },
           ...(reply ? { replyTo: reply.re } : {}),
           ...(media ? { media } : {}),
-        }) ?? (() => {}),
+          ...(more?.uploads?.length ? { images: [...more.uploads] } : {}),
+          ...(more?.held ? { held: more.held } : {}),
+          ...(more?.box === undefined ? {} : { box: more.box }),
+        }),
     }
     const held = holdDoc(
       `${code}\n${thread}`,
@@ -687,7 +690,7 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
   useEffect(
     () =>
       live?.isReady
-        ? letSay(`${code}\n${thread}`, (text, reply, back, files) =>
+        ? letSay(`${code}\n${thread}`, (text, reply, back, files, box) =>
             live.say(
               text,
               reply ? { re: reply.re, ...(reply.quote ? { quote: reply.quote } : {}) } : null,
@@ -697,7 +700,8 @@ export function LiveThreadDoc({ channel, where, thread }: { channel: Channel; wh
                     announce(t("chat.doc.editor.not.sent", { why: e instanceof Error && e.message ? e.message : t("chat.doc.editor.upload.failed") }), "error")
                     throw e
                   })
-                : undefined
+                : undefined,
+              { uploads: files, box }
             )
           )
         : undefined,

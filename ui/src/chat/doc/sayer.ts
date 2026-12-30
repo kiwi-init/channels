@@ -1,6 +1,6 @@
-import type { Upload } from "~/model"
+import type { Lent, Upload } from "~/model"
 
-export type Say = (text: string, reply: { re: number; quote: string | null } | null, back: (text: string, files: readonly Upload[]) => void, files: readonly Upload[]) => boolean
+export type Say = (text: string, reply: { re: number; quote: string | null } | null, back: (text: string, files: readonly Upload[]) => void, files: readonly Upload[], box: Lent) => boolean
 
 const sayers = new Map<string, Say>()
 

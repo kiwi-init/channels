@@ -856,8 +856,21 @@ export interface Sign {
   ask?: { to: string; name: string; about: string }
 }
 
+export interface Lent {
+  key: string
+  files?: number
+}
+
+export interface Held {
+  id: string
+  giveBack: (why: string, place: () => void) => Promise<void>
+}
+
 export interface SendExtras {
   replyTo?: number
+  replyId?: string
+  held?: string
+  box?: Lent
   inThread?: number
   side?: true
   images?: Upload[]
@@ -879,7 +892,7 @@ export interface Folder {
 export interface Actions {
   keepDocLines(code: string, thread: string, lines: readonly DocLine[]): void
   send(code: string, where: Where, text: string, opts?: SendExtras): Promise<boolean>
-  holdLine?(code: string, where: Where, text: string, opts: SendExtras): () => void
+  holdLine?(code: string, where: Where, text: string, opts: SendExtras): Held | undefined
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void

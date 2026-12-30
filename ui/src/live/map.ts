@@ -78,6 +78,7 @@ import type {
   Issue,
   JoinAsk,
   Load,
+  Lent,
   Message,
   Person,
   PullRequest,
@@ -552,6 +553,7 @@ export interface Pending {
   inThread?: number
   side?: true
   replyTo?: number
+  replyId?: string
   seq?: number
   failed?: string
   resend?: true
@@ -559,7 +561,9 @@ export interface Pending {
   direct?: true
   images?: Upload[]
   lostImages?: true
-  id?: string
+  byHand?: true
+  box?: Lent
+  id: string
   first?: number
   block?: DocBlockRef
   media?: BlockFiles

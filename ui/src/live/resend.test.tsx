@@ -10,17 +10,23 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
+import { composerKey, drafts } from "~/chat/drafts"
+import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { OpenMember } from "~/live/channel"
+import { HomeMembers } from "~/live/home"
 import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
-import { restoreUnsent, unsentIn } from "~/live/unsent"
-import type { SendExtras, Where } from "~/model"
+import { forgetUnsent, restoreUnsent, returnUnsent, unsentIn } from "~/live/unsent"
+import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
+import type { SendExtras, Upload, Where } from "~/model"
 
 const NOW = 1_800_000_000_000
 const general: Where = { kind: "room", room: "general" }
 const roster: Roster = [{ name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human" }]
 const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: { roomId: "room" }, at: 0 } as unknown as members.StoredMember
 const state = fold([], roster, NOW)
+const me = ownerOf("room", "pk-jow")
+const ROWS = "kiwi:unsent:notes"
 
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
@@ -110,7 +116,7 @@ const lineOf = (up: boolean) => ({ reach: up ? { takes: true, images: true } : n
 
 async function opened() {
   const relay = new Map<string, string>()
-  const tried: { body: string; id: string | undefined; block: string | undefined }[] = []
+  const tried: { body: string; id: string | undefined; block: string | undefined; imgs: number }[] = []
   const land: Answer = async (body, opts) => {
     const id = opts.cid ?? `new-${relay.size}`
     if (!relay.has(id)) relay.set(id, body)
@@ -118,7 +124,7 @@ async function opened() {
   }
   let answer = offline
   const send: Answer = (body, opts) => {
-    tried.push({ body, id: opts.cid, block: opts.block?.id })
+    tried.push({ body, id: opts.cid, block: opts.block?.id, imgs: opts.imgs?.length ?? 0 })
     return answer(body, opts)
   }
   let handle = handleOf("reconnecting", send)
@@ -138,18 +144,24 @@ async function opened() {
             ?.post(where, text, extras)
             .catch(() => {})
       ),
-    discard: (key: number) => act(async () => openedRun("kiwi")?.discard(key)),
+    discard: (key: number) => act(async () => void openedRun("kiwi")?.discard(key)),
     retry: () =>
       act(
         async () =>
           void openedRun("kiwi")
-            ?.retry(unsentIn("room")[0]?.key ?? 0)
+            ?.retry(unsentIn(me)[0]?.key ?? 0)
             .catch(() => {})
       ),
     live: async (next: Answer = land) => {
       answer = next
       handle = handleOf("live", send)
       await draw()
+    },
+    home: async () => {
+      spies.push(spyOn(members, "loadMember").mockImplementation(() => member))
+      spies.push(spyOn(secretsModule, "useSecrets").mockImplementation(() => ({ channels: [{ code: "kiwi", access: { roomId: "room" } }] }) as unknown as ReturnType<typeof secretsModule.useSecrets>))
+      await act(async () => root?.render(<HomeMembers />))
+      expect(openedRun("kiwi")?.hold).toBeUndefined()
     },
     away: async () => {
       handle = handleOf("reconnecting", send)
@@ -179,21 +191,21 @@ const quit = async () => {
 }
 
 describe("a message cut short by a quit, reopened late (#3659)", () => {
-  const cut = (ago: number) => {
-    kept.set("kiwi:unsent", JSON.stringify({ room: [{ key: 1, where: general, text: "ship it", at: NOW - ago, id: "a" }] }))
-    restoreUnsent(storage)
+  const cut = async (ago: number) => {
+    kept.set(ROWS, JSON.stringify({ [`${me}\na`]: { key: 1, where: general, text: "ship it", at: NOW - ago, id: "a" } }))
+    await restoreUnsent(null, storage)
   }
 
   test("past its 50 minutes it is not confirmed and waits for Retry, also after another restart", async () => {
-    cut(51 * 60_000)
+    await cut(51 * 60_000)
     const ch = await opened()
     await ch.live()
     await ch.pass(60_000)
     expect(ch.tried).toEqual([])
-    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
     ;(await quit())()
-    restoreUnsent(storage)
-    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
+    await restoreUnsent(null, storage)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
 
     const after = await opened()
     await after.live()
@@ -203,27 +215,27 @@ describe("a message cut short by a quit, reopened late (#3659)", () => {
   })
 
   test("goes away for good once the history shows that it arrived", async () => {
-    cut(61 * 60_000)
+    await cut(61 * 60_000)
     const ch = await opened()
     await ch.pass(1_000)
-    expect(unsentIn("room")).toHaveLength(1)
+    expect(unsentIn(me)).toHaveLength(1)
     await ch.arrived({ v: 1, id: "a", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW - 61 * 60_000, rts: NOW - 61 * 60_000 } as Wire)
-    expect(unsentIn("room")).toEqual([])
-    expect(kept.get("kiwi:unsent")).toBe("{}")
+    expect(unsentIn(me)).toEqual([])
+    expect(kept.get(ROWS)).toBe("{}")
     expect(ch.tried).toEqual([])
   })
 
   test("one whose 50 minutes run out while there is no connection says so then", async () => {
-    cut(40 * 60_000)
+    await cut(40 * 60_000)
     const ch = await opened()
     await ch.pass(9 * 60_000)
-    expect(unsentIn("room").map((p) => p.failed)).toEqual([undefined])
+    expect(unsentIn(me).map((p) => p.failed)).toEqual([undefined])
     await ch.pass(2 * 60_000)
-    expect(unsentIn("room").map((p) => typeof p.failed)).toEqual(["string"])
+    expect(unsentIn(me).map((p) => typeof p.failed)).toEqual(["string"])
   })
 
   test("one still inside its 50 minutes goes by itself", async () => {
-    cut(40 * 60_000)
+    await cut(40 * 60_000)
     const ch = await opened()
     await ch.live()
     expect(ch.tried).toMatchObject([{ body: "ship it", id: "a" }])
@@ -263,8 +275,8 @@ describe("a send that fails at once while the connection is up (#3658)", () => {
   })
 
   test("one too old to go by itself doesn't slow down a new one", async () => {
-    kept.set("kiwi:unsent", JSON.stringify({ room: [{ key: 1, where: general, text: "old", at: NOW - 51 * 60_000, failed: "offline", id: "old" }] }))
-    restoreUnsent(storage)
+    kept.set(ROWS, JSON.stringify({ [`${me}\nold`]: { key: 1, where: general, text: "old", at: NOW - 51 * 60_000, failed: "offline", id: "old" } }))
+    await restoreUnsent(null, storage)
     const ch = await opened()
     await ch.live(offline)
     for (let s = 0; s < 63; s++) await ch.pass(1_000)
@@ -280,7 +292,7 @@ describe("a send that fails at once while the connection is up (#3658)", () => {
     await ch.live(offline)
     await ch.say("ship it")
     for (let s = 0; s < 63; s++) await ch.pass(1_000)
-    await ch.discard(unsentIn("room")[0]?.key ?? 0)
+    await ch.discard(unsentIn(me)[0]?.key ?? 0)
     await ch.say("and the notes")
     ch.answers(ch.land)
     await ch.pass(2_000)
@@ -293,7 +305,7 @@ describe("a send that fails at once while the connection is up (#3658)", () => {
     await ch.say("ship it")
     for (let s = 0; s < 119; s++) await ch.pass(1_000)
     await ch.say("and the notes")
-    const other = unsentIn("room").find((p) => p.text === "and the notes")
+    const other = unsentIn(me).find((p) => p.text === "and the notes")
     expect(ch.tried.filter((x) => x.id === other?.id)).toHaveLength(2)
     await ch.discard(other?.key ?? 0)
     ch.answers(ch.land)
@@ -347,7 +359,7 @@ describe("a message that couldn't be sent, then typed again", () => {
     await ch.say("ship it")
     const { promise, reject } = Promise.withResolvers<number>()
     await ch.live(() => promise)
-    expect(unsentIn("room").map((p) => p.failed)).toEqual([undefined])
+    expect(unsentIn(me).map((p) => p.failed)).toEqual([undefined])
     ch.answers(ch.land)
     await ch.say("ship it")
     await act(async () => reject(new Error("offline")))
@@ -358,7 +370,7 @@ describe("a message that couldn't be sent, then typed again", () => {
   test("a discarded one never goes", async () => {
     const ch = await opened()
     await ch.say("ship it")
-    await ch.discard(unsentIn("room")[0]?.key ?? 0)
+    await ch.discard(unsentIn(me)[0]?.key ?? 0)
     await ch.live()
     await ch.pass(60_000)
     expect(ch.tried).toHaveLength(1)
@@ -384,7 +396,7 @@ describe("a message that couldn't be sent, then typed again", () => {
     await ch.say("ship it")
     await ch.say("ship it", {}, { kind: "room", room: "ops" })
     await ch.say("ship it", { inThread: 7 })
-    expect(unsentIn("room")).toHaveLength(3)
+    expect(unsentIn(me)).toHaveLength(3)
     await ch.live()
     await ch.pass(60_000)
     await ch.say("ship it")
@@ -400,7 +412,7 @@ describe("a message that couldn't be sent, then typed again", () => {
   })
 
   const reloadedMidResend = async (ms: number) => {
-    restoreUnsent(storage)
+    await restoreUnsent(null, storage)
     const before = await opened()
     await before.say("ship it")
     const { promise, reject } = Promise.withResolvers<number>()
@@ -411,8 +423,8 @@ describe("a message that couldn't be sent, then typed again", () => {
     await act(async () => reject(new Error("page closed")))
     for (const [k, v] of onDisk) kept.set(k, v)
     jest.advanceTimersByTime(ms)
-    restoreUnsent(storage)
-    expect(unsentIn("room")).toMatchObject([{ text: "ship it", first: NOW, resend: true }])
+    await restoreUnsent(null, storage)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", first: NOW, resend: true }])
     return { id: before.tried[0]?.id, ch: await opened() }
   }
 
@@ -420,7 +432,7 @@ describe("a message that couldn't be sent, then typed again", () => {
     const { id, ch } = await reloadedMidResend(60_000)
     await ch.say("ship it")
     expect(ch.tried.map((t) => t.id)).toEqual([id])
-    expect(unsentIn("room")).toHaveLength(1)
+    expect(unsentIn(me)).toHaveLength(1)
   })
 
   test("after a reload in the middle of a resend and past its 50 minutes, the new one is its own message and the old one stays", async () => {
@@ -430,7 +442,7 @@ describe("a message that couldn't be sent, then typed again", () => {
     await ch.pass(60_000)
     expect(ch.tried).toHaveLength(1)
     expect(ch.tried[0]?.id).not.toBe(id)
-    expect(unsentIn("room").map((p) => p.id)).toContain(id)
+    expect(unsentIn(me).map((p) => p.id)).toContain(id)
   })
 
   test("one too old to send itself waits for Retry, and the new one goes on its own", async () => {
@@ -441,6 +453,219 @@ describe("a message that couldn't be sent, then typed again", () => {
     await ch.say("ship it")
     await ch.pass(60_000)
     expect([...ch.relay.values()]).toEqual(["ship it"])
-    expect(unsentIn("room").filter((p) => p.failed !== undefined)).toHaveLength(1)
+    expect(unsentIn(me).filter((p) => p.failed !== undefined)).toHaveLength(1)
+  })
+})
+
+describe("one message, one record (#3603)", () => {
+  const image: Upload = { name: "board.png", mime: "image/png", data: "iVBORw0KGgo=" }
+  const slow = (refuses = false) => {
+    const rows = new Map<string, unknown>()
+    const steps: string[] = []
+    const waits: (() => void)[] = []
+    const change = async (what: string, act: () => void) => {
+      steps.push(what)
+      await new Promise<void>((done) => void waits.push(done))
+      if (refuses) throw new Error("QuotaExceededError")
+      act()
+    }
+    const shelf: RecordShelf = {
+      all: async () => [...rows],
+      put: (owner, row) => change("put", () => void rows.set(`${owner}\n${row.id}`, structuredClone(row))),
+      drop: (owner, id) => change("drop", () => void rows.delete(`${owner}\n${id}`)),
+      clear: () => change("clear", () => rows.clear()),
+    }
+    return { shelf, rows, steps, saved: () => act(async () => waits.splice(0).forEach((done) => done())) }
+  }
+  test("is noted at once, and goes out only when it is on disk with its pictures", async () => {
+    const { shelf, rows, steps, saved } = slow()
+    await restoreUnsent(shelf, storage)
+    const ch = await opened()
+    await ch.live()
+    await ch.say("see the board", { images: [image], box: { key: "k" } })
+    expect(ch.tried.length).toBe(0)
+    expect(kept.get("kiwi:unsent:notes")).toContain("see the board")
+    await saved()
+    expect(kept.get("kiwi:unsent:notes")).toBe("{}")
+    expect(ch.tried).toMatchObject([{ body: "see the board", imgs: 1 }])
+    await saved()
+    expect(steps).toEqual(["put", "drop"])
+    expect(rows.size).toBe(0)
+  })
+
+  test("a quit in the middle of the send brings it back with its pictures, under the same id", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live(() => new Promise(() => {}))
+    await ch.say("see the board", { images: [image] })
+    await saved()
+    const id = ch.tried[0]?.id
+    expect(rows.size).toBe(1)
+    await act(async () => root?.unmount())
+    await restoreUnsent(shelf)
+    const after = await opened()
+    await after.live()
+    await saved()
+    expect(after.tried).toMatchObject([{ body: "see the board", id, imgs: 1 }])
+  })
+
+  test("a disk that refuses it still sends it, and the note stays until Retry gets it through", async () => {
+    const { shelf, saved } = slow(true)
+    await restoreUnsent(shelf, storage)
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    await saved()
+    expect(ch.tried.length).toBeGreaterThan(0)
+    expect(kept.get("kiwi:unsent:notes")).toContain("ship it")
+    ch.answers(ch.land)
+    await ch.retry()
+    await saved()
+    await saved()
+    expect(new Set(ch.tried.map((x) => x.id)).size).toBe(1)
+    expect(kept.get("kiwi:unsent:notes")).toBe("{}")
+  })
+
+  test("taken away during the send, a refusal never puts it back into the box", async () => {
+    const { shelf, saved } = slow()
+    await restoreUnsent(shelf, storage)
+    const ch = await opened()
+    let refuse = () => {}
+    await ch.live(() => new Promise((_, no) => void (refuse = () => no(Object.assign(new Error("too long"), { _tag: "Rejected" })))))
+    const box = composerKey("kiwi", general)
+    await ch.say("for maya", { box: { key: box } })
+    await saved()
+    expect(ch.tried).toHaveLength(1)
+    forgetUnsent(me)
+    await act(async () => refuse())
+    expect(drafts.get(box)).toBeUndefined()
+    expect(unsentIn(me)).toEqual([])
+  })
+
+  test("a held line whose record is gone is not posted", async () => {
+    const { shelf, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live()
+    const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
+    await saved()
+    await ch.discard(unsentIn(me)[0]!.key)
+    await saved()
+    await saved()
+    expect(unsentIn(me)).toEqual([])
+    await ch.say("see the board", { block: { th: "th1", id: "b1" }, ...(held ? { held: held.id } : {}) })
+    await saved()
+    expect(ch.tried).toEqual([])
+  })
+
+  test("Retry and a held doc line replace their record, they never leave a gap or a second one", async () => {
+    const { shelf, steps, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live(offline)
+    const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
+    await saved()
+    await ch.say("see the board", { block: { th: "th1", id: "b1" }, ...(held ? { held: held.id } : {}) })
+    await saved()
+    await saved()
+    expect(ch.tried.every((x) => x.id === held?.id)).toBe(true)
+    expect(unsentIn(me)).toHaveLength(1)
+    await ch.retry()
+    await saved()
+    expect(new Set(steps)).toEqual(new Set(["put"]))
+  })
+
+  test("a reply to a message that isn't out yet still knows it after a restart, and finds it once it is", async () => {
+    const { shelf, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live(offline)
+    const target = leadTurns.localSeq("the-first-one")
+    await ch.say("and the notes", { replyTo: target })
+    await saved()
+    await saved()
+    await act(async () => root?.unmount())
+    await restoreUnsent(shelf)
+    expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyId: "the-first-one" }])
+
+    const after = await opened()
+    await after.arrived({ v: 1, id: "the-first-one", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW, rts: NOW } as Wire)
+    await after.retry()
+    expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyTo: 5 }])
+  })
+
+  test("a message deleted, or taken back into the box, while it waits its turn is not sent", async () => {
+    const { shelf, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    let land: (seq: number) => void = () => {}
+    await ch.live(() => new Promise((ok) => (land = ok)))
+    await ch.say("one")
+    await ch.say("two")
+    await ch.say("three")
+    await saved()
+    await saved()
+    expect(ch.tried.map((x) => x.body)).toEqual(["one"])
+    const of = (text: string) => unsentIn(me).find((p) => p.text === text)
+    await ch.discard(of("two")?.key ?? 0)
+    const back: string[] = []
+    void returnUnsent(me, of("three")?.id ?? "", "taken back", () => void back.push("three"))
+    await saved()
+    await saved()
+    ch.answers(ch.land)
+    await act(async () => land(1))
+    await saved()
+    expect(ch.tried.map((x) => x.body)).toEqual(["one"])
+    expect(back).toEqual(["three"])
+  })
+
+  test("a held line goes out from Home under its own id, with its reply and its pictures, and is settled there", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live()
+    const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image], replyTo: 7 })
+    await saved()
+    await ch.home()
+    const media = { imgs: [{ name: "board.png", mime: "image/png", ref: { id: "b".repeat(32), key: "k".repeat(43), size: 4 } }], files: [] }
+    await ch.say("see the board", { block: { th: "th1", id: "b1" }, replyTo: 7, media, ...(held ? { held: held.id } : {}) })
+    await saved()
+    await saved()
+    await saved()
+    expect(ch.tried).toMatchObject([{ body: "see the board", id: held?.id, block: "b1", imgs: 1 }])
+    expect(rows.size).toBe(0)
+  })
+
+  test("a held line that can't go from Home stays under its id with Retry, and its record is not made twice", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live(offline)
+    const held = openedRun("kiwi")?.hold?.(general, "see the board", { block: { th: "", id: "b1" }, images: [image] })
+    await saved()
+    await ch.home()
+    await ch.say("see the board", { block: { th: "th1", id: "b1" }, ...(held ? { held: held.id } : {}) })
+    await saved()
+    await saved()
+    expect(rows.size).toBe(1)
+    expect(unsentIn(me)).toMatchObject([{ id: held?.id, failed: "offline" }])
+  })
+
+  test("a member who left meanwhile sends nothing from Home and leaves no record", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf, storage)
+    const ch = await opened()
+    await ch.live()
+    const held = openedRun("kiwi")?.hold?.(general, "for maya", { block: { th: "", id: "b1" }, images: [image] })
+    await saved()
+    await ch.home()
+    await forgetUnsent(me)
+    await saved()
+    await ch.say("for maya", { block: { th: "th1", id: "b1" }, ...(held ? { held: held.id } : {}) })
+    await ch.say("and another")
+    await saved()
+    expect(ch.tried).toEqual([])
+    expect([rows.size, unsentIn(me).length]).toEqual([0, 0])
   })
 })

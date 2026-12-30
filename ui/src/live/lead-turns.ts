@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { LeadTurn, TurnAnswer, TurnAsk, TurnCode, TurnCopy, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 
+import { boxOf } from "~/chat/box-key"
 import { nextUnsentKey } from "~/live/unsent"
 import type { LocalCopy, Message, Person, SendExtras, Upload, Where } from "~/model"
 import { v2Wanted } from "~/v2/flag"
@@ -33,7 +34,7 @@ export function localSeq(id: string, key?: number): number {
 
 const localId = (seq: number): string | undefined => ids.get(-seq)
 
-export const turnImages = (code: string, id: string): string => `${code}:turn:${id}`
+export const turnImages = (code: string, id: string): string => `${boxOf(code)}turn:${id}`
 
 export interface Aimed {
   seq?: number
@@ -43,11 +44,20 @@ export interface Aimed {
 export function aimedAt(seq: number, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
   if (seq > 0) return { seq }
   const id = localId(seq)
-  if (!id) return {}
+  return id ? aimedById(id, messages, turns) : {}
+}
+
+function aimedById(id: string, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
   const landed = messages.find((m) => m.id === id)
   if (landed) return { seq: landed.seq }
   const copy = turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
   return copy?.state === "published" ? { seq: copy.seq } : { id }
+}
+
+export function aimed(opts: SendExtras, messages: readonly Said[], turns: readonly LeadTurn[]): SendExtras {
+  const { replyTo, replyId, ...rest } = opts
+  const at = replyTo !== undefined ? aimedAt(replyTo, messages, turns) : replyId !== undefined ? aimedById(replyId, messages, turns) : {}
+  return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }) }
 }
 
 export interface Outgoing {
