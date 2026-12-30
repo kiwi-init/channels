@@ -7,18 +7,22 @@ final class Covers {
     var count = 0
     var menu = false
     @ObservationIgnored private var watch: Task<Void, Never>?
+    @ObservationIgnored private var watching = false
 
     fileprivate func menuOpened() {
         menu = true
         watch?.cancel()
+        watching = false
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard let window else { return }
+        watching = true
+        let start = ContinuousClock.now
         watch = Task {
             var seen = false
             var clear = 0
-            let start = ContinuousClock.now
             while menu {
-                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, ContinuousClock.now - start < .seconds(seen ? 30 : 3) else { return }
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, !Task.isCancelled else { return }
+                guard ContinuousClock.now - start < .seconds(seen ? 30 : 3) else { break }
                 switch Self.overlaid(window) {
                 case true?:
                     seen = true
@@ -28,7 +32,12 @@ final class Covers {
                 }
                 if seen && clear == 5 { menu = false }
             }
+            watching = false
         }
+    }
+
+    fileprivate func pressed() {
+        if !watching { menu = false }
     }
 
     private static func overlaid(_ window: UIWindow) -> Bool? {
@@ -125,10 +134,10 @@ final class Sight {
     }
 
     func decide(_ model: AppModel, _ go: () async throws -> Void) async throws {
+        model.covers.pressed()
         do {
             try await go()
         } catch EngineError.changed(let changed) {
-            model.covers.menu = false
             if !whole {
                 bring()
             } else if let told, told.on == changed.shown {
