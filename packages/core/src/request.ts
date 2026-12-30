@@ -4,7 +4,7 @@ import { inlineText } from "./membership.ts";
 import { ignored, type Message } from "./protocol.ts";
 import { fullyTrusted, humanOf, isPerson, openRound, taskId, type ChannelState, type Task } from "./state.ts";
 import { rootOf } from "./room-rules.ts";
-import { messageSentTo, roomOfMessage } from "./state/rooms.ts";
+import { messageSentTo, OUTSIDE_ROOM, roomOfMessage } from "./state/rooms.ts";
 
 const UNDER_NAMED = 8;
 const CUT_MIN = 80;
@@ -109,7 +109,7 @@ function headOf(w: PersonWords, what: What, task: string, state: ChannelState, m
   const named = what === LATER && isLinked(state, w.seq) ? "linked " : what;
   switch (w.kind) {
     case "outside":
-      return `${task}${named}#${w.seq} is from a room you are not in`;
+      return `${task}${named}#${w.seq} is ${OUTSIDE_ROOM}`;
     case "closed":
       return `${task}${named}#${w.seq} can't be opened here (${mc} show ${w.seq} says why)`;
     case "other":

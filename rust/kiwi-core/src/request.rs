@@ -7,7 +7,7 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::room_rules::root_of;
 use crate::state::people::{fully_trusted, human_of, is_person};
-use crate::state::rooms::{message_sent_to, room_of_message};
+use crate::state::rooms::{OUTSIDE_ROOM, message_sent_to, room_of_message};
 use crate::state::tasks::{open_round, task_id};
 use crate::state::types::{ChannelState, Place, Task};
 use crate::wire::{Message, TaskState, ignored};
@@ -235,7 +235,7 @@ impl Reader<'_> {
         };
         match w {
             PersonWords::Outside { seq } => {
-                format!("{} is from a room you are not in", named(seq))
+                format!("{} is {OUTSIDE_ROOM}", named(seq))
             }
             PersonWords::Closed { seq } => format!(
                 "{} can't be opened here ({} show {seq} says why)",

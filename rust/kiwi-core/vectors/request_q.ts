@@ -1,9 +1,10 @@
-import { formatTask } from "../../../packages/core/src/format.ts";
+import { formatStatus, formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
 import { handedMessage, inThread, linkedLine, linkedSeqs, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
 import type { ChannelState, FoldBase, Roster } from "../../../packages/core/src/state.ts";
 import { publicBoard } from "../../../packages/core/src/public-base.ts";
+import { handedOver } from "../../../packages/core/src/state/asks.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
 type Case = { test: string; messages: Message[]; roster: Roster; now: number; roomsFloor: never; guardFloor: never };
@@ -69,6 +70,11 @@ function written(name: Written): Message[] {
   ev("kim", { op: "msg.delete", seq: erased });
   add("Asked in the hut", "ann", [inside]);
   add("Taken back in the hut", "ann", [erased]);
+  say("kim", HUT, { room: "hutroom1", kind: "ask" });
+  say("kim", HUT, { room: "hutroom1", kind: "blocking", to: ["ann"], task: t1 });
+  say("kim", HUT, { room: "hutroom1", kind: "ask", to: ["jon"], holds: [t1] });
+  say("kim", handedOver("kim", HUT, { choices: [HUT, "no"] }), { room: "hutroom1", kind: "ask", to: ["bob"] });
+  say("kim", "a question for everyone", { kind: "ask" });
   if (name === "linked") {
     const aside = say("jon", "By the way, the handle goes on the left.");
     const letter = say("kim", long.replaceAll("wish", "correction"));
@@ -158,7 +164,12 @@ const own = (["plain", "old", "noted", "linked"] as const).map((name) => {
     state.trust.delete(agents!);
     state.trust.delete(aside!);
   }
-  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), handed: name === "linked" ? handed(state, messages) : [] };
+  const lists = ["ann", "bob", "jon", "lead"].map((me) => ({
+    me,
+    status: formatStatus({ alias: "dev", check: "kiwi/review/test", me, state, online: new Map(), unread: 0, now: NOW }),
+    board: reentryText(state, me, NOW, 6000, "kiwi"),
+  }));
+  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), handed: name === "linked" ? handed(state, messages) : [], lists };
 });
 const perTest = new Map<string, number>();
 const recorded = cases.flatMap((c, i) => {
@@ -182,7 +193,7 @@ fold(structuredClone(agedLog), roster, NOW, undefined, undefined, undefined, (b)
 if (base?.edits.length !== 0) throw new Error(`the base keeps ${base?.edits.length} edits`);
 const resumed = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, base);
 const aged = { messages: agedLog, edits: base.edits, now: NOW, words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", agedLog), resumed, "ann", NOW, "mc")) };
-const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon")]), aged.words]);
+const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]), aged.words]);
 if (open.includes(HUT)) throw new Error("the hut's words reach someone outside it");
 if (!open.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const board = publicBoard(base);
