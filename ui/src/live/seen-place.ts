@@ -1,18 +1,36 @@
 import { roomLast, roomOfMessage, roomSeenKey } from "@kiwi/app/rooms.ts"
-import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { GENERAL_ROOM, type Message as Wire } from "@kiwi/core/protocol.ts"
 import { rootOf } from "@kiwi/core/room-rules.ts"
-import { dmPlace, placeKey, type ChannelState } from "@kiwi/core/state.ts"
+import { dmPlace, isPerson, placeKey, type ChannelState } from "@kiwi/core/state.ts"
 import type { AsideOf } from "~/live/aside"
 import { dmOther, dmRoomWith } from "~/live/dm"
 import { shownRoom, shownRoomOf } from "~/live/spec-room"
 import type { Where } from "~/model"
-import { seenAt } from "@kiwi/app/threads.ts"
+import { asideKey, seenAt } from "@kiwi/app/threads.ts"
 
 export function seenKeyOf(state: Pick<ChannelState, "members">, where: Where, me: string): string {
   if (where.kind === "room") return roomSeenKey(where.room)
   if (where.kind === "dm") return placeKey(dmPlace(rootOf(me, state.members), where.with))
   if (where.kind === "theirs") return placeKey(dmPlace(...where.between))
   return placeKey({ kind: "task", task: where.task })
+}
+
+export const isGeneral = (where: Where): boolean => where.kind === "room" && where.room === GENERAL_ROOM
+
+export function marksOf(state: ChannelState, where: Where, me: string, upTo: number, split: boolean): Record<string, number> {
+  const here = { [seenKeyOf(state, where, me)]: upTo }
+  if (!split || where.kind !== "dm") return here
+  const other = state.members.get(where.with)
+  return other && !isPerson(other) ? { ...here, [asideKey(where.with)]: upTo } : here
+}
+
+export function asidesRead(messages: readonly Wire[], state: ChannelState, me: string, seen: Readonly<Record<string, number>>, writer: AsideOf, from: number): Record<string, number> {
+  const marks: Record<string, number> = {}
+  for (const m of messages) {
+    const agent = m.seq > from ? writer(m) : undefined
+    if (agent !== undefined && seen[placeKey(dmPlace(rootOf(me, state.members), agent))] === m.seq) marks[asideKey(agent)] = m.seq
+  }
+  return marks
 }
 
 export function lastIn(messages: readonly Wire[], state: ChannelState, me: string, where: Where, asideOf?: AsideOf): number {

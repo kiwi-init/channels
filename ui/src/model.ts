@@ -328,6 +328,7 @@ export interface Room {
   unread: number
   mentions: number
   seen?: number
+  fresh?: readonly number[]
   members?: string[]
   muted?: true
 }
