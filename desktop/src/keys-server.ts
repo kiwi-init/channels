@@ -166,9 +166,17 @@ export function serveKeys(k: Keyring, push: (p: KeysPush) => void): KeysSession 
   };
 }
 
+export interface KeysView {
+  relay: string;
+  seats: ChannelIdentityView[];
+  person: string | null;
+  mine: string[];
+  signedOut: boolean;
+}
+
 export type HostToKeys =
-  | { type: "init"; relay: string; dir: string; seats: ChannelIdentityView[]; person: string | null; mine: string[] }
-  | { type: "seats"; relay: string; seats: ChannelIdentityView[]; person: string | null; mine: string[] }
+  | ({ type: "init"; dir: string } & KeysView)
+  | ({ type: "seats" } & KeysView)
   | { type: "flush" }
   | { type: "relay"; relay: string }
   | { type: "nudge" }

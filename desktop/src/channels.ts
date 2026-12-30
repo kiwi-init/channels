@@ -29,6 +29,7 @@ let dir = "";
 let seats: ChannelIdentityView[] = [];
 let person: string | null = null;
 let mine: string[] = [];
+let signedOut = false;
 let memory: Memory = { records: {}, checks: {} };
 let writing: ReturnType<typeof setTimeout> | null = null;
 let nextId = 1;
@@ -97,6 +98,7 @@ async function asked(msg: Ask): Promise<Done> {
 
 const keyring = new Keyring({
   relay: () => relay,
+  signedOut: () => signedOut,
   seats: () => seats,
   save: async (entry, approvedRequest) => void (await asked({ type: "save", entry, approvedRequest })),
   access: async (code, pk, access) => void (await asked({ type: "access", code, pk, access })),
@@ -143,17 +145,21 @@ parent.on("message", (e) => {
       seats = m.seats;
       person = m.person;
       mine = m.mine;
+      signedOut = m.signedOut;
       loadMemory();
       void keyring.finishCreating().catch(() => {});
       void keyring.settleClosing().catch(() => {});
       return;
     case "seats": {
       const moved = relay !== m.relay;
+      const back = signedOut && !m.signedOut;
       relay = m.relay;
       seats = m.seats;
       person = m.person;
       mine = m.mine;
-      if (moved || seats.some((c) => c.creating && !c.unmade && !c.unanswered && !c.access)) void keyring.finishCreating().catch(() => {});
+      if (m.signedOut && !signedOut) keyring.quiet();
+      signedOut = m.signedOut;
+      if (moved || back || seats.some((c) => c.creating && !c.unmade && !c.unanswered && !c.access)) void keyring.finishCreating().catch(() => {});
       return;
     }
     case "flush":

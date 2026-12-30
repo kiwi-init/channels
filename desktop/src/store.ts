@@ -6,6 +6,7 @@ import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, Person
 import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import type { KeysView } from "./keys-server.ts";
 import { asideSeats } from "./public-channel.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
@@ -121,11 +122,29 @@ export const mutate = (fn: (s: StoreFile) => void) => {
   store = next;
   const shell = host();
   shell.push("store", snapshot());
-  shell.tellKeys({ type: "seats", relay: store.relayUrl, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
+  shell.tellKeys({ type: "seats", ...keysView() });
   if (relisted) for (const changed of listeners) changed();
 };
 
 export const personPk = (): string | null => store.person?.pk ?? store.enrolled?.pk ?? null;
+
+let leftAt: string | null = null;
+
+export const leaveRelay = (): void => void (leftAt = store.relayUrl);
+
+export const signedInAgain = (): void => void (leftAt = null);
+
+export const signedOut = (): boolean => store.github?.token === "" || (leftAt !== null && !store.github);
+
+const signedOutHere = (): boolean => leftAt === store.relayUrl || (store.github?.token === "" && store.github.relay === store.relayUrl);
+
+export const keysView = (): KeysView => ({
+  relay: store.relayUrl,
+  seats: store.channels,
+  person: personPk(),
+  mine: store.computers.map((c) => c.machinePk),
+  signedOut: signedOutHere(),
+});
 
 export function requirePerson(): Identity {
   const p = store.person;

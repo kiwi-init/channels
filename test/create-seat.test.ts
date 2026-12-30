@@ -183,10 +183,22 @@ test("a creation whose relay doesn't answer is listed, keeps its key, and is fin
     await expect(keyring.deleteUnmade(code)).rejects.toThrow("its key was kept");
     expect(store.seats).toHaveLength(1);
 
-    for (const status of [403, 404]) {
-      answer = () => new Response("<h1>Sign in to this network</h1>", { status });
+    const elsewhere = [403, 404].map((status) => () => new Response("<h1>Sign in to this network</h1>", { status }));
+    const refused = [
+      { status: 404, tag: "NotFound" },
+      { status: 403, tag: "Forbidden" },
+      { status: 403, tag: "NotMember" },
+      { status: 401, tag: "Unauthorized" },
+    ].map(
+      ({ status, tag }) =>
+        () =>
+          Response.json({ error: "no", tag }, { status }),
+    );
+    for (const other of [...elsewhere, ...refused]) {
+      answer = other;
       await keyring.finishCreating();
       expect(store.seats).toEqual([{ ...asked, unanswered: true }]);
+      await expect(keyring.deleteUnmade(code)).rejects.toThrow("its key was kept");
     }
 
     answer = () => Response.json({ error: "no such channel", tag: "ChannelGone" }, { status: 404 });
@@ -231,6 +243,127 @@ test("a creation refused by something between the app and its relay keeps the ke
     keyring.stopAll();
     await between.stop(true);
   }
+});
+
+test("a creation the relay says it already has keeps its key and is finished", async () => {
+  const { host, store } = memHost();
+  const keyring = new Keyring(host);
+  const create = Channel.create;
+  const twice = spyOn(Channel, "create").mockImplementation(async (...args: Parameters<typeof create>) => {
+    await create.apply(Channel, args);
+    return create.apply(Channel, args);
+  });
+  try {
+    await expect(keyring.create("plans", null, null)).rejects.toThrow("channel already exists");
+    expect(store.seats).toMatchObject([{ creating: true, unanswered: true, name: "plans" }]);
+    await keyring.finishCreating();
+    expect(store.seats).toHaveLength(1);
+    expect(store.seats[0]!.access).toBeTruthy();
+  } finally {
+    twice.mockRestore();
+    keyring.stopAll();
+  }
+});
+
+async function heldRelay(
+  run: (at: Awaited<ReturnType<typeof unmade>> & { asked: ChannelIdentityView; asks: string[]; answers: (() => void)[]; after: (ms: number) => Promise<number> }) => Promise<void>,
+) {
+  const made = await unmade();
+  const asks: string[] = [];
+  const answers: (() => void)[] = [];
+  jest.useFakeTimers();
+  const resume = spyOn(Channel, "resume").mockImplementation((_relay, code) => {
+    asks.push(code);
+    return new Promise((_, fail) => answers.push(() => fail(new TypeError("no relay"))));
+  });
+  const settled = async () => {
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    return asks.length;
+  };
+  const after = (ms: number) => {
+    jest.advanceTimersByTime(ms);
+    return settled();
+  };
+  try {
+    await run({ ...made, asked: omit(made.seat, "unmade"), asks, answers, after });
+  } finally {
+    resume.mockRestore();
+    jest.useRealTimers();
+  }
+}
+
+test("signing out ends the asking: a late answer changes and starts nothing, and signing in asks again", async () => {
+  await heldRelay(async ({ host, store, asked, answers, after }) => {
+    let out = false;
+    store.seats = [asked];
+    const keyring = new Keyring({ ...host, signedOut: () => out });
+    void keyring.finishCreating();
+    expect(await after(0)).toBe(1);
+    out = true;
+    keyring.quiet();
+    answers[0]!();
+    expect(await after(600_000)).toBe(1);
+    expect(store.seats).toEqual([asked]);
+    void keyring.finishCreating();
+    keyring.nudge();
+    expect(await after(600_000)).toBe(1);
+
+    out = false;
+    void keyring.finishCreating();
+    expect(await after(0)).toBe(2);
+    answers[1]!();
+    await after(0);
+    expect(store.seats).toEqual([{ ...asked, unanswered: true }]);
+    expect(await after(15_000)).toBe(3);
+    out = true;
+    keyring.quiet();
+    out = false;
+    void keyring.finishCreating();
+    expect(await after(0)).toBe(4);
+    answers[2]!();
+    answers[3]!();
+    await after(0);
+    keyring.quiet();
+    expect(await after(600_000)).toBe(4);
+  });
+});
+
+test("a creation that fails after the app stopped keeps its key and asks nothing more", async () => {
+  await heldRelay(async ({ host, store, after }) => {
+    store.seats = [];
+    let refuse: () => void = () => {};
+    const create = spyOn(Channel, "create").mockImplementation(() => new Promise((_, fail) => (refuse = () => fail(new TypeError("no relay")))));
+    try {
+      const keyring = new Keyring(host);
+      const made = keyring.create("plans", null, null).catch((e: unknown) => e);
+      for (let i = 0; i < 200 && !create.mock.calls.length; i++) await new Promise((r) => setImmediate(r));
+      keyring.stopAll();
+      refuse();
+      expect(await made).toBeInstanceOf(TypeError);
+      expect(store.seats).toMatchObject([{ creating: true, unanswered: true }]);
+      expect(await after(600_000)).toBe(0);
+    } finally {
+      create.mockRestore();
+    }
+  });
+});
+
+test("asking again by itself is only for a channel without an answer, and one question at a time is enough", async () => {
+  await heldRelay(async ({ host, store, seat, asked, asks, answers, after }) => {
+    store.seats = [seat, { ...asked, code: "waiting", unanswered: true }];
+    const keyring = new Keyring(host);
+    void keyring.finishCreating();
+    void keyring.finishCreating();
+    expect(await after(0)).toBe(1);
+    answers[0]!();
+    await after(0);
+    answers[1]!();
+    await after(0);
+    expect(asks).toEqual([seat.code!, "waiting"]);
+    await after(15_000);
+    expect(asks).toEqual([seat.code!, "waiting", "waiting"]);
+    keyring.stopAll();
+  });
 });
 
 test("the app asks a silent relay again by itself, and stops when it is told to", async () => {

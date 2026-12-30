@@ -59,6 +59,7 @@ import { channelAccess, isMaking, publicChannel, REQUEST_GONE, STILL_MAKING, typ
 
 export interface KeyHost {
   relay(): string;
+  signedOut?(): boolean;
   seats(): readonly ChannelIdentityView[];
   save(entry: ChannelIdentityView, approvedRequest?: string): Promise<void>;
   access(code: string, pk: string, access: ChannelAccess): Promise<void>;
@@ -77,6 +78,10 @@ export interface KeyHost {
 const RELAY_HAS_MS = 10_000;
 const FINISH_AGAIN_MS = 15_000;
 const FINISH_AGAIN_MAX_MS = 300_000;
+
+const refusedToMake = (e: unknown): boolean => e instanceof RelayError && e.tagged && e.status >= 400 && e.status < 500 && e.status !== 409;
+
+const saysNoChannel = (e: unknown): boolean => e instanceof RelayError && e.tagged && e.status === 404 && e.tag === "ChannelGone";
 
 const hasIt = (e: MemberRefusal, own: boolean): RelayHas => {
   if (!(e instanceof ChannelGone)) return e instanceof RelayError && e.tagged ? "yes" : "away";
@@ -152,6 +157,8 @@ export class Keyring implements ChannelOps {
   private readonly making = new Set<string>();
   private again: ReturnType<typeof setTimeout> | undefined;
   private againMs = FINISH_AGAIN_MS;
+  private readonly asked = new Map<string, Promise<Settled["kind"]>>();
+  private spell = 0;
   private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
@@ -253,13 +260,14 @@ export class Keyring implements ChannelOps {
     const roomId = newRoomId();
     const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(owner.pk) });
     const seat: ChannelIdentityView = { label: name, idName: owner.name, ...keysOf(owner), roomId, code, at: Date.now(), name };
+    const { spell } = this;
     this.making.add(code);
     try {
       await this.host.save({ ...seat, creating: true });
       const relay = this.host.relay();
       const made = await Channel.create(relay, owner, info, [], roomId, token, name).catch(async (e: unknown) => {
-        if (e instanceof RelayError && e.tagged && e.status >= 400 && e.status < 500) await this.host.forget(code);
-        else if (await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) this.finishLater();
+        if (refusedToMake(e)) await this.host.forget(code);
+        else if ((await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) && spell === this.spell) this.finishLater();
         throw e;
       });
       const entry: ChannelIdentityView = { ...seat, access: made.access };
@@ -272,36 +280,65 @@ export class Keyring implements ChannelOps {
 
   private finishLater(): void {
     clearTimeout(this.again);
-    this.again = setTimeout(() => void this.finish(), this.againMs);
-    this.againMs = Math.min(this.againMs * 2, FINISH_AGAIN_MAX_MS);
+    this.again = setTimeout(() => {
+      this.againMs = Math.min(this.againMs * 2, FINISH_AGAIN_MAX_MS);
+      void this.finish(true);
+    }, this.againMs);
   }
 
   async finishCreating(): Promise<void> {
     this.againMs = FINISH_AGAIN_MS;
-    await this.finish();
+    await this.finish(false);
   }
 
-  private async finish(): Promise<void> {
+  private async finish(waitingOnly: boolean): Promise<void> {
     clearTimeout(this.again);
     this.again = undefined;
+    if (this.host.signedOut?.()) return;
+    const { spell } = this;
     const relay = this.host.relay();
     let unanswered = false;
-    for (const seat of this.host.seats().filter((c) => isMaking(c) && c.code && !this.making.has(c.code) && this.here(c))) {
-      const code = seat.code!;
-      const { pk } = seat;
-      const how = await Channel.resume(relay, code, identityOf(seat)).then(
-        (access): Settled => ({ kind: "made", pk, relay, access }),
-        (e: unknown): Settled => ({ kind: e instanceof RelayError && e.tagged && (e.status === 403 || e.status === 404) ? "unmade" : "unanswered", pk, relay }),
-      );
-      if (how.kind === "unanswered" && !seat.unmade) unanswered = true;
-      if (how.kind === "unmade" ? seat.unmade : how.kind === "unanswered" && (seat.unmade || seat.unanswered)) continue;
-      try {
-        await this.host.settle(code, how);
-      } catch {
-        // It couldn't be saved: the seat stays as it was for the next start.
-      }
+    for (const seat of this.host.seats().filter((c) => isMaking(c) && c.code && !this.making.has(c.code) && this.here(c) && !(waitingOnly && c.unmade))) {
+      const how = await this.ask(relay, seat.code!, seat);
+      if (spell !== this.spell) return;
+      if (how === "unanswered" && !seat.unmade) unanswered = true;
     }
-    if (unanswered) this.finishLater();
+    if (unanswered && relay === this.host.relay()) this.finishLater();
+  }
+
+  private ask(relay: string, code: string, seat: ChannelIdentityView): Promise<Settled["kind"]> {
+    const key = `${relay}\n${code}`;
+    const running = this.asked.get(key);
+    if (running) return running;
+    const asked = this.settleBy(relay, code, seat).finally(() => {
+      if (this.asked.get(key) === asked) this.asked.delete(key);
+    });
+    this.asked.set(key, asked);
+    return asked;
+  }
+
+  private async settleBy(relay: string, code: string, seat: ChannelIdentityView): Promise<Settled["kind"]> {
+    const { spell } = this;
+    const { pk } = seat;
+    const how = await Channel.resume(relay, code, identityOf(seat)).then(
+      (access): Settled => ({ kind: "made", pk, relay, access }),
+      (e: unknown): Settled => ({ kind: saysNoChannel(e) ? "unmade" : "unanswered", pk, relay }),
+    );
+    const known = how.kind === "unmade" ? seat.unmade : how.kind === "unanswered" && (seat.unmade || seat.unanswered);
+    if (known || spell !== this.spell) return how.kind;
+    try {
+      await this.host.settle(code, how);
+    } catch {
+      // It couldn't be saved: the seat stays as it was for the next start.
+    }
+    return how.kind;
+  }
+
+  quiet(): void {
+    clearTimeout(this.again);
+    this.again = undefined;
+    this.asked.clear();
+    this.spell++;
   }
 
   async requestJoin(code: string, name: string, key?: Identity, beforeSend?: () => void): Promise<ChannelView> {
@@ -618,8 +655,7 @@ export class Keyring implements ChannelOps {
   }
 
   stopAll(): void {
-    clearTimeout(this.again);
-    this.again = undefined;
+    this.quiet();
     for (const f of this.follows.values()) f.stop();
     this.follows.clear();
   }
