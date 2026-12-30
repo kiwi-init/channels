@@ -1,4 +1,4 @@
-import { change, everyIn, hasDatabase } from "~/chat/kept-db"
+import { change, everyIn, hasDatabase, oneIn } from "~/chat/kept-db"
 import type { Pending } from "~/live/map"
 import { isUpload, type Lent, type Upload, type Where } from "~/model"
 
@@ -8,7 +8,7 @@ export const ownerOf = (room: string, pk: string): Owner => `${room}\n${pk}` as 
 
 export interface RecordShelf {
   all(): Promise<[string, unknown][]>
-  put(owner: Owner, row: Pending, box?: Lent): Promise<void>
+  put(owner: Owner, row: Pending, box?: Lent, signal?: AbortSignal): Promise<void>
   drop(owner: Owner, id: string, box?: Lent): Promise<void>
   clear(isOver: (owner: string, at: number) => boolean): Promise<void>
 }
@@ -31,11 +31,15 @@ function takeFiles(files: IDBObjectStore, box: Lent): void {
   }
 }
 
-function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean): void {
+function dropWhere(store: IDBObjectStore, isGone: (key: string, value: unknown) => boolean, alsoIn?: IDBObjectStore): void {
   const keys = store.getAllKeys()
   const values = store.getAll()
   values.onsuccess = () => {
-    for (const [i, key] of keys.result.entries()) if (isGone(String(key), values.result[i])) store.delete(key)
+    for (const [i, key] of keys.result.entries()) {
+      if (!isGone(String(key), values.result[i])) continue
+      store.delete(key)
+      alsoIn?.delete(key)
+    }
   }
 }
 
@@ -52,26 +56,44 @@ export const isKeptFiles = (v: unknown): v is KeptFiles =>
   v.files.length > 0 &&
   v.files.every(isUpload)
 
+export function withoutImages(row: Pending): object {
+  const { lostImages, ...rest } = row
+  return lostImages || row.images?.length ? { ...rest, images: null } : row
+}
+
+const isPictured = (row: unknown): row is { images: null } => typeof row === "object" && row !== null && "images" in row && row.images === null
+
 export const openShelf = (): RecordShelf | null =>
   hasDatabase()
     ? {
-        all: () => everyIn("rows"),
-        put: (owner, row, box) =>
-          change(({ rows, files }) => {
-            rows.put(row, keyOf(owner, row.id))
+        all: async () =>
+          Promise.all(
+            (await everyIn("rows")).map(async ([key, row]): Promise<[string, unknown]> => {
+              if (!isPictured(row)) return [key, row]
+              return [key, { ...row, images: await oneIn("pictures", key).catch(() => null) }]
+            })
+          ),
+        put: (owner, row, box, signal) =>
+          change(({ rows, pictures, files }) => {
+            const key = keyOf(owner, row.id)
+            rows.put(withoutImages(row), key)
+            if (row.images?.length) pictures.put(row.images, key)
+            else if (!row.lostImages) pictures.delete(key)
             if (box) takeFiles(files, box)
-          }),
+          }, signal),
         drop: (owner, id, box) =>
-          change(({ rows, files }) => {
+          change(({ rows, pictures, files }) => {
             rows.delete(keyOf(owner, id))
+            pictures.delete(keyOf(owner, id))
             if (box) takeFiles(files, box)
           }),
         clear: (isOver) =>
-          change(({ rows, files }) => {
-            dropWhere(rows, (key, value) => {
+          change(({ rows, pictures, files }) => {
+            const isRowOver = (key: string, value: unknown): boolean => {
               const place = placeOf(key)
               return !!place && isOver(place.owner, rowIn(value)?.at ?? 0)
-            })
+            }
+            dropWhere(rows, isRowOver, pictures)
             dropWhere(files, (_key, value) => isKeptFiles(value) && isOver(value.owner ?? "", value.at))
           }),
       }

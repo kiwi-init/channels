@@ -7,7 +7,7 @@ import { change, everyIn, hasDatabase } from "~/chat/kept-db"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
 import { isKeptFiles, ownerOf, type KeptFiles } from "~/live/unsent-shelf"
-import { type Lent, type Upload, type Where } from "~/model"
+import { type Lent, type SendExtras, type Upload, type Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
@@ -312,7 +312,7 @@ const listeners = new Set<() => void>()
 export type Placed = "composer" | "stash"
 
 export function giveBack(key: string, text: string, images: readonly Upload[], stash: (key: string, text: string) => void): Placed {
-  const busy = !!drafts.get(key)?.trim() || !!attached.get(key)?.length
+  const busy = !boxIsFree(key)
   if (busy) stash(key, text)
   else {
     drafts.set(key, text)
@@ -321,6 +321,41 @@ export function giveBack(key: string, text: string, images: readonly Upload[], s
   drafts.flush()
   noteBack(key)
   return busy ? "stash" : "composer"
+}
+
+export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "direct"> & { id: string }
+
+const returned = new Map<string, Returned>()
+
+export const boxIsFree = (key: string): boolean => !drafts.get(key)?.trim() && !attached.get(key)?.length
+
+export const isBack = (key: string, id: string): boolean => returned.get(key)?.id === id
+
+export function giveBackAs(message: Returned, key: string, text: string, images: readonly Upload[]): void {
+  drafts.set(key, text)
+  if (images.length) attached.set(key, [...images])
+  drafts.flush()
+  returned.set(key, message)
+  noteBack(key)
+}
+
+export function onlyDirect(key: string, id: string): void {
+  const message = returned.get(key)
+  if (message && message.id === id) returned.set(key, { ...message, direct: true })
+}
+
+export function takeReturned(key: string): Returned | undefined {
+  const message = returned.get(key)
+  returned.delete(key)
+  return message
+}
+
+export function arrived(key: string, id: string): void {
+  if (!isBack(key, id)) return
+  returned.delete(key)
+  drafts.set(key, "")
+  attached.delete(key)
+  noteBack(key)
 }
 
 export function wordsBack(key: string, text: string, stash: (key: string, text: string) => void): void {
