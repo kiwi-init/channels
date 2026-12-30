@@ -1,4 +1,4 @@
-import { spawnOwned } from "./owned.ts";
+import { spawnOwned, spawnOwnedSync } from "./owned.ts";
 import { kiwiCmd } from "./owner.ts";
 import { expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ const DEAD_PID = 2 ** 22 + 4242;
 
 const hourAgo = new Date(Date.now() - 3_600_000);
 
-const stateOf = (pid: number): string => Bun.spawnSync(["ps", "-o", "state=", "-p", String(pid)]).stdout.toString();
+const stateOf = (pid: number): string => spawnOwnedSync(["ps", "-o", "state=", "-p", String(pid)]).stdout.toString();
 
 async function inHome(run: (home: string) => void | Promise<void>): Promise<void> {
   const before = process.env.KIWI_HOME;
