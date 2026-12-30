@@ -19,7 +19,7 @@ function run(boardMs: number, i: number, speed = 1, calibrated = true, at: Parti
     JSON.stringify({
       "@1x": { reloadToFirstScreenMs: reload.total, ...calibration("@1x") },
       "reload, in page": { seededFrameMs: reload.inPage },
-      "@4x": { switchMedianMs: { Board: boardMs, Spec: 90, Work: 90, Conversation: 95 }, ...calibration("@4x") },
+      "@4x": { switchMedianMs: { Board: boardMs, Spec: 40, Work: 90, Conversation: 95 }, ...calibration("@4x") },
       "typing while 10 agents post": { p95Ms: 30 },
       soak: { heapSlopeMBPerHour: 60, nodesSlopePerHour: 152000, listenersSlopePerHour: 22000 },
     }),
@@ -169,7 +169,7 @@ function pairRun(side: string, i: number, ms: { board?: number; chat?: number } 
       app: side === "base" ? "b".repeat(40) : "h".repeat(40),
       "@1x": { reloadToFirstScreenMs: 500, calibrationMs: reference["@1x"] },
       "reload, in page": { seededFrameMs: 425 },
-      "@4x": { switchMedianMs: { Board: ms.board ?? 150, Spec: 90, Work: 90, Conversation: ms.chat ?? 95 }, calibrationMs: reference["@4x"] },
+      "@4x": { switchMedianMs: { Board: ms.board ?? 150, Spec: 40, Work: 90, Conversation: ms.chat ?? 95 }, calibrationMs: reference["@4x"] },
       "typing while 10 agents post": { p95Ms: 30 },
       ...extra,
     }),
@@ -183,14 +183,14 @@ const pair = (base: { board?: number; chat?: number }, head: { board?: number; c
 ];
 
 test("paired: a head more than 15% and more than 10 ms slower than its base is a regression, even under the gate", () => {
-  const r = pairedCheck(pair({ board: 150 }, { board: 175 }, 100));
+  const r = pairedCheck(pair({ board: 110 }, { board: 135 }, 100));
   expect(r.code).toBe(1);
-  expect(r.text).toContain("| The Board @4x | 150 | 175 | +25 ms (+17%) | 220 | regression |");
+  expect(r.text).toContain("| The Board @4x | 110 | 135 | +25 ms (+23%) | 150 | regression |");
 });
 
 test("paired: slower by more than 15% but not by more than 10 ms, or by more than 10 ms but not 15%, is no regression", () => {
   expect(pairedCheck(pair({ board: 50 }, { board: 59 }, 200)).code).toBe(0);
-  expect(pairedCheck(pair({ board: 150 }, { board: 170 }, 300)).code).toBe(0);
+  expect(pairedCheck(pair({ board: 120 }, { board: 137 }, 300)).code).toBe(0);
 });
 
 test("paired: a gate the base also misses doesn't fail a head that isn't a regression, and says so", () => {
@@ -226,8 +226,8 @@ test("paired: uncalibrated runs, mislabelled reports and one app on both sides f
   const files = pair({}, {}, 800);
   const uncalibrated = [
     ...files.slice(0, 6),
-    pairRun("head", 806, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 95 } } }),
-    pairRun("head", 807, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 95 } } }),
+    pairRun("head", 806, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 40, Work: 90, Conversation: 95 } } }),
+    pairRun("head", 807, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 40, Work: 90, Conversation: 95 } } }),
   ];
   expect(pairedCheck(uncalibrated).code).toBe(1);
   const mislabelled = [...files.slice(0, 7), pairRun("head", 808, {}, { control: "base" })];
@@ -237,7 +237,7 @@ test("paired: uncalibrated runs, mislabelled reports and one app on both sides f
 });
 
 const without = (metric: "Conversation" | "Board", ms: { board?: number; chat?: number }) => {
-  const views: Record<string, number> = { Board: ms.board ?? 150, Spec: 90, Work: 90, Conversation: ms.chat ?? 95 };
+  const views: Record<string, number> = { Board: ms.board ?? 150, Spec: 40, Work: 90, Conversation: ms.chat ?? 95 };
   delete views[metric];
   return { "@4x": { switchMedianMs: views, calibrationMs: reference["@4x"] } };
 };
@@ -266,14 +266,14 @@ test("paired: one missing value on either side fails that metric and names the f
 
 test("paired: one unusable calibration on either side fails every scaled metric of that run, never exempting it", () => {
   const red = { chat: 400 };
-  const offBounds = { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 410 }, calibrationMs: 5000 } };
+  const offBounds = { "@4x": { switchMedianMs: { Board: 150, Spec: 40, Work: 90, Conversation: 410 }, calibrationMs: 5000 } };
   const head = [...[1, 4, 5, 8].map((i) => pairRun("base", 1200 + i, red)), ...[2, 3, 6].map((i) => pairRun("head", 1200 + i, { chat: 410 })), pairRun("head", 1207, {}, offBounds)];
   const h = pairedCheck(head);
   expect(h.code).toBe(1);
   expect(h.text).toContain("The orchestrator's chat @4x: perf-pair-1207-head.json has no usable value (its @4x calibration 5000 ms is outside");
   expect(h.text).not.toContain("exempt: the base is over it too");
   const base = [
-    pairRun("base", 1301, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 400 }, calibrationMs: 5000 } }),
+    pairRun("base", 1301, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 40, Work: 90, Conversation: 400 }, calibrationMs: 5000 } }),
     ...[4, 5, 8].map((i) => pairRun("base", 1300 + i, red)),
     ...[2, 3, 6, 7].map((i) => pairRun("head", 1300 + i, { chat: 410 })),
   ];
@@ -284,8 +284,8 @@ test("paired: the thresholds are compared unrounded, and exactly 15% or exactly 
   expect(pairedCheck(pair({ board: 50 }, { board: 60 }, 1400)).code).toBe(0);
   const justOverMs = pairedCheck(pair({ board: 50 }, { board: 60.04 }, 1500));
   expect(justOverMs.code).toBe(1);
-  expect(justOverMs.text).toContain("| The Board @4x | 50 | 60 | +10 ms (+20%) | 220 | regression |");
+  expect(justOverMs.text).toContain("| The Board @4x | 50 | 60 | +10 ms (+20%) | 150 | regression |");
   expect(pairedCheck(pair({ board: 100 }, { board: 115 }, 1600)).code).toBe(0);
   expect(pairedCheck(pair({ board: 100 }, { board: 115.01 }, 1700)).code).toBe(1);
-  expect(pairedCheck(pair({ board: 140 }, { board: 161 }, 1800)).code).toBe(0);
+  expect(pairedCheck(pair({ board: 120 }, { board: 138 }, 1800)).code).toBe(0);
 });
