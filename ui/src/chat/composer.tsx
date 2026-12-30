@@ -248,7 +248,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setListOf(null)
     setCue({ key, back: true, left: stash.list.length - (text.trim() ? 0 : 1) })
     update(got.text)
-    if (drafts.isSaved(key)) stash.drop(id)
+    if (drafts.isSaved(key) || !drafts.hasDisk()) stash.drop(id)
     requestAnimationFrame(() => {
       const el = area.current
       if (!el) return

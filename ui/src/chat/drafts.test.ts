@@ -223,6 +223,9 @@ describe("saved drafts stay within a cap", () => {
     on.setItem = () => {}
     kept.set("k", "nobody wrote this down")
     expect(kept.isSaved("k")).toBe(false)
+    const nowhere = keptDrafts(null)
+    nowhere.set("k", "only in memory")
+    expect([nowhere.isSaved("k"), nowhere.hasDisk()]).toEqual([false, false])
     expect([kept.takeIn("l", "nor this", 1), keptDrafts(null).takeIn("l", "nor this", 1)]).toEqual([false, false])
   })
 

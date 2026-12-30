@@ -88,7 +88,11 @@ class Kept extends Map<string, string> {
 
   isSaved(key: string): boolean {
     this.flush()
-    return !this.on || (!this.waiting.has(key) && (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key))
+    return this.on !== null && !this.waiting.has(key) && (this.onDisk().find((saved) => saved.key === key)?.text ?? "") === this.withLent(key)
+  }
+
+  hasDisk(): boolean {
+    return this.on !== null
   }
 
   isTouched(key: string): boolean {
@@ -164,7 +168,7 @@ class Kept extends Map<string, string> {
   }
 }
 
-export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "isTouched" | "takeIn" | "showSaved">
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "hasDisk" | "isTouched" | "takeIn" | "showSaved">
 
 export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 

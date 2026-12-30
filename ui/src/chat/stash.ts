@@ -104,8 +104,10 @@ function save(key: string, { id, text, at }: Stashed): boolean {
 
 function drop(key: string, id: string): void {
   onlyHere.delete(id)
+  const on = disk()
+  if (!on) return
   try {
-    disk()?.removeItem(nameOf(key, id))
+    on.removeItem(nameOf(key, id))
   } catch {
     // Storage is off: nothing of it is on the disk.
   }
