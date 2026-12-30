@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { flushSync } from "react-dom"
 
 import { isGifReaction } from "@kiwi/core/protocol.ts"
 
@@ -46,6 +47,8 @@ const BlockFilesView = later(() => import("~/chat/block-files").then((m) => m.Bl
 const QUICK = ["👍", "🔥", "👀", "✅"]
 const CLAMP_PX = 12 * 22
 
+const isOver = (el: HTMLElement): boolean => el.scrollHeight > CLAMP_PX + 44
+
 const clampDue = new Map<HTMLElement, (over: boolean) => void>()
 
 function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
@@ -53,10 +56,11 @@ function clampSoon(el: HTMLElement, set: (over: boolean) => void): void {
   clampDue.set(el, set)
   if (!first) return
   queueMicrotask(() => {
+    if (!clampDue.size) return
     const due = [...clampDue]
     clampDue.clear()
-    const over = due.map(([box]) => box.isConnected && box.scrollHeight > CLAMP_PX + 44)
-    due.forEach(([, apply], i) => apply(over[i] ?? false))
+    const over = due.map(([box]) => box.isConnected && isOver(box))
+    flushSync(() => due.forEach(([, apply], i) => apply(over[i] ?? false)))
   })
 }
 
@@ -70,7 +74,7 @@ function Clamp({ on, children }: { on: boolean; children: ReactNode }) {
     const check = () => clampSoon(el, setOver)
     check()
     const observed = new WeakSet<Element>()
-    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check)
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => setOver(isOver(el)))
     const observeChildren = () => {
       if (!watch) return
       for (const child of el.children) {
