@@ -16,8 +16,9 @@ final class Covers {
         watch = Task {
             var seen = false
             var clear = 0
-            for tick in 0..<300 where menu && (seen || tick < 30) {
-                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            let start = ContinuousClock.now
+            while menu {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil, ContinuousClock.now - start < .seconds(seen ? 30 : 3) else { return }
                 switch Self.overlaid(window) {
                 case true?:
                     seen = true
@@ -127,6 +128,7 @@ final class Sight {
         do {
             try await go()
         } catch EngineError.changed(let changed) {
+            model.covers.menu = false
             if !whole {
                 bring()
             } else if let told, told.on == changed.shown {
