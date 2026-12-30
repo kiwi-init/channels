@@ -94,6 +94,7 @@ export default {
   "live.actions.delete.unsure": "Não dá para saber se o canal foi excluído. O Channels pergunta de novo ao relay na próxima vez que abrir",
   "live.actions.aside.failed": "Não deu para pôr de lado",
   "live.actions.back.failed": "Não deu para trazer de volta",
+  "live.actions.finish.failed": "Não deu para tentar de novo",
   "live.relay.unreadable": "um endereço ilegível",
   "live.actions.name.not.saved": "Nome não salvo",
   "live.actions.github.not.linked": "GitHub não vinculado",

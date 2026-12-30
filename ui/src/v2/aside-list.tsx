@@ -6,16 +6,27 @@ import { relayName } from "~/kit/host-of"
 import type { AsideChannel } from "~/model"
 import { useApp } from "~/nav"
 
+function whyUnmade({ unanswered, here }: AsideChannel) {
+  if (unanswered) return here ? "v2.unmade.waiting" : "v2.unmade.waiting.elsewhere"
+  return here ? "v2.unmade.why" : "v2.unmade.elsewhere"
+}
+
 export function UnmadeList({ unmade }: { unmade: readonly AsideChannel[] }) {
   const { app } = useApp()
   const [asked, setAsked] = useState<AsideChannel | null>(null)
   const [busy, setBusy] = useState(false)
+  const [trying, setTrying] = useState(false)
   if (!unmade.length) return null
   const drop = async (code: string) => {
     setBusy(true)
     await app.actions.deleteUnmade(code)
     setBusy(false)
     setAsked(null)
+  }
+  const again = async () => {
+    setTrying(true)
+    await app.actions.finishCreating()
+    setTrying(false)
   }
   return (
     <section className="v2-aside" aria-label={t("v2.unmade.title")}>
@@ -24,10 +35,17 @@ export function UnmadeList({ unmade }: { unmade: readonly AsideChannel[] }) {
         {unmade.map((c) => (
           <li key={c.code}>
             <span className="v2-aside-name">{c.title}</span>
-            <span className="v2-aside-relay">{t(c.here ? "v2.unmade.why" : "v2.unmade.elsewhere", { relay: relayName(c.relay) })}</span>
-            <button type="button" className="v2-link-other" aria-label={t("v2.unmade.delete.named", { name: c.title })} onClick={() => setAsked(c)}>
-              {t("v2.unmade.delete")}
-            </button>
+            <span className="v2-aside-relay">{t(whyUnmade(c), { relay: relayName(c.relay) })}</span>
+            {!c.unanswered && (
+              <button type="button" className="v2-link-other" aria-label={t("v2.unmade.delete.named", { name: c.title })} onClick={() => setAsked(c)}>
+                {t("v2.unmade.delete")}
+              </button>
+            )}
+            {c.unanswered && c.here && (
+              <button type="button" className="v2-link-other" disabled={trying} aria-label={t("v2.unmade.again.named", { name: c.title })} onClick={() => void again()}>
+                {t("v2.unmade.again")}
+              </button>
+            )}
           </li>
         ))}
       </ul>

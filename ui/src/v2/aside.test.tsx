@@ -75,6 +75,16 @@ test("a channel whose creation never reached its relay is listed with its reason
   expect(draw(<UnmadeList unmade={[]} />)).toBe("")
 })
 
+test("one whose relay hasn't answered offers to try again and never to delete its key", () => {
+  const html = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://relay.example.com", here: true, unanswered: true }]} />)
+  expect(html).toContain(t("v2.unmade.waiting", { relay: "relay.example.com" }))
+  expect(html).toContain(t("v2.unmade.again.named", { name: "plans" }))
+  expect(html).not.toContain(t("v2.unmade.delete"))
+  const elsewhere = draw(<UnmadeList unmade={[{ code: "a", title: "plans", relay: "https://notes.example.org", here: false, unanswered: true }]} />)
+  expect(elsewhere).toContain(t("v2.unmade.waiting.elsewhere", { relay: "notes.example.org" }))
+  expect(elsewhere).not.toContain("<button")
+})
+
 describe("the channels set aside", () => {
   test("come back with one click on the relay they belong to; one of another relay says which", () => {
     const html = draw(

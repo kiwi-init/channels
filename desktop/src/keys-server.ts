@@ -49,6 +49,8 @@ export function serveKeys(k: Keyring, push: (p: KeysPush) => void): KeysSession 
         return k.forget(text(r.code));
       case "deleteUnmade":
         return k.deleteUnmade(text(r.code));
+      case "finishCreating":
+        return k.finishCreating();
       case "relayHas":
         return k.relayHas(text(r.code));
       case "setAside":

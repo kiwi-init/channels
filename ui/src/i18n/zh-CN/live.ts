@@ -94,6 +94,7 @@ export default {
   "live.actions.delete.unsure": "无法确认频道是否已删除。Channels 下次启动时会再次询问中继",
   "live.actions.aside.failed": "无法搁置",
   "live.actions.back.failed": "无法恢复",
+  "live.actions.finish.failed": "无法重试",
   "live.relay.unreadable": "未知地址",
   "live.actions.name.not.saved": "名字未保存",
   "live.actions.github.not.linked": "GitHub 未关联",
