@@ -562,6 +562,7 @@ export interface Pending {
   images?: Upload[]
   lostImages?: true
   byHand?: true
+  over?: string
   box?: Lent
   id: string
   first?: number

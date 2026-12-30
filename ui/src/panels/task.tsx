@@ -75,18 +75,16 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
     },
     [channel.code, scroller]
   )
-  const where = `${channel.code}\n${id}`
-  const [reply, setReply] = useState<{ where: string; quoting: Quoting } | null>(null)
-  if (reply && reply.where !== where) setReply(null)
-  const replying = useMemo((): Replying => ({ quoting: reply?.where === where ? reply.quoting : null, set: (quoting) => setReply(quoting ? { where, quoting } : null) }), [reply, where])
+  const [quoting, setQuoting] = useState<Quoting | null>(null)
+  const replying = useMemo((): Replying => ({ quoting, set: setQuoting }), [quoting])
   const quoteMessage = useCallback(
     (seq: number, excerpt: string) => {
       const m = talk.find((x) => x.seq === seq)
-      if (m) setReply({ where, quoting: replyTo(m, excerpt) })
+      if (m) setQuoting(replyTo(m, excerpt))
     },
-    [talk, where]
+    [talk]
   )
-  const quoteTask = useCallback((task: number, excerpt: string) => setReply({ where, quoting: { kind: "task", task, excerpt } }), [where])
+  const quoteTask = useCallback((task: number, excerpt: string) => setQuoting({ kind: "task", task, excerpt }), [])
   if (!task)
     return (
       <>
@@ -100,9 +98,9 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
   return (
     <ReplyContext.Provider value={may ? replying : null}>
       <EditHere.Provider value="panel">
-        <PanelHead title={`T${task.id}`}>{may && <TaskMenu key={`menu-${task.id}`} channel={channel} task={task} live={live} />}</PanelHead>
+        <PanelHead title={`T${task.id}`}>{may && <TaskMenu channel={channel} task={task} live={live} />}</PanelHead>
         {may && <QuotePick root={scroller} body={QUOTABLE} onQuote={quoteMessage} onQuoteTask={quoteTask} />}
-        <div key={task.id} ref={scroller} onScroll={remember} className="panel-body task-body tp">
+        <div ref={scroller} onScroll={remember} className="panel-body task-body tp">
           <section className="panel-section tp-top">
             <h3 className="task-title">
               <Shown value={wrote(parts.title)} />
@@ -112,21 +110,21 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
                 <Body text={wrote(parts.body)} seq={0} names={names} tasks={tasks} onImage={openImage} onMessage={onQuote} />
               </div>
             )}
-            <State key={`state-${task.id}`} channel={channel} task={task} live={live} may={may} />
+            <State channel={channel} task={task} live={live} may={may} />
           </section>
           <section className="panel-section">
-            <Props key={`props-${task.id}`} channel={channel} task={task} live={live} may={may} />
+            <Props channel={channel} task={task} live={live} may={may} />
             {may && task.suggested && !task.owner && <Suggested channel={channel} task={task} suggested={task.suggested} />}
           </section>
           {waits.length > 0 && <Waits channel={channel} waits={waits} />}
-          <Review key={`review-${task.id}`} channel={channel} task={task} live={live} />
+          <Review channel={channel} task={task} live={live} />
           {(task.pr || channel.issues?.some((i) => i.task === task.id)) && (
             <section className="panel-section tp-links">
               {task.pr && <PrCard pr={task.pr} />}
               <LinkedIssue channel={channel} id={task.id} />
             </section>
           )}
-          {task.history.length > 0 && <Activity key={`activity-${task.id}`} channel={channel} history={task.history} />}
+          {task.history.length > 0 && <Activity channel={channel} history={task.history} />}
           {talk.length > 0 && (
             <section ref={content} className="panel-section task-talk">
               <Heading>{t("panels.task.conversation")}</Heading>
@@ -137,13 +135,7 @@ export function TaskPanel({ channel, id }: { channel: Channel; id: number }) {
           )}
           <div className="feed-room" ref={spacer} aria-hidden="true" />
         </div>
-        <Composer
-          key={`compose-${task.id}`}
-          channel={channel}
-          where={{ kind: "task", task: task.id }}
-          doc={docOf(channel, { kind: "task", task: id })}
-          placeholder={t("panels.task.message.in", { task: String(task.id) })}
-        />
+        <Composer channel={channel} where={{ kind: "task", task: task.id }} doc={docOf(channel, { kind: "task", task: id })} placeholder={t("panels.task.message.in", { task: String(task.id) })} />
       </EditHere.Provider>
     </ReplyContext.Provider>
   )

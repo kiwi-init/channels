@@ -35,6 +35,7 @@ import {
   Pace,
   resendDue,
   resendOf,
+  stoppedBy,
   retryUnsent,
   returnUnsent,
   rowOf,
@@ -516,6 +517,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         setPending((list) => list.map((p) => (p.key === key ? { ...next, direct: true as const } : p)))
         if (opts.images?.length) attached.set(turnImages(code, id), opts.images)
         await keptOrBoxed(owner, next)
+        const stopped = stoppedBy(owner, id, extras.byItself)
+        if (stopped !== null) {
+          attached.delete(turnImages(code, id))
+          throw new Error(stopped)
+        }
         const sent = await line.send({ id, body, ...out })
         if (sent === "taken") {
           setPending((list) => list.filter((p) => p.key !== key))
@@ -537,6 +543,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       }
       return overRelay(member, next, {
         held: extras.held !== undefined,
+        byItself: !!extras.byItself,
         blockBack: !!again,
         send: (stillGoes) =>
           inTurn(async () => {
@@ -580,8 +587,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [setPending, comesBack, owner, messages, line]
   )
   const [pace] = useState(() => new Pace())
-  const retry = useCallback(
-    async (key: number): Promise<number> => {
+  const goAgain = useCallback(
+    async (key: number, byItself: boolean): Promise<number> => {
       const list = unsentIn(owner)
       const p = list.find((x) => x.key === key)
       if (p?.lostImages && !(await withoutLost(owner, p.id))) {
@@ -589,7 +596,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         return -key
       }
       try {
-        const seq = await retryUnsent(list, key, post)
+        const seq = await retryUnsent(list, key, post, byItself)
         if (p) pace.landed(p)
         return seq
       } catch (err) {
@@ -601,6 +608,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     },
     [owner, post, holds, code, pace]
   )
+  const retry = useCallback((key: number) => goAgain(key, false), [goAgain])
   const late = lateFrom(pending)
   useEffect(() => {
     if (late === null) return
@@ -611,8 +619,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const leadUp = !!line.reach?.takes
   const canGo = (p: Pending): boolean => (p.direct ? leadUp : relayUp)
   const dueAt = (p: Pending): number => (canGo(p) ? pace.dueAt(p) : Infinity)
-  const resend = useEffectEvent(() => resendDue(owner, Date.now(), retry, mine, dueAt))
-  const nextIn = useEffectEvent(() => nextResend(unsentIn(owner), Date.now(), dueAt))
+  const resend = useEffectEvent(() => resendDue(owner, Date.now(), (key) => goAgain(key, true), mine, dueAt))
+  const nextIn = useEffectEvent(() => nextResend(owner, Date.now(), dueAt))
   const cameBack = useEffectEvent((route: "relay" | "lead") => pace.cameBack(route, unsentIn(owner)))
   useEffect(() => {
     if (relayUp) cameBack("relay")

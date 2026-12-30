@@ -45,6 +45,9 @@ test("who joins a channel after somebody left it on this device starts with no c
   flushWrites()
   const left = (room: string) => [needsNow(room, 0, false), seenIn(room).main, asidesFrom(room), togetherAt(room)]
   expect(left(ROOM)).toEqual([0, undefined, undefined, 0])
-  expect([...disk].filter(([key, value]) => `${key}${value}`.includes(ROOM))).toEqual([])
+  const kept = [...disk].filter(([key, value]) => `${key}${value}`.includes(ROOM))
+  const exits = kept.filter(([key]) => key.startsWith("kiwi:unsent:out:")).map(([, value]) => JSON.parse(value))
+  expect(exits).toEqual([{ id: expect.any(String), at: expect.any(Number), who: `${ROOM}\npk-maya` }])
+  expect(kept).toHaveLength(exits.length)
   expect(left(OTHER)).toEqual([2, 9, expect.any(Number), 9])
 })

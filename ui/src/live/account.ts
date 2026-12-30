@@ -13,6 +13,7 @@ import { deviceNews, postDevicesNow } from "~/live/devices"
 import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
 import { endSignIn, signInTurn } from "~/live/sign-in"
+import { settleLeaving } from "~/live/unsent"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
 import { useOwnAgents } from "~/live/wakes"
@@ -206,6 +207,7 @@ export async function refreshGithub(still: () => boolean = () => true): Promise<
   relayMissed.set(false)
   wordsAreOf(s.account?.id ?? null)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
+  settleLeaving(githubGate.get() === "needed")
 }
 
 export function forgetAccount(): void {

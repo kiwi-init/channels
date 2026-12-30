@@ -181,7 +181,7 @@ const server = serveDist(dist);
 async function open(browser: Browser): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   if (tracing) await page.addInitScript(TRACE);
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=thread-doc-busy`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=thread-doc-busy&v2=1`);
   await page.waitForSelector(".thread-doc .ProseMirror", { timeout: 20_000 });
   await page.waitForTimeout(1500);
   return page;
@@ -194,7 +194,7 @@ function moves(ys: readonly number[]): number {
 async function typing(browser: Browser): Promise<string | null> {
   const page = await open(browser);
   try {
-    await page.locator(".main .composer textarea").first().click();
+    await page.locator(".v2-main .composer textarea").first().click();
     const ys: number[] = [];
     for (let i = 0; i < KEYS; i++) {
       await page.keyboard.type("a");

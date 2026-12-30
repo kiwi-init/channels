@@ -1735,7 +1735,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => c.code !== code) }))
         return true
       },
-      finishCreating: async () => setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => !c.unanswered) })),
+      finishCreating: async () => {
+        setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => !c.unanswered) }))
+        return false
+      },
       bringBack: async (code) => {
         setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
         return true
