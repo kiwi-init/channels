@@ -23,6 +23,7 @@ import {
   legacyRejoins,
   offerOnce,
   ownSeatsUnserved,
+  paneOwnerGone,
   processGone,
   processRunning,
   provenSeat,
@@ -1155,15 +1156,22 @@ describe("a reused pid is not treated as a live seat (#2836)", () => {
   test("processGone and processRunning agree across matching, replaced, dead, start-less live, and pid-less records", () => {
     const alive = (pid: number) => pid === 42;
     const start = (pid: number) => (pid === 42 ? "boot:100" : null);
-    const cases: readonly [string, Pick<Binding, "pid" | "started">, boolean | null, boolean][] = [
-      ["matching", { pid: 42, started: "boot:100" }, false, true],
-      ["replaced", { pid: 42, started: "boot:50" }, true, false],
-      ["dead", { pid: 99, started: "boot:100" }, true, false],
-      ["start-less live", { pid: 42 }, null, true],
-      ["pid-less", {}, null, false],
+    const cases: readonly [string, Pick<Binding, "pid" | "started">, boolean | null, boolean, boolean][] = [
+      ["matching", { pid: 42, started: "boot:100" }, false, true, false],
+      ["replaced", { pid: 42, started: "boot:50" }, true, false, true],
+      ["dead", { pid: 99, started: "boot:100" }, true, false, true],
+      ["start-less live", { pid: 42 }, null, true, false],
+      ["pid-less", {}, null, false, false],
     ];
-    for (const [label, record, gone, running] of cases) {
-      expect([label, processGone(record, alive, start), processRunning(record, alive, start)]).toEqual([label, gone, running]);
+    for (const [label, record, gone, running, pane] of cases) {
+      expect([label, processGone(record, alive, start), processRunning(record, alive, start), paneOwnerGone(record, alive, start)]).toEqual([label, gone, running, pane]);
     }
+  });
+
+  test("a live process whose start can't be read keeps its seat, and nothing is typed into its pane", () => {
+    const record = { pid: 42, started: "boot:100" };
+    const alive = () => true;
+    const start = () => null;
+    expect([processGone(record, alive, start), processRunning(record, alive, start), paneOwnerGone(record, alive, start)]).toEqual([null, true, true]);
   });
 });
