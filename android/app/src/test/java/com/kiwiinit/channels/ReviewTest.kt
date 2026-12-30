@@ -1,5 +1,6 @@
 package com.kiwiinit.channels
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasSetTextAction
@@ -21,7 +26,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -56,14 +61,19 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -193,12 +203,19 @@ class ReviewTest {
             asked += it
             if ("press" in it) throw appeared()
         }
-        show { Box(Modifier.height(170.dp)) { NeedsList(model) {} } }
-        compose.onNodeWithText("Approve").performScrollTo()
+        show { Box { Box(Modifier.height(170.dp)) { NeedsList(model) {} } } }
+        val list = compose.onNode(hasScrollToNodeAction())
+        val line = compose.onNodeWithText("Android Builder · round 1 at aaaaaaaaa")
+        assertEquals(170f, list.getUnclippedBoundsInRoot().bottom.value, 1f)
+        val gone = line.getUnclippedBoundsInRoot().let { (it.top + it.bottom) / 2 } - list.getUnclippedBoundsInRoot().top
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, with(compose.density) { gone.toPx() }) }
         compose.waitForIdle()
+        assertTrue("half of the line is above the list", line.getUnclippedBoundsInRoot().top < list.getUnclippedBoundsInRoot().top - 2.dp)
+        compose.onNodeWithText("Approve").assertIsDisplayed()
         assertNotEquals("the line is not on the screen", "true", asked.lastOrNull()?.text("visible"))
         compose.onNodeWithText("Approve").performClick()
         compose.waitForIdle()
+        assertTrue("the whole line is back", line.getUnclippedBoundsInRoot().top >= list.getUnclippedBoundsInRoot().top - 1.dp)
         assertEquals("true", asked.last().text("visible"))
         compose.onRoot().captureRoboImage("build/screens/review-line-back.png")
     }
@@ -208,11 +225,10 @@ class ReviewTest {
         val asked = mutableListOf<JsonObject>()
         val model = numbered { asked += it }
         show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
-        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(false) }
-        compose.waitForIdle()
+        assertEquals(listOf("true"), asked.mapNotNull { it.text("visible") })
+        focused(false)
         assertEquals(listOf("true", "false"), asked.mapNotNull { it.text("visible") })
-        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(true) }
-        compose.waitForIdle()
+        focused(true)
         assertEquals(listOf("true", "false", "true"), asked.mapNotNull { it.text("visible") })
     }
 
@@ -327,6 +343,15 @@ class ReviewTest {
         compose.waitForIdle()
         compose.onNodeWithText("Approve").assertExists()
         compose.onNodeWithText("Send back").assertExists()
+    }
+
+    private fun focused(has: Boolean) {
+        compose.runOnUiThread {
+            val root = ReflectionHelpers.callInstanceMethod<Any>(compose.activity.window.decorView, "getViewRootImpl")
+            ReflectionHelpers.callInstanceMethod<Any?>(Shadow.extract<Any>(root), "callWindowFocusChanged", ClassParameter.from(Boolean::class.java, has))
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()
     }
 
     private fun flip(state: MutableState<Boolean>) {
