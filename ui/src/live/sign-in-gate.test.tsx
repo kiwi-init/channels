@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 
 import type { GithubStatus } from "../../../desktop/src/bridge.ts"
-import type { GithubSignIn } from "~/model"
+import type { GithubSignIn, Usage } from "~/model"
 
 const container = () => ({
   nodeType: 1,
@@ -17,6 +17,9 @@ const container = () => ({
 
 let answer: () => Promise<GithubStatus> = async () => ({ available: false, account: null })
 let asked = 0
+let signOuts = 0
+let rows: () => Promise<{ id: string; label: string; os: string; as: string; until: number; thisOne: boolean }[]> = async () => []
+const settle = () => new Promise((r) => setTimeout(r, 0))
 const saved = { window: Reflect.get(globalThis, "window"), act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT") }
 const page = Object.assign(new EventTarget(), {
   HTMLIFrameElement: class {},
@@ -28,11 +31,14 @@ const page = Object.assign(new EventTarget(), {
       asked++
       return answer()
     },
+    devices: () => rows(),
+    signOut: async () => void signOuts++,
   },
 })
 Reflect.set(globalThis, "window", page)
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
-const { github, githubBusy, githubCode, githubGate, useGithubSignIn } = await import("~/live/account")
+const { devices, enrollingNow, github, githubBusy, githubCode, githubGate, selfEnroll, useGithubSignIn } = await import("~/live/account")
+const { loadUsage, usageNow } = await import("~/usage/store")
 
 afterAll(() => {
   Reflect.set(globalThis, "window", saved.window)
@@ -41,6 +47,7 @@ afterAll(() => {
 
 beforeEach(() => {
   asked = 0
+  signOuts = 0
   github.set(null)
   githubCode.set(null)
   githubBusy.set(null)
@@ -128,6 +135,41 @@ describe("the sign-in gate at the start", () => {
     expect(githubCode.get()).toBeNull()
     expect(githubBusy.get()).toBeNull()
     expect(app.shown()).toEqual({ stage: "sign-in", code: null, problem: null })
+    await app.close()
+  })
+  test("a lost sign-in ends it like a sign-out does: nothing of the account stays, and late answers don't bring it back", async () => {
+    answer = async () => ({ available: true, signIn: true, account: { login: "octocat", id: 1, at: 1 } })
+    const laptop = [{ id: "laptop", label: "laptop", os: "mac", as: "desktop", until: 1, thisOne: false }]
+    const usage: Usage = { plan: "free", blocked: false, used: 1, limit: 10, channels: 3, resetsAt: 1, upgradeUrl: null }
+    rows = async () => laptop
+    const app = await started()
+    await devices.load()
+    loadUsage(async () => usage, true)
+    await settle()
+    selfEnroll.set({ stage: "asking" })
+    expect([devices.get()?.length, usageNow()?.channels]).toEqual([1, 3])
+
+    const held: (() => void)[] = []
+    rows = () => new Promise((ok) => held.push(() => ok(laptop)))
+    const loading = devices.load()
+    loadUsage(() => new Promise((ok) => held.push(() => ok(usage))), true)
+    await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
+    expect([devices.get(), usageNow(), enrollingNow(), signOuts]).toEqual([null, null, null, 1])
+    for (const free of held) free()
+    await loading
+    await settle()
+    expect([held.length, devices.get(), usageNow(), githubGate.get()]).toEqual([2, null, null, "needed"])
+    await app.close()
+  })
+
+  test("another refused call while the person signs in again leaves the code they are typing", async () => {
+    answer = async () => takesSignIn
+    const app = await started()
+    const code = { code: "ABCD-1234", url: "https://github.com/login/device" }
+    await act(async () => githubCode.set(code))
+    await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
+    expect(app.shown()).toEqual({ stage: "sign-in", code, problem: null })
+    expect(signOuts).toBe(0)
     await app.close()
   })
 })
