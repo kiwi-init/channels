@@ -42,6 +42,13 @@ const drawn = (page: Page, scope: string) =>
     const icons = [...document.querySelectorAll(`${sel} svg.icon`)];
     return { all: icons.length, drawn: icons.filter((i) => i.childElementCount > 0 && i.getBoundingClientRect().width > 0).length };
   }, scope);
+const optionIcon = (page: Page, name: RegExp) =>
+  page
+    .locator(".v2-scrim.is-palette")
+    .getByRole("option", { name })
+    .first()
+    .locator(".v2-palette-slot svg.icon")
+    .evaluateAll((icons) => ({ all: icons.length, drawn: icons.filter((i) => i.childElementCount > 0 && i.getBoundingClientRect().width > 0).length }));
 const settle = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 async function visit(shot: string, checks: (page: Page) => Promise<void>) {
@@ -85,13 +92,13 @@ await visit("channel", async (page) => {
   await dialog.waitFor();
   await page.keyboard.type("join");
   await settle(page);
-  const join = await drawn(page, ".v2-scrim.is-palette");
-  expect(join.all > 0 && join.drawn === join.all, `the palette's Join action has its link icon (${join.drawn} of ${join.all})`);
+  const join = await optionIcon(page, /Join/);
+  expect(join.all === 1 && join.drawn === 1, `the palette's Join action has its link icon (${join.drawn} of ${join.all})`);
   await page.keyboard.press("Control+a");
   await page.keyboard.type("computers");
   await settle(page);
-  const computers = await drawn(page, ".v2-scrim.is-palette");
-  expect(computers.all > 0 && computers.drawn === computers.all, `and its Computers action its computer icon (${computers.drawn} of ${computers.all})`);
+  const computers = await optionIcon(page, /Your computers/);
+  expect(computers.all === 1 && computers.drawn === 1, `and its Computers action its computer icon (${computers.drawn} of ${computers.all})`);
 });
 
 await visit("channel", async (page) => {
