@@ -103,6 +103,24 @@ describe("an agent that kiwi up or a runner started keeps its own seat", () => {
     }
   });
 
+  test("a dead seat of another launch in a nearer folder is left alone, and only a join without a launch takes it", () => {
+    const child = join(dir, "child");
+    mkdirSync(child);
+    const other: Binding = { alias: "ch", as: "sol", at: 1, seen: 1, harness: "claude", session: "gone", pid: DEAD, started: "gone:1", upKey: keyOf("other") };
+    for (const session of ["before", "after"]) {
+      updateConfig((c) => void (c.bindings = { [child]: [other] }));
+      seat({ as: "nova", harness: "claude", session, upKey, pid: process.pid, started });
+      const r = rejoinSeat(child, "ch", undefined, after, NONE, UP);
+      expect(r?.kind).toBe(session === "after" ? "same" : "rebound");
+      expect(rejoinSeat(child, "ch", "sol", after, NONE, UP)).toBeNull();
+      expect(seatOf("nova")).toMatchObject({ session: "after", upKey });
+      expect(seatsAt(loadConfig(), child)).toEqual([other]);
+      expect(seatsFor(child, { who: after, env: UP }).map((b) => b.as)).toEqual(["nova"]);
+    }
+    updateConfig((c) => void delete c.bindings![dir]);
+    expect(rejoinSeat(child, "ch", undefined, after, NONE, NO_ENV)).toMatchObject({ kind: "rebound", seat: { as: "sol" } });
+  });
+
   test("another agent inside that launch takes nothing while the first one runs", () => {
     seat({ as: "nova", harness: "claude", session: "before", upKey, pid: process.ppid, started: processStart(process.ppid) ?? "" });
     expect(rejoinSeat(dir, "ch", undefined, after, NONE, UP)?.kind).toBe("refused");

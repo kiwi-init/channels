@@ -366,6 +366,7 @@ const otherSeat = (cfg: Config, session: string, b: Binding): Binding | undefine
 const unprovenEnd = (b: Binding): string => (b.pid && b.started ? `process ${b.pid} still runs, and when it started can't be read` : "the seat recorded no process it could check");
 
 const launched = (b: Binding, env: Record<string, string | undefined>): boolean => !!b.upKey && b.upKey === upLaunch(env);
+const withinLaunch = (b: Binding, env: Record<string, string | undefined>): boolean => upLaunch(env) === null || launched(b, env) || holdsSeat(b, env);
 
 export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {
   const session = realSession(who);
@@ -376,7 +377,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   let dir = "";
   let found: Binding[] = [];
   for (let d = resolve(home); !tooBroad(d) && !found.length; d = dirname(d)) {
-    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && (as ? b.as === as : b.harness === who.harness));
+    const here = seatsAt(cfg, d).filter((b) => b.alias === alias && withinLaunch(b, env) && (as ? b.as === as : b.harness === who.harness));
     if (here.length) {
       dir = d;
       found = here;
@@ -412,7 +413,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   const now = Date.now();
   let moved: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && mayMove(x));
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && withinLaunch(x, env) && mayMove(x));
     if (!was || seatHeldAway(c, alias, b.as, env) || otherSeat(c, session, b)) return;
     const next: Binding = {
       ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
@@ -441,9 +442,9 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
 
 export type LegacySeat = { kind: "upgraded"; seat: Binding } | { kind: "left"; alias: string; seats: { as: string; code: string }[] } | { kind: "ambiguous"; alias: string; names: string[] };
 
-function harnesslessSeats(cfg: Config, from: string, alias: string, as?: string): { dir: string; seats: Binding[] } {
+function harnesslessSeats(cfg: Config, from: string, alias: string, as: string | undefined, env: Record<string, string | undefined>): { dir: string; seats: Binding[] } {
   for (let d = resolve(seatHome(cfg, from)); !tooBroad(d); d = dirname(d)) {
-    const seats = seatsAt(cfg, d).filter((b) => b.alias === alias && !b.harness && (!as || b.as === as));
+    const seats = seatsAt(cfg, d).filter((b) => b.alias === alias && !b.harness && withinLaunch(b, env) && (!as || b.as === as));
     if (seats.length) return { dir: d, seats };
   }
   return { dir: "", seats: [] };
@@ -457,7 +458,7 @@ export function upgradeLegacySeat(from: string, alias: string, as: string | unde
   const cfg = loadConfig();
   const code = cfg.channels[alias]?.code;
   if (!harness || !code) return null;
-  const { dir, seats } = harnesslessSeats(cfg, from, alias, as);
+  const { dir, seats } = harnesslessSeats(cfg, from, alias, as, env);
   const proven = seats.filter((b) => sameAgent(b, who, null));
   if (proven.length > 1) return { kind: "ambiguous", alias, names: proven.map((b) => b.as) };
   if (!proven.length) {
@@ -468,7 +469,7 @@ export function upgradeLegacySeat(from: string, alias: string, as: string | unde
   const place = truePlace(env);
   let upgraded: Binding | null = null;
   updateConfig((c) => {
-    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && !x.harness && sameAgent(x, who, null));
+    const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && !x.harness && withinLaunch(x, env) && sameAgent(x, who, null));
     if (!was || seatHeldAway(c, b.alias, b.as, env)) return;
     const next: Binding = { ...omit(was, "plain", "tmux"), harness, ...place };
     upgraded = next;

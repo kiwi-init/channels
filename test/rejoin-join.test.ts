@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
@@ -183,3 +183,37 @@ test.each(starters.flatMap((s) => whens.flatMap((when) => [[], ["-c", "rejoin"]]
     expect(mySeat()).toMatchObject(starter.after());
   },
 );
+
+test.each([
+  ["after /clear, before a hook saw it", "before"],
+  ["already in its seat", "now"],
+])("kiwi up in a parent folder, %s: a join from a child folder leaves another launch's dead seat there alone", async (_when, session) => {
+  const child = joinPath(agent, "child");
+  mkdirSync(child, { recursive: true });
+  const ids = joinPath(agent, "identities", roomId());
+  const mine = JSON.parse(readFileSync(joinPath(ids, `${me}.json`), "utf8")) as Record<string, unknown>;
+  writeFileSync(joinPath(ids, "ash.json"), JSON.stringify({ ...mine, name: "ash" }), { mode: 0o600 });
+  const other: Binding = { alias: "rejoin", as: "ash", at: 1, seen: 1, harness: "claude", session: "ash-before", ...gone, upKey: keyOf("other-launch") };
+  setSeat({}, RECORDED);
+  setSeat({ harness: "claude", session, ...here, upKey });
+  inAgent(() => updateConfig((c) => void (c.bindings![child] = [other])));
+  const env = claude("now", { KIWI_SEAT_TOKEN: "launch-token", KIWI_UP: "1" });
+  const inChild = ["/bin/sh", "-c", 'cd child && exec "$@"', "sh"];
+  const run = async (args: string[]): Promise<{ code: number; err: string }> => {
+    const p = spawn(agent, args, env, undefined, inChild);
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    return { code, err };
+  };
+  try {
+    expect(await run(["join"])).toMatchObject({ code: 0 });
+    expect(mySeat()).toMatchObject({ session: "now", upKey });
+    expect(await run(["send", `from the child, ${session}`])).toMatchObject({ code: 0 });
+    const log = await ok(owner, ["--as", "human", "log", "--json", "--all", "-n", "50"], { CLAUDECODE: "" });
+    const sent = log.split("\n").find((l) => l.includes(`from the child, ${session}`)) ?? "{}";
+    expect(JSON.parse(sent)).toMatchObject({ from: me });
+    expect(inAgent(() => seatsAt(loadConfig(), child))).toEqual([other]);
+  } finally {
+    inAgent(() => updateConfig((c) => void delete c.bindings![child]));
+    rmSync(joinPath(ids, "ash.json"), { force: true });
+  }
+});

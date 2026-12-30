@@ -74,6 +74,10 @@ fn launched(ctx: &Ctx, b: &Binding) -> bool {
     up_launch(ctx.env).is_some_and(|key| s(b, "upKey") == Some(key.as_str()))
 }
 
+fn within_launch(ctx: &Ctx, b: &Binding) -> bool {
+    up_launch(ctx.env).is_none() || launched(ctx, b) || holds_seat(b, ctx.env)
+}
+
 fn may_move(ctx: &Ctx, b: &Binding, who: &Here) -> bool {
     same_process(ctx, b, who)
         || process_gone(ctx, b) == Some(true)
@@ -103,6 +107,7 @@ pub fn rejoin_seat(
     }
     let (dir, found) = nearest(ctx, &cfg, from, |b| {
         alias(b) == al
+            && within_launch(ctx, b)
             && match named {
                 Some(name) => agent(b) == name,
                 None => s(b, "harness") == who.harness.as_deref(),
@@ -190,6 +195,7 @@ pub fn rejoin_seat(
             same_seat(x, b)
                 && s(x, "session") == s(b, "session")
                 && s(x, "harness") == s(b, "harness")
+                && within_launch(ctx, x)
                 && may_move(ctx, x, who)
         })?;
         if seat_held_away(c, al, ag, ctx) || other_seat(c, session, b).is_some() {
@@ -261,6 +267,7 @@ pub fn upgrade_legacy_seat(
     let Some((dir, seats)) = nearest(ctx, &cfg, from, |b| {
         alias(b) == al
             && filled(b, "harness").is_none()
+            && within_launch(ctx, b)
             && named.is_none_or(|name| agent(b) == name)
     }) else {
         return Ok(None);
@@ -296,7 +303,10 @@ pub fn upgrade_legacy_seat(
     let upgraded = cfgf::update(ctx.home, |c| {
         let mut seats = seats_at(c, &dir);
         let at = seats.iter().position(|x| {
-            same_seat(x, b) && filled(x, "harness").is_none() && same_agent(ctx, x, who, None)
+            same_seat(x, b)
+                && filled(x, "harness").is_none()
+                && within_launch(ctx, x)
+                && same_agent(ctx, x, who, None)
         })?;
         if seat_held_away(c, al, agent(b), ctx) {
             return None;
@@ -646,6 +656,72 @@ mod tests {
         let nested = json!({ "harness": "claude", "session": "old", "pid": 200, "started": "s200", "upKey": key });
         let t = started_by_up(seat(nested));
         assert!(refused(rejoin(&t, vec![], None)).contains("process 200 still runs"));
+    }
+
+    #[test]
+    fn under_kiwi_up_only_the_seats_of_that_launch_count() {
+        let (mine, other) = (key_of("t"), key_of("other"));
+        let folders = |session: &str| {
+            let t = T::new(json!({
+                "channels": { "main": { "code": "mc2-x" } },
+                "bindings": {
+                    "$W": [{ "alias": "main", "as": "wren", "harness": "claude", "session": session, "pid": 100, "started": "s100", "upKey": mine, "at": 1 }],
+                    "$W/child": [{ "alias": "main", "as": "ash", "harness": "claude", "session": "gone", "pid": GONE, "started": "x", "upKey": other, "at": 1 }]
+                }
+            }));
+            std::fs::create_dir(std::path::Path::new(&t.w()).join("child")).unwrap();
+            t
+        };
+        let child = |t: &T| format!("{}/child", t.w());
+        let join = |t: &T, named: Option<&str>| {
+            t.run(5_000, vec![], |c| {
+                rejoin_seat(c, &child(t), "main", named, &claude("new"))
+            })
+        };
+        for (session, moves) in [("old", true), ("new", false)] {
+            let t = started_by_up(folders(session));
+            let theirs = seats_at(&t.cfg(), &child(&t));
+            match join(&t, None) {
+                Some(Rejoin::Rebound { agent, .. }) if moves => assert_eq!(agent, "wren"),
+                Some(Rejoin::Same) if !moves => {}
+                r => panic!("{session}: {r:?}"),
+            }
+            assert_eq!(join(&t, Some("ash")), None);
+            assert_eq!(s(&only(&t), "session"), Some("new"));
+            assert_eq!(s(&only(&t), "upKey"), Some(mine.as_str()));
+            assert_eq!(seats_at(&t.cfg(), &child(&t)), theirs);
+        }
+
+        let t = folders("old");
+        assert!(matches!(
+            join(&t, None),
+            Some(Rejoin::Rebound { agent, .. }) if agent == "ash"
+        ));
+    }
+
+    #[test]
+    fn a_seat_another_launch_takes_while_this_join_runs_stays_with_it() {
+        let gone = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": key_of("t") });
+        let t = started_by_up(seat(gone));
+        let procs = Meanwhile {
+            procs: FakeProcs::default().with(100, 1, "claude"),
+            once: AtomicBool::new(false),
+            does: || {
+                t.run(4_000, vec![], |c| {
+                    cfgf::update(c.home, |cfg| {
+                        let mut seats = seats_at(cfg, &t.w());
+                        seats[0].insert("upKey".into(), key_of("other").into());
+                        store(cfg, &t.w(), seats);
+                    })
+                    .unwrap();
+                });
+            },
+        };
+        let r = t.run_on(&procs, 5_000, vec![], |c| {
+            rejoin_seat(c, &t.w(), "main", None, &claude("new"))
+        });
+        assert!(refused(r).contains("changed while this join ran"));
+        assert_eq!(s(&only(&t), "session"), Some("old"));
     }
 
     #[test]
