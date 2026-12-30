@@ -199,6 +199,7 @@ async fn the_gate_shuts_when_the_switch_or_the_signer_goes() {
         signer: w.person.pk.clone(),
         folder: std::fs::canonicalize(w.work.path()).unwrap(),
         led: None,
+        told: Told::default(),
         handle: "fox".into(),
     };
     assert_eq!(gate.open(shared).await, Ok(()));
@@ -258,6 +259,7 @@ async fn another_computer_starts_nothing_without_the_leads_word_and_a_folder_of_
         signer: w.person.pk.clone(),
         folder: std::fs::canonicalize(w.work.path()).unwrap(),
         led: Some(led),
+        told: Told::default(),
         handle: "fox".into(),
     };
     assert_eq!(gate.open(shared).await, Err("not-allowed"));
@@ -281,4 +283,50 @@ async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
     assert!(!led_open(shared, ROOM, "fox"));
     prune(shared, crate::store::now_ms());
     assert!(shared.store.doc(LED, &key).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_join_that_fails_soon_is_the_answer_to_the_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    set(shared, true).await.unwrap();
+    let bin = w.home.path().join("claude");
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let go = start_of(&w.args(), crate::store::now_ms(), None).unwrap();
+    let gate = Gate {
+        signer: w.person.pk.clone(),
+        folder: std::fs::canonicalize(w.work.path()).unwrap(),
+        led: None,
+        handle: "fox".into(),
+        told: Told::default(),
+    };
+    let seen = gate.told.0.subscribe();
+    let c = CmdParams {
+        args: serde_json::from_value(json!({
+            "code": go.code, "as": go.handle, "folder": gate.folder, "invite": go.invite,
+            "harness": "claude", "relay": "http://127.0.0.1:9",
+        }))
+        .unwrap(),
+        env: serde_json::from_value(json!({ "PATH": w.home.path() })).unwrap(),
+        cwd: gate.folder.clone(),
+        json: true,
+        ..CmdParams::default()
+    };
+    spawn::from_other_computer(shared, &c, gate).await.unwrap();
+    let why = failed_soon(seen).await.unwrap();
+    assert!(why.contains("join failed"), "{why}");
+    assert!(!identity_path(w.home.path(), ROOM, "fox").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_joins_or_still_waits_has_not_failed() {
+    let told = Told::default();
+    assert_eq!(failed_soon(told.0.subscribe()).await, None);
+    told.joined();
+    assert_eq!(failed_soon(told.0.subscribe()).await, None);
+    let gone = Told::default().0.subscribe();
+    assert!(failed_soon(gone).await.is_some());
 }

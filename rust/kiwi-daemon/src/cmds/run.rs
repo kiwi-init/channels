@@ -916,7 +916,13 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                             messages: Some(&messages),
                         },
                     );
-                    Box::pin(crate::remote_ask::tell_lead(shared, lead, &mut brief.text)).await;
+                    Box::pin(crate::remote_ask::tell_lead(
+                        shared,
+                        &req.alias,
+                        lead.then_some(&s.access),
+                        &mut brief.text,
+                    ))
+                    .await;
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)
                 }
