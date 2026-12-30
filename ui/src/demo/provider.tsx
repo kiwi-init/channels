@@ -17,6 +17,7 @@ import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
 import { withMarkdownNodes } from "~/demo/markdown-nodes.ts"
+import { attached } from "~/chat/drafts"
 import { withSigns } from "~/demo/signs"
 import { withTheirs } from "~/demo/theirs"
 import { withDepartedDms } from "./departed-dms.ts"
@@ -1233,6 +1234,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     const post = (c: Channel, seq: number, m: Omit<Message, "seq" | "at">): Channel => ({ ...c, messages: [...c.messages, { ...m, seq, at: Date.now() }] })
     const built: Actions = {
       send: (code, where, text, opts) => {
+        if (opts?.box !== undefined) attached.sent(opts.box.key)
         let sent = 0
         edit(code, (c, seq) => {
           sent = seq

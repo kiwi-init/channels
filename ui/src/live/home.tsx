@@ -1,5 +1,5 @@
 import "~/i18n/en/live-later"
-import { memo, useCallback, useLayoutEffect, useMemo } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo } from "react"
 
 import { useKnownChannels } from "@kiwi/channel/list.ts"
 import { loadMember, type StoredMember } from "@kiwi/channel/store.ts"
@@ -9,7 +9,7 @@ import { useSecrets } from "@kiwi/secrets/secrets.ts"
 import { homeOf } from "~/home"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { sendOptions } from "~/live/channel"
+import { inDoc, sendOptions } from "~/live/channel"
 import { dmRoomOf } from "~/live/dm"
 import { asksOf, factsOf, namesIn, peopleOf } from "~/live/map"
 import { useTasksNow } from "~/live/tasks-now"
@@ -19,10 +19,11 @@ import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent, newSendId, nextUnsentKey } from "~/live/unsent"
-import { refusal } from "~/live/refused"
-import { backWords, composerKey, giveBack } from "~/chat/drafts"
-import { stashText } from "~/chat/stash"
+import { changeUnsent, newSendId, nextUnsentKey, openUnsent, returnUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
+import { hasLeft } from "~/live/unsent-exit"
+import { ownerOf } from "~/live/unsent-shelf"
+import { aimed } from "~/live/lead-turns"
+import { inRoom, overRelay } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
 
@@ -57,6 +58,8 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const me = member.identity.name
   const roomId = member.access.roomId
   const code = member.code
+  const owner = ownerOf(roomId, member.identity.pk)
+  useEffect(() => void openUnsent(member), [member])
   const wakes = useWakes(roomId)
   const pins = usePinsHere(requests)
   const known = useKnownChannels()
@@ -90,32 +93,35 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   )
 
   const post = useCallback(
-    async (where: Where, text: string, opts: SendExtras): Promise<number> => {
+    async (where: Where, text: string, extras: SendExtras): Promise<number> => {
       if (where.kind === "theirs") throw new Error(t("live.channel.theirs"))
+      if (extras.held !== undefined && !unsentIn(owner).some((p) => p.id === extras.held)) throw new Error(t("live.channel.message.gone"))
       const body = text.trim()
+      const opts = aimed(inDoc(state, me, where, extras), messages, [])
+      const id = opts.id ?? opts.held ?? newSendId()
+      const row = rowOf(where, body, id, unsentIn(owner).find((p) => p.id === id)?.key ?? nextUnsentKey(), opts)
+      if (!hasLeft(owner, member.at)) changeUnsent(owner, (list) => withRow(list, row))
       const room = where.kind === "dm" ? dmRoomOf(state, me, where.with) : undefined
-      const id = opts.id ?? newSendId()
-      try {
-        return await send(body, room ? { kind: "msg", room, id, cid: id } : sendOptions(state, messages, me, where, body, { ...opts, id }))
-      } catch (err) {
-        const refused = refusal(err)
-        if (refused !== null) {
-          const images = opts.images ?? []
-          announce(t("live.home.refused", { title, text: backWords(refused, giveBack(composerKey(code, where, opts.inThread), body, images, stashText), images.length) }), "error")
-          throw err
-        }
-        const why = err instanceof Error ? err.message : String(err)
-        changeUnsent(roomId, (list) => [...list, { key: nextUnsentKey(), where, text: body, at: Date.now(), id, failed: why }])
-        announce(t("live.home.not.sent", { title, why }), "error")
-        throw err
-      }
+      return overRelay(member, row, {
+        held: extras.held !== undefined,
+        blockBack: false,
+        send: () => send(body, room ? inRoom(room, id, opts) : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }),
+        refused: (words) => t("live.home.refused", { title, text: words }),
+        failed: (err) => announce(t("live.home.not.sent", { title, why: err instanceof Error ? err.message : String(err) }), "error"),
+      })
     },
-    [state, messages, me, send, roomId, title, code]
+    [state, messages, me, send, owner, title, member]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback((key: number) => void changeUnsent(roomId, (list) => list.filter((p) => p.key !== key)), [roomId])
+  const discard = useCallback(
+    async (key: number): Promise<void> => {
+      const p = unsentIn(owner).find((x) => x.key === key)
+      if (p && (await returnUnsent(owner, p.id, p.failed ?? t("chat.message.not.sent"))) === "kept") throw new Error(t("live.unsent.not.removed"))
+    },
+    [owner]
+  )
 
   const takeBack = useCallback(async (): Promise<void> => {
     throw new Error(t("live.home.open.to.retry"))

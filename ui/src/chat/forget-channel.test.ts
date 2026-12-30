@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 
 import { forgetChannelStashes, stashText } from "~/chat/stash"
-import { composerKey, forgetChannelDrafts, keptAttached, keptDrafts, type FileShelf } from "~/chat/drafts"
+import { composerKey, forgetDrafts, keptAttached, keptDrafts, type FileShelf } from "~/chat/drafts"
 import type { Upload, Where } from "~/model"
 
 const image: Upload = { name: "a.png", mime: "image/png", data: "AAAA" }
@@ -25,7 +25,7 @@ test("leaving or closing a channel takes its unsent drafts and images off the di
   files.set(other, [image])
   await files.settled()
 
-  await forgetChannelDrafts("ab12", kept, files)
+  await forgetDrafts("ab12", kept, files)
 
   expect([...kept.keys()]).toEqual([other])
   expect([...keptDrafts(on).keys()]).toEqual([other])
@@ -43,7 +43,7 @@ test("words lent to a held answer are forgotten with their channel, also when th
   const loan = kept.lend(gone)
   const stays = kept.lend(other)
 
-  await forgetChannelDrafts("ab12", kept, keptAttached(null))
+  await forgetDrafts("ab12", kept, keptAttached(null))
 
   expect([...keptDrafts(on)]).toEqual([[other, "another answer"]])
   expect(loan.back()).toBe(false)
