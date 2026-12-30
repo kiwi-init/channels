@@ -16,7 +16,7 @@ import { b64url, encodeJoinCode, newChannelKey, newRoomId, ownerFingerprint, sea
 import { blocksOf, newBlock, appendToBlock, markSent, markPosted, markBack } from "@kiwi/core/doc/blocks.ts";
 import { raiseWriterFloor, writerFloor } from "@kiwi/core/doc/level.ts";
 import { canonical, generateIdentity, sign, signText, type Identity } from "@kiwi/core/identity.ts";
-import { malformationOf, wellFormedEvent } from "@kiwi/core/protocol.ts";
+import { malformationOf, wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "@kiwi/core/sas.ts";
 
 const enc = new TextEncoder();

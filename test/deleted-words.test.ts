@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { offDutyLines } from "@kiwi/core/duty.ts";
 import { askLine } from "@kiwi/core/format.ts";
-import { EVENT_OPS_VERSION, wellFormedEvent, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { EVENT_OPS_VERSION, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, handedOver, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 import { folded } from "@kiwi/core/state/fold-on.ts";
 

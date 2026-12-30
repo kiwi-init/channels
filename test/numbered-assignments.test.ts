@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { EVENT_OPS_VERSION, GITHUB_CLOSED_KEEP_MS, type Event, type Message, NUMBERED_OPS, wellFormed } from "@kiwi/core/protocol.ts";
+import { EVENT_OPS_VERSION, GITHUB_CLOSED_KEEP_MS, type Event, type Message, NUMBERED_OPS } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type FoldBase, type Roster, type Task } from "@kiwi/core/state.ts";
 import { landingStep, seenBy } from "@kiwi/core/state/assignments.ts";
 

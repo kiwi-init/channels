@@ -106,6 +106,7 @@ describe("who a change reaches", () => {
     expect(f.changed).toEqual([{ path: "core.ts", symbols: ["a"], users: 4 }]);
     expect(f.sensitive).toEqual(["CI"]);
     expect(facts(files, new Map(), ["packages/core/src/protocol.ts", "src/x.ts"], ["src/x.ts"]).sensitive).toEqual([]);
+    expect(facts(files, new Map(), ["packages/core/src/protocol-checks.ts"], ["packages/core/src/protocol-checks.ts"]).sensitive).toEqual(["the wire protocol"]);
     expect(f.areas).toEqual([".github", "repo root"]);
   });
 });

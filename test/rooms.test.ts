@@ -10,7 +10,8 @@ import { wants } from "../src/agent.ts";
 import { Channel } from "@kiwi/core/client.ts";
 import { formatMessage } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { MAX_ROOMS, wellFormed, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import { MAX_ROOMS, type Event, type Kind, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { startRelay } from "../src/relay/bun.ts";
 import { findRoom, fold, newRoomId, type Roster } from "@kiwi/core/state.ts";
 

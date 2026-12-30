@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { PROTOCOL_VERSION, wellFormed, type Message } from "@kiwi/core/protocol.ts";
+import { PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { turnsOf } from "@kiwi/core/turns.ts";
 
 const turn = (seq: number, from: string, ev: Record<string, unknown>, sigOk = true): Message =>

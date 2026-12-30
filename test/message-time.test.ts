@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ownMessage } from "@kiwi/core/client/wire.ts";
-import { wellFormed, wellFormedHandoff } from "@kiwi/core/protocol.ts";
+import { wellFormed, wellFormedHandoff } from "@kiwi/core/protocol-checks.ts";
 
 const base = { v: 1, id: "1", from: "dev", kind: "msg", body: "hi" };
 
