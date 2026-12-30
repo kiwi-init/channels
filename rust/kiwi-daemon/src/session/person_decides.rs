@@ -315,7 +315,11 @@ impl Session {
                     printed = looks.printed(task.id);
                     shown(&ev, numbered, task, &looks, reads)
                 }
-                (None, _) | (_, Started::Unknown(_)) => Shown::Never,
+                (Some(terminal), Started::Unknown(_)) => {
+                    printed = self.looks(store, &terminal).printed(task.id);
+                    Shown::Never
+                }
+                (None, _) => Shown::Never,
             },
         };
         let shown = match (&commit, shown) {

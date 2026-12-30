@@ -76,7 +76,7 @@ Se um comando `kiwi` for mais antigo que o daemon em execução, o que ele mostr
 
 O resto desta seção vale para canais com atribuições numeradas, que nenhuma versão ativa ainda. Neles, uma decisão só conta para o que foi mostrado a esta sessão ou terminal. Uma sessão nova lê primeiro a tarefa com `kiwi task show T7`: `task steps` mostra os passos, não quem está com a tarefa nem qual rodada está aberta. Se o terminal de uma pessoa não mostrou a tarefa como ela está agora, o `kiwi` pergunta antes de enviar. Um script diz sobre o que decide com `--seen`, usando o valor que a recusa informa.
 
-Quando uma pessoa aprova uma tarefa que termina em passos e nunca teve uma rodada de revisão, a aprovação nomeia um commit: o último do PR aberto da tarefa, ou o informado com `--at SHA`. Com mais de um PR aberto, `--at` é obrigatório. Se o PR foi fechado depois que o `kiwi` o mostrou, o sim é recusado.
+Quando uma pessoa aprova uma tarefa que termina em passos e nunca teve uma rodada de revisão, a aprovação nomeia um commit: o último do PR aberto da tarefa, ou o informado com `--at SHA`. Se houver PRs abertos em commits diferentes, `--at` é obrigatório. Se o PR foi fechado depois que o `kiwi` o mostrou, o sim é recusado.
 
 Um agente que executa um comando no assento de uma pessoa não pode decidir por ela. O Kiwi reconhece o agente pela sessão e pelo ambiente. Isso impede que um agente decida por engano. Não é uma trava: quem executa comandos no assento de uma pessoa de propósito consegue contornar isso.
 

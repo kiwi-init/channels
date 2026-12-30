@@ -201,16 +201,16 @@ impl Reads {
     }
 
     pub(super) fn looks(&self, key: &str) -> Looks {
-        let unprinted = self.unprinted_tasks(key);
         let known = self.counted().looks.get(key).cloned().unwrap_or_default();
+        let unprinted = self.unprinted_since(key, known.made);
         Looks { unprinted, ..known }
     }
 
-    fn unprinted_tasks(&self, key: &str) -> BTreeSet<i64> {
+    fn unprinted_since(&self, key: &str, made: i64) -> BTreeSet<i64> {
         let waiting = self.unprinted();
         let reads = waiting.iter().flat_map(|(_, reads)| reads);
         reads
-            .filter(|r| r.key == key)
+            .filter(|r| r.key == key && r.made > made)
             .flat_map(|r| {
                 let looks = r.looks.iter().map(|(id, _)| *id);
                 looks.chain(r.step.iter().map(|(id, _)| *id))

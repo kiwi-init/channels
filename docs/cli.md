@@ -82,7 +82,7 @@ If a `kiwi` command is older than the running daemon, what it prints may not cou
 
 The rest of this section applies to channels with numbered assignments, which no release turns on yet. There, a decision counts only for what this session or terminal was shown. A new session reads the task with `kiwi task show T7` first: `task steps` shows the steps, not who has the task or which round is open. If a person's terminal hasn't shown the task as it is now, `kiwi` asks before it sends. A script names what it decides on with `--seen`, using the value from the refusal.
 
-When a person approves a task that lands in steps and never had a review round, the approval names a commit: the head of the task's open pull request, or the one given with `--at SHA`. With more than one open pull request, `--at` is required. If the pull request was closed after `kiwi` showed it, the yes is refused.
+When a person approves a task that lands in steps and never had a review round, the approval names a commit: the head of the task's open pull request, or the one given with `--at SHA`. If open pull requests are at different commits, `--at` is required. If the pull request was closed after `kiwi` showed it, the yes is refused.
 
 An agent that runs a command on a person's seat can't decide for them. Kiwi recognizes the agent by its session and its environment. This keeps an agent from deciding by accident. It isn't a lock: whoever runs commands on a person's seat on purpose can get around it.
 

@@ -2131,3 +2131,48 @@ async fn a_yes_to_a_pull_request_that_was_closed_since_is_refused() {
     approves(&mut a, t, Some(HEAD)).await.0.unwrap();
     assert_eq!(w.task(t).await.rounds[0].at.as_deref(), Some(HEAD));
 }
+
+#[tokio::test]
+async fn after_a_restart_an_unreported_read_also_says_to_update() {
+    let update = "update `kiwi` first";
+    for numbered in [true, false] {
+        let w = World::with(numbered).await;
+        let t = Box::pin(landing_by_two(&w)).await;
+        w.seat("rev1").reads(t).await;
+        let w = w.restarted();
+        let mut rev = w.seat("rev1");
+        let caller = rev.loads(t).await;
+        w.store.reads.hand_out(caller.looked().unwrap()).unwrap();
+        let why = lands(&mut rev, t, None).await.0.unwrap_err();
+        assert!(why.contains(update), "{why}");
+        rev.reads(t).await;
+        assert_eq!(lands(&mut rev, t, None).await.0.unwrap(), "s1");
+    }
+    let w = World::new().await;
+    let t = Box::pin(in_review_twice(&w)).await;
+    let w = w.restarted();
+    let mut jon = w.seat("jon3");
+    let caller = jon.loads(t).await;
+    w.store.reads.hand_out(caller.looked().unwrap()).unwrap();
+    let why = jon.sends(done(t)).await.unwrap_err();
+    assert!(why.contains(update), "{why}");
+}
+
+#[tokio::test]
+async fn output_cut_off_before_a_counted_read_never_says_to_update() {
+    let w = World::new().await;
+    let t = Box::pin(in_review_twice(&w)).await;
+    let (mut ann, mut rev, mut jon) = (w.seat("ann1"), w.seat("rev1"), w.seat("jon3"));
+    for seat in [&mut rev, &mut jon] {
+        let cut = seat.loads(t).await;
+        w.store.reads.hand_out(cut.looked().unwrap()).unwrap();
+        seat.reads(t).await;
+    }
+    ann.reads(t).await;
+    ann.sends(review(t, HEAD)).await.unwrap();
+    for seat in [&mut rev, &mut jon] {
+        let why = seat.sends(done(t)).await.unwrap_err();
+        assert!(why.contains("round 3"), "{why}");
+        assert!(!why.contains("update `kiwi`"), "{why}");
+    }
+}

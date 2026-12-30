@@ -802,7 +802,11 @@ impl Session {
                         let shown = looks.step_shown(task.id, reads).flatten();
                         shown.map(str::to_string)
                     }
-                    (Who::Session { .. }, Started::Unknown(_)) | (Who::Unknown, _) => None,
+                    (Who::Session { id: session, .. }, Started::Unknown(_)) => {
+                        printed = self.looks(store, session).printed(task.id);
+                        None
+                    }
+                    (Who::Unknown, _) => None,
                 }
             }
         };
@@ -882,8 +886,14 @@ impl Session {
                     }
                 }
             }
-            (Who::Session { .. }, Started::Unknown(why)) => {
-                Err(unknown_start(why, &self.home, task.id))
+            (Who::Session { id: session, .. }, Started::Unknown(why)) => {
+                let printed = self.looks(store, session).printed(task.id);
+                Err(match (why, printed) {
+                    (UnknownStart::BeforeRestart, false) => {
+                        reread(SESSION, &with_whom(task, numbered), task.id, false)
+                    }
+                    _ => unknown_start(why, &self.home, task.id),
+                })
             }
             (Who::Unknown, _) if ev["op"] == "task.landed" => {
                 let mover = current_step(task.steps.as_deref())
