@@ -21,7 +21,7 @@ console.log(`first-load JS: ${total} bytes in ${sizes.length} files (budget ${BU
 const everyFile = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? everyFile(join(dir, e.name)) : [join(dir, e.name)]));
 const withChecks = everyFile(dist)
   .filter((path) => path.endsWith(".js") && readFileSync(path, "utf8").includes(CHECKS_WORDS))
-  .map((path) => relative(dist, path));
+  .map((path) => relative(dist, path).replaceAll("\\", "/"));
 const inStart = withChecks.filter((path) => sizes.some((s) => s.path === path));
 if (inStart.length) {
   console.error(
