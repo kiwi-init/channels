@@ -161,6 +161,35 @@ try {
   expect((await modal.locator("dialog[open]").count()) === 0 && (await place(modal)) === before, "Back with a modal open closes it and stays put");
   await modal.close();
 
+  const gone = await open(1440, 900);
+  await gone.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await gone.locator(".top-history").first().waitFor();
+  await settle(gone);
+  const kept = await place(gone);
+  await row(gone, "landing").click();
+  await settle(gone);
+  expect((await arrows(gone)).back === true, "from landing, Back is on");
+  await gone.getByRole("button", { name: "Channel settings" }).first().click();
+  await gone.locator(".v2-sheet").waitFor();
+  await gone.locator(".v2-sheet").getByText("General", { exact: true }).first().click();
+  await gone
+    .locator(".v2-sheet")
+    .getByText(/^(Leave this channel|Delete channel)…$/)
+    .click();
+  const sure = gone.locator("dialog[open]");
+  await sure.waitFor();
+  if (await sure.getByPlaceholder("landing").count()) await sure.getByPlaceholder("landing").fill("landing");
+  await sure.getByRole("button", { name: /^(Leave|Delete channel)$/ }).click();
+  await row(gone, "landing").waitFor({ state: "detached" });
+  await settle(gone);
+  const after = await place(gone);
+  const left = await arrows(gone);
+  expect(after === kept && left.back === false && left.forward === false, `with landing gone the app is at ${after}, and neither arrow leads back to it (back ${left.back}, forward ${left.forward})`);
+  await gone.keyboard.press(BACK_KEY);
+  await settle(gone);
+  expect((await place(gone)) === kept, "nor does the shortcut");
+  await gone.close();
+
   const sizes = [
     { width: 640, height: 480 },
     { width: 760, height: 560 },

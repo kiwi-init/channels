@@ -7,7 +7,7 @@ import { Boundary, Crashed } from "~/kit/boundary"
 import { later } from "~/kit/later"
 import { Toasts, useToasts } from "~/kit/toasts"
 import type { App } from "~/model"
-import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext } from "~/nav"
+import { ActContext, AppContext, historyButton, historyStep, type Ctx, type Go, type Nav, AccountContext, NamesContext, NavContext, OpenContext, PrefsContext, TilesContext, withoutGone } from "~/nav"
 import { keyRan, onCommand } from "~/kit/commands"
 import { dialogOpen, mod } from "~/kit/keys"
 import { ContextMenus } from "~/kit/menu-open"
@@ -66,8 +66,20 @@ export function Root(props: RootProps) {
   )
 }
 
-function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
+function useListed(channels: App["channels"], nav: Nav, go: (go: Go) => void): { nav: Nav; go: (go: Go) => void } {
+  const among = useRef(channels)
+  useLayoutEffect(() => {
+    among.current = channels
+  }, [channels])
+  return {
+    nav: useMemo(() => withoutGone(nav, channels), [nav, channels]),
+    go: useCallback((g: Go) => go(g.to === "history" ? { ...g, among: among.current } : g), [go]),
+  }
+}
+
+function Shown({ app, nav: all, go: goAny, broken }: RootProps) {
   const [v2] = useState(v2Wanted)
+  const { nav: at, go: goTo } = useListed(app.channels, all, goAny)
   const { nav, go } = useOnePlace(v2, app.channel, at, useSaveOnLeave(v2, at, goTo))
   const missed = useNoMatch()
   const [toasts, toast, dismissToast] = useToasts()

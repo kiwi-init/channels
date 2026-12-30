@@ -112,6 +112,54 @@ try {
   expect(now.composer && now.value === "in interlinked", `a channel opened from the list of all channels focuses its composer (focus on ${now.tag} ${now.label})`);
   await page.close();
 
+  const byPalette = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(byPalette, (e) => fails.push(`page threw: ${e}`));
+  await byPalette.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await row(byPalette, "cobalt").waitFor();
+  const search = byPalette
+    .locator(".v2-side")
+    .getByRole("button", { name: /^Search/ })
+    .first();
+  for (const [query, title] of [
+    ["cobalt", "cobalt"],
+    ["interlinked", "quill"],
+  ] as const) {
+    await search.focus();
+    await byPalette.keyboard.press("Enter");
+    await byPalette.locator(".v2-scrim.is-palette").waitFor();
+    await byPalette.keyboard.type(query);
+    await byPalette
+      .getByRole("option", { name: new RegExp(query) })
+      .first()
+      .waitFor();
+    await byPalette.keyboard.press("Enter");
+    await byPalette.locator(".v2-scrim.is-palette").waitFor({ state: "detached" });
+    await byPalette.locator(".v2-main .composer textarea").waitFor();
+    await settle(byPalette);
+    now = await focus(byPalette);
+    expect(
+      now.composer && (await here(byPalette)) === title,
+      `${query} chosen in the palette, opened with Enter on Search: its composer takes focus (${await here(byPalette)}, focus on ${now.tag} ${now.label})`,
+    );
+  }
+  await byPalette.close();
+
+  const offline = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(offline, (e) => fails.push(`page threw: ${e}`));
+  await offline.goto(`http://127.0.0.1:${server.port}/?shot=lead-off&v2=1`);
+  await row(offline, "maya").waitFor();
+  await row(offline, "maya").click();
+  await settle(offline);
+  await offline.locator(".v2-bar .v2-lead button").first().click();
+  await offline.locator(".v2-lead-msg").click();
+  await settle(offline);
+  now = await focus(offline);
+  expect(
+    now.composer && (await here(offline)) === "atlas",
+    `Message on the offline orchestrator's chip, from maya: its composer takes focus (${await here(offline)}, focus on ${now.tag} ${now.label})`,
+  );
+  await offline.close();
+
   const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(live, (e) => fails.push(`page threw: ${e}`));
   await live.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);

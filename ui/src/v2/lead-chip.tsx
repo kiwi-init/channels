@@ -14,7 +14,7 @@ import { ago, useElapsedNow } from "~/kit/time"
 import type { Channel, Person } from "~/model"
 import { useApp, useGoToType } from "~/nav"
 import { shown } from "~/names"
-import { personGo } from "~/person-go"
+import { agentGo } from "~/v2/lead-place"
 import { lineOf, tally, type StateLine } from "~/v2/lead-state"
 import { busySince, nowLine, type NowLine } from "~/v2/now-line"
 import { useDoingNow } from "~/live/doing-now"
@@ -85,7 +85,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
           {restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
         </button>
       )}
-      {open && <Card lead={lead} line={line} down={down} now={now} onMessage={here ? undefined : () => (setOpen(false), goToType(channel.code, personGo(channel, lead.name)))} />}
+      {open && <Card lead={lead} line={line} down={down} now={now} onMessage={here ? undefined : () => (setOpen(false), goToType(channel.code, agentGo(channel, lead.name)))} />}
     </div>
   )
 }
