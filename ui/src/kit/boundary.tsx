@@ -11,7 +11,7 @@ type Props = {
   whole?: boolean
   panel?: boolean
   quiet?: boolean
-  frame?: (crashed: ReactNode, retry: () => void) => ReactNode
+  frame?: (crashed: ReactNode, retry: () => void, again: boolean) => ReactNode
   onCrash?: () => void
   onMend?: () => void
 }
@@ -82,7 +82,8 @@ export class Boundary extends Component<Props, { failed: boolean; again: boolean
             {t("kit.boundary.reload")}
           </button>
         </Crashed>,
-        this.retry
+        this.retry,
+        true
       )
     return frame(
       <Crashed title={title} sub={t("kit.boundary.retry.sub")}>
@@ -90,7 +91,8 @@ export class Boundary extends Component<Props, { failed: boolean; again: boolean
           {t("kit.boundary.retry")}
         </button>
       </Crashed>,
-      this.retry
+      this.retry,
+      false
     )
   }
 }

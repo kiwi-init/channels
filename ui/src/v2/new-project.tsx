@@ -9,6 +9,8 @@ import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
+import { useStillHere } from "~/kit/still-here"
+import { announce } from "~/kit/toasts"
 import { CommandBox, useJoinCommand } from "~/modals/add-agent"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
 import type { Actions, App, Channel } from "~/model"
@@ -277,6 +279,7 @@ export function NewProjectSheet() {
   }
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
+  const here = useStillHere()
   const close = () => !busy && go({ to: "dialog", dialog: null })
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
@@ -290,11 +293,13 @@ export function NewProjectSheet() {
     setBusy(true)
     try {
       const code = await actions.newChannel(title)
-      keptName = ""
-      go({ to: "channel", code })
+      if (keptName === name) keptName = ""
+      if (here.current) go({ to: "channel", code })
+      else announce(t("v2.new.made", { name: title }))
       if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
       else keepPick(pick)
     } catch (err) {
+      if (!here.current) return announce(t("v2.new.not.made", { name: title, why: plainWhy(err) }), "error")
       setBusy(false)
       setFailed(plainWhy(err))
     }

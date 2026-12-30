@@ -16,6 +16,7 @@ import { columnAt, columnKey, dragColumn, fitColumn, keepColumn, shownWidth, sto
 import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { sayLost } from "~/kit/held"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
@@ -164,7 +165,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </Boundary>
         )}
         <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <Boundary resetKey={spot} frame={(_, retry) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} end={controls} />}>
+          <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
             <TopBar
               sideOpen={side.open}
               openSide={() => side.set(true)}
@@ -182,7 +183,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
             />
           </Boundary>
           <div className={cx("v2-workspace", rail && "has-rail")}>
-            <Boundary resetKey={spot}>
+            <Boundary resetKey={spot} onCrash={sayLost}>
               {broken ? (
                 <Plate>
                   <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
@@ -277,7 +278,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
         )}
         <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
-          <SheetGuard key={channel.code} close={closeModal}>
+          <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
             <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
           </SheetGuard>
         )}
@@ -306,8 +307,14 @@ interface Find {
 function useFind(code: string | null, visit: number): Find {
   const here = `${code ?? ""}:${visit}`
   const [searching, setSearching] = useState(false)
-  const [focusAsk, setFocusAsk] = useState(0)
   const [seed, setSeed] = useState("")
+  const [at, setAt] = useState(code)
+  if (at !== code) {
+    setAt(code)
+    setSearching(false)
+    setSeed("")
+  }
+  const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
   const open = useCallback((query = "") => {
     setSeed(query)
@@ -592,7 +599,16 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} places={placesIn(channel)} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox
+                key={JSON.stringify([channel.code, find.seed])}
+                channel={channel}
+                seed={find.seed}
+                focusAsk={find.focusAsk}
+                onJump={find.setJump}
+                places={placesIn(channel)}
+                onOlder={find.setOlder}
+                onClose={find.close}
+              />
             </Suspense>
           </div>
         )}
@@ -1003,7 +1019,7 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   }, [])
   if (!open) return null
   return (
-    <SheetGuard close={() => setOpen(false)}>
+    <SheetGuard palette close={() => setOpen(false)}>
       <PaletteSheet channel={channel} close={() => setOpen(false)} onSearch={onSearch} />
     </SheetGuard>
   )

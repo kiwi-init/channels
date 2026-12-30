@@ -31,6 +31,7 @@ import { isMuted } from "~/live/mute"
 import { announce, copyText } from "~/kit/toasts"
 import { relayName } from "~/kit/host-of"
 import { HeldStrip, useHeld } from "~/kit/held"
+import { repoHold } from "~/v2/channel-holds"
 
 const TABS: readonly (readonly [ChannelTab, Key])[] = [
   ["general", "modals.channel.settings.tab.general"],
@@ -361,7 +362,11 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
   const [offers, setOffers] = useState<Failure | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [prefixing, setPrefixing] = useState(false)
-  const leaving = useHeld<string>(`repo:${channel.code}`, (repo) => app.actions.removeRepo(channel.code, repo))
+  const leaving = useHeld(repoHold(channel.code), (repo) => app.actions.removeRepo(channel.code, repo))
+  const removeSoon = (repo: string) => {
+    leaving.flush()
+    leaving.hold(repo, t("modals.channel.settings.repo.removed", { repo }))
+  }
   useEffect(() => {
     if (!sets) return
     let live = true
@@ -400,7 +405,7 @@ export function GitHub({ channel, undo = false }: { channel: Channel; undo?: boo
           hint: link(`github.com/${r}`, `https://github.com/${r}`),
           line:
             sets && leaving.value !== r
-              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? leaving.hold(r, t("modals.channel.settings.repo.removed", { repo: r })) : setRemoving(r)), {
+              ? a.act(t("modals.channel.settings.repo.remove.yes"), () => (undo ? removeSoon(r) : setRemoving(r)), {
                   label: t("modals.channel.settings.repo.remove", { repo: r }),
                 })
               : "",
@@ -529,7 +534,7 @@ export function Tasks({ channel, quiet: slider }: { channel: Channel; quiet?: Re
 function Facts({ channel, undo = false }: { channel: Channel; undo?: boolean }) {
   const { app } = useApp()
   const [clearing, setClearing] = useState<string | null>(null)
-  const cleared = useHeld<string>(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
+  const cleared = useHeld(`note:${channel.code}`, (key) => app.actions.clearFact(channel.code, key))
   const p = page()
   const { a } = p
   // A memory note shows by its topic, the name kiwi note and kiwi memory know it by.
