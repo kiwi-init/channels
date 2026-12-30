@@ -15,6 +15,7 @@ import { forgetChannelFeeds } from "~/chat/doc/finished"
 import { notifyForgetChannelDocs } from "~/chat/doc/give-back"
 import { askGateNow } from "~/live/account"
 import { forgetChannelStashes } from "~/chat/stash"
+import { forgetKeptWords } from "~/v2/kept-words"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { decide } from "~/live/decide"
@@ -57,8 +58,11 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
   }
 }
 
+const worked = async (what: string, run: () => Promise<unknown>): Promise<boolean> => (await tried(what, async () => (await run(), true))) ?? false
+
 function forgetTyped(code: string): void {
   forgetChannelStashes(code)
+  forgetKeptWords(code)
   void forgetChannelDrafts(code)
   forgetChannelFeeds(code)
   notifyForgetChannelDocs(code)
@@ -329,11 +333,11 @@ export function makeActions(): Actions {
       return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId, ...(on ? { on } : {}) }) : null
     },
     setFact: (code, key, value) =>
-      attempt(t("live.actions.not.changed"), async () => {
+      worked(t("live.actions.not.changed"), async () => {
         await event(need(code), `noted ${key}`, { op: "fact.set", key, value })
       }),
     clearFact: (code, key) =>
-      attempt(t("live.actions.note.not.cleared"), async () => {
+      worked(t("live.actions.note.not.cleared"), async () => {
         await event(need(code), `cleared ${key}`, { op: "fact.del", key })
         announce(t("live.actions.cleared", { key }))
       }),
@@ -344,7 +348,7 @@ export function makeActions(): Actions {
         await link(code).setTitle(name)
         if (loadMember(code)) await renameChannel(code, name)
       }),
-    setGoal: (code, goal) => attempt(t("live.actions.goal.not.set"), async () => (await manage()).setGoal(code, goal)),
+    setGoal: (code, goal) => worked(t("live.actions.goal.not.set"), async () => (await manage()).setGoal(code, goal)),
     setHold: (code, on, note) => attempt(t(on ? "live.actions.not.paused" : "live.actions.not.resumed"), async () => (await manage()).setHold(code, on, note)),
     askCompact: (code) => attempt(t("live.actions.not.asked"), async () => (await rare()).askCompact(code)),
     approveCompact: async (code, proposal) => (await rare()).approveCompact(code, proposal),

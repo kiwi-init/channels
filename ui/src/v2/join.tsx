@@ -13,43 +13,54 @@ import { useApp } from "~/nav"
 import { inviteCode } from "~/start/join"
 import { joinName, nameProblemOf } from "~/start/join-name"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
+import { keeper } from "~/v2/kept-words"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
 const focusNow = (el: HTMLElement | null) => el?.focus({ preventScroll: true })
-let keptText = ""
+const invites = keeper<string>()
+const names = keeper<string>()
+const INVITE = "typed"
 
 export function JoinSheet() {
   const { app, nav, go } = useApp()
-  const [text, setText] = useState(() => nav.invite ?? keptText)
+  const [text, setText] = useState(() => nav.invite ?? invites.get("", INVITE) ?? "")
   const [busy, setBusy] = useState(!!nav.invite)
   const [failed, setFailed] = useState<string | null>(null)
-  const [invite, setInvite] = useState<InviteInfo | null>(null)
+  const [found, setFound] = useState<{ info: InviteInfo; by: string } | null>(null)
+  const invite = found?.info
   const [mine] = useState(() => joinName(app.account?.name))
-  const [name, setName] = useState(mine.name)
-  const [naming, setNaming] = useState(mine.asks)
+  const code = inviteCode(text)
+  const by = found?.by ?? ""
+  const typedName = names.useIn("").get(by)
+  const name = typedName ?? mine.name
+  const [changing, setChanging] = useState(mine.asks)
+  const naming = changing || (typedName !== undefined && typedName.trim() !== mine.name)
   const box = useRef<HTMLDivElement>(null)
   useTrap(box)
   const here = useStillHere()
   const close = () => !busy && go({ to: "dialog", dialog: null })
   useEscape(true, close, { modal: true })
-  const code = inviteCode(text)
   const bad = text.trim() !== "" && !code
   const problem = nameProblemOf(name)
   const nameProblem = problem === "allowed" ? t("start.join.name.allowed", { max: 32 }) : problem === "reserved" ? t("start.join.name.reserved") : null
 
+  const used = (c: string, as: string | undefined) => {
+    if (inviteCode(invites.get("", INVITE) ?? "") === c) invites.drop("", INVITE)
+    if (names.get("", c) === as) names.drop("", c)
+  }
   const inspect = async (c: string) => {
     try {
       const info = await app.actions.inviteInfo(c)
       if (!here.current) return
       if (info.state === "member") {
-        keptText = ""
+        used(c, names.get("", c))
         return go({ to: "channel", code: info.code })
       }
       if (info.state === "gone") setFailed(t("v2.join.gone"))
       else {
         haptic("alignment")
-        setInvite(info)
+        setFound({ info, by: c })
       }
     } catch (err) {
       setFailed(`${t("start.join.check.failed")} ${plainWhy(err)}`)
@@ -78,7 +89,7 @@ export function JoinSheet() {
     haptic("generic")
     try {
       const joined = await app.actions.joinChannel(invite.code, name.trim())
-      if (keptText === text) keptText = ""
+      used(by, typedName)
       if (here.current) go({ to: "channel", code: joined })
       else announce(owner ? t("v2.join.sent.to", { owner }) : t("v2.join.sent"))
     } catch (err) {
@@ -120,7 +131,10 @@ export function JoinSheet() {
                     autoCapitalize="off"
                     spellCheck={false}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setChanging(true)
+                      names.keep("", by, e.target.value)
+                    }}
                     aria-invalid={nameProblem ? true : undefined}
                   />
                   {nameProblem && <small className="is-alert">{nameProblem}</small>}
@@ -128,7 +142,7 @@ export function JoinSheet() {
               ) : (
                 <p className="v2-join-as">
                   <span>{tr("start.join.as", { name: <b className="v2-join-name">{name.trim()}</b> })}</span>
-                  <button type="button" className="v2-join-change" onClick={() => setNaming(true)}>
+                  <button type="button" className="v2-join-change" onClick={() => setChanging(true)}>
                     {t("start.join.change")}
                   </button>
                 </p>
@@ -146,8 +160,9 @@ export function JoinSheet() {
                 spellCheck={false}
                 placeholder={t("start.join.placeholder")}
                 value={text}
+                readOnly={busy}
                 onChange={(e) => {
-                  keptText = e.target.value
+                  invites.keep("", INVITE, e.target.value)
                   setText(e.target.value)
                   setFailed(null)
                 }}
@@ -156,7 +171,7 @@ export function JoinSheet() {
                   if (!pasted || busy) return
                   e.preventDefault()
                   const trimmed = e.clipboardData.getData("text").trim()
-                  keptText = trimmed
+                  invites.keep("", INVITE, trimmed)
                   setText(trimmed)
                   setBusy(true)
                   setFailed(null)
@@ -174,7 +189,7 @@ export function JoinSheet() {
           )}
           <footer className="v2-new-foot">
             {invite ? (
-              <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setInvite(null), setFailed(null), setNaming(mine.asks))}>
+              <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => (setFound(null), setFailed(null), setChanging(mine.asks))}>
                 {t("start.join.back")}
               </button>
             ) : (

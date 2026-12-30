@@ -61,6 +61,7 @@ import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
 import { SideToggle } from "~/v2/side-toggle"
 import { Sidebar, useSide } from "~/v2/sidebar"
 
+import { useCatchUp } from "~/v2/unsaved-sections"
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
 const SpecPage = later(() => import("~/specs/page").then((m) => m.SpecPage))
@@ -96,6 +97,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
+  useCatchUp(channel)
   const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined

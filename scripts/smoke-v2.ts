@@ -141,7 +141,7 @@ try {
   await settings.getByRole("button", { name: "New note" }).click();
   await settings.getByRole("textbox", { name: "Topic" }).fill(NOTE.topic);
   await settings.getByRole("textbox", { name: "Note", exact: true }).fill(NOTE.text);
-  await settings.getByRole("button", { name: "Save" }).click();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
   const saved = settings.getByRole("textbox", { name: `Edit ${NOTE.topic}` });
   await saved.waitFor({ timeout: 15000 });
   await page.reload();
