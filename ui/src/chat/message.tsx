@@ -180,12 +180,14 @@ function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   if (m.failed === undefined) return null
   return (
     <p className="msg-failed" role="status" title={m.failed}>
-      {t(m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
-      <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
-        {t("chat.message.retry")}
-      </button>
+      {t(m.lostImages ? "chat.message.pictures.lost" : m.unsure ? "chat.message.not.confirmed" : notSent(channel, m.failed))}
+      {(!m.lostImages || !!wordsRaw(m.text).trim()) && (
+        <button type="button" className="msg-failed-act" onClick={() => actions.retry(channel.code, m.seq)}>
+          {t(m.lostImages ? "chat.message.send.without.pictures" : "chat.message.retry")}
+        </button>
+      )}
       <button type="button" className="msg-failed-act" onClick={() => actions.discard(channel.code, m.seq)}>
-        {m.block !== undefined ? t("chat.message.back.to.draft") : t("chat.message.delete")}
+        {t(m.lostImages ? "chat.message.remove" : m.block !== undefined ? "chat.message.back.to.draft" : "chat.message.delete")}
       </button>
     </p>
   )

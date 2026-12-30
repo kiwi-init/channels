@@ -10,7 +10,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { composerKey, drafts } from "~/chat/drafts"
+import { attached, composerKey, drafts, takeReturned } from "~/chat/drafts"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { OpenMember } from "~/live/channel"
 import { HomeMembers } from "~/live/home"
@@ -667,5 +667,96 @@ describe("one message, one record (#3603)", () => {
     await saved()
     expect(ch.tried).toEqual([])
     expect([rows.size, unsentIn(me).length]).toEqual([0, 0])
+  })
+
+  describe("nothing can be saved", () => {
+    const box = composerKey("kiwi", general)
+    const full = async () => {
+      const { shelf, saved } = slow(true)
+      await restoreUnsent(shelf)
+      drafts.delete(box)
+      attached.delete(box)
+      return { ch: await opened(), saved }
+    }
+
+    test("the words and pictures are back in the box while it goes out, and leave it when it has arrived", async () => {
+      const { ch, saved } = await full()
+      const arrives = Promise.withResolvers<number>()
+      await ch.live(() => arrives.promise)
+      await ch.say("see the board", { images: [image], box: { key: box } })
+      await saved()
+      expect([drafts.get(box), attached.get(box)]).toEqual(["see the board", [image]])
+      expect(ch.tried).toHaveLength(1)
+      await act(async () => arrives.resolve(1))
+      expect([drafts.get(box), attached.has(box)]).toEqual(["", false])
+    })
+
+    test("one that didn't go leaves no row and is never sent by itself; sent again unchanged it keeps its id", async () => {
+      const { ch, saved } = await full()
+      await ch.live(offline)
+      await ch.say("ship it", { box: { key: box }, replyTo: 7 })
+      await saved()
+      await ch.pass(60_000)
+      expect(ch.tried).toHaveLength(1)
+      expect(unsentIn(me)).toEqual([])
+      expect(drafts.get(box)).toBe("ship it")
+      ch.answers(ch.land)
+      drafts.set(box, "")
+      await ch.say("ship it", { box: { key: box } })
+      await saved()
+      await saved()
+      expect(ch.tried).toHaveLength(2)
+      expect(ch.tried[1]?.id).toBe(ch.tried[0]?.id)
+      expect(drafts.get(box)).toBe("")
+    })
+
+    test("what was typed over it is the person's own and stays when the first one arrives", async () => {
+      const { ch, saved } = await full()
+      const arrives = Promise.withResolvers<number>()
+      await ch.live(() => arrives.promise)
+      await ch.say("ship it", { box: { key: box } })
+      await saved()
+      takeReturned(box)
+      drafts.set(box, "ship it tomorrow")
+      await act(async () => arrives.resolve(1))
+      expect(drafts.get(box)).toBe("ship it tomorrow")
+    })
+
+    test("and when the first one fails after that, it stays as a row with Retry: neither text is lost", async () => {
+      const { ch, saved } = await full()
+      const fails = Promise.withResolvers<number>()
+      await ch.live(() => fails.promise)
+      await ch.say("ship it", { box: { key: box } })
+      await saved()
+      takeReturned(box)
+      drafts.set(box, "and the notes")
+      await act(async () => fails.reject(new Error("offline")))
+      expect(drafts.get(box)).toBe("and the notes")
+      expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline" }])
+    })
+
+    test("a refusal leaves it in the box once, nothing in the stash", async () => {
+      const { ch, saved } = await full()
+      await ch.live(() => Promise.reject(Object.assign(new Error("too long"), { _tag: "Rejected" })))
+      const stash = kept.get("kiwi:stash")
+      await ch.say("ship it", { box: { key: box } })
+      await saved()
+      expect(drafts.get(box)).toBe("ship it")
+      expect(kept.get("kiwi:stash")).toBe(stash)
+      expect(unsentIn(me)).toEqual([])
+    })
+  })
+
+  test("words the note could save are kept: no box, a row with Retry", async () => {
+    const { shelf, saved } = slow(true)
+    await restoreUnsent(shelf, storage)
+    const box = composerKey("kiwi", general)
+    drafts.delete(box)
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", { box: { key: box } })
+    await saved()
+    expect(drafts.get(box)).toBeUndefined()
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: expect.any(String) }])
   })
 })

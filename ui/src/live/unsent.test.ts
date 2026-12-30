@@ -26,6 +26,7 @@ import {
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, placeOf, rowIn, type RecordShelf } from "~/live/unsent-shelf"
+import type { SendExtras } from "~/model"
 
 const where: Pending["where"] = { kind: "room", room: "general" }
 const seat = (room: string) => ownerOf(room, "pk")
@@ -248,15 +249,20 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
     expect(texts("room-a")).toEqual(["see the board"])
   })
 
-  test("pictures that can't be read are never left out without a word: Retry sends nothing", async () => {
+  test("pictures that can't be read are never left out by the app itself, only when the person says so", async () => {
     const { rows, open } = disk()
     rows.set(`${seat("room-a")}\nx`, { ...pending(1, "see the board"), id: "x", images: [{ name: "board.png" }] })
     await open()
     const [row] = unsentIn(seat("room-a"))
     expect(row).toMatchObject({ text: "see the board", lostImages: true, failed: expect.any(String) })
     let posts = 0
-    await expect(retryUnsent([row!], row!.key, async () => ++posts)).rejects.toThrow("pictures")
+    await resendDue(seat("room-a"), 1, async () => ++posts)
     expect(posts).toBe(0)
+    expect(rows.size).toBe(1)
+    const sent: SendExtras[] = []
+    await retryUnsent([row!], row!.key, async (_where, _text, extras) => sent.push(extras))
+    expect(sent[0]?.images).toBeUndefined()
+    expect(sent[0]?.id).toBe("x")
   })
 
   test("a disk that refuses still has the words in the note, under the same id; with pictures it says that they are not kept", async () => {

@@ -765,7 +765,7 @@ export function messagesOf(
       at: p.at,
       text: wrote(p.text),
       where: p.where,
-      ...(p.failed !== undefined ? { failed: p.failed, ...(p.unsure ? { unsure: true as const } : {}) } : { pending: true }),
+      ...(p.failed !== undefined ? { failed: p.failed, ...(p.unsure ? { unsure: true as const } : {}), ...(p.lostImages ? { lostImages: true as const } : {}) } : { pending: true }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),
       ...(p.replyTo !== undefined ? { replyTo: p.replyTo } : {}),

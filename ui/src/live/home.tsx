@@ -107,7 +107,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         blockBack: false,
         send: () => send(body, room ? inRoom(room, id, opts) : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }),
         refused: (words) => t("live.home.refused", { title, text: words }),
-        failed: (err) => announce(t("live.home.not.sent", { title, why: err instanceof Error ? err.message : String(err) }), "error"),
+        failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })
     },
     [state, messages, me, send, owner, title, member]
