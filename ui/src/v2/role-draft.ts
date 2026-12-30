@@ -41,7 +41,7 @@ function stepFor({ text, once }: Part, now: string | null | undefined, mine: Wro
   if (once && now !== null) return mine ? "skip" : "stop"
   if (text === null) return now !== null && now === leftBy(mine) ? "write" : "skip"
   if (now === text) return "skip"
-  return now === leftBy(mine) || now === shown ? "write" : "stop"
+  return now === (shown === undefined ? leftBy(mine) : shown) ? "write" : "stop"
 }
 
 export async function saveRole(code: string, { text, named, begun }: NewRole, name: string, parts: readonly Part[], facts: Facts): Promise<ReadonlyMap<string, Wrote> | null> {

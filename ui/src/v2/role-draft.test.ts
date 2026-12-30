@@ -147,6 +147,18 @@ describe("what somebody else wrote into the role is not overwritten unseen", () 
     expect(clash(longer, null)).toBe(true)
   })
 
+  test("a part of theirs, the same as mine, that they remove while the save is under way is not written", async () => {
+    const c = channel()
+    c.refusing("brief")
+    await c.save([role, brief, areas])
+    c.refusing(null)
+    c.live.set("area", "src/beans")
+    c.after("brief", () => c.live.delete("area"))
+    expect(await c.save([role, brief, areas])).toBeNull()
+    expect(c.live.has("area")).toBe(false)
+    expect(kept()?.text).toBe(typed.text)
+  })
+
   test("cancelled while the last write is still on its way to the page: no Undo is offered", async () => {
     const c = channel()
     c.after("brief", () => c.leaving())
