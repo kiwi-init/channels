@@ -831,6 +831,7 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
                     } catch (e: EngineException) {
                         failed = if (e is SentException || e is ChangedException) e.message else unsent
                         view.buzz(Buzz.Fail)
+                        if (e is ChangedException) watched.refused(e.changed.shown)
                     }
                     approving = false
                 }

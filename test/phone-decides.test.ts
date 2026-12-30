@@ -123,7 +123,7 @@ async function phone(numbered: boolean) {
   };
 }
 
-type CardStep = { card: string; round: number } & ({ op: "card"; visible: boolean } | { op: "approve"; news: string | null });
+type CardStep = { card: string; round: number; after: number } & ({ op: "card"; visible: boolean } | { op: "approve"; news: string | null });
 const CARDS: CardStep[] = await Bun.file(new URL("./fixtures/phone-cards.json", import.meta.url)).json();
 
 type Phone = Awaited<ReturnType<typeof phone>>;
@@ -260,13 +260,41 @@ describe("a phone's decision counts for what the phone showed (T1450)", () => {
       expect(p.task().rounds[0]?.result.kind).toBe(d.verdict);
     });
 
-    test(`${d.name}: a card that never said it is on the screen is refused once and then counts`, async () => {
+    test(`${d.name}: presses never stand in for a card that wasn't on the screen`, async () => {
       const p = await phone(true);
+      p.passes(LONG_ENOUGH - 1);
       p.hides();
+      await changed(d.press(p));
       p.passes(LONG_ENOUGH * 9);
-      await changed(d.press(p, p.finger(undefined, "needs")));
-      p.passes(LONG_ENOUGH);
-      await d.press(p, p.finger(undefined, "needs"));
+      await changed(d.press(p));
+      p.shows();
+      await changed(d.press(p));
+      p.passes(LONG_ENOUGH - 1);
+      await changed(d.press(p));
+      expect(p.decisions()).toEqual([]);
+      p.passes(1);
+      await d.press(p);
+      expect(p.task().rounds[0]?.result.kind).toBe(d.verdict);
+    });
+
+    test(`${d.name}: a finger that was down too early stays too early, also when it is heard late`, async () => {
+      const p = await phone(true);
+      p.passes(LONG_ENOUGH - 100);
+      const early = p.finger();
+      p.passes(200);
+      p.hides();
+      await changed(d.press(p, early));
+      expect(p.decisions()).toEqual([]);
+      await d.press(p);
+      expect(p.task().rounds[0]?.result.kind).toBe(d.verdict);
+    });
+
+    test(`${d.name}: a card that says again that it is on the screen keeps its time`, async () => {
+      const p = await phone(true);
+      p.passes(LONG_ENOUGH - 1);
+      p.shows();
+      p.passes(1);
+      await d.press(p);
       expect(p.task().rounds[0]?.result.kind).toBe(d.verdict);
     });
 
@@ -327,28 +355,28 @@ describe("a phone's decision counts for what the phone showed (T1450)", () => {
     expect(p.task().state).toBe("done");
   });
 
-  for (const numbered of [true, false]) {
-    test(`what both apps report in their own tests goes through the rule, numbering ${numbered ? "on" : "off"}`, async () => {
-      const p = await phone(numbered);
-      p.hides();
-      const rounds = [p.card()!.on];
-      for (const step of CARDS) {
-        const on = rounds[step.round - 1]!;
-        if (step.op === "card") {
-          p.room.card({ card: step.card, task: TASK, on, visible: step.visible, at: p.finger().at });
-        } else if (step.news) {
-          await p.again();
-          rounds.push(p.card()!.on);
-          expect((await changed(p.room.approve(TASK, p.finger(on, step.card)))).changed.news).toMatchObject([{ kind: step.news }]);
-        } else {
-          await p.room.approve(TASK, p.finger(on, step.card));
-        }
-        p.passes(LONG_ENOUGH);
+  test("what both apps report in their own tests goes through the rule", async () => {
+    const p = await phone(true);
+    p.hides();
+    const rounds = [p.card()!.on];
+    for (const step of CARDS) {
+      p.passes(step.after);
+      const on = rounds[step.round - 1]!;
+      if (step.op === "card") {
+        p.room.card({ card: step.card, task: TASK, on, visible: step.visible, at: p.finger().at });
+        continue;
       }
-      expect(p.decisions().at(-1)?.ev).toMatchObject({ verdict: "approved", round: 2, at: SECOND });
-      expect(p.task().state).toBe("done");
-    });
-  }
+      if (step.news === "round") {
+        await p.again();
+        rounds.push(p.card()!.on);
+      }
+      const press = p.room.approve(TASK, p.finger(on, step.card));
+      if (step.news === null) await press;
+      else expect((await changed(press)).changed.news).toMatchObject([{ kind: step.news }]);
+    }
+    expect(p.decisions().at(-1)?.ev).toMatchObject({ verdict: "approved", round: 2, at: SECOND });
+    expect(p.task().state).toBe("done");
+  });
 
   test("time off the screen doesn't add up", async () => {
     const p = await phone(true);

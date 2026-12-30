@@ -28,6 +28,7 @@ private struct Covering: ViewModifier {
 
 extension EnvironmentValues {
     @Entry fileprivate var uncovered: CGSize? = nil
+    @Entry fileprivate var bring: @MainActor (String) -> Void = { _ in }
 }
 
 private struct Framing: ViewModifier {
@@ -35,10 +36,13 @@ private struct Framing: ViewModifier {
     @State private var size = CGSize.zero
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.uncovered, size)
-            .coordinateSpace(.named(Self.space))
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        ScrollViewReader { proxy in
+            content
+                .environment(\.uncovered, size)
+                .environment(\.bring) { place in withAnimation(Motion.ease) { proxy.scrollTo(place, anchor: .center) } }
+                .coordinateSpace(.named(Self.space))
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        }
     }
 }
 
@@ -47,17 +51,50 @@ struct WatchedCard: Equatable {
     let card: String
     let task: Int
     let on: ShownView
+
+    var place: String { "\(code)/\(task)" }
+}
+
+@MainActor
+final class Sight {
+    fileprivate var whole = false
+    fileprivate var told: WatchedCard?
+    fileprivate var bring: () -> Void = {}
+    private var down: PressView?
+
+    fileprivate func put(_ press: PressView) {
+        down = press
+    }
+
+    func lift(_ now: PressView) -> PressView {
+        defer { down = nil }
+        return down ?? now
+    }
+
+    func decide(_ model: AppModel, _ go: () async throws -> Void) async throws {
+        do {
+            try await go()
+        } catch EngineError.changed(let changed) {
+            if !whole {
+                bring()
+            } else if let told, told.on == changed.shown {
+                model.card(told, visible: true)
+            }
+            throw EngineError.changed(changed)
+        }
+    }
 }
 
 private struct Watching: ViewModifier {
     let card: WatchedCard
+    let sight: Sight
     @Environment(AppModel.self) private var model
+    @Environment(\.bring) private var bring
     @Environment(Lock.self) private var lock
     @Environment(\.scenePhase) private var scene
     @Environment(\.uncovered) private var uncovered
     @State private var present = false
     @State private var line = CGRect.null
-    @State private var told: WatchedCard?
 
     private var whole: Bool {
         !line.isEmpty && (uncovered.map { CGRect(origin: .zero, size: $0).insetBy(dx: -1, dy: -1).contains(line) } ?? true)
@@ -68,7 +105,11 @@ private struct Watching: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Framing.space)) } action: { line = $0 }
-            .onAppear { present = true }
+            .onChange(of: whole, initial: true) { _, now in sight.whole = now }
+            .onAppear {
+                present = true
+                sight.bring = { bring(card.place) }
+            }
             .onDisappear {
                 present = false
                 tell(nil)
@@ -77,10 +118,10 @@ private struct Watching: ViewModifier {
     }
 
     private func tell(_ now: WatchedCard?) {
-        guard now != told else { return }
-        if let told { model.card(told, visible: false) }
+        guard now != sight.told else { return }
+        if let told = sight.told { model.card(told, visible: false) }
         if let now { model.card(now, visible: true) }
-        told = now
+        sight.told = now
     }
 }
 
@@ -108,23 +149,9 @@ private struct TouchDown: UIGestureRecognizerRepresentable {
     }
 }
 
-@MainActor
-final class Finger {
-    private var down: PressView?
-
-    func put(_ press: PressView) {
-        down = press
-    }
-
-    func lift(_ now: PressView) -> PressView {
-        defer { down = nil }
-        return down ?? now
-    }
-}
-
 extension View {
-    func watched(_ card: WatchedCard) -> some View {
-        modifier(Watching(card: card))
+    func watched(_ card: WatchedCard, _ sight: Sight) -> some View {
+        modifier(Watching(card: card, sight: sight))
     }
 
     func covering(_ on: Bool = true) -> some View {
@@ -135,9 +162,9 @@ extension View {
         modifier(Framing())
     }
 
-    @ViewBuilder func finger(_ finger: Finger, on card: WatchedCard?) -> some View {
+    @ViewBuilder func pressed(_ sight: Sight, on card: WatchedCard?) -> some View {
         if let card {
-            gesture(TouchDown { finger.put(card.press) })
+            gesture(TouchDown { sight.put(card.press) })
         } else {
             self
         }

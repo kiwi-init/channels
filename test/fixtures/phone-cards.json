@@ -1,11 +1,13 @@
 [
-  { "op": "card", "card": "thread", "round": 1, "visible": true },
-  { "op": "card", "card": "thread", "round": 1, "visible": false },
-  { "op": "card", "card": "thread", "round": 1, "visible": true },
-  { "op": "card", "card": "thread", "round": 1, "visible": false },
-  { "op": "card", "card": "thread", "round": 1, "visible": true },
-  { "op": "approve", "card": "thread", "round": 1, "news": "round" },
-  { "op": "card", "card": "thread", "round": 1, "visible": false },
-  { "op": "card", "card": "thread", "round": 2, "visible": true },
-  { "op": "approve", "card": "thread", "round": 2, "news": null }
+  { "after": 0, "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "after": 400, "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "after": 60000, "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "after": 400, "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "after": 60000, "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "after": 400, "op": "approve", "card": "thread", "round": 1, "news": "new" },
+  { "after": 0, "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "after": 1000, "op": "approve", "card": "thread", "round": 1, "news": "round" },
+  { "after": 0, "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "after": 0, "op": "card", "card": "thread", "round": 2, "visible": true },
+  { "after": 1000, "op": "approve", "card": "thread", "round": 2, "news": null }
 ]

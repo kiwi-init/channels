@@ -137,7 +137,7 @@ final class DemoTests: XCTestCase {
     func testWhatTheCardReportsIsWhatTheRuleIsCheckedWith() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
-        let app = try reviewThatMoves(log)
+        let app = try reviewThatMoves(log, ["-reviewNew", "YES"])
         let steps = try fixture()
         XCTAssertTrue(reports(log, 1), "the card is on the screen")
         XCUIDevice.shared.press(.home)
@@ -150,11 +150,13 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(reports(log, 5), "the sheet is gone")
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
         approve.tap()
-        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the card says what changed")
-        XCTAssertTrue(reports(log, 8), "the card shows the new round")
+        XCTAssertTrue(reports(log, 7), "the refused press, and the card says again that it is there")
         approve.tap()
-        XCTAssertTrue(reports(log, 9), "the next press")
-        XCTAssertEqual(try Array(reported(log).prefix(9)), steps)
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the card says what changed")
+        XCTAssertTrue(reports(log, 10), "the card shows the new round")
+        approve.tap()
+        XCTAssertTrue(reports(log, 11), "the last press")
+        XCTAssertEqual(try Array(reported(log).prefix(11)), steps)
     }
 
     @MainActor
@@ -170,6 +172,32 @@ final class DemoTests: XCTestCase {
         app.buttons["Jump to the latest"].tap()
         XCTAssertTrue(reports(log, 3), "back at the end")
         XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+    }
+
+    @MainActor
+    func testARefusedPressBringsTheLineIntoView() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let app = try reviewThatMoves(log, ["-reviewNew", "YES"])
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText(String(repeating: "and one more line ", count: 60))
+        app.buttons["Send"].firstMatch.tap()
+        let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
+        let bar = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<40 {
+            let button = approve.exists ? approve.frame : .zero
+            if try reported(log).last == "card thread 1 hidden", approve.isHittable, button.minY < bar + 60 { break }
+            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let step: CGFloat = !approve.exists || button.minY < bar ? 30 : -30
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: step)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertEqual(try reported(log).last, "card thread 1 hidden", "only the button is left on the screen")
+        let before = try reported(log).count
+        approve.tap()
+        XCTAssertTrue(reports(log, before + 2), "the refused press, then the line")
+        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+        add(shot(app, "line back in view"))
     }
 
     @MainActor

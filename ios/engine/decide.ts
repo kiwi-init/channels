@@ -53,9 +53,14 @@ interface Showing {
   since: number;
 }
 
+interface Read {
+  on: ShownView;
+  from: number;
+}
+
 export class Showings {
   private readonly cards = new Map<string, Showing>();
-  private readonly read = new Map<number, ShownView>();
+  private readonly read = new Map<number, Read>();
 
   constructor(private readonly settleMs = SETTLE_MS) {}
 
@@ -69,14 +74,13 @@ export class Showings {
 
   check(state: ChannelState, task: Frozen<Task>, press: PressView): OnScreen | undefined {
     const now = shownOf(state, task);
-    const key = `${press.card}/${task.id}`;
-    const card = this.cards.get(key);
+    const card = this.cards.get(`${press.card}/${task.id}`);
     if (card) this.settle(card, press.at);
-    else this.cards.set(key, { task: task.id, on: press.on, since: press.at });
     const pressed = covers(press.on, now);
     const read = this.read.get(task.id);
-    if (task.state === "review" && pressed && (now.seen === null || covers(read, now))) return onScreen(state.numbered, task);
-    throw this.changed(state, task, now, pressed ? read : press.on, false);
+    const known = read !== undefined && covers(read.on, now) && read.from <= press.at;
+    if (task.state === "review" && pressed && (now.seen === null || known)) return onScreen(state.numbered, task);
+    throw this.changed(state, task, now, pressed ? read?.on : press.on, false);
   }
 
   gone(id: number): ChangedError {
@@ -94,6 +98,10 @@ export class Showings {
   }
 
   private settle({ task, on, since }: Showing, at: number): void {
-    if (at - since >= this.settleMs) this.read.set(task, on);
+    const from = since + this.settleMs;
+    if (at < from) return;
+    const read = this.read.get(task);
+    if (!read || !covers(read.on, on) || !covers(on, read.on)) this.read.set(task, { on, from });
+    else if (from < read.from) read.from = from;
   }
 }

@@ -10,6 +10,7 @@
         static func start(_ model: AppModel, _ engine: Engine) {
             guard var room = model.rooms.values.first else { return }
             var now = before
+            var fresh = UserDefaults.standard.bool(forKey: "reviewNew")
             func show(_ reviews: [ReviewView]) {
                 room.reviews = reviews
                 room.needs = []
@@ -23,6 +24,11 @@
                 guard let op = request["op"] as? String, ["card", "approve", "sendBack"].contains(op) else { throw EngineError.refused(Demo.refusal) }
                 note(request)
                 if op == "card" { return Data("null".utf8) }
+                if fresh {
+                    fresh = false
+                    let news = NewsView(kind: "new", name: nil, round: now.round, at: now.at)
+                    throw EngineError.changed(ChangedView(task: task, sent: false, news: [news], shown: now))
+                }
                 if now == before {
                     now = after
                     show([review()])

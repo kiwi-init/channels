@@ -63,14 +63,13 @@ struct NeedsScreen: View {
                     }
                 }
                 ForEach(room.reviews) { review in
-                    ReviewLine(review: review, room: room, open: open) { press in
-                        quick { try await model.approve(room.code, task: review.task, press: press) }
-                    }
+                    ReviewLine(review: review, room: room, open: open, run: quick).id(review.card("needs", room).place)
                 }
             }
         }
         .listStyle(.plain)
         .framesCards()
+        .covering(failed != nil)
         .scrollContentBackground(.hidden)
         .background(Tone.canvas)
         .overlay {
@@ -111,8 +110,9 @@ private struct ReviewLine: View {
     let review: ReviewView
     let room: RoomView
     let open: (Spot) -> Void
-    let approve: (PressView) -> Void
-    @State private var finger = Finger()
+    let run: @MainActor (@escaping () async throws -> Void) -> Void
+    @Environment(AppModel.self) private var model
+    @State private var sight = Sight()
 
     private var card: WatchedCard { review.card("needs", room) }
 
@@ -120,8 +120,11 @@ private struct ReviewLine: View {
         NavigationLink {
             ReviewDetail(review: review, room: room, open: open)
         } label: {
-            NeedsRow(face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at, card: card, shown: review.shown(room))
-                .finger(finger, on: card)
+            NeedsRow(
+                face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at,
+                shown: Shown(words: review.shown(room), card: card, sight: sight)
+            )
+            .pressed(sight, on: card)
         }
         .bare()
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -135,9 +138,15 @@ private struct ReviewLine: View {
     }
 
     private func press() {
-        let now = card.press
-        approve(PressView(card: now.card, on: finger.lift(now).on, at: now.at))
+        let press = sight.lift(card.press)
+        run { try await sight.decide(model) { try await model.approve(room.code, task: review.task, press: press) } }
     }
+}
+
+private struct Shown {
+    let words: String
+    let card: WatchedCard
+    let sight: Sight
 }
 
 private struct NeedsRow: View {
@@ -146,8 +155,7 @@ private struct NeedsRow: View {
     let kind: String
     let text: String
     let at: Double
-    var card: WatchedCard? = nil
-    var shown: String? = nil
+    var shown: Shown? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -166,8 +174,8 @@ private struct NeedsRow: View {
                         .fixedSize()
                 }
                 Text(text).type(.ui).foregroundStyle(Tone.ink).lineLimit(3)
-                if let card, let shown {
-                    Text(shown).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2).watched(card)
+                if let shown {
+                    Text(shown.words).type(.meta).foregroundStyle(Tone.ink3).fixedSize(horizontal: false, vertical: true).watched(shown.card, shown.sight)
                 }
             }
         }
@@ -347,7 +355,7 @@ private struct ReviewDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var doing = Doing()
-    @State private var finger = Finger()
+    @State private var sight = Sight()
 
     private var card: WatchedCard { review.card("detail", room) }
     private var key: String { "\(room.code)/\(review.task)" }
@@ -362,26 +370,26 @@ private struct ReviewDetail: View {
         Form {
             Section {
                 Text(review.title).type(.body, .semibold)
-                Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(card)
+                Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(card, sight).id(card.place)
             } header: {
                 Text([taskLabel(review.task), review.by.map { spoken("by \(room.display($0))") }].compactMap { $0 }.joined(separator: " · "))
             }
             Section {
                 Button("Approve") {
-                    let press = finger.lift(card.press)
-                    act($doing, dismiss) { try await model.approve(room.code, task: review.task, press: press) }
+                    let press = sight.lift(card.press)
+                    act($doing, dismiss) { try await sight.decide(model) { try await model.approve(room.code, task: review.task, press: press) } }
                 }
-                .finger(finger, on: card)
+                .pressed(sight, on: card)
                 .disabled(doing.busy)
             }
             Section {
                 TextField("What needs to change", text: why, axis: .vertical)
                 Button("Send Back", role: .destructive) {
                     guard let reason else { return }
-                    let down = finger.lift(card.press)
+                    let down = sight.lift(card.press)
                     act($doing, dismiss) { try await sendBack(reason, PressView(card: down.card, on: reason.on, at: down.at)) }
                 }
-                .finger(finger, on: card)
+                .pressed(sight, on: card)
                 .disabled(doing.busy || why.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
                 Text("Send back")
@@ -399,7 +407,7 @@ private struct ReviewDetail: View {
 
     private func sendBack(_ reason: Reason, _ press: PressView) async throws {
         do {
-            try await model.sendBack(room.code, task: review.task, why: reason.text, press: press)
+            try await sight.decide(model) { try await model.sendBack(room.code, task: review.task, why: reason.text, press: press) }
             model.reasons[key] = nil
         } catch EngineError.changed(let changed) {
             if let shown = changed.shown { model.reasons[key]?.on = shown }

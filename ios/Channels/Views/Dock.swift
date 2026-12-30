@@ -76,7 +76,7 @@ struct Dock: View {
     @State private var attached: [Attached] = []
     @State private var drafting: Spot?
     @State private var sent: (text: String, at: Date)?
-    @State private var finger = Finger()
+    @State private var sight = Sight()
 
     private var here: PlaceView? { room.placeView(spot.place) }
     private var sendingBack: ReviewView? { model.sendingBack[spot] }
@@ -213,7 +213,7 @@ struct Dock: View {
                     .foregroundStyle(Tone.ink2)
                     .lineLimit(1)
                 if let review {
-                    Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(review.card("dock", room))
+                    Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(review.card("dock", room), sight)
                 }
             }
             Spacer()
@@ -278,7 +278,7 @@ struct Dock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .finger(finger, on: sendingBack?.card("dock", room))
+        .pressed(sight, on: sendingBack?.card("dock", room))
         .disabled(!canSend)
         .transition(.scale.combined(with: .opacity))
         .accessibilityLabel("Send")
@@ -345,7 +345,7 @@ struct Dock: View {
             return
         }
         if let sendingBack {
-            sendBack(sendingBack, text, finger.lift(sendingBack.card("dock", room).press))
+            sendBack(sendingBack, text, sight.lift(sendingBack.card("dock", room).press))
             return
         }
         sending = true
@@ -391,7 +391,7 @@ struct Dock: View {
         let photos = attached
         Task {
             do {
-                try await model.sendBack(from.code, task: review.task, why: text, press: press)
+                try await sight.decide(model) { try await model.sendBack(from.code, task: review.task, why: text, press: press) }
                 model.keep(model.draft(from.code, from.place).without(text), from.code, from.place)
                 if drafting == from { draft = Draft(text: draft).without(text).text }
                 if model.sendingBack[from]?.task == review.task { model.sendingBack[from] = nil }

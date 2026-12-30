@@ -264,6 +264,7 @@ fun Dock(
                     setSendBack(still.copy(on = now, owner = owner))
                 }
                 view.buzz(Buzz.Fail)
+                if (e is ChangedException) watched?.refused(now)
             }
             sending = false
         }

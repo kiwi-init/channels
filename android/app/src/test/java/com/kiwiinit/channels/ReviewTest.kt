@@ -3,6 +3,7 @@ package com.kiwiinit.channels
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -44,6 +46,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -151,7 +154,8 @@ class ReviewTest {
         lateinit var model: AppModel
         model = numbered {
             asked += it
-            if ("press" in it && pressed(asked).size == 1) {
+            if ("press" in it && pressed(asked).size == 1) throw appeared()
+            if ("press" in it && pressed(asked).size == 2) {
                 model.rooms[DEV] = model.rooms.getValue(DEV).let { room -> room.copy(reviews = room.reviews.map { r -> r.copy(on = ShownView(90, 2, "b".repeat(40))) }) }
                 throw changed()
             }
@@ -165,12 +169,29 @@ class ReviewTest {
         }
         flip(locked)
         flip(away)
-        compose.onNodeWithText("Approve").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Approve").performClick()
-        compose.waitForIdle()
+        repeat(3) {
+            compose.onNodeWithText("Approve").performClick()
+            compose.waitForIdle()
+        }
         val steps = Json.parseToJsonElement(File("../../test/fixtures/phone-cards.json").readText()).jsonArray.map { it.jsonObject }
         assertEquals(steps.map { step(it, it["round"]) }, asked.filter { it.text("op") in setOf("card", "approve") }.take(steps.size).map { step(it, (it["press"]?.jsonObject ?: it)["on"]?.jsonObject?.get("round")) })
+    }
+
+    @Test
+    fun aRefusedPressBringsTheLineIntoView() {
+        val asked = mutableListOf<JsonObject>()
+        val model = numbered {
+            asked += it
+            if ("press" in it) throw appeared()
+        }
+        show { Box(Modifier.height(170.dp)) { NeedsList(model) {} } }
+        compose.onNodeWithText("Approve").performScrollTo()
+        compose.waitForIdle()
+        assertNotEquals("the line is not on the screen", "true", asked.lastOrNull()?.text("visible"))
+        compose.onNodeWithText("Approve").performClick()
+        compose.waitForIdle()
+        assertEquals("true", asked.last().text("visible"))
+        compose.onRoot().captureRoboImage("build/screens/review-line-back.png")
     }
 
     @Test
@@ -217,6 +238,12 @@ class ReviewTest {
         put("seen", if (round == 1) 41 else 90)
         put("round", round)
         put("at", commit.repeat(40))
+    }
+
+    private fun appeared(): ChangedException {
+        val now = ShownView(41, 1, "a".repeat(40))
+        val changed = ChangedView(543, sent = false, news = listOf(NewsView("new", name = "Android Builder", round = 1, at = now.at)), shown = now)
+        return ChangedException(changedWords(Words(RuntimeEnvironment.getApplication().resources), changed), changed)
     }
 
     private fun changed(): ChangedException {
