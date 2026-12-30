@@ -2369,6 +2369,63 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn what_was_asked_to_be_direct_never_goes_out_anywhere_else() {
+        use super::super::post::EscalateAsk;
+        use kiwi_core::send::SendOptions;
+        let mut r = private_room(0, 0).await;
+        r.serve(1, Value::Null).await;
+        let store = r.store("kiwi.db");
+        let mut s = r.session(&r.outside);
+        s.state(&store, 50_000).await.unwrap();
+        let to_wren = SendOptions {
+            to: Some(vec!["wren".into()]),
+            direct: Some("wren".into()),
+            ..SendOptions::default()
+        };
+        let lost = s.post_msg(&store, "KEEPSAFE", to_wren.clone()).await;
+        assert!(
+            lost.unwrap_err()
+                .text()
+                .contains("wouldn't go to your direct thread with wren")
+        );
+        let answer = SendOptions {
+            dm: true,
+            re: Some(vec![1]),
+            ..to_wren.clone()
+        };
+        let why = s.post_msg(&store, "KEEPSAFE", answer).await;
+        assert!(
+            why.unwrap_err()
+                .text()
+                .contains("#1 is in the main conversation")
+        );
+        let question = SendOptions {
+            dm: true,
+            esc: true,
+            ..to_wren.clone()
+        };
+        let why = s.post_msg(&store, "KEEPSAFE", question).await;
+        assert!(why.unwrap_err().text().contains("can't go with --dm"));
+        let ask = EscalateAsk {
+            direct: Some("wren".into()),
+            ..EscalateAsk::default()
+        };
+        let why = s.escalate(&store, "KEEPSAFE", None, ask).await;
+        assert!(why.unwrap_err().text().contains("can't go with --dm"));
+        let doc = super::super::doc_write::DocPlace {
+            key: "main".into(),
+            th: "x".into(),
+        };
+        let why = s.send_to_doc(&store, "KEEPSAFE", &doc, to_wren).await;
+        assert!(
+            why.unwrap_err()
+                .text()
+                .contains("never goes into a shared doc")
+        );
+        r.server.abort();
+    }
+
+    #[tokio::test]
     async fn an_old_cache_is_replaced_once_the_relay_replayed_everything() {
         for trimmed in [None, Some(50)] {
             let r = private_room(0, 100).await;

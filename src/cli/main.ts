@@ -78,6 +78,10 @@ async function main(): Promise<void> {
       process.exit(1);
     }
   }
+  if (cmd !== "send" && cmd !== "ask-human" && unexpectedOptions([]).includes("dm")) {
+    process.stderr.write(`kiwi: ${cmd} doesn't take --dm (only kiwi send does): nothing was sent\n`);
+    process.exit(1);
+  }
   const command = await commandFor(cmd);
   const renamed = Object.hasOwn(RENAMED, cmd) ? RENAMED[cmd] : undefined;
   if (command && cmd !== "relay") forgetSecretCopies();

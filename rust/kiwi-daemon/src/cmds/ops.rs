@@ -495,6 +495,7 @@ async fn invite(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         id: None,
         permission: None,
         handoff: None,
+        direct: None,
     };
     let escalated = s
         .escalate(&shared.store, &body, None, ask)
