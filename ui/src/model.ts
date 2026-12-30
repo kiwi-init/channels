@@ -985,7 +985,7 @@ export interface Actions {
   renewDevice(...ids: string[]): void
   startOver(): void
   cancelStartOver(id: string): void
-  enrollBegin(): void
+  enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
   closeChannel(code: string): void

@@ -20,3 +20,19 @@ export async function computerName(): Promise<string> {
     return nameFrom(undefined)
   }
 }
+
+export function startNaming(asked: { current: Promise<boolean> | null }, setName: (name: string) => Promise<boolean>, failed: () => void): () => void {
+  let live = true
+  const named = (asked.current ??= computerName().then(setName))
+  void named
+    .then((made) => {
+      if (live && !made) failed()
+    })
+    .catch(() => {
+      // Naming failed before the app could say why: the name form is the way forward.
+      if (live) failed()
+    })
+  return () => {
+    live = false
+  }
+}

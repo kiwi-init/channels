@@ -6,9 +6,10 @@ const realFetch = globalThis.fetch;
 let online = false;
 let asked = 0;
 globalThis.fetch = Object.assign(
-  async (): Promise<Response> => {
+  async (input: string | URL | Request): Promise<Response> => {
     asked++;
     if (!online) throw new TypeError("fetch failed");
+    if (new URL(String(input)).origin === "https://second.example") return Response.json({ githubSignIn: false });
     return Response.json({ githubClientId: "Iv1.test", githubSignIn: true });
   },
   { preconnect: realFetch.preconnect },
@@ -38,4 +39,16 @@ test("a relay that couldn't be asked once is asked again, not taken for one with
   expect(asked).toBe(before + 1);
   expect(await tokenForCreate()).toBe("ghu_kept");
   expect(asked).toBe(before + 1);
+});
+
+test("switching relays asks the new one what sign-in it takes instead of reusing the old answer", async () => {
+  const page = g.window as { kiwi: { relayUrl: string } };
+  const before = asked;
+  page.kiwi.relayUrl = "https://second.example";
+  try {
+    expect(await tokenForCreate()).toBeNull();
+    expect(asked).toBe(before + 1);
+  } finally {
+    page.kiwi.relayUrl = "https://relay.example";
+  }
 });

@@ -32,7 +32,7 @@ const page = Object.assign(new EventTarget(), {
 })
 Reflect.set(globalThis, "window", page)
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
-const { githubGate, useGithubSignIn } = await import("~/live/account")
+const { github, githubBusy, githubCode, githubGate, useGithubSignIn } = await import("~/live/account")
 
 afterAll(() => {
   Reflect.set(globalThis, "window", saved.window)
@@ -41,6 +41,9 @@ afterAll(() => {
 
 beforeEach(() => {
   asked = 0
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
   githubGate.set("unknown")
 })
 
@@ -108,6 +111,23 @@ describe("the sign-in gate at the start", () => {
     const app = await started()
     expect(app.shown()).toMatchObject({ stage: "sign-in" })
     expect(githubGate.get()).toBe("needed")
+    await app.close()
+  })
+
+  test("a lost sign-in asks for sign-in again and clears what belonged to the account", async () => {
+    answer = async () => ({ available: true, signIn: true, account: { login: "octocat", id: 1, at: 1 } })
+    github.set({ login: "octocat" })
+    githubCode.set({ code: "ABCD-1234", url: "https://github.com/login/device" })
+    githubBusy.set("something went wrong")
+    githubGate.set("signed-in")
+    const app = await started()
+    expect(app.shown()).toEqual({ stage: "signed-in", login: "octocat" })
+    await act(async () => void page.dispatchEvent(new Event("mc:sign-in-gone")))
+    expect(githubGate.get()).toBe("needed")
+    expect(github.get()).toBeNull()
+    expect(githubCode.get()).toBeNull()
+    expect(githubBusy.get()).toBeNull()
+    expect(app.shown()).toEqual({ stage: "sign-in", code: null, problem: null })
     await app.close()
   })
 })
