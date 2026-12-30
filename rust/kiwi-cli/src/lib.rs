@@ -220,6 +220,18 @@ pub fn run_as(name: &str, args: &[String], alone: &Alone) -> i32 {
     if params.path.as_slice() == ["me", "login"] && std::io::stdin().is_terminal() {
         params.args.insert("asks".into(), Value::Bool(true));
     }
+    if params.path.as_slice() == ["doctor"]
+        && flag(&params, "delete")
+        && !params.args.contains_key("shown")
+        && !params.json
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        return match delete_old_private(style, &params, alone) {
+            Ok(code) => code,
+            Err(e) => failed(Style::stderr(cli.global.no_color), false, &e),
+        };
+    }
     let json = params.json;
     let stream = params.stream;
     let listening = params.path.first().map(String::as_str) == Some("listen");
@@ -431,6 +443,8 @@ fn text_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+const NOT_KNOWN: &str = "no answer yet, so it isn't known whether they are deleted. Look again in a moment: kiwi doctor --old-private";
+const COMPACT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error> {
     if json {
@@ -445,6 +459,64 @@ fn ask_person(id: &str, question: &str, json: bool) -> Result<(), client::Error>
     let answer = login_answer(id, heard && says_yes(&said));
     client::Conn::open(Some(ANSWER_WAIT))?.call("cmd", &answer)?;
     Ok(())
+}
+
+fn flag(params: &CmdParams, name: &str) -> bool {
+    params.args.get(name).and_then(Value::as_bool) == Some(true)
+}
+
+fn doctor_answer(params: &CmdParams, alone: &Alone) -> Answer {
+    let body = match serde_json::to_value(params) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    match client::Conn::open(Some(COMPACT_WAIT)).and_then(|mut c| c.call("cmd", &body)) {
+        Err(client::Error::NoDaemon(_)) => (alone.cmd)(&client::home(), params),
+        other => other,
+    }
+}
+
+fn with_arg(params: &CmdParams, name: &str, v: Value) -> CmdParams {
+    let mut next = params.clone();
+    next.args.insert(name.into(), v);
+    next
+}
+
+fn delete_old_private(
+    style: Style,
+    params: &CmdParams,
+    alone: &Alone,
+) -> Result<i32, client::Error> {
+    let look = with_arg(params, "delete", Value::Bool(false));
+    let list = doctor_answer(&with_arg(&look, "asking", Value::Bool(true)), alone)?;
+    let data = list.get("data");
+    let copies = data.and_then(|d| d.get("copies")).and_then(Value::as_array);
+    let mark = data.and_then(|d| d.get("mark")).cloned();
+    print_reply(style, false, &list);
+    let (Some(copies), Some(mark)) = (copies, mark) else {
+        eprintln!("the running daemon is older than this command: restart it, then try again");
+        return Ok(1);
+    };
+    if data.and_then(|d| text_of(d, "cleanup")) == Some("later") {
+        return Ok(1);
+    }
+    if copies.is_empty() {
+        return Ok(0);
+    }
+    print!("Delete them for good? This can't be undone, and can take a moment. [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut said = String::new();
+    if std::io::stdin().read_line(&mut said).is_err() || !says_yes(&said) {
+        println!("nothing was deleted");
+        return Ok(0);
+    }
+    match doctor_answer(&with_arg(params, "shown", mark), alone) {
+        Err(client::Error::Timeout | client::Error::Io(_)) => {
+            eprintln!("{NOT_KNOWN}");
+            Ok(1)
+        }
+        gone => Ok(print_reply(style, false, &gone?)),
+    }
 }
 
 fn says_yes(line: &str) -> bool {
@@ -887,6 +959,7 @@ mod tests {
         }
         for line in [
             "doctor",
+            "doctor --old-private --delete",
             "setup",
             "cleanup --quiet",
             "hooks",
@@ -897,6 +970,14 @@ mod tests {
         }
         assert_eq!(of("daemon"), Missing::Tell);
         assert_eq!(of("daemon stop"), Missing::Stopped);
+    }
+
+    #[test]
+    fn quiet_never_deletes() {
+        let parses = |line: &str| tree::Cli::try_parse_from(line.split_whitespace()).is_ok();
+        assert!(parses("kiwi doctor --old-private --quiet"));
+        assert!(parses("kiwi doctor --old-private --delete"));
+        assert!(!parses("kiwi doctor --old-private --delete --quiet"));
     }
 
     #[test]

@@ -255,6 +255,20 @@ pub(crate) fn caller_pid(env: &Env) -> Option<u32> {
     var(env, &["CHANNELS_CALLER_PID", "KIWI_CALLER_PID"]).and_then(|p| p.parse().ok())
 }
 
+pub(crate) fn by_agent(c: &CmdParams) -> bool {
+    let env = env_of(c);
+    let system = procs::System;
+    let tree = Tree {
+        procs: &system,
+        pid: caller_pid(&env),
+    };
+    let host = here::hostname();
+    let who = here::here(&env, &tree, &host);
+    var(&env, &["KIWI_SEAT_TOKEN", "CHANNELS_SEAT_TOKEN"]).is_some()
+        || who.harness.is_some()
+        || detect_harness(&env, &who, &host).is_some()
+}
+
 /// context.ts declaredHere: `--harness deepcode|mcode` names it, else `here()`.
 pub(crate) fn declared_here(given: Option<&str>, env: &Env, tree: &Tree, host: &str) -> Here {
     match given.map(|h| h.trim().to_lowercase()).as_deref() {

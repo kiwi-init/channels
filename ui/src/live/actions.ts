@@ -23,7 +23,7 @@ import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
 import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
+import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, deleteOldPrivate, oldPrivate, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
@@ -455,6 +455,8 @@ export function makeActions(): Actions {
     deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,
     checkComputer,
+    oldPrivate,
+    deleteOldPrivate,
     bringAgentsBack,
     backChoices,
     bringPickedBack,

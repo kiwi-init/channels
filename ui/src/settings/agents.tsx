@@ -13,6 +13,7 @@ import { RoleFace } from "~/kit/role-face"
 import type { Finding, Harness, ThisComputer } from "~/model"
 import { useApp, useGo } from "~/nav"
 import { backRow } from "~/settings/back-row"
+import { OldPrivateConfirm, oldPrivateRow, useOldPrivate } from "~/settings/old-private"
 import { Personalities } from "~/settings/personalities"
 import { acts, esc, field, fine, join, row, say, Sheet, toggle, words, type Acts } from "~/settings/sheet"
 import type { Held } from "~/v2/held"
@@ -120,6 +121,7 @@ export function AgentsPage() {
   const held = useSettingsHeld()
   const heldById = new Map<string, Held>(held.map((h) => [h.id, h]))
   const [check, setCheck] = useState<Check>("idle")
+  const old = useOldPrivate()
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
   const [flashed, setFlashed] = useState<ReadonlySet<string>>(() => new Set())
   const { computer, actions } = app
@@ -227,6 +229,7 @@ export function AgentsPage() {
       ? [
           checkRow(check, a, run),
           backRow(computer.run, a, bring),
+          oldPrivateRow(old, a),
           computer.contextLine === null
             ? ""
             : toggle(
@@ -272,5 +275,10 @@ export function AgentsPage() {
     return undefined
   }
 
-  return <Sheet md={md} seal={a.seal} field={fields} mark={mark} />
+  return (
+    <>
+      <Sheet md={md} seal={a.seal} field={fields} mark={mark} />
+      <OldPrivateConfirm old={old} />
+    </>
+  )
 }

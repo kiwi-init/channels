@@ -8,9 +8,10 @@ use crate::store::{Result, Store};
 use kiwi_core::wire::Message;
 use kiwi_proto::halves;
 use rusqlite::{Connection, Error, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn seq_of(m: &Value) -> Option<i64> {
     m.get("seq").and_then(Value::as_i64)
@@ -19,6 +20,8 @@ fn seq_of(m: &Value) -> Option<i64> {
 const ASIDE: &str = "log-aside";
 const UNOPENED: &str = "log-unopened";
 const SKIPPED: &str = "log-skipped";
+const GOING: &str = "log-aside-going";
+const GOING_FILES: &str = "files";
 
 fn is_private(m: &Value) -> bool {
     m.get("sealed").is_some()
@@ -36,9 +39,9 @@ fn holds_private(log: &[Value], base: Option<&Value>) -> bool {
             .is_some_and(|s| !s.is_empty())
 }
 
-fn files_hold_private(files: &BTreeMap<String, String>) -> bool {
-    let log = files.get("").map(|t| parse_log(t)).unwrap_or_default();
-    let base = files.get(".base").and_then(|t| halves::parse(t));
+fn files_hold_private<'a>(text: impl Fn(&str) -> Option<&'a str>) -> bool {
+    let log = text("").map(parse_log).unwrap_or_default();
+    let base = text(".base").and_then(halves::parse);
     holds_private(&log, base.as_ref())
 }
 
@@ -55,6 +58,28 @@ fn parse_log(text: &str) -> Vec<Value> {
     by_seq.into_values().collect()
 }
 
+fn is_aside(end: &str) -> bool {
+    let Some(n) = end
+        .strip_prefix(".base")
+        .unwrap_or(end)
+        .strip_prefix(".aside")
+    else {
+        return false;
+    };
+    n.is_empty()
+        || n.strip_prefix('.')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_history(end: &str) -> bool {
+    matches!(end, "" | ".base")
+}
+
+fn sha(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    kiwi_proto::b64url(&sha2::Sha256::digest(bytes))
+}
+
 fn left_in_files(home: &Path, room: &str) -> BTreeMap<String, String> {
     let dir = home.join("cache");
     let name = format!("{room}.jsonl");
@@ -64,9 +89,7 @@ fn left_in_files(home: &Path, room: &str) -> BTreeMap<String, String> {
         .flatten()
         .filter_map(|f| {
             let end = f.file_name().to_str()?.strip_prefix(&name)?.to_string();
-            let kept = matches!(end.as_str(), "" | ".base")
-                || end.starts_with(".aside")
-                || end.starts_with(".base.aside");
+            let kept = is_history(&end) || is_aside(&end);
             let text = kept.then(|| std::fs::read_to_string(f.path()).ok())??;
             Some((end, text))
         })
@@ -503,7 +526,583 @@ impl Saved {
     }
 }
 
+pub struct SetAside {
+    pub room: String,
+    pub messages: usize,
+    pub whole: Option<usize>,
+    pub first: Option<i64>,
+    pub last: Option<i64>,
+}
+
+pub struct Copies {
+    pub rooms: Vec<SetAside>,
+    pub mark: String,
+    pub cleanup: Cleanup,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cleanup {
+    Finished,
+    Later,
+    CutOff,
+}
+
+#[derive(PartialEq, Debug)]
+pub enum Gone {
+    Changed,
+    Busy,
+    Unfinished,
+    Deleted { left: bool },
+}
+
+#[derive(Serialize)]
+struct AsideFile {
+    sha: String,
+    #[serde(skip)]
+    text: String,
+}
+
+type RoomFiles = BTreeMap<String, AsideFile>;
+type RoomCopies = BTreeMap<String, (Option<String>, RoomFiles)>;
+
+fn names_in_cache(home: &Path) -> std::io::Result<Vec<String>> {
+    let dir = match std::fs::read_dir(home.join("cache")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        other => other?,
+    };
+    let names: std::io::Result<Vec<_>> = dir.map(|f| Ok(f?.file_name())).collect();
+    Ok(names?
+        .into_iter()
+        .filter_map(|n| n.into_string().ok())
+        .collect())
+}
+
+fn as_copy(name: &str) -> Option<(&str, &str)> {
+    name.split_once(".jsonl")
+        .filter(|(_, end)| is_history(end) || is_aside(end))
+}
+
+fn history_room(name: &str) -> Option<&str> {
+    let (room, end) = as_copy(name)?;
+    is_history(end).then_some(room)
+}
+
+fn rooms_here(home: &Path) -> Option<BTreeSet<String>> {
+    let text = std::fs::read(crate::hooks::config::config_path(home)).ok()?;
+    let cfg: Value = serde_json::from_slice(&text).ok()?;
+    let channels = cfg.get("channels")?.as_object()?;
+    channels
+        .values()
+        .map(|ch| {
+            let room = ch.get("roomId")?.as_str()?;
+            (!room.is_empty()).then(|| room.to_string())
+        })
+        .collect()
+}
+
+fn seat_here(home: &Path, room: &str) -> bool {
+    match std::fs::read_dir(crate::session::people::identity_dir(home, room)) {
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        Ok(mut keys) => {
+            keys.any(|k| k.map_or(true, |k| k.path().extension().is_some_and(|e| e == "json")))
+        }
+    }
+}
+
+fn has_left(home: &Path) -> impl Fn(&str) -> bool {
+    let (home, here) = (home.to_owned(), rooms_here(home));
+    move |room| here.as_ref().is_some_and(|here| !here.contains(room)) && !seat_here(&home, room)
+}
+
+fn copy_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let names = names_in_cache(home)?;
+    Ok(names
+        .iter()
+        .filter(|name| !name.starts_with(TAKEN))
+        .filter_map(|name| as_copy(name))
+        .map(|(room, end)| (room.to_string(), end.to_string()))
+        .collect())
+}
+
+fn taken_names(home: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let names = names_in_cache(home)?;
+    Ok(names
+        .iter()
+        .filter_map(|name| name.strip_prefix(TAKEN)?.split_once('-'))
+        .filter(|(_, name)| as_copy(name).is_some())
+        .map(|(id, name)| (id.to_string(), name.to_string()))
+        .collect())
+}
+
+fn io_failed(e: std::io::Error) -> Error {
+    Error::ToSqlConversionFailure(Box::new(e))
+}
+
+const TAKEN: &str = "deleting-";
+
+fn taken_path(cache: &Path, id: &str, name: &str) -> PathBuf {
+    cache.join(format!("{TAKEN}{id}-{name}"))
+}
+
+fn put_back(cache: &Path, id: &str, name: &str) -> std::io::Result<()> {
+    give_name(&taken_path(cache, id, name), cache, copy_names_for(name))
+}
+
+fn copy_names_for(name: &str) -> impl Iterator<Item = String> {
+    let first = match history_room(name) {
+        Some(_) => format!("{name}.aside"),
+        None => name.to_string(),
+    };
+    let stem = match first.rsplit_once('.') {
+        Some((stem, n)) if n.bytes().all(|b| b.is_ascii_digit()) => stem.to_string(),
+        _ => first.clone(),
+    };
+    std::iter::once(first).chain((1..).map(move |n| format!("{stem}.{n}")))
+}
+
+fn give_name(
+    taken: &Path,
+    cache: &Path,
+    names: impl Iterator<Item = String>,
+) -> std::io::Result<()> {
+    for name in names {
+        let to = cache.join(name);
+        match std::fs::hard_link(taken, &to) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !same_file(taken, &to)? {
+                    continue;
+                }
+            }
+            linked => linked?,
+        }
+        step("linked");
+        return std::fs::remove_file(taken);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let is = |p: &Path| std::fs::symlink_metadata(p).map(|m| (m.dev(), m.ino()));
+    Ok(is(a)? == is(b)?)
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    Ok(std::fs::read(a)? == std::fs::read(b)?)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Job {
+    id: String,
+    claimed: bool,
+    files: BTreeMap<String, String>,
+}
+
+impl Job {
+    fn new(files: BTreeMap<String, String>) -> Job {
+        let nonce = kiwi_proto::enroll::new_nonce();
+        Job {
+            id: nonce
+                .chars()
+                .filter(char::is_ascii_alphanumeric)
+                .take(16)
+                .collect(),
+            claimed: false,
+            files,
+        }
+    }
+
+    fn claim(&self, home: &Path) -> std::io::Result<()> {
+        crate::hooks::config::with_lock(&home.join("config.lock"), || self.take(home))
+            .map_err(std::io::Error::other)?
+    }
+
+    fn take(&self, home: &Path) -> std::io::Result<()> {
+        let (cache, left) = (&home.join("cache"), has_left(home));
+        for (name, is) in &self.files {
+            let taken = taken_path(cache, &self.id, name);
+            if taken.try_exists()? {
+                continue;
+            }
+            let here = cache.join(name);
+            match std::fs::read(&here) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+                Ok(bytes) if sha(&bytes) != *is => continue,
+                Ok(_) => step("compared"),
+            }
+            if history_room(name).is_some_and(|room| !left(room)) {
+                continue;
+            }
+            std::fs::rename(&here, &taken)?;
+            step("taken");
+        }
+        let histories = || {
+            self.files
+                .keys()
+                .filter_map(|n| Some((n, history_room(n)?)))
+        };
+        let in_use: BTreeSet<&str> = histories().map(|(_, r)| r).filter(|r| !left(r)).collect();
+        for (name, _) in histories().filter(|(_, room)| in_use.contains(room)) {
+            let taken = taken_path(cache, &self.id, name);
+            if !taken.try_exists()? {
+                continue;
+            }
+            let names = std::iter::once(name.clone()).chain(copy_names_for(name));
+            give_name(&taken, cache, names)?;
+        }
+        Ok(())
+    }
+
+    fn remove(&self, cache: &Path) -> std::io::Result<()> {
+        for (name, is) in &self.files {
+            let taken = taken_path(cache, &self.id, name);
+            match std::fs::read(&taken) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+                Ok(bytes) if sha(&bytes) == *is => std::fs::remove_file(&taken)?,
+                Ok(_) => put_back(cache, &self.id, name)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn waits_for(&self, cache: &Path, name: &str, is: &str) -> bool {
+        !self.claimed
+            && self.files.get(name).is_some_and(|listed| listed == is)
+            && !taken_path(cache, &self.id, name).exists()
+    }
+}
+
+enum Going {
+    Nothing,
+    Unfinished(Job),
+    Unreadable(String),
+}
+
+fn read_going(db: &Connection) -> Result<Going> {
+    let kept: Option<String> = db
+        .query_row(
+            "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+            params![GOING, GOING_FILES],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match kept {
+        None => Going::Nothing,
+        Some(note) => match serde_json::from_str(&note) {
+            Ok(job) => Going::Unfinished(job),
+            Err(_) => Going::Unreadable(note),
+        },
+    })
+}
+
+fn note_going(db: &Connection, job: &Job) -> Result<String> {
+    let note = json!(job).to_string();
+    db.execute(
+        "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+        params![GOING, GOING_FILES, note, crate::store::now_ms()],
+    )?;
+    Ok(note)
+}
+
+fn clear_going(db: &Connection, note: &str) -> Result<bool> {
+    let cleared = db.execute(
+        "DELETE FROM docs WHERE ns = ?1 AND key = ?2 AND value = ?3",
+        params![GOING, GOING_FILES, note],
+    )?;
+    Ok(cleared == 1)
+}
+
+fn cleaned(db: &mut Connection, home: &Path) -> Result<Cleanup> {
+    let cache = home.join("cache");
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let going = read_going(&tx)?;
+    let mut finished = true;
+    for (id, name) in taken_names(home).map_err(io_failed)? {
+        let noted = matches!(&going, Going::Unfinished(job)
+            if job.id == id && job.files.contains_key(&name));
+        if !noted {
+            finished &= put_back(&cache, &id, &name).is_ok();
+        }
+    }
+    let (note, job) = match going {
+        Going::Nothing if finished => return Ok(Cleanup::Finished),
+        Going::Nothing => return Ok(Cleanup::Later),
+        Going::Unreadable(_) if !finished => return Ok(Cleanup::Later),
+        Going::Unreadable(_) if !copies_in(&tx, home)?.is_empty() => return Ok(Cleanup::CutOff),
+        Going::Unreadable(note) => (note, None),
+        Going::Unfinished(mut job) => {
+            job.claimed = job.claimed || job.claim(home).is_ok();
+            (note_going(&tx, &job)?, Some(job))
+        }
+    };
+    tx.commit()?;
+    step("claimed");
+    if let Some(job) = &job {
+        finished &= job.claimed && job.remove(&cache).is_ok();
+    }
+    step("removed");
+    #[cfg(unix)]
+    if cache.exists() {
+        finished &= std::fs::File::open(&cache)
+            .and_then(|dir| dir.sync_all())
+            .is_ok();
+    }
+    db.execute_batch("VACUUM")?;
+    step("compacted");
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    step("emptied");
+    if !finished || busy != 0 || !clear_going(db, &note)? {
+        return Ok(Cleanup::Later);
+    }
+    step("cleared");
+    Ok(Cleanup::Finished)
+}
+
+const RETRY: std::time::Duration = match cfg!(test) {
+    true => std::time::Duration::from_millis(50),
+    false => std::time::Duration::from_secs(60),
+};
+const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
+
+struct Alone(#[cfg_attr(windows, allow(dead_code))] std::fs::File);
+
+#[cfg(unix)]
+impl Drop for Alone {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+fn cleaning_alone(home: &Path) -> std::io::Result<Option<Alone>> {
+    Ok(kiwi_ipc::try_exclusive(&home.join("cleanup.lock"))?.map(Alone))
+}
+
+#[cfg(not(test))]
+fn step(_: &str) {}
+
+#[cfg(test)]
+fn step(name: &str) {
+    let asked = |what: &str| std::env::var(what).is_ok_and(|at| at == name);
+    if asked("CLEANUP_STOP_AFTER") {
+        std::process::exit(7);
+    }
+    if asked("CLEANUP_PAUSE_AFTER")
+        && let Some(home) = std::env::var_os("CLEANUP_CHILD").map(PathBuf::from)
+    {
+        std::fs::write(home.join("paused"), "").unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !home.join("go").exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+fn copies_in(db: &Connection, home: &Path) -> Result<RoomCopies> {
+    let mut rooms = RoomCopies::new();
+    let mut st = db.prepare_cached("SELECT key, value FROM docs WHERE ns = ?1 ORDER BY key")?;
+    let mut rows = st.query(params![ASIDE])?;
+    while let Some(r) = rows.next()? {
+        rooms.entry(r.get(0)?).or_default().0 = Some(r.get(1)?);
+    }
+    let cache = home.join("cache");
+    let job = match read_going(db)? {
+        Going::Unfinished(job) => Some(job),
+        Going::Nothing | Going::Unreadable(_) => None,
+    };
+    let names = copy_names(home).map_err(io_failed)?;
+    let left = has_left(home);
+    for (room, end) in names {
+        if is_history(&end) && !left(&room) {
+            continue;
+        }
+        let name = format!("{room}.jsonl{end}");
+        let bytes = std::fs::read(cache.join(&name)).map_err(io_failed)?;
+        let file = AsideFile {
+            sha: sha(&bytes),
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        };
+        if job
+            .as_ref()
+            .is_some_and(|j| j.waits_for(&cache, &name, &file.sha))
+        {
+            continue;
+        }
+        rooms.entry(room).or_default().1.insert(end, file);
+    }
+    rooms.retain(|_, (kept, files)| {
+        if !files_hold_private(|end| files.get(end).map(|f| f.text.as_str())) {
+            files.retain(|end, _| !is_history(end));
+        }
+        kept.is_some() || !files.is_empty()
+    });
+    Ok(rooms)
+}
+
+fn mark_of(rooms: &RoomCopies) -> String {
+    sha(&serde_json::to_vec(rooms).unwrap_or_default())
+}
+
+fn files_messages<'a>(files: impl Iterator<Item = (&'a String, &'a str)>) -> Vec<Value> {
+    files
+        .filter(|(end, _)| !end.starts_with(".base"))
+        .flat_map(|(_, text)| parse_log(text))
+        .collect()
+}
+
+fn described(room: String, (kept, files): (Option<String>, RoomFiles)) -> SetAside {
+    let mut all = files_messages(files.iter().map(|(end, f)| (end, f.text.as_str())));
+    let copies: Vec<Value> = kept
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    for copy in &copies {
+        let log = copy.get("log").and_then(Value::as_array);
+        all.extend(log.into_iter().flatten().cloned());
+        let files = copy.get("files").and_then(Value::as_object);
+        all.extend(files_messages(
+            files
+                .into_iter()
+                .flatten()
+                .filter_map(|(end, text)| Some((end, text.as_str()?))),
+        ));
+    }
+    let times = |m: &Value| Some((seq_of(m)?, relay_time(m).map(|t| t as i64)));
+    let private: BTreeMap<i64, Option<i64>> = all
+        .iter()
+        .filter(|m| m.get("sealed").is_some() || is_letter(m))
+        .filter_map(times)
+        .collect();
+    let whole: Option<BTreeMap<i64, Option<i64>>> = files
+        .keys()
+        .any(|end| is_history(end))
+        .then(|| all.iter().filter_map(times).collect());
+    let goes = whole.as_ref().unwrap_or(&private);
+    SetAside {
+        room,
+        messages: private.len(),
+        whole: whole.as_ref().map(BTreeMap::len),
+        first: goes.values().flatten().min().copied(),
+        last: goes.values().flatten().max().copied(),
+    }
+}
+
+fn is_letter(m: &Value) -> bool {
+    m.pointer("/ev/op").and_then(Value::as_str) == Some("room.msg")
+}
+
 impl Store {
+    pub fn copies(&self, home: &Path) -> std::result::Result<Copies, String> {
+        let cleanup = self.finish_deleting(home).unwrap_or(Cleanup::Later);
+        let rooms = self
+            .with(|db| copies_in(db, home))
+            .map_err(|e| e.to_string())?;
+        Ok(Copies {
+            cleanup,
+            mark: mark_of(&rooms),
+            rooms: rooms
+                .into_iter()
+                .map(|(r, kept)| described(r, kept))
+                .collect(),
+        })
+    }
+
+    pub fn delete_copies(&self, home: &Path, shown: &str) -> std::result::Result<Gone, String> {
+        let Some(_alone) = cleaning_alone(home).map_err(|e| e.to_string())? else {
+            return Ok(Gone::Busy);
+        };
+        let refused = self
+            .with(|db| {
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                match read_going(&tx)? {
+                    Going::Unfinished(_) => return Ok(Some(Gone::Busy)),
+                    Going::Unreadable(_) if !taken_names(home).map_err(io_failed)?.is_empty() => {
+                        return Ok(Some(Gone::Changed));
+                    }
+                    Going::Nothing | Going::Unreadable(_) => {}
+                }
+                let rooms = copies_in(&tx, home)?;
+                if mark_of(&rooms) != shown {
+                    return Ok(Some(Gone::Changed));
+                }
+                let files = rooms
+                    .into_iter()
+                    .flat_map(|(room, (_, files))| {
+                        files
+                            .into_iter()
+                            .map(move |(end, file)| (format!("{room}.jsonl{end}"), file.sha))
+                    })
+                    .collect();
+                note_going(&tx, &Job::new(files))?;
+                tx.execute("DELETE FROM docs WHERE ns = ?1", params![ASIDE])?;
+                tx.commit()?;
+                Ok(None)
+            })
+            .map_err(|e| e.to_string())?;
+        if let Some(refused) = refused {
+            return Ok(refused);
+        }
+        step("noted");
+        if !self.work_off(home).is_ok_and(|c| c == Cleanup::Finished) {
+            return Ok(Gone::Unfinished);
+        }
+        let left = self
+            .with(|db| copies_in(db, home))
+            .map_or(true, |rooms| !rooms.is_empty());
+        Ok(Gone::Deleted { left })
+    }
+
+    pub fn finish_deleting(&self, home: &Path) -> Result<Cleanup> {
+        let noted = self.with(|db| Ok(!matches!(read_going(db)?, Going::Nothing)))?;
+        if !noted && taken_names(home).map_err(io_failed)?.is_empty() {
+            return Ok(Cleanup::Finished);
+        }
+        match cleaning_alone(home).map_err(io_failed)? {
+            Some(_alone) => self.work_off(home),
+            None => Ok(Cleanup::Later),
+        }
+    }
+
+    pub fn keep_cleaning(&self, home: &Path, first: std::time::Duration) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.cleaning.swap(true, SeqCst) {
+            return;
+        }
+        let (store, home) = (self.clone(), home.to_owned());
+        std::thread::spawn(move || {
+            let waits = || store.finish_deleting(&home).unwrap_or(Cleanup::Later) == Cleanup::Later;
+            let mut wait = first;
+            loop {
+                std::thread::sleep(wait);
+                if waits() {
+                    crate::log("cleaning up after deleted private messages isn't finished yet");
+                    wait = (wait * 2).clamp(RETRY, RETRY_MAX);
+                    continue;
+                }
+                store.cleaning.store(false, SeqCst);
+                if !waits() || store.cleaning.swap(true, SeqCst) {
+                    return;
+                }
+                wait = RETRY;
+            }
+        });
+    }
+
+    pub fn clean_again(&self, home: &Path) {
+        self.keep_cleaning(home, RETRY);
+    }
+
+    fn work_off(&self, home: &Path) -> Result<Cleanup> {
+        self.with(|db| {
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let done = cleaned(db, home);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            done
+        })
+    }
+
     fn imported(&self, what: &str) -> Result<bool> {
         let k = format!("imported:{what}");
         if self.meta(&k)?.is_some() {
@@ -516,13 +1115,27 @@ impl Store {
     pub fn log_load(&self, home: &Path, room: &str) -> Result<Loaded> {
         self.import_cache(home, room)?;
         let first = !self.imported(&format!("log-form:{room}"))?;
-        let files = match first {
-            true => left_in_files(home, room),
-            false => BTreeMap::new(),
-        };
-        let moves = files.keys().any(|end| end.contains(".aside")) || files_hold_private(&files);
-        let loaded = self.with(|db| {
+        self.with(|db| {
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut files = match first {
+                true => left_in_files(home, room),
+                false => BTreeMap::new(),
+            };
+            if !files.is_empty() {
+                match read_going(&tx)? {
+                    Going::Nothing => {}
+                    Going::Unreadable(_) => files.retain(|end, _| !is_aside(end)),
+                    Going::Unfinished(job) => {
+                        let cache = home.join("cache");
+                        files.retain(|end, text| {
+                            let (name, is) = (format!("{room}.jsonl{end}"), sha(text.as_bytes()));
+                            is_history(end) || !job.waits_for(&cache, &name, &is)
+                        });
+                    }
+                }
+            }
+            let moves = files.keys().any(|end| is_aside(end))
+                || files_hold_private(|end| files.get(end).map(String::as_str));
             let mut saved = Saved::read(&tx, room)?;
             let unopened = match read_unopened(&tx, room) {
                 Err(Error::FromSqlConversionFailure(..)) => None,
@@ -553,6 +1166,9 @@ impl Store {
             if trusted.is_none() {
                 self.throws_away(room);
             }
+            if moves {
+                remove_unchanged(home, room, &files);
+            }
             Ok(Loaded {
                 aside: !saved.copies.is_empty(),
                 log: saved.log,
@@ -560,11 +1176,7 @@ impl Store {
                 unopened: trusted.unwrap_or_default(),
                 history: self.history(room),
             })
-        })?;
-        if moves {
-            remove_unchanged(home, room, &files);
-        }
-        Ok(loaded)
+        })
     }
 
     pub fn log_change(&self, room: &str, change: Change) -> Result<bool> {
@@ -691,14 +1303,12 @@ impl Store {
             Ok(!saved.copies.is_empty())
         })?;
         let mut files = left_in_files(home, room);
-        let backups = files.len();
-        files.retain(|end, _| !end.contains(".aside"));
-        let backups = backups > files.len();
-        let files_kept = files_hold_private(&files);
-        if !files_kept {
+        files.retain(|end, _| !is_aside(end));
+        if !files_hold_private(|end| files.get(end).map(String::as_str)) {
             remove_unchanged(home, room, &files);
         }
-        Ok(aside || kept || files_kept || backups)
+        let listed = self.with(|db| copies_in(db, home))?;
+        Ok(aside || kept || listed.contains_key(room))
     }
 
     pub fn log_aside(&self, room: &str) -> Result<bool> {
@@ -1306,6 +1916,73 @@ mod tests {
                 "only copy"
             );
         }
+    }
+
+    #[test]
+    fn only_the_very_note_that_was_worked_through_is_cleared() {
+        let s = Store::memory().unwrap();
+        let first = s
+            .with(|db| note_going(db, &Job::new(BTreeMap::new())))
+            .unwrap();
+        let second = s
+            .with(|db| note_going(db, &Job::new(BTreeMap::new())))
+            .unwrap();
+        assert!(!s.with(|db| clear_going(db, &first)).unwrap());
+        assert!(s.with(|db| clear_going(db, &second)).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cleanup_that_is_over_holds_no_lock_even_if_a_child_got_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let alone = cleaning_alone(home.path()).unwrap().unwrap();
+        let inherited = alone.0.try_clone().unwrap();
+        assert!(cleaning_alone(home.path()).unwrap().is_none());
+        drop(alone);
+        assert!(cleaning_alone(home.path()).unwrap().is_some());
+        drop(inherited);
+    }
+
+    #[test]
+    fn leaving_points_to_the_list_only_when_it_shows_something() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let s = Store::memory().unwrap();
+        s.log_load(home.path(), "R").unwrap();
+        let active = json!({"seq": 1, "ts": 1, "body": "hi", "sealed": {"room": "r", "n": 1}});
+        std::fs::write(cache.join("R.jsonl"), active.to_string()).unwrap();
+        let config = home.path().join("config.json");
+        let here = [
+            None,
+            Some(r#"{"channels": {"garden": {"roomId": "R"}}}"#),
+            Some(r#"{"channels": {"garden": {}}}"#),
+            Some(r#"{"channels": {"garden": {"roomId": ""}}}"#),
+            Some("{"),
+            Some("{}"),
+        ];
+        for here in here {
+            if let Some(text) = here {
+                std::fs::write(&config, text).unwrap();
+            }
+            assert!(!s.log_forget(home.path(), "R").unwrap(), "{here:?}");
+            assert!(s.copies(home.path()).unwrap().rooms.is_empty(), "{here:?}");
+            assert!(cache.join("R.jsonl").exists(), "{here:?}");
+        }
+        std::fs::write(&config, r#"{"channels": {}}"#).unwrap();
+        let keys = crate::session::people::identity_dir(home.path(), "R");
+        std::fs::create_dir_all(&keys).unwrap();
+        std::fs::write(keys.join("ash.json"), "torn").unwrap();
+        assert!(!s.log_forget(home.path(), "R").unwrap());
+        assert!(s.copies(home.path()).unwrap().rooms.is_empty());
+        std::fs::remove_file(keys.join("ash.json")).unwrap();
+        assert!(s.log_forget(home.path(), "R").unwrap());
+        assert_eq!(s.copies(home.path()).unwrap().rooms.len(), 1);
+        std::fs::remove_file(cache.join("R.jsonl")).unwrap();
+        assert!(!s.log_forget(home.path(), "R").unwrap());
+        std::fs::write(cache.join("R.jsonl.aside"), [0xff]).unwrap();
+        assert!(s.log_forget(home.path(), "R").unwrap());
+        assert_eq!(s.copies(home.path()).unwrap().rooms.len(), 1);
     }
 
     #[test]
