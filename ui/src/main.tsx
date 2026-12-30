@@ -42,6 +42,7 @@ const demo = params.has("demo") || params.has("shot") || import.meta.env.VITE_KI
 
 if (hasBridge() && /Mac/.test(navigator.platform)) document.documentElement.dataset.shell = "mac"
 else if (hasBridge() && /Linux/.test(navigator.platform)) document.documentElement.dataset.shell = "linux"
+else if (hasBridge() && /Win/.test(navigator.platform)) document.documentElement.dataset.shell = "windows"
 if (hasBridge()) markWindowManager(location.search, document.documentElement)
 
 function LiveApp() {
