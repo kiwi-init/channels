@@ -14,41 +14,49 @@ function leadOnlyAt(state: ChannelState, messages: readonly Wire[]): (seq: numbe
   return (seq) => turns.findLast((turn) => turn.seq < seq)?.on ?? before
 }
 
-type LeadChange = { seq: number; who: string } & ({ by: "role"; leads: boolean } | { by: "persona"; leads: boolean; led: boolean } | { by: "duty" })
+type LeadChange = { seq: number; who: string } & ({ by: "role" | "gone"; leads: boolean } | { by: "persona"; leads: boolean; led: boolean } | { by: "duty"; from: number })
+type Duty = Extract<LeadChange, { by: "duty" }>
 
 function leadChange(m: Wire): LeadChange | undefined {
   const ev = m.ev
   if (ev?.op === "role.set") return { seq: m.seq, who: ev.member, by: "role", leads: isLeadRole(ev.role ?? undefined) }
-  if (ev?.op === "scope.set" && ev.lead !== undefined) return { seq: m.seq, who: ev.member, by: "persona", leads: ev.lead, led: !!ev.wasLead }
-  return ev?.op === "lead.duty" ? { seq: m.seq, who: ev.to, by: "duty" } : undefined
+  if (ev?.op === "scope.set" && !ev.keepLead) return { seq: m.seq, who: ev.member, by: "persona", leads: !!ev.lead, led: !!ev.wasLead }
+  if (ev?.op === "member.gone") return { seq: m.seq, who: ev.member, by: "gone", leads: false }
+  return ev?.op === "lead.duty" ? { seq: m.seq, who: ev.to, by: "duty", from: ev.from } : undefined
+}
+
+function ledFromStart(first: LeadChange | undefined, now: { leads: boolean; active: boolean }): boolean {
+  if (first?.by === "persona") return first.led
+  return now.leads && (!first || (first.by === "gone" && !now.active))
 }
 
 function leadersAt(state: ChannelState, messages: readonly Wire[]): ((seq: number) => ReadonlySet<string>) | undefined {
   const changes = messages.flatMap((m) => {
-    const change = ignored(state.trust.get(m.seq)) || state.rejected.has(m.seq) ? undefined : leadChange(m)
-    return change ? [change] : []
+    const change = ignored(state.trust.get(m.seq)) ? undefined : leadChange(m)
+    const left = change?.by === "duty" && !state.members.get(change.who)?.active
+    return change && (left || !state.rejected.has(m.seq)) ? [change] : []
   })
-  const given = new Set(changes.flatMap((c) => (c.by === "role" && c.leads ? [c.who] : [])))
-  const personas = new Set<string>()
-  for (const m of state.members.values()) {
-    const change = changes.find((c) => c.by === "persona" && c.who === m.name)
-    if (change?.by === "persona" ? change.led : isLeadRole(m.persona?.role) && !given.has(m.name)) personas.add(m.name)
-  }
-  let role = state.lead && !changes.some((c) => c.who === state.lead) ? state.lead : undefined
-  let duty: LeadChange | undefined
-  const home = () => (personas.size ? personas : role === undefined ? [] : [role])
-  const lastDuty = changes.findLast((c) => c.by === "duty")?.seq
-  const turns = [{ seq: 0, who: new Set(home()) }]
+  const members = [...state.members.values()].map((m) => ({ name: m.name, active: m.active, leads: isLeadRole(m.persona?.role) }))
+  if (!state.lead && !members.some((m) => m.leads) && !changes.some((c) => c.by === "duty" || c.leads || (c.by === "persona" && c.led))) return undefined
+  const duties = changes.filter((c) => c.by === "duty")
+  const proven = (duty: Duty) => (duties[duties.indexOf(duty) + 1]?.from ?? state.duty?.since) === duty.seq
+  const first = (name: string) => changes.find((c) => c.by !== "duty" && c.who === name)
+  const personas = new Set(members.flatMap((m) => (ledFromStart(first(m.name), m) ? [m.name] : [])))
+  let role: string | undefined
+  let duty: Duty | undefined
+  const turns: { seq: number; who: ReadonlySet<string> }[] = [{ seq: 0, who: new Set(personas) }]
   for (const c of changes) {
     if (c.by === "duty") duty = c
-    else if (c.by === "persona") personas[c.leads ? "add" : "delete"](c.who)
-    else if (c.leads) role = c.who
-    else if (role === c.who) role = undefined
-    const dutyOver = duty?.seq === lastDuty && state.duty?.since !== lastDuty
-    turns.push({ seq: c.seq, who: new Set([...(duty ? [duty.who] : []), ...(!duty || dutyOver ? home() : [])]) })
+    else {
+      if (c.by === "gone" && duty?.who === c.who) duty = undefined
+      if (c.by !== "role") personas.delete(c.who)
+      if (role === c.who) role = undefined
+      if (c.leads && c.by === "role") role = c.who
+      else if (c.leads) personas.add(c.who)
+    }
+    const home = personas.size || role === undefined ? personas : [role]
+    turns.push({ seq: c.seq, who: new Set(!duty ? home : proven(duty) ? [duty.who] : []) })
   }
-  if (state.lead) turns.at(-1)?.who.add(state.lead)
-  if (turns.every((turn) => !turn.who.size)) return undefined
   return (seq) => turns.findLast((turn) => turn.seq < seq)?.who ?? new Set()
 }
 
