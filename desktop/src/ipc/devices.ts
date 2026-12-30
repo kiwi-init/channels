@@ -1,9 +1,10 @@
 import os from "node:os";
 import { decodeJoinCode } from "@kiwi/core/crypto.ts";
+import type { ChannelIdentityView } from "../bridge.ts";
 import { daemonKeep } from "../daemon-client.ts";
 import type { Serves } from "../calls.ts";
 import { publicPerson } from "../guard.ts";
-import { publicAccess } from "../public-channel.ts";
+import { asideEntries, asideSeats, publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
 import { freshPerson, takeLinked } from "../fresh-person.ts";
 import { relayConfig, signInToken } from "../signin.ts";
@@ -50,7 +51,10 @@ export function storeDeviceHost(): DeviceHost {
         s.deviceLinks = undefined;
         s.deviceBranches = undefined;
         s.enrolled = undefined;
-        s.channels = s.channels.filter((c) => publicAccess(c.access)?.ownerPk === c.pk);
+        const owned = (c: ChannelIdentityView) => publicAccess(c.access)?.ownerPk === c.pk;
+        s.channels = s.channels.filter(owned);
+        const others = new Set<unknown>(asideSeats(s.aside).filter((c) => !owned(c)));
+        s.aside = asideEntries(s.aside).filter((c) => !others.has(c));
         s.pending = [];
       }),
   });

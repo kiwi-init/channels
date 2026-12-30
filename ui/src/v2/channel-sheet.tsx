@@ -132,14 +132,13 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
         channel={channel}
         open={ending}
         onClose={() => setEnding(false)}
-        onDone={() => {
+        aside
+        onEnded={(how) => {
           setEnding(false)
-          if (own) app.actions.closeChannel(channel.code)
-          else app.actions.leaveChannel(channel.code)
           const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
           if (next) go({ to: "channel", code: next.code })
           else go({ to: "home" })
-          toast(own ? t("modals.channel.settings.deleted", { title: channel.title }) : t("modals.channel.settings.left", { title: channel.title }))
+          toast(t(how === "aside" ? "modals.channel.settings.away.done" : own ? "modals.channel.settings.deleted" : "modals.channel.settings.left", { title: channel.title }))
         }}
       />
     </div>

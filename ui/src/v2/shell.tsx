@@ -34,6 +34,7 @@ import { isSideKey } from "~/shell/side"
 import { useWantedJump } from "~/shell/wanted-jump"
 import { t } from "~/i18n/i18n"
 import { AgentList, shownAgents } from "~/v2/agents"
+import { AsideList } from "~/v2/aside-list"
 import { useAppCan } from "~/live/app-can"
 import { AgentSession } from "~/v2/agent-rows"
 import { agentAlso, agentAt, chatOf, leadDirect, placesIn } from "~/v2/lead-place"
@@ -187,7 +188,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                 ) : app.gone ? (
                   <Plate>
                     <Suspense fallback={null}>
-                      <Gone gone={app.gone} />
+                      <Gone gone={app.gone} aside />
                     </Suspense>
                   </Plate>
                 ) : (
@@ -759,6 +760,7 @@ function Home() {
             </div>
           </>
         )}
+        <AsideList aside={app.aside ?? []} />
       </div>
     </main>
   )

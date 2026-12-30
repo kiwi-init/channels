@@ -952,7 +952,9 @@ export interface Actions {
   removeRepo(code: string, repo: string): void
   inviteLink(code: string): Promise<string>
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
-  leaveChannel(code: string): void
+  leaveChannel(code: string): Promise<Ended>
+  setAside(code: string): Promise<AsideAnswer>
+  bringBack(code: string): Promise<boolean>
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
@@ -997,7 +999,7 @@ export interface Actions {
   enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
-  closeChannel(code: string): void
+  closeChannel(code: string): Promise<Ended>
   saveTheme(theme: CustomTheme): void
   deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
@@ -1049,6 +1051,18 @@ export interface GoneChannel {
   code: string
   title: string
   why: "closed" | "removed"
+  lost?: true
+}
+
+export type Ended = "done" | "away" | "failed"
+
+type AsideAnswer = "aside" | "there" | "failed"
+
+export interface AsideChannel {
+  code: string
+  title: string
+  relay: string
+  here: boolean
 }
 
 export interface App {
@@ -1057,6 +1071,7 @@ export interface App {
   home: HomeChannel[]
   channel: Channel | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]

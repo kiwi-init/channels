@@ -59,6 +59,7 @@ export interface ChannelIdentityView {
   requestId?: string;
   imported?: boolean;
   creating?: true;
+  closing?: true;
   relay?: string;
 }
 
@@ -83,6 +84,7 @@ export interface ChannelView {
   at?: number;
   requestId?: string;
   relay?: string;
+  closing?: true;
 }
 
 export const CHANNEL_CALLS = [
@@ -175,12 +177,17 @@ export type FollowEvent =
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };
 
+export type RelayHas = "yes" | "no" | "away";
+
 export interface ChannelOps {
   call<K extends ChannelCallName>(code: string, op: K, ...args: Parameters<ChannelCalls[K]>): Promise<CallResult<K>>;
   create(name: string, token: string | null, me: { name: string } | null): Promise<ChannelView>;
   requestJoin(code: string, name: string): Promise<ChannelView>;
   joinStatus(code: string): Promise<JoinCheck>;
   forget(code: string): Promise<void>;
+  relayHas(code: string): Promise<RelayHas>;
+  setAside(code: string): Promise<boolean>;
+  bringBack(code: string): Promise<void>;
   presence(code: string, p: PresenceFields): Promise<void>;
   openRows(code: string, rows: CachedRow[]): Promise<(Message | Unread | null)[]>;
   reopenRows(code: string, rows: CachedRow[]): Promise<Reopened>;
@@ -231,6 +238,9 @@ export type KeysAsk =
   | { op: "requestJoin"; code: string; name: string }
   | { op: "joinStatus"; code: string }
   | { op: "forget"; code: string }
+  | { op: "relayHas"; code: string }
+  | { op: "setAside"; code: string }
+  | { op: "bringBack"; code: string }
   | { op: "presence"; code: string; p: Wire }
   | { op: "openRows"; code: string; rows: Wire; keep?: true }
   | { op: "olderRows"; code: string; before: number; limit: number }
@@ -286,6 +296,7 @@ export interface StoreSnapshot {
   relayUrl: string;
   person: PublicPerson | null;
   channels: ChannelView[];
+  aside?: ChannelView[];
   computers: ComputerView[];
   phones: PhoneView[];
   pending: PendingItem[];

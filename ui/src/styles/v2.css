@@ -3647,6 +3647,41 @@ button.v2-step-line:hover,
   margin-left: -8px;
 }
 
+.v2-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-ui) / 1.5 var(--ui);
+}
+
+.v2-aside-title {
+  margin: 0;
+  font: inherit;
+}
+
+.v2-aside ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.v2-aside li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.v2-aside-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
 .v2-link-other {
   display: inline-flex;
   align-items: center;
