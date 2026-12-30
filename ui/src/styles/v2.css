@@ -505,6 +505,7 @@
 .v2 .feed-start-title {
   color: var(--ink-3);
   font: 400 var(--t-ui) var(--ui);
+  overflow-wrap: anywhere;
 }
 
 .v2-rail {
@@ -2070,6 +2071,18 @@ button.v2-step-line:hover,
   display: grid;
   gap: 6px;
   padding: 0 4px 8px;
+}
+
+.v2-readers {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.45 var(--ui);
+  overflow-wrap: anywhere;
+}
+
+.v2-canvas:has(.feed-start) .v2-readers {
+  display: none;
 }
 
 .v2-start-card {
