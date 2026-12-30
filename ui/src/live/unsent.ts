@@ -186,24 +186,26 @@ type Route = "relay" | "lead"
 
 const routeOf = (p: Pending): Route => (p.direct ? "lead" : "relay")
 
-export const resendPause = (tries: number): number => Math.min(RESEND_FIRST_MS * 2 ** Math.max(0, tries - 1), RESEND_MOST_MS)
+const resendPause = (tries: number): number => Math.min(RESEND_FIRST_MS * 2 ** (tries - 1), RESEND_MOST_MS)
 
 export class Pace {
-  private readonly tries = new Map<string, number>()
+  private readonly own = new Map<string, { tries: number; due: number }>()
   private readonly failedAt = new Map<Route, number>()
 
   dueAt(p: Pending): number {
     const last = this.failedAt.get(routeOf(p))
-    return last === undefined ? 0 : last + resendPause((p.id && this.tries.get(p.id)) || 0)
+    return last === undefined ? 0 : Math.max(last + RESEND_FIRST_MS, (p.id && this.own.get(p.id)?.due) || 0)
   }
 
   failed(p: Pending, now: number): void {
     this.failedAt.set(routeOf(p), now)
-    if (p.id) this.tries.set(p.id, (this.tries.get(p.id) ?? 0) + 1)
+    if (!p.id) return
+    const tries = (this.own.get(p.id)?.tries ?? 0) + 1
+    this.own.set(p.id, { tries, due: now + resendPause(tries) })
   }
 
   landed(p: Pending): void {
-    if (p.id) this.tries.delete(p.id)
+    if (p.id) this.own.delete(p.id)
   }
 
   cameBack(route: Route, list: readonly Pending[]): void {

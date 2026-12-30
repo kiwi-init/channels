@@ -214,6 +214,22 @@ describe("a send that fails at once while the connection is up (#3658)", () => {
     expect([...ch.relay.values()]).toEqual(["and the notes"])
   })
 
+  test("another message that fails doesn't put off one that was waiting", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 119; s++) await ch.pass(1_000)
+    await ch.say("and the notes")
+    const other = unsentIn("room").find((p) => p.text === "and the notes")
+    expect(ch.tried.filter((x) => x.id === other?.id)).toHaveLength(2)
+    await ch.discard(other?.key ?? 0)
+    ch.answers(ch.land)
+    for (let s = 0; s < 2; s++) await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual([])
+    await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
   test("a lead that comes and goes doesn't hurry a message for the relay", async () => {
     const ch = await opened()
     await ch.live(offline)
