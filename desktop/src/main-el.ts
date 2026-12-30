@@ -48,7 +48,7 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
-import { quitOnce } from "./quit-once.ts";
+import { endAfterFailure, quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
 import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { appSecretTool } from "./secret-tool.ts";
@@ -542,10 +542,12 @@ else {
     })
     .catch((err: unknown) => {
       logMainError(err);
-      try {
-        dialog.showErrorBox("Channels couldn't start", errorText(err));
-      } finally {
-        app.exit(1);
-      }
+      quitting = true;
+      return endAfterFailure({
+        say: () => dialog.showErrorBox("Channels couldn't start", errorText(err)),
+        end: endOpening,
+        log: logMainError,
+        exit: () => app.exit(1),
+      });
     });
 }
