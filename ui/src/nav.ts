@@ -319,14 +319,14 @@ export function claimFocus(channel: string, where: Where, writable: boolean): bo
   return true
 }
 
-export function useOpenToType(): (channel: string, where?: Where) => void {
+export function useGoToType(): (channel: string, to: Go) => void {
   const go = useGo()
   return useCallback(
-    (channel: string, where?: Where) => {
+    (channel: string, to: Go) => {
       forget()
-      if (!matchMedia("(pointer: coarse)").matches) {
+      if ((to.to === "channel" || to.to === "where") && !matchMedia("(pointer: coarse)").matches) {
         const from = document.activeElement
-        intent = { channel, where: where ? whereKey(where) : null, from, at: performance.now() }
+        intent = { channel, where: to.to === "where" ? whereKey(to.where) : null, from, at: performance.now() }
         stop = new AbortController()
         const on = { capture: true, signal: stop.signal }
         addEventListener("pointerdown", forget, on)
@@ -334,8 +334,13 @@ export function useOpenToType(): (channel: string, where?: Where) => void {
         addEventListener("focusin", (e) => e.target !== from && forget(), on)
         expiry = setTimeout(forget, INTENT_MS)
       }
-      go(where ? { to: "where", where } : { to: "channel", code: channel })
+      go(to)
     },
     [go]
   )
+}
+
+export function useOpenToType(): (channel: string, where?: Where) => void {
+  const goToType = useGoToType()
+  return useCallback((channel: string, where?: Where) => goToType(channel, where ? { to: "where", where } : { to: "channel", code: channel }), [goToType])
 }

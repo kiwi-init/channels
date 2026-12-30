@@ -58,6 +58,7 @@ import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeep
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
 import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
+import { HistoryArrows } from "~/v2/history"
 import { SideToggle } from "~/v2/side-toggle"
 import { Sidebar, useSide } from "~/v2/sidebar"
 
@@ -499,11 +500,11 @@ function useWindowTitle(title: string) {
 
 function useMenuKeys(side: { open: boolean; set: (open: boolean) => void }) {
   const { app } = useApp()
-  const go = useGo()
+  const open = useOpenToType()
   const toggle = useEffectEvent(() => side.set(!side.open))
   const pick = useEffectEvent((n: number) => {
     const card = projectCards(app.channels, app.home, app.channel)[n - 1]
-    if (card) go({ to: "channel", code: card.code })
+    if (card) open(card.code)
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -577,6 +578,7 @@ function TopBar({
     <header className="v2-bar">
       <div className="v2-bar-lead">
         {!sideOpen && <SideToggle open={false} onToggle={openSide} />}
+        {!sideOpen && <HistoryArrows />}
         {channel &&
           (crumb ? (
             <button type="button" className="v2-bar-title is-parent" title={t("v2.back", { name: channel.title })} onClick={() => open(channel.code, GENERAL)}>
@@ -733,6 +735,7 @@ function Steps({ task }: { task: Task }) {
 function Home() {
   const { app } = useApp()
   const go = useGo()
+  const open = useOpenToType()
   const cards = projectCards(app.channels, app.home, app.channel)
   const asked = askedTiles(app.channels)
   const listed = cards.length + asked.length
@@ -767,7 +770,7 @@ function Home() {
             <ol className="v2-index-list" onKeyDown={walkRows(".v2-index-row")}>
               {cards.map((card) => (
                 <li key={card.code}>
-                  <button type="button" className="v2-index-row" onClick={() => go({ to: "channel", code: card.code })}>
+                  <button type="button" className="v2-index-row" onClick={() => open(card.code)}>
                     <span className="v2-index-name">{card.title}</span>
                     <span className="v2-index-who">{card.coordinator ? t("v2.channel.coordinator", { name: card.coordinator }) : t("v2.channel.no.coordinator")}</span>
                     <span className="v2-index-state num">

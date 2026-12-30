@@ -13,7 +13,7 @@ import { ago } from "~/kit/time"
 import { Title } from "~/kit/title"
 import { composing } from "~/chat/send-keys"
 import { memberOf, type Channel, type HomeAct, type HomeChannel, type Person } from "~/model"
-import { useApp, useGo, useOpenToType } from "~/nav"
+import { useApp, useGo, useOpenToType, useGoToType } from "~/nav"
 import { nickname, seatRoot, shown } from "~/names"
 import { versionsHere } from "~/palette/versions-here"
 import { agentGo } from "~/v2/lead-place"
@@ -112,6 +112,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
   const { app, nav } = useApp()
   const go = useGo()
   const open = useOpenToType()
+  const goToType = useGoToType()
   const items: PaletteItem[] = needsItems(app.home, channel?.code ?? null, app.actions, (code) => {
     close()
     if (code !== channel?.code) go({ to: "channel", code })
@@ -148,7 +149,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         lead: <Avatar person={person} size="sm" />,
         run: () => {
           close()
-          go(agentGo(channel, person.name))
+          goToType(channel.code, agentGo(channel, person.name))
         },
       })
     }
@@ -162,7 +163,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
         lead: <Avatar person={memberOf(channel, direct.with)} size="sm" />,
         run: () => {
           close()
-          go({ to: "where", where: { kind: "dm", with: direct.with } })
+          open(channel.code, { kind: "dm", with: direct.with })
         },
       })
   }
@@ -176,7 +177,7 @@ function usePaletteItems(channel: Channel | null, close: () => void): PaletteIte
       dot: card.code === channel?.code ? "current" : card.needsYou > 0 ? "needs" : undefined,
       run: () => {
         close()
-        go({ to: "channel", code: card.code })
+        open(card.code)
       },
     })
   }

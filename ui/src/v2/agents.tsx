@@ -23,7 +23,7 @@ import { spawnChoices } from "~/live/harness-rows"
 import type { Channel, Person } from "~/model"
 import { showMenu } from "~/kit/menu-open"
 import { ago, useElapsedNow, useNow } from "~/kit/time"
-import { sameWhere, useAct, useApp, useGo, useNav } from "~/nav"
+import { sameWhere, useAct, useApp, useGo, useNav, useGoToType } from "~/nav"
 import { seatRoot, shown } from "~/names"
 import { GENERAL, setStartCard } from "~/v2/first-ask"
 import { agentGo } from "~/v2/lead-place"
@@ -122,6 +122,7 @@ function AgentRow({
   onUndo?: () => void
 }) {
   const go = useGo()
+  const goToType = useGoToType()
   const nav = useNav()
   const { actions } = useAct()
   const state = stateIn(channel, person)
@@ -148,7 +149,7 @@ function AgentRow({
         aria-description={facts.join(", ") || undefined}
         {...peek.on}
         aria-current={current ? "page" : undefined}
-        onClick={() => go(target)}
+        onClick={() => goToType(channel.code, target)}
         onContextMenu={(e) =>
           showMenu(e, shown(person), (x) => [
             unread > 0 ? [{ label: t("shell.sidebar.mark.read"), run: () => actions.markRead(channel.code, { kind: "dm", with: seatRoot(channel, person.name) }) }] : [],

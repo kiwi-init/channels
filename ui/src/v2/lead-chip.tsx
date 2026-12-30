@@ -12,7 +12,7 @@ import { Icon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
 import { ago, useElapsedNow } from "~/kit/time"
 import type { Channel, Person } from "~/model"
-import { useApp, useGo } from "~/nav"
+import { useApp, useGoToType } from "~/nav"
 import { shown } from "~/names"
 import { personGo } from "~/person-go"
 import { lineOf, tally, type StateLine } from "~/v2/lead-state"
@@ -30,7 +30,7 @@ export function LeadChip({ channel, agent, listed }: { channel: Channel; agent?:
 
 function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: boolean }) {
   const { app } = useApp()
-  const go = useGo()
+  const goToType = useGoToType()
   const [open, setOpen] = useState(false)
   const [asked, setAsked] = useState<number | null>(null)
   const waiting = useRef(false)
@@ -85,7 +85,7 @@ function Chip({ channel, lead, here }: { channel: Channel; lead: Person; here: b
           {restarting ? t("v2.lead.restarting") : t("v2.lead.restart")}
         </button>
       )}
-      {open && <Card lead={lead} line={line} down={down} now={now} onMessage={here ? undefined : () => (setOpen(false), go(personGo(channel, lead.name)))} />}
+      {open && <Card lead={lead} line={line} down={down} now={now} onMessage={here ? undefined : () => (setOpen(false), goToType(channel.code, personGo(channel, lead.name)))} />}
     </div>
   )
 }
