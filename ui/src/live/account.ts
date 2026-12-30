@@ -8,6 +8,7 @@ import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedV
 import { useUpdate } from "@kiwi/app/update.ts"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { signInTurn } from "~/live/sign-in"
 import { deviceNews } from "~/live/devices"
 import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
@@ -58,9 +59,8 @@ export const enrollAsk = (() => {
     for (const l of listeners) l()
   }
   let polling: Promise<void> | null = null
-  let signIn = 0
   const poll = async () => {
-    const mine = signIn
+    const signIn = signInTurn()
     if (timer) clearTimeout(timer)
     timer = null
     const b = bridge()
@@ -70,12 +70,12 @@ export const enrollAsk = (() => {
     }
     try {
       const asks = await b.enrollPoll()
-      if (mine !== signIn) return
+      if (signIn.over()) return
       set(asks)
       enrollTrouble.set(null)
     } catch (err) {
       // Not signed in, or the relay is unreachable: the next poll tries again, and the reason shows meanwhile. After a sign-out this one's reason is nobody's.
-      if (mine !== signIn) return
+      if (signIn.over()) return
       set(null)
       enrollTrouble.set(err instanceof Error ? err.message : String(err))
     }
@@ -100,7 +100,6 @@ export const enrollAsk = (() => {
     get: () => value,
     check,
     clear: () => {
-      signIn++
       polling = null
       next = null
       set(null)
@@ -133,9 +132,10 @@ export const devices = (() => {
     const b = bridge()
     if (!b?.devices) return
     const mine = ++asked
+    const signIn = signInTurn()
     try {
       const got = await b.devices()
-      if (mine < shown) return
+      if (signIn.over() || mine < shown) return
       shown = mine
       value = got ? got.map((d) => ({ id: d.id, label: d.label, os: d.os, as: d.as, until: d.until, thisOne: d.thisOne, ...(d.app ? { app: d.app } : {}) })) : null
     } catch {
@@ -148,7 +148,6 @@ export const devices = (() => {
     get: () => value,
     load,
     clear: () => {
-      shown = ++asked
       value = null
       for (const l of listeners) l()
     },

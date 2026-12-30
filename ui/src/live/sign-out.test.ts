@@ -12,6 +12,8 @@ let login: string | null = null
 let relay: Omit<Status, "account"> = { available: true, signIn: true }
 let ask: () => Promise<Status> = async () => status()
 let poll: () => Promise<EnrollAsk | null> = async () => null
+let begin: () => Promise<void> = async () => {}
+let keep: () => Promise<unknown> = async () => null
 let rows: () => Promise<Row[] | null> = async () => null
 const status = (): Status => ({ ...relay, account: login ? { login } : null })
 g.window = {
@@ -22,18 +24,23 @@ g.window = {
     onGithubCode: () => {},
     githubCancel: async () => {},
     githubStatus: () => ask(),
+    githubUnlink: async () => {
+      login = null
+      return status()
+    },
     githubLink: async () => status(),
     devices: () => rows(),
     enrollPoll: () => poll(),
-    enrollBegin: async () => {},
+    enrollBegin: () => begin(),
+    enrollKeep: () => keep(),
     enrollStatus: async () => ({ stage: "asking" }),
     signOut: async () => {
       login = null
     },
   },
 }
-const { devices, enrollAsk, enrollingNow, github, githubGate, refreshGithub } = await import("./account.ts")
-const { enrollBegin, linkGithub, signOut } = await import("./account-rare.ts")
+const { devices, enrollAsk, enrollingNow, github, selfEnroll, githubGate, refreshGithub } = await import("./account.ts")
+const { enrollBegin, enrollKeep, linkGithub, signOut, unlinkGithub } = await import("./account-rare.ts")
 const { loadUsage, seenUsage } = await import("~/usage/store")
 
 const usageOf = (channels: number): Usage => ({ plan: "free", blocked: false, used: 1, limit: 10, channels, resetsAt: 1, upgradeUrl: null })
@@ -57,6 +64,11 @@ describe("signing out", () => {
   test("the page shows nobody signed in at once: no name, no devices, no usage", async () => {
     expect([github.get()?.login, githubGate.get(), devices.get()?.length, seenUsage()?.checkedAt !== undefined]).toEqual(["ada", "signed-in", 1, true])
     await signOut()
+    expect([github.get(), githubGate.get(), devices.get(), seenUsage()]).toEqual([null, "needed", null, null])
+  })
+
+  test("unlinking GitHub does the same", async () => {
+    await unlinkGithub()
     expect([github.get(), githubGate.get(), devices.get(), seenUsage()]).toEqual([null, "needed", null, null])
   })
 
@@ -134,6 +146,40 @@ describe("signing out", () => {
     expect(enrollingNow()).toEqual({ stage: "asking" })
     await signOut()
     expect(enrollingNow()).toBeNull()
+  })
+
+  test("what the desktop answers to that request after the sign-out joins no channel and starts nothing", async () => {
+    const joined: unknown[] = []
+    const ask = () =>
+      enrollBegin(
+        async () => {},
+        (d) => void joined.push(d)
+      )
+    let free: (v?: unknown) => void = () => {}
+    begin = () => new Promise((ok) => (free = () => ok()))
+    const beginning = ask()
+    await Bun.sleep(0)
+    await signOut()
+    free()
+    await beginning
+    expect(enrollingNow()).toBeNull()
+
+    begin = async () => {}
+    await ask()
+    selfEnroll.set({ stage: "check", person: { name: "Ada", fingerprint: "f" } })
+    const granted = { stage: "done", person: { name: "Ada" }, channels: [{ label: "general", code: "mc2-code" }] }
+    keep = () => new Promise((ok) => (free = () => ok(granted)))
+    const keeping = enrollKeep()
+    await signOut()
+    free()
+    await keeping
+    expect(joined).toEqual([])
+
+    await ask()
+    selfEnroll.set({ stage: "check", person: { name: "Ada", fingerprint: "f" } })
+    keep = async () => granted
+    await enrollKeep()
+    expect(joined).toEqual([granted])
   })
 
   test("another account that signs in next shows only its own", async () => {

@@ -42,6 +42,7 @@ import type {
   StartOverView,
   UnsentList,
 } from "./bridge.ts";
+import { SIGN_IN_CHANGED, signIns, type SignIns, type SignInTurn } from "./sign-ins.ts";
 import { timedFetch } from "./within.ts";
 
 const TRIES = 3;
@@ -72,7 +73,7 @@ export interface StartedOver {
 
 export interface DeviceHostDeps {
   relayUrl: () => string;
-  signIn?: () => string;
+  signIns?: SignIns;
   token: () => Promise<string | null>;
   person: () => Identity | null;
   who: () => PublicPerson | null;
@@ -108,7 +109,6 @@ export interface DeviceHost {
   startOver(): Promise<void>;
   cancelStartOver(id: string): Promise<void>;
   addComputer(m: { pk: string; xpk: string; label: string; os: string }): Promise<DeviceLink[] | null>;
-  signInChanged(): void;
 }
 
 async function readList(links: unknown[]): Promise<DeviceList> {
@@ -144,51 +144,34 @@ interface Heard {
 
 class Beside extends Error {}
 
-type SignedInHost = Omit<DeviceHost, "signInChanged">;
-
-interface SignIn {
-  is: string;
-  host: SignedInHost;
-  check: () => void;
-  end: () => void;
-}
-
-function beginSignIn(deps: DeviceHostDeps): SignIn {
-  const is = deps.signIn?.() ?? "";
-  let ended = false;
-  const check = () => {
-    if (ended || (deps.signIn?.() ?? "") !== is) throw new Error("this app's sign-in changed meanwhile: try again");
-  };
-  const checked = new Proxy(deps, {
+function checkedDeps(deps: DeviceHostDeps, turn: SignInTurn): DeviceHostDeps {
+  return new Proxy(deps, {
     get(all, name) {
-      check();
+      turn.check();
       return Reflect.get(all, name);
     },
   });
-  const through = (send: typeof fetch): typeof fetch =>
-    Object.assign(
-      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        check();
-        const res = await send(input, init);
-        check();
-        return res;
-      },
-      { preconnect: send.preconnect },
-    );
-  return { is, host: signedInHost(checked, through), check, end: () => void (ended = true) };
 }
 
+const checkedFetch = (send: typeof fetch, turn: SignInTurn): typeof fetch =>
+  Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      turn.check();
+      const res = await send(input, init);
+      turn.check();
+      return res;
+    },
+    { preconnect: send.preconnect },
+  );
+
 export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
-  let mine = beginSignIn(deps);
-  const signInChanged = () => {
-    mine.end();
-    mine = beginSignIn(deps);
-  };
-  const run = async <T>(work: (host: SignedInHost) => Promise<T>): Promise<T> => {
-    if ((deps.signIn?.() ?? "") !== mine.is) signInChanged();
-    const { host, check } = mine;
-    const got = await work(host);
-    check();
+  const turns = deps.signIns ?? signIns();
+  let mine: { turn: SignInTurn; host: DeviceHost } | null = null;
+  const run = async <T>(work: (host: DeviceHost) => Promise<T>): Promise<T> => {
+    const turn = turns.now();
+    if (mine?.turn !== turn) mine = { turn, host: signedInHost(checkedDeps(deps, turn), (send) => checkedFetch(send, turn)) };
+    const got = await work(mine.host);
+    turn.check();
     return got;
   };
   return {
@@ -207,11 +190,10 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
     startOver: () => run((h) => h.startOver()),
     cancelStartOver: (id) => run((h) => h.cancelStartOver(id)),
     addComputer: (m) => run((h) => h.addComputer(m)),
-    signInChanged,
   };
 }
 
-function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typeof fetch): SignedInHost {
+function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typeof fetch): DeviceHost {
   const now = deps.now ?? Date.now;
   const answered = new Map<string, { nonce: string; tries: number }>();
   let synced: (Session & { relay: string; token: string }) | null = null;
@@ -789,7 +771,7 @@ function signedInHost(deps: DeviceHostDeps, through: (send: typeof fetch) => typ
 
 export interface EnrolleeDeps {
   relayUrl: () => string;
-  signIn?: () => string;
+  signIns?: SignIns;
   token: () => Promise<string | null>;
   who: () => PublicPerson | null;
   enrolled: (grant: EnrollGrant, device: Identity) => void;
@@ -808,7 +790,7 @@ export interface Enrollee {
 
 interface Asking {
   id: string;
-  signIn: string;
+  turn: SignInTurn;
   nonce: string;
   relay: string;
   client: AccountClient;
@@ -821,8 +803,9 @@ const someone = (name: string): string => inlineText(name, 60) || "someone";
 
 export function createEnrollee(deps: EnrolleeDeps): Enrollee {
   let asking: Asking | null = null;
-  const signIn = () => deps.signIn?.() ?? "";
-  const current = (a: Asking) => asking === a && a.signIn === signIn();
+  let asks = 0;
+  const turns = deps.signIns ?? signIns();
+  const current = (a: Asking) => asking === a && !a.turn.over();
 
   const letGo = async () => {
     const a = asking;
@@ -835,20 +818,24 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
   return {
     async begin() {
       if (deps.who()) throw new Error("this app already holds your person");
-      const by = signIn();
+      const turn = turns.now();
+      const mine = ++asks;
+      const over = () => mine !== asks || turn.over();
       const token = await deps.token();
       if (!token) throw new Error("sign in first, with the account your other computer uses");
+      if (over()) throw new Error(SIGN_IN_CHANGED);
       await letGo();
+      if (over()) throw new Error(SIGN_IN_CHANGED);
       const relay = deps.relayUrl();
       const device = await withExchangeKey(await generateIdentity(deps.label()));
-      const client = accountClient(relay, async () => (signIn() === by ? ((await deps.token()) ?? token) : token), device, deps.fetchImpl);
+      const client = accountClient(relay, async () => (over() ? token : ((await deps.token()) ?? token)), device, deps.fetchImpl);
       const { ask, nonce } = await askToEnroll(device, { label: deps.label(), os: deps.os(), as: deps.as ?? "desktop" });
       const id = await client.ask(ask);
-      if (signIn() !== by) {
+      if (over()) {
         await client.drop(id).catch(() => {});
-        throw new Error("this app's sign-in changed meanwhile: try again");
+        throw new Error(SIGN_IN_CHANGED);
       }
-      asking = { id, signIn: by, nonce, relay, client, device, seen: null, check: null };
+      asking = { id, turn, nonce, relay, client, device, seen: null, check: null };
     },
 
     async status() {
@@ -907,6 +894,9 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
       return { stage: "done", person: grant.person, channels: grant.channels };
     },
 
-    cancel: letGo,
+    cancel() {
+      asks++;
+      return letGo();
+    },
   };
 }

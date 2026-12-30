@@ -7,7 +7,7 @@ import { externalUrl } from "../guard.ts";
 import { held } from "../held.ts";
 import type { Host } from "../host.ts";
 import { openInBrowser } from "../open.ts";
-import { githubSignsIn, relayConfig } from "../signin.ts";
+import { githubSignsIn, relayConfig, storeSignIns } from "../signin.ts";
 import { mutate, store } from "../store.ts";
 import { timedFetch } from "../within.ts";
 
@@ -123,6 +123,7 @@ export function githubCalls(host: Host): Serves<"githubStatus" | "githubLink" | 
     githubUnlink: async () => {
       stopSignIn();
       mutate((s) => (s.github = undefined));
+      storeSignIns.end();
       return status();
     },
   };

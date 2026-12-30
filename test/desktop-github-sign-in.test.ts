@@ -1,9 +1,8 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { useHost, type Host } from "../desktop/src/host.ts";
-import { signInNow } from "../desktop/src/ipc/devices.ts";
 import { githubCalls } from "../desktop/src/ipc/github.ts";
 import { signInCalls } from "../desktop/src/ipc/signin.ts";
-import { signInToken } from "../desktop/src/signin.ts";
+import { signInToken, storeSignIns } from "../desktop/src/signin.ts";
 import { openStore, store, type StoreFile } from "../desktop/src/store.ts";
 
 const CLIENT = "Iv23liClient";
@@ -51,30 +50,38 @@ describe("on a relay that takes GitHub sign-in", () => {
     expect(pushed).toEqual([]);
   });
 
-  test("signing out, unlinking, another account and another relay each end the sign-in; a renewed link of the same account doesn't", async () => {
+  test("signing out, unlinking, another account and another relay each end the sign-in, also when the same account comes back; a renewed link doesn't", async () => {
     const relay = github.url.origin;
-    const openAs = (g: StoreFile["github"], relayUrl = relay): string => {
-      open({ relayUrl, github: g });
-      return signInNow();
-    };
-    const first = openAs(link(relay));
-    expect(openAs({ ...link(relay), at: 2, token: `ghu_${"b".repeat(36)}` })).toBe(first);
-    expect(openAs({ ...link(relay), id: 7 })).not.toBe(first);
-    expect(openAs(link(relay), other.url.origin)).not.toBe(first);
+    const openAs = (g: StoreFile["github"], relayUrl = relay) => open({ relayUrl, github: g });
     openAs(link(relay));
-    await signInCalls(host).signOut();
-    expect(signInNow()).not.toBe(first);
-    openAs(link(relay));
-    await githubCalls(host).githubUnlink();
-    expect(signInNow()).not.toBe(first);
+    let turn = storeSignIns.now();
+    openAs({ ...link(relay), at: 2, token: `ghu_${"b".repeat(36)}` });
+    expect([turn.over(), storeSignIns.now() === turn]).toEqual([false, true]);
+    const ends: (() => void | Promise<void>)[] = [
+      () => openAs({ ...link(relay), id: 7 }),
+      () => openAs(link(relay), other.url.origin),
+      async () => {
+        await signInCalls(host).signOut();
+        openAs(link(relay));
+      },
+      async () => {
+        await githubCalls(host).githubUnlink();
+        openAs(link(relay));
+      },
+    ];
+    for (const end of ends) {
+      openAs(link(relay));
+      turn = storeSignIns.now();
+      await end();
+      expect(turn.over()).toBe(true);
+      expect(storeSignIns.now().over()).toBe(false);
+    }
   });
 
   test("signing out drops the GitHub token, so there is no token until the next sign-in asks GitHub again", async () => {
     const relay = github.url.origin;
     open({ relayUrl: relay, github: link(relay) });
-    const tokens: (string | undefined)[] = [];
-    await signInCalls(host, () => void tokens.push(store.github?.token)).signOut();
-    expect(tokens).toEqual([""]);
+    await signInCalls(host).signOut();
     expect(store.github?.token).toBe("");
     expect(await signInToken()).toBeNull();
   });
