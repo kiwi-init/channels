@@ -8,9 +8,11 @@ import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
+import { Rejected } from "@kiwi/core/refusals.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
-import { attached, composerKey, drafts, takeReturned } from "~/chat/drafts"
+import { attached, composerKey, drafts, replyBack, takeReturned } from "~/chat/drafts"
+import { linesNow } from "~/chat/stash"
 import * as secretsModule from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import * as toasts from "~/kit/toasts"
@@ -31,12 +33,14 @@ const me = ownerOf("room", "pk-jow")
 const ROWS = "kiwi:unsent:notes"
 const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
 
+const stored: { image: () => string | null } = { image: () => "cG5n" }
+
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
 function handleOf(connection: "live" | "reconnecting", send: Answer): channels.ChannelHandle {
   const none = async () => {}
   return {
-    ch: { syncMarks: () => new Promise(() => {}) },
+    ch: { syncMarks: () => new Promise(() => {}), image: async () => stored.image(), fileData: async () => "cGRm" },
     connection,
     gone: null,
     messages: [],
@@ -161,6 +165,16 @@ async function opened() {
             .catch(() => {})
       ),
     discard: (key: number) => act(async () => void openedRun("kiwi")?.discard(key)),
+    toDraft: async () => {
+      let why: unknown = null
+      await act(
+        async () =>
+          void openedRun("kiwi")
+            ?.discard(unsentIn(me)[0]?.key ?? 0)
+            .catch((err: unknown) => (why = err))
+      )
+      return why instanceof Error ? why.message : null
+    },
     retry: () =>
       act(
         async () =>
@@ -912,5 +926,95 @@ describe("one message, one record (#3603)", () => {
     await saved()
     expect(drafts.get(box)).toBeUndefined()
     expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: expect.any(String) }])
+  })
+})
+
+describe("a line of a doc that was not sent goes back into the message box", () => {
+  const box = composerKey("kiwi", general)
+  const ref = { id: "b".repeat(32), key: "k".repeat(43), size: 4 }
+  const media = { imgs: [{ name: "board.png", mime: "image/png", ref }], files: [{ name: "plan.pdf", mime: "application/pdf", size: 3, pieces: [ref] }] }
+  const line = { block: { th: "th1", id: "b1" }, replyTo: 7, media }
+  const refused: Answer = () => Promise.reject(new Rejected("too long"))
+  const taken: string[] = []
+  const said: string[] = []
+  let off = () => {}
+
+  beforeEach(() => {
+    taken.length = 0
+    said.length = 0
+    stored.image = () => "cG5n"
+    drafts.delete(box)
+    attached.delete(box)
+    takeReturned(box)
+    off = onTakeOut((id) => void taken.push(id), "kiwi")
+    spies.push(spyOn(toasts, "announce").mockImplementation((text: string) => void said.push(text)))
+  })
+  afterEach(() => {
+    off()
+    drafts.delete(box)
+    attached.delete(box)
+    takeReturned(box)
+  })
+
+  const failedLine = async (extras: SendExtras = line) => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it", extras)
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "offline" }])
+    return ch
+  }
+  const files = [
+    { name: "board.png", mime: "image/png", data: "cG5n" },
+    { name: "plan.pdf", mime: "application/pdf", data: "cGRm" },
+  ]
+
+  test("with Back to draft: words, files and reply are in the box, and sending it again is the same message", async () => {
+    const ch = await failedLine()
+    const id = unsentIn(me)[0]?.id
+    expect(await ch.toDraft()).toBeNull()
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
+    expect(taken).toEqual(["b1"])
+    ch.answers(ch.land)
+    await ch.say("ship it", { box: { key: box } })
+    expect(ch.tried.map((x) => x.id)).toEqual([id, id])
+    expect(ch.relay.size).toBe(1)
+  })
+
+  test("a refused Retry does the same and says why", async () => {
+    const ch = await failedLine()
+    ch.answers(refused)
+    await ch.retry()
+    expect(unsentIn(me)).toEqual([])
+    expect([drafts.get(box), attached.get(box), replyBack(box)]).toEqual(["ship it", files, 7])
+    expect(taken).toEqual(["b1"])
+    expect(said.at(-1)).toBe(t("chat.drafts.back.composer", { why: "too long" }))
+  })
+
+  test("what is in the box stays: words alone go to the stash, and a line with files waits until the box is empty", async () => {
+    const ch = await failedLine({ block: { th: "th1", id: "b1" } })
+    drafts.set(box, "something new")
+    expect(await ch.toDraft()).toBeNull()
+    expect(drafts.get(box)).toBe("something new")
+    expect(linesNow(box).map((l) => l.text)).toEqual(["ship it"])
+    await ch.say("with files", line)
+    expect(await ch.toDraft()).toBe(t("live.unsent.box.in.use"))
+    expect(unsentIn(me)).toMatchObject([{ text: "with files" }])
+    expect(drafts.get(box)).toBe("something new")
+    expect(taken).toEqual(["b1"])
+  })
+
+  test("a file that is gone is left out and said; one that can't be read right now keeps the line", async () => {
+    const ch = await failedLine()
+    stored.image = () => {
+      throw new Error("no connection")
+    }
+    expect(await ch.toDraft()).toBe("no connection")
+    expect(unsentIn(me)).toMatchObject([{ text: "ship it" }])
+    expect(drafts.get(box) ?? "").toBe("")
+    stored.image = () => null
+    expect(await ch.toDraft()).toBeNull()
+    expect(attached.get(box)).toEqual(files.slice(1))
+    expect(said.at(-1)).toBe(t("live.unsent.files.left.out"))
   })
 })

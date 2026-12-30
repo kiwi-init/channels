@@ -349,6 +349,15 @@ export function onlyDirect(key: string, id: string): void {
   if (message && message.id === id) returned.set(key, { ...message, direct: true })
 }
 
+export function takeReplyBack(key: string): number | undefined {
+  const message = returned.get(key)
+  if (message?.replyTo === undefined) return undefined
+  returned.set(key, { id: message.id, ...(message.direct ? { direct: true as const } : {}) })
+  return message.replyTo
+}
+
+export const replyBack = (key: string): number | undefined => returned.get(key)?.replyTo
+
 export function takeReturned(key: string): Returned | undefined {
   const message = returned.get(key)
   returned.delete(key)

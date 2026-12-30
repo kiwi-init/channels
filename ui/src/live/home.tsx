@@ -19,10 +19,11 @@ import { usePinsHere } from "~/live/pins"
 import { specAsksOf, specsOf } from "~/live/specs"
 import { withReach } from "~/live/reach"
 import { publishHome, type Run } from "~/live/store"
-import { changeUnsent, newSendId, nextUnsentKey, openUnsent, returnUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
+import { changeUnsent, newSendId, nextUnsentKey, openUnsent, rowOf, unsentIn, withRow } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf } from "~/live/unsent-shelf"
 import { aimed } from "~/live/lead-turns"
+import { discardLine } from "~/live/line-back"
 import { overRelay, sendRow } from "~/live/over-relay"
 import { useWakes } from "~/live/wakes"
 import type { SendExtras, Where } from "~/model"
@@ -111,7 +112,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
       return overRelay(member, row, {
         held: extras.held !== undefined,
         byItself: false,
-        blockBack: false,
+        line: { back: "writer" },
         send: (stillGoes) => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, row, opts, plain, stillGoes),
         refused: (words) => t("live.home.refused", { title, text: words }),
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
@@ -122,13 +123,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))
   }, [])
-  const discard = useCallback(
-    async (key: number): Promise<void> => {
-      const p = unsentIn(owner).find((x) => x.key === key)
-      if (p && (await returnUnsent(owner, p.id, p.failed ?? t("chat.message.not.sent"))) === "kept") throw new Error(t("live.unsent.not.removed"))
-    },
-    [owner]
-  )
+  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, ch), [member, ch])
 
   const takeBack = useCallback(async (): Promise<void> => {
     throw new Error(t("live.home.open.to.retry"))

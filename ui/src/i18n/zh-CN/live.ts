@@ -124,6 +124,8 @@ export default {
   "live.unsent.may.stay": "未发送的文字可能仍在这台电脑上：存储空间已满",
   "live.unsent.older.not.saved": "旧版应用中未发送的内容无法保存在这台电脑上。请发送它，或保持 Channels 打开。",
   "live.unsent.not.removed": "现在无法从这台电脑移除。请重试",
+  "live.unsent.box.in.use": "消息框不是空的。请先发送或清除其中的内容",
+  "live.unsent.files.left.out": "这条消息的部分文件已无法读取，因此未包含在内。",
   "live.unsent.not.marked": "消息已发送，但这台电脑的存储空间已满。另一个窗口可能仍显示为未发送：请不要在那里重新发送。",
   "live.unsent.not.kept": "这台电脑无法保存你的消息。发送完成之前它会留在输入框中，请保持 Channels 打开。",
   "live.unsent.only.here": "这台电脑无法保存一条未发送的消息。发送完成之前请保持 Channels 打开。",

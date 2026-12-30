@@ -99,10 +99,11 @@ import { BackInBox, dailyLimit, refusal } from "~/live/refused"
 import { myUsage } from "~/live/usage"
 import { loadUsage, showLimit } from "~/usage/store"
 import { arrived, attached, composerKey, giveBack, onlyDirect, takeReturned, useRestored, type Returned } from "~/chat/drafts"
-import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
+import { takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
 import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
+import { discardLine } from "~/live/line-back"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -537,7 +538,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       return overRelay(member, next, {
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
-        blockBack: !!again,
+        line: again && typed ? { back: "gone" } : extras.id !== undefined || again ? { back: "box", from: ch } : { back: "writer" },
         send: (stillGoes) => inTurn(() => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, next, opts, plain, stillGoes)),
         refused: (words) => words,
         failed: (err, why, inBox) => {
@@ -551,16 +552,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, roster, ready, rosterIn, caughtUp, ch, code, owner, line, member]
   )
 
-  const discard = useCallback(
-    async (key: number): Promise<void> => {
-      const p = unsentIn(owner).find((x) => x.key === key)
-      if (!p) return
-      const { block } = p
-      const gone = await returnUnsent(owner, p.id, p.failed ?? t("chat.message.not.sent"), () => block && !p.lostImages && giveBackBlock(block.id, code))
-      if (gone === "kept") throw new Error(t("live.unsent.not.removed"))
-    },
-    [owner, code]
-  )
+  const discard = useCallback((key: number): Promise<void> => discardLine(member, key, ch), [member, ch])
   const holdLine = useCallback(
     (where: Where, text: string, extras: SendExtras): Held => {
       const before = comesBack(extras)
@@ -588,13 +580,11 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         if (p) pace.landed(p)
         return seq
       } catch (err) {
-        if (refusal(err) === null) {
-          if (p) pace.failed(p, Date.now())
-        } else if (p?.block) giveBackBlock(p.block.id, code)
+        if (refusal(err) === null && p) pace.failed(p, Date.now())
         throw err
       }
     },
-    [owner, post, holds, code, pace]
+    [owner, post, holds, pace]
   )
   const retry = useCallback((key: number) => goAgain(key, false), [goAgain])
   const late = lateFrom(pending)

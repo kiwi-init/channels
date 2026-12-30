@@ -124,6 +124,8 @@ export default {
   "live.unsent.may.stay": "Palavras não enviadas ainda podem estar neste computador: o armazenamento está cheio",
   "live.unsent.older.not.saved": "Não foi possível salvar neste computador o que você deixou sem enviar no app anterior. Envie ou mantenha o Channels aberto.",
   "live.unsent.not.removed": "não foi possível removê-la deste computador agora. Tente de novo",
+  "live.unsent.box.in.use": "a caixa de mensagem não está vazia. Envie ou apague primeiro o que está nela",
+  "live.unsent.files.left.out": "Alguns arquivos dessa mensagem não podem mais ser lidos e ficaram de fora.",
   "live.unsent.not.marked": "A mensagem foi enviada, mas o armazenamento deste computador está cheio. Outra janela ainda pode mostrá-la como não enviada: não a envie de novo por lá.",
   "live.unsent.not.kept": "Este computador não conseguiu salvar sua mensagem. Ela fica na caixa até ser enviada: mantenha o Channels aberto.",
   "live.unsent.only.here": "Este computador não conseguiu salvar uma mensagem não enviada. Mantenha o Channels aberto até ela ser enviada.",

@@ -96,6 +96,8 @@ try {
   down = true;
   relay.kill();
   await new Promise((done) => relay.once("exit", done));
+  await rows(page, LINES[0]!).first().hover();
+  await rows(page, LINES[0]!).first().getByRole("button", { name: "Reply", exact: true }).click();
   await say(page, LOST);
   const failed = rows(page, LOST).locator(".msg-failed");
   await failed.first().waitFor({ timeout: 90_000 });
@@ -105,11 +107,10 @@ try {
   await rows(page, LOST).first().waitFor({ state: "detached", timeout: 15000 });
   await page.waitForTimeout(1000);
   const back = await blocksOf(page);
-  const inDoc = back.shown.find((b) => b.text.includes(LOST));
-  const inBox = (await composer(page).inputValue()).includes(LOST);
-  console.log(`  the text came back ${inDoc ? `as a block in the doc with ${inDoc.children} parts` : inBox ? "into the composer" : "nowhere"}`);
-  check("Back to draft gives the text back, where it can be sent again", inDoc || inBox ? null : `shown blocks: ${JSON.stringify(back.shown.map((b) => b.text.slice(0, 40)))}`);
-  check("a block that shows again is a full block, not a bare one", !inDoc || inDoc.children > 0 ? null : "it has no parts");
+  const inBox = await composer(page).inputValue();
+  check("Back to draft puts the text into the message box", inBox === LOST ? null : `the box holds ${JSON.stringify(inBox)}`);
+  check("the message box still answers the message the line answered", (await page.locator(".v2-main .compose-reply", { hasText: LINES[0]! }).count()) === 1 ? null : "it shows no reply");
+  check("the doc keeps no copy of it", back.shown.some((b) => b.text.includes(LOST)) ? "a block still shows it" : null);
   const others = await blocksOf(page);
   check(
     "the lines sent before are still hidden and bare",

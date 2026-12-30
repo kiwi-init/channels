@@ -9,8 +9,8 @@ import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
-import { justChosen, preview, useReplying } from "~/chat/reply"
-import { attached, composerKey, drafts, giveBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
+import { justChosen, preview, replyTo as replyingTo, useReplying } from "~/chat/reply"
+import { attached, composerKey, drafts, giveBack, replyBack, takeReplyBack, tooLong, takeReturned, useGivenBack, useRestored, type Loan } from "~/chat/drafts"
 import { composing, sendsOn, sendTitle } from "~/chat/send-keys"
 import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
@@ -85,6 +85,14 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setFilesNow(attached.get(key) ?? [])
     if (got) area.current?.focus()
   }, [back, key, moved])
+  const showReply = useEffectEvent(() => {
+    const seq = replyBack(key)
+    const to = replying && channel.messages.find((m) => m.seq === seq)
+    if (!to) return
+    takeReplyBack(key)
+    replying.set(replyingTo(to))
+  })
+  useEffect(() => showReply(), [back, key])
   const restored = useRestored()
   const [seenRestored, setSeenRestored] = useState(restored)
   if (seenRestored !== restored) {
