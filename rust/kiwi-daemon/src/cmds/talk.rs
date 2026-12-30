@@ -646,7 +646,8 @@ fn asked_direct(c: &CmdParams) -> Option<String> {
     c.args
         .get("dm")
         .and_then(Value::as_str)
-        .map(|d| d.trim().trim_start_matches('@').trim().to_owned())
+        .map(str::trim)
+        .map(|d| d.strip_prefix('@').unwrap_or(d).trim().to_owned())
 }
 
 fn parse_where(raw: Option<&str>) -> Result<Where, String> {
