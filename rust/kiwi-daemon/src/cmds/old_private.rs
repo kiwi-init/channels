@@ -548,6 +548,7 @@ mod tests {
         let cache = k.home.path().join("cache");
         let mut own = [
             "R2.jsonl",
+            #[cfg(not(windows))]
             "R2.jsonl.aside.",
             "R2.jsonl.aside.bak",
             "R2.jsonl.base.aside.x",
