@@ -49,6 +49,7 @@ const post = (p: Push): void => sink(p);
 let saved: Saved | null = null;
 let keyring: Keyring | null = null;
 const rooms = new Map<string, Room>();
+let front = false;
 let computers = new Map<string, PairedComputer>();
 let computersKnown = false;
 let computersTimer: ReturnType<typeof setInterval> | null = null;
@@ -177,6 +178,7 @@ function openRoom(ring: Keyring, seat: ChannelIdentityView, kept: unknown = null
     devices: (links) => heardList(ring, links),
     needs: needsOf,
   });
+  room.front(front);
   rooms.set(code, room);
   void room.start(kept);
 }
@@ -805,7 +807,9 @@ async function handle(ask: Ask): Promise<unknown> {
       followBookSoon();
       return null;
     case "front":
-      checkBooks(ask.on);
+      front = ask.on;
+      for (const r of rooms.values()) r.front(front);
+      checkBooks(front);
       return null;
     case "push":
       return saved ? registerPush(saved.relay, seats(), ask.token, ask.sandbox) : [];

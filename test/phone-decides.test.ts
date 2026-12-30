@@ -8,7 +8,7 @@ import { seenBy } from "@kiwi/core/state/assignments.ts";
 import type { ChannelIdentityView } from "../desktop/src/bridge.ts";
 import type { Keyring } from "../desktop/src/keyring.ts";
 import { ChangedError } from "../ios/engine/decide.ts";
-import { Room } from "../ios/engine/room.ts";
+import { Room, SentError } from "../ios/engine/room.ts";
 import type { RoomView, ShownView } from "../ios/engine/wire.ts";
 
 const T0 = 1_760_000_000_000;
@@ -67,6 +67,7 @@ async function phone(numbered: boolean) {
   const seat = { code: "code", label: "jow", idName: "jow", name: "general", pk: "pk-jow", access: { ownerPk: "pk-jow" } } as unknown as ChannelIdentityView;
   const room = new Room(keyring, seat, { emit: (view) => void views.push(view), lost: () => {}, person: () => null, log: () => {}, devices: () => {}, settleMs: SETTLE });
   open.push(room);
+  room.front(true);
   await room.start();
 
   const review = (who: string, at: string): void => {
@@ -91,6 +92,8 @@ async function phone(numbered: boolean) {
       given();
       review("mac", SECOND);
     },
+    deleted: () => void event("jow", { op: "task.delete", task: TASK, seen: seenBy(fold(log, people, log.length).numbered!, task()), round: 1, at: FIRST }),
+    unnumbered: () => void event("jow", { op: "numbered.set", on: false }),
     drawn: () => wait(100),
     settled: () => wait(SETTLE + 100),
     card: () => views.at(-1)!.reviews.find((r) => r.task === TASK),
@@ -224,6 +227,62 @@ describe("a phone's decision counts for what the phone showed (T1450)", () => {
       expect(p.decisions()).toEqual([]);
     });
   }
+
+  test("a change that arrives while the phone is in the background has to be seen first", async () => {
+    const p = await phone(true);
+    await p.settled();
+    p.room.front(false);
+    p.movedToMac();
+    await p.settled();
+    p.room.front(true);
+    const { changed: news } = await changed(p.room.approve(TASK, p.card()!.on));
+    expect(news.news.map((n) => n.kind)).toEqual(["owner", "round"]);
+    expect(p.decisions()).toEqual([]);
+    await p.room.approve(TASK, p.card()!.on);
+    expect(p.task().state).toBe("done");
+  });
+
+  test("a review the person had seen still counts at once after a trip to the background", async () => {
+    const p = await phone(true);
+    await p.settled();
+    p.room.front(false);
+    await p.drawn();
+    p.room.front(true);
+    await p.room.approve(TASK, p.card()!.on);
+    expect(p.task().state).toBe("done");
+  });
+
+  test("a deleted task says it has no open review, and nothing is sent", async () => {
+    const p = await phone(true);
+    await p.settled();
+    const old = p.card()!.on;
+    p.deleted();
+    await p.drawn();
+    const { changed: news } = await changed(p.room.approve(TASK, old));
+    expect(news).toEqual({ task: TASK, sent: false, news: [{ kind: "noRound" }], shown: null });
+    expect(p.decisions()).toEqual([]);
+  });
+
+  test("when numbering goes off, the decision still names the round the card showed", async () => {
+    const p = await phone(true);
+    await p.settled();
+    const old = p.card()!.on!;
+    p.unnumbered();
+    await p.drawn();
+    expect(p.card()?.on).toBeNull();
+    await p.room.approve(TASK, old);
+    expect(p.decisions()[0]?.ev).toMatchObject({ round: 1, at: FIRST });
+    expect(p.task().state).toBe("done");
+  });
+
+  test("a refusal for another reason gives the channel's own words", async () => {
+    const p = await phone(true);
+    await p.settled();
+    p.justBefore(p.deleted);
+    const e = await p.room.approve(TASK, p.card()!.on).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(SentError);
+    expect(String(e)).toMatch(/T2 wasn't approved: .+/);
+  });
 
   test("a review that just appeared has to be seen first", async () => {
     const p = await phone(true);

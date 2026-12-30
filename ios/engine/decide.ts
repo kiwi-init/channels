@@ -46,8 +46,15 @@ interface Showing {
 
 export class Showings {
   private readonly tasks = new Map<number, Showing>();
+  private inFront = false;
 
   constructor(private readonly settleMs = SETTLE_MS) {}
+
+  front(on: boolean, at: number): void {
+    if (on === this.inFront) return;
+    for (const [id, was] of this.tasks) this.tasks.set(id, { now: was.now, since: at, settled: this.settledAt(was, at) });
+    this.inFront = on;
+  }
 
   drew(state: ChannelState, tasks: readonly number[], at: number): void {
     for (const id of this.tasks.keys()) if (!tasks.includes(id)) this.tasks.delete(id);
@@ -63,12 +70,16 @@ export class Showings {
 
   check(state: ChannelState, task: Frozen<Task>, on: ShownView | null, at: number): OnScreen | undefined {
     const now = onScreen(state.numbered, task);
-    if (!now) return undefined;
+    if (!now) return on ?? undefined;
     const showing = this.tasks.get(task.id);
     const settled = showing ? this.settledAt(showing, at) : now;
     const pressed = on && sameOnScreen(now, on) ? settled : on;
     if (task.state === "review" && pressed && sameOnScreen(now, pressed)) return now;
     throw this.changed(state, task, now, pressed, false);
+  }
+
+  gone(id: number): ChangedError {
+    return new ChangedError({ task: id, sent: false, news: [{ kind: "noRound" }], shown: null });
   }
 
   refusal(state: ChannelState, id: number, on: OnScreen | undefined): ChangedError | null {
@@ -83,6 +94,6 @@ export class Showings {
   }
 
   private settledAt(showing: Showing, at: number): OnScreen | null {
-    return at - showing.since >= this.settleMs ? showing.now : showing.settled;
+    return this.inFront && at - showing.since >= this.settleMs ? showing.now : showing.settled;
   }
 }

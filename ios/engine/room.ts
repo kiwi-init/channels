@@ -345,6 +345,10 @@ export class Room {
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
 
+  front(on: boolean): void {
+    this.showings.front(on, Date.now());
+  }
+
   async approve(id: number, shown: ShownView | null): Promise<number> {
     const { state, task, on } = this.deciding(id, shown);
     const digest = closedDigest(state, this.messages, task, { by: this.me });
@@ -430,6 +434,7 @@ export class Room {
     const { state } = this;
     if (!state) throw new Error("this channel hasn't loaded yet");
     const task = state.tasks.get(id);
+    if (!task && state.numbered !== null) throw this.showings.gone(id);
     const on = task && this.showings.check(state, task, shown, Date.now());
     if (!task || task.state !== "review") throw new Error(`${taskId(id)} isn't waiting for a review any more`);
     return { state, task, on };
