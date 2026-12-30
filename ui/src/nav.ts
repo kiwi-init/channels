@@ -1,6 +1,7 @@
 import type { Tone } from "~/kit/tone"
 import { createContext, use, useCallback, useContext, useEffect } from "react"
 
+import { handingBack } from "~/kit/hand-back"
 import { dialogOpen } from "~/kit/keys"
 import type { Account, Actions, App, Channel, ChannelTile, Prefs, Where } from "~/model"
 import { keepPlace, keptPlace, spotAt, spotKey, whereKey, type Spot, type Tab } from "~/places"
@@ -41,6 +42,8 @@ export interface Nav {
   restore?: Spot | null
 }
 
+type Listed = readonly Pick<ChannelTile, "code">[]
+
 export type Go =
   | { to: "channel"; code: string; jump?: true }
   | { to: "where"; where: Where; jump?: true; replace?: true; person?: string }
@@ -55,7 +58,7 @@ export type Go =
   | { to: "back" }
   | { to: "home" }
   | { to: "invite"; code: string }
-  | { to: "history"; step: "back" | "forward" }
+  | { to: "history"; step: "back" | "forward"; among?: Listed }
 
 const GENERAL: Where = { kind: "room", room: "general" }
 
@@ -92,7 +95,7 @@ function samePlace(a: Place, b: Place): boolean {
 }
 
 export function navigate(nav: Nav, go: Go): Nav {
-  if (go.to === "history") return nav.modal ? { ...nav, modal: null } : travel(nav, go.step)
+  if (go.to === "history") return nav.modal ? { ...nav, modal: null } : travel(go.among ? withoutGone(nav, go.among) : nav, go.step)
   const next = step(nav, go)
   const was = placeOf(nav)
   const restore = next.restore === undefined ? next : { ...next, restore: undefined }
@@ -132,6 +135,31 @@ function arrive(nav: Nav, to: Place): Nav {
     ...(to.spec !== undefined ? { spec: to.spec, part: to.part ?? "spec" } : {}),
     restore: to.spot,
   }
+}
+
+function stillThere(places: readonly Place[], here: Place, codes: ReadonlySet<string>): readonly Place[] {
+  if (places.every((p) => p.at !== "channel" || codes.has(p.channel))) return places
+  const kept: Place[] = []
+  let next = here
+  let skipped = false
+  for (const p of places.toReversed()) {
+    if (p.at === "channel" && !codes.has(p.channel)) {
+      skipped = true
+      continue
+    }
+    if (!skipped || !samePlace(p, next)) kept.push(p)
+    skipped = false
+    next = p
+  }
+  return kept.reverse()
+}
+
+export function withoutGone(nav: Nav, listed: Listed): Nav {
+  const codes = new Set(listed.map((c) => c.code))
+  const here = placeOf(nav)
+  const back = stillThere(nav.back, here, codes)
+  const ahead = stillThere(nav.ahead, here, codes)
+  return back === nav.back && ahead === nav.ahead ? nav : { ...nav, back, ahead }
 }
 
 function travel(nav: Nav, way: "back" | "forward"): Nav {
@@ -312,6 +340,12 @@ function forget() {
   }
 }
 
+function onFocus(e: FocusEvent) {
+  if (!intent || e.target === intent.from) return
+  if (handingBack()) intent = { ...intent, from: e.target }
+  else forget()
+}
+
 export function claimFocus(channel: string, where: Where, writable: boolean): boolean {
   const active = document.activeElement === document.body ? null : document.activeElement
   if (!wantsFocus(intent, channel, where, writable, active, dialogOpen(), performance.now())) return false
@@ -319,23 +353,28 @@ export function claimFocus(channel: string, where: Where, writable: boolean): bo
   return true
 }
 
-export function useOpenToType(): (channel: string, where?: Where) => void {
+export function useGoToType(): (channel: string, to: Go) => void {
   const go = useGo()
   return useCallback(
-    (channel: string, where?: Where) => {
+    (channel: string, to: Go) => {
       forget()
-      if (!matchMedia("(pointer: coarse)").matches) {
+      if ((to.to === "channel" || to.to === "where") && !matchMedia("(pointer: coarse)").matches) {
         const from = document.activeElement
-        intent = { channel, where: where ? whereKey(where) : null, from, at: performance.now() }
+        intent = { channel, where: to.to === "where" ? whereKey(to.where) : null, from, at: performance.now() }
         stop = new AbortController()
         const on = { capture: true, signal: stop.signal }
         addEventListener("pointerdown", forget, on)
         addEventListener("keydown", forget, on)
-        addEventListener("focusin", (e) => e.target !== from && forget(), on)
+        addEventListener("focusin", onFocus, on)
         expiry = setTimeout(forget, INTENT_MS)
       }
-      go(where ? { to: "where", where } : { to: "channel", code: channel })
+      go(to)
     },
     [go]
   )
+}
+
+export function useOpenToType(): (channel: string, where?: Where) => void {
+  const goToType = useGoToType()
+  return useCallback((channel: string, where?: Where) => goToType(channel, where ? { to: "where", where } : { to: "channel", code: channel }), [goToType])
 }

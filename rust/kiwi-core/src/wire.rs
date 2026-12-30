@@ -791,7 +791,7 @@ pub fn speaking_query(query: &str) -> String {
 pub fn speaking(path: &str) -> String {
     format!("{path}?{OPS_PARAM}={EVENT_OPS_VERSION}")
 }
-pub const FOLD_RULES: i64 = 36;
+pub const FOLD_RULES: i64 = 37;
 
 /// `olderRules(base)`: a base folded under rules older than these.
 pub fn older_rules(rules: Option<i64>) -> bool {

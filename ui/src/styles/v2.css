@@ -123,6 +123,20 @@
   position: relative;
 }
 
+.v2-bar-btn:disabled {
+  background: none;
+  color: var(--faint);
+  cursor: default;
+}
+
+.v2-history,
+.v2-history .top-history {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  min-width: calc(2 * var(--ctl) + 2px);
+}
+
 .v2-bar-btn.is-active,
 .v2-glyph-btn.is-active {
   background: var(--wash-2);
@@ -2877,6 +2891,7 @@ button.v2-step-line:hover,
   flex: none;
   align-items: center;
   justify-content: flex-end;
+  gap: 2px;
   height: var(--strip);
   margin-bottom: -8px;
   -webkit-app-region: drag;

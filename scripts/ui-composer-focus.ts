@@ -27,97 +27,146 @@ const focus = (page: Page): Promise<Focus> =>
     const el = document.activeElement;
     const area = el instanceof HTMLTextAreaElement ? el : null;
     return {
-      composer: !!area && area.getAttribute("aria-label") === "Message" && !!area.closest("main"),
+      composer: !!area && area.getAttribute("aria-label") === "Message" && !!area.closest(".v2-main"),
       value: area?.value ?? "",
       caret: area && area.selectionStart === area.selectionEnd ? area.selectionStart : null,
       tag: el?.tagName ?? "",
       label: el?.getAttribute("aria-label") ?? el?.textContent?.trim().slice(0, 30) ?? "",
     };
   });
-const here = (page: Page) => page.locator('.side-row[aria-current="page"] .side-label, .side-row[aria-current="page"] .side-name').first().innerText();
-const row = (page: Page, name: string) => page.locator(".side-row", { has: page.locator(".side-label, .side-name", { hasText: new RegExp(`^${name}$`) }) }).first();
-const tile = (page: Page, name: string) => page.locator(".rail .tile", { has: page.locator(".tile-name", { hasText: new RegExp(`^${name}$`) }) }).first();
+const here = (page: Page) => page.locator(".v2-bar .v2-crumb-title").innerText();
+const row = (page: Page, name: string) => page.locator(".v2-rail-row.is-plain, .v2-agent-open", { hasText: new RegExp(`(^|[A-Z])${name}`) }).first();
+const tile = (page: Page, name: string) => page.locator(".v2-side-item > .v2-side-row", { hasText: name });
 const settle = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  await row(page, "design").waitFor();
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await row(page, "cobalt").waitFor();
 
-  await row(page, "design").click();
+  await row(page, "cobalt").click();
   await settle(page);
   let now = await focus(page);
-  expect(now.composer, `room to room: clicking #design focuses its composer (focus on ${now.tag} ${now.label})`);
-  await page.keyboard.type("design first");
-  await row(page, "general").click();
+  expect(now.composer, `agent to agent: clicking cobalt focuses its composer (focus on ${now.tag} ${now.label})`);
+  await page.keyboard.type("cobalt first");
+  await row(page, "atlas").click();
   await settle(page);
   now = await focus(page);
-  expect(now.composer && now.value === "", "room to room: #general's composer takes focus, empty, without #design's text");
-  await page.keyboard.type("general words");
-  await row(page, "design").click();
+  expect(now.composer && now.value === "", "agent to agent: the orchestrator's composer takes focus, empty, without cobalt's text");
+  await page.keyboard.type("atlas words");
+  await row(page, "cobalt").click();
   await settle(page);
   now = await focus(page);
-  expect(now.composer && now.value === "design first", "back in #design, its restored draft is there");
-  expect(now.caret === "design first".length, `with the caret at its end, not selected (caret ${now.caret})`);
+  expect(now.composer && now.value === "cobalt first", "back in cobalt, its restored draft is there");
+  expect(now.caret === "cobalt first".length, `with the caret at its end, not selected (caret ${now.caret})`);
   await page.keyboard.type("!");
-  expect((await focus(page)).value === "design first!", "and typing at once adds to the end of #design's draft");
+  expect((await focus(page)).value === "cobalt first!", "and typing at once adds to the end of cobalt's draft");
 
-  await row(page, "atlas").click();
+  await row(page, "maya").click();
   await settle(page);
   now = await focus(page);
-  expect(now.composer && now.value === "", "room to DM: atlas's composer takes focus");
-  await page.keyboard.type("to atlas");
-  await row(page, "general").click();
-  await settle(page);
-  expect((await focus(page)).value === "general words", "each destination kept its own text: #general");
+  expect(now.composer && now.value === "", "agent to person: maya's composer takes focus");
+  await page.keyboard.type("to maya");
   await row(page, "atlas").click();
   await settle(page);
-  expect((await focus(page)).value === "to atlas", "and atlas");
+  expect((await focus(page)).value === "atlas words", "each destination kept its own text: atlas");
+  await row(page, "maya").click();
+  await settle(page);
+  expect((await focus(page)).value === "to maya", "and maya");
 
-  await tile(page, "landing").click();
+  await tile(page, "interlinked").click();
   await settle(page);
   now = await focus(page);
-  expect(now.composer, `a channel switch from the rail focuses the writable conversation it opens (focus on ${now.tag} ${now.label})`);
-  await page.keyboard.type("in landing");
+  expect(now.composer, `a channel switch from the sidebar focuses the writable conversation it opens (focus on ${now.tag} ${now.label})`);
+  await page.keyboard.type("in interlinked");
   await tile(page, "kiwi").click();
   await settle(page);
   now = await focus(page);
-  expect(now.composer && !now.value.includes("in landing"), "switching back focuses kiwi's composer, without landing's text");
-  await tile(page, "landing").click();
+  expect(now.composer && !now.value.includes("in interlinked"), "switching back focuses kiwi's composer, without interlinked's text");
+  await tile(page, "interlinked").click();
   await settle(page);
-  expect((await focus(page)).value === "in landing", "and landing kept what was typed there");
+  expect((await focus(page)).value === "in interlinked", "and interlinked kept what was typed there");
   await tile(page, "kiwi").click();
   await settle(page);
 
-  await row(page, "general").focus();
+  await row(page, "atlas").focus();
   await page.keyboard.press("Enter");
   await settle(page);
-  expect((await focus(page)).composer && (await here(page)) === "general", "Enter on a sidebar row opens it and focuses its composer");
-  await row(page, "design").focus();
+  expect((await focus(page)).composer && (await here(page)) === "atlas", "Enter on a sidebar row opens it and focuses its composer");
+  await row(page, "cobalt").focus();
   await page.keyboard.press(" ");
   await settle(page);
-  expect((await focus(page)).composer && (await here(page)) === "design", "so does Space");
-  await row(page, "general").focus();
+  expect((await focus(page)).composer && (await here(page)) === "cobalt", "so does Space");
+  await row(page, "atlas").focus();
   await page.keyboard.press("Tab");
   await settle(page);
   now = await focus(page);
-  expect(!now.composer && (await here(page)) === "design", `Tab only moves along the sidebar: nothing opens and the composer stays unfocused (focus on ${now.tag} ${now.label})`);
+  expect(!now.composer && (await here(page)) === "cobalt", `Tab only moves along the sidebar: nothing opens and the composer stays unfocused (focus on ${now.tag} ${now.label})`);
 
-  await page.locator(".side-row.is-add[aria-expanded]").last().click();
-  await page.locator(".side-row:has(.side-pair)").first().click();
+  await page.locator(".v2-side-head").click();
+  await page.locator(".v2-index-row", { hasText: "interlinked" }).click();
+  await page.locator(".v2-main .composer textarea").waitFor();
   await settle(page);
   now = await focus(page);
-  expect(now.tag !== "TEXTAREA", `a read-only conversation focuses no composer (focus on ${now.tag} ${now.label})`);
+  expect(now.composer && now.value === "in interlinked", `a channel opened from the list of all channels focuses its composer (focus on ${now.tag} ${now.label})`);
   await page.close();
+
+  const byPalette = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(byPalette, (e) => fails.push(`page threw: ${e}`));
+  await byPalette.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await row(byPalette, "cobalt").waitFor();
+  const search = byPalette
+    .locator(".v2-side")
+    .getByRole("button", { name: /^Search/ })
+    .first();
+  for (const [query, title] of [
+    ["cobalt", "cobalt"],
+    ["interlinked", "quill"],
+  ] as const) {
+    await search.focus();
+    await byPalette.keyboard.press("Enter");
+    await byPalette.locator(".v2-scrim.is-palette").waitFor();
+    await byPalette.keyboard.type(query);
+    await byPalette
+      .getByRole("option", { name: new RegExp(query) })
+      .first()
+      .waitFor();
+    await byPalette.keyboard.press("Enter");
+    await byPalette.locator(".v2-scrim.is-palette").waitFor({ state: "detached" });
+    await byPalette.locator(".v2-main .composer textarea").waitFor();
+    await settle(byPalette);
+    now = await focus(byPalette);
+    expect(
+      now.composer && (await here(byPalette)) === title,
+      `${query} chosen in the palette, opened with Enter on Search: its composer takes focus (${await here(byPalette)}, focus on ${now.tag} ${now.label})`,
+    );
+  }
+  await byPalette.close();
+
+  const offline = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await pageErrors(offline, (e) => fails.push(`page threw: ${e}`));
+  await offline.goto(`http://127.0.0.1:${server.port}/?shot=lead-off&v2=1`);
+  await row(offline, "maya").waitFor();
+  await row(offline, "maya").click();
+  await settle(offline);
+  await offline.locator(".v2-bar .v2-lead button").first().click();
+  await offline.locator(".v2-lead-msg").click();
+  await settle(offline);
+  now = await focus(offline);
+  expect(
+    now.composer && (await here(offline)) === "atlas",
+    `Message on the offline orchestrator's chip, from maya: its composer takes focus (${await here(offline)}, focus on ${now.tag} ${now.label})`,
+  );
+  await offline.close();
 
   const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(live, (e) => fails.push(`page threw: ${e}`));
-  await live.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  await row(live, "general").waitFor();
-  await row(live, "general").click();
+  await live.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await row(live, "atlas").waitFor();
+  await row(live, "atlas").click();
   await settle(live);
-  expect((await focus(live)).composer, "opening #general focuses its composer");
+  expect((await focus(live)).composer, "opening atlas focuses its composer");
   await live.keyboard.type("ping from the check");
   await live.evaluate(() => {
     const seen = { n: 0 };
@@ -131,11 +180,11 @@ try {
   now = await focus(live);
   expect(changes > 0 && (await live.locator(".msg-body", { hasText: "ping from the check" }).count()) > 0, `the sent message arrived and the feed re-rendered (${changes} changes)`);
   expect(!now.composer, `the arrival and its update didn't pull focus back into the composer (focus on ${now.tag} ${now.label})`);
-  await row(live, "general").click();
+  await row(live, "atlas").click();
   await settle(live);
   await live.keyboard.type("a draft");
-  await live.getByRole("button", { name: /^Search/ }).click();
-  await live.locator(".top-find input").first().waitFor();
+  await live.keyboard.press("Control+f");
+  await live.locator(".v2-find input").waitFor();
   await live.waitForTimeout(1200);
   now = await focus(live);
   expect(now.tag === "INPUT" && !now.composer, `with search open, draft sync and re-renders leave focus in search (focus on ${now.tag} ${now.label})`);
@@ -143,19 +192,21 @@ try {
 
   const reader = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(reader, (e) => fails.push(`page threw: ${e}`));
-  await reader.goto(`http://127.0.0.1:${server.port}/?shot=task-quote-read-only`);
-  await row(reader, "design").waitFor();
-  await row(reader, "design").click();
+  await reader.goto(`http://127.0.0.1:${server.port}/?shot=task-quote-read-only&v2=1`);
+  await reader.locator(".v2-rail .panel").waitFor();
+  await reader.keyboard.press("Escape");
+  await row(reader, "cobalt").waitFor();
+  await row(reader, "cobalt").click();
   await settle(reader);
   now = await focus(reader);
-  expect(!now.composer, `a member who can only read: opening #design doesn't focus its composer (focus on ${now.tag} ${now.label})`);
-  await row(reader, "atlas").click();
+  expect(!now.composer, `a member who can only read: opening cobalt doesn't focus its composer (focus on ${now.tag} ${now.label})`);
+  await row(reader, "maya").click();
   await settle(reader);
   now = await focus(reader);
   expect(!now.composer, `nor opening a DM (focus on ${now.tag} ${now.label})`);
-  await tile(reader, "landing").click();
+  await tile(reader, "interlinked").click();
   await settle(reader);
-  expect((await focus(reader)).composer, "landing, where they can post, still does");
+  expect((await focus(reader)).composer, "interlinked, where they can post, still does");
   await tile(reader, "kiwi").click();
   await settle(reader);
   now = await focus(reader);
@@ -165,18 +216,18 @@ try {
   const slow = async (what: string, between: (page: Page) => Promise<void>, focused: boolean, check?: (page: Page) => Promise<void>) => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-    await page.goto(`http://127.0.0.1:${server.port}/?shot=slow-open`);
-    await tile(page, "landing").waitFor();
+    await page.goto(`http://127.0.0.1:${server.port}/?shot=slow-open&v2=1`);
+    await tile(page, "interlinked").waitFor();
     await settle(page);
-    await tile(page, "landing").click();
+    await tile(page, "interlinked").click();
     await page.waitForTimeout(150);
-    const early = await page.locator(".main textarea").count();
+    const early = await page.locator(".v2-main textarea").count();
     await between(page);
-    await page.locator(".main textarea").first().waitFor();
+    await page.locator(".v2-main textarea").first().waitFor();
     await settle(page);
     await page.waitForTimeout(200);
     const at = await focus(page);
-    expect(early === 0, `slow open, ${what}: landing's composer isn't there yet right after the click`);
+    expect(early === 0, `slow open, ${what}: interlinked's composer isn't there yet right after the click`);
     expect(at.composer === focused, `slow open, ${what}: ${focused ? "the composer takes focus once it's ready" : "focus stays where the person put it"} (focus on ${at.tag} ${at.label})`);
     await check?.(page);
     await page.close();
@@ -186,22 +237,22 @@ try {
     "a dialog opened while it loads",
     async (page) => {
       await page.keyboard.press("Control+k");
-      await page.locator("dialog[open]").first().waitFor();
+      await page.locator(".v2-scrim.is-palette").waitFor();
     },
     false,
     async (page) =>
       expect(
-        (await page.locator("dialog[open]").count()) > 0 && (await page.evaluate(() => !!document.activeElement?.closest("dialog[open]"))),
+        (await page.locator(".v2-scrim.is-palette").count()) > 0 && (await page.evaluate(() => !!document.activeElement?.closest(".v2-scrim.is-palette"))),
         "slow open: the dialog stays open with focus inside it",
       ),
   );
   await slow(
     "another control focused while it loads",
     async (page) => {
-      await page.evaluate(() => document.querySelector<HTMLElement>(".rail-gear")?.focus());
+      await page.evaluate(() => document.querySelector<HTMLElement>(".v2-side-foot .v2-side-row")?.focus());
     },
     false,
-    async (page) => expect(await page.evaluate(() => !!document.activeElement?.closest(".rail-gear")), "slow open: the focused control keeps focus"),
+    async (page) => expect(await page.evaluate(() => !!document.activeElement?.closest(".v2-side-foot")), "slow open: the focused control keeps focus"),
   );
   await slow(
     "Tab pressed while it loads",
@@ -214,14 +265,14 @@ try {
   const touch = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
   const tap = await touch.newPage();
   await pageErrors(tap, (e) => fails.push(`page threw: ${e}`));
-  await tap.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  await row(tap, "design").waitFor();
+  await tap.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  await row(tap, "cobalt").waitFor();
   expect(await tap.evaluate(() => matchMedia("(pointer: coarse)").matches), "the touch page reports a coarse pointer");
-  await row(tap, "design").tap();
+  await row(tap, "cobalt").tap();
   await settle(tap);
   now = await focus(tap);
-  expect((await here(tap)) === "design" && now.tag !== "TEXTAREA", `with a coarse pointer, opening #design opens no keyboard: the composer isn't focused (focus on ${now.tag} ${now.label})`);
-  await tile(tap, "landing").tap();
+  expect((await here(tap)) === "cobalt" && now.tag !== "TEXTAREA", `with a coarse pointer, opening cobalt opens no keyboard: the composer isn't focused (focus on ${now.tag} ${now.label})`);
+  await tile(tap, "interlinked").tap();
   await settle(tap);
   expect((await focus(tap)).tag !== "TEXTAREA", "nor does a channel switch");
   await touch.close();

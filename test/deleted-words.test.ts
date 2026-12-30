@@ -63,7 +63,7 @@ function answeredOffDuty() {
   const question = c.say("ann", handedOver("ann", "Which database?", {}), { kind: "blocking", to: ["lead"] });
   const out = c.ev("lead", { op: "lead.duty", to: "spare", from: 0, checkpoint: "#2 is open" });
   const answer = c.say("spare", "sqlite, code 4711", { re: [question], to: ["ann"] });
-  const lines = (s: ChannelState) => offDutyLines(s, out, c.log.length).join("\n");
+  const lines = (s: ChannelState) => offDutyLines(s, "jon", out, c.log.length).join("\n");
   return { ...c, question, answer, lines };
 }
 

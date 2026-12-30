@@ -10,7 +10,7 @@ import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { limitWords, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
-import { isOldRow, keyOf, ownerOf, placeOf, rowIn, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
+import { isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
 import { sameWhere } from "~/nav"
 
@@ -27,6 +27,7 @@ let stored = new Set<string>()
 let inNote = new Set<string>()
 let notedOnDisk = new Set<string>()
 let loans = new Map<string, Loan>()
+let atBox = new Set<string>()
 let writes = new Map<string, Promise<boolean>>()
 let busy = new Map<string, Promise<boolean>>()
 let loaded: Promise<void> = Promise.resolve()
@@ -38,7 +39,8 @@ const recorded = (list: readonly Pending[]): Pending[] => list.filter((p) => p.s
 
 const fromDisk = (p: Pending): Pending => {
   if (p.failed !== undefined) return p
-  return p.lostImages ? { ...p, failed: t("live.unsent.pictures.lost") } : { ...p, resend: true }
+  if (p.lostImages) return { ...p, failed: t("chat.message.attachments.lost") }
+  return p.byHand ? { ...p, failed: t("chat.message.not.sent") } : { ...p, resend: true }
 }
 
 export const owedAgain = (p: Pending): boolean => p.failed !== undefined || !!p.resend
@@ -80,6 +82,14 @@ async function load(): Promise<void> {
     if (!here.some((p) => p.id === row.id)) byOwner.set(owner, [{ ...fromDisk(row), key: nextUnsentKey() }, ...here])
   }
   tell()
+  for (const { owner, row } of found) if (row.lostImages) void onlyByHand(owner, row.id)
+}
+
+async function onlyByHand(owner: Owner, id: string): Promise<void> {
+  const p = unsentIn(owner).find((x) => x.id === id)
+  if (!p?.lostImages || p.byHand) return
+  write(owner, { ...p, byHand: true }, true)
+  if (await writes.get(keyOf(owner, id))) changeUnsent(owner, (list) => list.map((x) => (x.id === id ? { ...x, byHand: true } : x)))
 }
 
 function start(): Promise<void> {
@@ -89,6 +99,7 @@ function start(): Promise<void> {
   inNote = new Set()
   notedOnDisk = new Set(kept.notes.keys())
   loans = new Map()
+  atBox = new Set()
   writes = new Map()
   busy = new Map()
   loaded = load()
@@ -126,7 +137,7 @@ const holds = (owner: Owner, id: string): boolean => unsentIn(owner).some((p) =>
 
 function note(key: string, row: Pending, isNew: boolean): boolean {
   const { shelf, notes } = kept
-  notes.set(key, shelf && row.images?.length ? { ...row, images: null } : row)
+  notes.set(key, shelf ? withoutImages(row) : row)
   const noted = saveNotes()
   if (noted && (!shelf || (!row.images?.length && !row.lostImages))) inNote.add(key)
   else inNote.delete(key)
@@ -134,10 +145,12 @@ function note(key: string, row: Pending, isNew: boolean): boolean {
   return noted
 }
 
-function write(owner: Owner, row: Pending, keep: boolean, isNew = false): void {
+function write(owner: Owner, row: Pending, keep: boolean, isNew = false, signal?: AbortSignal): void {
   if (keep && isOver(owner, row.at)) return
   const { shelf } = kept
   const key = keyOf(owner, row.id)
+  if (!keep) atBox.delete(key)
+  else if (atBox.has(key)) return
   if (keep && !stored.has(key)) note(key, row, isNew)
   const act = async (): Promise<boolean> => {
     if (!shelf) {
@@ -146,9 +159,9 @@ function write(owner: Owner, row: Pending, keep: boolean, isNew = false): void {
     }
     const box = stored.has(key) ? undefined : row.box
     if (box) await attached.settled()
-    if (keep && isOver(owner, row.at)) return false
+    if (signal?.aborted || (keep && isOver(owner, row.at))) return false
     if (!keep && !stored.has(key)) dropNote(key)
-    await (keep ? shelf.put(owner, row, box) : shelf.drop(owner, row.id, box))
+    await (keep ? shelf.put(owner, row, box, signal) : shelf.drop(owner, row.id, box))
     if (keep) stored.add(key)
     dropNote(key)
     return true
@@ -177,7 +190,7 @@ export async function onRecord(owner: Owner, id: string): Promise<boolean> {
   return (await inTime(writes.get(key) ?? Promise.resolve(true))) || inNote.has(key)
 }
 
-export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[]): Pending[] {
+export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[], signal?: AbortSignal): Pending[] {
   const now = unsentIn(owner)
   const next = change(now)
   if (next === now) return now
@@ -185,7 +198,7 @@ export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[
   else byOwner.delete(owner)
   const before = new Map(recorded(now).map((p) => [p.id, p]))
   for (const p of recorded(next)) {
-    if (before.get(p.id) !== p) write(owner, p, true, !before.has(p.id))
+    if (before.get(p.id) !== p) write(owner, p, true, !before.has(p.id), signal)
     before.delete(p.id)
   }
   for (const p of before.values()) write(owner, p, false)
@@ -207,6 +220,42 @@ export async function returnUnsent(owner: Owner, id: string, why: string, place?
   changeUnsent(owner, (list) => list.filter((p) => p.id !== id))
   return "returned"
 }
+
+export async function withoutLost(owner: Owner, id: string): Promise<boolean> {
+  const was = unsentIn(owner).find((p) => p.id === id)
+  if (!was?.lostImages) return !!was
+  if (!was.byHand) return false
+  const words: Pending = { ...was }
+  delete words.lostImages
+  delete words.images
+  delete words.failed
+  const off = new AbortController()
+  const swap = (row: Pending, signal?: AbortSignal) => changeUnsent(owner, (list) => list.map((p) => (p.id === id ? row : p)), signal)
+  swap(words, off.signal)
+  const key = keyOf(owner, id)
+  const timer = setTimeout(() => off.abort(), SAVE_WAIT_MS)
+  const went = await (writes.get(key) ?? Promise.resolve(true))
+  clearTimeout(timer)
+  if (went || inNote.has(key)) return holds(owner, id)
+  swap(was)
+  return false
+}
+
+export async function onlyHere(owner: Owner, id: string): Promise<boolean> {
+  const key = keyOf(owner, id)
+  await busy.get(key)
+  return holds(owner, id) && !stored.has(key) && !inNote.has(key) && !atBox.has(key)
+}
+
+export function moveToBox(owner: Owner, id: string): boolean {
+  const key = keyOf(owner, id)
+  if (atBox.has(key) || stored.has(key) || busy.has(key) || !holds(owner, id)) return false
+  atBox.add(key)
+  dropNote(key)
+  return true
+}
+
+export const outOfBox = (owner: Owner, id: string): void => void atBox.delete(keyOf(owner, id))
 
 export async function leaveUnsent(owner?: Owner): Promise<() => void> {
   const { noted, undo } = noteExit(owner)
@@ -326,7 +375,6 @@ export const resendOf = (p: Pending): SendExtras => ({
 export async function retryUnsent(list: readonly Pending[], key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>): Promise<number> {
   const p = list.find((x) => x.key === key)
   if (!p || !owedAgain(p)) throw new Error(t("live.channel.message.gone"))
-  if (p.lostImages) throw new Error(t("live.unsent.pictures.lost"))
   return post(p.where, p.text, resendOf(p))
 }
 

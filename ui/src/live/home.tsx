@@ -46,6 +46,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
     isOwner,
     gone,
     ready,
+    caughtUp,
     send,
     refreshRequests,
     refreshRoster,
@@ -88,8 +89,9 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         facts,
         turns,
         ...(ready ? {} : { loading: true as const }),
+        ...(ready && !caughtUp ? { behind: true as const } : {}),
       }),
-    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready]
+    [code, title, lead, people, asks.asks, specs, tasks, nicknames, facts, turns, ready, caughtUp]
   )
 
   const post = useCallback(
@@ -107,7 +109,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         blockBack: false,
         send: () => send(body, room ? inRoom(room, id, opts) : { ...sendOptions(state, messages, me, where, body, { ...opts, id }), ...(opts.images?.length ? { imgs: opts.images } : {}) }),
         refused: (words) => t("live.home.refused", { title, text: words }),
-        failed: (err) => announce(t("live.home.not.sent", { title, why: err instanceof Error ? err.message : String(err) }), "error"),
+        failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })
     },
     [state, messages, me, send, owner, title, member]

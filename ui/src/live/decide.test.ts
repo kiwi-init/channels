@@ -30,6 +30,7 @@ let said: { text: string; tone: string }[] = []
 let before: (() => void) | undefined
 let stop = () => {}
 let lags = false
+let onTheWay = 0
 const LAND_MS = waits.land
 
 const now = () => fold(log, roster, log.length)
@@ -52,7 +53,13 @@ async function send(body: string, opts: SendOptions): Promise<number> {
   before?.()
   before = undefined
   const seq = put("jow", opts, body)
-  if (!lags) setTimeout(show, 1)
+  if (!lags) {
+    onTheWay++
+    setTimeout(() => {
+      onTheWay--
+      show()
+    }, 1)
+  }
   return seq
 }
 
@@ -62,7 +69,14 @@ function screen(): Task {
   return found
 }
 
-const settle = () => new Promise((done) => setTimeout(done, 30))
+const turn = (ms = 0) => new Promise((done) => setTimeout(done, ms))
+
+async function settle(): Promise<void> {
+  await import("~/live/rare")
+  do await turn()
+  while (onTheWay > 0)
+  if (lags) await turn(waits.land)
+}
 
 function start(numbered: boolean, state: "doing" | "review"): void {
   post("jow", { op: "numbered.set", on: numbered })

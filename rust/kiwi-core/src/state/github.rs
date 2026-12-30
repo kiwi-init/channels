@@ -4,11 +4,13 @@
 //! and workflow runs, folded from the owner's app's `github` notes. The record types live
 //! in `state::types` (`GithubState`, `GithubPr`, …).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::js;
-use crate::serde_util::OMap;
+use crate::serde_util::{OMap, OSet};
 use crate::state::types::{
     GithubCheck, GithubIssue, GithubPr, GithubRelease, GithubRules, GithubRun, GithubState,
-    IssueState, PrState, RunAttempt,
+    IssueState, MergedBefore, PrState, RunAttempt,
 };
 use crate::wire::{GithubEvent, GithubNote, handoff_url};
 
@@ -34,6 +36,36 @@ fn kept(s: &Option<String>) -> Option<String> {
 
 pub fn pr_key(repo: &str, number: i64) -> String {
     format!("{}#{number}", js::lower(repo))
+}
+
+pub fn merged_before_from(kept: &[MergedBefore]) -> OSet<String> {
+    kept.iter()
+        .flat_map(|r| r.numbers.iter().map(|&n| pr_key(&r.repo, n)))
+        .collect()
+}
+
+pub fn merged_before_of(
+    g: &GithubState,
+    keeps: impl Fn(&str, &GithubPr) -> bool,
+) -> Vec<MergedBefore> {
+    let mut repos: BTreeMap<&str, BTreeSet<i64>> = BTreeMap::new();
+    for key in g.merged_before.iter().chain(g.prs.keys()) {
+        if g.prs.get(key).is_some_and(|pr| keeps(key, pr)) {
+            continue;
+        }
+        if let Some((repo, number)) = key.rsplit_once('#')
+            && let Ok(number) = number.parse()
+        {
+            repos.entry(repo).or_default().insert(number);
+        }
+    }
+    repos
+        .into_iter()
+        .map(|(repo, numbers)| MergedBefore {
+            repo: repo.to_string(),
+            numbers: numbers.into_iter().collect(),
+        })
+        .collect()
 }
 
 pub fn sha_key(repo: &str, sha: &str) -> String {
@@ -204,6 +236,10 @@ fn stale_pr(i: &GithubNote, was: Option<&GithubPr>) -> bool {
         || older(i, was.and_then(|w| w.happened))
 }
 
+fn reopens_merged(g: &GithubState, i: &GithubNote, key: &str) -> bool {
+    i.merged != Some(true) && g.merged_before.contains(key)
+}
+
 fn note_pr_state(i: &GithubNote) -> Option<PrState> {
     if i.merged == Some(true) {
         Some(PrState::Merged)
@@ -227,7 +263,7 @@ fn note_issue_state(i: &GithubNote) -> Option<IssueState> {
 fn apply_pr(g: &mut GithubState, i: &GithubNote, number: i64, seq: i64) {
     let key = pr_key(&i.repo, number);
     let was = g.prs.get(&key);
-    if stale_pr(i, was) {
+    if stale_pr(i, was) || reopens_merged(g, i, &key) {
         return;
     }
     let state = note_pr_state(i).unwrap_or(was.map_or(PrState::Open, |w| w.state));
@@ -430,8 +466,9 @@ pub fn github_news(g: &GithubState, notes: &[GithubNote]) -> Vec<GithubNote> {
             let number = set(i.number);
             match i.event {
                 GithubEvent::PullRequest if number.is_some() => {
-                    let was = g.prs.get(&pr_key(&i.repo, number.unwrap_or_default()));
-                    if stale_pr(i, was) {
+                    let key = pr_key(&i.repo, number.unwrap_or_default());
+                    let was = g.prs.get(&key);
+                    if stale_pr(i, was) || reopens_merged(g, i, &key) {
                         return false;
                     }
                     let state = note_pr_state(i).unwrap_or(PrState::Open);

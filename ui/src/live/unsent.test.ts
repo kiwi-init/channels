@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { wordsRaw } from "~/words"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { inFeed, postedBlocks } from "~/chat/doc/posted"
@@ -22,10 +22,12 @@ import {
   retryUnsent,
   returnUnsent,
   unsentIn,
+  withoutLost,
   withRow,
 } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
-import { ownerOf, placeOf, rowIn, type RecordShelf } from "~/live/unsent-shelf"
+import { ownerOf, placeOf, rowIn, withoutImages, type RecordShelf } from "~/live/unsent-shelf"
+import type { SendExtras } from "~/model"
 
 const where: Pending["where"] = { kind: "room", room: "general" }
 const seat = (room: string) => ownerOf(room, "pk")
@@ -248,15 +250,116 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
     expect(texts("room-a")).toEqual(["see the board"])
   })
 
-  test("pictures that can't be read are never left out without a word: Retry sends nothing", async () => {
+  test("pictures that can't be read are never left out by the app itself, only when the person says so", async () => {
     const { rows, open } = disk()
     rows.set(`${seat("room-a")}\nx`, { ...pending(1, "see the board"), id: "x", images: [{ name: "board.png" }] })
     await open()
+    await settle()
     const [row] = unsentIn(seat("room-a"))
     expect(row).toMatchObject({ text: "see the board", lostImages: true, failed: expect.any(String) })
     let posts = 0
-    await expect(retryUnsent([row!], row!.key, async () => ++posts)).rejects.toThrow("pictures")
+    await resendDue(seat("room-a"), 1, async () => ++posts)
     expect(posts).toBe(0)
+    expect(rows.size).toBe(1)
+    expect(await withoutLost(seat("room-a"), "x")).toBe(true)
+    expect([...rows.values()]).toEqual([expect.objectContaining({ text: "see the board", byHand: true })])
+    expect(JSON.stringify([...rows.values()])).not.toContain("images")
+    await open()
+    expect(unsentIn(seat("room-a"))).toMatchObject([{ text: "see the board", failed: expect.any(String), byHand: true }])
+    await resendDue(seat("room-a"), 1, async () => ++posts)
+    expect(posts).toBe(0)
+    const sent: SendExtras[] = []
+    await retryUnsent([row!], row!.key, async (_where, _text, extras) => sent.push(extras))
+    expect(sent[0]?.images).toBeUndefined()
+    expect(sent[0]?.id).toBe("x")
+  })
+
+  describe("a picture that can't be read once", () => {
+    const pictured = () => {
+      const rows = new Map<string, unknown>()
+      const pictures = new Map<string, unknown>()
+      const state = { unreadable: true, refuses: false, slow: false }
+      const waits: (() => void)[] = []
+      const shelf: RecordShelf = {
+        all: async () => [...rows].map(([key, row]) => [key, typeof row === "object" && row !== null && "images" in row ? { ...row, images: state.unreadable ? null : pictures.get(key) } : row]),
+        put: async (owner, row, _box, signal) => {
+          if (state.refuses) throw new Error("QuotaExceededError")
+          if (state.slow)
+            await new Promise<void>((done, fail) => {
+              waits.push(done)
+              signal?.addEventListener("abort", () => fail(new Error("called off")))
+            })
+          const key = `${owner}\n${row.id}`
+          rows.set(key, structuredClone(withoutImages(row)))
+          if (row.images?.length) pictures.set(key, row.images)
+          else if (!row.lostImages) pictures.delete(key)
+        },
+        drop: async () => {},
+        clear: async () => {},
+      }
+      const key = `${seat("room-a")}\np1`
+      rows.set(key, { ...pending(1, "see the board"), images: null })
+      pictures.set(key, [image])
+      const open = async () => {
+        await restoreUnsent(shelf)
+        await settle()
+      }
+      const byItself = async () => {
+        let posts = 0
+        await resendDue(seat("room-a"), 1, async () => ++posts)
+        return posts
+      }
+      return { rows, pictures, state, waits, open, byItself, key }
+    }
+    const row = () => unsentIn(seat("room-a"))[0]
+
+    test("is written down as only by hand before the choice is there, and no start sends it by itself", async () => {
+      const { rows, pictures, state, open, byItself, key } = pictured()
+      await open()
+      expect(rows.get(key)).toMatchObject({ byHand: true, images: null })
+      expect(row()).toMatchObject({ lostImages: true, byHand: true })
+      state.slow = true
+      void withoutLost(seat("room-a"), "p1")
+      await settle()
+      expect(row()?.failed).toBeUndefined()
+      state.slow = false
+      state.unreadable = false
+      await open()
+      expect(row()).toMatchObject({ text: "see the board", images: [image], byHand: true })
+      expect(await byItself()).toBe(0)
+      expect(pictures.has(key)).toBe(true)
+    })
+
+    test("when that can't be written there is no choice", async () => {
+      const { state, open } = pictured()
+      state.refuses = true
+      await open()
+      expect(row()).toMatchObject({ lostImages: true, failed: expect.any(String) })
+      expect(row()?.byHand).toBeUndefined()
+      expect(await withoutLost(seat("room-a"), "p1")).toBe(false)
+      expect(row()).toMatchObject({ lostImages: true })
+    })
+
+    test("a write that takes too long is called off: it never lands later, and the pictures are still there", async () => {
+      const { pictures, state, waits, open, byItself, key } = pictured()
+      await open()
+      state.slow = true
+      jest.useFakeTimers()
+      const went = withoutLost(seat("room-a"), "p1")
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+      jest.advanceTimersByTime(3_000)
+      jest.useRealTimers()
+      expect(await went).toBe(false)
+      expect(row()).toMatchObject({ lostImages: true, byHand: true, failed: expect.any(String) })
+      state.slow = false
+      for (const done of waits.splice(0)) done()
+      await settle()
+      expect(pictures.get(key)).toEqual([image])
+      state.unreadable = false
+      await open()
+      expect(row()).toMatchObject({ images: [image], byHand: true })
+      expect(await byItself()).toBe(0)
+    })
   })
 
   test("a disk that refuses still has the words in the note, under the same id; with pictures it says that they are not kept", async () => {

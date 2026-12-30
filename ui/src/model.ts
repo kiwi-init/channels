@@ -468,6 +468,8 @@ export interface Message {
   pending?: boolean
   failed?: string
   unsure?: true
+  lostImages?: "choice" | "unwritten"
+  preparing?: true
   mentionsYou?: boolean
   leftOut?: string
   aside?: string
@@ -632,6 +634,7 @@ export interface HomeChannel {
   red: number
   agents: HomeAgent[]
   loading?: true
+  behind?: true
 }
 
 export interface ChannelTile {

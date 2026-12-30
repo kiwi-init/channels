@@ -445,6 +445,7 @@ fn well_formed_duty_note(n: &Value) -> bool {
                 && n.get("said")
                     .and_then(Value::as_str)
                     .is_some_and(|s| js::len(s) <= DUTY_SAID_MAX)
+                && n.get("room").is_none_or(Value::is_string)
         }
         Some("hold") => {
             seq_ok(n.get("task"))
@@ -572,6 +573,12 @@ pub fn well_formed_wire(x: &Value, n: i64) -> bool {
         && well_formed_checkpoint(get("checkpoint"))
         && well_formed_off_duty(get("offDuty"))
         && well_formed_standbys(get("standbys"))
+        && absent_or("roomUnknown", &|x| {
+            x.as_array().is_some_and(|l| {
+                l.iter()
+                    .all(|s| safe_integer(Some(s)).is_some_and(|s| s >= 0))
+            })
+        })
         && well_formed_pairs(get("leadAsks"), well_formed_lead_ask)
         && well_formed_pairs(get("leadOwned"), well_formed_lead_owned)
 }
