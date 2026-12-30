@@ -637,7 +637,7 @@ describe("one message, one record (#3603)", () => {
     await ch.live(offline)
     turnsNow = [taken("the-first-one")]
     await ch.lead(false)
-    const target = leadTurns.localSeq("the-first-one")
+    const target = leadTurns.localSeq({ id: "the-first-one", from: "jow" })
     await ch.say("and the notes", { replyTo: target })
     await saved()
     await saved()
@@ -651,13 +651,35 @@ describe("one message, one record (#3603)", () => {
     expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyTo: 5 }])
   })
 
+  test("a restored reply doesn't take the turn of somebody else with the same id for its target, neither its number nor its end (#3669)", async () => {
+    const mine = { ...taken("same-id"), copy: { state: "published", seq: 8 } } as const
+    const posted: SendOptions[] = []
+    for (const turn of [mine, { ...mine, session: "withdrawn", copy: { state: "none" } } as const]) {
+      posted.length = 0
+      turnsNow = [turn]
+      const ch = await opened()
+      await ch.live(async (body, opts) => (posted.push(opts), ch.land(body, opts)))
+      await act(async () => {
+        void openedRun("kiwi")
+          ?.post(general, "thanks", { replyId: "same-id", replyFrom: "atlas" })
+          .catch(() => {})
+      })
+      await ch.pass(5_000)
+      expect(posted).toEqual([])
+      await ch.arrived({ v: 1, id: "same-id", seq: 9, from: "atlas", pk: "pk-atlas", sigOk: true, kind: "msg", body: "Shipped.", ts: NOW, rts: NOW } as Wire)
+      expect(posted).toMatchObject([{ re: [9], to: ["atlas"] }])
+      await act(async () => root?.unmount())
+      root = null
+    }
+  })
+
   test("a reply whose record is written only after the channel closed goes to nobody and stays (#3669)", async () => {
     const { shelf, steps, saved } = slow()
     await restoreUnsent(shelf, storage)
     turnsNow = [taken("the-target")]
     const ch = await opened()
     await ch.live()
-    await ch.say("thanks", { replyTo: leadTurns.localSeq("the-target") })
+    await ch.say("thanks", { replyTo: leadTurns.localSeq({ id: "the-target", from: "jow" }) })
     expect(steps).toContain("put")
     expect(ch.tried).toEqual([])
     await act(async () => root?.unmount())

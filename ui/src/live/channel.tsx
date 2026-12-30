@@ -513,7 +513,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       )
       const goesDirect = !opts.inChannel && (opts.direct || takesDirect(line.reach ?? (await line.reachNow()), state.lead ?? undefined, where, out, opts))
       if (goesDirect) {
-        localSeq(id, key)
+        localSeq({ id, from: me }, key)
         setPending((list) => list.map((p) => (p.key === key ? { ...next, direct: true as const } : p)))
         if (opts.images?.length) attached.set(turnImages(code, id), opts.images)
         await keptOrBoxed(owner, next)

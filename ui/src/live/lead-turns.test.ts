@@ -51,7 +51,7 @@ describe("a message and its answer show once", () => {
   })
 
   test("the row waiting for the daemon's answer gives way to the daemon's own", () => {
-    const seq = localSeq("a", 77)
+    const seq = localSeq({ id: "a", from: "jow" }, 77)
     const out = withTurns([{ ...row(seq, "jow", 20, "ask a"), pending: true }], [], [turn("a", 20)], who)
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ seq: -77, local: { id: "a", copy: { state: "waiting" } } })
@@ -60,6 +60,11 @@ describe("a message and its answer show once", () => {
   test("someone else's message with the same ID doesn't stand in for yours", () => {
     const out = withTurns([row(1, "maya", 10)], [wire(1, "maya", "a")], [turn("a", 20)], who)
     expect(read(out)).toEqual(["maya: #1", "jow: ask a"])
+  })
+
+  test("someone else's message with the same ID keeps its own time", () => {
+    const out = withTurns([row(1, "maya", 100)], [wire(1, "maya", "a")], [turn("a", 20)], who)
+    expect(out.find((m) => m.from === "maya")!.at).toBe(100)
   })
 
   test("times never run backwards when others wrote during an outage", () => {
@@ -126,7 +131,7 @@ describe("submitting", () => {
 })
 
 test("a reply points at the channel's number once there is one, and at the message's ID until then", () => {
-  const seq = localSeq("q")
+  const seq = localSeq({ id: "q", from: "jow" })
   const at = (replyTo: number, messages: readonly Said[], turns: readonly LeadTurn[]) => aimed({ replyTo }, { messages, turns, lead: "atlas" })
   expect(at(12, [], [])).toEqual({ replyTo: 12 })
   expect(at(seq, [], [turn("q", 1)])).toEqual({ replyId: "q", replyFrom: "jow" })

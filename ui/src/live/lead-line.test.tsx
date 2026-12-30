@@ -428,6 +428,18 @@ describe("a reply to a message that isn't in the channel yet, while the orchestr
     expect(ch.relayed).toEqual(["thanks"])
   })
 
+  test("finds its target by its author even when the turn left the list while it was written", async () => {
+    const { d, ch, id, reply } = await answered()
+    d.turns.clear()
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"))
+    expect(ch.relayed).toEqual([])
+    await ch.lands(wire(`${id}-r`, 5, "win", "mine now"), wire(`${id}-r`, 6, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [6], to: ["atlas"] }])
+  })
+
   test("waits only ten seconds for one nobody knows", async () => {
     const { d, ch, reply } = await answered()
     d.turns.clear()

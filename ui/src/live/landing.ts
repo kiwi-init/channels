@@ -2,7 +2,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 
 import { t } from "~/i18n/i18n"
-import { aimedById, sourceOf, type Aimed, type Seen } from "~/live/lead-turns"
+import { aimedById, type Aimed, type Seen } from "~/live/lead-turns"
 import type { Pending } from "~/live/map"
 import { sendRow, type DmFrom } from "~/live/over-relay"
 import { changeUnsent } from "~/live/unsent"
@@ -62,8 +62,7 @@ export class Landing {
       }
       const look = () => {
         const view = this.now()
-        const at = aimedById(id, from, view)
-        const source = sourceOf(id, view)
+        const { at, source } = aimedById(id, from, view)
         const wait = source?.isGone ? 0 : source || view.turns === null ? LANDS_MS : UNKNOWN_MS
         if (at.seq === undefined && Date.now() - since < wait) return
         over()
