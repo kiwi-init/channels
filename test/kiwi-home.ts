@@ -16,6 +16,10 @@ const real = (path: string): string => {
 
 export const PERSON_ENV = "KIWI_TEST_PERSON_HOME";
 
+export function notePerson(): void {
+  process.env[PERSON_ENV] = userInfo().homedir;
+}
+
 const person = (): string => process.env[PERSON_ENV] || userInfo().homedir;
 
 const personal = (): string[] => [".kiwi", ".channels"].map((dir) => real(join(person(), dir)));

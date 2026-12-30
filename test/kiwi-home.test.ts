@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ownHome, PERSON_ENV, runsKiwi } from "./kiwi-home.ts";
@@ -32,18 +32,35 @@ test("a command never starts in the person's own home", () => {
   expect(() => spawnOwned(kiwiCmd(["--version"]), { env: { ...process.env, KIWI_HOME: join(mine, ".kiwi") } })).toThrow(REFUSED);
 });
 
-test("a command that starts Kiwi again still knows whose home is the person's, also when the test sets HOME", async () => {
+test("the test runner notes whose home it is when it starts, over an old note, and a command one deeper keeps to it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "kiwi-own-home-"));
-  const again = `import { ownHome } from ${JSON.stringify(join(import.meta.dir, "kiwi-home.ts"))}; ownHome({ KIWI_HOME: process.argv[1] });`;
-  const asked = async (home: string) => {
-    const env = ownHome({ ...process.env, HOME: dir, USERPROFILE: dir, KIWI_HOME: join(dir, ".kiwi") });
-    const p = spawnOwned([process.execPath, "-e", again, home], { env, stdout: "ignore", stderr: "pipe" });
-    return { err: await new Response(p.stderr).text(), exit: await p.exited };
-  };
+  const [person, old, scratch] = ["person", "old", "scratch"].map((name) => join(dir, name)) as [string, string, string];
+  const guard = JSON.stringify(join(import.meta.dir, "kiwi-home.ts"));
+  const said = `(home) => { try { ownHome({ KIWI_HOME: home + "/.kiwi" }); return "let in"; } catch (e) { return e.message.includes(${JSON.stringify(REFUSED)}) ? "refused" : e.message; } }`;
+  const homes = JSON.stringify([person, old, scratch]);
+  const deeper = `import { ownHome } from ${guard}; console.log(JSON.stringify(${homes}.map(${said})));`;
+  writeFileSync(
+    join(dir, "inner.test.ts"),
+    `import { expect, test } from "bun:test";
+import { ownHome } from ${guard};
+test("inner", () => {
+  expect(${homes}.map(${said})).toEqual(["refused", "let in", "let in"]);
+  const env = ownHome({ ...process.env, HOME: ${JSON.stringify(scratch)}, USERPROFILE: ${JSON.stringify(scratch)}, KIWI_HOME: ${JSON.stringify(join(scratch, ".kiwi"))} });
+  const p = Bun.spawnSync([process.execPath, "-e", ${JSON.stringify(deeper)}], { env });
+  expect(JSON.parse(p.stdout.toString())).toEqual(["refused", "let in", "let in"]);
+});
+`,
+  );
   try {
-    expect(await asked(join(dir, ".kiwi"))).toEqual({ err: "", exit: 0 });
-    expect((await asked(join(mine, ".kiwi"))).err).toContain(REFUSED);
+    const p = spawnOwned([process.execPath, "test", "--preload", join(import.meta.dir, "setup.ts"), "./inner.test.ts"], {
+      cwd: dir,
+      env: { ...process.env, HOME: person, USERPROFILE: person, [PERSON_ENV]: old },
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const err = await new Response(p.stderr).text();
+    expect([await p.exited, err]).toEqual([0, expect.stringContaining("1 pass")]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);
