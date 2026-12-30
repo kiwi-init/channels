@@ -2,7 +2,7 @@ import "~/i18n/en/chat-message"
 import type { Key } from "~/i18n/en"
 import { t } from "~/i18n/i18n"
 import { limitWords, notTheirs } from "~/live/refused"
-import { memberOf, type Channel, type Message } from "~/model"
+import type { Channel, Message } from "~/model"
 import { useAct } from "~/nav"
 import { wordsRaw } from "~/words"
 
@@ -13,7 +13,9 @@ function notSent(channel: Channel, why: string, waits: Message["waits"]): Key {
   return isLive ? "chat.message.not.sent" : "chat.message.not.sent.offline"
 }
 
-const canGoAgain = (channel: Channel, m: Message): boolean => !notTheirs(m) && (m.waits !== "left" || (m.where.kind === "dm" && memberOf(channel, m.where.with)?.kind === "human"))
+const isHere = (channel: Channel, name: string): boolean => channel.people.some((p) => p.name === name && p.kind === "human")
+
+const canGoAgain = (channel: Channel, m: Message): boolean => !notTheirs(m) && (m.waits !== "left" || (m.where.kind === "dm" && isHere(channel, m.where.with)))
 
 export function Unsent({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()

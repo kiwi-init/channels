@@ -117,7 +117,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })
     },
-    [state, messages, me, send, owner, title, member, ch, people, roster, ready, rosterIn, caughtUp, dmOnce]
+    [state, messages, me, send, owner, title, member, ch, roster, ready, rosterIn, caughtUp, dmOnce]
   )
   const retry = useCallback(async (): Promise<number> => {
     throw new Error(t("live.home.open.to.retry"))

@@ -259,6 +259,16 @@ describe("a line stays with the one it was written for", () => {
       expect(unsentIn(me)).toMatchObject([{ text: "the plan", waits: "other", failed: "the name ana now belongs to someone else" }])
     })
 
+    test(`its own room doesn't let it out either when the name now belongs to ${whom}`, async () => {
+      const state = { ...fold([], roster, 0), rooms: roomed.rooms } as unknown as ChannelState
+      const aim = { pk: "pk-ana", person: true }
+      for (const row of [line({ aim, dmRoom: "d1" }), line({ aim })]) {
+        expect(await retryOf(row, withRoster(roster, { state }))).toBeInstanceOf(Error)
+        expect(sent).toEqual([])
+        expect(unsentIn(me)).toMatchObject([{ text: "the plan", waits: "other" }])
+      }
+    })
+
     test(`a new message goes to ${whom}, not into the room of who left`, async () => {
       const state = { ...fold([], roster, 0), rooms: roomed.rooms } as unknown as ChannelState
       await open("the open channel", withRoster(roster, { state }))
@@ -343,11 +353,11 @@ test("a new room is saved with the line before it goes out, and a restart brings
 })
 
 describe("the line says why it waits", () => {
-  const html = (waits: DmWaits, people: { name: string; kind: string }[], connection = "live") =>
+  const html = (waits: DmWaits, people: { name: string; kind: string }[], connection = "live", former: typeof people = []) =>
     renderToStaticMarkup(
       <ActContext value={{ actions: {} } as unknown as Act}>
         <Unsent
-          channel={{ code: "kiwi", connection, people } as unknown as Channel}
+          channel={{ code: "kiwi", connection, people, former } as unknown as Channel}
           m={{ seq: -1, from: "jow", at: 0, text: wrote("the plan"), where: toAna, failed: "this is why", waits } as Message}
         />
       </ActContext>
@@ -356,7 +366,7 @@ describe("the line says why it waits", () => {
 
   test("Retry is there only where it can help", () => {
     const here = [{ name: "ana", kind: "human" }]
-    expect(DM_WAITS.filter((waits) => html(waits, []).includes("Retry"))).toEqual(["soon", "old", "update"])
+    expect(DM_WAITS.filter((waits) => html(waits, [], "live", here).includes("Retry"))).toEqual(["soon", "old", "update"])
     expect(DM_WAITS.filter((waits) => html(waits, here).includes("Retry"))).toEqual(["soon", "left", "old", "update"])
   })
 

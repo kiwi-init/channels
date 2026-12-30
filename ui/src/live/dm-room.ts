@@ -5,11 +5,12 @@ import "~/i18n/en/live-later"
 import { t } from "~/i18n/i18n"
 import { appCan } from "~/live/app-can"
 import { dmRoomFor } from "~/live/dm"
+import type { Pending } from "~/live/map"
 import type { DmFrom } from "~/live/over-relay"
 import { DmNotYet } from "~/live/refused"
 import type { DmAim, DmWaits } from "~/model"
 
-export async function roomMadeFor({ ch, me, state, dmOnce, roster, settled }: DmFrom, name: string, aim: DmAim | undefined): Promise<string | null> {
+export async function roomMadeFor({ ch, me, state, dmOnce, roster, settled }: DmFrom, name: string, { aim, dmRoom }: Pick<Pending, "aim" | "dmRoom">): Promise<{ room: string | null; aim: DmAim }> {
   const not = (waits: DmWaits) => new DmNotYet(waits, t(`live.channel.dm.${waits}`, { name }))
   if (!settled) throw not("soon")
   const whose = (pk: string): string => {
@@ -22,11 +23,12 @@ export async function roomMadeFor({ ch, me, state, dmOnce, roster, settled }: Dm
   const latest = seat ?? named[0]
   const meant = aim?.pk ?? latest?.pk
   if (meant === undefined || !latest) throw not("left")
-  const had = aim?.person || isPerson(latest) ? dmRoomFor(state, me, meant) : undefined
-  if (had !== undefined) return had
+  if (seat && (whose(seat.pk) !== whose(meant) || (aim?.person && !isPerson(seat)))) throw not("other")
+  const to = aim ?? { pk: meant, person: isPerson(latest) }
+  const had = dmRoom ?? (to.person || isPerson(latest) ? dmRoomFor(state, me, meant) : undefined)
+  if (had !== undefined) return { room: had, aim: to }
   if (!seat) throw not("left")
-  if (whose(seat.pk) !== whose(meant) || (aim?.person && !isPerson(seat))) throw not("other")
-  if (!isPerson(seat)) return null
+  if (!isPerson(seat)) return { room: null, aim: to }
   const { pk, xpk } = seat
   if (!xpk) throw not("old")
   const room = await dmOnce(pk, async () => {
@@ -39,5 +41,5 @@ export async function roomMadeFor({ ch, me, state, dmOnce, roster, settled }: Dm
     }
   })
   if (room === undefined) throw not("update")
-  return room
+  return { room, aim: to }
 }

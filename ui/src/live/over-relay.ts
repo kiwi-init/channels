@@ -50,13 +50,16 @@ export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: Se
   const other = where.kind === "dm" ? where.with : null
   const now = other === null ? undefined : aimAt(from.state, other)
   const isToAgent = !!row.aim && !row.aim.person && now?.person === false && now.pk === row.aim.pk
-  const room = other === null || isToAgent ? null : (row.dmRoom ?? (await (await import("~/live/dm-room")).roomMadeFor(from, other, row.aim)))
+  const isTaken = !!now && now.pk !== row.aim?.pk
+  const saved = isTaken ? undefined : row.dmRoom
+  const made = other === null || isToAgent || saved !== undefined ? undefined : await (await import("~/live/dm-room")).roomMadeFor(from, other, row)
+  const room = saved ?? made?.room ?? null
   if (room === null) {
     stillGoes()
     return from.send(text, plain)
   }
   if (row.dmRoom !== room) {
-    changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, dmRoom: room } : p)))
+    changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...(made ? { aim: made.aim } : {}), dmRoom: room } : p)))
     await onRecord(owner, id)
   }
   stillGoes()
