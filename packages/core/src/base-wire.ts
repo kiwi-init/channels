@@ -234,6 +234,7 @@ export function wellFormedWire(x: unknown, n: number): x is Wire {
     wellFormedCheckpoint(b.checkpoint) &&
     wellFormedOffDuty(b.offDuty) &&
     wellFormedStandbys(b.standbys) &&
+    (b.roomUnknown === undefined || (Array.isArray(b.roomUnknown) && b.roomUnknown.every(seqOk))) &&
     wellFormedPairs(b.leadAsks, wellFormedLeadAsk) &&
     wellFormedPairs(b.leadOwned, wellFormedLeadOwned)
   );

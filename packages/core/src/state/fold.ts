@@ -487,7 +487,8 @@ export function cursor(
   const threadPeople = shown<number, Set<string>>(from?.threadPeople.map(([seq, people]) => [seq, new Set(people)]));
   const roomOf = shown<number, string>(from?.roomOf);
   const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
-  const roomUnknown = new Set<number>();
+  const roomUnknown = new Set<number>(from?.roomUnknown);
+  const lostRoom = (seq: number): boolean => roomUnknown.has(seq) || (seq <= roomsKeptAfter && !roomOf.has(seq) && !tasks.has(seq));
   const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
@@ -826,7 +827,7 @@ export function cursor(
             return;
           }
         }
-        if (parent !== undefined && (roomUnknown.has(parent) || (parent <= roomsKeptAfter && !roomOf.has(parent) && !tasks.has(parent)))) roomUnknown.add(m.seq);
+        if (parent !== undefined && lostRoom(parent)) roomUnknown.add(m.seq);
         roomOf.set(m.seq, room);
         const superseded = openCheck(checks, m);
         if (superseded !== undefined) closedAsks.add(superseded);
@@ -907,7 +908,7 @@ export function cursor(
           by: m.from,
           seq: m.seq,
           said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX),
-          ...(roomUnknown.has(m.seq) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
+          ...(lostRoom(m.seq) || lostRoom(r) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
         });
         if (settles && handed && !handed.answer && answersLeadAsk(members, handed, leadNow(), m.from)) {
           leadAsks.set(r, { ...handed, answer: { by: m.from, seq: m.seq } });
@@ -1140,6 +1141,7 @@ export function cursor(
     const openAsks = [...(from?.asks ?? []), ...stepped].filter(stillOpen);
     const openSeqs = new Set(openAsks.map((m) => m.seq));
     const cut = head - KEEP_SEQS;
+    const keptUnknown = [...roomUnknown].filter((seq) => seq > cut || openSeqs.has(seq));
     const keyIndex = new Map<string, number>();
     const keptSent = [...queue].map(([id, pk]): [string, number, number, number] => [id, sent.get(id)!, sentAt.get(id)!, keyIndex.get(pk) ?? keyIndex.set(pk, keyIndex.size).size - 1]);
     const carded = (t: Task) => (t.state === "done" || t.cancelled) && closedLongAgo(t.updatedAt, hw);
@@ -1249,6 +1251,7 @@ export function cursor(
         rooms: [...rooms.values()],
         secret: [...secret].map(([id, r]): [string, SecretRoom] => [id, { ...r }]),
         roomOf: [...roomOf].filter(([seq]) => seq > cut || openSeqs.has(seq)),
+        ...(keptUnknown.length ? { roomUnknown: keptUnknown } : {}),
         placeOf: recent(placeOf),
         personaLeads: [...personaLead],
         powers: [...powers].map(([name, p]): [string, Partial<Record<Power, boolean>>] => [name, { ...p }]),

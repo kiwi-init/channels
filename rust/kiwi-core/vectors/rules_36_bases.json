@@ -1281,6 +1281,1128 @@
     "folded": 37,
     "rules": 36
    }
+  },
+  {
+   "name": "a clarification in between, after one base of 36",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.standby",
+      "name": "spare",
+      "on": true
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 37,
+     "ev": {
+      "op": "room.create",
+      "id": "hutroom1",
+      "name": "hut",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ],
+     "room": "hutroom1"
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "spare",
+      "from": 0,
+      "checkpoint": "#3 and #4 are open"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6000",
+     "seq": 6000,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "five thousand messages later",
+     "ts": 1760006000000,
+     "rts": 1760006000000,
+     "ops": 37
+    },
+    {
+     "v": 1,
+     "id": "m6001",
+     "seq": 6001,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "msg",
+     "body": "the front door one",
+     "ts": 1760006001000,
+     "rts": 1760006001000,
+     "ops": 37,
+     "re": [
+      3
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6002",
+     "seq": 6002,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "msg",
+     "body": "under the blue pot",
+     "ts": 1760006002000,
+     "rts": 1760006002000,
+     "ops": 37,
+     "re": [
+      6001,
+      3
+     ],
+     "to": [
+      "ann"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6003",
+     "seq": 6003,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760006003000,
+     "rts": 1760006003000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "lead",
+      "from": 5,
+      "checkpoint": "#4 is open"
+     }
+    }
+   ],
+   "base": {
+    "n": 6000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000002000,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 37
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760006000000,
+      "messages": 2,
+      "ops": {
+       "pk-lead": 37
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760000004000,
+      "messages": 2,
+      "ops": {
+       "pk-ann": 37
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      6000,
+      "lead"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "lead"
+     ],
+     "runs": [
+      6000,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      6000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      2
+     ],
+     [
+      "m6000",
+      6000,
+      1760006000000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-ann",
+     "pk-lead"
+    ],
+    "sentFloors": [],
+    "hw": 1760006000000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      5,
+      5
+     ]
+    ],
+    "asks": [
+     {
+      "v": 1,
+      "id": "m3",
+      "seq": 3,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000003000,
+      "rts": 1760000003000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ],
+      "room": "hutroom1"
+     },
+     {
+      "v": 1,
+      "id": "m4",
+      "seq": 4,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000004000,
+      "rts": 1760000004000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ]
+     }
+    ],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": {
+     "lead": "spare",
+     "since": 5,
+     "by": "lead",
+     "at": 1760000005000
+    },
+    "checkpoint": {
+     "text": "#3 and #4 are open",
+     "by": "lead",
+     "seq": 5,
+     "at": 1760000005000
+    },
+    "offDuty": {
+     "left": [
+      [
+       "lead",
+       5
+      ]
+     ],
+     "notes": []
+    },
+    "standbys": [
+     [
+      "spare",
+      {
+       "since": 1,
+       "by": "jow"
+      }
+     ]
+    ],
+    "leadAsks": [
+     [
+      3,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ],
+     [
+      4,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ]
+    ],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [
+     [
+      3,
+      []
+     ],
+     [
+      4,
+      []
+     ]
+    ],
+    "threadOf": [
+     [
+      6000,
+      6000
+     ]
+    ],
+    "threadPeople": [
+     [
+      6000,
+      [
+       "lead"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "hutroom1",
+      "name": "hut",
+      "createdBy": "jow",
+      "at": 1760000002000,
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ],
+      "posters": [
+       "ann"
+      ]
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      6000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      6000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  },
+  {
+   "name": "a clarification in between, after two bases of 36",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.standby",
+      "name": "spare",
+      "on": true
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 37,
+     "ev": {
+      "op": "room.create",
+      "id": "hutroom1",
+      "name": "hut",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ],
+     "room": "hutroom1"
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "spare",
+      "from": 0,
+      "checkpoint": "#3 and #4 are open"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6000",
+     "seq": 6000,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "five thousand messages later",
+     "ts": 1760006000000,
+     "rts": 1760006000000,
+     "ops": 37
+    },
+    {
+     "v": 1,
+     "id": "m6001",
+     "seq": 6001,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "msg",
+     "body": "the front door one",
+     "ts": 1760006001000,
+     "rts": 1760006001000,
+     "ops": 37,
+     "re": [
+      3
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6002",
+     "seq": 6002,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "msg",
+     "body": "under the blue pot",
+     "ts": 1760006002000,
+     "rts": 1760006002000,
+     "ops": 37,
+     "re": [
+      6001,
+      3
+     ],
+     "to": [
+      "ann"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6003",
+     "seq": 6003,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760006003000,
+     "rts": 1760006003000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "lead",
+      "from": 5,
+      "checkpoint": "#4 is open"
+     }
+    }
+   ],
+   "base": {
+    "n": 6001,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000002000,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 37
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760006000000,
+      "messages": 2,
+      "ops": {
+       "pk-lead": 37
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760006001000,
+      "messages": 3,
+      "ops": {
+       "pk-ann": 37
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      6000,
+      "lead"
+     ],
+     [
+      6001,
+      "ann"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "lead",
+      "ann"
+     ],
+     "runs": [
+      6000,
+      1,
+      0,
+      1,
+      1,
+      1
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      6000,
+      "verified"
+     ],
+     [
+      6001,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      2
+     ],
+     [
+      "m6000",
+      6000,
+      1760006000000,
+      2
+     ],
+     [
+      "m6001",
+      6001,
+      1760006001000,
+      1
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-ann",
+     "pk-lead"
+    ],
+    "sentFloors": [],
+    "hw": 1760006001000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      5,
+      5
+     ]
+    ],
+    "asks": [
+     {
+      "v": 1,
+      "id": "m3",
+      "seq": 3,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000003000,
+      "rts": 1760000003000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ],
+      "room": "hutroom1"
+     },
+     {
+      "v": 1,
+      "id": "m4",
+      "seq": 4,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000004000,
+      "rts": 1760000004000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ]
+     }
+    ],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": {
+     "lead": "spare",
+     "since": 5,
+     "by": "lead",
+     "at": 1760000005000
+    },
+    "checkpoint": {
+     "text": "#3 and #4 are open",
+     "by": "lead",
+     "seq": 5,
+     "at": 1760000005000
+    },
+    "offDuty": {
+     "left": [
+      [
+       "lead",
+       5
+      ]
+     ],
+     "notes": []
+    },
+    "standbys": [
+     [
+      "spare",
+      {
+       "since": 1,
+       "by": "jow"
+      }
+     ]
+    ],
+    "leadAsks": [
+     [
+      3,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ],
+     [
+      4,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ]
+    ],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [
+     [
+      3,
+      [
+       "ann"
+      ]
+     ],
+     [
+      4,
+      []
+     ]
+    ],
+    "threadOf": [
+     [
+      6000,
+      6000
+     ],
+     [
+      6001,
+      3
+     ]
+    ],
+    "threadPeople": [
+     [
+      6000,
+      [
+       "lead"
+      ]
+     ],
+     [
+      3,
+      [
+       "ann"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "hutroom1",
+      "name": "hut",
+      "createdBy": "jow",
+      "at": 1760000002000,
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ],
+      "posters": [
+       "ann"
+      ]
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      6000,
+      "general"
+     ],
+     [
+      6001,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      6000,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      6001,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
   }
  ]
 }

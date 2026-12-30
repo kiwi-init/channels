@@ -579,7 +579,7 @@ pub struct Cursor {
     pub(crate) secret: OMap<String, SecretRoom>,
     pub(crate) room_of: OMap<i64, String>,
     rooms_kept_after: i64,
-    room_unknown: HashSet<i64>,
+    room_unknown: OMap<i64, ()>,
     pub(crate) place_of: OMap<i64, Place>,
     pub(crate) line_left: Vec<(i64, i64)>,
     // FoldCtx fields the events write.
@@ -985,7 +985,7 @@ impl Cursor {
             secret: OMap::new(),
             room_of: OMap::new(),
             rooms_kept_after: 0,
-            room_unknown: HashSet::new(),
+            room_unknown: OMap::new(),
             place_of: OMap::new(),
             line_left: Vec::new(),
             charter: None,
@@ -1210,6 +1210,7 @@ impl Cursor {
                 .collect();
             c.room_of = f.room_of.iter().cloned().collect();
             c.rooms_kept_after = f.n - KEEP_SEQS;
+            c.room_unknown = f.room_unknown.iter().flatten().map(|s| (*s, ())).collect();
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -1714,6 +1715,13 @@ impl Cursor {
         self.specs.insert(ask, next);
     }
 
+    fn lost_room(&self, seq: i64) -> bool {
+        self.room_unknown.contains_key(&seq)
+            || (seq <= self.rooms_kept_after
+                && !self.room_of.contains_key(&seq)
+                && !self.tasks.contains_key(&seq))
+    }
+
     fn spec_room_of(&self, m: &Message, parent: Option<i64>) -> Option<String> {
         let parent_place = parent.and_then(|p| self.place_of.get(&p));
         let task = match parent_place {
@@ -2059,13 +2067,8 @@ impl Cursor {
                     return Ok(());
                 }
             }
-            if parent.is_some_and(|p| {
-                self.room_unknown.contains(&p)
-                    || (p <= self.rooms_kept_after
-                        && !self.room_of.contains_key(&p)
-                        && !self.tasks.contains_key(&p))
-            }) {
-                self.room_unknown.insert(m.seq);
+            if parent.is_some_and(|p| self.lost_room(p)) {
+                self.room_unknown.insert(m.seq, ());
             }
             self.room_of.insert(m.seq, room.clone());
             let superseded = open_check(
@@ -2330,7 +2333,7 @@ impl Cursor {
             if r >= m.seq {
                 continue;
             }
-            let room = (!self.room_unknown.contains(&m.seq)).then(|| {
+            let room = (!self.lost_room(m.seq) && !self.lost_room(r)).then(|| {
                 self.room_of
                     .get(&m.seq)
                     .map_or(GENERAL_ROOM, String::as_str)
@@ -3350,6 +3353,12 @@ impl Cursor {
             filed_under.extend(holds.iter().map(|h| Some(*h)));
         }
         let open_seqs: HashSet<i64> = open_asks.iter().map(|a| a.seq).collect();
+        let kept_unknown: Vec<i64> = self
+            .room_unknown
+            .keys()
+            .copied()
+            .filter(|s| *s > cut || open_seqs.contains(s))
+            .collect();
         let places_cut: OMap<i64, Place> = self
             .place_of
             .iter()
@@ -3634,6 +3643,7 @@ impl Cursor {
                 .filter(|(s, _)| **s > cut || open_seqs.contains(s))
                 .map(|(s, r)| (*s, r.clone()))
                 .collect(),
+            room_unknown: Some(kept_unknown).filter(|k| !k.is_empty()),
             place_of: self
                 .place_of
                 .iter()

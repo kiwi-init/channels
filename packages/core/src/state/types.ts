@@ -574,6 +574,7 @@ export interface FoldBase {
   rooms: Room[];
   secret?: [string, SecretRoom][];
   roomOf: [number, string][];
+  roomUnknown?: number[];
   placeOf: [number, Place][];
   folded?: number;
   rules?: number;

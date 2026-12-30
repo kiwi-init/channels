@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { baseFromWire, toWire } from "@kiwi/core/base-wire.ts";
 import { offDutyLines } from "@kiwi/core/duty.ts";
 import { FOLD_RULES, olderRules, type Message } from "@kiwi/core/protocol.ts";
 import { fold, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
@@ -50,5 +51,40 @@ describe("a base the rules-36 core saved (#3536)", () => {
     expect(offDuty(own, "zed")).toContain("#3, answered by spare (#6001): from a room you are not in");
     expect(offDuty(own, "zed")).toContain("#4, answered by spare (#6002): eu-west-3");
     expect([own.roomOf.get(3), own.roomOf.get(6001), older.roomOf.get(3)]).toEqual(["hutroom1", "hutroom1", undefined]);
+  });
+
+  test("the words stay hidden when another base is saved between a clarification and the answer", () => {
+    for (const name of ["a clarification in between, after one base of 36", "a clarification in between, after two bases of 36"]) {
+      const { messages, base } = named(name);
+      const { whole, own } = folded(name);
+      expect(offDuty(whole, "spare")).toContain("#3, answered by spare (#6002): under the blue pot");
+      for (let cut = base.n; cut < 6003; cut++) {
+        const kept: { base?: FoldBase } = {};
+        fold(
+          messages.filter((m) => m.seq > base.n && m.seq <= cut),
+          roster,
+          now,
+          null,
+          null,
+          structuredClone(base),
+          (b) => void (kept.base = baseFromWire(JSON.parse(JSON.stringify(toWire(b)))) ?? undefined),
+        );
+        const s = fold(
+          messages.filter((m) => m.seq > cut),
+          roster,
+          now,
+          null,
+          null,
+          kept.base!,
+        );
+        expect([...s.rejected]).toEqual([]);
+        if (base.n === 6000 && cut === 6001) expect(kept.base!.roomUnknown).toEqual([6001]);
+        for (const me of ["spare", "zed"]) {
+          expect(offDuty(s, me)).toContain("#3, answered by spare (#6002)");
+          expect(offDuty(s, me)).not.toContain("blue pot");
+          expect(offDuty(own, me)).toBe(offDuty(whole, me));
+        }
+      }
+    }
   });
 });

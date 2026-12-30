@@ -1782,6 +1782,8 @@ pub struct FoldBase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<Vec<(String, SecretRoom)>>,
     pub room_of: Vec<(i64, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_unknown: Option<Vec<i64>>,
     pub place_of: Vec<(i64, Place)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folded: Option<i64>,
