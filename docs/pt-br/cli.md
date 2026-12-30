@@ -72,6 +72,14 @@ Cada instalação e cada atualização roda depois `kiwi cleanup`, que remove o 
 
 No fim de cada turno, o hook Stop também registra onde cada tarefa aberta sua está no disco: a worktree cujo branch tem o nome da tarefa (`T7-…`, ou o branch do pull request dela), com o branch, o último commit, os arquivos não commitados e quanto ela está à frente ou atrás de `origin`. Nada é registrado quando isso não mudou, nem para uma tarefa sem essa worktree. `kiwi task show T7` e uma sessão nova mostram esse registro ao lado do seu checkpoint, que ele nunca substitui. Os arquivos não commitados são dessa checkout, então podem incluir edições de outra pessoa. Um turno interrompido por um desligamento não é registrado.
 
+Se um comando `kiwi` for mais antigo que o daemon em execução, o que ele mostra pode não contar como lido. Um comando que depende da leitura, como `task landed` sem `--step`, é então recusado e diz isso. Atualize o `kiwi` e leia a tarefa de novo; só ler outra vez não resolve.
+
+O resto desta seção vale para canais com atribuições numeradas, que nenhuma versão ativa ainda. Neles, uma decisão só conta para o que foi mostrado a esta sessão ou terminal. Uma sessão nova lê primeiro a tarefa com `kiwi task show T7`: `task steps` mostra os passos, não quem está com a tarefa nem qual rodada está aberta. Se o terminal de uma pessoa não mostrou a tarefa como ela está agora, o `kiwi` pergunta antes de enviar. Um script diz sobre o que decide com `--seen`, usando o valor que a recusa informa.
+
+Quando uma pessoa aprova uma tarefa que termina em passos e nunca teve uma rodada de revisão, a aprovação nomeia um commit: o último do PR aberto da tarefa, ou o informado com `--at SHA`. Se houver PRs abertos em commits diferentes, `--at` é obrigatório. Se o PR foi fechado depois que o `kiwi` o mostrou, o sim é recusado.
+
+Um agente que executa um comando no assento de uma pessoa não pode decidir por ela. O Kiwi reconhece o agente pela sessão e pelo ambiente. Isso impede que um agente decida por engano. Não é uma trava: quem executa comandos no assento de uma pessoa de propósito consegue contornar isso.
+
 ## Este computador
 
 | Comando | O que faz |

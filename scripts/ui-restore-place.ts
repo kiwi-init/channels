@@ -48,7 +48,7 @@ const topRow = (page: Page): Promise<Top | null> =>
 
 const near = (a: Top | null, b: Top | null): boolean => !!a && !!b && a.seq === b.seq && Math.abs(a.offset - b.offset) <= 2;
 const settle = (page: Page, ms = 400) => page.waitForTimeout(ms);
-const room = (page: Page) => page.locator('section[aria-label="Rooms"] [aria-current="page"] .side-label').innerText();
+const room = (page: Page) => page.locator(".v2-bar .v2-crumb-title").innerText();
 const visible = (page: Page, seq: number) =>
   page.evaluate((s) => {
     const box = document.querySelector<HTMLElement>(".feed")?.getBoundingClientRect();
@@ -57,7 +57,7 @@ const visible = (page: Page, seq: number) =>
   }, seq);
 
 async function search(page: Page, words: string, hit: string) {
-  await page.getByRole("button", { name: /Search this channel/ }).click();
+  await page.keyboard.press("ControlOrMeta+f");
   await page.getByRole("combobox", { name: "Search this channel" }).fill(words);
   const option = page.locator(".search-item").filter({ hasText: hit }).first();
   await option.waitFor();
@@ -68,32 +68,40 @@ async function fresh(shot: string): Promise<Page> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
   return page;
 }
 
 async function roomsAndTabs() {
   const page = await fresh("channel");
   await page.locator("article.msg").first().waitFor();
-  expect((await room(page)) === "general", "a channel with nothing remembered opens #general");
-  await page.locator('section[aria-label="Rooms"] button').filter({ hasText: "design" }).click();
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: /Specs/ }).click();
+  expect((await room(page)) === "atlas", "a channel with nothing remembered opens the chat with the orchestrator");
+  await page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first().click();
+  await page.locator(".v2-bar .v2-crumb-title", { hasText: "maya" }).waitFor();
+  await page
+    .locator(".v2-rail")
+    .getByRole("button", { name: /^Board/ })
+    .click();
+  await page.locator(".v2-specs-page").waitFor();
   await settle(page, 700);
   await page.reload();
-  const chat = page.locator('section[aria-label="Rooms"] button').filter({ hasText: "design" });
-  await chat.waitFor();
-  expect((await chat.getAttribute("aria-current")) === "page", "a restart reopens the channel on its chat, not on the view you left (T1833)");
-  expect((await room(page)) === "design", "in the room you were in");
+  await page.locator("article.msg").first().waitFor();
+  expect((await page.locator(".v2-specs-page").count()) === 0, "a restart reopens the channel on its chat, not on the view you left (T1833)");
+  expect((await room(page)) === "maya", "in the conversation you were in");
 
   await search(page, "Wayland fixes", "2026.10.6 is out");
   await page.locator(".is-flash").first().waitFor();
-  expect((await room(page)) === "releases", "a search hit in another room opens that room");
+  expect((await room(page)).includes("releases"), "a search hit in another room opens that room");
   await page.keyboard.press("ControlOrMeta+BracketLeft");
   await settle(page);
-  expect((await room(page)) === "design", "⌘[ goes back to the room you searched from");
+  expect((await room(page)) === "maya", "⌘[ goes back to the conversation you searched from");
   await page.keyboard.press("ControlOrMeta+BracketRight");
   await settle(page);
-  expect((await room(page)) === "releases", "⌘] goes forward to the hit's room again");
+  expect((await room(page)).includes("releases"), "⌘] goes forward to the hit's room again");
+  await settle(page, 700);
+  await page.reload();
+  await page.locator("article.msg").first().waitFor();
+  expect((await room(page)).includes("releases"), "a restart in a room reopens that room");
   await page.context().close();
 }
 

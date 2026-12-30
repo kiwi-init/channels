@@ -1,6 +1,7 @@
 use super::person_decides::Asked;
 use super::resolve;
 use super::send::{Post, SendError, event_payload, random_b64};
+use super::shown::Looked;
 use super::shown::round_of;
 use super::shown::{Looks, Started, UnknownStart};
 use super::state::{Session, View};
@@ -12,7 +13,7 @@ use crate::hooks::snapshot;
 use crate::store::Store;
 use kiwi_core::membership::inline_text;
 use kiwi_core::state::assignments::{
-    PAST_ASSIGNMENTS_KEPT, assignment_of, ends, landing_step, seen_by,
+    PAST_ASSIGNMENTS_KEPT, assignment_of, decides, ends, landing_step, seen_by,
 };
 use kiwi_core::state::fold::Ev;
 use kiwi_core::state::tasks::{lander_of, task_id};
@@ -48,6 +49,7 @@ pub enum Caller {
         reads: Option<String>,
         stated: Option<String>,
         asked: Asked,
+        looked: Looked,
     },
     Hook {
         session: Option<String>,
@@ -68,6 +70,14 @@ impl Caller {
                 .and_then(Value::as_str)
                 .map(str::to_string),
             asked: Asked::default(),
+            looked: Looked::default(),
+        }
+    }
+
+    pub(crate) fn looked(&self) -> Option<&Looked> {
+        match self {
+            Caller::Command { looked, .. } => Some(looked),
+            Caller::Hook { .. } | Caller::Loop => None,
         }
     }
 
@@ -443,6 +453,15 @@ enum Known {
     Nothing,
 }
 
+impl Known {
+    fn printed(&self, task: i64) -> bool {
+        match self {
+            Known::Read { looks, .. } => looks.printed(task),
+            Known::Now | Known::Nothing => true,
+        }
+    }
+}
+
 fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError> {
     let open = round_of(task);
     let read = match known {
@@ -450,6 +469,7 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
         Known::Now => open.clone(),
         Known::Read { looks, reads } => looks.round(task.id, *reads),
     };
+    let printed = known.printed(task.id);
     ev["seen"] = json!(seen_by(numbered, task));
     if !judges(&ev) || (open.is_none() && task.review.is_none()) {
         return Ok(ev);
@@ -464,7 +484,7 @@ fn seen(numbered: i64, task: &Task, mut ev: Value, known: &Known) -> Result<Valu
             ),
             None => format!("{id} has no review round open"),
         };
-        return Err(reread(SESSION, &what, task.id));
+        return Err(reread(SESSION, &what, task.id, printed));
     };
     ev["round"] = json!(round.n);
     if let Some(at) = round.at {
@@ -489,13 +509,14 @@ fn at_step(task: &Task, mut ev: Value, known: &Known) -> Result<Value, SendError
         Known::Now => open.map(|s| s.id.as_str()),
         Known::Read { looks, reads } => looks.landing_shown(task.id, *reads).flatten(),
     };
+    let printed = known.printed(task.id);
     if shown != open.map(|s| s.id.as_str()) {
         let id = task_id(task.id);
         let what = match open {
             Some(step) => format!("{id} is at step {} now", words_of(step)),
             None => format!("{id} has no landing step open now"),
         };
-        return Err(reread(SESSION, &what, task.id));
+        return Err(reread(SESSION, &what, task.id, printed));
     }
     if let Some(step) = shown {
         ev["step"] = json!(step);
@@ -535,11 +556,33 @@ pub(super) fn unknown_start(start: UnknownStart, home: &Path, task: i64) -> Send
     })
 }
 
-pub(super) fn reread(who: &str, what: &str, task: i64) -> SendError {
+pub(super) fn never_printed(task: i64) -> String {
+    format!(
+        "Kiwi never heard that {} was printed here, so it doesn't count as read. This `kiwi` command is older than the running daemon, or its output was cut off: update `kiwi` first",
+        task_id(task)
+    )
+}
+
+pub(super) fn reread(who: &str, what: &str, task: i64, printed: bool) -> SendError {
     let id = task_id(task);
+    if !printed {
+        return rejected(format!(
+            "{what}, and nothing was sent. {}, then read {id} with `kiwi task show {id}` and decide again",
+            never_printed(task)
+        ));
+    }
     rejected(format!(
         "{what}. {who} read it since, so nothing was sent: read it with `kiwi task show {id}`, then decide again"
     ))
+}
+
+async fn agent_calls() -> bool {
+    let Some(Caller::Command { env, .. }) = caller() else {
+        return false;
+    };
+    crate::codex_queue::on_blocking_pool(move || resolve::agent_in(&env))
+        .await
+        .unwrap_or(true)
 }
 
 async fn who_calls(home: &Path, alias: &str, me: &str) -> (Who, Option<PathBuf>) {
@@ -626,21 +669,36 @@ impl Session {
         else {
             return Ok(ev);
         };
-        if self.numbering == Some(None) {
+        let stated = caller().is_some_and(|c| c.stated().is_some());
+        if self.numbering == Some(None) && !stated {
             return Ok(ev);
         }
         let view = self.state(store, crate::store::now_ms()).await?;
         let me = self.me().to_string();
         let (Some(numbered), Some(task)) = (view.state.numbered, view.state.tasks.get(&id)) else {
+            if stated {
+                return Err(rejected(format!(
+                    "this channel doesn't number its assignments now, so what `--seen` names can't be checked and nothing was sent: read {id} with `kiwi task show {id}`, then decide again without it",
+                    id = task_id(id)
+                )));
+            }
             return Ok(ev);
         };
         if ev.get("on").is_some() || ev.get("seen").is_some() {
             return Ok(ev);
         }
         if self.person {
-            return self.person_decides(store, numbered, task, ev);
+            if !stated && !decides(&Ev(&ev)) {
+                return Ok(ev);
+            }
+            if agent_calls().await {
+                return Err(rejected(format!(
+                    "an agent runs this command, and only {me} decides here, so nothing was sent: {me} does it in their own terminal or in the app"
+                )));
+            }
+            return self.person_decides(store, &view.state, numbered, task, ev);
         }
-        if caller().is_some_and(|c| c.stated().is_some()) {
+        if stated {
             return Err(rejected(format!(
                 "`--seen` is for what a person decides: read {id} with `kiwi task show {id}`, then run this without it",
                 id = task_id(id)
@@ -704,7 +762,8 @@ impl Session {
 
     pub(super) async fn calling_session(&self) -> Option<String> {
         if self.person {
-            return caller()?.terminal();
+            let terminal = caller()?.terminal()?;
+            return (!agent_calls().await).then_some(terminal);
         }
         let (who, _) = who_calls(&self.home, &self.alias, self.me()).await;
         who.session().map(str::to_string)
@@ -726,6 +785,7 @@ impl Session {
             let step = said.or_else(|| open.map(|s| s.id.as_str()));
             return step.map(str::to_string).ok_or_else(none_left);
         }
+        let mut printed = true;
         let read = match said {
             Some(_) => None,
             None => {
@@ -738,10 +798,15 @@ impl Session {
                     (Who::Loop, _) => open.map(|s| s.id.clone()),
                     (Who::Session { id: session, .. }, Started::After(reads)) => {
                         let looks = self.looks(store, session);
+                        printed = looks.printed(task.id);
                         let shown = looks.step_shown(task.id, reads).flatten();
                         shown.map(str::to_string)
                     }
-                    (Who::Session { .. }, Started::Unknown(_)) | (Who::Unknown, _) => None,
+                    (Who::Session { id: session, .. }, Started::Unknown(_)) => {
+                        printed = self.looks(store, session).printed(task.id);
+                        None
+                    }
+                    (Who::Unknown, _) => None,
                 }
             }
         };
@@ -761,11 +826,17 @@ impl Session {
             if endable.is_none() {
                 return Ok(open.id.clone());
             }
-            return Err(rejected(format!(
-                "{id} is at step {} and this command doesn't come from a session that read it, so nothing was sent. {}",
-                words_of(open),
-                go_on(open, SaidFor::ThisStep)
-            )));
+            let now = format!("{id} is at step {}", words_of(open));
+            let go_on = go_on(open, SaidFor::ThisStep);
+            return Err(rejected(match printed {
+                true => format!(
+                    "{now} and this command doesn't come from a session that read it, so nothing was sent. {go_on}"
+                ),
+                false => format!(
+                    "{now}, and nothing was sent. {}. {go_on}",
+                    never_printed(task.id)
+                ),
+            }));
         };
         let step = step_by_id(steps, &named);
         let ended = step.and_then(ended_by);
@@ -808,11 +879,21 @@ impl Session {
                 };
                 match saw {
                     true => Ok(Known::Read { looks, reads }),
-                    false => Err(reread(SESSION, &with_whom(task, numbered), task.id)),
+                    false => {
+                        let printed = looks.printed(task.id);
+                        let what = with_whom(task, numbered);
+                        Err(reread(SESSION, &what, task.id, printed))
+                    }
                 }
             }
-            (Who::Session { .. }, Started::Unknown(why)) => {
-                Err(unknown_start(why, &self.home, task.id))
+            (Who::Session { id: session, .. }, Started::Unknown(why)) => {
+                let printed = self.looks(store, session).printed(task.id);
+                Err(match (why, printed) {
+                    (UnknownStart::BeforeRestart, false) => {
+                        reread(SESSION, &with_whom(task, numbered), task.id, false)
+                    }
+                    _ => unknown_start(why, &self.home, task.id),
+                })
             }
             (Who::Unknown, _) if ev["op"] == "task.landed" => {
                 let mover = current_step(task.steps.as_deref())

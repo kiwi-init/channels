@@ -950,7 +950,7 @@ export interface Actions {
   setAgentColor(code: string, name: string, color: Color | null): void
   setPowers(code: string, name: string, powers: Partial<Powers>): void
   addRoom(code: string, name: string, members?: string[]): Promise<string>
-  renameRoom(code: string, id: string, name: string): void
+  renameRoom(code: string, id: string, name: string): Promise<boolean>
   setRoomMembers(code: string, id: string, members: string[]): Promise<boolean>
   setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void

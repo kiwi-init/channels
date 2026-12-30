@@ -71,7 +71,7 @@ export default {
   "chat.message.actions": "Ações da mensagem",
   "chat.message.react": "Reagir com {emoji}",
   "chat.message.reply": "Responder",
-  "chat.message.deleted.held": "Mensagem excluída",
+  "chat.message.deleted.held": "Mensagem excluída. Quem já leu ainda pode tê-la.",
   "chat.message.deleted.undo": "Desfazer",
   "chat.message.reply.thread": "Responder na conversa",
   "chat.message.thread.replies": { one: "{count} resposta", other: "{count} respostas" },

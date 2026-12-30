@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-box"
 import { lazy, type ReactNode, Suspense, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { IMAGE_TYPES, useAttach } from "~/chat/attach"
@@ -90,6 +91,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     setSeenRestored(restored)
     const kept = files.length ? undefined : attached.get(key)
     if (kept) setFilesNow(kept)
+    const words = text ? undefined : drafts.get(key)
+    if (words) setText(words)
   }
   const stash = useStash(key)
   const [cueOf, setCue] = useState<Cue | null>(() => (STASH_SHOT === "stash" ? { key, back: false, left: stash.list.length } : null))
@@ -135,14 +138,15 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
     moved(el.value.length)
   }, [channel.code, where, inThread, posts, moved])
 
+  const measure = useCallback(() => {
+    const el = box.current
+    el?.parentElement?.style.setProperty("--compose-h", `${el.offsetHeight}px`)
+  }, [])
+  useLayoutEffect(measure)
   useLayoutEffect(() => {
     const el = box.current
     const host = el?.parentElement
     if (!el || !host) return
-    const measure = () => {
-      host.style.setProperty("--compose-h", `${el.offsetHeight}px`)
-    }
-    measure()
     const watch = new ResizeObserver(measure)
     watch.observe(el)
     watch.observe(host)
@@ -150,7 +154,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       watch.disconnect()
       host.style.removeProperty("--compose-h")
     }
-  }, [])
+  }, [measure])
 
   const commands = useCommands(channel, inThread !== undefined)
   const listed = s.quiet ? [] : matchCommands(commands, text)
@@ -235,17 +239,19 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   const putAway = () => {
     if (!text.trim()) return
-    stash.add(text)
+    if (!stash.add(text)) return toast(t("chat.composer.not.stashed"), "error")
     update("")
     forgetUndo(area.current)
     setCue({ key, back: false, left: stash.list.length + 1 })
   }
-  const bringBack = (i: number) => {
-    const got = stash.take(i, text.trim() ? text : undefined)
+  const bringBack = (id: string) => {
+    const got = stash.find(id)
     if (!got) return
+    if (text.trim() && !stash.swap(text)) return toast(t("chat.composer.not.stashed"), "error")
     setListOf(null)
     setCue({ key, back: true, left: stash.list.length - (text.trim() ? 0 : 1) })
     update(got.text)
+    if (drafts.isSaved(key) || !drafts.hasDisk()) stash.drop(id)
     requestAnimationFrame(() => {
       const el = area.current
       if (!el) return
@@ -387,8 +393,8 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
               if (composing(e)) return
               if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "s") {
                 e.preventDefault()
-                if (e.shiftKey) bringBack(0)
-                else putAway()
+                if (!e.shiftKey) putAway()
+                else if (stash.list[0]) bringBack(stash.list[0].id)
                 return
               }
               if (e.key === "ArrowUp" && !options && !text && !files.length && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {

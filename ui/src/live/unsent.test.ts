@@ -521,7 +521,7 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
         null,
         reads((n) => {
           const read = now()
-          if (n === 1) text.set("kiwi:unsent:notes", JSON.stringify(y))
+          if (n === 2) text.set("kiwi:unsent:notes", JSON.stringify(y))
           return read
         })
       )

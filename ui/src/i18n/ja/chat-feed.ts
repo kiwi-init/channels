@@ -71,7 +71,7 @@ export default {
   "chat.message.actions": "メッセージの操作",
   "chat.message.react": "{emoji} でリアクション",
   "chat.message.reply": "返信",
-  "chat.message.deleted.held": "メッセージを削除しました",
+  "chat.message.deleted.held": "メッセージを削除しました。すでに読んだ人の手元には残ることがあります。",
   "chat.message.deleted.undo": "元に戻す",
   "chat.message.reply.thread": "スレッドに返信",
   "chat.message.thread.replies": { other: "返信 {count} 件" },

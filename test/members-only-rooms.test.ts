@@ -103,7 +103,7 @@ describe("a members-only room is sent to its members only (T703)", () => {
   test("taking someone in sends them what comes next; whoever leaves stops being sent it", async () => {
     const id = await s.ownerCh.makeRoom("ops", [pick(ana)]);
     await s.ownerCh.history(0);
-    expect(await s.ownerCh.changeRoom(id, { members: [pick(ana), pick(bo)] })).toBe(true);
+    expect(await s.ownerCh.changeRoom(id, { members: [pick(ana), pick(bo)] })).toBeNumber();
     const after = await s.ownerCh.send("welcome bo", { room: id });
     const bos = await seen(bo.ch);
     expect(wants("bo", at(bos.messages, after), bos.state)).toBe(true);

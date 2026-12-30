@@ -376,10 +376,21 @@ impl Screen {
     }
 
     fn runs(&mut self, home: &Home, args: &[&str], keys: &str) -> (Option<i32>, String) {
+        let stdin = self.side.try_clone().unwrap();
+        self.runs_from(home, args, keys, stdin)
+    }
+
+    fn runs_from(
+        &mut self,
+        home: &Home,
+        args: &[&str],
+        keys: &str,
+        stdin: std::fs::File,
+    ) -> (Option<i32>, String) {
         let side = || self.side.try_clone().unwrap();
         let mut command = home.command(args[0]);
         command.args(&args[1..]).env("CHANNELS_TERMINAL", "stale");
-        command.stdin(side()).stdout(side()).stderr(side());
+        command.stdin(stdin).stdout(side()).stderr(side());
         let mut child = command.spawn().unwrap();
         self.keys.write_all(keys.as_bytes()).unwrap();
         let code = child.wait().unwrap().code();
@@ -394,7 +405,16 @@ impl Screen {
     }
 }
 
-fn cancels_what_was_asked(req: &Value, _: usize) -> Option<Value> {
+fn cancels_what_was_asked(req: &Value, nth: usize) -> Option<Value> {
+    if req["verb"] == "hello" {
+        return Some(
+            json!({ "version": "0.0.0", "protocol": 10, "pid": 1, "runtime": "rust", "checksSeen": true }),
+        );
+    }
+    cancels_whatever_it_is_told(req, nth)
+}
+
+fn cancels_whatever_it_is_told(req: &Value, _: usize) -> Option<Value> {
     if req["path"] == json!(["lock"]) {
         let terminal = req["env"]["CHANNELS_TERMINAL"].as_str().unwrap_or("none");
         return Some(json!({ "text": format!("terminal={terminal}.") }));
@@ -438,6 +458,64 @@ fn a_person_answers_on_the_terminal_and_a_script_is_told_the_option() {
     assert!(!errors.contains("[y/N]"), "{errors}");
     script.args(["--seen", "12:2@abc"]);
     assert_eq!(script.output().unwrap().status.code(), Some(0));
+}
+
+#[test]
+fn a_daemon_that_can_not_check_what_was_seen_gets_no_decision() {
+    let home = Home::new();
+    let fake = Fake::start(&home, "0.0.0", true, cancels_whatever_it_is_told);
+    let mut screen = Screen::open();
+    let cancel = ["task", "cancel", "T7", "stale"];
+    let (code, said) = screen.runs(&home, &cancel, "y\n");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("channels daemon restart"), "{said}");
+    assert_eq!(fake.asked("cmd"), 1, "only the question");
+    let mut script = home.command("task");
+    let o = script
+        .args(&cancel[1..])
+        .args(["--seen", "12:2@abc"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(1));
+    let errors = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(errors.contains("nothing was sent"), "{errors}");
+    assert_eq!(fake.asked("cmd"), 1);
+}
+
+#[test]
+fn a_question_on_one_terminal_takes_no_answer_from_another() {
+    let home = Home::new();
+    let fake = Fake::start(&home, "0.0.0", true, cancels_what_was_asked);
+    let (mut shows, mut types) = (Screen::open(), Screen::open());
+    types.keys.write_all(b"y\n").unwrap();
+    let keys = types.side.try_clone().unwrap();
+    let cancel = ["task", "cancel", "T7", "stale"];
+    let (code, said) = shows.runs_from(&home, &cancel, "", keys);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!said.contains("[y/N]"), "{said}");
+    assert!(said.contains("--seen 12:2@abc"), "{said}");
+    assert_eq!(fake.asked("cmd"), 1);
+}
+
+fn shows_a_task(req: &Value, _: usize) -> Option<Value> {
+    (req["verb"] == "cmd").then(|| json!({ "text": "T7 Work", "printed": "look-1" }))
+}
+
+#[test]
+fn a_command_reports_what_it_printed_and_nothing_when_it_could_not() {
+    let home = Home::new();
+    let fake = Fake::start(&home, "0.0.0", true, shows_a_task);
+    let show = |out: std::process::Stdio| {
+        let mut command = home.command("task");
+        command.args(["show", "T7"]).stdout(out).status().unwrap()
+    };
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full");
+    if let Ok(full) = full {
+        show(full.into());
+        assert_eq!(fake.asked("printed"), 0);
+    }
+    show(std::process::Stdio::null());
+    assert_eq!(fake.asked("printed"), 1);
 }
 
 #[test]

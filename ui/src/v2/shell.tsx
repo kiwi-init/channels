@@ -26,6 +26,7 @@ import { ago, useNow } from "~/kit/time"
 import type { Channel, Message, Person, Task, Where } from "~/model"
 import { openAsks } from "~/needs/open"
 import { type Nav, sameWhere, useActions, useApp, useGo, useNav, useNicknames, useOpenToType } from "~/nav"
+import { whereKey } from "~/places"
 import { nickname, seatRoot, Shown, shown } from "~/names"
 import { Title } from "~/kit/title"
 import { placeName, viewOf, type View } from "~/panes/place"
@@ -91,7 +92,7 @@ const PANEL_MIN = 360
 export function V2Shell({ broken }: { broken?: Broken }) {
   const { app, nav } = useApp()
   const go = useGo()
-  const find = useFind(app.channel?.code ?? null, nav.visit)
+  const find = useFind(app.channel?.code ?? null, nav)
   const { wide, px } = useRoom()
   const [asked, setAsked] = useState<{ wide: boolean; open: boolean } | null>(null)
   const railOpen = asked?.wide === wide ? asked.open : wide
@@ -308,8 +309,9 @@ interface Find {
   setOlder: (older: Older | null) => void
 }
 
-function useFind(code: string | null, visit: number): Find {
-  const here = `${code ?? ""}:${visit}`
+function useFind(code: string | null, nav: Nav): Find {
+  const here = `${code ?? ""}:${nav.visit}`
+  const place = [here, whereKey(nav.where), nav.tab, nav.spec].join(" ")
   const [searching, setSearching] = useState(false)
   const [seed, setSeed] = useState("")
   const [at, setAt] = useState(code)
@@ -319,7 +321,9 @@ function useFind(code: string | null, visit: number): Find {
     setSeed("")
   }
   const [focusAsk, setFocusAsk] = useState(0)
-  const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
+  const [found, setFound] = useState<{ here: string; jump: Jump | null }>({ here, jump: null })
+  const [stretch, setStretch] = useState<{ place: string; older: Older } | null>(null)
+  if (stretch && stretch.place !== place) setStretch(null)
   const open = useCallback((query = "") => {
     setSeed(query)
     setSearching(true)
@@ -342,17 +346,19 @@ function useFind(code: string | null, visit: number): Find {
       window.removeEventListener("keydown", onKey)
     }
   }, [code, open])
-  const mine = found.here === here ? found : { here, jump: null, older: null }
   return {
     searching: searching && !!code,
     focusAsk,
     seed,
-    jump: mine.jump,
-    older: mine.older,
+    jump: found.here === here ? found.jump : null,
+    older: stretch?.place === place ? stretch.older : null,
     open,
     close: () => setSearching(false),
-    setJump: (jump) => setFound({ here, jump, older: jump ? null : mine.older }),
-    setOlder: (older) => setFound({ here, jump: mine.jump, older }),
+    setJump: (jump) => {
+      setFound({ here, jump })
+      if (jump) setStretch(null)
+    },
+    setOlder: (older) => setStretch(older && { place, older }),
   }
 }
 

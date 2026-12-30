@@ -17,6 +17,8 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { useUnsavedSections } from "~/v2/unsaved-sections"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
+import { useRoomsUnsaved } from "~/v2/room-drafts"
+import { RoomsPage } from "~/v2/rooms"
 import { RoutingPage } from "~/v2/routing"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
@@ -29,6 +31,7 @@ import { SchedulesPage } from "~/v2/schedules"
 const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["overview", "v2.ov.title", "home"],
   ["general", "modals.channel.settings.tab.general", "gear"],
+  ["rooms", "modals.channel.settings.tab.rooms", "thread"],
   ["routing", "v2.route.title", "route"],
   ["memory", "v2.memory.title", "spec"],
   ["schedules", "v2.sched.title", "play"],
@@ -52,6 +55,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const box = useRef<HTMLDivElement>(null)
   const typed = useRef(false)
   const kept = useUnsavedSections(channel)
+  const roomsKept = useRoomsUnsaved(channel)
   const pickSection = (next: ChannelTab) => {
     if (next === section) return
     typed.current = false
@@ -83,7 +87,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                       <Icon name={icon} size={14} />
                     </span>
                     <span>{t(label)}</span>
-                    {kept.has(id) && (
+                    {(kept.has(id) || (id === "rooms" && roomsKept)) && (
                       <span className="v2-sheet-kept" role="img" aria-label={t("v2.kept.unsaved")} title={t("v2.kept.unsaved")}>
                         <Icon name="edit" size={12} />
                       </span>
@@ -110,6 +114,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
             <div className="v2-sheet-body set-body" key={section}>
               <div className="set-head">
                 <h2 className="set-title">{t(SECTIONS.find(([id]) => id === section)![1])}</h2>
+                {section === "rooms" && <p className="set-lede">{t("modals.channel.settings.rooms.hint")}</p>}
                 {section === "memory" && <p className="set-lede">{t("v2.memory.note")}</p>}
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </div>
@@ -117,6 +122,8 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 <Overview channel={channel} onOpen={pickSection} />
               ) : section === "general" ? (
                 <General channel={channel} onEnd={() => setEnding(true)} />
+              ) : section === "rooms" ? (
+                <RoomsPage channel={channel} />
               ) : section === "routing" ? (
                 <RoutingPage channel={channel} />
               ) : section === "memory" ? (

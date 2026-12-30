@@ -26,14 +26,14 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: "reduce" });
   page.on("pageerror", (e) => fails.push(e.message));
-  const panel = page.locator(".panel.is-pane");
+  const panel = page.locator(".v2-rail .panel");
   const reviewer = panel.locator("dt", { hasText: /^Reviewer$/ }).locator("+ dd");
   const screenshot = async (suffix: string) => {
     if (!shots) return;
     await page.waitForTimeout(400);
     await page.screenshot({ path: join(shots, `${process.argv.includes("--before") ? "before" : "after"}-${suffix}.png`) });
   };
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer&theme=dark`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer&theme=dark&v2=1`);
   await reviewer.waitFor();
   expect((await reviewer.innerText()).includes("Sage"), "task details preserve the departed reviewer's nickname");
   expect((await reviewer.innerText()).includes("left"), "task details explicitly mark a departed reviewer");
@@ -53,7 +53,7 @@ try {
   await dialog.getByRole("button", { name: /^win\b/ }).click();
   await dialog.waitFor({ state: "hidden" });
   expect((await reviewer.innerText()).includes("win") && !(await reviewer.innerText()).includes("left"), "an authorized explicit choice changes to a current reviewer");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-offline-reviewer`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-offline-reviewer&v2=1`);
   await reviewer.waitFor();
   expect((await reviewer.innerText()).includes("ridge") && !(await reviewer.innerText()).includes("left"), "an offline current reviewer is distinct from a departed one");
   await reviewer.getByRole("button", { name: "Change", exact: true }).click();
@@ -63,20 +63,12 @@ try {
     (await offline.locator(".task-pick-name", { hasText: /^ridge$/ }).count()) === 1 && !(await offline.locator(".modal-head").innerText()).includes("left"),
     "offline reviewer stays in the picker without departure context",
   );
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer-done`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer-done&v2=1`);
   await reviewer.waitFor();
   expect((await reviewer.innerText()).includes("Sage"), "a completed task retains its reviewer name");
   expect((await reviewer.getByRole("button", { name: "Change", exact: true }).count()) === 0, "completed tasks do not gain a Change action");
-  expect(
-    (
-      await panel
-        .locator(".pg-label", { hasText: /^Activity$/ })
-        .locator("xpath=following-sibling::*[1]")
-        .innerText()
-    ).includes("Sage approved"),
-    "completed review history retains the departed judge's attribution",
-  );
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer-readonly`);
+  expect((await panel.locator(".task-history").innerText()).includes("Sage approved"), "completed review history retains the departed judge's attribution");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=task-departed-reviewer-readonly&v2=1`);
   await reviewer.waitFor();
   expect((await reviewer.innerText()).includes("Sage") && (await reviewer.innerText()).includes("left"), "a read-only viewer sees the same departed reviewer disclosure");
   expect((await reviewer.getByRole("button", { name: "Change", exact: true }).count()) === 0, "read-only viewers do not gain Change");

@@ -34,15 +34,17 @@ test("an unchanged room-settings save keeps effective membership with departed s
       if (!member || !member.xpk) throw new Error("selected member is unavailable")
       return { name, pk: member.pk, xpk: member.xpk }
     })
-    expect(await s.ownerCh.changeRoom(id, { members: selected })).toBe(true)
-    const saved = fold((await s.ownerCh.history(0)).messages, rosterOf(await s.ownerCh.members()))
+    const sent = await s.ownerCh.changeRoom(id, { members: selected })
+    const read = (await s.ownerCh.history(0)).messages
+    expect(read.find((m) => m.seq === sent)?.ev?.op).toBe("room.members")
+    const saved = fold(read, rosterOf(await s.ownerCh.members()))
     expect(
       saved.rooms
         .get(id)
         ?.members?.map((m) => m.name)
         .sort()
     ).toEqual([s.owner.name, "active"].sort())
-    expect(await s.ownerCh.changeRoom(id, { members: selected })).toBe(false)
+    expect(await s.ownerCh.changeRoom(id, { members: selected })).toBeNull()
   } finally {
     server.stop(true)
     rmSync(dir, { recursive: true, force: true })

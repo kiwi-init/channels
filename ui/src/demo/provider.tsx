@@ -16,6 +16,7 @@ import { spawnIn, START_WAIT_MS, startingIn } from "~/v2/spawning"
 import { DEMO_ACCOUNT, DEMO_CHANNEL, DEMO_DEVICES, DEMO_EMPTY, DEMO_GUEST, DEMO_GUEST_MEMBER, DEMO_INTERLINKED, DEMO_LAUNCHED, DEMO_PREFS, DEMO_TILES, DEMO_WAITING } from "~/demo/data"
 import { longFeed } from "~/demo/long"
 import { withOwnBubbles } from "~/demo/own-bubbles"
+import { withRoomThreads } from "~/demo/room-threads"
 import { withMarkdownNodes } from "~/demo/markdown-nodes.ts"
 import { attached } from "~/chat/drafts"
 import { withSigns } from "~/demo/signs"
@@ -692,6 +693,7 @@ export type Scenario =
   | "doc-busy"
   | "event-runs"
   | "own-bubbles"
+  | "room-threads"
   | "markdown-nodes"
   | "tabs-3"
   | "tabs-8"
@@ -969,6 +971,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "lead-direct" || scenario === "lead-detour") channels.set("kiwi", { ...withDirect(DEMO_CHANNEL, scenario === "lead-detour"), docs: demoDocs("kiwi") })
   if (scenario === "no-lead" || scenario === "no-lead-member") channels.set("kiwi", { ...withoutLead(DEMO_CHANNEL, scenario === "no-lead"), docs: demoDocs("kiwi") })
+  if (scenario === "room-threads") channels.set("kiwi", { ...withRoomThreads(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-reviewer" || scenario === "departed-reviewer-readonly")
@@ -1617,7 +1620,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, members } : r)) }))
         return true
       },
-      renameRoom: (code, id, name) => edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) })),
+      renameRoom: async (code, id, name) => {
+        edit(code, (c) => ({ ...c, rooms: c.rooms.map((r) => (r.id === id ? { ...r, name: name.trim().replace(/^#/, "") } : r)) }))
+        return true
+      },
       setIcon: (code, file) => {
         const icon = file ? URL.createObjectURL(file) : undefined
         edit(code, (c) => ({ ...c, icon }))

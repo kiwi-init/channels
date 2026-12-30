@@ -21,6 +21,7 @@ const NOTE = "note:"
 
 export const newNotes = keeper<NewNote>()
 export const noteField = (topic: string): string => `${NOTE}${topic}`
+export const roomField = (id: string): string => `room:${id}`
 
 export const notesOf = (facts: Channel["facts"]): readonly MemoryNote[] => memoryOf(new Map((facts ?? []).map((f) => [f.key, { value: f.value, by: f.by, ts: f.at }])))
 
@@ -83,28 +84,30 @@ function catchUpSchedules(code: string, schedules: readonly Schedule[]): void {
   }
 }
 
-function catchUp(code: string, notes: readonly MemoryNote[], goal: string): void {
-  const saved = new Map([[GOAL, goal], ...notes.map((n): [string, string] => [noteField(n.topic), n.text])])
+function catchUp(code: string, notes: readonly MemoryNote[], goal: string, rooms: Channel["rooms"]): void {
+  const saved = new Map([[GOAL, goal], ...notes.map((n): [string, string] => [noteField(n.topic), n.text]), ...rooms.map((r): [string, string] => [roomField(r.id), r.name])])
   for (const [field, draft] of drafts.in(code)) {
     const next = caughtUp(draft, saved.get(field))
     if (next !== draft) drafts.keep(code, field, next)
   }
 }
 
-export function catchUpOn({ code, facts, goal, loading, behind }: Pick<Channel, "code" | "facts" | "goal" | "loading" | "behind">): void {
+type Saved = Pick<Channel, "code" | "facts" | "goal" | "loading" | "behind"> & Partial<Pick<Channel, "rooms">>
+
+export function catchUpOn({ code, facts, goal, rooms, loading, behind }: Saved): void {
   if (loading) return showing(null)
   showing({ code, facts })
   if (behind) return
-  if (drafts.in(code).size) catchUp(code, notesOf(facts), goal ?? "")
+  if (drafts.in(code).size) catchUp(code, notesOf(facts), goal ?? "", rooms ?? [])
   if (scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
 }
 
 export function useCatchUp(channel: Channel | null): void {
-  const { code, facts, goal, loading, behind } = channel ?? {}
+  const { code, facts, goal, rooms, loading, behind } = channel ?? {}
   useEffect(() => {
-    if (code !== undefined) catchUpOn({ code, facts, goal, loading, behind })
+    if (code !== undefined) catchUpOn({ code, facts, goal, rooms, loading, behind })
     return () => showing(null)
-  }, [code, facts, goal, loading, behind])
+  }, [code, facts, goal, rooms, loading, behind])
 }
 
 export function useUnsavedSections(channel: Channel): ReadonlySet<ChannelTab> {

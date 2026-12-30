@@ -27,6 +27,14 @@ const gone = async (what: Locator): Promise<boolean> => {
     .catch(() => {});
   return (await what.count()) === 0;
 };
+const soon = (what: Locator): Promise<boolean> =>
+  what
+    .first()
+    .waitFor({ timeout: 5000 })
+    .then(
+      () => true,
+      () => false,
+    );
 const focusedSoon = async (field: Locator): Promise<boolean> => {
   const el = await field.elementHandle();
   await field
@@ -185,28 +193,73 @@ try {
     "Cmd/Ctrl+Enter posts it and opens it",
   );
 
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=general&v2=0`);
-  await page.getByRole("button", { name: /: channel menu$/ }).click();
-  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Channel settings" });
-  await settings.waitFor();
-  await settings.getByRole("button", { name: "Rooms", exact: true }).click();
+  const roomsRow = settings.getByRole("button", { name: /^Rooms/ });
+  const room = (name: string) => settings.getByRole("listitem").filter({ hasText: name });
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel-settings&v2=1`);
+  await roomsRow.click();
   await settings.getByText("launch-plan", { exact: true }).waitFor();
-  expect((await settings.getByText("launch-plan", { exact: true }).count()) === 1, "in the old look, the settings' Rooms section lists the rooms");
-  expect((await settings.getByText("you, maya, atlas").count()) === 1, "and a members-only room shows who's in on one line");
-  const newRoom = page.getByRole("dialog", { name: "New room" });
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=new-room&v2=0`);
-  await newRoom.waitFor();
-  expect(await focusedSoon(newRoom.getByRole("textbox", { name: "Room name" })), "in the old look, New room opens with its field focused");
-  expect((await newRoom.getByRole("button", { name: "Cancel", exact: true }).count()) === 1, "New room has a Cancel");
-  await page.keyboard.type("x");
+  expect(
+    (await settings
+      .getByRole("listitem")
+      .getByRole("button", { name: /^Open #/ })
+      .count()) === 4,
+    "the settings' Rooms section lists the rooms",
+  );
+  expect((await room("launch-plan").getByText("you, maya, atlas", { exact: true }).count()) === 1, "a members-only room shows who's in on one line");
+  await settings.getByRole("button", { name: "Unmute #releases", exact: true }).click();
+  await settings.getByRole("button", { name: "Mute #releases", exact: true }).click();
+  expect(await soon(settings.getByRole("button", { name: "Unmute #releases", exact: true })), "a room is unmuted and muted there");
+
+  await room("design").getByRole("button", { name: "Rename #design", exact: true }).click();
+  const roomName = settings.getByRole("textbox", { name: "Name of #design" });
+  expect(await focusedSoon(roomName), "Rename opens with its field focused");
+  await roomName.fill("general");
+  expect(await settings.getByRole("button", { name: "Save", exact: true }).isDisabled(), "a name another room has can't be saved");
+  await roomName.fill("ux");
+  await roomName.press("Escape");
+  expect((await gone(roomName)) && (await settings.count()) === 1, "Esc closes the field and not the settings");
+  expect(await soon(room("design").getByText("Not saved", { exact: true })), "and the room says its new name is not saved");
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  await roomsRow.click();
+  expect((await roomName.inputValue()) === "ux", "which is still there after another section");
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await soon(settings.getByRole("button", { name: "Open #ux", exact: true })), "and Save renames the room");
+
+  await room("launch-plan").getByRole("button", { name: "Change who's in #launch-plan", exact: true }).click();
+  expect(await focusedSoon(settings.getByRole("checkbox").first()), "changing who's in starts at the first name");
+  expect(await soon(settings.getByText("Whoever you add reads the room's history.", { exact: true })), "changing who's in says that whoever is added reads the history");
+  await settings.getByRole("checkbox", { name: /^lena/ }).check();
+  await settings.getByRole("checkbox", { name: /^maya/ }).uncheck();
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await soon(room("launch-plan").getByText("you, atlas, lena", { exact: true })), "and Save changes who's in");
+
+  await settings.getByRole("button", { name: "New room", exact: true }).click();
+  const newName = settings.getByRole("textbox", { name: "Room name" });
+  expect(await focusedSoon(newName), "New room opens with its field focused");
+  await newName.fill("Plan B");
+  await settings.getByRole("button", { name: "Members only", exact: true }).click();
+  expect(await settings.getByRole("button", { name: "Create members-only room", exact: true }).isDisabled(), "a members-only room needs somebody picked");
+  await settings.getByRole("checkbox", { name: /^maya/ }).check();
   await page.mouse.click(8, 400);
   await page.waitForTimeout(200);
-  expect((await newRoom.count()) === 1, "a click outside New room keeps what was typed");
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=new-room&v2=0`);
-  await newRoom.waitFor();
-  await page.mouse.click(8, 400);
-  expect(await gone(newRoom), "a click outside New room closes it while nothing is typed");
+  expect((await newName.count()) === 1 && (await newName.inputValue()) === "Plan B", "a click outside keeps what was typed");
+  await settings.getByRole("button", { name: "Back (Esc)", exact: true }).click();
+  expect(await gone(settings), "the X closes the settings");
+  await page.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await roomsRow.click();
+  expect((await newName.inputValue()) === "Plan B" && (await settings.getByRole("checkbox", { name: /^maya/ }).isChecked()), "and it is still there after closing the settings");
+  await settings.getByRole("button", { name: "Create members-only room for 2", exact: true }).click();
+  expect((await gone(settings)) && (await soon(page.getByText("This is the start of #plan-b."))), "making the room opens it");
+  await page.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await roomsRow.click();
+  expect(await soon(room("plan-b").getByText("you, maya", { exact: true })), "and lists it with who's in");
+  await settings.getByRole("button", { name: "New room", exact: true }).click();
+  expect((await newName.inputValue()) === "", "New room is empty again");
+  await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect(await gone(newName), "New room has a Cancel");
+  await settings.getByRole("button", { name: "Open #releases", exact: true }).click();
+  expect((await gone(settings)) && (await soon(page.locator(".v2-bar-lead").getByText("# releases"))), "a room opens from the list");
 } finally {
   await browser.close();
   await server.stop(true);
