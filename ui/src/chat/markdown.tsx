@@ -346,6 +346,96 @@ const COPYABLE = 16
 
 const scrollsOn = (pre: HTMLElement) => pre.classList.toggle("code-more", pre.scrollWidth - pre.clientWidth - pre.scrollLeft > 2)
 
+let preObserver: ResizeObserver | null = null
+
+function sharedPreObserver(): ResizeObserver | null {
+  if (typeof ResizeObserver === "undefined") return null
+  return (preObserver ??= new ResizeObserver((seen) => {
+    for (const { target } of seen) if (target instanceof HTMLElement) scrollsOn(target)
+  }))
+}
+
+let openUtc: HTMLAnchorElement | null = null
+let utcListening = false
+
+function closeUtc(): void {
+  if (openUtc) {
+    delete openUtc.dataset.open
+    openUtc = null
+  }
+  if (utcListening && typeof document !== "undefined") {
+    document.removeEventListener("pointerdown", onUtcOutside, true)
+    document.removeEventListener("keydown", onUtcEscape, true)
+    utcListening = false
+  }
+}
+
+function onUtcOutside(e: PointerEvent): void {
+  if (!openUtc) return closeUtc()
+  if (e.target instanceof Node && openUtc.contains(e.target)) return
+  closeUtc()
+}
+
+function onUtcEscape(e: globalThis.KeyboardEvent): void {
+  if (e.key === "Escape") closeUtc()
+}
+
+function toggleUtc(hit: HTMLAnchorElement): void {
+  if (openUtc === hit) return closeUtc()
+  closeUtc()
+  openUtc = hit
+  hit.dataset.open = ""
+  if (!utcListening && typeof document !== "undefined") {
+    document.addEventListener("pointerdown", onUtcOutside, true)
+    document.addEventListener("keydown", onUtcEscape, true)
+    utcListening = true
+  }
+}
+
+const hasDynamic = (node: ASTNode): boolean => node.type === "Spoiler" || node.type === "Table" || mermaidSource(node) !== undefined || !!node.children?.some(hasDynamic)
+
+function decorate(root: HTMLElement): void {
+  for (const a of root.querySelectorAll<HTMLAnchorElement>('a[href^="http"], a[href^="mailto:"]')) {
+    const href = a.getAttribute("href") ?? ""
+    if (!a.title && a.textContent?.trim() !== href) a.title = href
+  }
+  for (const pre of root.querySelectorAll<HTMLElement>("pre[aria-label]")) {
+    const lang = /^Code block(?:: (.+))?$/.exec(pre.getAttribute("aria-label") ?? "")
+    if (!lang) continue
+    pre.removeAttribute("aria-label")
+    pre.setAttribute("aria-description", lang[1] ? t("chat.markdown.code.block.lang", { lang: lang[1] }) : t("chat.markdown.code.block"))
+  }
+  for (const check of root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][aria-label^="Task: "]')) {
+    if (check.dataset.taskLabeled) continue
+    check.dataset.taskLabeled = ""
+    check.setAttribute("aria-label", t("chat.markdown.task", { text: (check.getAttribute("aria-label") ?? "").slice(6) }))
+  }
+  for (const code of root.querySelectorAll<HTMLElement>("code")) {
+    const text = code.textContent ?? ""
+    if (code.closest("pre, a") || text.length < COPYABLE || text.includes("\n")) continue
+    code.dataset.copy = ""
+    code.setAttribute("role", "button")
+    code.tabIndex = 0
+    code.title = t("chat.markdown.copy")
+    code.setAttribute("aria-label", t("chat.markdown.copy.text", { text }))
+  }
+  const zones = root.querySelectorAll<HTMLAnchorElement>('a[href^="kiwi-utc:"]')
+  if (zones.length === 0) return
+  const lang = typeof document === "undefined" ? "en" : document.documentElement.lang || "en"
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  for (const zone of zones) {
+    const iso = zone.getAttribute("href")?.slice("kiwi-utc:".length) ?? ""
+    const alone = /^\d{2}:\d{2}/.test(zone.textContent ?? "")
+    const tip = tooltipOf(iso, alone, (date) => t("chat.markdown.utc.assuming", { date }), timeZone, lang)
+    if (!tip) continue
+    zone.dataset.local = tip
+    if (!zone.hasAttribute("aria-label")) zone.setAttribute("aria-label", tip)
+    const boxOf = zone.getBoundingClientRect()
+    if (boxOf.left + boxOf.width / 2 > window.innerWidth * 0.75) zone.dataset.flip = ""
+    else delete zone.dataset.flip
+  }
+}
+
 export interface DrawTools {
   press: (url: string) => void
   inline: (node: ASTNode) => ReactNode
@@ -394,51 +484,52 @@ export default function Markdown({ markdown, at, onMention, onTask, onMessage, o
     if (ast) onShown(ast)
   }, [ast, onShown])
 
+  const observedPres = useRef<Set<HTMLElement>>(new Set())
+  const syncPres = useCallback((el: HTMLElement) => {
+    const obs = sharedPreObserver()
+    if (!obs) return
+    const next = new Set(el.querySelectorAll<HTMLElement>("pre"))
+    for (const pre of observedPres.current) {
+      if (next.has(pre)) continue
+      obs.unobserve(pre)
+      observedPres.current.delete(pre)
+    }
+    for (const pre of next) {
+      if (observedPres.current.has(pre)) continue
+      obs.observe(pre)
+      observedPres.current.add(pre)
+    }
+  }, [])
+
   useEffect(() => {
-    for (const a of box.current?.querySelectorAll<HTMLAnchorElement>('a[href^="http"], a[href^="mailto:"]') ?? []) {
-      const href = a.getAttribute("href") ?? ""
-      if (!a.title && a.textContent?.trim() !== href) a.title = href
+    const el = box.current
+    if (!el) return
+    decorate(el)
+    const watch =
+      ast && (hasDynamic(ast) || draw) && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(() => {
+            decorate(el)
+            syncPres(el)
+          })
+        : null
+    watch?.observe(el, { childList: true, subtree: true })
+    return () => {
+      watch?.disconnect()
+      if (openUtc && el.contains(openUtc)) closeUtc()
     }
-    for (const pre of box.current?.querySelectorAll<HTMLElement>("pre[aria-label]") ?? []) {
-      const lang = /^Code block(?:: (.+))?$/.exec(pre.getAttribute("aria-label") ?? "")
-      if (!lang) continue
-      pre.removeAttribute("aria-label")
-      pre.setAttribute("aria-description", lang[1] ? t("chat.markdown.code.block.lang", { lang: lang[1] }) : t("chat.markdown.code.block"))
-    }
-    for (const check of box.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"][aria-label^="Task: "]') ?? [])
-      check.setAttribute("aria-label", t("chat.markdown.task", { text: (check.getAttribute("aria-label") ?? "").slice(6) }))
-    for (const code of box.current?.querySelectorAll<HTMLElement>("code") ?? []) {
-      const text = code.textContent ?? ""
-      if (code.closest("pre, a") || text.length < COPYABLE || text.includes("\n")) continue
-      code.dataset.copy = ""
-      code.setAttribute("role", "button")
-      code.tabIndex = 0
-      code.title = t("chat.markdown.copy")
-      code.setAttribute("aria-label", t("chat.markdown.copy.text", { text }))
-    }
-    for (const zone of box.current?.querySelectorAll<HTMLAnchorElement>('a[href^="kiwi-utc:"]') ?? []) {
-      const iso = zone.getAttribute("href")?.slice("kiwi-utc:".length) ?? ""
-      const alone = /^\d{2}:\d{2}/.test(zone.textContent ?? "")
-      const lang = typeof document === "undefined" ? "en" : document.documentElement.lang || "en"
-      const tip = tooltipOf(iso, alone, (date) => t("chat.markdown.utc.assuming", { date }), Intl.DateTimeFormat().resolvedOptions().timeZone, lang)
-      if (!tip) continue
-      zone.dataset.local = tip
-      if (!zone.hasAttribute("aria-label")) zone.setAttribute("aria-label", tip)
-      const boxOf = zone.getBoundingClientRect()
-      if (boxOf.left + boxOf.width / 2 > window.innerWidth * 0.75) zone.dataset.flip = ""
-      else delete zone.dataset.flip
-    }
-  }, [ast])
+  }, [ast, draw, syncPres])
 
   useLayoutEffect(() => {
-    const pres = box.current?.querySelectorAll<HTMLElement>("pre") ?? []
-    if (pres.length === 0) return
-    const watch = new ResizeObserver((seen) => {
-      for (const { target } of seen) if (target instanceof HTMLElement) scrollsOn(target)
-    })
-    for (const pre of pres) watch.observe(pre)
-    return () => watch.disconnect()
-  }, [ast])
+    const el = box.current
+    if (!el) return
+    syncPres(el)
+    const tracked = observedPres.current
+    return () => {
+      const obs = sharedPreObserver()
+      for (const pre of tracked) obs?.unobserve(pre)
+      tracked.clear()
+    }
+  }, [ast, syncPres])
 
   const scrolled = useCallback((e: { target: EventTarget }) => {
     if (e.target instanceof HTMLPreElement) scrollsOn(e.target)
@@ -455,11 +546,7 @@ export default function Markdown({ markdown, at, onMention, onTask, onMessage, o
       const selection = window.getSelection()
       if (selection && !selection.isCollapsed) return
       const hit = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>('a[href^="kiwi-utc:"]') : null
-      for (const zone of box.current?.querySelectorAll<HTMLAnchorElement>('a[href^="kiwi-utc:"][data-open]') ?? []) if (zone !== hit) delete zone.dataset.open
-      if (hit && box.current?.contains(hit)) {
-        if (hit.hasAttribute("data-open")) delete hit.dataset.open
-        else hit.dataset.open = ""
-      }
+      if (hit && box.current?.contains(hit)) toggleUtc(hit)
       copyCode(e.target)
     },
     [copyCode]

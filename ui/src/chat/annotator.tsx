@@ -121,13 +121,16 @@ function draftMark(d: Draft, ink: Ink): Mark {
   return d.kind === "pen" ? { kind: "pen", ink, points: d.points } : d.kind === "hide" ? { kind: "hide", from: d.from, to: d.to } : { kind: d.kind, ink, from: d.from, to: d.to }
 }
 
-function resolver(root: HTMLElement): (value: string) => string {
+function resolver(root: HTMLElement): { color: (value: string) => string; done: () => void } {
   const probe = document.createElement("span")
   probe.style.display = "none"
   root.append(probe)
-  return (value) => {
-    probe.style.color = value
-    return getComputedStyle(probe).color
+  return {
+    color: (value) => {
+      probe.style.color = value
+      return getComputedStyle(probe).color
+    },
+    done: () => probe.remove(),
   }
 }
 
@@ -179,19 +182,23 @@ const mimeOf = (url: string): string => /^data:([^;,]+)/.exec(url)?.[1] ?? "imag
 const dataOf = (url: string): string => url.slice(url.indexOf(",") + 1)
 
 async function burn(img: HTMLImageElement, marks: Mark[], name: string, mime: string, root: HTMLElement): Promise<Upload> {
-  const color = resolver(root)
-  const font = getComputedStyle(root).fontFamily
-  const nw = img.naturalWidth
-  const nh = img.naturalHeight
-  const base = fitSide(nw, nh, MAX_IMAGE_SIDE)
+  const { color, done } = resolver(root)
   const canvas = document.createElement("canvas")
-  canvas.width = base.width
-  canvas.height = base.height
-  const ctx = canvas.getContext("2d")
-  if (!ctx) throw new Error(t("chat.annotator.cant.draw"))
-  ctx.drawImage(img, 0, 0, base.width, base.height)
-  ctx.scale(base.width / nw, base.height / nh)
-  paint(ctx, marks, strokeWidth(nw, nh), textSize(nw, nh), color, font)
+  try {
+    const font = getComputedStyle(root).fontFamily
+    const nw = img.naturalWidth
+    const nh = img.naturalHeight
+    const base = fitSide(nw, nh, MAX_IMAGE_SIDE)
+    canvas.width = base.width
+    canvas.height = base.height
+    const ctx = canvas.getContext("2d")
+    if (!ctx) throw new Error(t("chat.annotator.cant.draw"))
+    ctx.drawImage(img, 0, 0, base.width, base.height)
+    ctx.scale(base.width / nw, base.height / nh)
+    paint(ctx, marks, strokeWidth(nw, nh), textSize(nw, nh), color, font)
+  } finally {
+    done()
+  }
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"))
   if (!png) throw new Error(t("chat.annotator.cant.draw"))
   if ((mime === "image/png" || mime === "image/gif") && png.size <= MAX_IMAGE_BYTES) return { name: markedName(name, "image/png"), mime: "image/png", data: await readBase64(png) }
@@ -203,9 +210,13 @@ async function burn(img: HTMLImageElement, marks: Mark[], name: string, mime: st
 async function toPng(blob: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(blob)
   const canvas = document.createElement("canvas")
-  canvas.width = bitmap.width
-  canvas.height = bitmap.height
-  canvas.getContext("2d")?.drawImage(bitmap, 0, 0)
+  try {
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0)
+  } finally {
+    bitmap.close()
+  }
   return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error(t("chat.annotator.no.png")))), "image/png"))
 }
 
@@ -252,9 +263,19 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
   const [note, setNote] = useState("")
   const [asking, setAsking] = useState(false)
   const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<number | undefined>(undefined)
+  const alive = useRef(true)
   const pan = useRef<{ x: number; y: number } | null>(null)
   const name = image.alt || "image"
   const mime = mimeOf(image.url)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+      window.clearTimeout(copiedTimer.current)
+    }
+  }, [])
 
   useEffect(() => {
     const el = dialog.current
@@ -385,8 +406,10 @@ export default function Annotator({ image, sender, face, at, onSend, onClose }: 
     })
     navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).then(
       () => {
+        if (!alive.current) return
         setCopied(true)
-        window.setTimeout(() => setCopied(false), 1500)
+        window.clearTimeout(copiedTimer.current)
+        copiedTimer.current = window.setTimeout(() => setCopied(false), 1500)
       },
       (err: unknown) => toast(t("chat.annotator.not.copied", { why: say(err) }), "error")
     )
