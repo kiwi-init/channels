@@ -296,6 +296,35 @@ try {
   await listed.waitFor({ timeout: 5000 });
   step(at);
 
+  at = "when the answer to a creation got lost, the form offers to finish that channel, and a second one can still be made";
+  const losesAnswer = async (name: string) => {
+    await sidebar.getByRole("button", { name: "New channel" }).click();
+    await form.getByRole("textbox").first().fill(name);
+    await form.getByPlaceholder(/code/).fill(data);
+    await page.route(
+      (url) => url.pathname.endsWith("/create"),
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await form.getByRole("button", { name: "Create channel" }).click();
+    await form.getByRole("button", { name: "Finish that one" }).waitFor({ timeout: 15000 });
+  };
+  const LOST = "lost-answer";
+  await losesAnswer(LOST);
+  await form.getByRole("button", { name: "Finish that one" }).click();
+  await page.locator(".v2-bar-title", { hasText: LOST }).waitFor({ timeout: 15000 });
+  const ofLost = sidebar.getByRole("button", { name: LOST, exact: true });
+  await ofLost.waitFor({ timeout: 5000 });
+  if ((await ofLost.count()) !== 1) throw new Error("finishing the channel left two with its name");
+  const TWICE = "made-twice";
+  await losesAnswer(TWICE);
+  await form.getByRole("button", { name: "Create a second one" }).click();
+  await page.locator(".v2-bar-title", { hasText: TWICE }).waitFor({ timeout: 15000 });
+  step(at);
+
   at = "a channel whose creation never reached the relay keeps its key until its owner says twice to delete it";
   const HALF = "half-made";
   await sidebar.getByRole("button", { name: "New channel" }).click();
@@ -306,6 +335,9 @@ try {
   await gone;
   await form.getByRole("button", { name: "Create channel" }).click();
   await form.locator(".v2-new-failed").waitFor({ timeout: 15000 });
+  await form.getByRole("button", { name: "Finish that one" }).click();
+  await form.getByText("still hasn't answered").waitFor({ timeout: 15000 });
+  await form.getByRole("button", { name: "Create a second one" }).waitFor({ timeout: 5000 });
   await page.keyboard.press("Escape");
   await page.locator(".v2-side-head").click();
   const again = page.getByRole("button", { name: `Try again to finish ${HALF}` });

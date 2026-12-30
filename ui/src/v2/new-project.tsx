@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore } from "react"
 
 import { harnessName } from "@kiwi/app/harness.ts"
 import { isSpawnHarness, type SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
@@ -7,6 +7,7 @@ import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { autofocus, cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
+import { relayName } from "~/kit/host-of"
 import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { useStillHere } from "~/kit/still-here"
@@ -261,11 +262,33 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   )
 }
 
+interface Half {
+  at: "waiting" | "missing" | "made"
+  code: string
+  relay: string
+}
+
+export function halfMade(app: { channels: App["channels"]; unmade?: App["unmade"] }, title: string, seen: Half | null): Half | null {
+  if (!title) return null
+  const waiting = app.unmade?.find((c) => c.here && c.unanswered && c.title === title)
+  if (waiting) return { at: "waiting", code: waiting.code, relay: relayName(waiting.relay) }
+  if (!seen) return null
+  if (app.channels.some((c) => c.code === seen.code && c.state === "member" && c.title === title)) return { ...seen, at: "made" }
+  return app.unmade?.some((c) => c.code === seen.code && c.title === title) ? { ...seen, at: "missing" } : null
+}
+
+function halfWords({ at, relay }: Half, name: string, asked: boolean): string {
+  if (at === "made") return t("v2.new.half.made", { name })
+  if (at === "missing") return t("v2.new.half.missing", { name, relay })
+  return asked ? t("v2.new.half.still", { relay }) : t("v2.new.half.waiting", { name, relay })
+}
+
 let keptName = ""
 
 export function NewProjectSheet() {
   const go = useGo()
   const actions = useActions()
+  const { app } = useApp()
   const [name, setName] = useState(() => keptName)
   const [typed, setTyped] = useState(() => !!keptName)
   const [filled, setFilled] = useState("")
@@ -277,8 +300,10 @@ export function NewProjectSheet() {
     setName(auto)
     setFilled(auto)
   }
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<"making" | "finishing" | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [seen, setSeen] = useState<Half | null>(null)
+  const [asked, setAsked] = useState<string | null>(null)
   const here = useStillHere()
   const close = () => !busy && go({ to: "dialog", dialog: null })
   const box = useRef<HTMLDivElement>(null)
@@ -287,22 +312,51 @@ export function NewProjectSheet() {
   const title = name.trim()
   const kits = useKits(pick)
   const ready = !!title && pickReady(pick) && !busy
+  const half = halfMade(app, title, seen)
+  if (half?.at === "waiting" && half.code !== seen?.code) setSeen(half)
+  const enter = (code: string) => {
+    if (keptName === name) keptName = ""
+    if (here.current) go({ to: "channel", code })
+    else announce(t("v2.new.made", { name: title }))
+    if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
+    else keepPick(pick)
+  }
   const create = async () => {
     if (!ready) return
     setFailed(null)
-    setBusy(true)
+    setAsked(null)
+    setBusy("making")
     try {
-      const code = await actions.newChannel(title)
-      if (keptName === name) keptName = ""
-      if (here.current) go({ to: "channel", code })
-      else announce(t("v2.new.made", { name: title }))
-      if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
-      else keepPick(pick)
+      enter(await actions.newChannel(title))
     } catch (err) {
       if (!here.current) return announce(t("v2.new.not.made", { name: title, why: plainWhy(err) }), "error")
-      setBusy(false)
+      setBusy(null)
       setFailed(plainWhy(err))
     }
+  }
+  const finish = async (code: string) => {
+    if (!ready) return
+    setFailed(null)
+    setBusy("finishing")
+    await actions.finishCreating()
+    setAsked(code)
+    setBusy(null)
+  }
+  const opens = ready && half?.at === "made" && asked === half.code ? half.code : null
+  const enterNow = useEffectEvent(enter)
+  useEffect(() => {
+    if (opens) enterNow(opens)
+  }, [opens])
+  const offered = half && half.at !== "missing" ? half : null
+  const submit = () => {
+    if (!offered) return void create()
+    if (offered.at === "waiting") return void finish(offered.code)
+    if (ready) enter(offered.code)
+  }
+  const goLabel = () => {
+    if (busy) return t(busy === "making" ? "v2.new.making" : "v2.new.half.finishing")
+    if (!offered) return t("v2.new.create")
+    return t(offered.at === "made" ? "v2.new.half.open" : "v2.new.half.finish")
   }
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !name.trim())}>
@@ -311,7 +365,7 @@ export function NewProjectSheet() {
           className="v2-new-form"
           onSubmit={(e) => {
             e.preventDefault()
-            void create()
+            submit()
           }}
         >
           <div className="v2-new-head">
@@ -340,12 +394,23 @@ export function NewProjectSheet() {
           </label>
           <CoordinatorFields pick={pick} set={set} />
           {failed && <p className="v2-new-failed">{failed}</p>}
+          {half && (
+            <p className="v2-new-note" role="status">
+              {halfWords(half, title, asked === half.code)}
+            </p>
+          )}
           <footer className="v2-new-foot">
-            <button type="button" className="v2-new-quiet" disabled={busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
-              {t("v2.new.join.instead")}
-            </button>
+            {offered ? (
+              <button type="button" className="v2-new-quiet" disabled={!ready} onClick={() => void create()}>
+                {t("v2.new.half.second")}
+              </button>
+            ) : (
+              <button type="button" className="v2-new-quiet" disabled={!!busy} onClick={() => go({ to: "dialog", dialog: "join" })}>
+                {t("v2.new.join.instead")}
+              </button>
+            )}
             <button type="submit" className="v2-new-go" disabled={!ready}>
-              {busy ? t("v2.new.making") : t("v2.new.create")}
+              {goLabel()}
             </button>
           </footer>
         </form>
