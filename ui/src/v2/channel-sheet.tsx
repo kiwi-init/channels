@@ -16,7 +16,7 @@ import { QuietSlider } from "~/v2/quiet-slider"
 import { MemoryPage } from "~/v2/memory"
 import { Overview } from "~/v2/overview"
 import { RoutingPage } from "~/v2/routing"
-import { useEscape } from "~/v2/dismiss"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 
 import { SchedulesPage } from "~/v2/schedules"
@@ -31,19 +31,37 @@ const SECTIONS: readonly (readonly [ChannelTab, Key, IconName])[] = [
   ["github", "modals.channel.settings.tab.github", "github"],
 ]
 
+const typedIn = (el: EventTarget | null): boolean =>
+  el instanceof HTMLTextAreaElement ||
+  (el instanceof HTMLInputElement && !["checkbox", "radio", "range", "file", "color", "button", "submit", "search"].includes(el.type)) ||
+  (el instanceof HTMLElement && el.isContentEditable)
+
 export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel; tab?: ChannelTab | undefined; end?: true | undefined; onClose: () => void }) {
   const { app, go, toast } = useApp()
   const own = channel.youOwn
   const [ending, setEnding] = useState(!!end)
-  // Notes and memory are one thing now: a link to the old Notes tab opens Memory.
   const [picked, setPicked] = useState<ChannelTab>(tab === "notes" ? "memory" : (tab ?? "overview"))
   const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
   const box = useRef<HTMLDivElement>(null)
+  const typed = useRef(false)
+  const pickSection = (next: ChannelTab) => {
+    typed.current = false
+    setPicked(next)
+  }
   useTrap(box)
   useEscape(true, onClose, { modal: true })
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx("v2-sheet", section === "routing" && "is-wide")} ref={box} role="dialog" aria-modal="true" aria-label={t("modals.channel.settings.label")}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, onClose, !typed.current)}>
+      <div
+        className={cx("v2-sheet", section === "routing" && "is-wide")}
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("modals.channel.settings.label")}
+        onInput={(e) => {
+          if (typedIn(e.target)) typed.current = true
+        }}
+      >
         <nav className="v2-sheet-side" aria-label={t("modals.channel.settings.sections")}>
           <h1 className="v2-sheet-title">{channel.title}</h1>
           <ul>
@@ -51,7 +69,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
               const on = section === id
               return (
                 <li key={id}>
-                  <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => setPicked(id)}>
+                  <button type="button" className={cx("v2-sheet-row", on && "is-on")} aria-current={on ? "page" : undefined} onClick={() => pickSection(id)}>
                     <span className="v2-sheet-tile">
                       <Icon name={icon} size={14} />
                     </span>
@@ -82,7 +100,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
                 {section === "schedules" && <p className="set-lede">{t("v2.sched.note")}</p>}
               </div>
               {section === "overview" ? (
-                <Overview channel={channel} onOpen={setPicked} />
+                <Overview channel={channel} onOpen={pickSection} />
               ) : section === "general" ? (
                 <General channel={channel} onEnd={() => setEnding(true)} />
               ) : section === "routing" ? (

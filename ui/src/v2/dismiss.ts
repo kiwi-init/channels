@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useEffectEvent } from "react"
 
 import { dialogOpen } from "~/kit/keys"
+import { openMenu } from "~/kit/menu-open"
 
 const NATIVE_OVERLAY = "dialog[open], [popover]:popover-open"
 const FLOATING_OVERLAY = ".rail-menu, .menu, .v2-scrim, .toasts, dialog, [popover]:popover-open"
@@ -31,8 +32,30 @@ function elementOf(target: EventTarget | null): Element | null {
   return typeof (target as { closest?: unknown }).closest === "function" ? (target as Element) : null
 }
 
+export function scrimDismiss(e: { target: EventTarget | null; currentTarget: EventTarget | null }, close: () => void, allowed = true): void {
+  if (!allowed || e.target !== e.currentTarget || nativeOverlayOpen()) return
+  close()
+}
+
 export function closeTopLayer(): boolean {
-  if (nativeOverlayOpen()) return false
+  const popover = [...document.querySelectorAll<HTMLElement>("[popover]:popover-open")].at(-1)
+  if (popover) {
+    popover.hidePopover?.()
+    return true
+  }
+  const dialog = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1)
+  if (dialog) {
+    if (typeof dialog.requestClose === "function") dialog.requestClose()
+    else {
+      const ev = typeof Event === "function" ? new Event("cancel", { cancelable: true }) : null
+      if (!ev || dialog.dispatchEvent(ev)) dialog.close?.()
+    }
+    return true
+  }
+  if (openMenu.get()) {
+    openMenu.set(null)
+    return true
+  }
   const top = topLayer()
   if (!top) return false
   if (!top.modal && dialogOpen()) return false

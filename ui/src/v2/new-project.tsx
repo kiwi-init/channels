@@ -19,7 +19,7 @@ import { tally } from "~/v2/lead-state"
 import { ModelPick, settled } from "~/v2/model-pick"
 import { Pick } from "~/v2/pick"
 import { firstAsks, holdFirstAsk, mark, setStartCard, starts, useStartCard, type StartCardState } from "~/v2/first-ask"
-import { useEscape } from "~/v2/dismiss"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { plainWhy } from "~/v2/why"
 
@@ -200,12 +200,14 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
   )
 }
 
+let keptName = ""
+
 export function NewProjectSheet() {
   const { app } = useApp()
   const go = useGo()
   const actions = useActions()
-  const [name, setName] = useState("")
-  const [typed, setTyped] = useState(false)
+  const [name, setName] = useState(() => keptName)
+  const [typed, setTyped] = useState(() => !!keptName)
   const [filled, setFilled] = useState("")
   const [pick, setPick] = usePick()
   const set = (p: Partial<Pick>) => {
@@ -229,9 +231,8 @@ export function NewProjectSheet() {
     setBusy(true)
     try {
       const code = await actions.newChannel(title)
+      keptName = ""
       go({ to: "channel", code })
-      // Nothing starts on its own: a local orchestrator starts only when that was the pick,
-      // an invited one waits for whoever runs the join command the channel then shows.
       if (pick.where === "here") void startOn(actions, code, pick, kitOf(app.harnesses, pick.harness))
       else keepPick(pick)
     } catch (err) {
@@ -240,7 +241,7 @@ export function NewProjectSheet() {
     }
   }
   return (
-    <div className="v2-scrim is-center" onPointerDown={(e) => e.target === e.currentTarget && !name.trim() && close()}>
+    <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !name.trim())}>
       <div ref={box} className="v2-new" role="dialog" aria-modal="true" aria-label={t("v2.new.channel")}>
         <form
           className="v2-new-form"
@@ -267,6 +268,7 @@ export function NewProjectSheet() {
               placeholder={t("v2.new.name.placeholder")}
               value={name}
               onChange={(e) => {
+                keptName = e.target.value
                 setTyped(!!e.target.value)
                 setName(e.target.value)
               }}

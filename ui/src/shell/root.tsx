@@ -100,8 +100,9 @@ function Shown({ app, nav: at, go: goTo, broken }: RootProps) {
           if (!dialogOpen()) go({ to: "settings" })
         } else if (c === "new-channel") {
           if (!dialogOpen()) go({ to: "dialog", dialog: "new-channel" })
-        } else if (c === "jump") togglePalette()
-        else if (c === "back" || c === "forward") {
+        } else if (c === "jump") {
+          if (!document.querySelector("dialog[open]")) togglePalette()
+        } else if (c === "back" || c === "forward") {
           if (!dialogOpen()) go({ to: "history", step: c })
         } else if (c === "close-pane" && !(v2 && closeTopLayer()) && !closeFocused()) app.actions.windowControl("close")
       }),
@@ -295,7 +296,7 @@ function useHistoryKeys(go: (go: Go) => void, modal: boolean) {
 function usePaletteKey(toggle: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return
+      if (!mod(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return
       e.preventDefault()
       keyRan("jump")
       toggle()

@@ -15,6 +15,7 @@ describe("v2's sheets keep the keyboard inside", () => {
     ] as const) {
       const src = read(file)
       expect([file, src.includes("useTrap(")]).toEqual([file, true])
+      expect([file, src.includes("scrimDismiss(")]).toEqual([file, true])
       expect([file, /useEscape\([^)]*\{\s*modal:\s*true\s*\}/.test(src)]).toEqual([file, true])
       expect([file, new RegExp(`${mark}[^>]*aria-modal="true"|aria-modal="true"[^>]*${mark}`, "s").test(src)]).toEqual([file, true])
     }

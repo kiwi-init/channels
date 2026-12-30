@@ -13,7 +13,7 @@ import { useApp, useGo, useNav, type Section } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
 import { settleHeld, undoHeld } from "~/v2/held"
 import { holdShownInline, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
-import { useEscape } from "~/v2/dismiss"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 
 function badgeFor(section: Section, badges: ReturnType<typeof settingsBadges>): number {
@@ -89,7 +89,7 @@ export function SettingsSheet() {
     : null
 
   return (
-    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className={cx("v2-scrim is-center", previewing && "is-previewing")} onPointerDown={(e) => scrimDismiss(e, close)}>
       <div className="v2-sheet" ref={box} role="dialog" aria-modal="true" aria-label={t("settings.settings.title")}>
         <nav className="v2-sheet-side" ref={sideRef} aria-label={t("settings.settings.sections")}>
           <h1 className="v2-sheet-title">{t("settings.settings.title")}</h1>

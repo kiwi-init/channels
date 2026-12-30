@@ -23,7 +23,7 @@ import { earlierOf, humansOf, presenceWord } from "~/v2/people"
 import { ranked } from "~/v2/palette-rank"
 import { useAnswering } from "~/live/answering"
 import { heldKey, hold, undoHeld, useHeld, type Held } from "~/v2/held"
-import { useEscape } from "~/v2/dismiss"
+import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
 import { wordsPlain } from "~/words"
 
@@ -398,7 +398,7 @@ export function PaletteSheet({ channel, close, onSearch }: { channel: Channel | 
   }
   const last = held.at(-1)
   return (
-    <div className="v2-scrim is-palette" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="v2-scrim is-palette" onPointerDown={(e) => scrimDismiss(e, close)}>
       <div className="v2-palette" ref={box} role="dialog" aria-modal="true" aria-label={t("v2.palette.open")}>
         <label className="v2-palette-search">
           <Icon name="search" size={15} />
