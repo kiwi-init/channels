@@ -47,7 +47,7 @@ export function aimedAt(seq: number, messages: readonly Said[], turns: readonly 
   return id ? aimedById(id, messages, turns) : {}
 }
 
-export function aimedById(id: string, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
+function aimedById(id: string, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
   const landed = messages.find((m) => m.id === id)
   if (landed) return { seq: landed.seq }
   const copy = turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
