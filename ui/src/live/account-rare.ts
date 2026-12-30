@@ -4,11 +4,12 @@ import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { devices, enrollAsk, forgetAccount, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
+import { devices, enrollAsk, forgetAccount, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll, wordsAreOf } from "~/live/account"
 import { postDevicesNow } from "~/live/devices"
 import { endSignIn, signInTurn } from "~/live/sign-in"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
+import { forgetKeptWords } from "~/v2/kept-words"
 import type { KeptAgent, LaunchedAgent } from "~/model"
 
 const ENROLLING_MS = 2_000
@@ -217,6 +218,7 @@ export async function linkGithub(): Promise<void> {
       if (latest.dropped) await showWhatIsLinked(latest)
       return
     }
+    wordsAreOf(s.account?.id ?? null)
     github.set(s.account ? { login: s.account.login } : null)
     if (s.signIn) githubGate.set(s.account ? "signed-in" : "needed")
     if (s.account) announce(t("live.account.github.signed.in", { login: s.account.login }))
@@ -236,6 +238,7 @@ export async function unlinkGithub(): Promise<void> {
   endSignIn()
   const s = await b.githubUnlink()
   forgetAccount()
+  wordsAreOf(s.account?.id ?? null)
   github.set(s.account ? { login: s.account.login } : null)
   if (s.signIn || githubGate.get() === "signed-in") githubGate.set(s.account ? "signed-in" : "needed")
 }
@@ -281,6 +284,7 @@ export async function signOut(): Promise<void> {
     if (githubGate.get() === "signed-in") githubGate.set("needed")
   }
   forgetAccount()
+  forgetKeptWords()
   announce(t("live.account.signed.out"))
   await showWhatIsLinked(turn)
 }
