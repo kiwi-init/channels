@@ -72,10 +72,13 @@ describe("Undo leaves alone what somebody else changed since", () => {
   const entry: Undoable = { key: "role.counts", was: null, put: "claude", label: "Counts", also: [{ key: "brief.counts", was: null, put: "counts beans" }] }
   const back = (now: Record<string, string>) => stillOurs(entry, (key) => now[key] ?? null).map((b) => b.key)
 
-  test("only what is still as it was put goes back; without a note of that, all of it", () => {
+  test("only what is still as it was put goes back, not what was removed; without a note of that, all of it", () => {
     expect(back({ "role.counts": "claude", "brief.counts": "counts beans" })).toEqual(["role.counts", "brief.counts"])
     expect(back({ "role.counts": "codex", "brief.counts": "counts beans" })).toEqual(["brief.counts"])
-    expect(back({})).toEqual(["role.counts", "brief.counts"])
+    expect(back({ "role.counts": "claude" })).toEqual(["role.counts"])
+    expect(back({})).toEqual([])
+    expect(stillOurs(entry, () => undefined)).toEqual([])
+    expect(stillOurs({ key: "areas.counts", was: "src/beans", put: null, label: "Counts" }, () => null)).toHaveLength(1)
     expect(stillOurs({ key: "route.coder", was: "cobalt", label: "Coder" }, () => "flint")).toHaveLength(1)
   })
 })

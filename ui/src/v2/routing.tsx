@@ -190,7 +190,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     const entry = undo.undo()
     if (!entry) return
     haptic("levelChange")
-    for (const { key, was } of stillOurs(entry, (key) => facts.get(key)?.value ?? null)) {
+    for (const { key, was } of stillOurs(entry, (key) => factNow(channel.code, key))) {
       if (was === null) app.actions.clearFact(channel.code, key)
       else app.actions.setFact(channel.code, key, was)
     }
@@ -261,7 +261,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       put: (key, text) => (text === null ? app.actions.clearFact(code, key) : app.actions.setFact(code, key, text)),
     })
     if (!wrote || !here.current) return
-    const [first, ...rest] = [...wrote].map(([key, { text, was }]) => ({ key, was, put: text }))
+    const [first, ...rest] = [...wrote].flatMap(([key, { text, was }]) => (text === was ? [] : [{ key, was, put: text }]))
     if (first) undo.note(first.key, first.was, t("v2.route.role.added", { role: roleWord(name) }), rest, first.put)
     setPicked(name)
   }
@@ -689,7 +689,8 @@ function AddRole({
   const name = begun?.name ?? freeName(named ?? nameFrom(said), taken)
   const areas = wordy ? areasFrom(said, known) : []
   const parts = partsOf(name, wordy ? said : "", areas)
-  const moved = !!begun && !busy && parts.some((p) => theirs(p, factOf(p.key), begun.wrote))
+  const clash = begun && !busy ? parts.filter((p) => theirs(p, factOf(p.key), begun.wrote)) : []
+  const moved = clash.length > 0
   const type = (next: NewRole) => (next.text ? newRoles.keep(code, NEW_ROLE, next) : newRoles.drop(code, NEW_ROLE))
   const close = () => {
     setNaming(false)
@@ -723,7 +724,7 @@ function AddRole({
     >
       {moved && (
         <DraftMoved
-          how="changed"
+          how={clash.every((p) => factOf(p.key) === null) ? "gone" : "changed"}
           now={parts
             .slice(1)
             .flatMap((p) => factOf(p.key) ?? [])

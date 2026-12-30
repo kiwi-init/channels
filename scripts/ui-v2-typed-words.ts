@@ -440,6 +440,33 @@ async function newRole(browser: Browser) {
   await spot.getByText("counts the tea").waitFor();
   const back = await spot.innerText();
   expect(back.includes("src/tea") && back.includes("Codex"), "a begun role: Undo gives their words back and leaves the rest");
+
+  await fact("role.counts", null);
+  await fact("brief.counts", null);
+  await fact("areas.counts", null);
+  await spot.waitFor({ state: "detached" });
+  const begin = async (parts: number) => {
+    await add.click();
+    await page.keyboard.type("someone who counts the beans in src/beans/");
+    await refuseSaves(page, parts);
+    await page.keyboard.press("Enter");
+    await spot.getByText("counts the beans").waitFor();
+    await page.locator(".v2-route-add-input:not([readonly])").waitFor();
+    await refuseSaves(page, false);
+  };
+  const notice = page.locator(".v2-route-add .v2-moved");
+  await begin(2);
+  await fact("brief.counts", null);
+  await notice.waitFor();
+  expect((await notice.innerText()).includes("was removed"), "a begun role: a description somebody removed is shown as removed");
+  await act("Save mine instead").click();
+  await box.waitFor({ state: "detached" });
+  expect((await spot.innerText()).includes("counts the beans"), "a begun role: it comes back only when I say so");
+  await fact("brief.counts", null);
+  await spot.getByText("counts the beans").waitFor({ state: "detached" });
+  await page.locator(".v2-route-undo button").click();
+  await page.waitForTimeout(200);
+  expect((await spot.count()) === 0, "a begun role: Undo doesn't bring back what somebody removed");
   await page.close();
 }
 

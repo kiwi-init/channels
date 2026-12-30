@@ -14,8 +14,7 @@ export interface Undoable extends Back {
   also?: Back[]
 }
 
-export const stillOurs = (entry: Undoable, now: (key: string) => string | null): Back[] =>
-  [entry, ...(entry.also ?? [])].filter(({ key, put }) => put === undefined || now(key) === null || now(key) === put)
+export const stillOurs = (entry: Undoable, now: (key: string) => string | null | undefined): Back[] => [entry, ...(entry.also ?? [])].filter(({ key, put }) => put === undefined || now(key) === put)
 
 export interface UndoStore {
   note: (key: string, was: string | null, label: string, also?: Back[], put?: string | null) => void

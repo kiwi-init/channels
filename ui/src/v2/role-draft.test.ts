@@ -15,9 +15,13 @@ function channel(start: Record<string, string> = {}) {
   let refuse: (key: string) => boolean = () => false
   let meanwhile: (key: string) => void = () => {}
   let seen = true
+  let onSeen = () => {}
   const facts: Facts = {
     now: (key) => live.get(key) ?? null,
-    seen: async () => seen,
+    seen: async () => {
+      onSeen()
+      return seen
+    },
     put: async (key, text) => {
       sent.push(key)
       if (refuse(key)) return false
@@ -33,6 +37,7 @@ function channel(start: Record<string, string> = {}) {
     refusing: (key: string | null) => (refuse = (k) => k === key),
     after: (key: string, run: () => void) => (meanwhile = (k) => void (k === key && run())),
     blind: () => (seen = false),
+    leaving: () => (onSeen = forgetKeptWords),
     save: (parts: Part[] = [role, brief, none]) => saveRole("garden", kept() ?? typed, "counts", parts, facts),
   }
 }
@@ -85,7 +90,7 @@ describe("what somebody else wrote into the role is not overwritten unseen", () 
     expect(await c.save()).toBeNull()
     expect(c.sent).toEqual(["role"])
     expect(c.live.get("brief")).toBe("counts the tea")
-    expect(theirs(brief, "counts the tea", kept()?.begun?.wrote)).toBe(true)
+    expect(theirs(brief, "counts the tea", kept()?.begun?.wrote ?? new Map())).toBe(true)
   })
 
   test("seen and saved over on purpose: Undo knows their words; their model and folders stay", async () => {
@@ -97,6 +102,56 @@ describe("what somebody else wrote into the role is not overwritten unseen", () 
     const wrote = await c.save()
     expect(wrote?.get("brief")).toEqual({ text: "counts the beans", was: "counts the tea" })
     expect(Object.fromEntries(c.live)).toEqual({ role: "codex", brief: "counts the beans", area: "src/tea" })
+  })
+
+  const areas: Part = { key: "area", text: "src/beans" }
+  const half = async () => {
+    const c = channel()
+    c.refusing("area")
+    await c.save([role, brief, areas])
+    c.refusing(null)
+    return c
+  }
+  const clash = (part: Part, now: string | null) => theirs(part, now, kept()?.begun?.wrote ?? new Map())
+
+  test("a part of mine that they changed and I saved over: Undo gives their words back", async () => {
+    const c = await half()
+    c.live.set("brief", "counts the tea")
+    expect(clash(brief, "counts the tea")).toBe(true)
+    const wrote = await c.save([role, brief, areas])
+    expect(wrote?.get("brief")).toEqual({ text: "counts the beans", was: "counts the tea" })
+    expect(wrote?.get("role")).toEqual({ text: "claude", was: null })
+  })
+
+  test("a part of mine that nobody touched: Undo still goes back to before the first try", async () => {
+    const c = await half()
+    const wrote = await c.save([role, { key: "brief", text: "counts all beans" }, areas])
+    expect(wrote?.get("brief")).toEqual({ text: "counts all beans", was: null })
+  })
+
+  test("a part of mine that they removed is shown as removed; one never written is not", async () => {
+    await half()
+    expect(clash(brief, null)).toBe(true)
+    expect(clash(role, null)).toBe(true)
+    expect(clash(areas, null)).toBe(false)
+    expect(clash(role, "codex")).toBe(false)
+  })
+
+  test("a part they remove while the save is under way is not written again", async () => {
+    const c = await half()
+    const longer: Part = { key: "brief", text: "counts all beans" }
+    c.live.delete("role")
+    c.after("role", () => c.live.delete("brief"))
+    expect(await c.save([role, longer, areas])).toBeNull()
+    expect(c.live.has("brief")).toBe(false)
+    expect(clash(longer, null)).toBe(true)
+  })
+
+  test("cancelled while the last write is still on its way to the page: no Undo is offered", async () => {
+    const c = channel()
+    c.after("brief", () => c.leaving())
+    expect(await c.save()).toBeNull()
+    expect(kept()).toBeUndefined()
   })
 
   test("a role of that name made by somebody else is not taken over", async () => {
