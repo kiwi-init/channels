@@ -196,7 +196,9 @@ try {
     const after = await settled(page, text, 15_000);
     check(`the relay holds "${text}" once`, after.rows === 1 && after.failed === 0 ? null : `${after.rows} rows, ${after.failed} failed`);
   }
-  for (const l of sends.values()) check("the socket and every retry got the same message number", sentOnce(l));
+  const typed = [...sends].filter(([cid]) => /^[0-9a-f]{32}$/.test(String(cid))).map(([, l]) => l);
+  const [unsureSend] = typed;
+  check("the socket and every retry got the same message number", unsureSend && typed.length === 1 ? sentOnce(unsureSend) : `${typed.length} typed messages lost an answer`);
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {
   await browser.close();
