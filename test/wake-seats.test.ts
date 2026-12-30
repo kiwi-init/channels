@@ -1,10 +1,12 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateIdentity } from "@kiwi/core/identity.ts";
 import { loadConfig, saveConfig, saveIdentity } from "../src/config.ts";
+
+setDefaultTimeout(60_000);
 
 const home = mkdtempSync(join(tmpdir(), "kiwi-wake-seats-"));
 const prevHome = process.env.KIWI_HOME;

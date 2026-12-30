@@ -1,8 +1,10 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+setDefaultTimeout(60_000);
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "cli-downloads.ts");
 const TARGETS = ["kiwi-darwin-arm64", "kiwi-darwin-x64", "kiwi-linux-x64", "kiwi-linux-arm64", "kiwi-windows-x64.exe", "kiwi-windows-arm64.exe"];

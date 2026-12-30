@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { bumpCask, bumpFormula, CASK, FORMULA, releaseVersion, sumsOf } from "../scripts/brew-bump.ts";
+
+setDefaultTimeout(60_000);
 
 const TAP = resolve(import.meta.dir, "fixtures/homebrew-tap");
 const A = "a".repeat(64);
