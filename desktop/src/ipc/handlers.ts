@@ -20,7 +20,7 @@ export function handlers(host: Host): Handlers {
   onChannelList(() => void devices.share());
   return {
     ...storeCalls(host),
-    ...signInCalls(host),
+    ...signInCalls(host, () => devices.signInChanged()),
     ...githubCalls(host),
     ...linkingCalls(),
     ...devicesCalls(devices),

@@ -52,7 +52,9 @@ describe("on a relay that takes GitHub sign-in", () => {
   test("signing out drops the GitHub token, so there is no token until the next sign-in asks GitHub again", async () => {
     const relay = github.url.origin;
     open({ relayUrl: relay, github: link(relay) });
-    await signInCalls(host).signOut();
+    const tokens: (string | undefined)[] = [];
+    await signInCalls(host, () => void tokens.push(store.github?.token)).signOut();
+    expect(tokens).toEqual([""]);
     expect(store.github?.token).toBe("");
     expect(await signInToken()).toBeNull();
   });

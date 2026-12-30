@@ -9,6 +9,7 @@ import { postDevicesNow } from "~/live/devices"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
 import type { KeptAgent, LaunchedAgent } from "~/model"
+import { clearUsage } from "~/usage/store"
 
 const ENROLLING_MS = 2_000
 
@@ -253,7 +254,16 @@ export async function applyUi(): Promise<void> {
 export async function signOut(): Promise<void> {
   const b = bridge()
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
-  await stopGithub()
+  const turn = await stopGithub()
   await b.signOut()
+  if (latest === turn) {
+    github.set(null)
+    if (githubGate.get() === "signed-in") githubGate.set("needed")
+  }
+  devices.clear()
+  enrollAsk.clear()
+  clearUsage()
+  postDevicesNow()
   announce(t("live.account.signed.out"))
+  await showWhatIsLinked(turn)
 }

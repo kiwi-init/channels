@@ -79,7 +79,10 @@ export function devicesCalls(
     relayUrl: () => store.relayUrl,
     token: () => signInToken(),
     who: () => (freshPerson(store) ? null : who()),
-    enrolled: (grant, device) => mutate((s) => takeLinked(s, grant, device)),
+    enrolled: (grant, device) => {
+      mutate((s) => takeLinked(s, grant, device));
+      host.signInChanged();
+    },
     label,
     os: osName,
   });

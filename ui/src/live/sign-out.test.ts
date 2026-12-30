@@ -1,0 +1,116 @@
+import { afterAll, beforeEach, describe, expect, test } from "bun:test"
+
+import type { Usage } from "~/model"
+
+type Status = { available: boolean; signIn: boolean; account: { login: string } | null; unreachable?: true }
+type Row = { id: string; label: string; os: string; as: "computer"; until: number; thisOne: boolean }
+const row = (id: string): Row => ({ id, label: id, os: "mac", as: "computer", until: 1, thisOne: false })
+
+const g = globalThis as { window?: unknown }
+const was = g.window
+let login: string | null = null
+let relay: Omit<Status, "account"> = { available: true, signIn: true }
+let ask: () => Promise<Status> = async () => status()
+let rows: () => Promise<Row[] | null> = async () => null
+const status = (): Status => ({ ...relay, account: login ? { login } : null })
+g.window = {
+  addEventListener: () => {},
+  kiwi: {
+    getSnapshot: () => ({}),
+    onStore: () => {},
+    onGithubCode: () => {},
+    githubCancel: async () => {},
+    githubStatus: () => ask(),
+    githubLink: async () => status(),
+    devices: () => rows(),
+    enrollPoll: async () => null,
+    signOut: async () => {
+      login = null
+    },
+  },
+}
+const { devices, github, githubGate, refreshGithub } = await import("./account.ts")
+const { linkGithub, signOut } = await import("./account-rare.ts")
+const { loadUsage, seenUsage } = await import("~/usage/store")
+
+const usageOf = (channels: number): Usage => ({ plan: "free", blocked: false, used: 1, limit: 10, channels, resetsAt: 1, upgradeUrl: null })
+
+afterAll(() => {
+  g.window = was
+})
+beforeEach(async () => {
+  relay = { available: true, signIn: true }
+  ask = async () => status()
+  login = "ada"
+  githubGate.set("unknown")
+  await refreshGithub()
+  rows = async () => [row("ada-laptop")]
+  await devices.load()
+  loadUsage(async () => usageOf(3), true)
+  await Bun.sleep(0)
+})
+
+describe("signing out", () => {
+  test("the page shows nobody signed in at once: no name, no devices, no usage", async () => {
+    expect([github.get()?.login, githubGate.get(), devices.get()?.length, seenUsage()?.checkedAt !== undefined]).toEqual(["ada", "signed-in", 1, true])
+    await signOut()
+    expect([github.get(), githubGate.get(), devices.get(), seenUsage()]).toEqual([null, "needed", null, null])
+  })
+
+  test("the same while the relay is away", async () => {
+    relay = { available: false, signIn: false, unreachable: true }
+    await signOut()
+    expect([github.get(), githubGate.get()]).toEqual([null, "needed"])
+  })
+
+  test("the same when the app can't say who is linked, or takes long to", async () => {
+    ask = () => Promise.reject(new Error("no answer"))
+    await signOut()
+    expect([github.get(), githubGate.get()]).toEqual([null, "needed"])
+
+    login = "ada"
+    await linkGithub()
+    let answer: () => void = () => {}
+    ask = () => new Promise((ok) => (answer = () => ok(status())))
+    const leaving = signOut()
+    await Bun.sleep(5)
+    expect([github.get(), githubGate.get(), devices.get()]).toEqual([null, "needed", null])
+    answer()
+    await leaving
+    expect(github.get()).toBeNull()
+  })
+
+  test("answers asked for before it don't come back after it", async () => {
+    let list: (r: Row[]) => void = () => {}
+    let used: (u: Usage) => void = () => {}
+    rows = () => new Promise((ok) => (list = ok))
+    const loading = devices.load()
+    loadUsage(() => new Promise((ok) => (used = ok)), true)
+    await signOut()
+    loadUsage(async () => usageOf(1))
+    await Bun.sleep(0)
+    expect(seenUsage()?.channels).toBe(1)
+    list([row("ada-laptop")])
+    used(usageOf(3))
+    await loading
+    await Bun.sleep(0)
+    expect([devices.get(), seenUsage()?.channels]).toEqual([null, 1])
+  })
+
+  test("another account that signs in next shows only its own", async () => {
+    await signOut()
+    login = "grace"
+    await linkGithub()
+    expect([github.get()?.login, githubGate.get(), devices.get()]).toEqual(["grace", "signed-in", null])
+    rows = async () => [row("grace-desktop")]
+    await devices.load()
+    expect(devices.get()?.map((d) => d.id)).toEqual(["grace-desktop"])
+  })
+
+  test("a relay without sign-in stays open", async () => {
+    relay = { available: true, signIn: false }
+    await refreshGithub()
+    await signOut()
+    expect(githubGate.get()).toBe("off")
+  })
+})

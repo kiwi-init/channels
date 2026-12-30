@@ -89,6 +89,11 @@ export const enrollAsk = (() => {
   return {
     get: () => value,
     check,
+    clear: () => {
+      set(null)
+      enrollTrouble.set(null)
+      if (started) void check()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {
@@ -129,6 +134,11 @@ export const devices = (() => {
   return {
     get: () => value,
     load,
+    clear: () => {
+      shown = ++asked
+      value = null
+      for (const l of listeners) l()
+    },
     subscribe: (l: Listener) => {
       listeners.add(l)
       if (!started) {

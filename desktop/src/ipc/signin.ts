@@ -6,7 +6,7 @@ import { signInAttempt, signInWithGithub, stopSignIn } from "./github.ts";
 import { forgetThisApp, signedInAgain } from "../lead-turns.ts";
 import { mutate, store } from "../store.ts";
 
-export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getToken" | "signOut"> {
+export function signInCalls(host: Host, signedOut: () => void = () => {}): Serves<"signIn" | "devSignIn" | "getToken" | "signOut"> {
   return {
     signIn: async (): Promise<SignInResult> => {
       const attempt = signInAttempt();
@@ -38,6 +38,7 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
         s.signin = undefined;
         if (!dev && s.github) s.github = { ...s.github, token: "" };
       });
+      signedOut();
       await forgetThisApp().catch(() => {
         // No daemon, or one from before this: it holds no app key to clear, and a signed-out app signs nothing more.
       });

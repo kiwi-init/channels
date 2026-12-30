@@ -552,6 +552,27 @@ describe("revoke, renew and wipe on the desktop (T1006)", () => {
     expect(news.revokes.map((r) => [r.label, r.by, r.older])).toEqual([["desk", "studio", true]]);
     expect(news.links).toEqual(c.held.links);
   });
+
+  test("a new sign-in starts over: a desktop that was removed and added again works at once, and one still removed hears it again", async () => {
+    const a = await app();
+    const c = await secondDesktop(a);
+    await c.host.poll();
+    await a.host.forget(c.held.device!.pk);
+    await c.host.poll();
+    c.held.device = await enrolled(a, "desktop");
+    c.held.links = a.held.links;
+    expect(await c.host.list()).toBeNull();
+    c.host.signInChanged();
+    expect((await c.host.list())?.find((d) => d.thisOne)?.id).toBe(c.held.device.pk);
+    expect((await c.host.news())?.removed).toBeNull();
+
+    await c.host.forget(a.held.device!.pk);
+    await a.host.poll();
+    a.host.signInChanged();
+    expect((await a.host.news())?.removed).toBeNull();
+    expect(await a.host.poll()).toBeNull();
+    expect((await a.host.news())?.removed).toEqual({ wiped: false, by: "laptop" });
+  });
 });
 
 describe("computers, from a desktop with no person key (T898)", () => {

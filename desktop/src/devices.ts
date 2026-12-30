@@ -107,6 +107,7 @@ export interface DeviceHost {
   startOver(): Promise<void>;
   cancelStartOver(id: string): Promise<void>;
   addComputer(m: { pk: string; xpk: string; label: string; os: string }): Promise<DeviceLink[] | null>;
+  signInChanged(): void;
 }
 
 async function readList(links: unknown[]): Promise<DeviceList> {
@@ -698,6 +699,20 @@ export function createDeviceHost(deps: DeviceHostDeps): DeviceHost {
       }
       const { links } = await extend(s.client, s.device, { op: "add", device: m.pk, dxpk: m.xpk, label: m.label, os: m.os, as: "computer", approve: false, until: certUntil(now()) });
       return links;
+    },
+
+    signInChanged() {
+      synced = null;
+      removed = null;
+      renewedAt = -Infinity;
+      relayed = { as: "", branches: [] };
+      shared = null;
+      unsent = null;
+      blocked = false;
+      account = null;
+      asked = null;
+      answered.clear();
+      sentAt.clear();
     },
 
     startOver: () => asPressed(beginStartOver),
