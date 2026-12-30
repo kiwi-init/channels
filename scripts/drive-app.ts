@@ -103,6 +103,22 @@ export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: stri
   await joining;
 }
 
+export async function letAllIn(page: Page, agents: readonly string[]): Promise<void> {
+  for (const agent of agents) {
+    const match = page.getByRole("button", { name: `It matches: let ${agent} in` });
+    const needs = page.getByRole("button", { name: /^Needs you/ }).first();
+    if ((await needs.getAttribute("aria-expanded", { timeout: 60_000 })) !== "true") await needs.click();
+    await match.click({ timeout: 120_000 });
+  }
+}
+
+export async function approveSpec(page: Page, title: string): Promise<void> {
+  const row = page.locator(".v2-spec-rail-item", { hasText: title });
+  await row.getByRole("button", { name: "Approve", exact: true }).click({ timeout: 60_000 });
+  await row.getByRole("button", { name: "Undo" }).waitFor();
+  await row.getByRole("button", { name: "Undo" }).waitFor({ state: "detached", timeout: 60_000 });
+}
+
 export async function handLead(page: Page, agent: string): Promise<void> {
   await page.getByRole("button", { name: /^Earlier conversations/ }).click({ timeout: 15_000 });
   await page

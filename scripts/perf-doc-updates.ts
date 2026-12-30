@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { chromium, type CDPSession } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { composer, docOpen, firstRun, newChannel, say, switchTo } from "./perf-ui.ts";
+import { onScreen, watchScreen } from "./perf-views.ts";
+import { chatOpen, composer, newChat, openApp, say, switchTo } from "./drive-app.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`What a thread doc's updates cost the page, by the length of the thread. Two windows of jow in one channel with
@@ -121,21 +122,20 @@ const round = (n: number): number => Math.round(n * 100) / 100;
 try {
   const reader = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   await reader.addInitScript(watch);
+  await watchScreen(reader);
   const a = await reader.newPage();
   let frames = 0;
   a.on("websocket", (ws) => ws.on("framereceived", () => void frames++));
-  await a.goto(BASE);
-  await firstRun(a);
-  await newChannel(a, "long");
-  await docOpen(a);
+  await openApp(a, BASE);
+  await newChat(a, "long", data);
   const writer = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState: await reader.storageState({ indexedDB: true }) });
   const b = await writer.newPage();
-  await b.goto(BASE);
+  await openApp(b, BASE);
   await switchTo(b, "long");
-  await docOpen(b);
+  await chatOpen(b);
   for (let n = 1; n <= LINES; n++) await say(a, `line ${n} of ${LINES}: a sent line, so the thread has a past`);
-  await a.waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), `line ${LINES} of ${LINES}`, { timeout: 600000 });
-  await b.waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), `line ${LINES} of ${LINES}`, { timeout: 600000 });
+  await a.waitForFunction((want) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(want), `line ${LINES} of ${LINES}`, { timeout: 600000 });
+  await b.waitForFunction((want) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(want), `line ${LINES} of ${LINES}`, { timeout: 600000 });
   await a.waitForTimeout(4000);
 
   const cdp: CDPSession = await reader.newCDPSession(a);
@@ -177,14 +177,14 @@ try {
       await say(b, `measured line ${n} of ${SENDS}, sent by the other window`);
       await b.waitForTimeout(400);
     }
-    await a.waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), `measured line ${SENDS} of ${SENDS}`, { timeout: 30000 });
+    await a.waitForFunction((want) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(want), `measured line ${SENDS} of ${SENDS}`, { timeout: 30000 });
   });
   const profiled = await profile(cdp, SENDS, async () => {
     for (let n = 1; n <= SENDS; n++) {
       await say(b, `profiled line ${n} of ${SENDS}, sent by the other window`);
       await b.waitForTimeout(400);
     }
-    await a.waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), `profiled line ${SENDS} of ${SENDS}`, { timeout: 30000 });
+    await a.waitForFunction((want) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(want), `profiled line ${SENDS} of ${SENDS}`, { timeout: 30000 });
   });
   console.log(`per line sent, self time:\n${profiled.self.join("\n")}\nper line sent, with what it calls:\n${profiled.whole.join("\n")}`);
   const perKeyTyped = await during(CHARS, () => composer(a).pressSequentially(typed(CHARS), { delay: 30 }));
@@ -192,9 +192,9 @@ try {
   const last = `profiled line ${SENDS} of ${SENDS}`;
   const from = performance.now();
   await a.reload();
-  await a.waitForFunction((want) => document.querySelector(".main .feed-list")?.textContent?.includes(want), last, { timeout: 120000 });
+  await onScreen(a, ".v2-main article.msg, .v2-main .thread-doc .blk", last, 120_000);
   const feedMs = Math.round(performance.now() - from);
-  await docOpen(a);
+  await chatOpen(a);
   const docMs = Math.round(performance.now() - from);
   await a.waitForTimeout(3000);
   const opened = await a.evaluate(() => {

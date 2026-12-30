@@ -55,6 +55,7 @@ function calibrationOf(report: Record<string, unknown>): Record<Speed, number> |
 function scaled(report: Record<string, unknown>, l: Limit, calibration: Record<Speed, number> | string): number | null {
   const v = pick(report, l.at);
   if (v === null || !l.per) return v;
+  if (v <= 0) return null;
   if (typeof calibration === "string") return null;
   const factor = reference[l.per] / calibration[l.per];
   if (!l.inPage) return v * factor;
