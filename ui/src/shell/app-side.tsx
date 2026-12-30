@@ -30,7 +30,7 @@ export function AppSide() {
               <li key={tile.code}>
                 <button
                   type="button"
-                  className={cx("side-row", here && "is-on", tile.unread > 0 && !tile.muted && "is-news", tile.muted && "is-muted")}
+                  className={cx("side-row", here && "is-on", tile.unread !== 0 && !tile.muted && "is-news", tile.muted && "is-muted")}
                   aria-current={here ? "page" : undefined}
                   onClick={() => go({ to: "channel", code: tile.code })}
                 >

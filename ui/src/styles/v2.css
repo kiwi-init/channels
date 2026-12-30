@@ -2954,6 +2954,14 @@ button.v2-step-line:hover,
   color: var(--decide);
 }
 
+.v2-side-count.is-some {
+  width: 0;
+  height: 0;
+  margin-inline-end: 1px;
+  border: 3px solid var(--ink-2);
+  border-radius: 50%;
+}
+
 .v2-side-head {
   align-self: flex-start;
   margin: 0 0 4px;

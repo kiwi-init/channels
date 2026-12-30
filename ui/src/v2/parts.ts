@@ -72,7 +72,7 @@ export interface ProjectCard {
   coordinator: string | null
   lead: LeadState
   needsYou: number
-  unread: number
+  unread: ChannelTile["unread"]
   working: number
   last: number
 }
@@ -135,6 +135,7 @@ export function sideLabel(card: Pick<ProjectCard, "title" | "needsYou" | "unread
   const parts = [card.title]
   const gone = leadGone(card)
   if (card.needsYou > 0) parts.push(t("v2.channel.needs", { count: card.needsYou }))
+  else if (card.unread === "some") parts.push(t("v2.side.new"))
   else if (card.unread > 0) parts.push(t("v2.side.unread", { count: card.unread }))
   if (card.working > 0) parts.push(t("v2.channel.working", { count: card.working }))
   else if (gone) parts.push(gone)

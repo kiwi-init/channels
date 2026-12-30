@@ -379,6 +379,7 @@ export default {
   "v2.side.read.one": "Marcado como lido",
   "v2.side.read.many": "{count} canais marcados como lidos",
   "v2.side.read.all": "Marcar tudo como lido",
+  "v2.side.new": "mensagens novas",
   "v2.side.unread": { one: "{count} não lida", other: "{count} não lidas" },
   "v2.lead.listening": "ouvindo",
   "v2.lead.asleep": "dormindo · acorda quando você escreve",
