@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -297,7 +297,11 @@ export function withLock<T>(lock: string, fn: () => T, waitMs = LOCK_WAIT_MS): T
   try {
     writeFileSync(join(lock, "owner"), token);
   } catch (err) {
-    if (!lockOwner(lock)) rmSync(lock, { recursive: true, force: true });
+    try {
+      rmdirSync(lock);
+    } catch {
+      // It isn't empty: another command took it over meanwhile, or an owner file was begun. That one goes after 2 s.
+    }
     throw new Error(`couldn't lock ${lock}: its owner file can't be written (${err instanceof Error ? err.message : String(err)})`, { cause: err });
   }
   taken.push({ lock, token, changed: [] });

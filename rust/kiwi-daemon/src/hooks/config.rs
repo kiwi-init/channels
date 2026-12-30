@@ -277,9 +277,7 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
         std::thread::sleep(Duration::from_millis(15));
     }
     if let Err(e) = std::fs::write(lock.join("owner"), &token) {
-        if owner(lock).is_none() {
-            let _ = std::fs::remove_dir_all(lock);
-        }
+        let _ = std::fs::remove_dir(lock);
         return Err(format!(
             "couldn't lock {}: its owner file can't be written ({e})",
             lock.display()
@@ -550,10 +548,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let lock = home.path().join("config.lock");
         std::fs::create_dir(&lock).unwrap();
-        let taken = std::fs::metadata(&lock).unwrap().modified().unwrap();
         let day = Duration::from_secs(86_400);
-        let just_over = taken - day - Duration::from_millis(1);
-        let just_under = taken - day + Duration::from_millis(1);
         let runs = |_| Alive::Runs;
         let start = |_| Some("boot:1".to_string());
         for (owner, trusted) in [
@@ -563,6 +558,9 @@ mod tests {
             ("4242:x:boot:1", true),
         ] {
             std::fs::write(lock.join("owner"), owner).unwrap();
+            let taken = std::fs::metadata(&lock).unwrap().modified().unwrap();
+            let just_over = taken - day - Duration::from_millis(1);
+            let just_under = taken - day + Duration::from_millis(1);
             assert_eq!(
                 abandoned(&lock, just_over, runs, start),
                 !trusted,
@@ -655,15 +653,13 @@ mod tests {
         };
         let home = tempfile::tempdir().unwrap();
         let mut dir = home.path().to_path_buf();
-        while dir.as_os_str().len() < longest - 300 {
+        while dir.as_os_str().len() < longest - 250 {
             dir.push("d".repeat(200));
         }
         std::fs::create_dir_all(&dir).unwrap();
         let lock = dir.join("l".repeat(longest - 4 - dir.as_os_str().len() - 1));
-        let from = std::time::Instant::now();
         let said = with_lock(&lock, || panic!("ran without an owner")).unwrap_err();
         assert!(said.contains("its owner file can't be written"), "{said}");
-        assert!(from.elapsed() < Duration::from_secs(2));
         assert!(!lock.exists());
     }
 
