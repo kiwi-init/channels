@@ -25,7 +25,8 @@ import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
-import { answerOnce } from "~/live/answering"
+import { answerOnce, forgetAnswers } from "~/live/answering"
+import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -53,6 +54,11 @@ async function tried<T>(what: string, run: () => Promise<T>): Promise<T | null> 
 function forgetTyped(code: string): void {
   forgetChannelStashes(code)
   void forgetChannelDrafts(code)
+}
+
+function forgetPlans(code: string): void {
+  forgetRoles(code)
+  forgetAnswers(code)
 }
 
 function link(code: string): ChannelLink {
@@ -317,6 +323,7 @@ export function makeActions(): Actions {
         closeOpened(code)
         await forgetChannel(code)
         forgetTyped(code)
+        forgetPlans(code)
       }),
     closeChannel: (code) =>
       attempt(t("live.actions.delete.failed"), async () => {
@@ -326,6 +333,7 @@ export function makeActions(): Actions {
         closeOpened(code)
         await forgetChannel(code)
         forgetTyped(code)
+        forgetPlans(code)
       }),
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),

@@ -8,12 +8,12 @@ import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
-import { announce } from "~/kit/toasts"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { forkStarted, noteFork } from "~/live/fork-starts"
-import { letIn, setRole } from "~/live/manage"
-import { noteRole, roleSettled, rolesDue, seatRole } from "~/live/spawn-roles"
-import { owner, say } from "~/live/run"
+import { letIn } from "~/live/manage"
+import { giveRoles, seatRole } from "~/live/role-seats"
+import { forgetRole, noteRole } from "~/live/spawn-roles"
+import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
 
@@ -21,7 +21,6 @@ const DEV_START = "/__kiwi/spawn"
 const DEV_STOP = "/__kiwi/stop"
 const DEV_SWITCH = "/__kiwi/switch"
 const OPEN_WAIT_MS = 15_000
-const ROLE_TRIES = 20
 
 export interface CoordinatorPick {
   folder: string
@@ -77,34 +76,10 @@ export function spawnedByLead(r: JoinRequest, lead: string | null): boolean {
 }
 
 const admitting = new Set<string>()
-const roleMisses = new Map<string, number>()
-
-async function giveRoles(run: Run): Promise<void> {
-  for (const { name, pk, role } of rolesDue(run.code, run.roster)) {
-    const key = `${run.code}:${pk}`
-    if (admitting.has(key)) continue
-    admitting.add(key)
-    try {
-      await setRole(run.code, name, role)
-      roleSettled(run.code, pk)
-      roleMisses.delete(key)
-    } catch (err) {
-      const misses = (roleMisses.get(key) ?? 0) + 1
-      roleMisses.set(key, misses)
-      if (misses >= ROLE_TRIES) {
-        roleSettled(run.code, pk)
-        roleMisses.delete(key)
-        announce(t("v2.spawn.role.not.set", { name, role, why: say(err) }), "error")
-      }
-    } finally {
-      admitting.delete(key)
-    }
-  }
-}
 
 export async function admitSpawned(run: Run): Promise<number> {
   if (!run.isOwner) return 0
-  const roles = giveRoles(run)
+  const roles = giveRoles(run.code)
   const lead = leadKey(run)
   const pass = leadPass(run.requests, ownerKey(run.roster), run.state.lead, startsOf(run.code))
   const deny = pass.deny.filter((r) => !admitting.has(r.id))
@@ -126,8 +101,9 @@ export async function admitSpawned(run: Run): Promise<number> {
     try {
       if (r.check === "unchecked") await run.ch.checkRequest(r)
       else if (r.check === "ready" && r.code) {
-        seatRole(run.code, r)
+        seatRole(run, r)
         await letIn(run, r, {})
+        forgetRole(r)
       }
     } catch {
       // The next pass tries again: a request that can't be checked or let in yet stays listed.

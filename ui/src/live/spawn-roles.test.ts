@@ -12,27 +12,21 @@ Object.assign(globalThis, {
 })
 afterAll(() => Object.assign(globalThis, { localStorage: before }))
 
-const { noteRole, rolesDue, roleSettled, seatRole, startedAs } = await import("~/live/spawn-roles")
+const { forgetRole, noteRole, startedAs } = await import("~/live/spawn-roles")
 
 const asked = (nonce: string): JoinRequest => ({ name: "quill", kind: "agent", id: "r1", pk: "a", invite: { kind: "live", invite: { by: "OWNER", nonce, expiresAt: 1, room: "x" } } }) as JoinRequest
 
 describe("an agent started from a role chip joins with that role", () => {
   beforeEach(() => saved.clear())
 
-  test("the role is kept by the invite's nonce, then by the agent's seat until it is set", () => {
-    const seat = { name: "quill", pk: "a", active: true }
+  test("the role is kept by the invite's nonce until the agent is let in", () => {
     noteRole("n1", "coder")
     noteRole("n2", "tester")
     expect(startedAs(asked("n1"))).toBe("coder")
-    seatRole("c", asked("n1"))
+    expect(startedAs(asked("n2"))).toBe("tester")
+    forgetRole(asked("n1"))
     expect(startedAs(asked("n1"))).toBeNull()
     expect(startedAs(asked("n2"))).toBe("tester")
-    expect(rolesDue("c", [])).toEqual([])
-    expect(rolesDue("other", [seat])).toEqual([])
-    expect(rolesDue("c", [{ ...seat, active: false }])).toEqual([])
-    expect(rolesDue("c", [seat])).toEqual([{ name: "quill", pk: "a", role: "coder" }])
-    roleSettled("c", "a")
-    expect(rolesDue("c", [seat])).toEqual([])
   })
 
   test("a request without a live invite, or from an invite we didn't mint, has no role", () => {

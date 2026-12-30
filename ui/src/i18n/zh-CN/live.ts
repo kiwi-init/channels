@@ -29,6 +29,7 @@ export default {
   "live.actions.not.edited": "未编辑",
   "live.actions.not.deleted": "未删除",
   "live.actions.not.answered": "未回答",
+  "live.answer.on.its.way": "你的回答已发送。频道同步后会显示在这里",
   "live.actions.let.in.failed": "无法让对方加入",
   "live.actions.turn.away.failed": "无法拒绝对方",
   "live.actions.not.approved": "未批准",

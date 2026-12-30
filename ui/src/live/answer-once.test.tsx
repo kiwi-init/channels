@@ -11,6 +11,7 @@ import QuestionCard from "~/chat/question-card"
 import { t } from "~/i18n/i18n"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
+import { forgetAnswers, waits } from "~/live/answering"
 import { asksOf } from "~/live/map"
 import { publish, publishHome, type Run } from "~/live/store"
 import type { Ask, Channel } from "~/model"
@@ -113,6 +114,7 @@ afterEach(async () => {
   publish(null)
   publishHome("c", null)
   await settled()
+  forgetAnswers("c")
 })
 
 describe("one pick sends one answer", () => {
@@ -193,6 +195,30 @@ describe("one pick sends one answer", () => {
     await settled()
     r.show()
     expect(off(r.card())).toBe(0)
+  })
+
+  test("an answer the relay took is never sent twice, also when the channel is slow to show it", async () => {
+    const r = opened(choice)
+    const said: string[] = []
+    const stop = onAnnounce((text) => said.push(text))
+    const before = waits.land
+    waits.land = 20
+    actions.answerQuestion("c", "1", "A: yes")
+    await settled()
+    r.sent[0]?.ok(2)
+    await new Promise((done) => setTimeout(done, 60))
+    waits.land = before
+    expect(off(r.card())).toBe(0)
+    actions.answerQuestion("c", "1", "B: no")
+    await settled()
+    publish(null)
+    await settled()
+    r.show()
+    actions.answerQuestion("c", "1", "B: no")
+    await settled()
+    stop()
+    expect(r.sent.map((s) => s.body)).toEqual(["A: yes"])
+    expect(said).toEqual([t("live.answer.on.its.way"), t("live.answer.on.its.way")])
   })
 
   test("a channel closed while the answer is still going frees the options once the relay took it", async () => {

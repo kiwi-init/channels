@@ -95,9 +95,7 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
-const LAND_WAIT_MS = 30_000
-
-export function whenLandedOrClosed(code: string, seq: number, ms = LAND_WAIT_MS): Promise<void> {
+export function whenLandedOrClosed(code: string, seq: number, ms: number): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer)
