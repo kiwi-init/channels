@@ -461,7 +461,7 @@ pub fn wake_path(
 }
 
 /// `shellWord`: the word as is when the shell leaves it alone, else single-quoted.
-fn shell_word(s: &str) -> String {
+pub fn shell_word(s: &str) -> String {
     let plain = !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_.@%+=:,/-".contains(c));

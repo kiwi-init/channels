@@ -26,8 +26,9 @@ import {
 } from "./cache.ts";
 import { markSeen, readCursor, readSeen, writeCursor } from "./cursors.ts";
 import { loadConfig, saveAccess, updateConfig, type Config } from "./file.ts";
-import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys } from "./identities.ts";
+import { forgetIdentities, forgetIdentity, hasIdentity, identitiesIn, identitiesNear, keysIn, loadIdentity, saveIdentity, type Keys, type SeatKey } from "./identities.ts";
 import { signingBudget } from "./paths.ts";
+import { forgetGone, type Forgotten } from "./aside.ts";
 import { forgetMember, wipeChannel } from "./wipe.ts";
 import { seatHeldAway } from "../hold.ts";
 
@@ -43,8 +44,9 @@ export interface KeystoreApi {
   readonly saveIdentity: (id: Identity, roomId: string) => Effect.Effect<void>;
   readonly forgetIdentities: (roomId: string) => Effect.Effect<void>;
   readonly saveAccess: (alias: string, access: ChannelAccess) => Effect.Effect<void>;
-  readonly forgetMember: (alias: string, name: string) => Effect.Effect<boolean>;
-  readonly wipeChannel: (alias: string) => Effect.Effect<boolean>;
+  readonly forgetMember: (alias: string, name: string, seat: SeatKey) => Effect.Effect<boolean>;
+  readonly wipeChannel: (alias: string, roomId: string) => Effect.Effect<boolean>;
+  readonly forgetGone: (alias: string, name: string, seat: SeatKey, why: "closed" | "removed") => Effect.Effect<Forgotten>;
   readonly budget: SigningBudget;
   readonly records: RecordMemory;
   readonly answers?: AnswerMemory;
@@ -88,8 +90,9 @@ const fileKeystore: KeystoreApi = {
   saveIdentity: (id, roomId) => Effect.sync(() => saveIdentity(id, roomId)),
   forgetIdentities: (roomId) => Effect.sync(() => forgetIdentities(roomId)),
   saveAccess: (alias, access) => Effect.sync(() => saveAccess(alias, access)),
-  forgetMember: (alias, name) => Effect.sync(() => forgetMember(alias, name)),
-  wipeChannel: (alias) => Effect.sync(() => wipeChannel(alias)),
+  forgetMember: (alias, name, seat) => Effect.sync(() => forgetMember(alias, name, seat)),
+  wipeChannel: (alias, roomId) => Effect.sync(() => wipeChannel(alias, roomId)),
+  forgetGone: (alias, name, seat, why) => Effect.sync(() => forgetGone(alias, name, seat, why)),
   budget: signingBudget,
   records: fileRecordMemory,
   answers: fileAnswerMemory,

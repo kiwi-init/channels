@@ -240,6 +240,7 @@ export default {
   "live.rare.spec.empty": "스펙에는 내용이 필요합니다",
   "live.rare.spec.too.long": "스펙은 최대 {max}자입니다",
   "live.rare.spec.changed": "읽는 동안 스펙이 바뀌었습니다. 다시 읽은 다음 승인하세요",
+  "live.rare.review.changed": "{id} 작업이 확인한 뒤에 바뀌었거나 끝났습니다. 다시 확인하세요",
   "live.rare.approved": "승인했습니다. 에이전트가 비면 시작합니다",
   "live.rare.say.missing": "에이전트가 무엇을 고칠지 알 수 있도록 빠진 것을 적으세요",
   "live.rare.accepted": "수락했습니다",
