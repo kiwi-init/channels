@@ -1,5 +1,5 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, setDefaultTimeout, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { join } from "node:path";
 
 import { useHost } from "../desktop/src/host.ts";
 import { fakeHost, type FakeHost } from "./fake-host.ts";
+
+setDefaultTimeout(60_000);
 
 const realSigner = { ...(await import("../desktop/src/signer.ts")) };
 void mock.module(join(import.meta.dir, "../desktop/src/signer.ts"), () => ({

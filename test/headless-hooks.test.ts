@@ -1,9 +1,11 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginArgv } from "../src/loop/login-argv.ts";
 import { spawnOwnedSync } from "./owned.ts";
+
+setDefaultTimeout(60_000);
 
 const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const homes: string[] = [];

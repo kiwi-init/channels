@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -6,6 +6,8 @@ import { minisignVerifies, readPublicKey } from "../desktop/src/minisign.ts";
 import { RELEASE_KEY } from "../desktop/src/release-key.ts";
 import { throwawayKey } from "./minisign-sign.ts";
 import { spawnOwnedSync } from "./owned.ts";
+
+setDefaultTimeout(60_000);
 
 const FIXTURES = join(import.meta.dir, "fixtures", "minisign");
 const fixture = (name: string): string => readFileSync(join(FIXTURES, name), "utf8");

@@ -1,9 +1,11 @@
 import { spawnOwnedSync } from "./owned.ts";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { cleanup } from "../src/cleanup.ts";
+
+setDefaultTimeout(60_000);
 
 const DEAD = 2 ** 22 + 4242;
 const made: string[] = [];

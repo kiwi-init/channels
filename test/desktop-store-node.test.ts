@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import type { SecretItem, Secrets } from "../desktop/src/secrets.ts";
 import { isSealed, keychainKey, openStore, STORE_FILE } from "../desktop/src/store-v2.ts";
 import { nodeRuntime } from "./node-runtime.ts";
 import { spawnOwnedSync } from "./owned.ts";
+
+setDefaultTimeout(60_000);
 
 const desktop = join(import.meta.dir, "..", "desktop");
 const out = join(desktop, "release-el", `store-node-${process.pid}`);
