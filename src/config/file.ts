@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -162,6 +162,8 @@ export function updateConfig(change: (cfg: Config) => void): Config {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
 const LOCK_UNWRITTEN_MS = 2_000;
+const LOCK_AHEAD_MS = 86_400_000;
+const PID_MAX = 2 ** 32 - 1;
 
 interface LockOwner {
   token: string;
@@ -174,8 +176,8 @@ function lockOwner(lock: string): LockOwner | null {
   try {
     const token = readFileSync(join(lock, "owner"), "utf8");
     const [number, random, ...start] = token.split(":");
-    const pid = Number(number);
-    return Number.isInteger(pid) && pid > 0 ? { token, pid, space: random?.split("@")[1] || null, start: start.join(":") || null } : null;
+    const pid = /^\d+$/.test(number ?? "") ? Number(number) : 0;
+    return pid > 0 && pid <= PID_MAX ? { token, pid, space: random?.split("@")[1] || null, start: start.join(":") || null } : null;
   } catch {
     return null;
   }
@@ -204,7 +206,9 @@ const elsewhere = (owner: LockOwner): boolean => owner.space !== null && owner.s
 
 function lockAge(lock: string): number | null {
   const taken = statSync(lock, { throwIfNoEntry: false });
-  return taken ? Date.now() - taken.mtimeMs : null;
+  if (!taken) return null;
+  const age = Date.now() - taken.mtimeMs;
+  return age < -LOCK_AHEAD_MS ? Infinity : Math.max(0, age);
 }
 
 type StartOf = (pid: number) => string | null;
@@ -227,7 +231,7 @@ function takeOver(lock: string, startOf: StartOf): boolean {
     mkdirSync(turn);
   } catch {
     // Another command is taking the lock over. One that died doing it leaves this folder: it goes after 30 s.
-    if (Math.abs(lockAge(turn) ?? 0) > LOCK_STALE_MS) rmSync(turn, { recursive: true, force: true });
+    if ((lockAge(turn) ?? 0) > LOCK_STALE_MS) rmSync(turn, { recursive: true, force: true });
     return false;
   }
   try {
@@ -242,12 +246,12 @@ function takeOver(lock: string, startOf: StartOf): boolean {
 function whoHolds(lock: string, startOf: StartOf): string {
   const owner = lockOwner(lock);
   if (!owner) return "if no kiwi is running, delete it";
-  const seconds = Math.max(0, Math.round((lockAge(lock) ?? 0) / 1000));
-  const since = seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-  if (elsewhere(owner)) return `a process in another container or system has held it for ${since}. Try again: after 30 s it is free`;
-  if (owner.start === null || startOf(owner.pid) !== owner.start) return `process ${owner.pid} has held it for ${since}`;
+  const seconds = Math.round((lockAge(lock) ?? 0) / 1000);
+  const since = seconds < 120 ? `for ${seconds} s` : seconds < Infinity ? `for ${Math.round(seconds / 60)} min` : "since before the clock was set back";
+  if (elsewhere(owner)) return `a process in another container or system has held it ${since}. Try again: after 30 s it is free`;
+  if (owner.start === null || startOf(owner.pid) !== owner.start) return `process ${owner.pid} has held it ${since}`;
   const name = procInfo(owner.pid)?.name;
-  return `process ${owner.pid}${name ? ` (${name})` : ""} has held it for ${since}. It is free again when that process ends, or goes on if it is paused`;
+  return `process ${owner.pid}${name ? ` (${name})` : ""} has held it ${since}. It is free again when that process ends, or goes on if it is paused`;
 }
 
 interface Taken {
@@ -279,17 +283,26 @@ export function withLock<T>(lock: string, fn: () => T, waitMs = LOCK_WAIT_MS): T
     starts.set(pid, start);
     return start;
   };
-  const deadline = Date.now() + waitMs;
+  const deadline = performance.now() + waitMs;
   for (;;) {
     try {
       mkdirSync(lock);
-      writeFileSync(join(lock, "owner"), token);
       break;
     } catch {
+      if (performance.now() > deadline) throw new Error(`couldn't lock ${lock}: ${whoHolds(lock, startNow)}`);
       if (abandoned(lock, startOf) && takeOver(lock, startOf)) continue;
-      if (Date.now() > deadline) throw new Error(`couldn't lock ${lock}: ${whoHolds(lock, startNow)}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
     }
+  }
+  try {
+    writeFileSync(join(lock, "owner"), token);
+  } catch (err) {
+    try {
+      rmdirSync(lock);
+    } catch {
+      // It isn't empty: another command took it over meanwhile, or an owner file was begun. That one goes after 2 s.
+    }
+    throw new Error(`couldn't lock ${lock}: its owner file can't be written (${err instanceof Error ? err.message : String(err)})`, { cause: err });
   }
   taken.push({ lock, token, changed: [] });
   try {
