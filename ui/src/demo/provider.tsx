@@ -1049,7 +1049,10 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
       channels,
       prefs,
       seq: 1000,
-      unmade: [{ code: "plans", title: "plans", relay: "https://relay.example.com", here: true }],
+      unmade: [
+        { code: "plans", title: "plans", relay: "https://relay.example.com", here: true },
+        { code: "sketches", title: "sketches", relay: "https://relay.example.com", here: true, unanswered: true },
+      ],
       aside: [
         { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
         { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
@@ -1732,6 +1735,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => c.code !== code) }))
         return true
       },
+      finishCreating: async () => setState((s) => ({ ...s, unmade: (s.unmade ?? []).filter((c) => !c.unanswered) })),
       bringBack: async (code) => {
         setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
         return true

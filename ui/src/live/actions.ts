@@ -3,7 +3,7 @@ import { ChannelGone } from "@kiwi/core/client/relay-errors.ts"
 import { TASK_TITLE_MAX_LENGTH } from "@kiwi/core/protocol.ts"
 import { answerAddress, handedAskOf, taskId, taskSpecRefusal } from "@kiwi/core/state.ts"
 import { assignTask, type TaskSend } from "@kiwi/channel/task-actions.ts"
-import { bringBack, canSetAside, deleteUnmade, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
+import { bringBack, canSetAside, deleteUnmade, finishCreating, forgetChannel, forgetPending, keptWhenLost, loadMember, loadPending, renameChannel, setAside } from "@kiwi/channel/store.ts"
 import { linkOf, ops, type ChannelLink } from "@kiwi/channel/channel-ops.ts"
 import type { RelayHas } from "@kiwi/secrets/secrets.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -395,6 +395,7 @@ export function makeActions(): Actions {
     },
     bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
     deleteUnmade: async (code) => (await tried(t("live.actions.delete.failed"), () => deleteUnmade(code).then(() => true))) ?? false,
+    finishCreating: async () => void (await tried(t("live.actions.finish.failed"), finishCreating)),
     newChannel: async (title) => (await joining()).newChannel(title),
     inviteInfo: async (typed) => (await joining()).lookUpInvite(typed),
     joinChannel: async (typed, name) => (await joining()).joinChannel(typed, name),

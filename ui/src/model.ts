@@ -976,6 +976,7 @@ export interface Actions {
   setAside(code: string): Promise<AsideAnswer>
   bringBack(code: string): Promise<boolean>
   deleteUnmade(code: string): Promise<boolean>
+  finishCreating(): Promise<void>
   newChannel(title: string): Promise<string>
   startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
@@ -1098,6 +1099,7 @@ export interface AsideChannel {
   title: string
   relay: string
   here: boolean
+  unanswered?: true
 }
 
 export interface App {

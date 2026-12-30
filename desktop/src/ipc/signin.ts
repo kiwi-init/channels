@@ -3,8 +3,8 @@ import type { Serves } from "../calls.ts";
 import type { Host } from "../host.ts";
 import { githubSignInToken, githubSignsIn, relayConfig, signInToken, storeSignIns } from "../signin.ts";
 import { signInAttempt, signInWithGithub, stopSignIn } from "./github.ts";
-import { forgetThisApp, signedInAgain } from "../lead-turns.ts";
-import { mutate, store } from "../store.ts";
+import { forgetThisApp } from "../lead-turns.ts";
+import { keysView, mutate, signedInAgain, store } from "../store.ts";
 
 export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getToken" | "signOut"> {
   return {
@@ -18,6 +18,7 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
       attempt.throwIfAborted();
       const token = kept ?? (await signInWithGithub(host));
       signedInAgain();
+      host.tellKeys({ type: "seats", ...keysView() });
       return { token };
     },
     devSignIn: async (name: string) => {
@@ -29,6 +30,7 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
       mutate((s) => (s.signin = { access: `dev:${clean}` }));
       storeSignIns.end();
       signedInAgain();
+      host.tellKeys({ type: "seats", ...keysView() });
       return { token: `dev:${clean}` };
     },
     getToken: () => signInToken(),
@@ -42,7 +44,9 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
         if (!dev && s.github && s.github.token === leaving) s.github = { ...s.github, token: "" };
       });
       storeSignIns.end();
-      await forgetThisApp().catch(() => {
+      const forgotten = forgetThisApp();
+      host.tellKeys({ type: "seats", ...keysView() });
+      await forgotten.catch(() => {
         // No daemon, or one from before this: it holds no app key to clear, and a signed-out app signs nothing more.
       });
     },

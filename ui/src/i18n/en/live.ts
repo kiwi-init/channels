@@ -95,6 +95,7 @@ export default {
   "live.actions.delete.unsure": "Can't tell whether the channel was deleted. Channels asks the relay again the next time it starts",
   "live.actions.aside.failed": "Couldn't set it aside",
   "live.actions.back.failed": "Couldn't bring it back",
+  "live.actions.finish.failed": "Couldn't try again",
   "live.relay.unreadable": "an unreadable address",
   "live.actions.name.not.saved": "Name not saved",
   "live.actions.github.not.linked": "GitHub not linked",

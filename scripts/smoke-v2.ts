@@ -306,9 +306,13 @@ try {
   await gone;
   await form.getByRole("button", { name: "Create channel" }).click();
   await form.locator(".v2-new-failed").waitFor({ timeout: 15000 });
-  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
-  await page.goto(`${BASE}?v2=1`);
+  await page.keyboard.press("Escape");
   await page.locator(".v2-side-head").click();
+  const again = page.getByRole("button", { name: `Try again to finish ${HALF}` });
+  await again.waitFor({ timeout: 15000 });
+  if (await page.getByRole("button", { name: `Delete key of ${HALF}` }).count()) throw new Error("a key can be deleted before the relay has answered");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await again.click();
   const drop = page.getByRole("button", { name: `Delete key of ${HALF}` });
   await drop.click({ timeout: 15000 });
   const sure = page.getByRole("dialog", { name: `Delete the key of ${HALF}?` });

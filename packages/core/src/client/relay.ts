@@ -167,7 +167,7 @@ export function settle<A, E>(exit: Exit.Exit<A, E>): A {
   throw err instanceof Unreachable ? err.cause : err;
 }
 
-export const run = <A, E>(effect: Effect.Effect<A, E, Relay>): Promise<A> => Effect.runPromiseExit(Effect.provideService(effect, Relay, fetchRelay)).then(settle);
+export const run = <A, E>(effect: Effect.Effect<A, E, Relay>, signal?: AbortSignal): Promise<A> => Effect.runPromiseExit(Effect.provideService(effect, Relay, fetchRelay), { signal }).then(settle);
 
 export const runUntil = <E>(effect: Effect.Effect<void, E, Relay>, signal?: AbortSignal): Promise<void> =>
   Effect.runPromiseExit(Effect.provideService(effect, Relay, fetchRelay), { signal }).then((exit) =>

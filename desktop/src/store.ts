@@ -1,11 +1,13 @@
 import type { DeviceLink } from "@kiwi/core/devices.ts";
 import type { Identity } from "@kiwi/core/identity.ts";
+import { omit } from "@kiwi/core/omit.ts";
 import type { Personality } from "@kiwi/core/personality.ts";
 import { DEFAULT_RELAY } from "@kiwi/core/relay-url.ts";
 import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, PersonView, PhoneView, PublicPerson, StoreSnapshot } from "./bridge.ts";
 import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import type { KeysView } from "./keys-server.ts";
 import { asideSeats } from "./public-channel.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
@@ -72,6 +74,7 @@ export function openStore(v: StoreVault): void {
   storeBroken = read.ok ? null : read.why || "an error with no message";
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
+  store.channels = store.channels.map((c) => (c.unanswered ? omit(c, "unmade") : c));
   const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
   if (read.ok && read.file && (staleVoice || read.resave)) {
     try {
@@ -121,11 +124,29 @@ export const mutate = (fn: (s: StoreFile) => void) => {
   store = next;
   const shell = host();
   shell.push("store", snapshot());
-  shell.tellKeys({ type: "seats", relay: store.relayUrl, seats: store.channels, person: personPk(), mine: store.computers.map((c) => c.machinePk) });
+  shell.tellKeys({ type: "seats", ...keysView() });
   if (relisted) for (const changed of listeners) changed();
 };
 
 export const personPk = (): string | null => store.person?.pk ?? store.enrolled?.pk ?? null;
+
+let leftAt: string | null = null;
+
+export const leaveRelay = (): void => void (leftAt = store.relayUrl);
+
+export const signedInAgain = (): void => void (leftAt = null);
+
+export const signedOut = (): boolean => store.github?.token === "" || (leftAt !== null && !store.github);
+
+const signedOutHere = (): boolean => leftAt === store.relayUrl || (store.github?.token === "" && store.github.relay === store.relayUrl);
+
+export const keysView = (): KeysView => ({
+  relay: store.relayUrl,
+  seats: store.channels,
+  person: personPk(),
+  mine: store.computers.map((c) => c.machinePk),
+  signedOut: signedOutHere(),
+});
 
 export function requirePerson(): Identity {
   const p = store.person;
