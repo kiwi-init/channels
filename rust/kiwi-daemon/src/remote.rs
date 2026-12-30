@@ -26,6 +26,7 @@ const FOLDERS_MAX: usize = 300;
 const LOG_KEEP_BYTES: u64 = 1_000_000;
 const SEATS_MAX: usize = 100;
 const LED_FOLDERS_MAX: usize = 20;
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const ROWS_MAX_BYTES: usize = 40_000;
 
 type No = &'static str;
@@ -96,6 +97,11 @@ async fn run_led(shared: &Arc<Shared>, ask: &Ask) -> Value {
     let Some(led) = led else {
         return no("not-allowed");
     };
+    if ask.verb == "start"
+        && let Ok(Some(kept)) = shared.store.doc(RECEIPTS, &ask.id)
+    {
+        return receipt_answer(&kept, &digest(&ask.args));
+    }
     if !is_on(shared) {
         return no("off");
     }
@@ -121,6 +127,11 @@ async fn led_places(shared: &Arc<Shared>, room: &str) -> Value {
     json!({ "ok": true, "harnesses": harnesses, "folders": folders })
 }
 
+fn led_open(shared: &Shared, room: &str, handle: &str) -> bool {
+    let row = shared.store.doc(LED, &led_key(room, handle)).ok().flatten();
+    row.is_some_and(|r| r.get("ended").is_none())
+}
+
 fn led_key(room: &str, handle: &str) -> String {
     format!("{room}/{}", handle.to_lowercase())
 }
@@ -130,14 +141,26 @@ async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -
         return no("bad-args");
     };
     let key = led_key(room, handle);
-    if !matches!(shared.store.doc(LED, &key), Ok(Some(_))) {
+    let Ok(row) = shared.store.doc(LED, &key) else {
+        return no("failed");
+    };
+    if row.is_none() && spawn::hosted_in(shared, room, handle).is_some() {
         return no("not-yours");
     }
-    match spawn::end_for_other_computer(shared, room, handle).await {
+    let ended = json!({ "at": crate::store::now_ms(), "ended": true });
+    if shared.store.put_receipt(LED, &key, &ended).is_err() {
+        return no("failed");
+    }
+    let mut end = spawn::end_for_other_computer(shared, room, handle).await;
+    if end == Ok("not-running") {
+        tokio::time::sleep(SETTLE).await;
+        end = spawn::end_for_other_computer(shared, room, handle).await;
+    }
+    if let (Err(_), Some(row)) = (&end, &row) {
+        let _ = shared.store.put_receipt(LED, &key, row);
+    }
+    match end {
         Ok(stopped) => {
-            if stopped != "not-running" {
-                let _ = shared.store.drop_doc(LED, &key);
-            }
             note(&shared.home, &["ended", handle, room]);
             json!({ "ok": true, "stopped": stopped })
         }
@@ -408,9 +431,12 @@ fn receipt_answer(kept: &Value, digest: &str) -> Value {
 }
 
 fn prune(shared: &Shared, now: i64) {
-    for ns in [RECEIPTS, NONCES] {
+    for ns in [RECEIPTS, NONCES, LED] {
         for k in shared.store.doc_keys(ns).unwrap_or_default() {
             let at = shared.store.doc(ns, &k).ok().flatten();
+            if ns == LED && at.as_ref().is_some_and(|r| r.get("ended").is_none()) {
+                continue;
+            }
             let at = at
                 .as_ref()
                 .and_then(|v| v.get("at"))
@@ -427,6 +453,7 @@ pub(crate) struct Gate {
     signer: String,
     folder: PathBuf,
     led: Option<Led>,
+    handle: String,
 }
 
 impl Gate {
@@ -435,6 +462,20 @@ impl Gate {
     }
 
     pub(crate) async fn open(&self, shared: &Shared) -> Result<(), No> {
+        self.here(shared).await?;
+        let Some(led) = &self.led else {
+            return Ok(());
+        };
+        if !remote_lead::still_leads(shared, led).await {
+            return Err("not-lead");
+        }
+        match led_open(shared, &led.room, &self.handle) {
+            true => Ok(()),
+            false => Err("ended"),
+        }
+    }
+
+    async fn here(&self, shared: &Shared) -> Result<(), No> {
         if !is_on(shared) {
             return Err("off");
         }
@@ -460,12 +501,9 @@ impl Gate {
             return Ok(());
         };
         let granted = rooms_of(shared, &self.folder.to_string_lossy());
-        if !granted.contains(&led.room) {
-            return Err("folder");
-        }
-        match remote_lead::still_leads(shared, led).await {
+        match granted.contains(&led.room) {
             true => Ok(()),
-            false => Err("not-lead"),
+            false => Err("folder"),
         }
     }
 }
@@ -496,21 +534,25 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
     let kept = shared
         .store
         .put_receipt(NONCES, &go.nonce, &json!({ "at": now, "id": ask.id }))
-        .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began));
+        .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began))
+        .and_then(|()| {
+            let key = led_key(&go.room, &go.handle);
+            match &led {
+                Some(led) => {
+                    let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
+                    shared.store.put_receipt(LED, &key, &by)
+                }
+                None => shared.store.drop_doc(LED, &key).map(drop),
+            }
+        });
     if kept.is_err() {
         return no("failed");
     }
     let folder = gate.folder.to_string_lossy().into_owned();
     let answer = match launch(shared, &go, &folder, gate).await {
         Ok(()) => {
-            match &led {
-                Some(led) => {
-                    let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
-                    let _ = shared
-                        .store
-                        .put_doc(LED, &led_key(&go.room, &go.handle), &by);
-                }
-                None => grant(shared, &folder, &go.room, now),
+            if led.is_none() {
+                grant(shared, &folder, &go.room, now);
             }
             let device = signer_label(shared, &ask.signer);
             note(&shared.home, &["started", &go.handle, &folder, &device]);
@@ -518,6 +560,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         }
         Err(e) => {
             crate::log(format!("a start asked by another computer failed: {e}"));
+            let _ = shared.store.drop_doc(LED, &led_key(&go.room, &go.handle));
             no("failed")
         }
     };
@@ -549,8 +592,18 @@ async fn ready(
         signer: ask.signer.clone(),
         folder,
         led,
+        handle: go.handle.clone(),
     };
-    gate.open(shared).await?;
+    gate.here(shared).await?;
+    if gate.led()
+        && shared
+            .store
+            .doc(LED, &led_key(&go.room, &go.handle))
+            .map_err(|_| "failed")?
+            .is_some()
+    {
+        return Err("taken");
+    }
     let seated = shared
         .agents
         .lock()

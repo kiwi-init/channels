@@ -3,7 +3,7 @@ use super::spawn::{
     push_first, random_index,
 };
 use super::{Failure, arg, fail};
-use crate::remote_ask::{Asking, Lost, link};
+use crate::remote_ask::{Asking, Lost, knows, link};
 use crate::store::now_ms;
 use crate::{SeatSession, Shared};
 use kiwi_core::roles::{RolePref, role_models};
@@ -229,6 +229,14 @@ pub(super) async fn end(
     why: &str,
     on: &str,
 ) -> Result<(bool, Vec<String>), Failure> {
+    if !knows(shared, on).await {
+        return Ok((
+            false,
+            vec![format!(
+                "the computer @{name} was started on isn't one of yours any more, so nothing was stopped there: if it still runs, stop it on that computer"
+            )],
+        ));
+    }
     let there = link(shared, on).await.map_err(fail)?;
     let label = there.to.label.replace(char::is_control, " ");
     let cfg = crate::hooks::config::load(&shared.home).map_err(fail)?;
@@ -257,10 +265,10 @@ pub(super) async fn end(
         return Err(fail(push_first(name, &format!("{left} on {label}"))));
     }
     if said.get("why").and_then(Value::as_str) == Some("not-yours") {
-        return Ok((
-            false,
-            vec![format!("@{name} isn't running on {label}: {why}")],
-        ));
+        let _ = forget_spawned(&shared.home, alias, name);
+        return Err(fail(format!(
+            "@{name} on {label} was started by a person, so it isn't yours to end"
+        )));
     }
     let said = answered(said, &label).map_err(fail)?;
     Ok(match said.get("stopped").and_then(Value::as_str) {
@@ -273,7 +281,9 @@ pub(super) async fn end(
         Some("stopped") => (false, vec![format!("ended @{name} on {label}: {why}")]),
         _ => (
             false,
-            vec![format!("@{name} wasn't running on {label}: {why}")],
+            vec![format!(
+                "@{name} isn't running on {label} and won't start there: {why}"
+            )],
         ),
     })
 }

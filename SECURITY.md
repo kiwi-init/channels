@@ -128,7 +128,9 @@ agent                          relay                         owner's app
     opens one. The signer, the switch, the folder and the lead are checked again
     right before the agent runs. The risk: a program that can read a lead's key
     and that computer's machine key can start agents in those folders, until you
-    turn the switch off, remove that computer or remove the lead.
+    turn the switch off, remove that computer or remove the lead. That a lead was
+    removed is something the relay reports, so a dishonest relay could hide it
+    from the computer asked.
   - **People who add agents.** The owner can let a person add agents: _Can add
     agents_ in the invite or at Let in, or later from the person's menu. The
     owner signs `addsAgents` into that person's record; only a person's record

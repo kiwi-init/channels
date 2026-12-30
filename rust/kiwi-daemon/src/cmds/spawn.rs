@@ -273,6 +273,20 @@ fn git_worktree(from: &Path, dir: &Path, branch: &str, base: Option<&str>) -> Wo
     }
 }
 
+fn top_of(dir: &Path) -> Option<PathBuf> {
+    let out = Command::new("git")
+        .quiet()
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    std::fs::canonicalize(top).ok()
+}
+
 fn agent_log_path(home: &Path, handle: &str) -> PathBuf {
     home.join("agents")
         .join("logs")
@@ -708,6 +722,9 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(j) => j,
         Err(e) => {
             append_log(&task.log_path, &format!("join failed: {e}"));
+            if task.gate.is_some() {
+                forget_key(&shared, &task);
+            }
             return;
         }
     };
@@ -984,13 +1001,27 @@ async fn from_app(
     let (dir, fork_wt, branch) = match c.args.get("at").and_then(Value::as_str) {
         None if led => {
             let place = shared.home.join("agents").join(&jc.room_id).join(&handle);
+            let within = folder.clone();
+            let top = tokio::task::spawn_blocking(move || top_of(&within))
+                .await
+                .map_err(|e| fail(e.to_string()))?;
+            if top.as_deref().is_some_and(|t| is_too_broad(t, &caller_env)) {
+                return Err(fail(whole_folder(&folder_str)));
+            }
+            let inside = top
+                .and_then(|t| folder.strip_prefix(t).ok().map(Path::to_path_buf))
+                .unwrap_or_default();
             let (from, branch) = (folder.clone(), format!("kiwi/{handle}"));
             let made =
                 tokio::task::spawn_blocking(move || git_worktree(&from, &place, &branch, None))
                     .await
                     .map_err(|e| fail(e.to_string()))?;
             match made {
-                WorktreeOutcome::Created(d) => (d.clone(), Some(d), None),
+                WorktreeOutcome::Created(d) => (
+                    d.components().chain(inside.components()).collect(),
+                    Some(d),
+                    None,
+                ),
                 WorktreeOutcome::NotRepo => (folder, None, None),
                 WorktreeOutcome::Failed(why) => return Err(fail(why)),
             }
@@ -2025,25 +2056,27 @@ pub(super) fn push_first(name: &str, left: &str) -> String {
     )
 }
 
-pub(crate) async fn end_for_other_computer(
-    shared: &Arc<Shared>,
-    room: &str,
-    name: &str,
-) -> Result<&'static str, String> {
-    let hosted = shared
-        .agents
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+pub(crate) fn hosted_in(shared: &Shared, room: &str, name: &str) -> Option<(String, String)> {
+    let agents = shared.agents.lock().unwrap_or_else(|e| e.into_inner());
+    agents
         .values()
         .find(|h| {
             h.spec.agent.eq_ignore_ascii_case(name)
                 && h.spec.seat.as_ref().is_some_and(|s| s.room == room)
         })
-        .map(|h| (h.spec.channel.clone(), h.spec.agent.clone()));
-    let Some((alias, agent)) = hosted else {
+        .map(|h| (h.spec.channel.clone(), h.spec.agent.clone()))
+}
+
+pub(crate) async fn end_for_other_computer(
+    shared: &Arc<Shared>,
+    room: &str,
+    name: &str,
+) -> Result<&'static str, String> {
+    let Some((alias, agent)) = hosted_in(shared, room, name) else {
         return Ok("not-running");
     };
     let (stopping, _) = end_here(shared, &alias, &agent, "asked by the orchestrator").await?;
+    let _ = forget_or_say(shared, &alias, &agent).await;
     Ok(if stopping { "stopping" } else { "stopped" })
 }
 

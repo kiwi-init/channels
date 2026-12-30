@@ -199,6 +199,7 @@ async fn the_gate_shuts_when_the_switch_or_the_signer_goes() {
         signer: w.person.pk.clone(),
         folder: std::fs::canonicalize(w.work.path()).unwrap(),
         led: None,
+        handle: "fox".into(),
     };
     assert_eq!(gate.open(shared).await, Ok(()));
     set(shared, false).await.unwrap();
@@ -257,10 +258,27 @@ async fn another_computer_starts_nothing_without_the_leads_word_and_a_folder_of_
         signer: w.person.pk.clone(),
         folder: std::fs::canonicalize(w.work.path()).unwrap(),
         led: Some(led),
+        handle: "fox".into(),
     };
     assert_eq!(gate.open(shared).await, Err("not-allowed"));
 
     grant(shared, "/", ROOM, now);
     assert_eq!(recent_folders(shared, Some(ROOM)), ["/"]);
     assert!(recent_folders(shared, Some("another")).is_empty());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
+    let w = world().await;
+    let shared = &w.daemon.shared;
+    let key = led_key(ROOM, "fox");
+    let by = json!({ "at": crate::store::now_ms(), "lead": "x", "by": "y" });
+    shared.store.put_receipt(LED, &key, &by).unwrap();
+    assert!(led_open(shared, ROOM, "Fox"));
+    let args = json!({ "handle": "fox" });
+    let said = led_stop(shared, args.as_object().unwrap(), ROOM).await;
+    assert_eq!(said["stopped"], "not-running");
+    assert!(!led_open(shared, ROOM, "fox"));
+    prune(shared, crate::store::now_ms());
+    assert!(shared.store.doc(LED, &key).unwrap().is_some());
 }

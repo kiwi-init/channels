@@ -73,6 +73,14 @@ pub(crate) async fn link(shared: &Shared, name: &str) -> Result<Link, String> {
     })
 }
 
+pub(crate) async fn knows(shared: &Shared, key: &str) -> bool {
+    let Some(m) = machine_now(shared).await else {
+        return false;
+    };
+    let all = pairing::other_computers(&m, crate::store::now_ms());
+    all.iter().any(|d| d.device == key)
+}
+
 pub(crate) async fn tell_lead(shared: &Shared, lead: bool, brief: &mut String) {
     let Some(m) = machine_now(shared).await.filter(|_| lead) else {
         return;
@@ -100,17 +108,27 @@ pub(crate) struct Asking<'a> {
 }
 
 impl Link {
-    pub(crate) async fn ask(&self, mut a: Asking<'_>) -> Result<Value, Lost> {
+    pub(crate) async fn ask(&self, a: Asking<'_>) -> Result<Value, Lost> {
         let id = fresh().map_err(Lost::Never)?;
-        prove(a.lead, &self.to.device, a.room, &id, a.verb, &mut a.args)
-            .ok_or_else(|| Lost::Never("couldn't sign the ask".into()))?;
-        match self.once(&id, a.verb, &a.args).await {
-            Err(Lost::Unsure(_)) => self
-                .once(&id, a.verb, &a.args)
-                .await
-                .map_err(|e| Lost::Unsure(e.text())),
+        match self.proven(&id, &a).await {
+            Err(Lost::Unsure(_)) => {
+                let again = match a.verb {
+                    "start" => id,
+                    _ => fresh().map_err(Lost::Never)?,
+                };
+                self.proven(&again, &a)
+                    .await
+                    .map_err(|e| Lost::Unsure(e.text()))
+            }
             said => said,
         }
+    }
+
+    async fn proven(&self, id: &str, a: &Asking<'_>) -> Result<Value, Lost> {
+        let mut args = a.args.clone();
+        prove(a.lead, &self.to.device, a.room, id, a.verb, &mut args)
+            .ok_or_else(|| Lost::Never("couldn't sign the ask".into()))?;
+        self.once(id, a.verb, &args).await
     }
 
     async fn once(&self, id: &str, verb: &str, args: &Map<String, Value>) -> Result<Value, Lost> {
