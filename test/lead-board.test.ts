@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { wellFormed, type Event, type Message } from "@kiwi/core/protocol.ts";
+import { type Event, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { describeEvent } from "@kiwi/core/format.ts";
 import { formatSpec, formatSpecs } from "@kiwi/core/spec-lines.ts";
 import { changedSinceApproval, fold, specQueue, specStage, tickDoneWhen, type ChannelState, type Roster } from "@kiwi/core/state.ts";

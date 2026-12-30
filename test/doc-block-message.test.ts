@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { wellFormed } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 
 describe("a message names the doc block it came from", () => {
   const p = { v: 1, id: "x", from: "jow", kind: "msg", body: "ship it", ts: 1 };
