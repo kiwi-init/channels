@@ -344,12 +344,25 @@ export type Rejoin = { kind: "same"; seat: Binding } | { kind: "rebound"; seat: 
 export function processGone(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean | null {
   if (!b.pid) return null;
   if (!alive(b.pid)) return true;
-  return b.started ? start(b.pid) !== b.started : null;
+  if (!b.started) return null;
+  const now = start(b.pid);
+  return now === null ? null : now !== b.started;
+}
+
+export function paneOwnerGone(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean {
+  return processGone(b, alive, start) ?? !!(b.pid && b.started);
 }
 
 export function processRunning(b: Pick<Binding, "pid" | "started">, alive: (pid: number) => boolean = pidAlive, start: (pid: number) => string | null = processStart): boolean {
   return !!b.pid && processGone(b, alive, start) !== true;
 }
+
+const otherSeat = (cfg: Config, session: string, b: Binding): Binding | undefined =>
+  Object.keys(cfg.bindings ?? {})
+    .flatMap((d) => seatsAt(cfg, d))
+    .find((o) => o.session === session && cfg.channels[o.alias] && !sameSeat(o, b));
+
+const unprovenEnd = (b: Binding): string => (b.pid && b.started ? `process ${b.pid} still runs, and when it started can't be read` : "the seat recorded no process it could check");
 
 export function rejoinSeat(from: string, alias: string, as: string | undefined, who: Here, live: readonly Listener[], env: Record<string, string | undefined> = process.env): Rejoin | null {
   const session = realSession(who);
@@ -372,9 +385,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   if (b.harness && b.harness !== who.harness) return null;
   const name = `${b.as} in ${alias}`;
   if (seatHeldAway(cfg, alias, b.as, env)) return { kind: "refused", why: `${name} is held by its loop or a kiwi up start` };
-  const other = Object.keys(cfg.bindings ?? {})
-    .flatMap((d) => seatsAt(cfg, d))
-    .find((o) => o.session === session && cfg.channels[o.alias] && !sameSeat(o, b));
+  const other = otherSeat(cfg, session, b);
   if (other) return { kind: "refused", why: `this session is already ${other.as} in ${other.alias}, and one session takes one seat` };
   const listener = live.find((l) => l.alias === alias && l.as === b.as && l.session !== session && !(who.pid && l.pid === who.pid));
   if (listener)
@@ -389,8 +400,8 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
       return {
         kind: "refused",
         why: b.harness
-          ? `nothing shows ${name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and ${asFlag(b.as)} to take it back`
-          : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and recorded no process it could check): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
+          ? `nothing shows ${name}'s old session ended (${unprovenEnd(b)}): join once with the channel's code and ${asFlag(b.as)} to take it back`
+          : `nothing shows ${name}'s old session ended (the seat was made before Kiwi knew its harness, and ${unprovenEnd(b)}): to take it back, kiwi join ${cfg.channels[alias]!.code} ${asFlag(b.as)}`,
       };
   }
   if (!b.harness) return { kind: "legacy", seat: b };
@@ -398,7 +409,7 @@ export function rejoinSeat(from: string, alias: string, as: string | undefined, 
   let moved: Binding | null = null;
   updateConfig((c) => {
     const was = seatsAt(c, dir).find((x) => sameSeat(x, b) && x.session === b.session && x.harness === b.harness && (sameProcess(x, who) || processGone(x) === true));
-    if (!was || seatHeldAway(c, alias, b.as, env)) return;
+    if (!was || seatHeldAway(c, alias, b.as, env) || otherSeat(c, session, b)) return;
     const next: Binding = {
       ...omit(was, "pid", "started", "model", "harnessSession", "mcode", "loop", "upKey"),
       session,

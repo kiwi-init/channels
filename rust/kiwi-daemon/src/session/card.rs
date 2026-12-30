@@ -418,7 +418,7 @@ fn moved(was: &Card, w: &Where, fresh: Option<i64>) -> Card {
 impl Session {
     /// Whether this seat may send its card now, and the card it holds (refreshCard's rule:
     /// an agent with post rights, the channel not on hold).
-    async fn card_now(&mut self, store: &Store) -> Result<Option<(Card, bool)>, SendError> {
+    async fn card_now(&mut self, store: &Store) -> Result<Option<(Option<Card>, bool)>, SendError> {
         let now = crate::store::now_ms();
         let state = self.state(store, now).await?.state;
         let Some(me) = state.members.get(self.me()) else {
@@ -430,10 +430,10 @@ impl Session {
         {
             return Ok(None);
         }
-        let Some(held) = &me.card else {
-            return Ok(None);
-        };
-        Ok(Some((held.card.clone(), me.runs.is_some())))
+        Ok(Some((
+            me.card.as_ref().map(|held| held.card.clone()),
+            me.runs.is_some(),
+        )))
     }
 
     async fn send_card(
@@ -466,7 +466,7 @@ impl Session {
         fresh: Option<i64>,
         real: Option<&str>,
     ) -> Result<bool, SendError> {
-        let Some((was, runs)) = self.card_now(store).await? else {
+        let Some((Some(was), runs)) = self.card_now(store).await? else {
             return Ok(false);
         };
         let mut card = moved(&was, w, fresh);
@@ -532,6 +532,7 @@ impl Session {
         let Some((was, runs)) = self.card_now(store).await? else {
             return Ok(false);
         };
+        let was = was.unwrap_or_default();
         let session = session_fingerprint(&self.access.room, real);
         if was.session.as_deref() == Some(session.as_str()) {
             return Ok(false);

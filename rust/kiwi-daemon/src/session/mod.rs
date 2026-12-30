@@ -115,7 +115,7 @@ pub async fn move_seat_off_thread(
 ) -> Result<resolve::Moved, resolve::NotMoved> {
     let (home, c) = (home.to_path_buf(), c.clone());
     crate::codex_queue::on_blocking_pool(move || {
-        resolve::move_seat(&home, &ask_of(&c, resolve::Use::Acts), listeners)
+        resolve::move_seat(&home, &ask_of(&c, resolve::Use::Looks), listeners)
     })
     .await
     .unwrap_or_else(|e| Err(resolve::NotMoved::Failed(seat_unread(&e))))

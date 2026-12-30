@@ -20,6 +20,7 @@ const HEARD_KEEP: usize = 400;
 pub enum Use {
     Acts,
     Reads,
+    Looks,
 }
 
 fn heard_file(home: &Path, session: &str) -> PathBuf {
@@ -290,6 +291,7 @@ fn claim(u: Use) -> Claim {
     match u {
         Use::Acts => Claim::Yes,
         Use::Reads => Claim::Own,
+        Use::Looks => Claim::Look,
     }
 }
 

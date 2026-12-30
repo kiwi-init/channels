@@ -24,7 +24,7 @@ use crate::hooks::seats::{self, Claim, Ctx, SeatOptions};
 use crate::session::card::Detected;
 use crate::session::join as j;
 use crate::session::relay_api::{self, Answer, Call, Refusal};
-use crate::session::resolve::NotMoved;
+use crate::session::resolve::{Moved, NotMoved};
 use crate::store::now_ms;
 use kiwi_core::hook_text::reach as reach_text;
 use kiwi_core::wake::{as_option, channel_option};
@@ -965,7 +965,7 @@ fn tell_left(f: &Frames, seats: &[LeftSeat]) {
     }
 }
 
-async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<(), Stop> {
+async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<Moved, Stop> {
     let listeners = crate::hooks::daemon_listeners(shared);
     let moved = match crate::session::move_seat_off_thread(&shared.home, c, listeners).await {
         Ok(moved) => moved,
@@ -1003,6 +1003,11 @@ async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<()
         }
         None => {}
     }
+    Ok(moved)
+}
+
+async fn tell_moved(shared: &Arc<Shared>, f: &Frames, moved: &Moved) {
+    let alias = &moved.alias;
     if let Some(Rejoin::Rebound { agent, from }) = &moved.rejoin {
         if let Some(seat) = shared.session(alias, agent) {
             let mut seat = seat.lock().await;
@@ -1016,7 +1021,6 @@ async fn move_seat(shared: &Arc<Shared>, f: &Frames, c: &CmdParams) -> Result<()
             "channels: {agent} in {alias} is this session's now (it was {was}'s)"
         ));
     }
-    Ok(())
 }
 
 /// `kiwi join` with no code: the seat moves to this session when its old one ended, then
@@ -1027,8 +1031,9 @@ async fn read_waiting(
     c: &CmdParams,
     who: &Here,
 ) -> Result<Value, Stop> {
-    move_seat(shared, f, c).await?;
+    let moved = move_seat(shared, f, c).await?;
     session_of(shared, c).await?;
+    tell_moved(shared, f, &moved).await;
     let mut read = c.clone();
     read.path = vec!["listen".into()];
     // A harness whose own background `kiwi join` is its listener (Kimi, Cursor, ZCode,

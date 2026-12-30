@@ -112,6 +112,20 @@ describe("the takeover guard of spec #20477", () => {
     expect(seatOf("nova")?.session).toBe("agy-old");
   });
 
+  test("a session that takes another seat while the join runs gets no second one", () => {
+    seat({ as: "nova", harness: "agy", session: "agy-old", pid: DEAD });
+    const meanwhile: Listener = {
+      as: "nobody",
+      get alias() {
+        if (!seatOf("vega")) seat({ as: "vega", harness: "agy", session: "agy-new" });
+        return "ch";
+      },
+    };
+    const r = rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new" }, [meanwhile], NO_ENV);
+    expect(r?.kind === "refused" ? r.why : "").toContain("changed while this join ran");
+    expect(seatOf("nova")?.session).toBe("agy-old");
+  });
+
   test("a seat that recorded no process can't show its old session ended: the join says to use the channel's code", () => {
     seat({ as: "sol", harness: "codex", session: "thread-old" });
     const r = rejoinSeat(dir, "ch", "sol", { harness: "codex", session: "thread-new" }, NONE, NO_ENV);

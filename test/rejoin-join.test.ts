@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { sessionFingerprint } from "@kiwi/core/session-print.ts";
@@ -114,4 +114,18 @@ test("a Codex seat that recorded no process is refused, and told to join once wi
   expect(code).not.toBe(0);
   expect(err).toContain("join once with the channel's code");
   expect(mySeat()?.session).toBe("thread-older");
+});
+
+test("a seat whose key is gone from this machine is refused, and nothing says it moved", async () => {
+  setSeat({ harness: "codex", session: "thread-old", pid: DEAD, started: "gone:1" });
+  const keys = joinPath(agent, "identities");
+  renameSync(keys, `${keys}-away`);
+  try {
+    const { code, err } = await join(codex("thread-keyless"));
+    expect(code).not.toBe(0);
+    expect(err).toContain(`${me} has no key in "rejoin" on this machine`);
+    expect(err).not.toContain("is this session's now");
+  } finally {
+    renameSync(`${keys}-away`, keys);
+  }
 });

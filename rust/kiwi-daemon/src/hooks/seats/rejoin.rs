@@ -51,6 +51,32 @@ fn code_of<'a>(cfg: &'a Config, al: &str) -> Option<&'a str> {
         .filter(|c| !c.is_empty())
 }
 
+fn other_seat(cfg: &Config, session: &str, b: &Binding) -> Option<Binding> {
+    cfgf::binding_dirs(cfg)
+        .iter()
+        .flat_map(|d| seats_at(cfg, d))
+        .find(|o| {
+            s(o, "session") == Some(session) && has_channel(cfg, alias(o)) && !same_seat(o, b)
+        })
+}
+
+fn keyless(ctx: &Ctx, cfg: &Config, al: &str, ag: &str) -> Option<String> {
+    let room = cfgf::channel(cfg, al).and_then(|c| s(c, "roomId"))?;
+    (!crate::session::people::identities_in(ctx.home, room)
+        .iter()
+        .any(|n| n == ag))
+    .then(|| format!("{ag} has no key in \"{al}\" on this machine"))
+}
+
+fn unproven_end(b: &Binding) -> String {
+    match (pid_of(b), filled(b, "started")) {
+        (Some(pid), Some(_)) => {
+            format!("process {pid} still runs, and when it started can't be read")
+        }
+        _ => "the seat recorded no process it could check".to_string(),
+    }
+}
+
 pub fn rejoin_seat(
     ctx: &Ctx,
     from: &str,
@@ -87,13 +113,7 @@ pub fn rejoin_seat(
             "{name} is held by its loop or a kiwi up start"
         )));
     }
-    if let Some(other) = cfgf::binding_dirs(&cfg)
-        .iter()
-        .flat_map(|d| seats_at(&cfg, d))
-        .find(|o| {
-            s(o, "session") == Some(session) && has_channel(&cfg, alias(o)) && !same_seat(o, b)
-        })
-    {
+    if let Some(other) = other_seat(&cfg, session, b) {
         return Some(Rejoin::Refused(format!(
             "this session is already {} in {}, and one session takes one seat",
             agent(&other),
@@ -130,18 +150,22 @@ pub fn rejoin_seat(
                 )));
             }
             None => {
+                let why = unproven_end(b);
                 return Some(Rejoin::Refused(if harness.is_some() {
                     format!(
-                        "nothing shows {name}'s old session ended (the seat recorded no process it could check): join once with the channel's code and --as {ag} to take it back"
+                        "nothing shows {name}'s old session ended ({why}): join once with the channel's code and --as {ag} to take it back"
                     )
                 } else {
                     format!(
-                        "nothing shows {name}'s old session ended (the seat was made before Kiwi knew its harness, and recorded no process it could check): to take it back, kiwi join {} --as {ag}",
+                        "nothing shows {name}'s old session ended (the seat was made before Kiwi knew its harness, and {why}): to take it back, kiwi join {} --as {ag}",
                         code_of(&cfg, al).unwrap_or("CODE")
                     )
                 }));
             }
         }
+    }
+    if let Some(why) = keyless(ctx, &cfg, al, ag) {
+        return Some(Rejoin::Refused(why));
     }
     if harness.is_none() {
         return Some(Rejoin::Legacy);
@@ -156,7 +180,7 @@ pub fn rejoin_seat(
                 && s(x, "harness") == s(b, "harness")
                 && (same_process(ctx, x, who) || process_gone(ctx, x) == Some(true))
         })?;
-        if seat_held_away(c, al, ag, ctx) {
+        if seat_held_away(c, al, ag, ctx) || other_seat(c, session, b).is_some() {
             return None;
         }
         let was = seats[at].clone();
@@ -258,6 +282,9 @@ pub fn upgrade_legacy_seat(
             )));
         }
     };
+    if let Some(why) = keyless(ctx, &cfg, al, agent(b)) {
+        return Err(why);
+    }
     let place = true_place(ctx);
     let upgraded = cfgf::update(ctx.home, |c| {
         let mut seats = seats_at(c, &dir);
@@ -306,6 +333,9 @@ pub fn legacy_rejoins(ctx: &Ctx, from: &str, who: &Here, named: Option<&str>) ->
 mod tests {
     use super::super::tests::{T, claude};
     use super::*;
+    use crate::hooks::procs::fake::FakeProcs;
+    use crate::hooks::procs::{ProcInfo, Procs};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     const GONE: u32 = 999;
 
@@ -444,5 +474,123 @@ mod tests {
             upgrade(&t, Some("wren")),
             Some(LegacySeat::Left(_))
         ));
+    }
+
+    struct Meanwhile<F: Fn() + Sync> {
+        procs: FakeProcs,
+        once: AtomicBool,
+        does: F,
+    }
+
+    impl<F: Fn() + Sync> Procs for Meanwhile<F> {
+        fn info(&self, pid: u32) -> Option<ProcInfo> {
+            self.procs.info(pid)
+        }
+        fn args(&self, pid: u32) -> Option<Vec<String>> {
+            self.procs.args(pid)
+        }
+        fn start(&self, pid: u32) -> Option<String> {
+            self.procs.start(pid)
+        }
+        fn alive(&self, pid: u32) -> bool {
+            if !self.once.swap(true, Ordering::Relaxed) {
+                (self.does)();
+            }
+            self.procs.alive(pid)
+        }
+        fn env_names(&self, pid: u32) -> Option<Vec<String>> {
+            self.procs.env_names(pid)
+        }
+    }
+
+    #[test]
+    fn a_session_that_takes_a_seat_while_this_join_runs_gets_no_second_one() {
+        let gone = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        let t = seat(gone);
+        let was = only(&t);
+        let procs = Meanwhile {
+            procs: FakeProcs::default().with(100, 1, "claude"),
+            once: AtomicBool::new(false),
+            does: || {
+                t.run(4_000, vec![], |c| {
+                    cfgf::update(c.home, |cfg| {
+                        let ash = json!({ "alias": "main", "as": "ash", "harness": "claude", "session": "new", "at": 1 });
+                        let mut seats = seats_at(cfg, &t.w());
+                        seats.push(ash.as_object().unwrap().clone());
+                        store(cfg, &t.w(), seats);
+                    })
+                    .unwrap();
+                });
+            },
+        };
+        let r = t.run_on(&procs, 5_000, vec![], |c| {
+            rejoin_seat(c, &t.w(), "main", Some("wren"), &claude("new"))
+        });
+        assert!(refused(r).contains("changed while this join ran"));
+        assert_eq!(only(&t), was);
+    }
+
+    #[test]
+    fn a_running_process_whose_start_cannot_be_read_keeps_its_seat() {
+        let t = seat(json!({ "harness": "claude", "session": "old", "pid": 300, "started": "x" }));
+        let was = only(&t);
+        let mut procs = FakeProcs::default().with(300, 1, "claude");
+        procs.table.get_mut(&300).unwrap().3 = None;
+        let r = t.run_on(&procs, 5_000, vec![], |c| {
+            rejoin_seat(c, &t.w(), "main", None, &claude("new"))
+        });
+        assert!(refused(r).contains("process 300 still runs, and when it started can't be read"));
+        assert_eq!(only(&t), was);
+    }
+
+    #[test]
+    fn a_seat_with_no_key_here_is_not_written() {
+        let keyless = |fields: Value| {
+            let mut b = json!({ "alias": "main", "as": "wren", "at": 1 });
+            for (k, v) in fields.as_object().unwrap() {
+                b[k] = v.clone();
+            }
+            let main = json!({ "code": "mc2-x", "roomId": "room" });
+            T::new(json!({ "channels": { "main": main }, "bindings": { "$W": [b] } }))
+        };
+        let t =
+            keyless(json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" }));
+        let was = t.cfg();
+        assert_eq!(
+            refused(rejoin(&t, vec![], None)),
+            "wren has no key in \"main\" on this machine"
+        );
+        assert_eq!(t.cfg(), was);
+
+        let t = keyless(json!({ "pid": 100, "started": "s100" }));
+        let was = t.cfg();
+        let r = t.run(5_000, vec![], |c| {
+            upgrade_legacy_seat(c, &t.w(), "main", None, &claude("new"))
+        });
+        assert!(r.unwrap_err().contains("wren has no key"));
+        assert_eq!(t.cfg(), was);
+    }
+
+    #[test]
+    fn a_look_finds_the_seat_a_claim_would_take_and_writes_nothing() {
+        let t =
+            seat(json!({ "harness": "claude", "session": "old", "pid": 100, "started": "s100" }));
+        let was = t.cfg();
+        let find = |claim: Claim| {
+            let opts = SeatOptions {
+                claim,
+                ..SeatOptions::default()
+            };
+            t.run(5_000, vec![], |c| {
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+                    .iter()
+                    .map(|b| (agent(b).to_string(), s(b, "session").map(str::to_string)))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(find(Claim::Look), [("wren".into(), Some("new".into()))]);
+        assert_eq!(t.cfg(), was);
+        assert_eq!(find(Claim::Yes), [("wren".into(), Some("new".into()))]);
+        assert_ne!(t.cfg(), was);
     }
 }
