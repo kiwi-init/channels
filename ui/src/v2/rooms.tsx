@@ -21,7 +21,7 @@ import { nickname, roleWord, roomPeople, shown } from "~/names"
 import { useApp, useOpenToType } from "~/nav"
 import { DraftMoved } from "~/v2/draft-moved"
 import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
-import { BLANK_ROOM, makeRoom, NEW_ROOM, type NewRoom, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
+import { BLANK_ROOM, changeMembers, makeRoom, NEW_ROOM, type NewRoom, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms, useMembersSaving } from "~/v2/room-drafts"
 
 type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string }
 
@@ -96,8 +96,10 @@ function RoomCard({
   const { app } = useApp()
   const open = useOpenToType()
   const canChange = useAppCan("changeRoom")
+  const roots = roomSelection(channel, room.members ?? [])
+  const saving = useMembersSaving(channel, room.id, roots)
   const who = room.members
-    ? [t("modals.channel.settings.room.you"), ...roomSelection(channel, room.members).map((m) => nickname(channel, m))].join(t("modals.channel.settings.room.list.sep"))
+    ? [t("modals.channel.settings.room.you"), ...roots.map((m) => nickname(channel, m))].join(t("modals.channel.settings.room.list.sep"))
     : t("modals.channel.settings.room.everyone")
   return (
     <div className={cx("v2-sched-card", picking && "is-form")}>
@@ -121,19 +123,20 @@ function RoomCard({
         )}
       </div>
       {picking && room.members ? (
-        <MembersForm channel={channel} room={room} members={room.members} onClose={onClose} />
+        <MembersForm channel={channel} room={room} members={room.members} saving={saving} onClose={onClose} />
       ) : (
         <div className="v2-sched-foot">
           <span>{who}</span>
           {waiting && <span>{t("v2.kept.unsaved")}</span>}
+          {saving && <span role="status">{t("modals.channel.settings.saving")}</span>}
           <span className="v2-room-acts">
             {sets && (
-              <button type="button" className="v2-rail-act" onClick={onRename}>
+              <button type="button" className="v2-rail-act" aria-label={`${t("modals.channel.settings.rename")} #${room.name}`} onClick={onRename}>
                 {t("modals.channel.settings.rename")}
               </button>
             )}
             {sets && canChange && room.members && (
-              <button type="button" className="v2-rail-act" onClick={onPick}>
+              <button type="button" className="v2-rail-act" aria-label={`${t("modals.channel.settings.room.change.members")} #${room.name}`} disabled={saving} onClick={onPick}>
                 {t("modals.channel.settings.room.change.members")}
               </button>
             )}
@@ -149,6 +152,7 @@ function RoomCard({
 
 function NameForm({ code, room, rooms, onClose }: { code: string; room: Room; rooms: readonly Room[]; onClose: () => void }) {
   const { app } = useApp()
+  const here = useStillHere()
   const field = roomField(room.id)
   const draft = drafts.useIn(code).get(field)
   const waiting = unsaved(draft, room.name)
@@ -164,7 +168,8 @@ function NameForm({ code, room, rooms, onClose }: { code: string; room: Room; ro
   const submit = async () => {
     if (!ready) return
     if (!waiting) return stop()
-    if (await saveDraft(code, field, waiting, (name) => app.actions.renameRoom(code, room.id, name))) onClose()
+    const ok = await saveDraft(code, field, waiting, (name) => app.actions.renameRoom(code, room.id, name))
+    if (ok && here.current) onClose()
   }
   return (
     <form
@@ -197,7 +202,7 @@ function NameForm({ code, room, rooms, onClose }: { code: string; room: Room; ro
         </p>
       )}
       <div className="v2-sched-acts">
-        <button type="button" className="v2-rail-act" onClick={stop}>
+        <button type="button" className="v2-rail-act" disabled={busy} onClick={stop}>
           {t("modals.channel.settings.cancel")}
         </button>
         <button type="submit" className="v2-sched-save" disabled={!ready}>
@@ -208,19 +213,15 @@ function NameForm({ code, room, rooms, onClose }: { code: string; room: Room; ro
   )
 }
 
-function MembersForm({ channel, room, members, onClose }: { channel: Channel; room: Room; members: readonly string[]; onClose: () => void }) {
+function MembersForm({ channel, room, members, saving, onClose }: { channel: Channel; room: Room; members: readonly string[]; saving: boolean; onClose: () => void }) {
   const { app } = useApp()
   const here = useStillHere()
   const [edits, setEdits] = useState<ReadonlyMap<string, boolean>>(new Map())
-  const [saving, setSaving] = useState(false)
   const picked = roomSelection(channel, members, edits)
   const out = roomSelection(channel, members).some((m) => !picked.includes(m))
   const save = async () => {
-    setSaving(true)
-    const ok = await app.actions.setRoomMembers(channel.code, room.id, picked)
-    if (!here.current) return
-    setSaving(false)
-    if (ok) onClose()
+    const ok = await changeMembers(channel.code, room.id, picked, () => app.actions.setRoomMembers(channel.code, room.id, picked))
+    if (ok && here.current) onClose()
   }
   return (
     <form
@@ -231,15 +232,15 @@ function MembersForm({ channel, room, members, onClose }: { channel: Channel; ro
       }}
       onKeyDown={escapes(onClose)}
     >
-      <PeoplePick people={roomPeople(channel)} picked={picked} off={saving} onPick={(who, on) => setEdits((was) => new Map(was).set(who, on))} />
+      <PeoplePick people={roomPeople(channel)} picked={picked} off={saving} focus onPick={(who, on) => setEdits((was) => new Map(was).set(who, on))} />
       <p className="v2-room-hint">{t("modals.channel.settings.room.add")}</p>
       {out && <p className="v2-room-hint">{t("modals.channel.settings.room.out")}</p>}
       <div className="v2-sched-acts">
-        <button type="button" className="v2-rail-act" onClick={onClose}>
+        <button type="button" className="v2-rail-act" disabled={saving} onClick={onClose}>
           {t("modals.channel.settings.cancel")}
         </button>
         <button type="submit" className="v2-sched-save" disabled={saving}>
-          {t("modals.channel.settings.save")}
+          {t(saving ? "modals.channel.settings.saving" : "modals.channel.settings.save")}
         </button>
       </div>
     </form>
@@ -336,11 +337,24 @@ function NewRoomForm({ channel, onClose }: { channel: Channel; onClose: () => vo
   )
 }
 
-function PeoplePick({ people, picked, off, onPick }: { people: readonly Person[]; picked: readonly string[]; off: boolean; onPick: (who: string, on: boolean) => void }) {
+function PeoplePick({
+  people,
+  picked,
+  off,
+  focus = false,
+  onPick,
+}: {
+  people: readonly Person[]
+  picked: readonly string[]
+  off: boolean
+  focus?: boolean
+  onPick: (who: string, on: boolean) => void
+}) {
   const groups = [
     { title: t("shell.new.room.people"), list: people.filter((p) => p.kind === "human") },
     { title: t("shell.new.room.agents"), list: people.filter((p) => p.kind === "agent") },
   ]
+  const first = focus ? groups.find((g) => g.list.length)?.list[0] : undefined
   return (
     <div className="room-pick">
       {groups.map(({ title, list }) =>
@@ -349,7 +363,7 @@ function PeoplePick({ people, picked, off, onPick }: { people: readonly Person[]
             <legend>{title}</legend>
             {list.map((p) => (
               <label key={p.name} className={cx("room-member", picked.includes(p.name) && "is-on")}>
-                <input type="checkbox" checked={picked.includes(p.name)} onChange={(e) => onPick(p.name, e.target.checked)} />
+                <input type="checkbox" autoFocus={p === first} checked={picked.includes(p.name)} onChange={(e) => onPick(p.name, e.target.checked)} />
                 <Avatar person={p} size="sm" />
                 <span className="room-member-name">{shown(p)}</span>
                 {p.role && <span className="room-member-role">{roleWord(p.role)}</span>}

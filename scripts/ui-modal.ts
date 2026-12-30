@@ -206,12 +206,12 @@ try {
       .count()) === 4,
     "the settings' Rooms section lists the rooms",
   );
-  expect((await settings.getByText("you, maya, atlas", { exact: true }).count()) === 1, "a members-only room shows who's in on one line");
+  expect((await room("launch-plan").getByText("you, maya, atlas", { exact: true }).count()) === 1, "a members-only room shows who's in on one line");
   await settings.getByRole("button", { name: "Unmute #releases", exact: true }).click();
   await settings.getByRole("button", { name: "Mute #releases", exact: true }).click();
   expect(await soon(settings.getByRole("button", { name: "Unmute #releases", exact: true })), "a room is unmuted and muted there");
 
-  await room("design").getByRole("button", { name: "Rename", exact: true }).click();
+  await room("design").getByRole("button", { name: "Rename #design", exact: true }).click();
   const roomName = settings.getByRole("textbox", { name: "Name of #design" });
   expect(await focusedSoon(roomName), "Rename opens with its field focused");
   await roomName.fill("general");
@@ -226,12 +226,13 @@ try {
   await settings.getByRole("button", { name: "Save", exact: true }).click();
   expect(await soon(settings.getByRole("button", { name: "Open #ux", exact: true })), "and Save renames the room");
 
-  await room("launch-plan").getByRole("button", { name: "Change who's in", exact: true }).click();
+  await room("launch-plan").getByRole("button", { name: "Change who's in #launch-plan", exact: true }).click();
+  expect(await focusedSoon(settings.getByRole("checkbox").first()), "changing who's in starts at the first name");
   expect(await soon(settings.getByText("Whoever you add reads the room's history.", { exact: true })), "changing who's in says that whoever is added reads the history");
   await settings.getByRole("checkbox", { name: /^lena/ }).check();
   await settings.getByRole("checkbox", { name: /^maya/ }).uncheck();
   await settings.getByRole("button", { name: "Save", exact: true }).click();
-  expect(await soon(settings.getByText("you, atlas, lena", { exact: true })), "and Save changes who's in");
+  expect(await soon(room("launch-plan").getByText("you, atlas, lena", { exact: true })), "and Save changes who's in");
 
   await settings.getByRole("button", { name: "New room", exact: true }).click();
   const newName = settings.getByRole("textbox", { name: "Room name" });
@@ -244,7 +245,7 @@ try {
   await page.waitForTimeout(200);
   expect((await newName.count()) === 1 && (await newName.inputValue()) === "Plan B", "a click outside keeps what was typed");
   await settings.getByRole("button", { name: "Back (Esc)", exact: true }).click();
-  await gone(settings);
+  expect(await gone(settings), "the X closes the settings");
   await page.getByRole("button", { name: "Channel settings", exact: true }).click();
   await roomsRow.click();
   expect((await newName.inputValue()) === "Plan B" && (await settings.getByRole("checkbox", { name: /^maya/ }).isChecked()), "and it is still there after closing the settings");

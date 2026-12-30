@@ -56,3 +56,11 @@
   color: var(--ink-3);
   font: 400 var(--t-meta) / 1.5 var(--ui);
 }
+
+.v2-room-acts .v2-rail-act:disabled,
+.v2-room-members .v2-rail-act:disabled {
+  background: none;
+  color: var(--ink-3);
+  opacity: 0.35;
+  cursor: default;
+}
