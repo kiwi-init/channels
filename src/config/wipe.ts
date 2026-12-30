@@ -1,8 +1,8 @@
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
-import { dropSeats, lastLook, updateConfig, type ChannelConfig, type Config } from "./file.ts";
+import { changing, dropSeats, lastLook, updateConfig, type ChannelConfig, type Config } from "./file.ts";
 import { dropKey, dropRoomKeys, keysIn, keyStays, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
@@ -12,6 +12,11 @@ export function entryOf(cfg: Config, alias: string, roomId: string, so: string):
   const c = Object.hasOwn(cfg.channels, alias) ? cfg.channels[alias] : undefined;
   if (c?.roomId !== roomId) throw new Error(`"${alias}" is no longer the channel it was when this began, so ${so}`);
   return c;
+}
+
+function remove(path: string): void {
+  lastLook();
+  if (existsSync(path)) changing(path, () => rmSync(path, { recursive: true, force: true }));
 }
 
 export function dropChannel(cfg: Config, alias: string, roomId: string, closed?: string): void {
@@ -24,7 +29,7 @@ function dropEntry(cfg: Config, alias: string): void {
   delete cfg.channels[alias];
   if (cfg.default === alias) delete cfg.default;
   dropSeats(cfg, (b) => b.alias === alias);
-  rmSync(cursorDir(alias), { recursive: true, force: true });
+  remove(cursorDir(alias));
 }
 
 export function dropRoom(roomId: string): boolean {
@@ -49,9 +54,9 @@ export function dropMember(cfg: Config, alias: string, name: string, seat: SeatK
   lastLook();
   const stays = keyStays(cfg, name, seat);
   if (!stays) dropKey(cfg, name, seat);
-  rmSync(cursorPath(alias, name), { force: true });
-  rmSync(seenPath(alias, name), { force: true });
-  rmSync(docsDir(c.roomId, name), { recursive: true, force: true });
+  remove(cursorPath(alias, name));
+  remove(seenPath(alias, name));
+  remove(docsDir(c.roomId, name));
   const { names: here, unread } = keysIn(c.roomId);
   const names = here.filter((n) => !stays || n !== name);
   if (!names.length && !unread.length) {

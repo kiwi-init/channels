@@ -133,6 +133,13 @@ pub fn start_now(pid: u32) -> Option<String> {
     start_by(pid, ps_now)
 }
 
+pub fn ended(pid: u32) -> bool {
+    if linux() || cfg!(windows) {
+        return crate::lock::zombie(pid);
+    }
+    ps_now(pid, "state=").is_some_and(|s| s.trim().starts_with('Z'))
+}
+
 impl Procs for System {
     fn info(&self, pid: u32) -> Option<ProcInfo> {
         if cfg!(target_os = "linux") {

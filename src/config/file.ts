@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
 import { procInfo } from "../ancestry.ts";
-import { pidAlive, processStart } from "../pid.ts";
+import { pidAlive, processStart, zombie } from "../pid.ts";
 import { home, writePrivate } from "./paths.ts";
 import type { TmuxPlace } from "../tmux-pane.ts";
 import type { McodeSession } from "../mcode.ts";
@@ -207,7 +207,11 @@ function lockAge(lock: string): number | null {
   return taken ? Date.now() - taken.mtimeMs : null;
 }
 
-function abandoned(lock: string, startOf: (pid: number) => string | null): boolean {
+type StartOf = (pid: number) => string | null;
+
+const startNow: StartOf = (pid) => (zombie(pid) ? null : processStart(pid));
+
+function abandoned(lock: string, startOf: StartOf): boolean {
   const age = lockAge(lock);
   if (age === null) return false;
   const owner = lockOwner(lock);
@@ -217,12 +221,31 @@ function abandoned(lock: string, startOf: (pid: number) => string | null): boole
   return age > LOCK_STALE_MS && (owner.start === null || startOf(owner.pid) !== owner.start);
 }
 
-function whoHolds(lock: string): string {
+function takeOver(lock: string, startOf: StartOf): boolean {
+  const turn = `${lock}.taking`;
+  try {
+    mkdirSync(turn);
+  } catch {
+    // Another command is taking the lock over. One that died doing it leaves this folder: it goes after 30 s.
+    if (Math.abs(lockAge(turn) ?? 0) > LOCK_STALE_MS) rmSync(turn, { recursive: true, force: true });
+    return false;
+  }
+  try {
+    if (!abandoned(lock, startOf)) return false;
+    rmSync(lock, { recursive: true, force: true });
+    return true;
+  } finally {
+    rmSync(turn, { recursive: true, force: true });
+  }
+}
+
+function whoHolds(lock: string, startOf: StartOf): string {
   const owner = lockOwner(lock);
   if (!owner) return "if no kiwi is running, delete it";
   const seconds = Math.max(0, Math.round((lockAge(lock) ?? 0) / 1000));
   const since = seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
   if (elsewhere(owner)) return `a process in another container or system has held it for ${since}. Try again: after 30 s it is free`;
+  if (owner.start === null || startOf(owner.pid) !== owner.start) return `process ${owner.pid} has held it for ${since}`;
   const name = procInfo(owner.pid)?.name;
   return `process ${owner.pid}${name ? ` (${name})` : ""} has held it for ${since}. It is free again when that process ends, or goes on if it is paused`;
 }
@@ -235,7 +258,6 @@ interface Taken {
 
 const taken: Taken[] = [];
 
-/** Throws when another command took a lock over that this one still counts on. */
 export function lastLook(): void {
   const lost = taken.find((t) => lockOwner(t.lock)?.token !== t.token);
   if (!lost) return;
@@ -243,17 +265,17 @@ export function lastLook(): void {
   throw new Error(`config.json was not saved, because another command took ${lost.lock} over while this one was paused: try again${changed}`);
 }
 
-/** The last look before `path`, a key file, is written or removed for good. */
-export function aboutToChange(path: string): void {
+export function changing(path: string, change: () => void): void {
   lastLook();
+  change();
   taken.at(-1)?.changed.push(path);
 }
 
 export function withLock<T>(lock: string, fn: () => T, waitMs = LOCK_WAIT_MS): T {
   const token = lockToken();
   const starts = new Map<number, string | null>();
-  const startOf = (pid: number): string | null => {
-    const start = starts.get(pid) ?? processStart(pid);
+  const startOf: StartOf = (pid) => {
+    const start = starts.get(pid) ?? startNow(pid);
     starts.set(pid, start);
     return start;
   };
@@ -264,11 +286,8 @@ export function withLock<T>(lock: string, fn: () => T, waitMs = LOCK_WAIT_MS): T
       writeFileSync(join(lock, "owner"), token);
       break;
     } catch {
-      if (abandoned(lock, startOf)) {
-        rmSync(lock, { recursive: true, force: true });
-        continue;
-      }
-      if (Date.now() > deadline) throw new Error(`couldn't lock ${lock}: ${whoHolds(lock)}`);
+      if (abandoned(lock, startOf) && takeOver(lock, startOf)) continue;
+      if (Date.now() > deadline) throw new Error(`couldn't lock ${lock}: ${whoHolds(lock, startNow)}`);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
     }
   }

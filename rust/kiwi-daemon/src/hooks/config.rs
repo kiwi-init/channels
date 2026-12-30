@@ -3,7 +3,7 @@
 //! over each other. Seats are kept as plain JSON objects, so fields this port doesn't know
 //! survive a rewrite.
 
-use super::procs::{Procs, System, start_now};
+use super::procs::{Procs, System, ended, start_now};
 use crate::lock::Alive;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -74,7 +74,6 @@ fn owner(lock: &Path) -> Option<Owner> {
     })
 }
 
-/// Whose process numbers these are: a container has its own.
 fn pid_space() -> Option<String> {
     if cfg!(target_os = "linux") {
         let link = std::fs::read_link("/proc/self/ns/pid").ok()?;
@@ -82,7 +81,6 @@ fn pid_space() -> Option<String> {
         let id: String = link.to_string_lossy().chars().filter(digits).collect();
         return Some(id).filter(|id| !id.is_empty());
     }
-    // process.platform's names, which the TypeScript command notes.
     Some(if cfg!(windows) { "win32" } else { "darwin" }.into())
 }
 
@@ -129,6 +127,31 @@ fn abandoned(
     }
 }
 
+fn start_if_running(pid: u32) -> Option<String> {
+    (!ended(pid)).then(|| start_now(pid)).flatten()
+}
+
+fn take_over(lock: &Path, start_of: impl FnMut(u32) -> Option<String>) -> bool {
+    let mut turn = lock.as_os_str().to_owned();
+    turn.push(".taking");
+    let turn = PathBuf::from(turn);
+    if std::fs::create_dir(&turn).is_err() {
+        let made = std::fs::metadata(&turn).and_then(|m| m.modified());
+        let apart = made.map(|m| match SystemTime::now().duration_since(m) {
+            Ok(before) => before,
+            Err(after) => after.duration(),
+        });
+        if apart.is_ok_and(|d| d.as_millis() > LOCK_STALE_MS) {
+            let _ = std::fs::remove_dir_all(&turn);
+        }
+        return false;
+    }
+    let gone = abandoned(lock, SystemTime::now(), crate::lock::alive, start_of)
+        && std::fs::remove_dir_all(lock).is_ok();
+    let _ = std::fs::remove_dir_all(&turn);
+    gone
+}
+
 fn who_holds(lock: &Path) -> String {
     let Some(o) = owner(lock) else {
         return "if no kiwi is running, delete it".into();
@@ -142,6 +165,9 @@ fn who_holds(lock: &Path) -> String {
         return format!(
             "a process in another container or system has held it for {since}. Try again: after 30 s it is free"
         );
+    }
+    if o.start.is_none() || start_if_running(o.pid) != o.start {
+        return format!("process {} has held it for {since}", o.pid);
     }
     let name = System.info(o.pid).map(|p| format!(" ({})", p.name));
     format!(
@@ -197,7 +223,6 @@ fn ours(lock: &Path, token: &str) -> bool {
     owner(lock).is_some_and(|o| o.token == token)
 }
 
-/// An error when another command took a lock over that this one still counts on.
 pub fn last_look() -> Result<(), String> {
     TAKEN.with_borrow(|all| {
         let Some(lost) = all.iter().find(|t| !ours(&t.lock, &t.token)) else {
@@ -214,15 +239,12 @@ pub fn last_look() -> Result<(), String> {
     })
 }
 
-/// The last look before `path`, a key file, is written or removed for good.
-pub fn about_to_change(path: &Path) -> Result<(), String> {
-    last_look()?;
+pub fn changed(what: impl std::fmt::Display) {
     TAKEN.with_borrow_mut(|all| {
         if let Some(t) = all.last_mut() {
-            t.changed.push(path.display().to_string());
+            t.changed.push(what.to_string());
         }
     });
-    Ok(())
 }
 
 /// Run `f` holding `lock` (a folder, as TS withLock makes it).
@@ -235,10 +257,13 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
             let _ = std::fs::write(lock.join("owner"), &token);
             break;
         }
-        if abandoned(lock, SystemTime::now(), crate::lock::alive, |pid| {
-            starts.entry(pid).or_insert_with(|| start_now(pid)).clone()
-        }) {
-            let _ = std::fs::remove_dir_all(lock);
+        let mut start_of = |pid| {
+            let start = starts.entry(pid).or_insert_with(|| start_if_running(pid));
+            start.clone()
+        };
+        if abandoned(lock, SystemTime::now(), crate::lock::alive, &mut start_of)
+            && take_over(lock, start_of)
+        {
             continue;
         }
         if std::time::Instant::now() > deadline {
@@ -406,6 +431,74 @@ mod tests {
     }
 
     #[test]
+    fn one_command_at_a_time_takes_an_abandoned_lock_over() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        let turn = home.path().join("config.lock.taking");
+        std::fs::create_dir(&lock).unwrap();
+        std::fs::write(lock.join("owner"), token()).unwrap();
+        assert!(!take_over(&lock, start_if_running));
+        assert!(lock.join("owner").exists() && !turn.exists());
+        std::fs::write(lock.join("owner"), "999999999:x").unwrap();
+        std::fs::create_dir(&turn).unwrap();
+        assert!(!take_over(&lock, start_if_running));
+        assert!(lock.exists() && turn.exists());
+        #[cfg(unix)]
+        {
+            let old = SystemTime::now() - Duration::from_secs(3_600);
+            let opened = std::fs::File::open(&turn).unwrap();
+            opened.set_modified(old).unwrap();
+            assert_eq!(with_lock(&lock, || 7).unwrap(), 7);
+            assert!(!lock.exists() && !turn.exists());
+        }
+    }
+
+    #[test]
+    fn commands_that_find_the_same_abandoned_lock_run_one_after_the_other() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        std::fs::write(lock.join("owner"), "999999999:x").unwrap();
+        let inside = std::sync::atomic::AtomicUsize::new(0);
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    start.wait();
+                    with_lock(&lock, || {
+                        use std::sync::atomic::Ordering::SeqCst;
+                        assert_eq!(inside.fetch_add(1, SeqCst), 0);
+                        std::thread::sleep(Duration::from_millis(10));
+                        inside.fetch_sub(1, SeqCst);
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        assert!(!lock.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_that_ended_but_was_never_cleared_away_holds_no_lock() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        while !ended(pid) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        let start = start_now(pid).unwrap();
+        std::fs::write(lock.join("owner"), format!("{pid}:x:{start}")).unwrap();
+        let old = SystemTime::now() + Duration::from_secs(3_600);
+        let alive = crate::lock::alive;
+        assert!(abandoned(&lock, old, alive, start_if_running));
+        assert!(!who_holds(&lock).contains("ends"));
+        child.wait().unwrap();
+    }
+
+    #[test]
     fn a_lock_whose_owner_nobody_can_ask_about_waits_until_it_is_stale() {
         let home = tempfile::tempdir().unwrap();
         let lock = home.path().join("config.lock");
@@ -469,25 +562,24 @@ mod tests {
             std::fs::write(lock.join("owner"), "4242:another").unwrap();
             std::fs::write(config_path(h), theirs.to_string()).unwrap();
         };
-        let (first, second) = (h.join("first.json"), h.join("second.json"));
-        for changed in [false, true] {
+        let first = h.join("first.json");
+        for gone in [false, true] {
             let _ = std::fs::remove_dir_all(&lock);
             let said = update(h, |cfg| {
                 cfg.insert("mine".into(), json!(1));
-                if changed {
-                    about_to_change(&first).unwrap();
+                if gone {
+                    changed(first.display());
                 }
                 taken_over();
-                assert!(about_to_change(&second).is_err());
+                assert!(last_look().is_err());
             })
             .unwrap_err();
             assert!(said.contains("config.json was not saved"), "{said}");
-            assert_eq!(said.contains("first.json"), changed, "{said}");
-            assert!(!said.contains("second.json"), "{said}");
+            assert_eq!(said.contains("first.json"), gone, "{said}");
             assert_eq!(Value::Object(load(h).unwrap()), theirs);
             assert!(lock.join("owner").exists());
         }
-        about_to_change(&second).unwrap();
+        last_look().unwrap();
     }
 
     #[test]

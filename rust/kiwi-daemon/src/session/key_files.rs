@@ -2,7 +2,7 @@
 //! (src/config/identities.ts). Reads are elsewhere too.
 
 use super::people::{Held, SeatKey, held_at, held_at_dir, held_in};
-use crate::hooks::config::{Config, about_to_change, last_look};
+use crate::hooks::config::{Config, changed, last_look};
 use crate::keys::safe;
 use kiwi_proto::Identity;
 use serde_json::Value;
@@ -199,6 +199,7 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(),
                 copy.display()
             )
         })?;
+        changed(copy.display());
         if !held_at(&copy).is_some_and(|k| k.name == free && same_key(&k.key, key)) {
             return Err(format!(
                 "the copy of {name}'s key in {} isn't the same key, so {SO}",
@@ -297,10 +298,11 @@ fn change(
         keep_copies(home, cfg, room, held)?;
     }
     if next.is_some() || held.is_some() {
-        about_to_change(path)?;
+        last_look()?;
     }
     if let Some(id) = next {
         write(path, id).map_err(|e| format!("couldn't save {name}'s key: {e}"))?;
+        changed(path.display());
         let id = serde_json::to_value(id).map_err(|e| e.to_string())?;
         if !held_at(path).is_some_and(|k| same_key(&k.key, &id)) {
             return Err(format!(
@@ -310,6 +312,7 @@ fn change(
         }
     } else if held.is_some() {
         remove(path).map_err(|e| format!("{e}, so {SO}"))?;
+        changed(path.display());
     }
     Ok(held.is_some())
 }
@@ -362,8 +365,9 @@ pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), Strin
         keep_copies(home, cfg, room, k)?;
     }
     for k in &checked {
-        about_to_change(&k.path)?;
+        last_look()?;
         remove(&k.path)?;
+        changed(k.path.display());
     }
     let _ = std::fs::remove_dir(identity_dir(home, room));
     Ok(())

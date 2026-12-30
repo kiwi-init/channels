@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
-import { aboutToChange, lastLook, lockedConfig, type Config } from "./file.ts";
+import { changing, lastLook, lockedConfig, type Config } from "./file.ts";
 import { home, safe, writePrivate } from "./paths.ts";
 
 const nobody: ReadonlySet<string> = new Set();
@@ -89,7 +89,7 @@ function keepCopies(cfg: Config, { name, pk: mine, key }: Held, from: string): v
     lastLook();
     try {
       for (let n = 2; isThere(copy); n++) copy = keyPath((free = `${name.slice(0, 28)}-${n}`), roomId);
-      writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n");
+      changing(copy, () => writePrivate(copy, JSON.stringify({ ...key, name: free }, null, 2) + "\n"));
     } catch (cause) {
       throw new Error(`couldn't copy ${name}'s key for the channel it owns to ${copy}, so nothing was changed`, { cause });
     }
@@ -125,12 +125,11 @@ function changeKey(name: string, roomId: string, was: string | null, next: Ident
   const kept = held && next?.pk === held.pk ? part(held.key, "xsk") : "";
   if (kept && kept !== next?.xsk) throw new Error(`another command changed ${name}'s key in this channel meanwhile, so nothing was changed: try again`);
   if (held && cfg) keepCopies(cfg, held, roomId);
-  if (next || held) aboutToChange(path);
   if (next) {
-    writePrivate(path, JSON.stringify(next, null, 2) + "\n");
+    changing(path, () => writePrivate(path, JSON.stringify(next, null, 2) + "\n"));
     const saved = heldAt(path);
     if (!saved || !sameKey(saved.key, next)) throw new Error(`${path} doesn't hold the key that was just written there`);
-  } else if (held) rmSync(path);
+  } else if (held) changing(path, () => rmSync(path));
   return held !== null;
 }
 
@@ -153,10 +152,7 @@ export function dropRoomKeys(cfg: Config, roomId: string, closed?: string): void
     return holds(name, { roomId, pk }, owners) ?? [];
   });
   for (const k of checked) keepCopies(cfg, k, roomId);
-  for (const k of checked) {
-    aboutToChange(k.path);
-    rmSync(k.path);
-  }
+  for (const { path } of checked) changing(path, () => rmSync(path));
   try {
     rmdirSync(identityDir(roomId));
   } catch {

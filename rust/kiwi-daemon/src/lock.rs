@@ -366,7 +366,7 @@ fn gone(pid: u32) -> bool {
     alive(pid) == Alive::Gone || zombie(pid)
 }
 
-fn zombie(pid: u32) -> bool {
+pub fn zombie(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
         .and_then(|stat| {

@@ -4,8 +4,10 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, updateConfig, withLock } from "../src/config/file.ts";
+import { changing, loadConfig, updateConfig, withLock } from "../src/config/file.ts";
 import { dropKey, identityDir } from "../src/config/identities.ts";
+import { cursorPath } from "../src/config/cursors.ts";
+import { dropChannel } from "../src/config/wipe.ts";
 import { processStart } from "../src/pid.ts";
 
 function scratch(): { dir: string; lock: string } {
@@ -52,7 +54,7 @@ test("a lock a live process holds is waited for, not stolen", () => {
   try {
     mkdirSync(lock);
     writeFileSync(join(lock, "owner"), `${holder.pid}:holding`);
-    expect(() => withLock(lock, () => "ran", 300)).toThrow("couldn't lock");
+    expect(() => withLock(lock, () => "ran", 300)).toThrow(new RegExp(`couldn't lock .*: process ${holder.pid} has held it for \\d+ s$`));
     expect(readFileSync(join(lock, "owner"), "utf8")).toBe(`${holder.pid}:holding`);
   } finally {
     holder.kill();
@@ -86,6 +88,67 @@ test("an old lock is trusted only while its process is the one that took it", ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")("a process that ended but was never cleared away holds no lock", async () => {
+  const { dir, lock } = scratch();
+  const parent = spawnOwned(["sh", "-c", "sleep 0.2 & echo $!; exec sleep 30"], { stdout: "pipe" });
+  try {
+    const { value } = await parent.stdout.getReader().read();
+    const pid = Number(new TextDecoder().decode(value));
+    while (!stateOf(pid).trim().startsWith("Z")) await Bun.sleep(20);
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${pid}:holding:${processStart(pid)}`);
+    utimesSync(lock, hourAgo, hourAgo);
+    expect(withLock(lock, () => "ran", 300)).toBe("ran");
+  } finally {
+    parent.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one command at a time takes an abandoned lock over, and one that died doing it blocks nobody for good", () => {
+  const { dir, lock } = scratch();
+  const turn = `${lock}.taking`;
+  try {
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${DEAD_PID}:left-behind`);
+    mkdirSync(turn);
+    expect(() => withLock(lock, () => "ran", 200)).toThrow("couldn't lock");
+    expect([existsSync(lock), existsSync(turn)]).toEqual([true, true]);
+    utimesSync(turn, hourAgo, hourAgo);
+    expect(withLock(lock, () => "ran", 300)).toBe("ran");
+    expect([existsSync(lock), existsSync(turn)]).toEqual([false, false]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("commands that find the same abandoned lock at once change the file one after the other", async () => {
+  const { dir, lock } = scratch();
+  const count = join(dir, "count");
+  const go = join(dir, "go");
+  const script = `
+    import { existsSync, readFileSync, writeFileSync } from "node:fs";
+    import { withLock } from ${JSON.stringify(join(import.meta.dir, "../src/config/file.ts"))};
+    while (!existsSync(${JSON.stringify(go)})) Bun.sleepSync(1);
+    withLock(${JSON.stringify(lock)}, () => {
+      const n = Number(readFileSync(${JSON.stringify(count)}, "utf8"));
+      Bun.sleepSync(20);
+      writeFileSync(${JSON.stringify(count)}, String(n + 1));
+    });`;
+  try {
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${DEAD_PID}:left-behind`);
+    writeFileSync(count, "0");
+    const all = Array.from({ length: 6 }, () => spawnOwned([process.execPath, "-e", script], { stdout: "ignore", stderr: "inherit" }));
+    writeFileSync(go, "");
+    expect(await Promise.all(all.map((p) => p.exited))).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(readFileSync(count, "utf8")).toBe("6");
+    expect(existsSync(lock)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("a lock notes when this process started", () => {
   const { dir, lock } = scratch();
@@ -141,6 +204,47 @@ test("a command that was paused can't overwrite what another one saved, and says
     rmSync(lock, { recursive: true, force: true });
     expect(() => updateConfig(takenOver)).toThrow(/try again$/);
     expect(loadConfig()).toEqual(theirs);
+  }));
+
+test("a removal whose lock was taken over leaves the rest of the channel, and says what is gone", () =>
+  inHome((home) => {
+    const key = join(identityDir("r1"), "ash.json");
+    const other = join(identityDir("r2"), "ash.json");
+    const cursor = cursorPath("one", "ash");
+    mkdirSync(identityDir("r1"), { recursive: true });
+    mkdirSync(join(cursor, ".."), { recursive: true });
+    writeFileSync(key, JSON.stringify({ name: "ash", pk: "ash-pk", sk: "ash-sk" }));
+    writeFileSync(cursor, "1");
+    const entry = (roomId: string, ownerPk: string) => ({ roomId, ownerPk, relay: "http://127.0.0.1:1", code: "c", readKey: "k" });
+    writeFileSync(join(home, "config.json"), JSON.stringify({ channels: { one: entry("r1", "boss"), two: entry("r2", "ash-pk") } }));
+    let said = "";
+    try {
+      updateConfig((cfg) => {
+        Object.defineProperty(cfg, "default", {
+          configurable: true,
+          get: () => void writeFileSync(join(home, "config.lock", "owner"), `${process.pid}:someone-else`),
+        });
+        dropChannel(cfg, "one", "r1");
+      });
+    } catch (err) {
+      said = String(err);
+    }
+    expect(said).toEndWith(`Already changed before that: ${other}, ${key}`);
+    expect([existsSync(key), existsSync(other), existsSync(cursor)]).toEqual([false, true, true]);
+    expect(Object.keys(loadConfig().channels)).toEqual(["one", "two"]);
+  }));
+
+test("a change that failed is not reported as made", () =>
+  inHome((home) => {
+    const fail = () => {
+      throw new Error("disk");
+    };
+    expect(() =>
+      updateConfig(() => {
+        expect(() => changing("a key", fail)).toThrow("disk");
+        writeFileSync(join(home, "config.lock", "owner"), `${process.pid}:someone-else`);
+      }),
+    ).toThrow(/try again$/);
   }));
 
 test.skipIf(process.platform === "win32")(
