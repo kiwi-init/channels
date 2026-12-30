@@ -86,6 +86,7 @@ export default {
   "v2.new.folder": "폴더",
   "v2.new.folder.whole": "홈 폴더나 디스크 전체라서 에이전트가 작업할 수 없어요. 프로젝트 폴더를 고르세요.",
   "v2.people.earlier": "이전 대화 ({count})",
+  "v2.people.others": "다른 사람끼리의 다이렉트 메시지 ({count})",
   "v2.people.access.reads": "읽기만",
   "v2.people.access.member": "멤버",
   "v2.people.access.trusted": "신뢰",
