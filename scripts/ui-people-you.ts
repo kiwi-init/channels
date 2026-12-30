@@ -41,16 +41,16 @@ try {
   await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
   const earlier = people.getByRole("button", { name: /^Earlier/ });
   await earlier.click();
-  const rooms = people.locator(".v2-rail-row", { hasText: /^#/ });
-  await rooms.first().waitFor();
-  const roomName = (await rooms.first().locator(".v2-rail-name").innerText()).trim();
-  await rooms.first().click();
+  await people.locator(".v2-rail-row", { hasText: "#launch-plan" }).click();
   await page
-    .locator(".v2-bar .v2-crumb-title", { hasText: roomName.slice(1) })
+    .locator(".v2-main article.msg", { hasText: "Press list for Friday" })
     .waitFor({ timeout: 5000 })
     .catch(() => {});
   const title = await page.locator(".v2-bar .v2-crumb-title").innerText();
-  expect(title.includes(roomName.slice(1)) && (await page.locator(".v2-main article.msg").count()) > 0, `a room with news opens from Earlier, under People (${roomName}: ${title})`);
+  expect(
+    title.includes("launch-plan") && (await page.locator(".v2-main article.msg", { hasText: "Press list for Friday" }).count()) === 1,
+    `a room with news opens from Earlier, under People, with its messages (${title})`,
+  );
 } finally {
   await browser.close();
   await server.stop(true);

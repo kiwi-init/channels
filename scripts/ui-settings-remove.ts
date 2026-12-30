@@ -56,6 +56,7 @@ async function run(browser: Browser): Promise<string | null> {
       await confirm.waitFor({ timeout: 10_000 });
       if (leave === "Cancel") await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
       else await page.keyboard.press("Escape");
+      await confirm.waitFor({ state: "hidden", timeout: 10_000 });
       bad = await settingsStays(page, `${leave} on the delete-channel confirm`, []);
       if (bad) return bad;
     }
