@@ -538,6 +538,7 @@ export class ChannelStore {
 
   private keepWarm(): void {
     if (this.gone.value) return dropWarm(this.code);
+    if (!this.ready.value) return;
     const state = this.state.value;
     const [messages, roster, guardFloor, roomsFloor, base] = [this.messages.value, this.roster.value, this.guardFloor.value, this.roomsFloor.value, this.base.value];
     keepWarm(

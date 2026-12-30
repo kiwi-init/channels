@@ -130,6 +130,16 @@ describe("words go only when the save has succeeded", () => {
     forgetKeptWords()
   })
 
+  test("cleared instructions stay cleared while part of the history is still missing", () => {
+    const cleared: Draft = { text: "", base: "ship v2" }
+    drafts.keep("garden", "goal", cleared)
+    catchUpOn({ code: "garden", behind: true })
+    expect(drafts.get("garden", "goal")).toBe(cleared)
+    catchUpOn({ code: "garden", goal: "ship v2" })
+    expect(unsaved(drafts.get("garden", "goal"), "ship v2")).toBe(cleared)
+    forgetKeptWords()
+  })
+
   test("a save that ends after the person signed out brings nothing back", async () => {
     drafts.keep("garden", "goal", mine)
     await saveDraft("garden", "goal", mine, async () => {
