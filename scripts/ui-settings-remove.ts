@@ -61,7 +61,9 @@ async function run(browser: Browser): Promise<string | null> {
     }
 
     await sheet(page).getByRole("button", { name: "Back (Esc)" }).click();
-    await page.waitForTimeout(400);
+    await sheet(page)
+      .waitFor({ state: "detached", timeout: 5000 })
+      .catch(() => {});
     const shut = await openDialogs(page);
     return shut.length === 0 ? null : `after the settings' own Close, open dialogs are [${shut.join(", ")}]`;
   } finally {

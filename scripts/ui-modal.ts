@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { chromium, webkit } from "playwright-core";
+import { chromium, webkit, type Locator } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
 import { serveDist } from "./serve-dist.ts";
 
@@ -20,6 +20,22 @@ const expect = (ok: boolean, what: string) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) fails.push(what);
 };
+const gone = async (what: Locator): Promise<boolean> => {
+  await what
+    .first()
+    .waitFor({ state: "detached", timeout: 5000 })
+    .catch(() => {});
+  return (await what.count()) === 0;
+};
+const focusedSoon = async (field: Locator): Promise<boolean> => {
+  const el = await field.elementHandle();
+  await field
+    .page()
+    .waitForFunction((want) => want === document.activeElement, el, { timeout: 5000 })
+    .catch(() => {});
+  return field.evaluate((want) => want === document.activeElement);
+};
+
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
@@ -32,8 +48,7 @@ try {
   await page.getByRole("dialog", { name: "Channel settings" }).waitFor();
   expect((await panel.count()) === 0, "channel settings open over the page, not in the side panel");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
-  expect((await sheets.count()) === 0, "Esc closes them");
+  expect(await gone(sheets), "Esc closes them");
 
   await page.goto(`http://127.0.0.1:${server.port}/?shot=person&v2=1`);
   const profile = page.getByRole("dialog", { name: "Profile of maya" });
@@ -48,16 +63,14 @@ try {
   await page.waitForTimeout(200);
   expect((await modal.count()) === 1, "a press inside it that ends outside, like a text selection, keeps it open");
   await page.mouse.click(8, 400);
-  await page.waitForTimeout(200);
-  expect((await modal.count()) === 0, "a click outside closes it");
+  expect(await gone(modal), "a click outside closes it");
 
   await page.goto(`http://127.0.0.1:${server.port}/?shot=general&v2=1`);
   await page.getByRole("button", { name: "Invite people", exact: true }).first().click();
   await page.getByRole("dialog", { name: "Invite people" }).waitFor();
   const place = await page.locator(".v2-bar-lead").innerText();
   await page.keyboard.press("ControlOrMeta+BracketLeft");
-  await page.waitForTimeout(200);
-  expect((await modal.count()) === 0, "Back closes it");
+  expect(await gone(modal), "Back closes it");
   expect(place.includes("kiwi") && (await page.locator(".v2-bar-lead").innerText()) === place, "and stays where it was");
 
   await page.goto(`http://127.0.0.1:${server.port}/?shot=agent-yours-trusted&v2=1`);
@@ -80,13 +93,11 @@ try {
   await page.waitForTimeout(200);
   expect((await modal.count()) === 1, "a click outside Add an agent keeps it open (#1764)");
   await add.getByRole("button", { name: "Close", exact: true }).click();
-  await page.waitForTimeout(200);
-  expect((await modal.count()) === 0, "its X closes it");
+  expect(await gone(modal), "its X closes it");
   await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent&v2=1`);
   await add.waitFor();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
-  expect((await modal.count()) === 0, "and so does Esc");
+  expect(await gone(modal), "and so does Esc");
 
   for (const personality of [null, "Lead"]) {
     await page.goto(`http://127.0.0.1:${server.port}/?shot=add-agent&v2=1`);
@@ -131,30 +142,26 @@ try {
     expect(odd.length === 0, `and the modal is only ever the size of a command it showed${odd.length ? `: ${odd.join(", ")}px seen, settled sizes ${[...settled].join(", ")}px` : ""}`);
   }
 
-  for (const [shot, name] of [
-    ["new-channel", "New channel"],
-    ["join", "Join a channel"],
+  for (const [shot, name, label] of [
+    ["new-channel", "New channel", "Name"],
+    ["join", "Join a channel", "Invite link or code"],
   ] as const) {
     const dialog = page.getByRole("dialog", { name });
+    const field = dialog.getByRole("textbox", { name: new RegExp(`^${label}`) });
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
     await dialog.waitFor();
-    await page.waitForTimeout(100);
-    expect(
-      await dialog
-        .locator("input")
-        .first()
-        .evaluate((el) => el === document.activeElement),
-      `${name} opens with its field focused`,
-    );
+    expect(await focusedSoon(field), `${name} opens with "${label}" focused`);
     await page.keyboard.type("x");
     await page.mouse.click(8, 400);
     await page.waitForTimeout(200);
-    expect((await dialog.count()) === 1, `a click outside ${name} keeps what was typed`);
+    expect((await dialog.count()) === 1 && (await field.inputValue()) === "x", `a click outside ${name} keeps it open with what was typed`);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+    expect((await dialog.count()) === 0, `its X closes ${name}`);
     await page.goto(`http://127.0.0.1:${server.port}/?shot=${shot}&v2=1`);
     await dialog.waitFor();
     await page.mouse.click(8, 400);
-    await page.waitForTimeout(200);
-    expect((await dialog.count()) === 0, `a click outside ${name} closes it while nothing is typed`);
+    expect(await gone(dialog), `a click outside ${name} closes it while nothing is typed`);
   }
 
   await page.goto(`http://127.0.0.1:${server.port}/?shot=specs&v2=1`);
@@ -166,14 +173,40 @@ try {
   await page.keyboard.type("Posts from the keyboard");
   await page.keyboard.press("Enter");
   await page.keyboard.type("on two lines");
-  await page.waitForTimeout(200);
+  await page.waitForFunction((el) => el instanceof HTMLTextAreaElement && el.value.endsWith("lines"), await words.elementHandle(), { timeout: 5000 }).catch(() => {});
   expect((await words.inputValue()) === "Posts from the keyboard\non two lines", "New spec opens with its field focused, and Enter is a new line");
   await page.keyboard.press("ControlOrMeta+Enter");
   await main
     .getByText("Draft, not marked ready yet")
     .waitFor({ timeout: 5000 })
     .catch(() => {});
-  expect((await spec.count()) === 0 && (await main.innerText()).includes("Draft, not marked ready yet"), "Cmd/Ctrl+Enter posts it and opens it");
+  expect(
+    (await spec.count()) === 0 && (await main.innerText()).startsWith("Posts from the keyboard") && (await main.innerText()).includes("Draft, not marked ready yet"),
+    "Cmd/Ctrl+Enter posts it and opens it",
+  );
+
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=general&v2=0`);
+  await page.getByRole("button", { name: /: channel menu$/ }).click();
+  await page.getByRole("menuitem", { name: "Channel settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Channel settings" });
+  await settings.waitFor();
+  await settings.getByRole("button", { name: "Rooms", exact: true }).click();
+  await settings.getByText("launch-plan", { exact: true }).waitFor();
+  expect((await settings.getByText("launch-plan", { exact: true }).count()) === 1, "in the old look, the settings' Rooms section lists the rooms");
+  expect((await settings.getByText("you, maya, atlas").count()) === 1, "and a members-only room shows who's in on one line");
+  const newRoom = page.getByRole("dialog", { name: "New room" });
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=new-room&v2=0`);
+  await newRoom.waitFor();
+  expect(await focusedSoon(newRoom.getByRole("textbox", { name: "Room name" })), "in the old look, New room opens with its field focused");
+  expect((await newRoom.getByRole("button", { name: "Cancel", exact: true }).count()) === 1, "New room has a Cancel");
+  await page.keyboard.type("x");
+  await page.mouse.click(8, 400);
+  await page.waitForTimeout(200);
+  expect((await newRoom.count()) === 1, "a click outside New room keeps what was typed");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=new-room&v2=0`);
+  await newRoom.waitFor();
+  await page.mouse.click(8, 400);
+  expect(await gone(newRoom), "a click outside New room closes it while nothing is typed");
 } finally {
   await browser.close();
   await server.stop(true);

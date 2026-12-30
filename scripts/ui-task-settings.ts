@@ -41,6 +41,7 @@ async function change(page: Page, time: string, landing: string, where: string):
   await slider.press("Home");
   for (let i = 0; i < 12 && (await quiet(page).innerText()) !== time; i++) await slider.press("ArrowRight");
   await page.getByRole("combobox", { name: LANDING }).selectOption(landing);
+  await page.locator(".held-strip").waitFor({ timeout: 5_000 });
   await page.locator(".held-strip").waitFor({ state: "detached", timeout: 15_000 });
   const back = await readBack(page);
   expect(back.quiet === time, `${where}: quiet time saved as ${time} reads back as ${back.quiet}`);
@@ -57,7 +58,14 @@ async function channel(shot: string, connected: boolean): Promise<void> {
   await page.getByLabel("Add a repo", { exact: true }).waitFor();
   const repos = (await page.getByRole("dialog", { name: "Channel settings" }).locator(".ctl-label").allTextContents()).filter((label) => /^[\w.-]+\/[\w.-]+$/.test(label.trim()));
   expect(repos.length > 0 === connected, `${where}: the channel has ${repos.length} connected repos`);
-  expect((await quiet(page).count()) === 0, `${where}: the GitHub tab no longer shows quiet time`);
+  expect(
+    (await quiet(page).count()) === 0 &&
+      (await page
+        .getByRole("dialog", { name: "Channel settings" })
+        .getByText(/^Quiet time/)
+        .count()) === 0,
+    `${where}: the GitHub tab no longer shows quiet time`,
+  );
   expect((await page.getByRole("combobox", { name: LANDING }).count()) === 0, `${where}: the GitHub tab no longer shows tasks land on`);
   await change(page, "45 min", "merge", where);
   await change(page, "1 h", "release:tag", where);

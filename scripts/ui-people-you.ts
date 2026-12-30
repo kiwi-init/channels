@@ -35,16 +35,22 @@ try {
   expect(names.length > 1, "the other people are still listed after you");
   if (shot) await page.locator(".v2-rail").screenshot({ path: shot });
   await first.click();
-  const profile = page.locator("dialog[open]");
+  const profile = page.getByRole("dialog", { name: `Profile of ${names[0]}` });
   await profile.waitFor({ timeout: 3000 }).catch(() => {});
-  expect(await profile.isVisible(), "clicking your row opens your profile");
-  expect(
-    await profile
-      .getByText(names[0] ?? "", { exact: false })
-      .first()
-      .isVisible(),
-    `the profile is yours (${names[0]})`,
-  );
+  expect(await profile.isVisible(), "clicking your row opens your own profile");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  const earlier = people.getByRole("button", { name: /^Earlier/ });
+  await earlier.click();
+  const rooms = people.locator(".v2-rail-row", { hasText: /^#/ });
+  await rooms.first().waitFor();
+  const roomName = (await rooms.first().locator(".v2-rail-name").innerText()).trim();
+  await rooms.first().click();
+  await page
+    .locator(".v2-bar .v2-crumb-title", { hasText: roomName.slice(1) })
+    .waitFor({ timeout: 5000 })
+    .catch(() => {});
+  const title = await page.locator(".v2-bar .v2-crumb-title").innerText();
+  expect(title.includes(roomName.slice(1)) && (await page.locator(".v2-main article.msg").count()) > 0, `a room with news opens from Earlier, under People (${roomName}: ${title})`);
 } finally {
   await browser.close();
   await server.stop(true);
