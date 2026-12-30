@@ -944,6 +944,12 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
             .await
             .map_err(|e| fail(e.text()))?;
         let re = opts.re.as_ref().and_then(|r| r.first().copied());
+        let first_to = opts.to.as_ref().and_then(|t| t.first());
+        let direct_to = opts.direct.as_ref().or(first_to.filter(|_| opts.dm));
+        notes.extend(kiwi_core::state::places::open_direct(
+            &view.state,
+            direct_to.map(String::as_str),
+        ));
         // messages.ts notes: a long line in #general is told so.
         let general = opts.task.is_none()
             && !opts.dm

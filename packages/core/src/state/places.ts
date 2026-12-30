@@ -3,6 +3,7 @@ import { mentionsOf } from "../changes.ts";
 import { GENERAL_ROOM, ignored, type Trust } from "../protocol.ts";
 import { packAuthors, unpackAuthors, type Authors } from "./authors.ts";
 import { rootOf } from "../room-rules.ts";
+import { isPerson } from "./people.ts";
 import { taskId } from "./tasks.ts";
 import type { ChannelState, Place, PlaceSummary, Task } from "./types.ts";
 
@@ -228,6 +229,11 @@ const GENERAL_CHARS = 600;
 export function inGeneral(state: Pick<ChannelState, "placeOf" | "roomOf">, seq: number): boolean {
   return placeKey(state.placeOf.get(seq) ?? MAIN) === placeKey(MAIN) && (state.roomOf.get(seq) ?? GENERAL_ROOM) === GENERAL_ROOM;
 }
+
+export const openDirect = (state: Pick<ChannelState, "members">, to: string | undefined): string | null => {
+  const m = to === undefined ? undefined : state.members.get(to);
+  return m && isPerson(m) ? "Everyone in the channel can read this." : null;
+};
 
 export function longForGeneral(state: Pick<ChannelState, "tasks" | "members">, me: string, body: string): string | null {
   if (state.members.get(me)?.kind === "human") return null;

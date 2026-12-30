@@ -49,7 +49,7 @@ export {
   sponsorsAgent,
   trustedOf,
 } from "./state/people.ts";
-export { chooseThread, dmPlace, inGeneral, longForGeneral, MAIN, notDirect, placeFromKey, placeKey, repliedAt, tasksAwaitingPeople, threadMembers, wentTo } from "./state/places.ts";
+export { chooseThread, dmPlace, inGeneral, longForGeneral, MAIN, notDirect, openDirect, placeFromKey, placeKey, repliedAt, tasksAwaitingPeople, threadMembers, wentTo } from "./state/places.ts";
 export { githubNews, issueOf, prChecks, prKey, releaseOf, rulesOf, type GithubPr, type GithubRelease, type GithubRules, type GithubState } from "./state/github.ts";
 export { outsideRepos, reposOf } from "./state/repos.ts";
 export { checkPassed } from "./state/checks.ts";

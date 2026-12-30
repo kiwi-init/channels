@@ -152,6 +152,14 @@ describe("agents in threads", () => {
     await ok(dev, "task", "start", task);
     const inTask = seqOf(await ok(dev, "send", "found it"));
     const aside = seqOf(await ok(dev, "send", "--dm", "dev2", "between us"));
+    const openToAll = "Everyone in the channel can read this.";
+    for (const way of [
+      ["--dm", "human"],
+      ["--to", "@human"],
+    ])
+      expect(await ok(dev, "send", ...way, "a word with you")).toContain(openToAll);
+    expect(await ok(dev, "send", "--dm", "dev2", "between us again")).not.toContain(openToAll);
+    expect(await ok(dev, "send", "--main", "back to work")).not.toContain(openToAll);
     await ok(dev2, "listen", "--now");
 
     for (const [at, where] of [

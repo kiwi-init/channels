@@ -78,6 +78,10 @@ struct Dock: View {
     @State private var sent: (text: String, at: Date)?
 
     private var here: PlaceView? { room.placeView(spot.place) }
+    private var readByAll: Bool {
+        guard let other = here.flatMap({ room.other(in: $0) }) ?? room.dmWith(spot.place), let member = room.member(other) else { return false }
+        return !member.isAgent || member.owner
+    }
     private var hasText: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var canSend: Bool { !sending && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
@@ -104,6 +108,9 @@ struct Dock: View {
                 bar("hand.raised.fill", Tone.decide, room.display(answering.from), answering.plain) { self.answering = nil }
             } else if let replyTo {
                 bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.plain) { self.replyTo = nil }
+            }
+            if readByAll {
+                Text("Everyone in the channel can read this").type(.meta).foregroundStyle(Tone.ink2).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 plus

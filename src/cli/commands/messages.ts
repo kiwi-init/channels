@@ -44,6 +44,7 @@ import {
   inGeneral,
   longForGeneral,
   notDirect,
+  openDirect,
   parseTaskId,
   repliedAt,
   taskId,
@@ -174,7 +175,9 @@ export const messageCommands: Record<string, Command> = {
         const general = chosen.task === undefined && !chosen.dm && (!room || room.toLowerCase() === "general") && (re.length === 0 || inGeneral(state, re[0]!));
         const replyTo = re.length ? yield* s.authorOf(re[0]!, messages, state) : undefined;
         const offDuty = offDutyHint(state, [...(to ?? []), ...(dm ? [dm] : []), ...(replyTo && replyTo !== s.me ? [replyTo] : []), ...mentionsOf(body)]);
-        const notes = [general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter((n) => n !== null);
+        const notes = [openDirect(state, direct ?? (chosen.dm ? to?.[0] : undefined)), general ? longForGeneral(state, s.me, body) : null, bareHandleNote(state, body), offDuty].filter(
+          (n) => n !== null,
+        );
         const thread = re.length ? undefined : chosen.task;
         if (doc) {
           const seq = yield* s.sendToDoc(body, doc, {
