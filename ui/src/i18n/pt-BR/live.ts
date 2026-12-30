@@ -255,7 +255,6 @@ export default {
   "live.rare.spec.empty": "uma especificação precisa de texto",
   "live.rare.spec.too.long": "uma especificação tem no máximo {max} caracteres",
   "live.rare.spec.changed": "a especificação mudou enquanto você lia: leia de novo e depois aprove",
-  "live.rare.review.changed": "{id} mudou ou foi encerrada depois que você viu: olhe de novo",
   "live.rare.approved": "Aprovado: começa quando um agente estiver livre",
   "live.rare.say.missing": "diga o que falta, para os agentes saberem o que corrigir",
   "live.rare.accepted": "Aceito",
