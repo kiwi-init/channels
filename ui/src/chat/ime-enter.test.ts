@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 
+import { composing } from "~/chat/send-keys"
+
 const SRC = join(import.meta.dir, "..")
 const LOOK_BACK = 25
 // Not typed text: a ProseMirror menu (the editor holds keys while composing) and a focused link that Enter opens.
@@ -26,4 +28,19 @@ test("Enter that confirms a Japanese, Korean or Chinese word never also commits 
     })
   }
   expect(unguarded).toEqual([])
+})
+
+test("composing sees both the browser flag and the legacy 229 keyCode", () => {
+  const key = (isComposing: boolean, keyCode: number) => ({ key: "Enter", shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, keyCode, nativeEvent: { isComposing } })
+  expect(composing(key(true, 13))).toBe(true)
+  expect(composing(key(false, 229))).toBe(true)
+  expect(composing(key(false, 13))).toBe(false)
+})
+
+test("every typing surface uses the shared composing guard", () => {
+  for (const name of ["chat/changes.tsx", "chat/search-box.tsx", "chat/question-card.tsx", "v2/specs-page.tsx", "specs/doc.tsx"]) {
+    const source = readFileSync(join(SRC, name), "utf8")
+    expect(source).toContain("composing(e)")
+    expect(source).not.toContain("nativeEvent.isComposing")
+  }
 })

@@ -1,3 +1,4 @@
+import "~/i18n/en/chat-later"
 import "~/i18n/en/v2"
 import "~/styles/v2.css"
 
@@ -803,7 +804,22 @@ function AgentChat({ channel, jump, person, where, also, keep, deck, placeholder
   return (
     <Canvas>
       <AgentSession key={`${channel.code}:${person.name}`} channel={channel} person={person} name={shown(person)} said={said}>
-        <Conversation channel={channel} jump={jump} keep={keep} also={also} quiet flat gap={AgentGap} deck={deck} placeholder={placeholder} />
+        <Conversation
+          channel={channel}
+          jump={jump}
+          keep={keep}
+          also={also}
+          quiet
+          flat
+          gap={AgentGap}
+          deck={(draft) => (
+            <>
+              {deck?.(draft)}
+              <p className="v2-readers">{t("chat.feed.notes.dm.everyone", { name: nickname(channel, person.name) })}</p>
+            </>
+          )}
+          placeholder={placeholder}
+        />
       </AgentSession>
     </Canvas>
   )
@@ -890,7 +906,7 @@ function dmAgent(channel: Channel, nav: Pick<Nav, "tab" | "where">): Person | un
   return nav.tab === "chat" ? agentAt(channel, nav.where) : undefined
 }
 
-function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
+export function OtherAgent({ channel, person, where, jump }: { channel: Channel; person: Person; where: Where; jump: Jump | null }) {
   const people = channel.people
   const seen = channel.directs.find((d) => d.with === person.name)?.asideSeen
   const general = channel.rooms.find((r) => r.id === GENERAL.room)?.seen

@@ -1,3 +1,5 @@
+import { MAX_PENDING_LINKS } from "./deep-links.ts";
+
 interface StartWindow {
   alive(): boolean;
   create(): void;
@@ -5,14 +7,16 @@ interface StartWindow {
   openLink(url: string): void;
 }
 
-type Phase = { kind: "starting"; links: readonly string[] } | { kind: "started" };
-
 export function windowStart(w: StartWindow): { open(link?: string): void; started(link?: string): void } {
-  let phase: Phase = { kind: "starting", links: [] };
+  let starting = true;
+  const links: string[] = [];
   return {
     open: (link) => {
-      if (phase.kind === "starting") {
-        if (link) phase = { kind: "starting", links: [...phase.links, link] };
+      if (starting) {
+        if (link) {
+          if (links.length === MAX_PENDING_LINKS) links.shift();
+          links.push(link);
+        }
         return;
       }
       if (link) w.openLink(link);
@@ -20,11 +24,11 @@ export function windowStart(w: StartWindow): { open(link?: string): void; starte
       else w.create();
     },
     started: (link) => {
-      if (phase.kind === "started") return;
-      const links = link ? [link, ...phase.links] : phase.links;
-      phase = { kind: "started" };
+      if (!starting) return;
+      starting = false;
       w.create();
-      for (const url of links) w.openLink(url);
+      if (link) w.openLink(link);
+      for (const url of links.splice(0)) w.openLink(url);
     },
   };
 }

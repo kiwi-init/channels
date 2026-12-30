@@ -94,6 +94,7 @@ export function stopAt(x: number, left: number, width: number, stops: number): n
 
 function EffortSlider({ label, value, options, onChange }: { label: string; value: string; options: readonly Choice[]; onChange: (id: string) => void }) {
   const track = useRef<HTMLDivElement>(null)
+  const held = useRef<number | null>(null)
   const [drag, setDrag] = useState<number | null>(null)
   const at = options.findIndex((o) => o.id === value)
   const shown = drag ?? at
@@ -103,16 +104,27 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
     return r ? stopAt(e.clientX, r.left, r.width, options.length) : Math.max(0, at)
   }
   const reach = (i: number) => {
-    if (i === shown) return
+    if (i === (held.current ?? at)) return
     haptic(i === 0 || i === last ? "levelChange" : "alignment")
+    held.current = i
     setDrag(i)
   }
   const commit = (i: number) => {
+    held.current = null
     setDrag(null)
     const id = options[i]?.id
     if (id === undefined || i === at) return
     haptic("generic")
     onChange(id)
+  }
+  const finish = () => {
+    const i = held.current
+    if (i === null) return
+    commit(i)
+  }
+  const cancel = () => {
+    held.current = null
+    setDrag(null)
   }
   return (
     <div className="v2-effort">
@@ -132,13 +144,15 @@ function EffortSlider({ label, value, options, onChange }: { label: string; valu
           holdStill(e)
           const i = stop(e)
           if (i !== shown) haptic("alignment")
+          held.current = i
           setDrag(i)
         }}
         onPointerMove={(e) => {
-          if (drag !== null) reach(stop(e))
+          if (held.current !== null) reach(stop(e))
         }}
-        onPointerUp={() => drag !== null && commit(drag)}
-        onPointerCancel={() => setDrag(null)}
+        onPointerUp={finish}
+        onPointerCancel={cancel}
+        onLostPointerCapture={finish}
         onKeyDown={(e) => {
           const next = e.key === "ArrowRight" || e.key === "ArrowUp" ? shown + 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? shown - 1 : e.key === "Home" ? 0 : e.key === "End" ? last : null
           if (next === null) return

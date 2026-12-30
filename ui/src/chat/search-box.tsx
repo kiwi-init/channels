@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 
 import "~/styles/search.css"
 import { hitKey, hitSeq, hitText, loadedHit, MEANING_SHOWN, MEANING_SURE, meaningPool, messageIndex, searchHits, whereLabel, type Hit } from "~/chat/search-hits"
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { cx, Dot, STATUS_WORDS } from "~/kit/bits"
 import { GlyphIcon, Icon } from "~/kit/icons"
@@ -247,7 +248,7 @@ export function SearchBox({
   }
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return
+    if (composing(e)) return
     if (e.key === "Escape") {
       e.preventDefault()
       onClose()

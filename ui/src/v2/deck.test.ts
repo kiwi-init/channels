@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { QuestionAsk } from "~/model"
 import { askDelete, commitHeld, deleteWithUndo, undoHeld } from "~/chat/editing"
+import { heldAnswer, heldStillOpen, restoreHeldDraft, sendHeldAnswer } from "~/v2/deck"
 import { openDecisions, optionParts } from "~/v2/parts"
 import { wrote } from "~/words"
 
@@ -39,6 +40,47 @@ describe("the decisions the composer can answer", () => {
     expect(optionParts("A: ship it today", 0)).toEqual({ letter: "A", label: "ship it today" })
     expect(optionParts("b) wait", 1)).toEqual({ letter: "B", label: "wait" })
     expect(optionParts("Keep it a week", 0)).toEqual({ letter: "A", label: "Keep it a week" })
+  })
+})
+
+describe("a decision waits for Undo and never sends twice", () => {
+  test("Undo restores the typed draft that picking it cleared", () => {
+    let text = "Maybe C"
+    const draft = {
+      text,
+      clear: () => {
+        text = ""
+      },
+      restore: (value: string) => {
+        text = value
+      },
+    }
+    const held = heldAnswer("1", "Maybe C", "“Maybe C”", 1000, "Maybe C")
+    draft.clear()
+    expect(text).toBe("")
+    restoreHeldDraft(draft, held)
+    expect(text).toBe("Maybe C")
+  })
+
+  test("a plain choice has no draft to put back", () => {
+    let restored = 0
+    const held = heldAnswer("1", "A: yes", "A · yes", 1000)
+    restoreHeldDraft({ text: "", clear() {}, restore: () => restored++ }, held)
+    expect(held.draft).toBeUndefined()
+    expect(restored).toBe(0)
+  })
+
+  test("a timer or unmount cleanup skips an ask that already closed or was answered", () => {
+    const sent: string[] = []
+    const answer = (code: string, ask: string, text: string) => sent.push(`${code}:${ask}:${text}`)
+    const open = { state: { openAsks: [{ seq: 1 }] } }
+    const closed = { state: { openAsks: [] } }
+    sendHeldAnswer(open, "c", "1", "A: yes", answer)
+    sendHeldAnswer(closed, "c", "1", "B: no", answer)
+    sendHeldAnswer(null, "c", "2", "A: yes", answer)
+    expect(sent).toEqual(["c:1:A: yes", "c:2:A: yes"])
+    expect(heldStillOpen(open, "1")).toBe(true)
+    expect(heldStillOpen(closed, "1")).toBe(false)
   })
 })
 
