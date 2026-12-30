@@ -150,6 +150,73 @@ test("commands that find the same abandoned lock at once change the file one aft
   }
 }, 20_000);
 
+test("a lock from before the clock was set back is old, unless its process is known", () => {
+  const { dir, lock } = scratch();
+  const holder = spawnOwned(["sleep", "30"]);
+  const nextYear = new Date(Date.now() + 365 * 86_400_000);
+  const soon = new Date(Date.now() + 10_000);
+  const left = (owner: string, at: Date) => {
+    rmSync(lock, { recursive: true, force: true });
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), owner);
+    utimesSync(lock, at, at);
+  };
+  try {
+    for (const owner of ["", `${holder.pid}:holding`, `${holder.pid}:holding@elsewhere:boot`]) {
+      left(owner, nextYear);
+      expect(withLock(lock, () => "ran", 300)).toBe("ran");
+      left(owner, soon);
+      expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
+    }
+    left(`${holder.pid}:holding:${processStart(holder.pid)}`, nextYear);
+    expect(() => withLock(lock, () => "ran", 100)).toThrow("has held it since before the clock was set back. It is free again when that process ends");
+  } finally {
+    holder.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a clock set back while a command waits doesn't make it wait longer", () => {
+  const { dir, lock } = scratch();
+  const now = Date.now();
+  let asked = 0;
+  const clock = spyOn(Date, "now").mockImplementation(() => now - (asked++ ? 3_600_000 : 0));
+  try {
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${process.pid}:holding:${processStart(process.pid)}`);
+    const from = performance.now();
+    expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
+    expect(performance.now() - from).toBeLessThan(5_000);
+  } finally {
+    clock.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("only digits are a process number, so any other owner is unreadable and goes after 2 s", () => {
+  const { dir, lock } = scratch();
+  try {
+    const at = new Date(Date.now() - 5_000);
+    for (const [number, taken] of [
+      [`${process.pid}`, false],
+      [`${process.pid}e0`, true],
+      [`+${process.pid}`, true],
+      [` ${process.pid}`, true],
+      [`0x${process.pid.toString(16)}`, true],
+      ["4294967296", true],
+    ] as const) {
+      rmSync(lock, { recursive: true, force: true });
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), `${number}:x`);
+      utimesSync(lock, at, at);
+      if (taken) expect(withLock(lock, () => "ran", 100)).toBe("ran");
+      else expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a lock notes when this process started", () => {
   const { dir, lock } = scratch();
   try {

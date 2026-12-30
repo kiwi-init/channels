@@ -62,7 +62,10 @@ fn owner(lock: &Path) -> Option<Owner> {
     let token = std::fs::read_to_string(lock.join("owner")).ok()?;
     let given = |s: &&str| !s.is_empty();
     let mut parts = token.splitn(3, ':');
-    let pid = parts.next()?.parse::<u32>().ok().filter(|p| *p > 0)?;
+    let number = parts
+        .next()
+        .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?;
+    let pid = number.parse::<u32>().ok().filter(|p| *p > 0)?;
     let space = parts.next().and_then(|r| r.split('@').nth(1));
     let space = space.filter(given).map(str::to_string);
     let start = parts.next().filter(given).map(str::to_string);
@@ -102,12 +105,14 @@ fn elsewhere(o: &Owner) -> bool {
 }
 
 fn age(lock: &Path, now: SystemTime) -> Option<Duration> {
-    let taken = std::fs::metadata(lock).ok()?.modified().ok();
-    Some(
-        taken
-            .and_then(|m| now.duration_since(m).ok())
-            .unwrap_or_default(),
-    )
+    let Ok(taken) = std::fs::metadata(lock).ok()?.modified() else {
+        return Some(Duration::ZERO);
+    };
+    Some(match now.duration_since(taken) {
+        Ok(age) => age,
+        Err(ahead) if ahead.duration().as_millis() > LOCK_STALE_MS => Duration::MAX,
+        Err(_) => Duration::ZERO,
+    })
 }
 
 fn abandoned(
@@ -136,12 +141,7 @@ fn take_over(lock: &Path, start_of: impl FnMut(u32) -> Option<String>) -> bool {
     turn.push(".taking");
     let turn = PathBuf::from(turn);
     if std::fs::create_dir(&turn).is_err() {
-        let made = std::fs::metadata(&turn).and_then(|m| m.modified());
-        let apart = made.map(|m| match SystemTime::now().duration_since(m) {
-            Ok(before) => before,
-            Err(after) => after.duration(),
-        });
-        if apart.is_ok_and(|d| d.as_millis() > LOCK_STALE_MS) {
+        if age(&turn, SystemTime::now()).is_some_and(|d| d.as_millis() > LOCK_STALE_MS) {
             let _ = std::fs::remove_dir_all(&turn);
         }
         return false;
@@ -156,22 +156,23 @@ fn who_holds(lock: &Path) -> String {
     let Some(o) = owner(lock) else {
         return "if no kiwi is running, delete it".into();
     };
-    let seconds = age(lock, SystemTime::now()).unwrap_or_default().as_secs();
-    let since = match seconds {
-        0..120 => format!("{seconds} s"),
-        _ => format!("{} min", (seconds + 30) / 60),
+    let held = age(lock, SystemTime::now()).unwrap_or_default();
+    let since = match held.as_secs() {
+        _ if held == Duration::MAX => "since before the clock was set back".into(),
+        seconds @ 0..120 => format!("for {seconds} s"),
+        seconds => format!("for {} min", (seconds + 30) / 60),
     };
     if elsewhere(&o) {
         return format!(
-            "a process in another container or system has held it for {since}. Try again: after 30 s it is free"
+            "a process in another container or system has held it {since}. Try again: after 30 s it is free"
         );
     }
     if o.start.is_none() || start_if_running(o.pid) != o.start {
-        return format!("process {} has held it for {since}", o.pid);
+        return format!("process {} has held it {since}", o.pid);
     }
     let name = System.info(o.pid).map(|p| format!(" ({})", p.name));
     format!(
-        "process {}{} has held it for {since}. It is free again when that process ends, or goes on if it is paused",
+        "process {}{} has held it {since}. It is free again when that process ends, or goes on if it is paused",
         o.pid,
         name.unwrap_or_default()
     )
@@ -532,6 +533,53 @@ mod tests {
                 |_| Alive::Gone,
                 |_| Some(start.into())
             ));
+        }
+    }
+
+    #[test]
+    fn a_lock_from_before_the_clock_was_set_back_is_old_unless_its_process_is_known() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        let now = SystemTime::now();
+        let year_back = now - Duration::from_secs(365 * 86_400);
+        let bit_back = now - Duration::from_secs(10);
+        let runs = |_| Alive::Runs;
+        let start = |_| Some("boot:1".to_string());
+        for (owner, trusted) in [
+            ("", false),
+            ("4242:x", false),
+            ("4242:x@elsewhere:boot:1", false),
+            ("4242:x:boot:1", true),
+        ] {
+            std::fs::write(lock.join("owner"), owner).unwrap();
+            assert_eq!(
+                abandoned(&lock, year_back, runs, start),
+                !trusted,
+                "{owner}"
+            );
+            assert!(!abandoned(&lock, bit_back, runs, start), "{owner}");
+        }
+    }
+
+    #[test]
+    fn only_digits_are_a_process_number() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        for (number, read) in [
+            ("7", Some(7)),
+            ("4294967295", Some(u32::MAX)),
+            ("4294967296", None),
+            ("1e0", None),
+            ("+7", None),
+            (" 7", None),
+            ("0x7", None),
+            ("0", None),
+            ("", None),
+        ] {
+            std::fs::write(lock.join("owner"), format!("{number}:x")).unwrap();
+            assert_eq!(owner(&lock).map(|o| o.pid), read, "{number}");
         }
     }
 
