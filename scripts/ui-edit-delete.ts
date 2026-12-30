@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { chromium, webkit } from "playwright-core";
+import { chromium, webkit, type Locator } from "playwright-core";
 import { pageErrors } from "./page-errors.ts";
 import { serveDist } from "./serve-dist.ts";
 
@@ -20,6 +20,35 @@ const expect = (ok: boolean, what: string) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) fails.push(what);
 };
+
+const grown = (where: Locator, text: string) =>
+  where.evaluate((root, words) => {
+    const compose = root.querySelector<HTMLElement>(".compose");
+    const area = compose?.querySelector("textarea");
+    const row = [...root.querySelectorAll<HTMLElement>("article.msg")].find((m) => m.getBoundingClientRect().top > root.getBoundingClientRect().top + 60);
+    let list: HTMLElement | null = row ?? null;
+    while (list && !(list.scrollHeight > list.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(list).overflowY))) list = list.parentElement;
+    const scroller = list;
+    if (!compose || !area || !row || !scroller) throw new Error("no writing box, message or scrolling list here");
+    const height = compose.offsetHeight;
+    const top = row.getBoundingClientRect().top;
+    area.focus({ preventScroll: true });
+    document.execCommand("insertText", false, words);
+    return new Promise<{ box: number; told: boolean; toEnd: number; moved: number }>((done) =>
+      requestAnimationFrame(() => {
+        const told = compose.parentElement?.style.getPropertyValue("--compose-h") === `${compose.offsetHeight}px`;
+        setTimeout(() =>
+          done({
+            box: compose.offsetHeight - height,
+            told,
+            toEnd: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
+            moved: Math.round(row.getBoundingClientRect().top - top),
+          }),
+        );
+      }),
+    );
+  }, text);
+
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
@@ -50,6 +79,35 @@ try {
   expect((await mine.locator(".msg-edited").count()) === 1, "the message is marked edited");
   expect((await composer.inputValue()) === "a draft from before", "and the draft is still there");
   await composer.fill("");
+
+  const chat = page.locator(".v2-main");
+  const feed = page.locator(".v2-main .feed");
+  const pasted = Array.from({ length: 12 }, (_, i) => `row ${i + 1} of a long paste`).join("\n");
+  const wheel = async (by: number) => {
+    await feed.hover();
+    await page.mouse.wheel(0, by);
+    await page.waitForTimeout(900);
+  };
+  for (const [when, up] of [
+    ["at the end", 0],
+    ["at the end again after reading further up", 300],
+  ] as const) {
+    if (up) await wheel(-up);
+    await wheel(5_000);
+    const long = await grown(chat, pasted);
+    expect(
+      long.box > 100 && long.told && Math.abs(long.toEnd) <= 1,
+      `${when}, a long paste makes the writing box ${long.box} px higher and the last message stays above it (${long.toEnd} px from the end)`,
+    );
+    await composer.fill("");
+    await page.waitForTimeout(300);
+  }
+  await wheel(-300);
+  const above = await grown(chat, pasted);
+  expect(above.box > 100 && above.toEnd > 100 && Math.abs(above.moved) <= 1, `scrolled up, the same paste moves nothing on screen (${above.moved} px, ${above.toEnd} px from the end)`);
+  await composer.fill("");
+  await page.waitForTimeout(300);
+  await wheel(5_000);
 
   const before = page.locator('article.msg[data-seq="110"]');
   await before.locator(".msg-body").hover();
@@ -89,18 +147,10 @@ try {
   const panel = page.locator(".v2-rail .panel");
   const inPanel = panel.locator(".composer textarea");
   await inPanel.waitFor();
-  const room = await inPanel.evaluate((el: HTMLTextAreaElement) => {
-    const box = el.closest<HTMLElement>(".compose");
-    const before = box?.offsetHeight ?? 0;
-    el.focus();
-    document.execCommand("insertText", false, "a line from the task panel, long enough for two rows");
-    return new Promise<{ before: number; after: number; told: string }>((done) =>
-      requestAnimationFrame(() => done({ before, after: box?.offsetHeight ?? 0, told: box?.parentElement?.style.getPropertyValue("--compose-h") ?? "" })),
-    );
-  });
+  const small = await grown(panel, "a line from the task panel, long enough for two rows");
   expect(
-    room.after > room.before && room.told === `${room.after}px`,
-    `when the writing box grows, the list makes room for it in the same frame (${room.before} to ${room.after}, the list knows ${room.told})`,
+    small.box > 0 && small.told && Math.abs(small.toEnd) <= 1,
+    `in the task panel the writing box grows by ${small.box} px and in the same frame the last message stays above it (${small.toEnd} px from the end)`,
   );
   await inPanel.press("Enter");
   const line = panel.locator("article.msg", { hasText: "a line from the task panel, long enough for two rows" }).last();
