@@ -133,6 +133,8 @@ pub struct Joined {
     pub signed_keys: bool,
     /// Already a member: the key was kept, nothing new was granted.
     pub resumed: bool,
+    /// This join created the key file. A key that was here before can also be let in anew.
+    pub made: bool,
 }
 
 use crate::hooks::config::locked;
@@ -300,6 +302,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         keys,
         signed_keys: pinned.signed_keys,
         resumed,
+        made: !had,
     };
     if had {
         let got = relay_api::call(
@@ -773,7 +776,19 @@ mod tests {
 
     #[tokio::test]
     async fn an_invite_lets_a_new_seat_in() {
+        an_invite_lets_a_seat_in(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_key_that_was_here_before_is_let_in_anew_and_was_not_made_by_this_join() {
+        an_invite_lets_a_seat_in(true).await;
+    }
+
+    async fn an_invite_lets_a_seat_in(kept_before: bool) {
         let home = tempfile::tempdir().unwrap();
+        if kept_before {
+            save_identity(home.path(), ROOM, &Identity::generate("fork-1")).unwrap();
+        }
         let owner = Identity::generate("owner");
         let lead = Identity::generate("lead");
         let key = kiwi_proto::crypto::new_channel_key();
@@ -813,7 +828,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(!j.resumed);
+        assert_eq!((j.resumed, j.made), (false, !kept_before));
         assert_eq!(j.keys.get("0"), Some(&json!(key)));
         let saved = crate::keys::ProtoKeys {
             home: home.path().to_path_buf(),

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { keepHeld } from "@kiwi/core/client.ts";
 import { keepSeen, type ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -122,8 +122,14 @@ export interface WakeHook {
 
 export function loadConfig(): Config {
   const path = join(home(), "config.json");
-  if (!existsSync(path)) return { channels: {} };
-  const text = readFileSync(path, "utf8");
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    // No config yet is an empty one. One that can't be read is not: it may name channels and their owners.
+    if (err instanceof Error && "code" in err && err.code === "ENOENT") return { channels: {} };
+    throw err;
+  }
   try {
     return JSON.parse(text) as Config;
   } catch (err) {

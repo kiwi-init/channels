@@ -387,7 +387,7 @@ async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
 }
 
 fn forget_key(home: &Path, task: &SpawnTask, joined: &j::Joined) {
-    if !joined.resumed {
+    if joined.made {
         j::drop_made(home, &task.room_id, &joined.id);
     }
 }
@@ -2472,16 +2472,17 @@ mod tests {
         let home = tmp.path();
         let task = fox_task(home, "r1");
         let path = j::identity_path(home, "r1", "fox");
-        let joined = |resumed| j::Joined {
+        let joined = |made| j::Joined {
             id: kiwi_proto::Identity::generate("fox"),
             owner_pk: "pk".into(),
             owner_xpk: "xpk".into(),
             epoch: 1,
             keys: Map::new(),
             signed_keys: false,
-            resumed,
+            resumed: false,
+            made,
         };
-        let (made, earlier) = (joined(false), joined(true));
+        let (made, earlier) = (joined(true), joined(false));
         j::save_identity(home, "r1", &earlier.id).unwrap();
         forget_key(home, &task, &earlier);
         forget_key(home, &task, &made);
@@ -2519,6 +2520,7 @@ mod tests {
             keys: Map::new(),
             signed_keys: false,
             resumed: false,
+            made: true,
         };
         let plain = {
             let (home, joined, started) = (home.clone(), joined("ann"), started.clone());

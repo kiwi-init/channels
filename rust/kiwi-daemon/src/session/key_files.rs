@@ -47,10 +47,18 @@ fn owned(cfg: &Config) -> Result<Vec<(String, Option<String>)>, String> {
     for part in ["channels", "aside"] {
         match cfg.get(part) {
             None | Some(Value::Null) => {}
-            Some(Value::Object(m)) => found.extend(m.values().filter_map(|c| {
-                let field = |k: &str| c.get(k).and_then(Value::as_str).map(str::to_string);
-                Some((field("ownerPk")?, field("roomId")))
-            })),
+            Some(Value::Object(m)) => {
+                for c in m.values() {
+                    let pk = c.get("ownerPk").filter(|pk| !pk.is_null());
+                    if !c.is_object() || pk.is_some_and(|pk| !pk.is_string()) {
+                        return Err(format!("a channel in config.json can't be read, so {SO}"));
+                    }
+                    let of = c.get("roomId").and_then(Value::as_str);
+                    if let Some(pk) = pk.and_then(Value::as_str) {
+                        found.push((pk.to_string(), of.map(str::to_string)));
+                    }
+                }
+            }
             Some(_) => return Err(format!("{part} in config.json can't be read, so {SO}")),
         }
     }
@@ -70,19 +78,13 @@ fn owners_of(cfg: &Config, room: &str) -> Result<HashSet<String>, String> {
         .collect())
 }
 
-fn read(path: &Path) -> Option<Value> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
-}
-
 fn part<'a>(key: &'a Value, k: &str) -> &'a str {
     key.get(k).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn same_key(copy: &Path, original: &Value) -> bool {
-    read(copy).is_some_and(|c| {
-        let same = |k: &str| part(&c, k) == part(original, k);
-        same("pk") && same("sk") && (part(original, "xsk").is_empty() || same("xsk"))
-    })
+fn same_key(copy: &Value, original: &Value) -> bool {
+    let same = |k: &str| part(copy, k) == part(original, k);
+    same("pk") && same("sk") && (part(original, "xsk").is_empty() || same("xsk"))
 }
 
 fn write(path: &Path, key: &impl serde::Serialize) -> Result<(), String> {
@@ -92,13 +94,13 @@ fn write(path: &Path, key: &impl serde::Serialize) -> Result<(), String> {
 
 /// Every other channel here that is owned with the key in `room` has its own copy
 /// afterwards, read back and compared.
-fn keep_copies(home: &Path, cfg: &Config, room: &str, name: &str) -> Result<(), String> {
-    let path = identity_path(home, room, name);
-    let Some(key) = read(&path).filter(|k| !part(k, "sk").is_empty()) else {
+fn keep_copies(home: &Path, cfg: &Config, room: &str, held: &Held) -> Result<(), String> {
+    let Held { name, key, .. } = held;
+    if part(key, "sk").is_empty() {
         return Ok(());
-    };
+    }
     for (pk, of) in owned(cfg)? {
-        if pk != part(&key, "pk") || of.as_deref().map(safe) == Some(safe(room)) {
+        if pk != part(key, "pk") || of.as_deref().map(safe) == Some(safe(room)) {
             continue;
         }
         let of = of.ok_or_else(|| {
@@ -107,7 +109,7 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, name: &str) -> Result<(), 
         let places = [identity_dir(home, &of), home.join("identities")];
         if places.iter().any(|dir| {
             let held = held_at_dir(dir).0;
-            held.iter().any(|k| fits(k) && same_key(&k.path, &key))
+            held.iter().any(|k| fits(k) && same_key(&k.key, key))
         }) {
             continue;
         }
@@ -130,7 +132,7 @@ fn keep_copies(home: &Path, cfg: &Config, room: &str, name: &str) -> Result<(), 
                 copy.display()
             )
         })?;
-        if !same_key(&copy, &key) || held_at(&copy).is_none_or(|k| k.name != free) {
+        if !held_at(&copy).is_some_and(|k| k.name == free && same_key(&k.key, key)) {
             return Err(format!(
                 "the copy of {name}'s key in {} isn't the same key, so {SO}",
                 copy.display()
@@ -159,12 +161,17 @@ pub fn key_after(home: &Path, name: &str, seat: &SeatKey) -> Option<String> {
     })
 }
 
-fn holds(path: &Path, name: &str, pk: &str, owners: &HashSet<String>) -> Result<bool, String> {
+fn holds(
+    path: &Path,
+    name: &str,
+    pk: &str,
+    owners: &HashSet<String>,
+) -> Result<Option<Held>, String> {
     if !is_there(path) {
-        return Ok(false);
+        return Ok(None);
     }
     let held = held_at(path).ok_or_else(|| may_be_a_key(path))?;
-    let found = held.pk.ok_or_else(|| may_be_a_key(path))?;
+    let found = held.pk.as_deref().ok_or_else(|| may_be_a_key(path))?;
     if found != pk {
         return Err(format!(
             "{name}'s key in this channel is no longer the one it was when this began, so {SO}"
@@ -173,9 +180,9 @@ fn holds(path: &Path, name: &str, pk: &str, owners: &HashSet<String>) -> Result<
     if held.name != name {
         return Err(not_theirs(path, name));
     }
-    match owners.contains(&found) {
+    match owners.contains(found) {
         true => Err(owns(name)),
-        false => Ok(true),
+        false => Ok(Some(held)),
     }
 }
 
@@ -196,29 +203,45 @@ fn change(
         Some(cfg) => owners_of(cfg, room)?,
         None => HashSet::new(),
     };
-    let found = match was {
+    let held = match was {
         None if is_there(path) => {
             return Err(format!(
                 "this computer already has a key named {name} in this channel"
             ));
         }
-        None => false,
+        None => None,
         Some(pk) => holds(path, name, pk, &owners)?,
     };
-    if let (true, Some(cfg)) = (found, cfg) {
-        keep_copies(home, cfg, room, name)?;
+    if let (Some(held), Some(next)) = (&held, next) {
+        let kept = part(&held.key, "xsk");
+        let same = held.pk.as_deref() == Some(&next.pk);
+        if same && !kept.is_empty() && next.xsk.as_deref() != Some(kept) {
+            return Err(format!(
+                "another command changed {name}'s key in this channel meanwhile, so {SO}: try again"
+            ));
+        }
     }
-    match next {
-        Some(id) => write(path, id).map_err(|e| format!("couldn't save {name}'s key: {e}"))?,
-        None if found => remove(path).map_err(|e| format!("{e}, so {SO}"))?,
-        None => {}
+    if let (Some(held), Some(cfg)) = (&held, cfg) {
+        keep_copies(home, cfg, room, held)?;
     }
-    Ok(found)
+    if let Some(id) = next {
+        write(path, id).map_err(|e| format!("couldn't save {name}'s key: {e}"))?;
+        let id = serde_json::to_value(id).map_err(|e| e.to_string())?;
+        if !held_at(path).is_some_and(|k| same_key(&k.key, &id)) {
+            return Err(format!(
+                "{} doesn't hold the key that was just written there",
+                path.display()
+            ));
+        }
+    } else if held.is_some() {
+        remove(path).map_err(|e| format!("{e}, so {SO}"))?;
+    }
+    Ok(held.is_some())
 }
 
 pub fn key_still(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Result<bool, String> {
     let path = identity_path(home, &seat.room, name);
-    holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?)
+    holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?).map(|k| k.is_some())
 }
 
 pub fn keys_fit(home: &Path, room: &str) -> bool {
@@ -251,18 +274,19 @@ pub fn drop_room_keys(home: &Path, cfg: &Config, room: &str) -> Result<(), Strin
         return Err(may_be_a_key(path));
     }
     let owners = owners_of(cfg, room)?;
+    let mut checked = Vec::new();
     for k in &held {
         if !fits(k) {
             let file = k.path.file_stem().unwrap_or_default().to_string_lossy();
             return Err(not_theirs(&k.path, &file));
         }
         let pk = k.pk.as_deref().ok_or_else(|| may_be_a_key(&k.path))?;
-        holds(&k.path, &k.name, pk, &owners)?;
+        checked.extend(holds(&k.path, &k.name, pk, &owners)?);
     }
-    for k in &held {
-        keep_copies(home, cfg, room, &k.name)?;
+    for k in &checked {
+        keep_copies(home, cfg, room, k)?;
     }
-    for k in &held {
+    for k in &checked {
         remove(&k.path)?;
     }
     let _ = std::fs::remove_dir(identity_dir(home, room));
@@ -350,6 +374,52 @@ mod tests {
         assert!(path.exists());
         assert_eq!(drop_key(h, &none, "ash", &seat(&ash)), Ok(true));
         assert_eq!(drop_key(h, &none, "ash", &seat(&next)), Ok(false));
+    }
+
+    #[test]
+    fn the_copy_is_made_from_the_key_that_was_checked_not_from_a_second_read() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ash = Identity::generate("ash");
+        let path = identity_path(h, "r1", "ash");
+        add_key(h, "r1", &ash).unwrap();
+        let held = holds(&path, "ash", &ash.pk, &HashSet::new())
+            .unwrap()
+            .unwrap();
+        std::fs::write(&path, "{").unwrap();
+        let away = cfg(json!({"channels": {"other": {"ownerPk": ash.pk, "roomId": "r2"}}}));
+        keep_copies(h, &away, "r1", &held).unwrap();
+        let copy = std::fs::read_to_string(identity_path(h, "r2", "ash")).unwrap();
+        let copy: Identity = serde_json::from_str(&copy).unwrap();
+        assert_eq!((copy.sk, copy.xsk), (ash.sk, ash.xsk));
+    }
+
+    #[test]
+    fn a_channel_that_cant_be_read_or_a_newer_exchange_key_stops_the_change() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ash = Identity::generate("ash");
+        let seat = SeatKey {
+            room: "r1".into(),
+            pk: ash.pk.clone(),
+        };
+        add_key(h, "r1", &ash).unwrap();
+        for entry in [json!("torn"), json!({"ownerPk": 1, "roomId": "r2"})] {
+            for part in ["channels", "aside"] {
+                let torn = cfg(json!({part: {"other": entry}}));
+                let said = drop_key(h, &torn, "ash", &seat).unwrap_err();
+                assert!(said.contains("can't be read"), "{said}");
+            }
+        }
+        let other = Identity {
+            pk: ash.pk.clone(),
+            sk: ash.sk.clone(),
+            ..Identity::generate("ash")
+        };
+        let said = save_identity(h, "r1", &other).unwrap_err();
+        assert!(said.contains("try again"), "{said}");
+        let kept = held_at(&identity_path(h, "r1", "ash")).unwrap();
+        assert_eq!(kept.key["xsk"], json!(ash.xsk));
     }
 
     #[test]

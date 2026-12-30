@@ -63,6 +63,7 @@ pub struct Held {
     pub path: PathBuf,
     pub name: String,
     pub pk: Option<String>,
+    pub key: Value,
 }
 
 pub fn held_at(path: &Path) -> Option<Held> {
@@ -77,6 +78,7 @@ pub fn held_at(path: &Path) -> Option<Held> {
         path: path.to_path_buf(),
         name: part("name")?,
         pk: part("pk"),
+        key: v,
     })
 }
 
