@@ -624,8 +624,9 @@ export class ChannelStore {
     const readRosterFor = async (connection: number): Promise<void> => {
       const read = await this.readRoster();
       if (closed || connection !== connected) return;
+      clearTimeout(rosterRetry);
       if (read) this.rosterFresh.value = true;
-      else rosterRetry = setTimeout(() => void readRosterFor(connection), ROSTER_RETRY_MS);
+      else if (!this.rosterFresh.peek()) rosterRetry = setTimeout(() => void readRosterFor(connection), ROSTER_RETRY_MS);
     };
     const unsync = () => {
       connected++;
@@ -770,8 +771,7 @@ export class ChannelStore {
           unsync();
           this.connection.value = "live";
           lent.emit({ _tag: "Open" });
-          if (ev.kind === "page") this.rosterFresh.value = true;
-          else {
+          if (ev.kind !== "page") {
             void this.refreshRequests();
             void readRosterFor(connected);
           }
@@ -796,7 +796,7 @@ export class ChannelStore {
           return;
         case "Roster":
           void this.refreshRequests();
-          return void this.refreshRoster();
+          return void readRosterFor(connected);
         case "Request":
           lent.emit({ _tag: "Request" });
           return void this.refreshRequests();

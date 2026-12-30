@@ -1239,6 +1239,33 @@ describe("synced: what the page shows is what this connection knows", () => {
     expect(store.handle.value.roster[0]?.pk).toBe("pk-other");
     close();
   });
+
+  test("a backlog that comes in pages waits for the members too, read again after the last page", async () => {
+    let hold: Promise<void> | null = null;
+    let list = [person("atlas", "pk-atlas")];
+    const r = relay(1, { answers: { members: async () => (await hold, list) } });
+    const { store, close } = await opened(r);
+    const synced = () => store.handle.value.synced;
+    r.say({ _tag: "Open" });
+    r.say({ _tag: "Synced" });
+    await until(synced);
+
+    r.say({ _tag: "Down" });
+    let go = () => {};
+    hold = new Promise((done) => (go = done));
+    list = [person("atlas", "pk-other")];
+    r.say({ _tag: "Open", kind: "reconnect" });
+    r.say({ _tag: "Open", kind: "page" });
+    r.say({ _tag: "Roster" });
+    r.say({ _tag: "Synced" });
+    await sleep(60);
+    expect(store.handle.value).toMatchObject({ connection: "live", rosterIn: true, synced: false });
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-atlas");
+    go();
+    await until(synced);
+    expect(store.handle.value.roster[0]?.pk).toBe("pk-other");
+    close();
+  });
 });
 
 describe("the daily checkpoint signal", () => {
