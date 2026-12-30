@@ -51,7 +51,12 @@ export async function say(page: Page, text: string): Promise<void> {
   await area.press(SEND);
 }
 
-async function switchTo(page: Page, channel: string): Promise<void> {
+export async function goHome(page: Page): Promise<void> {
+  await page.getByRole("navigation", { name: "Channels" }).locator(".v2-side-head").click();
+  await page.locator(".v2-main .feed").waitFor({ state: "detached", timeout: 15_000 });
+}
+
+export async function switchTo(page: Page, channel: string): Promise<void> {
   await sideRow(page, channel).click({ timeout: 15_000 });
   await page.locator(".v2-bar-title", { hasText: channel }).waitFor({ timeout: 15_000 });
 }
@@ -61,7 +66,7 @@ export async function ownName(page: Page): Promise<string> {
   return String(await name.jsonValue());
 }
 
-async function newChannel(page: Page, title: string, folder: string): Promise<void> {
+export async function newChannel(page: Page, title: string, folder: string): Promise<void> {
   await page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: "New channel" }).click();
   const form = page.getByRole("dialog", { name: "New channel" });
   await form.getByRole("textbox").first().fill(title);
