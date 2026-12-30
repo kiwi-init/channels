@@ -935,8 +935,8 @@ export interface Actions {
   setRoomMembers(code: string, id: string, members: string[]): Promise<boolean>
   setIcon(code: string, file: File | null): void
   renameChannel(code: string, title: string): void
-  clearFact(code: string, key: string): void
-  setFact(code: string, key: string, value: string): void
+  clearFact(code: string, key: string): Promise<boolean>
+  setFact(code: string, key: string, value: string): Promise<boolean>
   setMainLeadOnly(code: string, on: boolean): void
   setGithubWrite(code: string, on: boolean): void
   setBranchPrefix(code: string, prefix: string | null): void
@@ -948,7 +948,7 @@ export interface Actions {
   setResetWaived(code: string, name: string, waived: boolean): void
   setLanding(code: string, then: string | null): void
   exportHistory(code: string, kind: "transcript" | "log"): Promise<void>
-  setGoal(code: string, goal: string): void
+  setGoal(code: string, goal: string): Promise<boolean>
   setHold(code: string, on: boolean, note?: string): void
   askCompact(code: string): void
   approveCompact(code: string, proposal: number): Promise<void>

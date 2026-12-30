@@ -1755,6 +1755,42 @@ button.v2-step-line:hover,
   color: var(--ink-2);
 }
 
+.v2-moved {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-tag);
+  background: var(--alert-wash);
+  color: var(--ink);
+  font: 400 var(--t-ui) / 1.55 var(--ui);
+}
+
+.v2-moved p {
+  margin: 0;
+}
+
+.v2-moved-now {
+  max-height: 10rem;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.v2-moved .v2-rail-act {
+  margin-left: 0;
+}
+
+.v2-sheet-kept {
+  display: inline-grid;
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--ink-2);
+}
+
 .v2-sheet-row.is-on .v2-sheet-tile {
   color: var(--ink);
 }
