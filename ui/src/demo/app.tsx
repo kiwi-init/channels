@@ -8,6 +8,7 @@ import { DEMO_FROZEN, SHOTS } from "~/demo/shots"
 import { keepColumn } from "~/v2/column"
 import { runCommand } from "~/kit/commands"
 import { SceneFrozen } from "~/meadow/settle"
+import { seedStash } from "~/demo/stash-lines"
 import { seedThreadDoc } from "~/demo/thread-doc"
 import { docThread } from "@kiwi/core/doc/threads.ts"
 import type { Prefs } from "~/model"
@@ -18,6 +19,7 @@ import { openFromNote } from "~/live/open-message"
 import { parseHash } from "@kiwi/channel/hash.ts"
 import { uiBooted } from "@kiwi/app/ui-boot.ts"
 
+seedStash()
 const params = new URLSearchParams(location.search)
 const shot = SHOTS[params.get("shot") ?? ""] ?? SHOTS.channel
 const theme = params.get("theme")

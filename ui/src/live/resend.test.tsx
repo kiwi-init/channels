@@ -893,11 +893,10 @@ describe("one message, one record (#3603)", () => {
     test("a refusal leaves it in the box once, nothing in the stash", async () => {
       const { ch, saved } = await full()
       await ch.live(() => Promise.reject(Object.assign(new Error("too long"), { _tag: "Rejected" })))
-      const stash = kept.get("kiwi:stash")
       await ch.say("ship it", { box: { key: box } })
       await saved()
       expect(drafts.get(box)).toBe("ship it")
-      expect(kept.get("kiwi:stash")).toBe(stash)
+      expect([...kept.keys()].filter((k) => k.startsWith("kiwi:stash:"))).toEqual([])
       expect(unsentIn(me)).toEqual([])
     })
   })
