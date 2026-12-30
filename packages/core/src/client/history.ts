@@ -2,7 +2,7 @@ import { whole } from "../whole-text.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { open } from "../crypto.ts";
+import { openSent } from "../crypto.ts";
 
 const rooms = () => import("../private-room.ts");
 import { verify } from "../identity.ts";
@@ -186,9 +186,11 @@ export class ChannelHistory {
       noKey?.();
       return null;
     }
-    const p = (yield* Effect.promise(() => open(key, this.ch.roomId, env.iv, env.ct).catch(() => null))) as unknown;
+    const sent = yield* Effect.promise(() => openSent(key, this.ch.roomId, env.iv, env.ct).catch(() => null));
+    if (!sent) return null;
+    const p = sent.payload;
     if (!wellFormed(p)) {
-      if (p !== null) this.ch.malformed.add(env.seq);
+      this.ch.malformed.add(env.seq);
       return null;
     }
     return received(p, env.seq, env.ts, yield* Effect.promise(() => verify(p)), typeof env.occ === "string" ? env.occ : undefined);

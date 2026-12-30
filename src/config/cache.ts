@@ -227,7 +227,8 @@ export const outgrownCache = (cached: readonly Message[], base: FoldBase | null)
 
 function removeSaved(path: string): void {
   if (savedBase(`${path}.base`) === UNREADABLE) moveAside(path, [".base"]);
-  for (const end of [".skipped", "", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
+  putSkipped(path, 0, []);
+  for (const end of ["", ".seq", ".base", ".form", ".unopened"]) rmSync(path + end, { force: true });
 }
 
 function newMark(path: string): string {
@@ -270,9 +271,8 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
     const aside = asideFiles(roomId);
     const guarded = aside.length > 0 || holdsPrivate(log, base);
     const skipped = skippedAt(path, base?.n ?? 0);
-    const putBase = (next: FoldBase): boolean => {
-      if ((base?.n ?? 0) >= next.n) return true;
-      if (!skipped) return false;
+    const putBase = (next: FoldBase): void => {
+      if ((base?.n ?? 0) >= next.n) return;
       if (readable([], base) || (holdsPrivate([], base) && !ours(path))) moveAside(path, [".base"]);
       writePrivate(`${path}.base`, JSON.stringify(next));
       putSkipped(
@@ -280,11 +280,11 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         next.n,
         skipped.filter((seq) => seq > next.n),
       );
-      return true;
     };
     const dropBase = (): true => {
       if (guarded) moveAside(path, [".base"]);
-      for (const end of [".skipped", ".base"]) rmSync(path + end, { force: true });
+      putSkipped(path, 0, []);
+      rmSync(`${path}.base`, { force: true });
       return true;
     };
     switch (change.kind) {
@@ -294,7 +294,8 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         if (!waiting || past(base?.n ?? 0) || log.some((m) => past(m.seq)) || [...waiting.keys()].some(past)) return false;
         if (guarded && !covers(change.head, change.messages, [{ base: false, path }, { base: true, path: `${path}.base` }, ...aside])) return false;
         writeLog(path, change.messages);
-        for (const f of [`${path}.base`, `${path}.skipped`, ...aside.map((a) => a.path)]) rmSync(f, { force: true });
+        for (const f of [`${path}.base`, ...aside.map((a) => a.path)]) rmSync(f, { force: true });
+        putSkipped(path, 0, []);
         writePrivate(`${path}.form`, written(path));
         putWaiting(
           path,
@@ -313,17 +314,18 @@ export function changeCache(roomId: string, change: CacheChange, by?: Writer): b
         const expired = (log.at(-1)?.seq ?? 0) - WAITS_BEHIND;
         const passed = coveredBy(change.base, waiting.keys());
         if (passed.some((seq) => seq >= expired)) return false;
-        if (!putBase(change.base)) return false;
+        putBase(change.base);
         const kept = log.filter((m) => m.seq > change.base.n);
         if (kept.length < log.length) writePrivate(path, rowsOf(kept));
         if (passed.length) putWaiting(path, waiting, passed);
         return true;
       }
       case "keepBase":
-        return putBase(change.base);
+        putBase(change.base);
+        return true;
       case "dropGapped": {
         const waiting = unopenedAt(path);
-        if (!waiting || !skipped) return false;
+        if (!waiting) return false;
         const n = base?.n ?? 0;
         const known = new Set([...log.map((m) => m.seq), ...waiting.keys(), ...skipped]);
         for (let seq = n + 1; seq < change.first; seq++) if (!known.has(seq)) return dropBase();
@@ -348,26 +350,23 @@ function mergeRows(path: string, base: FoldBase | null, log: readonly Message[],
   );
 }
 
-function skippedAt(path: string, n: number): number[] | null {
-  let text: string;
+function skippedAt(path: string, n: number): number[] {
   try {
-    text = readText(`${path}.skipped`);
-  } catch {
-    // There, but unreadable just now: which numbers were skipped is unknown, so nothing may be dropped for them.
-    return null;
-  }
-  try {
-    const [of, seqs] = JSON.parse(text) as [number, number[]];
+    const [of, seqs] = JSON.parse(readText(`${path}.skipped`)) as [number, number[]];
     return of > 0 && of <= n ? seqs.filter((seq) => Number.isSafeInteger(seq) && seq > n) : [];
   } catch {
-    // Missing or damaged: a skipped number then looks like a hole, and the history is fetched again.
+    // Missing, damaged or unreadable: a skipped number then looks like a hole, and the history is fetched again.
     return [];
   }
 }
 
 function putSkipped(path: string, n: number, seqs: readonly number[]): void {
-  if (n > 0 && seqs.length) writePrivate(`${path}.skipped`, JSON.stringify([n, [...new Set(seqs)].sort((a, b) => a - b)]));
-  else rmSync(`${path}.skipped`, { force: true });
+  try {
+    if (n > 0 && seqs.length) writePrivate(`${path}.skipped`, JSON.stringify([n, [...new Set(seqs)].sort((a, b) => a - b)]));
+    else rmSync(`${path}.skipped`, { force: true });
+  } catch {
+    // These numbers only save a fetch, so the messages and the base are saved without them.
+  }
 }
 
 export function savePiece(roomId: string, piece: Piece, by?: Writer): Noted {
@@ -375,8 +374,7 @@ export function savePiece(roomId: string, piece: Piece, by?: Writer): Noted {
     const base = savedBase(`${path}.base`);
     const waiting = unopenedAt(path);
     const n = base === UNREADABLE ? 0 : (base?.n ?? 0);
-    const skipped = skippedAt(path, n);
-    if (base === UNREADABLE || !waiting || !skipped) return { kind: "damaged" };
+    if (base === UNREADABLE || !waiting) return { kind: "damaged" };
     const covered = coveredBy(
       base,
       piece.waiting.map(([seq]) => seq),
@@ -384,7 +382,7 @@ export function savePiece(roomId: string, piece: Piece, by?: Writer): Noted {
     for (const [seq, e] of piece.waiting) if (seq > n) waiting.set(seq, e);
     if (piece.waiting.length) putWaiting(path, waiting, []);
     const passed = piece.skipped.filter((seq) => seq > n);
-    if (passed.length) putSkipped(path, n, [...skipped, ...passed]);
+    if (passed.length) putSkipped(path, n, [...skippedAt(path, n), ...passed]);
     if (piece.over) {
       const log = parseLog(readText(path)).messages;
       mergeRows(path, base, log, piece.rows, asideFiles(roomId).length > 0 || holdsPrivate(log, base));

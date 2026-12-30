@@ -19,7 +19,6 @@ fn seq_of(m: &Value) -> Option<i64> {
 const ASIDE: &str = "log-aside";
 const UNOPENED: &str = "log-unopened";
 const SKIPPED: &str = "log-skipped";
-const UNKNOWN: &str = "unknown";
 
 fn is_private(m: &Value) -> bool {
     m.get("sealed").is_some()
@@ -255,78 +254,39 @@ fn delete_saved(db: &Connection, room: &str) -> Result<()> {
     db.execute("DELETE FROM log WHERE room = ?1", params![room])?;
     db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
     write_unopened(db, room, &BTreeMap::new())?;
-    write_skipped(db, room, 0, &BTreeSet::new())
+    write_skipped(db, room, 0, &BTreeSet::new());
+    Ok(())
 }
 
-fn read_skipped(db: &Connection, room: &str, n: i64) -> Result<BTreeSet<i64>> {
-    let kept: Option<String> = db
-        .query_row(
-            "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
-            params![SKIPPED, room],
-            |r| r.get(0),
-        )
-        .optional()?;
-    if n > 0 && kept.as_deref() == Some(UNKNOWN) {
-        let why = "the skipped numbers could not be read yet".into();
-        return Err(Error::ToSqlConversionFailure(why));
-    }
-    let kept = kept.and_then(|t| serde_json::from_str::<(i64, BTreeSet<i64>)>(&t).ok());
-    Ok(match kept {
+fn read_skipped(db: &Connection, room: &str, n: i64) -> BTreeSet<i64> {
+    let kept = db.query_row(
+        "SELECT value FROM docs WHERE ns = ?1 AND key = ?2",
+        params![SKIPPED, room],
+        |r| r.get::<_, String>(0),
+    );
+    let kept = kept.ok();
+    match kept.and_then(|t| serde_json::from_str::<(i64, BTreeSet<i64>)>(&t).ok()) {
         Some((of, mut seqs)) if (1..=n).contains(&of) => seqs.split_off(&(n + 1)),
         _ => BTreeSet::new(),
-    })
-}
-
-enum Left {
-    Read(Option<(i64, BTreeSet<i64>)>),
-    Unreadable,
-}
-
-fn skipped_in_files(home: &Path, room: &str) -> Left {
-    let path = home.join("cache").join(format!("{room}.jsonl.skipped"));
-    match std::fs::read(path) {
-        Ok(t) => Left::Read(serde_json::from_slice(&t).ok()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Left::Read(None),
-        Err(_) => Left::Unreadable,
     }
 }
 
-fn import_skipped(db: &Connection, room: &str, left: &Left) -> Result<()> {
-    let n = saved_base(db, room)?;
-    let Left::Read(noted) = left else {
-        db.execute(
-            "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
-            params![SKIPPED, room, UNKNOWN, crate::store::now_ms()],
-        )?;
-        return Ok(());
-    };
-    let mut skipped = read_skipped(db, room, n).unwrap_or_default();
-    if let Some((of, seqs)) = noted
-        && (1..=n).contains(of)
-    {
-        skipped.extend(seqs.range(n + 1..));
-    }
-    write_skipped(db, room, n, &skipped)
-}
-
-fn write_skipped(db: &Connection, room: &str, n: i64, seqs: &BTreeSet<i64>) -> Result<()> {
-    if n == 0 || seqs.is_empty() {
-        db.execute(
+fn write_skipped(db: &Connection, room: &str, n: i64, seqs: &BTreeSet<i64>) {
+    let _ = match n == 0 || seqs.is_empty() {
+        true => db.execute(
             "DELETE FROM docs WHERE ns = ?1 AND key = ?2",
             params![SKIPPED, room],
-        )?;
-        return Ok(());
-    }
-    db.execute(
-        "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
-        params![
-            SKIPPED,
-            room,
-            json!([n, seqs]).to_string(),
-            crate::store::now_ms()
-        ],
-    )?;
-    Ok(())
+        ),
+        false => db.execute(
+            "INSERT OR REPLACE INTO docs (ns, key, value, updated) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                SKIPPED,
+                room,
+                json!([n, seqs]).to_string(),
+                crate::store::now_ms()
+            ],
+        ),
+    };
 }
 
 fn note_waiting(
@@ -446,7 +406,8 @@ impl Saved {
             self.set_aside(db, room, json!({"log": [], "base": base}))?;
         }
         db.execute("DELETE FROM log_base WHERE room = ?1", params![room])?;
-        write_skipped(db, room, 0, &BTreeSet::new())
+        write_skipped(db, room, 0, &BTreeSet::new());
+        Ok(())
     }
 
     fn is_outgrown(&self) -> bool {
@@ -535,8 +496,8 @@ impl Saved {
                 "INSERT OR REPLACE INTO log_base (room, n, base, form) VALUES (?1, ?2, ?3, ?2)",
                 params![room, n, base.to_string()],
             )?;
-            let skipped = read_skipped(db, room, was)?.split_off(&(n + 1));
-            write_skipped(db, room, n, &skipped)?;
+            let skipped = read_skipped(db, room, was).split_off(&(n + 1));
+            write_skipped(db, room, n, &skipped);
         }
         Ok(())
     }
@@ -670,7 +631,7 @@ impl Store {
                 Change::DropGapped { first } => {
                     let waiting = read_unopened(&tx, room)?;
                     let n = saved.base.as_ref().map_or(0, base_n);
-                    let skipped = read_skipped(&tx, room, n)?;
+                    let skipped = read_skipped(&tx, room, n);
                     let gapped = !saved.has_all_before(first, &waiting, &skipped);
                     if gapped {
                         saved.drop_base(&tx, room, private)?;
@@ -785,9 +746,9 @@ impl Store {
             let covered = note_waiting(&tx, room, piece.waiting, piece.settled)?;
             if !piece.skipped.is_empty() {
                 let n = saved_base(&tx, room)?;
-                let mut skipped = read_skipped(&tx, room, n)?;
+                let mut skipped = read_skipped(&tx, room, n);
                 skipped.extend(piece.skipped.range(n + 1..));
-                write_skipped(&tx, room, n, &skipped)?;
+                write_skipped(&tx, room, n, &skipped);
             }
             match piece.over {
                 true => Saved::read(&tx, room)?.merge_rows(&tx, room, piece.rows)?,
@@ -903,32 +864,20 @@ impl Store {
 
     /// What the TypeScript kiwi cached for this room, once.
     pub(super) fn import_cache(&self, home: &Path, room: &str) -> Result<()> {
-        let skipped_done = format!("imported:skipped:{room}");
-        let left = match self.meta(&skipped_done)? {
-            Some(_) => None,
-            None => Some(skipped_in_files(home, room)),
-        };
-        if !self.imported(&format!("cache:{room}"))? {
-            self.import_files(home, room, left.as_ref())?;
-        } else if let Some(left) = &left {
-            self.with(|db| {
-                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                import_skipped(&tx, room, left)?;
-                tx.commit()
-            })?;
+        if self.imported(&format!("cache:{room}"))? {
+            return Ok(());
         }
-        if let Some(Left::Read(_)) = left {
-            self.set_meta(&skipped_done, "1")?;
-        }
-        Ok(())
+        self.import_files(home, room)
     }
 
-    fn import_files(&self, home: &Path, room: &str, left: Option<&Left>) -> Result<()> {
+    fn import_files(&self, home: &Path, room: &str) -> Result<()> {
         let read = |end: &str| {
             std::fs::read_to_string(home.join("cache").join(format!("{room}.jsonl{end}"))).ok()
         };
         let log = read("").map(|t| parse_log(&t)).unwrap_or_default();
         let base = read(".base").and_then(|t| halves::parse(&t));
+        let passed =
+            read(".skipped").and_then(|t| serde_json::from_str::<(i64, BTreeSet<i64>)>(&t).ok());
         let note = home.join("cache").join(format!("{room}.jsonl.unopened"));
         let noted = match std::fs::read(note) {
             Ok(t) => serde_json::from_slice::<Vec<(i64, i64)>>(&t).ok(),
@@ -955,8 +904,13 @@ impl Store {
                     params![room, base_n(b), b.to_string(), OTHERS],
                 )?;
             }
-            if let Some(left) = left {
-                import_skipped(&tx, room, left)?;
+            if let Some((of, seqs)) = passed {
+                let n = saved_base(&tx, room)?;
+                if (1..=n).contains(&of) {
+                    let mut skipped = read_skipped(&tx, room, n);
+                    skipped.extend(seqs.range(n + 1..));
+                    write_skipped(&tx, room, n, &skipped);
+                }
             }
             tx.commit()
         })
@@ -1154,7 +1108,6 @@ mod tests {
     fn a_page_is_saved_whole_or_not_at_all() {
         for step in [
             "INSERT ON docs WHEN NEW.ns = 'log-unopened'",
-            "INSERT ON docs WHEN NEW.ns = 'log-skipped'",
             "INSERT ON log WHEN NEW.seq = 10",
         ] {
             let s = Store::memory().unwrap();
@@ -1197,29 +1150,72 @@ mod tests {
         assert!(drop(14));
     }
 
-    #[test]
-    fn numbers_the_older_program_skipped_are_taken_over_and_go_when_the_channel_is_left() {
+    fn left_by_the_older_program(skipped: impl FnOnce(&Path)) -> (tempfile::TempDir, Store) {
         let home = tempfile::tempdir().unwrap();
         let cache = home.path().join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        let write = |end: &str, v: Value| {
-            std::fs::write(cache.join(format!("R.jsonl{end}")), v.to_string()).unwrap()
-        };
-        write(".base", json!({"n": 7}));
-        write("", json!({"seq": 8, "body": "m"}));
+        std::fs::write(cache.join("R.jsonl.base"), json!({"n": 7}).to_string()).unwrap();
+        let row = json!({"seq": 8, "body": "m"}).to_string();
+        std::fs::write(cache.join("R.jsonl"), row).unwrap();
+        skipped(&cache.join("R.jsonl.skipped"));
         let s = Store::memory().unwrap();
-        std::fs::create_dir(cache.join("R.jsonl.skipped")).unwrap();
         s.import_cache(home.path(), "R").unwrap();
+        (home, s)
+    }
+
+    #[test]
+    fn numbers_the_older_program_skipped_are_taken_over_and_go_when_the_channel_is_left() {
+        let (home, s) = left_by_the_older_program(|path| {
+            std::fs::write(path, json!([6, [7, 9]]).to_string()).unwrap()
+        });
         let drop = Change::DropGapped { first: 10 };
-        assert!(s.log_change("R", drop).is_err());
-        assert!(!save(&s, &rows(10, 10), &[], &[11]));
-        assert_eq!(saved(&s, "R"), (Some(7), 1));
-        std::fs::remove_dir(cache.join("R.jsonl.skipped")).unwrap();
-        write(".skipped", json!([6, [7, 9]]));
-        s.import_cache(home.path(), "R").unwrap();
         assert!(!s.log_change("R", drop).unwrap());
         s.log_forget(home.path(), "R").unwrap();
-        assert!(!cache.join("R.jsonl.skipped").exists());
+        assert!(!home.path().join("cache/R.jsonl.skipped").exists());
+    }
+
+    #[test]
+    fn a_list_of_the_older_program_that_cannot_be_read_counts_as_none() {
+        let (_home, s) = left_by_the_older_program(|path| std::fs::create_dir(path).unwrap());
+        assert_eq!(saved(&s, "R"), (Some(7), 1));
+        assert!(save(&s, &rows(10, 10), &[], &[11]));
+        let drop = Change::DropGapped { first: 12 };
+        assert!(s.log_change("R", drop).unwrap());
+        assert!(save(&s, &rows(12, 12), &[], &[]));
+        assert_eq!(saved(&s, "R"), (None, 3));
+    }
+
+    #[test]
+    fn without_the_skipped_numbers_messages_are_saved_and_a_drop_sets_private_parts_aside() {
+        let s = Store::memory().unwrap();
+        let base = json!({"n": 7, "secret": ["private"]});
+        s.log_change("R", Change::KeepBase { base: &base }).unwrap();
+        assert!(save(&s, &rows(8, 8), &[], &[9]));
+        let stops = ["INSERT", "DELETE"].map(|step| {
+            let row = match step {
+                "INSERT" => "NEW",
+                _ => "OLD",
+            };
+            format!(
+                "CREATE TRIGGER stops_{step} BEFORE {step} ON docs WHEN {row}.ns = 'log-skipped' \
+                 BEGIN SELECT RAISE(ABORT, 'x'); END;"
+            )
+        });
+        s.with(|db| {
+            db.execute("UPDATE docs SET value = x'00' WHERE ns = 'log-skipped'", [])?;
+            db.execute_batch(&stops.concat())
+        })
+        .unwrap();
+        assert!(save(&s, &rows(10, 10), &[(12, 1)], &[11]));
+        assert_eq!(s.unopened("R").unwrap().len(), 1);
+        let drop = Change::DropGapped { first: 13 };
+        assert!(s.log_change("R", drop).unwrap());
+        assert!(s.log_aside("R").unwrap());
+        assert!(save(&s, &rows(13, 13), &[], &[]));
+        assert_eq!(saved(&s, "R"), (None, 3));
+        let next = json!({"n": 9});
+        s.log_change("R", Change::KeepBase { base: &next }).unwrap();
+        assert_eq!(saved(&s, "R").0, Some(9));
     }
 
     #[test]

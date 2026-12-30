@@ -589,7 +589,10 @@ for (const step of [1, 2, 3, 4])
     await whole(["one", "two", "three", "four"]);
   });
 
-const notAMessage = () => seal(s.ownerCh.access.keys["0"]!, s.roomId, { kind: "msg" });
+const notAMessage = (payload: { kind: string } | null = { kind: "msg" }) => {
+  const json = { toJSON: () => payload };
+  return seal(s.ownerCh.access.keys["0"]!, s.roomId, json);
+};
 const STOPS: Record<string, (piece: Piece) => Piece> = {
   "the new notes": (piece) => ({ ...piece, skipped: [], rows: [], settled: [] }),
   "the skipped numbers": (piece) => ({ ...piece, rows: [], settled: [] }),
@@ -970,26 +973,27 @@ test("nothing newer is saved while a new base can't be saved, also in the reads 
   expect(readCache(s.roomId).map((m) => m.seq)).toEqual([n + 1, n + 2]);
 });
 
-test("only a malformed message is remembered as skipped, not one that didn't open here", async () => {
-  await s.ownerCh.send("one");
-  const first = reader(wren);
-  await first.read();
-  const held = readCache(s.roomId).at(-1)!.seq;
-  changeCache(s.roomId, { kind: "keepBase", base: { n: held } as FoldBase });
-  const fx = first.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
-  const { decrypt } = fx;
-  const malformed = await notAMessage();
-  fx.decrypt = (env) => decrypt(env.seq === held + 1 ? { ...env, ...malformed } : env.seq === held + 3 ? { ...env, ct: "AAAA" } : env);
-  await s.ownerCh.send("torn on the way");
-  await s.ownerCh.send("two");
-  expect(await first.read()).toContain("two");
-  const kept = readCache(s.roomId).flatMap((m) => (m.seq > held ? [m.seq] : []));
-  expect(kept).toEqual([held + 2]);
-  expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 3 })).toBe(true);
-  expect(readBase(s.roomId)?.n).toBe(held);
-  await s.ownerCh.send("closed to this agent");
-  await s.ownerCh.send("four");
-  expect(await first.read()).toContain("four");
-  expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 5 })).toBe(true);
-  expect(readBase(s.roomId)).toBeNull();
-});
+for (const payload of [{ kind: "msg" }, null])
+  test(`only a malformed message is remembered as skipped, not one that didn't open here (${JSON.stringify(payload)})`, async () => {
+    await s.ownerCh.send("one");
+    const first = reader(wren);
+    await first.read();
+    const held = readCache(s.roomId).at(-1)!.seq;
+    changeCache(s.roomId, { kind: "keepBase", base: { n: held } as FoldBase });
+    const fx = first.session.ch.fx as { -readonly [K in keyof ChannelFx]: ChannelFx[K] };
+    const { decrypt } = fx;
+    const malformed = await notAMessage(payload);
+    fx.decrypt = (env) => decrypt(env.seq === held + 1 ? { ...env, ...malformed } : env.seq === held + 3 ? { ...env, ct: "AAAA" } : env);
+    await s.ownerCh.send("torn on the way");
+    await s.ownerCh.send("two");
+    expect(await first.read()).toContain("two");
+    const kept = readCache(s.roomId).flatMap((m) => (m.seq > held ? [m.seq] : []));
+    expect(kept).toEqual([held + 2]);
+    expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 3 })).toBe(true);
+    expect(readBase(s.roomId)?.n).toBe(held);
+    await s.ownerCh.send("closed to this agent");
+    await s.ownerCh.send("four");
+    expect(await first.read()).toContain("four");
+    expect(changeCache(s.roomId, { kind: "dropGapped", first: held + 5 })).toBe(true);
+    expect(readBase(s.roomId)).toBeNull();
+  });

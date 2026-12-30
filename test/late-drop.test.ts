@@ -148,21 +148,24 @@ test("a stop between the base moving on and the skipped numbers after it loses n
   expect(readBase(ROOM)?.n).toBe(8);
 });
 
-test("while the skipped numbers can't be read, the base stays and nothing is saved", () => {
-  change({ kind: "keepBase", base: base(7) });
+test("while the skipped numbers can't be read or saved, messages are saved and a drop goes ahead, private parts set aside", () => {
+  change({ kind: "keepBase", base: { ...base(7), secret: ["private"] } as unknown as FoldBase });
   save({ rows: [row(8), row(10)], skipped: [9] });
   asFolder(".skipped", () => {
-    for (const c of [
-      { kind: "dropGapped", first: 11 },
-      { kind: "trim", base: base(9) },
-      { kind: "keepBase", base: base(9) },
-    ] as CacheChange[])
-      expect(change(c)).toBe(false);
-    expect(save({ rows: [row(11)], skipped: [12] })).toEqual({ kind: "damaged" });
+    expect(save({ rows: [row(11)], waiting: [[13, 1]], skipped: [12] })).toEqual({ kind: "noted", covered: [] });
+    expect(readUnopened(ROOM)).toEqual([[13, 1]]);
+    expect(dropsAt(14)).toBe(true);
+    expect(readdirSync(join(home, "cache"))).toContain(`${ROOM}.jsonl.base.aside`);
+    save({ rows: [row(14)] });
+    expect(seqs()).toEqual([8, 10, 11, 14]);
+    expect(change({ kind: "keepBase", base: base(8) })).toBe(true);
+    expect(change({ kind: "trim", base: base(10) })).toBe(true);
+    expect(readBase(ROOM)?.n).toBe(10);
+    expect(seqs()).toEqual([11, 14]);
+    expect(readdirSync(join(home, "cache")).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(forgetCache(ROOM)).toBe(true);
+    expect(existsSync(cachePath(ROOM))).toBe(false);
   });
-  expect(readBase(ROOM)?.n).toBe(7);
-  expect(seqs()).toEqual([8, 10]);
-  expect(dropsAt(11)).toBe(false);
 });
 
 test("a number skipped on purpose is no gap, with the base it was noted with or a later one", () => {
