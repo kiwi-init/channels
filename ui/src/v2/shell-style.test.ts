@@ -39,6 +39,11 @@ describe("v2 shell follows tokens.css, window chrome and design rules", () => {
     expect(css).not.toMatch(/overflow(-x)?:\s*(auto|scroll)\s+hidden/)
   })
 
+  test("the last rule for a sheet's columns is the one for narrow windows, so none after it undoes the single column (#3718)", () => {
+    const columns = rules.filter((r) => /(^|[\s,}])\.v2-sheet\s*$/.test(r.selector) && r.body.includes("grid-template-columns"))
+    expect(columns.map((r) => /grid-template-columns: ([^;]+);/.exec(r.body)?.[1])).toEqual(["15rem minmax(0, 1fr)", "minmax(0, 1fr)"])
+  })
+
   test("reduced motion honors both OS preference and Settings data-motion attribute", () => {
     expect(css).toContain("prefers-reduced-motion: reduce")
     expect(css).toContain(':root[data-motion="reduced"]')
