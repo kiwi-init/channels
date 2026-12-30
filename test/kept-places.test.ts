@@ -159,7 +159,7 @@ describe("a kept place is checked like any other", () => {
     await savedAt(plover, event, 1);
     const inside = plover as unknown as Inside;
     const open = inside.message;
-    inside.message = (seq, held) => (seq === event ? Effect.succeed(null) : open(seq, held));
+    inside.message = (seq, held, state) => (seq === event ? Effect.succeed(null) : open(seq, held, state));
     expect((await run(plover.state())).state.placeOf.get(event)).toEqual({ kind: "main" });
     await refused(plover.send("seen", { re: [event] }), "can't be opened here");
   });

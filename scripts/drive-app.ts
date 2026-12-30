@@ -11,20 +11,24 @@ export const SEND = "ControlOrMeta+Enter";
 
 export type Kiwi = (args: string[], limitMs?: number) => Promise<string>;
 
-export function agentCli(folder: string): Kiwi {
+export function agentEnv(folder: string): Record<string, string | undefined> {
   const cli = join(folder, "cli");
   mkdirSync(join(cli, "bin"), { recursive: true });
   for (const opener of ["open", "xdg-open"]) {
     writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
     chmodSync(join(cli, "bin", opener), 0o755);
   }
-  const env = ownHome({
+  return ownHome({
     KIWI_MODEL: "test-model",
     ...isolatedHarnessEnv(process.env, join(cli, "harness")),
     KIWI_HOME: join(cli, "home"),
     CLAUDE_CONFIG_DIR: join(cli, "no-claude"),
     PATH: `${join(cli, "bin")}:${process.env.PATH}`,
   });
+}
+
+export function agentCli(folder: string): Kiwi {
+  const env = agentEnv(folder);
   return (args, limitMs = 30_000) => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env, limitMs, name: `kiwi ${args.join(" ")}` });
 }
 

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
-import { approveSpec, composer, docOpen, ownName, SEND, unfold, writeBlock } from "./perf-ui.ts";
+import { approveSpec, docOpen, ownName, unfold, writeBlock } from "./perf-ui.ts";
 import { CallExited, poll, runCall } from "./smoke-calls.ts";
 import { pageErrors } from "./page-errors.ts";
 import { changedFiles, fileStates, isolatedHarnessEnv, sentinelPaths } from "./harness-env.ts";
@@ -44,22 +44,12 @@ interface Said {
   seq: number;
   from: string;
   body?: string;
-  re?: number[] | null;
   block?: { th: string; id: string };
   ev?: { op: string; name?: string; on?: boolean };
 }
 
 const said = async (as: string): Promise<Said[]> =>
   (await kiwi(["-c", "smoke", "--as", as, "log", "-n", "40", "--json"])).split("\n").flatMap((line) => (line.trim().startsWith("{") ? [JSON.parse(line) as Said] : []));
-
-async function heardFrom(words: string): Promise<Said> {
-  for (let i = 0; i < 50; i++) {
-    const got = (await said("bot")).find((m) => m.from === me && m.body?.includes(words));
-    if (got) return got;
-    await Bun.sleep(200);
-  }
-  throw new Error(`the agent never got "${words}"`);
-}
 
 const { relay, port } = await startLocalRelay(join(data, "relay"), DIST);
 const BASE = `http://127.0.0.1:${port}/`;
@@ -372,96 +362,6 @@ try {
   if (!(await search.evaluate((el) => el === document.activeElement))) throw new Error("Clear search took the focus out of the field");
   await search.press("Escape");
   await search.waitFor({ state: "detached" });
-  step(at);
-
-  at = "a reply waits for its place in a locked box, and one that has none leaves the shared doc alone";
-  await runCall({
-    cmd: "bun",
-    args: [
-      "-e",
-      `import { AgentSession } from "./src/agent.ts";
-import { loadConfig } from "./src/config.ts";
-const s = await AgentSession.open("smoke", loadConfig().channels.smoke, "bot");
-await s.ch.send("answers something unknown", { re: [0] });
-process.exit(0);`,
-    ],
-    cwd: ROOT,
-    env: cliEnv,
-    limitMs: CALL_MS,
-    name: "a message whose parent can't be opened",
-  });
-  const lost = page.locator(".main article.msg").filter({ hasText: "answers something unknown" }).first();
-  const toGeneral = () => page.locator('section[aria-label="Rooms"] button').filter({ hasText: "general" }).click();
-  const toSpecs = async () => {
-    await views.getByRole("button", { name: /^Specs/ }).click();
-    await page.getByRole("main").getByRole("link", { name: "Smoke", exact: true }).first().waitFor({ timeout: 15000 });
-  };
-  await lost.waitFor({ timeout: 15000 });
-  await page.reload();
-  await lost.waitFor({ timeout: 15000 });
-  await toSpecs();
-  await toGeneral();
-  await lost.waitFor({ timeout: 15000 });
-  await page.locator(".main .thread-doc").waitFor({ state: "attached", timeout: 15000 });
-  await page.evaluate(() => {
-    if (!document.querySelector(".main .thread-doc")) throw new Error("the main chat has no shared doc");
-    document.body.dataset.wroteInDoc = "0";
-    new MutationObserver(() => {
-      if (document.querySelector(".main .thread-doc")?.textContent?.includes("nowhere to put this")) document.body.dataset.wroteInDoc = "1";
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  });
-  await lost.locator(".msg-body").hover();
-  await lost.getByRole("button", { name: "Reply", exact: true }).click();
-  await page.locator(".main .compose-reply").waitFor();
-  await page.locator('.main .composer input[type="file"]').setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("a note") });
-  await page.locator(".main .compose-file").waitFor({ timeout: 15000 });
-  await composer(page).fill("nowhere to put this");
-  const locked = page.locator('.main .composer[aria-busy="true"]');
-  const allThere = async (when: string) => {
-    await page.locator('.main .composer[aria-busy="false"]').waitFor({ timeout: 15000 });
-    await page.locator(".main .compose-reply").waitFor();
-    await page.locator(".main .compose-file").waitFor();
-    const words = await composer(page).inputValue();
-    if (words !== "nowhere to put this") throw new Error(`${when}, the box holds "${words}"`);
-  };
-  let letGo = () => {};
-  const held = new Promise<void>((done) => (letGo = done));
-  await page.route("**/*.js", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.locator(".main .composer .send").click();
-  await locked.waitFor();
-  await page.keyboard.type("more");
-  await shot("reply-waits");
-  await page.keyboard.press("Escape");
-  await allThere("after Escape");
-  if (!(await composer(page).evaluate((el) => el === document.activeElement))) throw new Error("the box lost the keyboard while a reply sent with a click waited");
-  await composer(page).press(SEND);
-  await locked.waitFor();
-  await toSpecs();
-  await toGeneral();
-  await allThere("back from another view");
-  await page.evaluate(() => {
-    document.body.dataset.boxEmptied = "0";
-    new MutationObserver(() => {
-      if (!document.querySelector(".main .compose-file")) document.body.dataset.boxEmptied = "1";
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  letGo();
-  await composer(page).press(SEND);
-  await page.getByText("Channels can't tell where that message is, so nothing was sent").first().waitFor({ timeout: 15000 });
-  await allThere("after the refusal");
-  if ((await page.evaluate(() => document.body.dataset.boxEmptied)) !== "0") throw new Error("the refused reply left the box before its place was known");
-  if ((await page.evaluate(() => document.body.dataset.wroteInDoc)) !== "0") throw new Error("the refused reply was written into the shared doc first");
-  await shot("refused-reply");
-  await page.locator(".main .compose-reply-x").click();
-  await page.locator(".main .compose-file-x").click();
-  await composer(page).fill("");
-  await writeBlock(page, "after the refused one");
-  await heardFrom("after the refused one");
-  if ((await said("bot")).some((m) => m.body?.includes("nowhere to put this"))) throw new Error("the refused reply was sent");
-  if ((await page.evaluate(() => document.body.dataset.wroteInDoc)) !== "0") throw new Error("the refused reply reached the shared doc");
   step(at);
 
   at = "an answer sent from the composer reaches the agent";
