@@ -6,11 +6,19 @@ import { publish, type Run } from "~/live/store"
 
 const settled = () => new Promise((r) => setTimeout(r, 0))
 
+const outcome = (change: Promise<void>): Promise<string> =>
+  change.then(
+    () => "sent",
+    (err: Error) => err.message
+  )
+
 let turn = 0
+let refuses: boolean
 let code: string
 let repos: string[]
 let head: number
 let events: string[][]
+let relay: string[]
 let github: { repos: string[]; done: () => void; fail: (why: Error) => void }[]
 
 const show = () =>
@@ -24,11 +32,19 @@ const show = () =>
       state: { repos },
       messages: [{ seq: head }],
       send: async (_: string, opts: { ev: { repos: string[] } }) => {
+        if (refuses) throw new Error("the channel is away")
         events.push(opts.ev.repos)
         return head + events.length
       },
       ch: {
-        setGithubRepos: (list: string[]) => new Promise<void>((done, fail) => void github.push({ repos: list, done, fail })),
+        setGithubRepos: (list: string[]) =>
+          new Promise<void>((done, fail) => {
+            const answer = () => {
+              relay = list
+              done()
+            }
+            github.push({ repos: list, done: answer, fail })
+          }),
         setRepos: async () => {},
       },
     } as unknown as Run,
@@ -43,6 +59,8 @@ const land = (seq: number, list: string[]) => {
 
 beforeEach(() => {
   repos = ["a/one", "a/two", "a/three"]
+  relay = repos
+  refuses = false
   code = `c${++turn}`
   head = 10
   events = []
@@ -68,10 +86,7 @@ describe("a channel's repos change one at a time, each from the newest confirmed
   })
 
   test("a change that fails is told to whoever asked, and the next one starts from the list as it is", async () => {
-    const first = removeRepo(code, "a/one").then(
-      () => "sent",
-      (err: Error) => err.message
-    )
+    const first = outcome(removeRepo(code, "a/one"))
     const second = removeRepo(code, "a/two")
     await settled()
     github[0]?.fail(new Error("GitHub is away"))
@@ -102,26 +117,26 @@ describe("a channel's repos change one at a time, each from the newest confirmed
     land(20, ["a/one", "a/three"])
     github[0]?.done()
     await settled()
-    expect(events).toEqual([])
-    expect(github.map((g) => g.repos)).toEqual([["a/two", "a/three"], ["a/three"]])
+    expect(events).toEqual([["a/three"]])
     github[1]?.done()
     await mine
-    expect(events).toEqual([["a/three"]])
+    expect(relay).toEqual(["a/three"])
   })
 
-  test("a repo somebody else adds meanwhile stays, also when GitHub has to be asked again twice", async () => {
+  test("a repo somebody else adds meanwhile stays, and GitHub follows what lands later too", async () => {
     const mine = removeRepo(code, "a/one")
     await settled()
-    land(20, ["a/one", "a/two", "a/three", "b/new"])
+    land(20, ["a/one", "a/two", "b/new"])
     github[0]?.done()
     await settled()
-    land(21, ["a/one", "b/new"])
+    expect(events).toEqual([["a/two", "b/new"]])
+    land(22, ["b/new"])
     github[1]?.done()
     await settled()
     github[2]?.done()
     await mine
-    expect(github.at(-1)?.repos).toEqual(["b/new"])
-    expect(events).toEqual([["b/new"]])
+    expect(relay).toEqual(["b/new"])
+    expect(events).toEqual([])
   })
 
   test("when somebody else removed the same repo meanwhile, only GitHub is brought up to date", async () => {
@@ -132,22 +147,71 @@ describe("a channel's repos change one at a time, each from the newest confirmed
     await settled()
     github[1]?.done()
     await mine
-    expect(github.at(-1)?.repos).toEqual(["a/three"])
+    expect(relay).toEqual(["a/three"])
     expect(events).toEqual([])
   })
 
-  test("when GitHub refuses the second time, nothing goes out and nothing comes back", async () => {
-    const mine = removeRepo(code, "a/one").then(
-      () => "sent",
-      (err: Error) => err.message
-    )
+  test("GitHub gets more tries when it refuses the newer list", async () => {
+    const mine = removeRepo(code, "a/one")
     await settled()
     land(20, ["a/one", "a/three"])
     github[0]?.done()
     await settled()
     github[1]?.fail(new Error("GitHub is away"))
-    expect(await mine).toBe("GitHub is away")
-    expect(events).toEqual([])
+    await settled()
+    github[2]?.done()
+    await mine
+    expect(events).toEqual([["a/three"]])
+    expect(relay).toEqual(["a/three"])
+  })
+
+  test("when GitHub keeps refusing, the person is told, nothing comes back and the next change goes on", async () => {
+    const mine = outcome(removeRepo(code, "a/one"))
+    const next = removeRepo(code, "a/three")
+    await settled()
+    land(20, ["a/one", "a/three"])
+    github[0]?.done()
+    await settled()
+    for (const at of [1, 2, 3]) {
+      github[at]?.fail(new Error("GitHub is away"))
+      await settled()
+    }
+    expect(await mine).toContain("GitHub")
+    expect(events).toEqual([["a/three"]])
+    await settled()
+    github[4]?.done()
+    await next
+    expect(events).toEqual([["a/three"], []])
+    expect(relay).toEqual([])
+  })
+
+  test("somebody else who keeps changing the list doesn't hold up the next change", async () => {
+    const mine = outcome(removeRepo(code, "a/one"))
+    const next = removeRepo(code, "a/two")
+    await settled()
+    const theirs = [["a/one", "a/three"], ["a/two", "a/three"], ["a/three"], ["a/two", "a/three"]]
+    for (const [at, list] of theirs.entries()) {
+      land(20 + at * 2, list)
+      github[at]?.done()
+      await settled()
+    }
+    expect(await mine).toContain("GitHub")
+    await settled()
+    github[4]?.done()
+    await next
+    expect(events).toEqual([["a/three"]])
+    expect(relay).toEqual(["a/three"])
+  })
+
+  test("when the channel doesn't take the change, GitHub gets the channel's list back", async () => {
+    refuses = true
+    const mine = outcome(removeRepo(code, "a/one"))
+    await settled()
+    github[0]?.done()
+    await settled()
+    github[1]?.done()
+    expect(await mine).toBe("the channel is away")
+    expect(relay).toEqual(["a/one", "a/two", "a/three"])
   })
 
   test("removing a repo that is already gone sends nothing", async () => {
