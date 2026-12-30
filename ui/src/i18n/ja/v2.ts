@@ -86,6 +86,7 @@ export default {
   "v2.new.folder": "フォルダー",
   "v2.new.folder.whole": "これはホームフォルダ全体またはディスク全体で、エージェントはここでは作業できません。プロジェクトのフォルダを選んでください。",
   "v2.people.earlier": "以前の会話 ({count})",
+  "v2.people.others": "ほかの人同士のダイレクトメッセージ ({count})",
   "v2.people.access.reads": "閲覧のみ",
   "v2.people.access.member": "メンバー",
   "v2.people.access.trusted": "信頼",

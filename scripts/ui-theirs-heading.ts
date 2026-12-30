@@ -26,7 +26,7 @@ const expect = (ok: boolean, what: string) => {
   if (!ok) fails.push(what);
 };
 
-const GROUP = `section[aria-label="Others' direct messages"]`;
+const GROUP = `[role="group"][aria-label="Others' direct messages"]`;
 const PAIRS = [
   ["atlas", "win"],
   ["pixel", "ridge"],
@@ -44,13 +44,13 @@ interface Group {
 const group = (page: Page): Promise<Group> =>
   page.evaluate((sel) => {
     const section = document.querySelector(sel);
-    const side = document.querySelector<HTMLElement>(".side");
+    const side = document.querySelector<HTMLElement>(".v2-rail");
     const at = (el: Element) => Math.round(el.getBoundingClientRect().top - (side?.getBoundingClientRect().top ?? 0) + (side?.scrollTop ?? 0));
     const heading = section?.querySelector<HTMLButtonElement>("button[aria-expanded]") ?? null;
-    const rows = [...(section?.querySelectorAll<HTMLButtonElement>(".side-row:not([aria-expanded])") ?? [])];
+    const rows = [...(section?.querySelectorAll<HTMLButtonElement>(".v2-rail-row") ?? [])];
     return {
       heading: heading ? { top: at(heading), expanded: heading.getAttribute("aria-expanded"), focused: document.activeElement === heading } : null,
-      rows: rows.map((r) => ({ label: r.textContent?.trim() ?? "", top: at(r), on: r.classList.contains("is-on") })),
+      rows: rows.map((r) => ({ label: r.textContent?.trim() ?? "", top: at(r), on: r.getAttribute("aria-current") === "page" })),
     };
   }, GROUP);
 
@@ -69,10 +69,11 @@ async function settle(page: Page): Promise<void> {
 }
 
 const pairRow = (page: Page, [a, b]: Pair) => {
-  return page.locator(`${GROUP} .side-row:not([aria-expanded])`).filter({ hasText: a }).filter({ hasText: b }).first();
+  return page.locator(`${GROUP} .v2-rail-row`).filter({ hasText: a }).filter({ hasText: b }).first();
 };
 const heading = (page: Page) => page.locator(`${GROUP} button[aria-expanded]`);
-const room = (page: Page) => page.locator(".side-row:has(.side-hash)").first();
+const room = (page: Page) => page.locator(".v2-rail-row.is-plain", { hasText: "maya" }).first();
+const back = (page: Page) => page.keyboard.press("ControlOrMeta+BracketLeft");
 const has = (g: Group, [a, b]: Pair) => g.rows.some((r) => r.label.includes(a) && r.label.includes(b));
 const onRow = (g: Group): number => g.rows.findIndex((r) => r.on);
 const tops = (g: Group) => JSON.stringify([g.heading?.top, ...g.rows.map((r) => r.top)]);
@@ -80,7 +81,7 @@ const tops = (g: Group) => JSON.stringify([g.heading?.top, ...g.rows.map((r) => 
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   page.on("pageerror", (e) => fails.push(`page threw: ${e.message}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=theirs-many`);
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=theirs-many&v2=1`);
   await page.locator(GROUP).waitFor();
   await settle(page);
 
@@ -115,8 +116,8 @@ try {
   await room(page).click();
   await settle(page);
   g = await group(page);
-  expect(!!g.heading && tops(g) === tops(expanded), `back in a room the heading and rows stay put: ${tops(g)}`);
-  expect(onRow(g) === -1, "back in a room no conversation is active");
+  expect(!!g.heading && tops(g) === tops(expanded), `back in another conversation the heading and rows stay put: ${tops(g)}`);
+  expect(onRow(g) === -1, "back in another conversation no row of the group is active");
 
   await pairRow(page, ORBIT_FLINT).click();
   await settle(page);
@@ -132,9 +133,9 @@ try {
   await room(page).click();
   await settle(page);
   g = await group(page);
-  expect(g.heading?.expanded === "false" && g.rows.length === 0, `leaving for a room while collapsed leaves no stale row (${g.rows.length} rows)`);
+  expect(g.heading?.expanded === "false" && g.rows.length === 0, `leaving for another conversation while collapsed leaves no stale row (${g.rows.length} rows)`);
 
-  await page.locator(".top-history").getByRole("button", { name: "Back", exact: true }).click();
+  await back(page);
   await settle(page);
   g = await group(page);
   expect(
@@ -142,12 +143,12 @@ try {
     `Back, from outside the sidebar, opens the conversation under the collapsed heading (${g.heading?.expanded}, ${g.rows.map((r) => r.label).join(", ")})`,
   );
 
-  await page.locator(".top-history").getByRole("button", { name: "Back", exact: true }).click();
+  await back(page);
   await settle(page);
   g = await group(page);
-  expect(g.heading?.expanded === "false" && g.rows.length === 0, `Back again, to the room, leaves no stale row (${g.rows.length} rows)`);
+  expect(g.heading?.expanded === "false" && g.rows.length === 0, `Back again, to that conversation, leaves no stale row (${g.rows.length} rows)`);
 
-  await page.locator(".top-history").getByRole("button", { name: "Back", exact: true }).click();
+  await back(page);
   await settle(page);
   g = await group(page);
   expect(
