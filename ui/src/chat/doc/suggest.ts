@@ -53,11 +53,6 @@ export function menuKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "
   return null
 }
 
-export function dismiss(view: EditorView): void {
-  const q = suggestKey.getState(view.state)?.query
-  if (q) view.dispatch(view.state.tr.setMeta(DISMISS, q.from))
-}
-
 export function suggestPlugin(onChange: (q: Query | null, view: EditorView) => void, onKey: (e: KeyboardEvent) => boolean): Plugin<Held> {
   return new Plugin<Held>({
     key: suggestKey,

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { markSeenIn, roomsFrom, seenIn } from "./threads";
+import { asideKey, markSeenIn, roomsFrom, seenIn } from "./threads";
 
 const stored = new Map<string, string>();
 globalThis.localStorage = {
@@ -33,4 +33,15 @@ test("what's been seen where keeps the newest 500 places, dropping the ones seen
   expect(seen["task:100"]).toBeUndefined();
   expect(seen["task:101"]).toBe(101);
   expect(seen["task:600"]).toBe(600);
+});
+
+test("reading an old chat of an agent sticks beside 499 newer marks, however often it's opened", () => {
+  const room = "seen-aside-room";
+  markSeenIn(room, Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`task:${i}`, 1000 + i])));
+  const read = { "dm:jow~win": 20, [asideKey("win")]: 20 };
+  markSeenIn(room, read);
+  const seen = seenIn(room);
+  expect(seen).toMatchObject(read);
+  markSeenIn(room, read);
+  expect(seenIn(room)).toBe(seen);
 });

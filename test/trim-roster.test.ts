@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import type { CacheChange, Noted } from "../src/config/cache.ts";
+import type { CacheChange, Noted, Piece } from "../src/config/cache.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +64,7 @@ test("a trim folded under a short roster refolds with the whole roster before it
     append: () => Effect.succeed(true),
     clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+    save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (_room: string, c: CacheChange) =>
       Effect.sync(() => {
         if (c.kind === "trim") trims.push(c.base);
@@ -132,12 +132,12 @@ test("a cached log that starts past the base refetches the gap instead of foldin
     append: () => Effect.succeed(true),
     clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
-    change: (_room: string, c: CacheChange) =>
-      Effect.sync(() => {
-        if (c.kind === "merge") replaced.push([...c.messages]);
-        return true;
+    save: (_room: string, piece: Piece) =>
+      Effect.sync((): Noted => {
+        if (piece.over) replaced.push([...piece.rows]);
+        return { kind: "noted", covered: [] };
       }),
+    change: () => Effect.succeed(true),
   };
   const state = await runAgent(
     Effect.gen(function* () {
@@ -176,10 +176,10 @@ test("a cached base that called a current member a non-member is dropped and reb
     append: () => Effect.succeed(true),
     clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+    save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
-        if (c.kind === "dropBase") dropped.push(room);
+        if (c.kind === "dropWrong") dropped.push(room);
         return true;
       }),
   };
@@ -208,10 +208,10 @@ test("a base that rejected a computer's name isn't treated as poisoned, so nothi
     append: () => Effect.succeed(true),
     clearOutgrown: () => Effect.succeed(null),
     unopened: () => Effect.succeed([]),
-    noteUnopened: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
+    save: () => Effect.succeed<Noted>({ kind: "noted", covered: [] }),
     change: (room: string, c: CacheChange) =>
       Effect.sync(() => {
-        if (c.kind === "dropBase") dropped.push(room);
+        if (c.kind === "dropWrong") dropped.push(room);
         return true;
       }),
   };

@@ -175,8 +175,10 @@ export const shows = (where: Where, also: Also | null, m: Message): boolean => s
 
 export function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
   const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
+  const listed = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.fresh : undefined
+  const fresh = listed && new Set(listed)
   const readTo = (m: Message) => (sameWhere(m.where, where) ? here : (also?.seen(m) ?? Number.POSITIVE_INFINITY))
-  return (m) => shows(where, also, m) && m.seq > readTo(m) && m.from !== channel.you && !m.system && !m.leftOut
+  return (m) => shows(where, also, m) && (fresh && sameWhere(m.where, where) ? fresh.has(m.seq) : m.seq > readTo(m)) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
 function firstUnreadIn(channel: Channel, where: Where, also: Also | null, flat: boolean): number | undefined {
@@ -413,7 +415,7 @@ function Feed({
   const start = firstAt >= 0 && firstAt < end ? firstAt : Math.max(0, end - FIRST)
   const following = end === list.length
   const latest = useRef(false)
-  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, hold, lift, prepended } = useStick(following, !!doc)
+  const { scroller, content, spacer, stuck, live, remember, settle, toBottom, toOffset, toRow, unstick, lift, prepended } = useStick(following, !!doc)
   const [DocNow] = useState(() => docViewNow() ?? LiveThreadDoc)
   const revealed = useRef(false)
   useLayoutEffect(() => {
@@ -703,10 +705,15 @@ function Feed({
       latest.current = false
       toBottom(false)
     }
-    if (wanted.current === null) return
+    const seq = wanted.current
+    if (seq === null) return
+    if (!all.some((m) => m.seq === seq)) {
+      wanted.current = null
+      return
+    }
     settle()
-    if (jumpTo(content.current, wanted.current)) wanted.current = null
-  })
+    if (jumpTo(content.current, seq) || list.slice(start, end).some((m) => m.seq === seq)) wanted.current = null
+  }, [list, all, start, end, following, live, toBottom, settle, content])
   const onQuote = useCallback(
     (seq: number, quoted = false) => {
       if (!quoted && specAsks.has(seq)) return openMessage(channel.code, seq)
@@ -873,7 +880,7 @@ function Feed({
             )}
             {doc && following && !channel.loading && (
               <Suspense fallback={<Wait />}>
-                <DocNow channel={channel} where={where} thread={doc} hold={hold} />
+                <DocNow channel={channel} where={where} thread={doc} />
               </Suspense>
             )}
             {!quiet && working.length > 0 && !channel.loading && <Working people={working} />}

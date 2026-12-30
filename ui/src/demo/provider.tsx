@@ -40,6 +40,7 @@ import type {
   ThisComputer,
   Channel,
   ChannelTile,
+  AsideChannel,
   GoneChannel,
   Message,
   Person,
@@ -105,6 +106,7 @@ interface State {
   enrolling?: Enrolling | null
   signIn?: GithubSignIn | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -698,6 +700,9 @@ export type Scenario =
   | "start-asked"
   | "start-asked-lapsed"
   | "start-elsewhere"
+  | "relay-away"
+  | "relay-lost"
+  | "set-aside"
   | "github-sign-in"
   | "github-code"
   | "github-signed-in"
@@ -997,6 +1002,21 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     const { folders, tabOrder } = ownPrefs()
     return { ...base, prefs: { ...base.prefs, folders, tabOrder }, tiles: scenario === "tabs-3" ? TABS_3 : TABS_8 }
   }
+  if (scenario === "relay-away")
+    return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels: new Map([...channels].map(([code, c]) => [code, { ...c, connection: "reconnecting" }])), prefs, seq: 1000 }
+  if (scenario === "relay-lost") return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: "closed", lost: true } }
+  if (scenario === "set-aside")
+    return {
+      account: DEMO_ACCOUNT,
+      tiles: DEMO_TILES,
+      channels,
+      prefs,
+      seq: 1000,
+      aside: [
+        { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
+        { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
+      ],
+    }
   if (scenario === "closed" || scenario === "removed")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES.filter((t) => t.code !== "studio"), channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: scenario } }
   const tiles = scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: 4 } : t.code === "landing" ? { ...t, unread: 2 } : t)) : DEMO_TILES
@@ -1616,7 +1636,22 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           invite: demoInvite(as),
         }),
       inviteLink: async (code) => `https://channels.kiwiinit.com/#${code}-x7Qp2LmR`,
-      leaveChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      leaveChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
+      setAside: async (code) => {
+        setState((s) => ({
+          ...s,
+          tiles: s.tiles.filter((t) => t.code !== code),
+          aside: [...(s.aside ?? []), { code, title: s.tiles.find((t) => t.code === code)?.title ?? code, relay: "https://relay.example.com", here: true }],
+        }))
+        return "aside"
+      },
+      bringBack: async (code) => {
+        setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
+        return true
+      },
       newChannel: async (title) => {
         if (title.toLowerCase() === "offline") throw new Error("the relay returned 503")
         const code = title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
@@ -1711,7 +1746,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       signOut: () => setState((s) => ({ ...s, account: null, tiles: [] })),
       setNewMembers: (code, can) => edit(code, (c) => ({ ...c, newMembers: can })),
       setNewPowers: (code, powers) => edit(code, (c) => ({ ...c, newPowers: powers })),
-      closeChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      closeChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
       enrollAnswer: () => setState((s) => (s.account?.enrollAsk ? { ...s, account: { ...s.account, enrollAsk: { ...s.account.enrollAsk, stage: "digits" } } } : s)),
       enrollConfirm: async (_id, digits) => {
         if (digits === "000000") throw new Error("the relay didn't answer")
@@ -1731,9 +1769,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       cancelGithubSignIn: () => setState((s) => (s.signIn?.stage === "sign-in" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
       retrySignInCheck: () => setState((s) => (s.signIn?.stage === "unreachable" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
-      enrollBegin: () => {
+      enrollBegin: async () => {
         setState((s) => ({ ...s, enrolling: { stage: "asking" } }))
         setTimeout(() => setState((s) => (s.enrolling ? { ...s, enrolling: { stage: "digits", digits: "482915" } } : s)), 1500)
+        return true
       },
       enrollKeep: () => setState((s) => ({ ...s, enrolling: null })),
       enrollCancel: () => setState((s) => ({ ...s, enrolling: null })),
@@ -1745,6 +1784,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),
       setContextLine: (on) => setComputer((c) => ({ ...c, contextLine: on })),
       launchedFrom: async (ids) => DEMO_LAUNCHED.filter((a) => ids.includes(a.from)),
+      remoteHere: async (on) => ({ on: on ?? false, online: true }),
+      placesOn: async () => ({ on: true, home: "/home/jow", recent: [], harnesses: HARNESSES }),
+      foldersOn: async (_id, folder) => ({
+        path: folder,
+        parent: folder.split("/").slice(0, -1).join("/") || null,
+        folders: folder === "/home/jow" ? ["code", "Documents", "Downloads"] : folder.endsWith("/code") ? ["channels", "landing", "todo"] : ["src", "test"],
+        more: false,
+        git: false,
+      }),
       computerSettings: () =>
         new Promise((done) =>
           setTimeout(
@@ -1818,6 +1866,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     home,
     channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
+    aside: state.aside ?? [],
     prefs: state.prefs,
     harnesses: HARNESSES,
     personas: PERSONAS,

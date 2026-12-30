@@ -84,6 +84,7 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi setup` | Set it up once: Claude Code's hooks, the PATH, and how to add it to your devices |
 | `kiwi login` | Add it to your devices: sign in, then type the digits it shows in your app |
 | `kiwi unpair` | Stop taking asks from your app; the relay forgets this computer |
+| `kiwi remote on\|off\|status` | Let your other computers start agents here, in any folder. Off until you turn it on |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
 | `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |

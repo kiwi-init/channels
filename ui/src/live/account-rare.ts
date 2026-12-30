@@ -4,7 +4,7 @@ import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
+import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll, signedOut } from "~/live/account"
 import { postDevicesNow } from "~/live/devices"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
@@ -255,5 +255,6 @@ export async function signOut(): Promise<void> {
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
   await stopGithub()
   await b.signOut()
+  await signedOut()
   announce(t("live.account.signed.out"))
 }

@@ -17,6 +17,7 @@ import {
   type Unread,
 } from "@kiwi/core/cache-row.ts";
 import { Channel, ChannelGone, RelayError, Relay, Unreachable, eachLive, fetchRelay, type Live, type PresenceFields } from "@kiwi/core/client.ts";
+import type { MemberRefusal } from "@kiwi/core/client/errors.ts";
 import { mergeLists, type DeviceLink, type DeviceList, type ListSet } from "@kiwi/core/devices.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { heldPipe, type PipeIn } from "@kiwi/core/doc/held-pipe.ts";
@@ -45,6 +46,7 @@ import {
   type JoinCheck,
   type HistoryAround,
   type HistorySearch,
+  type RelayHas,
   type OlderRows,
   type WireError,
 } from "./bridge.ts";
@@ -68,8 +70,17 @@ export interface KeyHost {
   mine(): readonly string[] | null;
   budget: SigningBudget;
   search?: () => SearchPlace | null;
+  aside?: { put(code: string): Promise<void>; back(code: string): Promise<void>; closing(code: string, on: boolean): Promise<void> };
   docStore?: (seat: { roomId: string; pk: string; sk: string }) => DocStore | null;
 }
+
+const RELAY_HAS_MS = 10_000;
+
+const hasIt = (e: MemberRefusal, own: boolean): RelayHas => {
+  if (!(e instanceof ChannelGone)) return e instanceof RelayError && e.tagged ? "yes" : "away";
+  if (e.why === "closed") return "no";
+  return own ? "away" : "yes";
+};
 
 const runtime = ManagedRuntime.make(Layer.succeed(Relay, fetchRelay));
 
@@ -178,6 +189,7 @@ export class Keyring implements ChannelOps {
     if (!isCall(op)) throw new Error("no such call");
     const ch = this.channel(code);
     const list = await this.trusted(ch, op, args);
+    if (op === "close") await this.host.aside?.closing(code, true);
     const fn = ch[op] as unknown as (...a: unknown[]) => Promise<unknown>;
     return fn.apply(ch, list);
   }
@@ -302,13 +314,51 @@ export class Keyring implements ChannelOps {
   async forget(code: string): Promise<void> {
     for (const check of this.joinChecks) if (check.code === code) check.cancelled = true;
     await this.searcher()?.host.forget(code);
+    this.letGo(code);
+    await this.host.forget(code);
+  }
+
+  async relayHas(code: string): Promise<RelayHas> {
+    const ch = this.channel(code);
+    const has = await runtime.runPromise(
+      ch.fx.head().pipe(
+        Effect.timeoutOrElse({ duration: RELAY_HAS_MS, orElse: () => Effect.fail(new Unreachable({ cause: new Error(`no answer in ${RELAY_HAS_MS / 1000}s`) })) }),
+        Effect.as<RelayHas>("yes"),
+        Effect.catch((e) => Effect.succeed(hasIt(e, ch.identity.pk === ch.access.ownerPk))),
+      ),
+    );
+    if (has !== "no") await this.stillOpen(code);
+    return has;
+  }
+
+  async settleClosing(): Promise<void> {
+    for (const seat of this.host.seats().filter((c) => c.closing && c.code && c.access && this.here(c))) await this.relayHas(seat.code!).catch(() => {});
+  }
+
+  private async stillOpen(code: string): Promise<void> {
+    if (this.host.seats().some((c) => c.code === code && c.closing)) await this.host.aside?.closing(code, false);
+  }
+
+  async setAside(code: string): Promise<boolean> {
+    if (!this.host.aside) throw new Error("this app can't set a channel aside");
+    if ((await this.relayHas(code)) === "yes") return false;
+    await this.host.aside.put(code);
+    this.letGo(code);
+    return true;
+  }
+
+  async bringBack(code: string): Promise<void> {
+    if (!this.host.aside) throw new Error("this app can't set a channel aside");
+    await this.host.aside.back(code);
+  }
+
+  private letGo(code: string): void {
     for (const [sub, f] of this.follows) {
       if (f.code !== code) continue;
       f.stop();
       this.follows.delete(sub);
     }
     for (const k of [...this.open.keys()]) if (k.startsWith(`${code}\n`)) this.open.delete(k);
-    await this.host.forget(code);
   }
 
   async presence(code: string, p: PresenceFields): Promise<void> {
@@ -443,6 +493,7 @@ export class Keyring implements ChannelOps {
     switch (ev._tag) {
       case "Open":
         f.presence = ev.presence;
+        await this.stillOpen(f.code).catch(() => {});
         return { _tag: "Open", kind: ev.kind };
       case "Message": {
         const key = ch.access.keys[String(ch.access.epoch)];

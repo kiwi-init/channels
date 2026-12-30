@@ -38,10 +38,11 @@ const cliEnv = {
   PATH: `${join(cli, "bin")}:${process.env.PATH}`,
 };
 const kiwi = (args: string[], limitMs = 30_000): Promise<string> => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs, name: `kiwi ${args.join(" ")}` });
-const { relay, port } = await startLocalRelay(data, DIST);
+let { relay, port } = await startLocalRelay(data, DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
+let relayDown = false;
 const step = (line: string) => console.log(`ok  ${line}`);
 
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }).catch((e: unknown) => {
@@ -52,6 +53,7 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 await pageErrors(page, (e) => errors.push(`${at}: ${e}`));
 page.on("console", (m) => {
+  if (relayDown && m.text().includes("ERR_CONNECTION_")) return;
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -315,6 +317,28 @@ try {
   at = "Home lists the channel";
   await page.locator(".v2-side-head").click();
   await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "with its relay gone the owner's channel can't be deleted, only set aside, and it comes back with its key";
+  await page.locator(".v2-index-row", { hasText: RENAMED }).click();
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await settings.getByRole("button", { name: "General" }).click();
+  await settings.getByRole("button", { name: /^Delete channel/ }).click();
+  await page.getByLabel(`Type ${RENAMED} to confirm`).fill(RENAMED);
+  const stopped = new Promise((ok) => relay.once("exit", ok));
+  relayDown = true;
+  relay.kill("SIGKILL");
+  await stopped;
+  await page.locator("dialog[open]").last().getByRole("button", { name: "Delete channel" }).click();
+  await page.getByRole("button", { name: "Set aside" }).click({ timeout: 30000 });
+  const listed = sidebar.getByRole("button", { name: RENAMED, exact: true });
+  await listed.waitFor({ state: "detached", timeout: 15000 });
+  if (await page.getByText(`Deleted ${RENAMED}`).count()) throw new Error("it says the channel was deleted, but the relay never confirmed it");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await page.locator(".v2-side-head").click();
+  await page.getByRole("button", { name: `Bring back ${RENAMED}` }).click({ timeout: 5000 });
+  await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  await listed.waitFor({ timeout: 5000 });
   step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);

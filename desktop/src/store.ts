@@ -6,6 +6,7 @@ import type { ChannelIdentityView, ComputerView, KeysAtRest, PendingItem, Person
 import type { StartedOver } from "./devices.ts";
 import { errorText, normalizeRelay, snapshotOf } from "./guard.ts";
 import { host } from "./host.ts";
+import { asideSeats } from "./public-channel.ts";
 import type { Track } from "./update-track.ts";
 import { logMainError } from "./main-log.ts";
 
@@ -13,6 +14,7 @@ export interface StoreFile {
   relayUrl: string;
   person: PersonView | null;
   channels: ChannelIdentityView[];
+  aside?: unknown;
   computers: ComputerView[];
   phones?: PhoneView[];
   pending: PendingItem[];
@@ -71,7 +73,14 @@ export function openStore(v: StoreVault): void {
   brokenAdvice = read.ok ? null : (read.advice ?? null);
   store.relayUrl = normalizeRelay(store.relayUrl) ?? DEFAULT_RELAY;
   const staleVoice = Object.hasOwn(store, "voice") && Reflect.deleteProperty(store, "voice");
-  if (read.ok && read.file && (staleVoice || read.resave)) saveStore();
+  if (read.ok && read.file && (staleVoice || read.resave)) {
+    try {
+      saveStore();
+    } catch (e) {
+      // The saved keys were readable. Try this cleanup again on the next save.
+      logMainError(e);
+    }
+  }
 }
 
 const brokenError = () => new Error(`Channels can't read its saved keys (${storeBroken}), so it saves nothing over them. ${brokenAdvice ?? DEFAULT_ADVICE} The file is ${vault?.where()}.`);
@@ -98,7 +107,8 @@ export function onChannelList(changed: () => void): () => void {
   return () => void listeners.delete(changed);
 }
 
-export const listedChannels = (s: StoreFile): { label: string; code: string }[] => s.channels.flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
+export const listedChannels = (s: StoreFile): { label: string; code: string }[] =>
+  [...s.channels, ...asideSeats(s.aside)].flatMap((c) => (c.code && !c.creating ? [{ label: c.label, code: c.code }] : []));
 
 export const snapshot = (): StoreSnapshot => snapshotOf(store);
 export const mutate = (fn: (s: StoreFile) => void) => {

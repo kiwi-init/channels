@@ -30,6 +30,7 @@ class Feed {
   observers = new Set<() => void>()
   listeners = new Map<string, Set<Listener>>()
   docListeners = new Map<string, Set<Listener>>()
+  winListeners = new Map<string, Set<Listener>>()
   readonly spacer = { style: { height: "" } }
   private readonly rowEls = new Map<number, unknown>()
 
@@ -102,6 +103,14 @@ class Feed {
         this.docListeners.set(kind, set)
       },
       removeEventListener: (kind: string, f: Listener) => this.docListeners.get(kind)?.delete(f),
+      defaultView: {
+        addEventListener: (kind: string, f: Listener) => {
+          const set = this.winListeners.get(kind) ?? new Set<Listener>()
+          set.add(f)
+          this.winListeners.set(kind, set)
+        },
+        removeEventListener: (kind: string, f: Listener) => this.winListeners.get(kind)?.delete(f),
+      },
     },
   }
 
@@ -159,6 +168,10 @@ class Feed {
 
   fireDoc(kind: string): void {
     for (const f of this.docListeners.get(kind) ?? []) f({ deltaY: 0, type: kind })
+  }
+
+  fireWin(kind: string): void {
+    for (const f of this.winListeners.get(kind) ?? []) f({ deltaY: 0, type: kind })
   }
 
   fire(kind: string, deltaY = 0): void {
@@ -785,9 +798,45 @@ describe("useStick in a thread doc", () => {
     const { root } = await mount(f, true, true)
     expect(f.observers.size).toBe(1)
     expect(f.listeners.get("wheel")?.size).toBe(1)
+    expect(f.winListeners.get("blur")?.size).toBe(1)
     await act(async () => root.unmount())
     expect(f.observers.size).toBe(0)
     for (const set of f.listeners.values()) expect(set.size).toBe(0)
+    for (const set of f.winListeners.values()) expect(set.size).toBe(0)
+  })
+
+  test("a brief upward wheel scroll clears its spacer after WHEEL_MS even with no further scroll events (#3589)", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    stick.remember()
+    f.fire("wheel", -200)
+    expect(f.spacer.style.height).toBe(`${VIEW_H}px`)
+    await Bun.sleep(450)
+    expect(f.spacer.style.height).toBe("")
+    await act(async () => root.unmount())
+  })
+
+  test("a missed pointerup cleared by window blur, contextmenu, pointerup or pointercancel does not lock person() (#3589)", async () => {
+    for (const reset of [
+      (f: Feed) => f.fireWin("blur"),
+      (f: Feed) => f.fireWin("pointerup"),
+      (f: Feed) => f.fireWin("pointercancel"),
+      (f: Feed) => f.fireWin("contextmenu"),
+      (f: Feed) => f.fireDoc("contextmenu"),
+    ]) {
+      const f = new Feed(100)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      stick.remember()
+      f.fireDoc("pointerdown")
+      reset(f)
+      later(2_000)
+      f.scrollTo(f.top - 20)
+      docLine(f)
+      expect(f.top).toBe(f.max)
+      await act(async () => root.unmount())
+    }
   })
 })
 

@@ -7,7 +7,7 @@ import { makeBridge, type Call, type CallArgs, type CallValue, type Handlers } f
 import { useHost as setHost } from "../../../desktop/src/host.ts"
 import { handlers } from "../../../desktop/src/ipc/handlers.ts"
 import { fakeHost } from "../../../test/fake-host.ts"
-import { callsServedBy } from "~/live/app-can"
+import { appCan, callsServedBy } from "~/live/app-can"
 
 const snapshot: StoreSnapshot = { relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }
 
@@ -66,5 +66,30 @@ describe("a newer UI asks the installed app what it serves (#1118)", () => {
     const served = await callsServedBy(older as ReturnType<typeof installedApp>)
     expect(served?.has("kiwi.startAgent")).toBe(false)
     expect(served?.has("makeRoom")).toBe(true)
+  })
+
+  test("a capability answer that failed once is asked again, and a later success is kept", async () => {
+    const g = globalThis as { window?: unknown }
+    const had = "window" in g
+    const saved = g.window
+    let calls = 0
+    const kiwi = {
+      getSnapshot: () => snapshot,
+      capabilities: async () => {
+        calls++
+        if (calls === 1) throw new Error("transient ipc failure")
+        return { contract: "1.12.0", channelCalls: ["makeRoom"] }
+      },
+    }
+    g.window = { kiwi }
+    try {
+      expect(await appCan("makeRoom")).toBe(false)
+      expect(await appCan("makeRoom")).toBe(true)
+      expect(await appCan("makeRoom")).toBe(true)
+      expect(calls).toBe(2)
+    } finally {
+      if (had) g.window = saved
+      else Reflect.deleteProperty(g, "window")
+    }
   })
 })

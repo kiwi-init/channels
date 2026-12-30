@@ -54,25 +54,45 @@ jobs:
           ls -l "$f"
           echo "channels binary: $(wc -c < "$f") bytes" >> "$GITHUB_STEP_SUMMARY"
 
-  linux-arm64:
-    name: rust / linux arm64, built as a release
-    runs-on: ubuntu-24.04-arm
+  linux-release:
+    name: rust / ${{ matrix.name }}, built as a release
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux x64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-cli
         with:
-          target: aarch64-unknown-linux-musl
+          target: ${{ matrix.target }}
       - name: it builds and starts
         working-directory: rust
         run: |
-          cargo zigbuild --release --locked -p channels --target aarch64-unknown-linux-musl
-          ./target/aarch64-unknown-linux-musl/release/channels --version
+          cargo zigbuild --release --locked -p channels --target ${{ matrix.target }}
+          ./target/${{ matrix.target }}/release/channels --version
+      - name: it stays under the release's limits for memory and size
+        shell: bash
+        run: |
+          release=.github/workflows/rust-release.yml
+          memory=$(sed -n 's/.*--budget-mb \([0-9.]*\) .*/\1/p' "$release")
+          size=$(sed -n 's/^  SIZE_BUDGET: "\([0-9]*\)"$/\1/p' "$release")
+          [ -n "$memory" ] && [ -n "$size" ] || { echo "::error::$release names no memory or size limit"; exit 1; }
+          f=rust/target/${{ matrix.target }}/release/channels
+          bytes=$(wc -c < "$f")
+          echo "${{ matrix.name }}: $bytes of $size bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          failed=0
+          [ "$bytes" -le "$size" ] || { echo "::error::channels for ${{ matrix.name }} is $bytes bytes, over the release's $size"; failed=1; }
+          python3 rust/kiwi-cli/bench/measure.py "$f" --runs 200 --budget-mb "$memory" | tee -a "$GITHUB_STEP_SUMMARY" || { echo "::error::a command of channels for ${{ matrix.name }} needs more than the release's $memory MB"; failed=1; }
+          exit "$failed"
 
   rust-ok:
     name: rust-ok
     if: always()
-    needs: [check, linux-arm64]
+    needs: [check, linux-release]
     runs-on: ubuntu-latest
     steps:
-      - run: '[ "${{ needs.check.result }}" = success ] && [ "${{ needs.linux-arm64.result }}" = success ]'
+      - run: '[ "${{ needs.check.result }}" = success ] && [ "${{ needs.linux-release.result }}" = success ]'

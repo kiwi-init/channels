@@ -26,7 +26,7 @@ export function Waiting({ channel }: { channel: Channel }) {
   if (!waiting) return null
   const since = ago(waiting.since, now)
   const cancel = () => {
-    app.actions.leaveChannel(channel.code)
+    void app.actions.leaveChannel(channel.code)
     const next = app.channels.find((c) => c.code !== channel.code && c.state === "member")
     go(next ? { to: "channel", code: next.code } : { to: "home" })
   }
