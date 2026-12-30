@@ -626,7 +626,7 @@ export class Channel {
     return null;
   }
 
-  async changeRoom(id: string, change: { name?: string; members?: readonly RoomPick[] }): Promise<boolean> {
+  async changeRoom(id: string, change: { name?: string; members?: readonly RoomPick[] }): Promise<number | null> {
     const now =
       this.core.memberRooms.get(id) ??
       (() => {
@@ -634,10 +634,9 @@ export class Channel {
         return sealed ? { members: sealed.members, ...(sealed.dm ? { dm: true as const } : {}), ...(sealed.self ? { self: true as const } : {}) } : undefined;
       })();
     if (!now) throw new Error("you're not in that members-only room");
-    let changed = false;
+    let sent: number | null = null;
     if (change.name) {
-      await this.send("renamed a room", { kind: "event", ev: { op: "room.rename", id, name: change.name } });
-      changed = true;
+      sent = await this.send("renamed a room", { kind: "event", ev: { op: "room.rename", id, name: change.name } });
     }
     if (change.members) {
       const roster = await this.members();
@@ -649,13 +648,12 @@ export class Channel {
       if (!same) {
         const name = this.core.roomNow.get(id)?.meta?.name ?? "";
         const kind = { ...(now.dm ? { dm: true as const } : {}), ...(now.self ? { self: true as const } : {}) };
-        await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
+        sent = await this.send("changed who a room is for", { kind: "event", ev: { op: "room.members", id, name: kind.dm || kind.self ? "" : name, members, ...kind } });
         const seq = this.core.memberRooms.get(id)?.seq;
         this.core.memberRooms.set(id, { members, ...kind, ...(seq === undefined ? {} : { seq }) });
-        changed = true;
       }
     }
-    return changed;
+    return sent;
   }
 
   async sentRooms(): Promise<string[]> {

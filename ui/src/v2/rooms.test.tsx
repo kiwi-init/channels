@@ -7,7 +7,7 @@ import { t } from "~/i18n/i18n"
 import type { Channel, Person } from "~/model"
 import { ActContext, AppContext, type Act, type Ctx } from "~/nav"
 import { forgetKeptWords } from "~/v2/kept-words"
-import { changeMembers, memberSaves, membersLanded } from "~/v2/room-drafts"
+import { changeMembers, memberSaves } from "~/v2/room-drafts"
 import { RoomsPage } from "~/v2/rooms"
 
 const person = (name: string, more: Partial<Person> = {}): Person => ({ name, kind: "human", owner: false, you: false, presence: "online", lastSeen: 1, joined: 1, messages: 0, ...more })
@@ -48,49 +48,46 @@ const locked = (html: string): boolean => {
 beforeEach(() => forgetKeptWords())
 
 describe("a change of who's in that is on its way", () => {
-  test("keeps the room locked until the list shows it, also once it was sent", async () => {
-    const sent = Promise.withResolvers<boolean>()
-    const saving = changeMembers("c", "plan", ["lena"], () => sent.promise)
+  test("keeps the room locked until it is through, and then frees it whatever the list says", async () => {
+    const read = Promise.withResolvers<boolean>()
+    const saving = changeMembers("c", "plan", () => read.promise)
     expect(locked(drawn(channel(["jow", "maya"])))).toBe(true)
-    sent.resolve(true)
+    expect(locked(drawn(channel(["jow", "lena"])))).toBe(true)
+    read.resolve(true)
     expect(await saving).toBe(true)
-    expect(locked(drawn(channel(["jow", "maya"])))).toBe(true)
-    expect(locked(drawn(channel(["jow", "lena"])))).toBe(false)
+    expect(locked(drawn(channel(["jow", "maya", "lena"])))).toBe(false)
   })
 
   test("a second one is not sent meanwhile", async () => {
     let calls = 0
+    const read = Promise.withResolvers<boolean>()
     const send = () => {
       calls += 1
-      return Promise.resolve(true)
+      return read.promise
     }
-    expect(await changeMembers("c", "plan", ["lena"], send)).toBe(true)
-    expect(await changeMembers("c", "plan", ["maya", "lena"], send)).toBe(false)
+    const first = changeMembers("c", "plan", send)
+    expect(await changeMembers("c", "plan", send)).toBe(false)
+    read.resolve(true)
+    expect(await first).toBe(true)
     expect(calls).toBe(1)
   })
 
   test("one that failed leaves the room free", async () => {
-    expect(await changeMembers("c", "plan", ["lena"], async () => false)).toBe(false)
+    expect(await changeMembers("c", "plan", async () => false)).toBe(false)
     expect(locked(drawn(channel(["jow", "maya"])))).toBe(false)
   })
 
-  test("another room stays free, and so does one nobody changed", async () => {
-    await changeMembers("c", "other", ["lena"], async () => true)
+  test("another room stays free", () => {
+    void changeMembers("c", "other", () => new Promise(() => {}))
     expect(locked(drawn(channel(["jow", "maya"])))).toBe(false)
   })
 
   test("forgetting the channel forgets it", async () => {
-    const saving = changeMembers("c", "plan", ["lena"], async () => {
+    const saving = changeMembers("c", "plan", async () => {
       forgetKeptWords("c")
       return true
     })
     await saving
     expect(memberSaves.get("c", "plan")).toBeUndefined()
   })
-})
-
-test("a change has landed when the list has the same names, in any order", () => {
-  expect(membersLanded({ picked: ["maya", "lena"], sent: true }, ["lena", "maya"])).toBe(true)
-  expect(membersLanded({ picked: ["maya", "lena"], sent: true }, ["lena"])).toBe(false)
-  expect(membersLanded({ picked: ["lena"] }, ["lena"])).toBe(false)
 })

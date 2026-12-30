@@ -21,7 +21,7 @@ import { nickname, roleWord, roomPeople, shown } from "~/names"
 import { useApp, useOpenToType } from "~/nav"
 import { DraftMoved } from "~/v2/draft-moved"
 import { drafts, movedOn, saveDraft, typedOver, unsaved, wordsIn } from "~/v2/kept-words"
-import { BLANK_ROOM, changeMembers, makeRoom, NEW_ROOM, type NewRoom, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms, useMembersSaving } from "~/v2/room-drafts"
+import { BLANK_ROOM, changeMembers, makeRoom, memberSaves, NEW_ROOM, type NewRoom, newRoomName, newRooms, roomField, unsavedNewRoom, unsavedRooms } from "~/v2/room-drafts"
 
 type Editing = { kind: "new" } | { kind: "name"; id: string } | { kind: "members"; id: string }
 
@@ -97,7 +97,7 @@ function RoomCard({
   const open = useOpenToType()
   const canChange = useAppCan("changeRoom")
   const roots = roomSelection(channel, room.members ?? [])
-  const saving = useMembersSaving(channel, room.id, roots)
+  const saving = memberSaves.useIn(channel.code).has(room.id)
   const who = room.members
     ? [t("modals.channel.settings.room.you"), ...roots.map((m) => nickname(channel, m))].join(t("modals.channel.settings.room.list.sep"))
     : t("modals.channel.settings.room.everyone")
@@ -220,7 +220,7 @@ function MembersForm({ channel, room, members, saving, onClose }: { channel: Cha
   const picked = roomSelection(channel, members, edits)
   const out = roomSelection(channel, members).some((m) => !picked.includes(m))
   const save = async () => {
-    const ok = await changeMembers(channel.code, room.id, picked, () => app.actions.setRoomMembers(channel.code, room.id, picked))
+    const ok = await changeMembers(channel.code, room.id, () => app.actions.setRoomMembers(channel.code, room.id, picked))
     if (ok && here.current) onClose()
   }
   return (

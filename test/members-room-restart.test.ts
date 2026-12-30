@@ -107,7 +107,7 @@ test("a room that took in a member later comes back for its maker and for that m
   const live = async (ch: Channel) => [...fold((await ch.history(0)).messages, rosterOf(await s.ownerCh.members())).rejected];
   const room = await s.ownerCh.makeRoom("explorations", []);
   await s.ownerCh.send("before tia", { room });
-  expect(await s.ownerCh.changeRoom(room, { members: [{ name: tia.member.name, pk: tia.id.pk, xpk: tia.id.xpk! }] })).toBe(true);
+  expect(await s.ownerCh.changeRoom(room, { members: [{ name: tia.member.name, pk: tia.id.pk, xpk: tia.id.xpk! }] })).toBeNumber();
   const said = await tia.ch.send("tia is in", { room });
 
   for (const [who, ch] of [
