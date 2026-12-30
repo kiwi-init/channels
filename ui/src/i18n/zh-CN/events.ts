@@ -86,6 +86,7 @@ export default {
   "events.task.renamed": "把 {task} 重命名为“{title}”",
   "events.task.rewrote": "重写了 {task} 的正文",
   "events.task.proof": "为 {task} 添加了证明：{proof} {url}{note}",
+  "events.task.linked": "将 #{seq} 关联到 {task}{note}",
   "events.task.noted": "在 {task} 上留了备注{note}",
   "events.review.anyone": "由没参与过的人审核",
   "events.review.by": "由{name}审核",

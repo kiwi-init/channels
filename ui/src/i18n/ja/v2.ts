@@ -379,6 +379,7 @@ export default {
   "v2.side.read.one": "既読にしました",
   "v2.side.read.many": "{count} 件のチャンネルを既読にしました",
   "v2.side.read.all": "すべて既読にする",
+  "v2.side.new": "新しいメッセージ",
   "v2.side.unread": "未読 {count} 件",
   "v2.lead.listening": "待機中",
   "v2.lead.asleep": "スリープ中 · 書き込むと起動",
@@ -422,5 +423,7 @@ export default {
   "v2.there.why.update": "そのコンピューターのChannelsはバージョンが違います。両方を更新してからお試しください。",
   "v2.there.why.not.allowed": "そのコンピューターはこのコンピューターからの要求を受け付けません。両方がまだあなたのデバイスに入っているか確認してください。",
   "v2.there.why.no.answer": "そのコンピューターから応答がありません。電源が入っていてオンラインで、最新のChannelsが動いているか確認してください。",
+  "v2.there.why.failed": "そのコンピューターで問題が発生しました。もう一度お試しください。",
+  "v2.there.why.newer": "このエージェントは新しく起動されたため、停止していません。停止したい場合は、もう一度停止してください。",
   "v2.there.why.busy": "そのコンピューターには待機中の要求が多すぎます。1分後にもう一度お試しください。",
 } satisfies Catalog

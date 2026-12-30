@@ -82,6 +82,7 @@ const words = {
   "live.account.sign.in.desktop": "only the desktop app keeps a sign-in",
   "live.account.signed.out": "Signed out of the relay. Your key and channels stay on this computer",
   "live.join.not.invite": "That isn't an invite. Codes start with mc2-",
+  "live.join.no.answer": "The relay didn't answer in time. Try again in a moment.",
   "live.join.name.first": "Say your name first",
   "live.join.signed.in.asked": { one: "Signed in as {name}. Asked to join {count} channel", other: "Signed in as {name}. Asked to join {count} channels" },
   "live.join.signed.in": "Signed in as {name}",

@@ -170,7 +170,7 @@ export function Rail() {
   const save = (next: typeof folders) => actions.setPrefs({ folders: next })
   const step = useEffectEvent((dir: 1 | -1) => {
     const from = ordered.findIndex((c) => c.code === on)
-    const news = ordered.map((c, i) => ({ open: i === from, fresh: c.unread > 0, needs: c.needsYou, count: c.unread }))
+    const news = ordered.map((c, i) => ({ open: i === from, fresh: c.unread !== 0, needs: c.needsYou, count: c.unread }))
     const next = nextWithNews(ordered, news, from, dir)
     if (next) enter(next.code)
   })
@@ -297,7 +297,9 @@ export function Rail() {
                     : null,
                 own: target.kind === "channel" ? tiles.find((c) => c.code === target.code)?.own : undefined,
                 read:
-                  target.kind === "channel" && (tiles.find((c) => c.code === target.code)?.unread ?? 0) > 0 ? (code) => actions.markChannelRead(code, tiles.find((c) => c.code === code)?.head) : null,
+                  target.kind === "channel" && (tiles.find((c) => c.code === target.code)?.unread ?? 0) !== 0
+                    ? (code) => actions.markChannelRead(code, tiles.find((c) => c.code === code)?.head)
+                    : null,
                 invite: (code) => {
                   go({ to: "channel", code })
                   go({ to: "modal", modal: { kind: "invite" } })
@@ -423,7 +425,7 @@ function Tile({ tile, on, drop, moving, onClick }: { tile: ChannelTile; on: bool
       <span className="tile-name" data-name={tile.title}>
         {tile.title}
       </span>
-      <span className="tile-mark">{tile.needsYou > 0 ? <span className="tile-badge">{tile.needsYou}</span> : tile.unread > 0 && !on ? <span className="tile-dot" /> : null}</span>
+      <span className="tile-mark">{tile.needsYou > 0 ? <span className="tile-badge">{tile.needsYou}</span> : tile.unread !== 0 && !on ? <span className="tile-dot" /> : null}</span>
     </button>
   )
 }

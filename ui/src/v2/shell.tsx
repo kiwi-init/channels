@@ -274,7 +274,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </SheetGuard>
         )}
         {nav.dialog === "join" && (
-          <SheetGuard close={closeDialog}>
+          <SheetGuard key={nav.invited} close={closeDialog}>
             <JoinSheet />
           </SheetGuard>
         )}

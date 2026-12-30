@@ -801,6 +801,8 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touched: Option<OMapStr<i64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clock: Option<TaskClock>,

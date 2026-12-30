@@ -1,8 +1,9 @@
 import { formatStatus, formatTask } from "../../../packages/core/src/format.ts";
 import type { Message } from "../../../packages/core/src/protocol.ts";
 import { reentryText } from "../../../packages/core/src/reentry.ts";
-import { inThread, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
-import type { ChannelState, Roster } from "../../../packages/core/src/state.ts";
+import { handedMessage, inThread, linkedLine, linkedSeqs, requestLines, startSeqs, startWords, taskWords, wordSeqs } from "../../../packages/core/src/request.ts";
+import type { ChannelState, FoldBase, Roster } from "../../../packages/core/src/state.ts";
+import { publicBoard } from "../../../packages/core/src/public-base.ts";
 import { handedOver } from "../../../packages/core/src/state/asks.ts";
 import { fold } from "../../../packages/core/src/state/fold.ts";
 
@@ -26,7 +27,9 @@ const roster: Roster = [
   seat("max", { kind: "human", addsAgents: true, answersDecisions: true, managesAgents: true }),
 ];
 
-function written(noted = false): Message[] {
+type Written = "plain" | "old" | "noted" | "linked";
+
+function written(name: Written): Message[] {
   const log: Message[] = [];
   const say = (from: string, body: string, over: object = {}): number => {
     const seq = log.length + 1;
@@ -51,7 +54,7 @@ function written(noted = false): Message[] {
   say("kim", "red please", { task: t1 });
   say("eve", "blue is right", { task: t1 });
   say("max", "agreed", { task: t1 });
-  say("bob", "an agent said this in the thread", { task: t1 });
+  const bobs = say("bob", "an agent said this in the thread", { task: t1 });
   for (let k = 0; k < 10; k++) say("jon", `more under the request ${k}`, { re: [shed] });
   for (let k = 0; k < 14; k++) say("jon", `note ${k} ${"word ".repeat(k * 6)}`, { task: t5 });
   const typo = say("jon", "bleu", { task: t2 });
@@ -59,7 +62,7 @@ function written(noted = false): Message[] {
   ev("jon", { op: "msg.edit", seq: fix, body: "" });
   ev("max", { op: "msg.delete", seq: gone });
   ev("ann", { op: "task.update", task: t2, state: "doing" });
-  if (noted) [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
+  if (name === "noted") [t1, t2].forEach((task, k) => ev("ann", { op: "task.update", task, note: `next ${k}: ${"step ".repeat(298)}`, checkpoint: true }));
   const members = ["jon", "kim"].map((name) => ({ name, pk: pk(name) }));
   ev("jon", { op: "room.create", id: "hutroom1", name: "hut", members });
   const inside = say("kim", HUT, { room: "hutroom1" });
@@ -72,6 +75,33 @@ function written(noted = false): Message[] {
   say("kim", HUT, { room: "hutroom1", kind: "ask", to: ["jon"], holds: [t1] });
   say("kim", handedOver("kim", HUT, { choices: [HUT, "no"] }), { room: "hutroom1", kind: "ask", to: ["bob"] });
   say("kim", "a question for everyone", { kind: "ask" });
+  if (name === "linked") {
+    const aside = say("jon", "By the way, the handle goes on the left.");
+    const letter = say("kim", long.replaceAll("wish", "correction"));
+    const under = say("jon", HUT, { re: [inside], room: "hutroom1" });
+    const links: [number, number][] = [
+      [t1, inside],
+      [t1, under],
+      [t1, erased],
+      [t1, aside],
+      [t1, letter],
+      [t1, letter],
+      [t1, unread],
+      [t2, agents],
+      [t2, gone],
+      [t2, shed],
+      [t5, aside],
+      [t1, t2],
+      [t1, bobs],
+    ];
+    links.forEach(([task, link]) => ev("lead", { op: "task.update", task, link }, { to: ["ann"] }));
+    ev("jon", { op: "task.update", task: t1, link: shed, note: "why it matters" }, { to: ["ann"] });
+    ev("ann", { op: "task.update", task: t1, link: agents });
+    ev("lead", { op: "task.update", task: t1, link: 9_999 });
+    ev("lead", { op: "task.update", task: t1, link: 9e15, note: "never noted" });
+    ev("jon", { op: "task.update", task: t5, owner: null });
+    ev("jon", { op: "task.update", task: t2, owner: "bob" });
+  }
   return log.filter((m) => m.seq !== unread);
 }
 
@@ -102,25 +132,45 @@ function answers(state: ChannelState, messages: readonly Message[], now: number)
   );
 }
 
-const own = (["plain", "old", "noted"] as const).map((name) => {
-  const messages = written(name === "noted");
+function handed(state: ChannelState, messages: readonly Message[]) {
+  const links = messages.filter((m) => m.ev?.op === "task.update" && "link" in m.ev);
+  const shut: ChannelState = { ...state, rooms: new Map([...state.rooms].map(([id, room]) => [id, { ...room, members: [{ name: "jon", pk: pk("jon") }] }])) };
+  return ["ann", "bob", "lead", "jon"].map((me) => ({
+    me,
+    seqs: linkedSeqs(state, me, messages),
+    lines: links.map((m) => ({
+      seq: m.seq,
+      full: handedMessage(m, state, me, messages, NOW, "mc"),
+      cut: [3000, 300, 40].map((max) => handedMessage(m, state, me, messages, NOW, "mc", max)),
+      bare: handedMessage(m, state, me, [], NOW, "mc"),
+    })),
+    said: [...state.tasks.values()].map((t) => [state, shut].map((s) => linkedLine(s, t, me, messages[0]!))),
+    hut: [...state.tasks.values()].map((t) => linkedLine(state, t, me, messages.find((m) => m.body === HUT)!)),
+  }));
+}
+
+const own = (["plain", "old", "noted", "linked"] as const).map((name) => {
+  const messages = written(name);
   const state = fold(structuredClone(messages), roster, NOW);
-  if (state.rejected.size) throw new Error(json([...state.rejected]));
+  if (state.rejected.size !== (name === "linked" ? 3 : 0)) throw new Error(json([...state.rejected]));
   if (name === "old") {
     const known = messages[messages.length - 30]?.seq ?? 0;
     state.placeOf = new Map([...state.placeOf].filter(([seq]) => seq > known));
     state.trust = new Map([...state.trust].filter(([seq]) => seq > known));
+  }
+  if (name === "linked") {
+    const [agents, aside] = ["an agent's own idea", "By the way, the handle goes on the left."].map((body) => messages.find((m) => m.body === body)?.seq ?? 0);
+    state.chatBy.delete(agents!);
+    state.trust.delete(agents!);
+    state.trust.delete(aside!);
   }
   const lists = ["ann", "bob", "jon", "lead"].map((me) => ({
     me,
     status: formatStatus({ alias: "dev", check: "kiwi/review/test", me, state, online: new Map(), unread: 0, now: NOW }),
     board: reentryText(state, me, NOW, 6000, "kiwi"),
   }));
-  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), lists };
+  return { name, messages, state, now: NOW, answers: answers(state, messages, NOW), handed: name === "linked" ? handed(state, messages) : [], lists };
 });
-const outside = json(own.map((o) => [o.answers.filter((a) => a.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]));
-if (outside.includes(HUT)) throw new Error("the hut's words reach someone outside it");
-if (!outside.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
 const perTest = new Map<string, number>();
 const recorded = cases.flatMap((c, i) => {
   const folded = fold(structuredClone(c.messages), c.roster, c.now, c.roomsFloor, c.guardFloor);
@@ -134,6 +184,24 @@ const recorded = cases.flatMap((c, i) => {
   const now = Math.max(0, ...c.messages.map((m) => m.ts ?? 0)) + 7_200_000;
   return [{ case: i, now, answers: answers(folded, c.messages, now) }];
 });
-const text = json({ maxes: MAXES, own, recorded });
+const long = written("linked").at(-1)!.seq;
+const later = (seq: number, over: object): Message => ({ v: 1, id: `m${seq}`, seq, from: "jon", pk: pk("jon"), sigOk: true, kind: "msg", body: "", ts: seq * 100, rts: seq * 100, ...over }) as Message;
+const edited = written("linked").filter((m) => m.kind !== "event" && m.from === "jon");
+const agedLog = [...written("linked"), ...edited.map((m, i) => later(long + 1 + i, { kind: "event", ev: { op: "msg.edit", seq: m.seq, body: `now ${i}` } })), later(9_000, { body: "much later" })];
+let base: FoldBase | undefined;
+fold(structuredClone(agedLog), roster, NOW, undefined, undefined, undefined, (b) => void (base = b));
+if (base?.edits.length !== 0) throw new Error(`the base keeps ${base?.edits.length} edits`);
+const resumed = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, base);
+const aged = { messages: agedLog, edits: base.edits, now: NOW, words: [...resumed.tasks.values()].map((t) => requestLines(taskWords(resumed, t, "ann", agedLog), resumed, "ann", NOW, "mc")) };
+const open = json([own.map((o) => [o.answers.filter((a) => !["jon", "kim"].includes(a.me)), o.handed.filter((h) => h.me !== "jon"), o.lists.filter((l) => l.me !== "jon")]), aged.words]);
+if (open.includes(HUT)) throw new Error("the hut's words reach someone outside it");
+if (!open.includes("is from a room you are not in") || !json(own.map((o) => o.answers)).includes(HUT)) throw new Error("the hut is not tried");
+const board = publicBoard(base);
+const outside = fold([later(9_001, { body: "later still" })], roster, NOW, undefined, undefined, board);
+const kept = [...outside.tasks.values()].flatMap((t) => [...(t.ask !== undefined ? [t.ask] : []), ...(t.links ?? [])]).filter((seq) => outside.chatBy.has(seq));
+if (!kept.some((seq) => outside.chatBy.get(seq) === "bob") || !kept.some((seq) => outside.deleted.has(seq))) throw new Error("the board keeps no author to hide");
+const unopened = [...outside.tasks.values()].map((t) => requestLines(taskWords(outside, t, "ann", []), outside, "ann", NOW, "mc"));
+if (unopened.flat().some((line) => line.includes(" by "))) throw new Error(unopened.flat().join("\n"));
+const text = json({ maxes: MAXES, roster, aged, unopened, own, recorded });
 await Bun.write(new URL("request_q.json.gz", dir), Bun.gzipSync(new TextEncoder().encode(text), { level: 9 }));
 console.log(`${recorded.length} recorded cases, ${text.length} bytes`);

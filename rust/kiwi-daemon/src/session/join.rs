@@ -171,12 +171,19 @@ pub fn load_identity(home: &Path, room: &str, name: &str) -> Result<(Identity, b
 
 /// Drops a key this join made. When the file holds another one by now, it stays.
 pub fn drop_made(home: &Path, room: &str, id: &Identity) {
+    drop_made_if(home, room, id, || true);
+}
+
+/// `unused` is asked while nobody else can change a key file or a seat's hold.
+pub fn drop_made_if(home: &Path, room: &str, id: &Identity, unused: impl FnOnce() -> bool) {
     let seat = super::people::SeatKey {
         room: room.into(),
         pk: id.pk.clone(),
     };
     let _ = crate::hooks::config::update(home, |cfg| {
-        super::key_files::drop_key(home, cfg, &id.name, &seat)
+        if unused() {
+            let _ = super::key_files::drop_key(home, cfg, &id.name, &seat);
+        }
     });
 }
 
@@ -620,12 +627,12 @@ pub fn keep_in(c: &mut config::Config, alias: &str, relay: &str, room: &str, j: 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const ROOM: &str = "0123456789abcdef0123456789abcdef";
+    pub(crate) const ROOM: &str = "0123456789abcdef0123456789abcdef";
 
     #[test]
     fn a_key_file_with_another_name_or_no_key_is_neither_used_nor_replaced() {
@@ -662,7 +669,7 @@ mod tests {
 
     /// A relay stand-in: `/info` for `owner`, `/requests` answered by an owner that checks
     /// the invite nonce, shows its half of the code, then lets the joiner in once it reveals.
-    async fn relay(
+    pub(crate) async fn relay(
         owner: Identity,
         key: String,
         nonce: String,

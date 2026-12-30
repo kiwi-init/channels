@@ -17,6 +17,7 @@ use crate::hook_text::docs::{DocWakeItem, doc_wake_line};
 use crate::hook_text::reach::{start_listener, wake_yourself};
 use crate::js;
 use crate::reentry::REENTRY_MAX;
+use crate::request::{Reader, handed_message};
 use crate::state::checkpoint_asks::owed_by;
 use crate::wake::{WakeHarness, as_option, channel_option, json_str};
 use crate::wire::Message;
@@ -441,16 +442,16 @@ pub fn hand_over(unread: &[Unread], max: i64, mc: &str) -> Fitted {
 }
 
 /// The unread item `unreadText` makes of a message: its delivered line and its head.
-pub fn message_unread(m: &Message, mc: &str, state: &ChannelState, me: &str) -> Unread {
-    let trust = state.trust.get(&m.seq).copied();
+pub fn message_unread(m: &Message, linked: &[Message], to: &Reader, max: i64) -> Unread {
+    let trust = to.state.trust.get(&m.seq).copied();
     Unread {
-        line: crate::format::delivered_message(m, mc, trust, Some(state), Some(me)),
+        line: handed_message(m, linked, to, Some(max.div_euclid(2))),
         seq: m.seq,
         head: len(&crate::format::message_head(
             m,
             trust,
-            Some(state),
-            Some(me),
+            Some(to.state),
+            Some(to.me),
         )) + 2,
     }
 }
@@ -479,17 +480,16 @@ pub struct UnreadText {
 /// shown doc wakes told (`tellDocWakes`).
 pub fn unread_text(
     messages: &[Message],
+    linked: &[Message],
     docs: &[DocWakeItem],
-    state: &ChannelState,
-    me: &str,
-    mc: &str,
+    to: &Reader,
     max: i64,
-    now: i64,
 ) -> UnreadText {
+    let Reader { state, me, now, mc } = *to;
     let waits = crate::format::handed_note(state, me, mc, &[], now);
     let items: Vec<Unread> = messages
         .iter()
-        .map(|m| message_unread(m, mc, state, me))
+        .map(|m| message_unread(m, linked, to, max))
         .chain(docs.iter().map(|w| doc_unread(w, mc)))
         .collect();
     let room = (max - waits.as_deref().map_or(0, |w| len(w) + 1)).max(0);

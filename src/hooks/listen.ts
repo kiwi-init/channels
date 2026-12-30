@@ -10,7 +10,8 @@ import { Cursor, home, loadConfig, type ChannelConfig } from "../config.ts";
 import { wakeOn } from "../daemon/reach.ts";
 import { reportUnarmed } from "../daemon/rpc.ts";
 import { appendWakeRow } from "../daemon/wake.ts";
-import { deliveredMessage, handedNote, messageHead } from "@kiwi/core/format.ts";
+import { handedNote, messageHead } from "@kiwi/core/format.ts";
+import { handedMessage } from "@kiwi/core/request.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { docWakeLine } from "../agent/docs.ts";
 import { pendingDocWakes, tellDocWakes } from "../config/doc-wakes.ts";
@@ -43,7 +44,7 @@ export function listenHead(alias: string, mc: string, share: number, messages = 
 
 interface Heard {
   seq: number | null;
-  text: string;
+  text: (max: number) => string;
   head: number;
   block?: string;
 }
@@ -69,17 +70,18 @@ const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, w
     .listen(
       (m, state) =>
         Effect.andThen(
-          Effect.sync(
-            () =>
-              void ((seen = state), got.push({ seq: m.seq, text: deliveredMessage(m, mc, state.trust.get(m.seq), state, s.me), head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2 })),
-          ),
+          Effect.map(s.linkedMessages([m], state), (linked) => {
+            seen = state;
+            const text = (max: number) => handedMessage(m, state, s.me, linked, Date.now(), mc, max);
+            got.push({ seq: m.seq, text, head: messageHead(m, state.trust.get(m.seq), state, s.me).length + 2 });
+          }),
           woke,
         ),
       {
         ...loopDelivery(),
         onNotice: (text) =>
           Effect.andThen(
-            Effect.sync(() => void got.push({ seq: null, text: `* ${text}`, head: text.length + 2 })),
+            Effect.sync(() => void got.push({ seq: null, text: () => `* ${text}`, head: text.length + 2 })),
             woke,
           ),
         marks: false,
@@ -93,7 +95,7 @@ const tune = Effect.fn("Hooks.tune")(function* ({ b, cfg }: Served, who: Here, w
     for (const w of fresh) {
       pulled.add(w.block);
       const text = docWakeLine(w, mc);
-      got.push({ seq: null, text, head: (text.split("\n")[0] ?? "").length + 2, block: w.block });
+      got.push({ seq: null, text: () => text, head: (text.split("\n")[0] ?? "").length + 2, block: w.block });
     }
     yield* woke;
   });
@@ -269,7 +271,7 @@ export const listen = Effect.fn("Hooks.listen")(function* (served: readonly Serv
     );
     const waits = a.waits();
     const hand = handOver(
-      a.got.map((g) => ({ line: g.text, seq: g.seq ?? 0, head: g.head })),
+      a.got.map((g) => ({ line: g.text(Math.floor(share / 2)), seq: g.seq ?? 0, head: g.head })),
       Math.max(0, share - head.length - 2 - (waits === null ? 0 : waits.length + 1)),
       mc,
     );

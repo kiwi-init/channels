@@ -15,12 +15,12 @@ use kiwi_core::prs::{parse_issue_ref, task_of_branch, task_of_issue};
 use kiwi_core::room_rules::is_person;
 use kiwi_core::routing::areas_of;
 use kiwi_core::state::tasks::{
-    FromWho, LandingChange, landing_refusal, open_round, review_claim_refusal, review_move_refusal,
-    review_ways_out, reviewer_title, revised_out, task_id,
+    FromWho, LandingChange, landing_refusal, link_refusal, open_round, review_claim_refusal,
+    review_move_refusal, review_ways_out, reviewer_title, revised_out, task_id,
 };
 use kiwi_core::state::types::{ReviewRound, Task};
 use kiwi_core::steps::StepSpec;
-use kiwi_core::wire::{IssueRef, TaskState, Verdict, ignored};
+use kiwi_core::wire::{IssueRef, Message, TaskState, Verdict, ignored};
 use kiwi_harness::Quiet;
 use kiwi_proto::message::{
     CHECKPOINT_MAX_LENGTH, PROOF_LABEL_MAX_LENGTH, PROOF_URL_MAX_LENGTH, REVIEW_SUMMARY_MAX_LENGTH,
@@ -311,6 +311,7 @@ pub struct TaskChange {
     pub kept: Option<Value>,
     pub needs: Option<Vec<String>>,
     pub areas: Option<Vec<String>>,
+    pub link: Option<i64>,
 }
 
 fn judged_round<'a>(
@@ -811,6 +812,11 @@ impl Session {
             if let Some(why) = refused {
                 return Err(rejected(why));
             }
+            let next = state.head + 1;
+            let unlinked = change.link.and_then(|l| link_refusal(&t, l, next, from));
+            if let Some(why) = unlinked {
+                return Err(rejected(why));
+            }
             let landing = LandingChange {
                 state: change.state.as_deref(),
                 verdict: change.verdict,
@@ -952,6 +958,9 @@ impl Session {
         if let Some(k) = &change.kept {
             ev.insert("kept".into(), k.clone());
         }
+        if let Some(l) = change.link {
+            ev.insert("link".into(), json!(l));
+        }
         if let Some(n) = &change.needs {
             ev.insert("needs".into(), json!(n));
         }
@@ -1049,6 +1058,36 @@ impl Session {
             .event(store, Value::Object(ev), &body, &notify, None, &post)
             .await?;
         self.confirm(store, seq).await
+    }
+
+    pub async fn task_link(
+        &mut self,
+        store: &Store,
+        id: i64,
+        seq: i64,
+    ) -> Result<(ChannelState, Message), SendError> {
+        let view = self.state(store, crate::store::now_ms()).await?;
+        let (state, tid) = (view.state, task_id(id));
+        let linked = self
+            .message(seq, &view.messages, &state)
+            .await?
+            .filter(|m| m.kind != "event" && !state.deleted.contains_key(&seq))
+            .ok_or_else(|| {
+                rejected(format!(
+                    "there is no message #{seq} you can open, so {tid} can't take it"
+                ))
+            })?;
+        let person = state.members.get(&linked.from).is_some_and(is_person);
+        if !person || ignored(state.trust.get(&seq).copied()) {
+            return Err(rejected(format!(
+                "#{seq} isn't a person's message: {tid} takes what people wrote, and an agent's words go in its thread (kiwi send --to {tid} \"…\")"
+            )));
+        }
+        let change = TaskChange {
+            link: Some(seq),
+            ..TaskChange::default()
+        };
+        Ok((self.task_update(store, id, change, None).await?, linked))
     }
 
     /// tasks.ts taskFirst: ask the task's owner to take it before their other work.

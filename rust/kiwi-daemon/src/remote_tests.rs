@@ -271,7 +271,7 @@ async fn another_computer_starts_nothing_without_the_leads_word_and_a_folder_of_
 async fn ending_an_agent_that_has_not_started_yet_keeps_it_from_starting() {
     let w = world().await;
     let shared = &w.daemon.shared;
-    let key = led_key(ROOM, "fox");
+    let key = seat_key(ROOM, "fox");
     let by = json!({ "at": crate::store::now_ms(), "lead": "x", "by": "y" });
     shared.store.put_receipt(LED, &key, &by).unwrap();
     assert!(led_open(shared, ROOM, "Fox"));

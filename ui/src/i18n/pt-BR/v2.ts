@@ -379,6 +379,7 @@ export default {
   "v2.side.read.one": "Marcado como lido",
   "v2.side.read.many": "{count} canais marcados como lidos",
   "v2.side.read.all": "Marcar tudo como lido",
+  "v2.side.new": "mensagens novas",
   "v2.side.unread": { one: "{count} não lida", other: "{count} não lidas" },
   "v2.lead.listening": "ouvindo",
   "v2.lead.asleep": "dormindo · acorda quando você escreve",
@@ -422,5 +423,7 @@ export default {
   "v2.there.why.update": "Aquele computador usa outra versão do Channels. Atualize os dois e tente de novo.",
   "v2.there.why.not.allowed": "Aquele computador não aceita pedidos deste. Veja se os dois ainda estão nos seus dispositivos.",
   "v2.there.why.no.answer": "Aquele computador não respondeu. Veja se está ligado, online e com o Channels mais recente.",
+  "v2.there.why.failed": "Algo deu errado naquele computador. Tente de novo.",
+  "v2.there.why.newer": "Esse agente foi iniciado de novo, por isso não foi parado. Pare-o de novo se ainda quiser.",
   "v2.there.why.busy": "Aquele computador tem pedidos demais esperando. Tente de novo em um minuto.",
 } satisfies Catalog

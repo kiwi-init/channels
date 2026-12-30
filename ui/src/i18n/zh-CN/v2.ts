@@ -378,6 +378,7 @@ export default {
   "v2.side.read.one": "已标为已读",
   "v2.side.read.many": "已将 {count} 个频道标为已读",
   "v2.side.read.all": "全部标为已读",
+  "v2.side.new": "有新消息",
   "v2.side.unread": "{count} 条未读",
   "v2.lead.listening": "在听",
   "v2.lead.asleep": "休眠 · 你发消息时唤醒",
@@ -421,5 +422,7 @@ export default {
   "v2.there.why.update": "那台电脑的 Channels 版本不同。请更新两边后重试。",
   "v2.there.why.not.allowed": "那台电脑不接受这台电脑的请求。请确认两台都还在你的设备中。",
   "v2.there.why.no.answer": "那台电脑没有回应。请确认它已开机、在线并运行最新的 Channels。",
+  "v2.there.why.failed": "那台电脑出了问题。请重试。",
+  "v2.there.why.newer": "该智能体已重新启动，因此没有停止。如果仍要停止，请再停止一次。",
   "v2.there.why.busy": "那台电脑等待处理的请求太多。请一分钟后重试。",
 } satisfies Catalog

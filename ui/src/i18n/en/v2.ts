@@ -380,6 +380,7 @@ const words = {
   "v2.side.read.one": "Marked read",
   "v2.side.read.many": "Marked {count} channels read",
   "v2.side.read.all": "Mark all read",
+  "v2.side.new": "new messages",
   "v2.side.unread": "{count} unread",
   "v2.lead.listening": "listening",
   "v2.lead.asleep": "asleep · wakes when you write",
@@ -423,6 +424,8 @@ const words = {
   "v2.there.why.update": "That computer runs a different version of Channels. Update both, then try again.",
   "v2.there.why.not.allowed": "That computer doesn't take requests from this one. Check that both are still in your devices.",
   "v2.there.why.no.answer": "That computer didn't answer. Check that it's on, online and runs the latest Channels.",
+  "v2.there.why.failed": "Something went wrong on that computer. Try again.",
+  "v2.there.why.newer": "A newer start of this agent took over, so it wasn't stopped. Stop it again if you still want to.",
   "v2.there.why.busy": "That computer has too many requests waiting. Try again in a minute.",
 } as const satisfies Record<string, Msg>
 

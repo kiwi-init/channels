@@ -36,6 +36,7 @@ import {
   reviewerTitle,
   reviewWaysOut,
   landingRefusal,
+  linkRefusal,
   reviewClaimRefusal,
   reviewMoveRefusal,
   revisedOut,
@@ -227,6 +228,20 @@ export class SessionTasks extends SessionMessaging {
     oneLook,
   );
 
+  readonly taskLink = Effect.fn("AgentSession.taskLink")(
+    { self: this },
+    function* (this: SessionTasks, id: number, seq: number) {
+      const { state, messages } = yield* this.state();
+      const linked = yield* this.message(seq, messages, state);
+      if (!linked || linked.kind === "event" || state.deleted.has(seq)) return yield* new Rejected(`there is no message #${seq} you can open, so ${taskId(id)} can't take it`);
+      const author = state.members.get(linked.from);
+      if (!author || !isPerson(author) || ignored(state.trust.get(seq)))
+        return yield* new Rejected(`#${seq} isn't a person's message: ${taskId(id)} takes what people wrote, and an agent's words go in its thread (kiwi send --to ${taskId(id)} "…")`);
+      return { state: yield* this.taskUpdate(id, { link: seq }), linked };
+    },
+    oneLook,
+  );
+
   readonly taskUpdate = Effect.fn("AgentSession.taskUpdate")(
     { self: this },
     function* (
@@ -252,6 +267,7 @@ export class SessionTasks extends SessionMessaging {
         close?: string;
         kept?: KeptEvidence;
         needs?: string[];
+        link?: number;
       },
       reviewText?: string,
     ) {
@@ -289,6 +305,8 @@ export class SessionTasks extends SessionMessaging {
       if (me) {
         const refused = change.claim ? reviewClaimRefusal(t, this.me, review) : reviewMoveRefusal(t, { name: this.me, person: isPerson(me), lead }, review);
         if (refused) return yield* new Rejected(refused);
+        const unlinked = change.link === undefined ? null : linkRefusal(t, change.link, state.head + 1, { person: isPerson(me), lead });
+        if (unlinked) return yield* new Rejected(unlinked);
         const unlanded = landingRefusal(t, change, { person: isPerson(me), lead });
         if (unlanded) return yield* new Rejected(unlanded);
       }

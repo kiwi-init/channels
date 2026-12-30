@@ -139,6 +139,7 @@ pub struct View {
 /// What `unread` found, and what to commit once it has been shown.
 pub struct Unread {
     pub messages: Vec<Message>,
+    pub linked: Vec<Message>,
     pub state: ChannelState,
     since: i64,
     held: Option<i64>,
@@ -1006,8 +1007,13 @@ impl Session {
         } else {
             None
         };
+        let linked = match fetches {
+            true => self.linked_messages(&unread, &messages, &state).await,
+            false => Vec::new(),
+        };
         Ok(Unread {
             messages: unread,
+            linked,
             state,
             since,
             held: held_below

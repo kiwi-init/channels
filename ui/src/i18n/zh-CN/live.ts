@@ -284,6 +284,7 @@ export default {
   "live.account.sign.in.desktop": "只有桌面应用会保持登录",
   "live.account.signed.out": "已退出中继。你的密钥和频道仍保留在这台电脑上",
   "live.join.not.invite": "这不是邀请码。邀请码以 mc2- 开头",
+  "live.join.no.answer": "中继未及时响应。请稍后再试。",
   "live.join.name.first": "请先填写你的名字",
   "live.join.signed.in.asked": { other: "已以{name}身份登录。已申请加入 {count} 个频道" },
   "live.join.signed.in": "已以{name}身份登录",

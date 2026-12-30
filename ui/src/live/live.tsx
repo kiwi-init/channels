@@ -80,7 +80,7 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
           title: r.state === "pending" ? pendingTitle(r.code) : r.title,
           ...(icon ? { icon } : {}),
           state: STATE[r.state],
-          unread: n ? (n.open ? n.count : n.fresh ? 1 : 0) : 0,
+          unread: n ? (n.open ? n.count : n.fresh ? "some" : 0) : 0,
           needsYou: n?.needs ?? 0,
           last: r.ts,
           ...(n && "muted" in n ? { muted: true as const } : {}),

@@ -382,7 +382,10 @@ struct SpawnTask {
     log_path: PathBuf,
     caller_env: Env,
     gate: Option<crate::remote::Gate>,
+    start: crate::seat_turns::Start,
 }
+
+const CALLED_OFF: &str = "not started: stopped while it was joining";
 
 async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
     let Some(gate) = &task.gate else {
@@ -402,17 +405,50 @@ async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
     }
 }
 
-fn forget_made(home: &Path, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+fn forget_made(
+    home: &Path,
+    task: &SpawnTask,
+    made: &OnceLock<kiwi_proto::Identity>,
+    unused: impl FnOnce() -> bool,
+) {
     if let Some(id) = made.get() {
-        j::drop_made(home, &task.room_id, id);
+        j::drop_made_if(home, &task.room_id, id, unused);
     }
 }
 
-fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
-    forget_made(&shared.home, task, made);
-    if let Some(tree) = &task.worktree {
-        let root = crate::paths::agents_dir(&shared.home);
-        crate::worktree::remove(tree, &root, &shared.folders_in_use());
+/// Takes back what a start that came to nothing made, unless another start of that name may
+/// use it by now.
+fn undo(
+    shared: &Shared,
+    task: &SpawnTask,
+    made: &OnceLock<kiwi_proto::Identity>,
+    turn: Option<(&str, crate::seat_turns::Turn)>,
+) {
+    let unused = || {
+        let last = |(alias, turn)| shared.turns.is_last_start(alias, &task.handle, turn);
+        turn.is_none_or(last) && hosted_in(shared, &task.room_id, &task.handle).is_none()
+    };
+    let take_back = || {
+        if !unused() {
+            return;
+        }
+        forget_made(&shared.home, task, made, unused);
+        if let Some(tree) = &task.worktree {
+            let root = crate::paths::agents_dir(&shared.home);
+            crate::worktree::remove(tree, &root, &shared.folders_in_use());
+        }
+        if task.gate.is_some() {
+            crate::remote::not_started(shared, &task.room_id, &task.handle);
+        }
+    };
+    shared
+        .joining
+        .if_only(&task.start, &task.room_id, &task.handle, take_back);
+}
+
+fn undo_remote(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
+    if task.gate.is_some() {
+        undo(shared, task, made, None);
     }
 }
 
@@ -732,14 +768,15 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(j) => j,
         Err(e) => {
             append_log(&task.log_path, &format!("join failed: {e}"));
-            if task.gate.is_some() {
-                forget_key(&shared, &task, &made);
-            }
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
+    if task.start.is_called_off() {
+        append_log(&task.log_path, CALLED_OFF);
+        return undo(&shared, &task, &made, None);
+    }
     if !still_allowed(&shared, &task).await {
-        return forget_key(&shared, &task, &made);
+        return undo(&shared, &task, &made, None);
     }
 
     let mut probe = crate::session::history::Access::from_channel(
@@ -770,11 +807,11 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(Ok(alias)) => alias,
         Ok(Err(e)) => {
             append_log(&task.log_path, &e);
-            return;
+            return undo_remote(&shared, &task, &made);
         }
         Err(e) => {
             append_log(&task.log_path, &format!("couldn't keep the channel ({e})"));
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     shared
@@ -792,7 +829,7 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         Ok(t) => t,
         Err(e) => {
             append_log(&task.log_path, &e);
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
     let started = crate::hooks::procs::start_off_thread(std::process::id());
@@ -803,10 +840,16 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
                 &task.log_path,
                 &format!("couldn't read this daemon's start time ({e})"),
             );
-            return;
+            return undo_remote(&shared, &task, &made);
         }
     };
-    let turn = shared.turns.start(&alias, &task.handle);
+    let turn = shared
+        .joining
+        .hand_over(&task.start, || shared.turns.start(&alias, &task.handle));
+    let Some(turn) = turn else {
+        append_log(&task.log_path, CALLED_OFF);
+        return undo(&shared, &task, &made, None);
+    };
     let bound = {
         let (home, alias, task, token) = (
             shared.home.clone(),
@@ -820,17 +863,24 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         crate::timed(&say, "holding the seat", bind).await
     };
     if let Err(e) = bound {
-        shared.turns.settled(&alias, &task.handle, turn);
         append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
-        return;
+        if task.gate.is_some() {
+            undo(&shared, &task, &made, Some((&alias, turn)));
+        }
+        return shared.turns.settled(&alias, &task.handle, turn);
     }
     append_log(
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
     );
-    shared.turns.if_last(&alias, &task.handle, turn, || {
+    let listed = shared.turns.if_last(&alias, &task.handle, turn, || {
         write_runner_entry(&shared.home, &alias, &task);
     });
+    if listed.is_none() {
+        append_log(&task.log_path, CALLED_OFF);
+        super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
+        return undo(&shared, &task, &made, Some((&alias, turn)));
+    }
 
     let still = || shared.turns.is_last(&alias, &task.handle, turn);
     let mut uncleared = joined.resumed.then_some(super::run::Uncleared::UNREAD);
@@ -951,10 +1001,12 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         initial_since: head,
     };
     if !still_allowed(&shared, &task).await {
-        shared.turns.if_last(&alias, &task.handle, turn, || {
+        let forgotten = shared.turns.if_last(&alias, &task.handle, turn, || {
             super::run::forget_runner(&shared.home, &alias, &task.handle);
-            forget_key(&shared, &task, &made);
         });
+        if forgotten.is_some() {
+            undo(&shared, &task, &made, Some((&alias, turn)));
+        }
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
         return;
@@ -1104,6 +1156,7 @@ async fn from_app(
 
     let task = SpawnTask {
         code: code.to_string(),
+        start: shared.joining.begin(&jc.room_id, &handle),
         room_id: jc.room_id,
         owner_fp: jc.owner_fp,
         relay,
@@ -1549,6 +1602,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
     wait_joined(shared, c, &seat, &handle_wait, lines, data).await
@@ -1847,6 +1901,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -2607,6 +2662,7 @@ mod tests {
             log_path: home.join("fox.log"),
             caller_env: Env::new(),
             gate: None,
+            start: Default::default(),
         }
     }
 
@@ -2620,17 +2676,20 @@ mod tests {
         let fox = kiwi_proto::Identity::generate("fox");
         made.set(fox.clone()).unwrap();
         j::save_identity(home, "r1", &kiwi_proto::Identity::generate("fox")).unwrap();
-        forget_made(home, &task, &nothing);
-        forget_made(home, &task, &made);
+        let unused = || true;
+        forget_made(home, &task, &nothing, unused);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
         j::save_identity(home, "r1", &fox).unwrap();
         let owned = json!({"channels": {"main": {"ownerPk": fox.pk, "roomId": "r1"}}});
         std::fs::write(home.join("config.json"), owned.to_string()).unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, unused);
         assert!(path.exists());
         std::fs::write(home.join("config.json"), "{}").unwrap();
-        forget_made(home, &task, &made);
+        forget_made(home, &task, &made, || false);
+        assert!(path.exists());
+        forget_made(home, &task, &made, unused);
         assert!(!path.exists());
     }
 
