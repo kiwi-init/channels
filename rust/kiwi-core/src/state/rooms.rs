@@ -7,9 +7,10 @@ use serde_json::Value;
 
 use crate::js;
 use crate::membership::inline_text;
+use crate::room_rules::sent_here;
 use crate::state::specs::spec_title_of;
 use crate::state::types::{ChannelState, Room};
-use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME};
+use crate::wire::{GENERAL_ROOM, MAX_ROOM_NAME, Message};
 
 /// `roomOfMessage`: `m` as its seq and room.
 pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> String {
@@ -20,6 +21,14 @@ pub fn room_of_message(state: &ChannelState, seq: i64, room: Option<&str>) -> St
         .or(room)
         .unwrap_or(GENERAL_ROOM)
         .to_owned()
+}
+
+pub fn message_sent_to(state: &ChannelState, m: &Message, name: &str) -> bool {
+    sent_here(
+        state,
+        &room_of_message(state, m.seq, m.room.as_deref()),
+        name,
+    )
 }
 
 /// `roomName`: a room name from anything; not a string gives "".
