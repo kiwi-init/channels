@@ -19,7 +19,9 @@ use crate::personality::carried_persona;
 use crate::room_rules::{in_room, root_of, sent_to};
 use crate::scopes::{can_post, refusal, scopes_of};
 use crate::serde_util::{OMap, OSet};
-use crate::state::asks::{AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over};
+use crate::state::asks::{
+    AskLookup, ask_head_of, ask_of_message, file_task, read_handed_over, with_room,
+};
 use crate::state::assignments::{event_counts, message_counts};
 use crate::state::authors::{pack_authors, unpack_authors};
 use crate::state::checks::{
@@ -45,7 +47,7 @@ use crate::state::people::{
 };
 use crate::state::places::{dm_place, summarize};
 use crate::state::repos::repos_of;
-use crate::state::rooms::{room_name, spec_room, spec_room_id, without_deleted_name};
+use crate::state::rooms::{named_by_number, room_name, spec_room, spec_room_id};
 use crate::state::specs::{
     SpecEvent, cancelled_with_spec, closes_on_its_own, fold_spec, note_spec_comment, spec_gate,
 };
@@ -258,6 +260,14 @@ impl MsgX for Message {
 
 fn is_ask(m: &Message) -> bool {
     m.kind == "ask" || m.kind == "blocking"
+}
+
+pub fn starts_after(base: Option<&FoldBase>) -> i64 {
+    base.map_or(-1, |b| b.n)
+}
+
+pub fn is_question(m: &Message) -> bool {
+    is_ask(m) && m.permission().is_none()
 }
 
 /// `idHash(id)`: a 53-bit hash of a message id (cyrb53).
@@ -660,7 +670,7 @@ impl Cursor {
     ) -> Cursor {
         let now = 0;
         let from = given.cloned();
-        let after = from.as_ref().map_or(-1, |f| f.n);
+        let after = starts_after(given);
         let ahead = |since: i64| since >= after;
         let mut members: OMap<String, Member> = OMap::new();
         let signed: HashSet<String> = roster
@@ -1175,7 +1185,7 @@ impl Cursor {
             c.base_asks_list = f.asks.iter().cloned().map(Arc::new).collect();
         }
         for a in c.base_asks_list.iter().map(|a| &**a).chain(messages.iter()) {
-            if is_ask(a) && a.permission().is_none() {
+            if is_question(a) {
                 c.askers.insert(a.seq, a.from.clone());
                 if a.esc.unwrap_or(false) {
                     c.decisions.insert(a.seq);
@@ -1200,6 +1210,7 @@ impl Cursor {
                 .iter()
                 .map(|(seq, p)| (*seq, p.iter().cloned().collect()))
                 .collect();
+            c.room_of = f.room_of.iter().cloned().collect();
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -1209,7 +1220,7 @@ impl Cursor {
                     if c.deleted.contains_key(&h.id) {
                         h.words = DELETED.to_owned();
                     }
-                    (h.id, h)
+                    (h.id, with_room(h, &c.room_of, &c.tasks))
                 })
                 .collect();
             c.specs = f
@@ -1306,12 +1317,10 @@ impl Cursor {
         }
         for (id, r) in known.iter() {
             if !c.rooms.contains_key(id) {
-                c.rooms
-                    .insert(id.clone(), without_deleted_name(r.clone(), &c.deleted));
+                c.rooms.insert(id.clone(), named_by_number(r.clone()));
             }
         }
         if let Some(f) = &from {
-            c.room_of = f.room_of.iter().cloned().collect();
             c.place_of = f.place_of.iter().cloned().collect();
             c.charter = f.charter.clone();
             c.compact = f.compact.clone();
@@ -1697,17 +1706,7 @@ impl Cursor {
         }
         let room = match self.rooms.get(&spec_room_id(ask)) {
             Some(r) => r.clone(),
-            None => without_deleted_name(
-                spec_room(
-                    &self.rooms,
-                    ask,
-                    &spec.text,
-                    self.ask_heads.get(&ask),
-                    by,
-                    at,
-                ),
-                &self.deleted,
-            ),
+            None => spec_room(ask, by, at),
         };
         let mut next = spec.clone();
         next.room = Some(room.id.clone());
@@ -2399,8 +2398,10 @@ impl Cursor {
             self.thread_of.insert(m.seq, root);
             note_spec_comment(&mut self.specs, parent, root, m.seq, &m.from);
             if member_person {
-                self.ask_heads
-                    .insert(m.seq, ask_head_of(m.seq, &m.from, &m.body, at));
+                self.ask_heads.insert(
+                    m.seq,
+                    ask_head_of(m.seq, &m.from, &m.body, at, self.room_of.get(&m.seq)),
+                );
             }
             let people = self.thread_people.entry(root).or_default();
             people.insert(m.from.clone());
@@ -2505,10 +2506,6 @@ impl Cursor {
                             self.ask_heads.insert(t, head);
                         }
                         without_deleted(&mut self.duty_notes, &self.deleted);
-                        if let Some(room) = self.rooms.get(&spec_room_id(t)).cloned() {
-                            self.rooms
-                                .insert(room.id.clone(), without_deleted_name(room, &self.deleted));
-                        }
                     }
                 }
             }

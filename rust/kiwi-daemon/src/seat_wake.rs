@@ -294,12 +294,9 @@ pub(crate) async fn unread(
     alias: &str,
     agent: &str,
 ) -> Option<Vec<Unread>> {
-    let wanted = tokio::time::timeout(
-        crate::codex_queue::UNREAD_CHECK,
-        runners.wanted(alias, agent),
-    )
-    .await
-    .ok()??;
+    let wanted = runners
+        .wanted_within(alias, agent, crate::codex_queue::UNREAD_CHECK)
+        .await?;
     let (home, alias, agent) = (home.to_path_buf(), alias.to_owned(), agent.to_owned());
     crate::codex_queue::off_thread(move || {
         let gone = wanted.ended.is_some_and(|at| {

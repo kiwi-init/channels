@@ -4,7 +4,7 @@ import { IMAGE_TYPES, useAttach } from "~/chat/attach"
 import { matchCommands, parseCommand } from "~/chat/commands"
 import { useCommands } from "~/chat/use-commands"
 import { EditHere, startEditing } from "~/chat/editing"
-import { lastOwn } from "~/chat/compose-edit"
+import { goesStraight, lastOwn } from "~/chat/compose-edit"
 import { openMessage } from "~/live/open-message"
 import { withExcerpt } from "~/chat/quote"
 import { sayerAt } from "~/chat/doc/sayer"
@@ -37,6 +37,7 @@ type Cue = { key: string; back: boolean; left: number; lost?: number }
 export interface Draft {
   text: string
   clear: () => void
+  restore: (text: string) => void
 }
 
 type ComposerProps = { channel: Channel; where: Where; placeholder: string; inThread?: number; doc?: string | null; deck?: ((draft: Draft) => ReactNode) | undefined }
@@ -189,7 +190,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
       toast(long, "error")
       return
     }
-    const say = doc ? sayerAt(`${channel.code}\n${doc}`) : null
+    const say = doc && !goesStraight(channel.direct, where, files) ? sayerAt(`${channel.code}\n${doc}`) : null
     const opts = {
       ...(inThread !== undefined ? { inThread } : {}),
       ...(replyTo ? { replyTo: replyTo.seq } : {}),
@@ -239,7 +240,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
 
   return (
     <div className="compose" ref={box}>
-      {deck?.({ text, clear: () => update("") })}
+      {deck?.({ text, clear: () => update(""), restore: (value) => update(value) })}
       {listed.length > 0 && (
         <ul className="mentions" role="listbox" aria-label={t("chat.composer.commands")} id={`${key}-commands`}>
           {listed.map((c, i) => (

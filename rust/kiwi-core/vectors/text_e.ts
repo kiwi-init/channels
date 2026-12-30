@@ -100,7 +100,7 @@ for (const i of picked) {
   const specs = [...state.specs.values()].slice(0, 4).map((s) => ({
     ask: s.ask,
     line: [specLine(state, s), specLine(state, s, short)],
-    full: formatSpec(state, s, short),
+    full: formatSpec(state, s, short, lead),
     planning: [planningText(state, s, "mc"), planningText(state, s, "mc", true)],
   }));
 

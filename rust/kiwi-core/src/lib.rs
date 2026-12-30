@@ -57,6 +57,7 @@ pub mod prs;
 pub mod public_base;
 pub mod query;
 pub mod reentry;
+pub mod request;
 pub mod review_check;
 pub mod roles;
 pub mod room_rules;

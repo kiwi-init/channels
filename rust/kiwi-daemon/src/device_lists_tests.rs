@@ -38,6 +38,14 @@ fn devices(by: &Identity, links: &Value) -> Value {
     Value::Object(by.sign(m.as_object().unwrap()).unwrap())
 }
 
+fn devices_beside(by: &Identity, links: &Value, branches: &Value) -> Value {
+    let m = json!({
+        "v": 1, "id": "d", "from": by.name, "kind": "event", "body": "", "ts": 1,
+        "ev": {"op": "devices", "links": links, "branches": branches},
+    });
+    Value::Object(by.sign(m.as_object().unwrap()).unwrap())
+}
+
 async fn daemon(home: &Path) -> Daemon {
     let d = Daemon::start(
         home,
@@ -207,6 +215,30 @@ async fn a_removal_on_a_third_list_counts_after_a_restart() {
     until("the removal", || machine(h).get("device").is_none()).await;
     end(d).await;
     assert!(machine(h)["removedBy"].is_string());
+}
+
+#[tokio::test]
+async fn a_removal_carried_beside_the_owners_list_is_taken() {
+    let key = new_channel_key();
+    let relay = FakeRelay::start(&["wren"], &key).await;
+    let home = relay.home(&key);
+    let h = home.path();
+    let start = take(HELD_WHILE_REMOVED)["start"].clone();
+    put(h, &start);
+    let removal = take(HELD_WHILE_REMOVED)["links"].clone();
+    relay.say(
+        4,
+        0,
+        &key,
+        devices_beside(&relay.owner, &start["device"]["links"], &json!([removal])),
+    );
+    let d = daemon(h).await;
+    until("the removal", || machine(h).get("device").is_none()).await;
+    end(d).await;
+    assert_eq!(
+        machine(h)["removedBy"],
+        take(HELD_WHILE_REMOVED)["after"]["removedBy"]
+    );
 }
 
 #[tokio::test]

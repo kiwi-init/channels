@@ -8,6 +8,7 @@ use super::relay_api::Refusal;
 use crate::keys::safe;
 use crate::store::{Result, Store};
 use kiwi_core::member_record::{self, RecordMember};
+use kiwi_proto::halves::Sent;
 use serde_json::Value;
 use std::path::Path;
 
@@ -22,6 +23,16 @@ impl Store {
         Ok(self
             .doc(&ns(room), pk)?
             .and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    pub(crate) fn roster_keep(&self, room: &str, roster: &[RecordMember]) -> Result<()> {
+        let v = serde_json::to_value(roster).unwrap_or(Value::Null);
+        self.put_doc_of(room, &format!("roster:{room}"), room, &v)
+    }
+
+    pub(crate) fn roster_kept(&self, room: &str) -> Result<Option<Vec<RecordMember>>> {
+        let kept = self.doc(&format!("roster:{room}"), room)?;
+        Ok(kept.and_then(|v| serde_json::from_value(v).ok()))
     }
 
     /// fileRecordMemory.set.
@@ -85,7 +96,7 @@ pub async fn members(
         let keeps_gone = is_owner && pk != a.owner_pk;
         let read = a.key(e).and_then(|key| {
             let raw = kiwi_proto::crypto::open_with(key, rec, &member_record::record_ad(&room))?;
-            member_record::read_record(&raw, &room, &pk, &a.owner_pk, kiwi_proto::identity::verify)
+            member_record::read_record(&raw, &room, &pk, &a.owner_pk, Sent::verify)
         });
         let opened = read.and_then(|r| {
             if r.signer == a.owner_pk {
@@ -142,7 +153,9 @@ pub async fn fetch(
     is_owner: bool,
 ) -> std::result::Result<Vec<RecordMember>, Refusal> {
     let rows = super::info::member_rows(a).await?;
-    Ok(members(a, store, home, &rows, is_owner).await)
+    let read = members(a, store, home, &rows, is_owner).await;
+    let _ = store.roster_keep(&a.room, &read);
+    Ok(read)
 }
 
 #[cfg(test)]

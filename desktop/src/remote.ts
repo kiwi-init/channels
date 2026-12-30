@@ -5,6 +5,8 @@ import { makeAsk, readAnswer, type MachineVerb } from "@kiwi/core/machine-ask.ts
 import { newSecret, openMailbox } from "@kiwi/core/mailbox.ts";
 import type { FromMachine } from "./bridge.ts";
 import { within } from "./within.ts";
+import type { AgentStart, AgentStop, AgentStopped } from "@kiwi/core/agent-start.ts";
+import { isRemoteRefusal, readRemoteFolders, readRemotePlaces, readRemoteStopped, remoteStartArgs, type RemoteFolders, type RemotePlaces } from "@kiwi/core/remote-start.ts";
 
 const MACHINE_PK = /^[A-Za-z0-9_-]{20,128}$/;
 
@@ -21,6 +23,9 @@ export const NO_ANSWER = "No answer: that computer is off or offline, its clock 
 
 const POLL_MS = 1_000;
 const ASK_MS = 10_000;
+const PLACES_MS = 25_000;
+const START_MS = 30_000;
+const STOP_MS = 30_000;
 const LABEL_MAX = 64;
 
 interface Machine {
@@ -89,12 +94,34 @@ function fromMachine<T>(asked: Asked, read: (result: Record<string, unknown>) =>
   if (!asked.ok) return { ok: false, detail: asked.detail, why: asked.why };
   const result = asked.result && typeof asked.result === "object" ? (asked.result as Record<string, unknown>) : null;
   const value = result?.["ok"] === true ? read(result) : null;
-  return value === null ? { ok: false, detail: typeof result?.["detail"] === "string" ? result["detail"] : "that computer answered in a shape this app doesn't know" } : { ok: true, value };
+  if (value !== null) return { ok: true, value };
+  if (result?.["ok"] === false && isRemoteRefusal(result["why"])) return { ok: false, why: result["why"], detail: `that computer refused: ${result["why"]}` };
+  return { ok: false, detail: typeof result?.["detail"] === "string" ? result["detail"] : "that computer answered in a shape this app doesn't know" };
 }
 
 export async function settingsOn(asker: Asker, machine: Machine): Promise<FromMachine<ComputerSettings>> {
   const asked = await askMachine(asker, machine, "settings", {}, { timeoutMs: ASK_MS });
   return fromMachine(asked, (r) => readComputerSettings(r["settings"]));
+}
+
+export async function placesOn(asker: Asker, machine: Machine): Promise<FromMachine<RemotePlaces>> {
+  return fromMachine(await askMachine(asker, machine, "places", {}, { timeoutMs: PLACES_MS }), readRemotePlaces);
+}
+
+export async function foldersOn(asker: Asker, machine: Machine, folder: string): Promise<FromMachine<RemoteFolders>> {
+  return fromMachine(await askMachine(asker, machine, "folders", { folder }, { timeoutMs: ASK_MS }), readRemoteFolders);
+}
+
+export async function startAgentOn(asker: Asker, machine: Machine, start: AgentStart, timeoutMs = START_MS): Promise<FromMachine<{ handle: string }>> {
+  const id = crypto.randomUUID();
+  const ask = () => askMachine(asker, machine, "start", remoteStartArgs(start), { timeoutMs, id });
+  const first = await ask();
+  const asked = first.ok || first.why !== "no-answer" ? first : await ask();
+  return fromMachine(asked, (r) => (r["handle"] === start.handle ? { handle: start.handle } : null));
+}
+
+export async function stopAgentOn(asker: Asker, machine: Machine, stop: AgentStop): Promise<FromMachine<AgentStopped>> {
+  return fromMachine(await askMachine(asker, machine, "stop", { code: stop.code, handle: stop.handle }, { timeoutMs: STOP_MS }), readRemoteStopped);
 }
 
 function readComputer(x: unknown): PairedComputer | null {

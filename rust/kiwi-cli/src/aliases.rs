@@ -104,6 +104,7 @@ fn simple(old: &str) -> Option<&'static [&'static str]> {
         "prompt" => &["me", "prompt"],
         "login" => &["me", "login"],
         "unpair" => &["me", "unpair"],
+        "remote" => &["me", "remote"],
         // this computer
         "setup" | "cleanup" => &["doctor", "--fix"],
         "upgrade" => &["update"],
@@ -310,7 +311,7 @@ mod tests {
         read watch show thread save log query tasks t goal gate specs spec compact facts get set \
         unset spawn end fork invite runner loop seat hold harnesses unlock channels rooms create \
         quick join leave use up icon requests check approve deny kick close role scope mode room \
-        lead color card hello prompt login unpair setup cleanup upgrade answering context-line \
+        lead color card hello prompt login unpair remote setup cleanup upgrade answering context-line \
         aborted wake now try demo relay tui web";
 
     #[test]

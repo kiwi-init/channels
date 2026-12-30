@@ -96,6 +96,10 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     switchAgent: (to) => t.call("switchAgent", to),
     agentSession: (ask) => t.call("agentSession", ask),
     agentsDoing: (room) => t.call("agentsDoing", room),
+    leadReach: (ask) => t.call("leadReach", ask),
+    leadSend: (send) => t.call("leadSend", send),
+    leadWithdraw: (ask, payload) => t.call("leadWithdraw", ask, payload),
+    leadTurns: (ask, seen) => t.call("leadTurns", ask, seen),
     daemonAdopt: () => t.call("daemonAdopt"),
     installCli: () => t.call("installCli"),
     keysAtRest: () => t.call("keysAtRest"),
@@ -150,5 +154,10 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     harnesses: () => t.call("harnesses"),
     machines: () => t.call("machines"),
     settingsOn: (machinePk) => t.call("settingsOn", machinePk),
+    remoteHere: (on) => t.call("remoteHere", on),
+    placesOn: (machinePk) => t.call("placesOn", machinePk),
+    foldersOn: (machinePk, folder) => t.call("foldersOn", machinePk, folder),
+    startAgentOn: (machinePk, start) => t.call("startAgentOn", machinePk, start),
+    stopAgentOn: (machinePk, stop) => t.call("stopAgentOn", machinePk, stop),
   };
 }

@@ -7,6 +7,7 @@ import { openOutside } from "~/kit/outside"
 import { wordsPlain, wordsRaw, wordsSame } from "~/words"
 import { Body } from "~/chat/body"
 import { jumpTo } from "~/chat/reply"
+import { composing } from "~/chat/send-keys"
 import { InlineLinks, InlineText } from "~/chat/inline-text"
 import { StepAnswer, StepHow } from "~/chat/step"
 import { t } from "~/i18n/i18n"
@@ -181,7 +182,13 @@ export default function QuestionCard({ channel, ask, joined = false }: { channel
                 title={t("chat.question.card.reply.title")}
                 onChange={(e) => setOther(e.target.value)}
                 placeholder={t("chat.question.card.reply.placeholder", { asker })}
-                onKeyDown={(e) => e.key === "Escape" && !free && setOther(null)}
+                onKeyDown={(e) => {
+                  if (composing(e)) {
+                    if (e.key === "Enter") e.preventDefault()
+                    return
+                  }
+                  if (e.key === "Escape" && !free) setOther(null)
+                }}
               />
               <button type="submit" className="btn is-primary is-small" disabled={busy || !other.trim()}>
                 {t("chat.question.card.reply")}

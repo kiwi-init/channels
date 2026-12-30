@@ -1,0 +1,36 @@
+import { useState } from "react"
+
+import { t } from "~/i18n/i18n"
+import { relayName } from "~/kit/host-of"
+import type { AsideChannel } from "~/model"
+import { useApp } from "~/nav"
+
+export function AsideList({ aside }: { aside: readonly AsideChannel[] }) {
+  const { app, go } = useApp()
+  const [busy, setBusy] = useState<string | null>(null)
+  if (!aside.length) return null
+  const back = async (code: string) => {
+    setBusy(code)
+    const done = await app.actions.bringBack(code)
+    setBusy(null)
+    if (done) go({ to: "channel", code })
+  }
+  return (
+    <section className="v2-aside" aria-label={t("v2.aside.title")}>
+      <h2 className="v2-aside-title">{t("v2.aside.title")}</h2>
+      <ul>
+        {aside.map((c) => (
+          <li key={c.code}>
+            <span className="v2-aside-name">{c.title}</span>
+            <span className="v2-aside-relay">{t(c.here ? "v2.aside.relay" : "v2.aside.elsewhere", { relay: relayName(c.relay) })}</span>
+            {c.here && (
+              <button type="button" className="v2-link-other" disabled={busy === c.code} aria-label={t("v2.aside.back.named", { name: c.title })} onClick={() => void back(c.code)}>
+                {t("v2.aside.back")}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

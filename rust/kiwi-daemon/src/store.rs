@@ -46,6 +46,31 @@ CREATE TABLE IF NOT EXISTS seen (
   channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
   PRIMARY KEY (channel, agent, seq)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said (
+  n INTEGER PRIMARY KEY AUTOINCREMENT,
+  room TEXT NOT NULL, by_pk TEXT NOT NULL, id TEXT NOT NULL,
+  channel TEXT NOT NULL, agent TEXT NOT NULL,
+  payload TEXT NOT NULL, at INTEGER NOT NULL,
+  state TEXT NOT NULL, why TEXT, given INTEGER, reply TEXT,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER,
+  UNIQUE (room, by_pk, id)
+);
+CREATE TABLE IF NOT EXISTS said_images (
+  n INTEGER NOT NULL, blob TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (n, blob)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS said_replies (
+  id TEXT PRIMARY KEY, room TEXT NOT NULL, channel TEXT NOT NULL, agent TEXT NOT NULL,
+  body TEXT NOT NULL, at INTEGER NOT NULL,
+  out INTEGER, copy TEXT NOT NULL, seq INTEGER, copy_why TEXT,
+  tried_head INTEGER, tried_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS said_posts (
+  channel TEXT NOT NULL, agent TEXT NOT NULL, seq INTEGER NOT NULL,
+  id TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (channel, agent, seq)
+) WITHOUT ROWID;
 "#;
 
 /// Files a TypeScript kiwi keeps under its home, relative to it. Each is copied
@@ -301,6 +326,15 @@ impl Store {
 
     pub fn put_doc(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
         self.with(|db| write_doc(db, ns, key, value))
+    }
+
+    pub(crate) fn put_receipt(&self, ns: &str, key: &str, value: &Value) -> Result<()> {
+        self.with(|db| {
+            db.execute_batch("PRAGMA synchronous = FULL")?;
+            let written = write_doc(db, ns, key, value);
+            db.execute_batch("PRAGMA synchronous = NORMAL")?;
+            written
+        })
     }
 
     pub(crate) fn put_doc_of(&self, room: &str, ns: &str, key: &str, value: &Value) -> Result<()> {

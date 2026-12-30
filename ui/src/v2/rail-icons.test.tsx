@@ -101,7 +101,7 @@ describe("the panel as icons", () => {
     expect(markOf(stuck?.html)).toBe("trouble")
   })
 
-  test("the main chat is the orchestrator's place, so its icon is the current one there", () => {
+  test("the orchestrator's chat is where a channel opens, so its icon is the current one there", () => {
     expect(iconOf(channelOf({}), "atlas")?.html).toContain('aria-current="page"')
   })
 })

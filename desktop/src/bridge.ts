@@ -3,7 +3,9 @@
 // so ui/ can type against it without touching this process.
 
 import type { AgentDoing, SessionAnswer, SessionAsk } from "@kiwi/core/agent-session.ts";
+import type { TurnAnswer, TurnAsk, TurnPayload, TurnReach, TurnSend, TurnsAnswer } from "@kiwi/core/lead-turns.ts";
 import type { AgentStart, AgentStarted, AgentStop, AgentStopped, AgentSwitch, AgentSwitched } from "@kiwi/core/agent-start.ts";
+import type { RemoteFolders, RemoteHere, RemotePlaces, RemoteRefusal } from "@kiwi/core/remote-start.ts";
 import type { UiCommand } from "./ui-command.ts";
 import type { FoldInputs, IndexHit, Searched } from "./search-types.ts";
 import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
@@ -69,6 +71,7 @@ export interface ChannelIdentityView {
   requestId?: string;
   imported?: boolean;
   creating?: true;
+  closing?: true;
   relay?: string;
 }
 
@@ -93,6 +96,7 @@ export interface ChannelView {
   at?: number;
   requestId?: string;
   relay?: string;
+  closing?: true;
 }
 
 export const CHANNEL_CALLS = [
@@ -185,12 +189,17 @@ export type FollowEvent =
   | { _tag: "Down" }
   | { _tag: "Failed"; error: WireError };
 
+export type RelayHas = "yes" | "no" | "away";
+
 export interface ChannelOps {
   call<K extends ChannelCallName>(code: string, op: K, ...args: Parameters<ChannelCalls[K]>): Promise<CallResult<K>>;
   create(name: string, token: string | null, me: { name: string } | null): Promise<ChannelView>;
   requestJoin(code: string, name: string): Promise<ChannelView>;
   joinStatus(code: string): Promise<JoinCheck>;
   forget(code: string): Promise<void>;
+  relayHas(code: string): Promise<RelayHas>;
+  setAside(code: string): Promise<boolean>;
+  bringBack(code: string): Promise<void>;
   presence(code: string, p: PresenceFields): Promise<void>;
   openRows(code: string, rows: CachedRow[]): Promise<(Message | Unread | null)[]>;
   reopenRows(code: string, rows: CachedRow[]): Promise<Reopened>;
@@ -241,6 +250,9 @@ export type KeysAsk =
   | { op: "requestJoin"; code: string; name: string }
   | { op: "joinStatus"; code: string }
   | { op: "forget"; code: string }
+  | { op: "relayHas"; code: string }
+  | { op: "setAside"; code: string }
+  | { op: "bringBack"; code: string }
   | { op: "presence"; code: string; p: Wire }
   | { op: "openRows"; code: string; rows: Wire; keep?: true }
   | { op: "olderRows"; code: string; before: number; limit: number }
@@ -296,6 +308,7 @@ export interface StoreSnapshot {
   relayUrl: string;
   person: PublicPerson | null;
   channels: ChannelView[];
+  aside?: ChannelView[];
   computers: ComputerView[];
   phones: PhoneView[];
   pending: PendingItem[];
@@ -415,7 +428,7 @@ export interface MachineView {
   online: boolean | null;
 }
 
-export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" };
+export type FromMachine<T> = { ok: true; value: T } | { ok: false; detail: string; why?: "not-registered" | "busy" | "no-answer" | "failed" | RemoteRefusal };
 
 export type Haptic = "alignment" | "levelChange" | "generic";
 
@@ -498,6 +511,10 @@ export interface KiwiBridge {
   agentSession(ask: SessionAsk): Promise<SessionAnswer>;
   /** What each agent this computer started for a channel is doing now. */
   agentsDoing(room: string): Promise<AgentDoing[]>;
+  leadReach(ask: TurnAsk): Promise<TurnReach>;
+  leadSend(send: TurnSend): Promise<TurnAnswer>;
+  leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<TurnAnswer>;
+  leadTurns(ask: TurnAsk, seen?: string): Promise<TurnsAnswer>;
   /** Certify this machine's daemon key with the person key and hand the cert back. */
   daemonAdopt(): Promise<ComputerView>;
   /** Put the bundled kiwi binary in ~/.kiwi/bin and on the PATH (the app also does this on every start). */
@@ -567,6 +584,12 @@ export interface KiwiBridge {
   harnesses(): Promise<HarnessRow[]>;
   machines(): Promise<MachineView[]>;
   settingsOn(machinePk: string): Promise<FromMachine<ComputerSettings>>;
+  /** Whether your other computers may start agents on this one; pass a value to change it. */
+  remoteHere(on?: boolean): Promise<RemoteHere>;
+  placesOn(machinePk: string): Promise<FromMachine<RemotePlaces>>;
+  foldersOn(machinePk: string, folder: string): Promise<FromMachine<RemoteFolders>>;
+  startAgentOn(machinePk: string, start: AgentStart): Promise<FromMachine<{ handle: string }>>;
+  stopAgentOn(machinePk: string, stop: AgentStop): Promise<FromMachine<AgentStopped>>;
 }
 
 export interface MeaningAsk {

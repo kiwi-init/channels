@@ -1,5 +1,5 @@
 use crate::devices::{
-    Standing, add_branch, continues_list, held_in, is_newer_list, listed_computer,
+    DeviceKind, Standing, add_branch, continues_list, held_in, is_newer_list, listed_computer,
     read_device_list, standing_in, standings_in,
 };
 use kiwi_proto::Identity;
@@ -85,7 +85,7 @@ fn read_machine(file: &Path) -> Option<FileRead> {
         return Some(FileRead::Unusable);
     }
     Some(
-        match serde_json::from_str::<Value>(&without_lone_surrogates(&text)) {
+        match serde_json::from_str::<Value>(&kiwi_proto::halves::mended(&text)) {
             Ok(v) => machine_shape(v).map_or(FileRead::Unusable, |_| FileRead::Unrepresentable),
             Err(_) => FileRead::Unrepresentable,
         },
@@ -247,49 +247,6 @@ fn js_parses(text: &str) -> bool {
             }
         }
     }
-}
-
-fn without_lone_surrogates(text: &str) -> String {
-    let b = text.as_bytes();
-    let unit = |at: usize| -> Option<u32> {
-        if b.get(at..at + 2) != Some(b"\\u") {
-            return None;
-        }
-        u32::from_str_radix(std::str::from_utf8(b.get(at + 2..at + 6)?).ok()?, 16).ok()
-    };
-    let mut out = String::with_capacity(text.len());
-    let mut in_string = false;
-    let mut i = 0;
-    let mut copied = 0;
-    while i < b.len() {
-        match b[i] {
-            b'"' => {
-                in_string = !in_string;
-                i += 1;
-            }
-            b'\\' if in_string => {
-                let Some(u) = unit(i) else {
-                    i += 2;
-                    continue;
-                };
-                let paired = (0xD800..0xDC00).contains(&u)
-                    && unit(i + 6).is_some_and(|l| (0xDC00..0xE000).contains(&l));
-                if paired {
-                    i += 12;
-                } else if (0xD800..0xE000).contains(&u) {
-                    out.push_str(&text[copied..i]);
-                    out.push_str("\\ufffd");
-                    i += 6;
-                    copied = i;
-                } else {
-                    i += 6;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    out.push_str(&text[copied.min(text.len())..]);
-    out
 }
 
 fn text_of(m: &Machine) -> Result<String, String> {
@@ -509,7 +466,7 @@ pub fn adopt(
             p
         } else {
             let mut p = Machine::new();
-            for k in ["identity", "label", "relay"] {
+            for k in ["identity", "label", "relay", "app"] {
                 if let Some(v) = m.get(k) {
                     p.insert(k.into(), v.clone());
                 }
@@ -563,13 +520,138 @@ pub fn trusts_a_person(home: &Path) -> bool {
         .is_some_and(|m| present(m.get("device")).is_some() || certified_person(&m).is_some())
 }
 
+const APP: &str = "kiwi.app.v1";
+const APP_FRESH_MS: i64 = 5 * 60_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LocalApp {
+    Unpaired,
+    Unknown,
+    Key { pk: String, since: i64 },
+}
+
+fn paired_person(m: &Machine) -> Option<String> {
+    let person = present(device_person(m)).or_else(|| certified_person(m))?;
+    Some(person.get("pk")?.as_str()?.to_owned())
+}
+
+pub(crate) fn trusted_person(m: &Machine) -> Option<String> {
+    paired_person(m)
+}
+
+pub(crate) fn device_label(m: &Machine, pk: &str) -> Option<String> {
+    let links = m.get("device")?.get("links")?.as_array()?;
+    let list = read_device_list(links).ok()?;
+    let named = list.devices.into_iter().find(|d| d.device == pk)?;
+    Some(named.label)
+}
+
+pub(crate) fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
+    let Some(person) = paired_person(m) else {
+        return false;
+    };
+    let Some(device) = present(m.get("device")) else {
+        return pk == person;
+    };
+    let Some(device) = device.as_object() else {
+        return false;
+    };
+    let me = m.get("identity").and_then(|i| i.get("pk"));
+    let Some(links) = device.get("links").and_then(Value::as_array) else {
+        return false;
+    };
+    let Ok(list) = read_device_list(links) else {
+        return false;
+    };
+    let me = me.and_then(Value::as_str).unwrap_or_default();
+    !lists_disagree(device)
+        && !paused_or_removed(device, me)
+        && !paused_or_removed(device, pk)
+        && list.person == person
+        && listed_computer(&list, me, now).is_some()
+        && !list.revoked.iter().any(|r| r == pk)
+        && (pk == person
+            || list.devices.iter().any(|d| {
+                d.device == pk && d.until > now && d.approve && d.kind == DeviceKind::Desktop
+            }))
+}
+
+pub(crate) fn local_app(m: &Machine, now: i64) -> LocalApp {
+    let Some(person) = paired_person(m) else {
+        return LocalApp::Unpaired;
+    };
+    let app = m.get("app");
+    let field = |k: &str| app.and_then(|a| a.get(k));
+    let (Some(pk), Some(since)) = (
+        field("pk").and_then(Value::as_str),
+        field("at").and_then(Value::as_i64),
+    ) else {
+        return LocalApp::Unknown;
+    };
+    if field("person").and_then(Value::as_str) != Some(&person) || !app_may(m, pk, now) {
+        return LocalApp::Unknown;
+    }
+    LocalApp::Key {
+        pk: pk.to_owned(),
+        since,
+    }
+}
+
+pub(crate) fn set_app(home: &Path, app: &Value, now: i64) -> Result<Option<String>, String> {
+    let _held = PAIRING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = load_machine(home)?.ok_or("this computer has no key yet")?;
+    if app.is_null() {
+        if m.contains_key("app") {
+            m.insert("app".into(), json!({ "at": now }));
+            save_machine(home, &m)?;
+        }
+        return Ok(None);
+    }
+    let field = |k: &str| app.get(k).and_then(Value::as_str).unwrap_or_default();
+    let me = m.get("identity").and_then(|i| i.get("pk"));
+    let at = app.get("at").and_then(Value::as_i64).unwrap_or(0);
+    let shape = app.as_object().is_some_and(|o| {
+        o.len() == 6
+            && ["t", "machine", "person", "at", "pk", "sig"]
+                .iter()
+                .all(|k| o.contains_key(*k))
+    });
+    if !shape
+        || field("t") != APP
+        || me.and_then(Value::as_str) != Some(field("machine"))
+        || at.abs_diff(now) > APP_FRESH_MS.unsigned_abs()
+        || !kiwi_proto::identity::verify(app)
+    {
+        return Err("that isn't a fresh statement by an app about this computer".into());
+    }
+    if paired_person(&m).as_deref() != Some(field("person")) || !app_may(&m, field("pk"), now) {
+        return Err(
+            "that app isn't one of the desktops of the person this computer is paired with".into(),
+        );
+    }
+    let held = m.get("app");
+    let held_at = held.and_then(|a| a.get("at")).and_then(Value::as_i64);
+    if held_at.is_some_and(|h| at <= h) {
+        return match held == Some(app) {
+            true => Ok(Some(field("pk").to_owned())),
+            false => Err("this computer already holds a newer statement: sign a new one".into()),
+        };
+    }
+    m.insert("app".into(), app.clone());
+    save_machine(home, &m)?;
+    Ok(Some(field("pk").to_owned()))
+}
+
 pub fn list_split(home: &Path) -> bool {
     let Some(m) = read_only(home).ok().flatten() else {
         return false;
     };
-    let Some(device) = m.get("device").and_then(Value::as_object) else {
-        return false;
-    };
+    m.get("device")
+        .and_then(Value::as_object)
+        .is_some_and(lists_disagree)
+}
+
+fn lists_disagree(device: &Machine) -> bool {
     let open = device
         .get("split")
         .and_then(|s| s.get("kind"))
@@ -843,6 +925,9 @@ pub fn unpair(home: &Path) -> Result<Option<Machine>, String> {
         if let Some(v) = m.get(k) {
             kept.insert(k.into(), v.clone());
         }
+    }
+    if m.contains_key("app") {
+        kept.insert("app".into(), json!({ "at": crate::store::now_ms() }));
     }
     save_machine(home, &kept)?;
     Ok(Some(m))

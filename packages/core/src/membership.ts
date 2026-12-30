@@ -6,6 +6,7 @@
 // the owner key pinned in the join code, so neither the relay nor a member
 // can mint a name: "win" is whoever the owner approved as "win", full stop.
 
+import { whole } from "./whole-text.ts";
 import type { Pin, PinFailed } from "./pin.ts";
 import type { InviteVerdict } from "./invite.ts";
 import { cleanPersona, type Persona } from "./personality.ts";
@@ -223,9 +224,10 @@ export async function readRecord(key: string, sealed: string, room: string, pk: 
   const raw = await openWith(key, sealed, ad(room));
   if (!raw) return null;
   try {
-    const rec = JSON.parse(raw) as MemberRecord;
-    if (typeof rec.pk !== "string" || rec.room !== room || rec.member !== pk || !NAME_RE.test(rec.name)) return null;
-    if (!(await verify(rec))) return null;
+    const sent = JSON.parse(raw) as MemberRecord;
+    if (typeof sent.pk !== "string" || sent.room !== room || sent.member !== pk || !NAME_RE.test(sent.name)) return null;
+    if (!(await verify(sent))) return null;
+    const rec = whole(sent);
     const owner = !!rec.owner && rec.pk === ownerPk && rec.member === ownerPk;
     // Scopes the record can't be read as are none at all: a garbled grant gives nothing.
     const scopes = owner || rec.scopes === undefined ? undefined : (readScopes(rec.scopes) ?? []);

@@ -17,21 +17,22 @@ import {
   type WebContents,
 } from "electron";
 
+import { RELEASE_ID } from "../scripts/bundle-ids.ts";
 import { appMenu, HELP_URL, keyShortcut, textStepOf, uiCommandOf, type MenuAction } from "./app-menus.ts";
 import { childGoneError, KEYS_SERVICE } from "./child-gone.ts";
 import { keepDaemon } from "./bundled-daemon.ts";
 import { keepLinuxEntry } from "./linux-entry.ts";
 import { stopCliWork } from "./cli.ts";
 import { closeAction } from "./close-action.ts";
-import { handleDeepLink, JOIN_SCHEME } from "./deep-links.ts";
+import { JOIN_SCHEME, opensChannel, queueDeepLink } from "./deep-links.ts";
 import { testVault } from "./test-store.ts";
 import { answer, keysRequest } from "./bridge-answer.ts";
-import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, PUSH } from "./el-bridge.ts";
+import { answering, BOOT, CALL, CARRIED, DROPPED, droppedPaths, fromOurPage, KEYS, KEYS_PUSH, LANGUAGE, PUSH } from "./el-bridge.ts";
 import { windowManager } from "./compositor.ts";
 import { fileHeaders, isPageUrl, navigation, PAGE_SCHEME, pageHeaders, pageSearch, pageUrl, permitted, served } from "./el-page.ts";
-import { externalUrl, normalizeRelay } from "./guard.ts";
+import { errorText, externalUrl, normalizeRelay } from "./guard.ts";
 import { followPower } from "./power-el.ts";
-import { attachKeys, attachTrayUnread, attachWindow, elHost, setDropped } from "./host-el.ts";
+import { attachKeys, attachTrayUnread, attachWindow, detachWindow, elHost, setDropped } from "./host-el.ts";
 import { useHost } from "./host.ts";
 import { handlers } from "./ipc/handlers.ts";
 import { keysController, type KeysFrame, type KeysWorker } from "./keys-controller.ts";
@@ -46,12 +47,16 @@ import { markStart, OLD_ORIGIN, oldPlaceAt, oldPlaces, type OldRead } from "./ol
 import { openInBrowser } from "./open.ts";
 import { keepPageAlive } from "./page-crash.ts";
 import { hearPageErrors } from "./page-errors.ts";
+import { quitOnce } from "./quit-once.ts";
 import { brokenStore, mutate, openStore, personPk, snapshot, store, unreadableStore } from "./store.ts";
+import { dropCopy, unusedCopy } from "./unpacked.ts";
 import { runningAppImage, startUpdates, updateState } from "./updater.ts";
 import { trackOf, v2Offered } from "./update-track.ts";
 import { shellDataDir, openSealedStore, plainNote, unmarkedNote, v2Vault, waysBack } from "./store-sealed.ts";
 import type { OpenStore } from "./store-v2.ts";
 import { wayTaker } from "./store-ways.ts";
+import { checkSpelling, showTextMenu } from "./text-menu-el.ts";
+import { textMenuLang, type TextMenuLang } from "./text-menu.ts";
 import { ASK_AGAIN_URL } from "./keyring-wait.ts";
 import { unreadablePage, wayOf } from "./unreadable-store.ts";
 import { TRAFFIC_LIGHTS, WINDOW_SIZE, windowBackground } from "./window-look.ts";
@@ -90,12 +95,7 @@ hearPageErrors();
 app.commandLine.appendSwitch("disable-features", UNUSED_WEB_FEATURES.join(","));
 if (mac) app.commandLine.appendSwitch("enable-features", MAC_VISIBILITY_FEATURES.join(","));
 
-const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => a.startsWith(`${JOIN_SCHEME}://`));
-
-app.on("open-url", (e, url) => {
-  e.preventDefault();
-  handleDeepLink(url);
-});
+const linkIn = (argv: readonly string[]): string | undefined => argv.find((a) => opensChannel(a) !== null);
 
 function utilityWorker(file: string): KeysWorker {
   const p = utilityProcess.fork(file, [], { serviceName: KEYS_SERVICE, stdio: "inherit" });
@@ -180,7 +180,10 @@ function startAgain(): void {
 
 const takeWay = wayTaker(
   () => waysBack(opened),
-  async (box) => (await (page ? dialog.showMessageBox(page.win, box) : dialog.showMessageBox(box))).response,
+  async (box) => {
+    const win = liveWindow();
+    return (await (win ? dialog.showMessageBox(win, box) : dialog.showMessageBox(box))).response;
+  },
 );
 
 function fromUnreadablePage(url: string): boolean {
@@ -244,11 +247,15 @@ interface Page {
   win: BrowserWindow;
   wc: WebContents;
   current: string | null;
+  ready: boolean;
 }
 
 let page: Page | null = null;
-let hideOnClose = mac;
+let onClose: "close" | "hide" | "minimize" = mac ? "hide" : "close";
 let hadWindow = false;
+let shownLang: TextMenuLang = "en";
+
+const liveWindow = (): BrowserWindow | null => (page && !page.win.isDestroyed() ? page.win : null);
 
 const ours = (e: IpcMainEvent | IpcMainInvokeEvent): boolean => !!page && e.sender === page.wc && fromOurPage(e.senderFrame, isPageUrl);
 
@@ -277,6 +284,12 @@ function listen(): void {
   ipcMain.on(DROPPED, (e, paths: unknown) => {
     if (ours(e)) setDropped(droppedPaths(paths, MAX_DROPPED));
   });
+  ipcMain.on(LANGUAGE, (e, raw: unknown) => {
+    const lang = textMenuLang(raw);
+    if (!ours(e) || !lang || lang === shownLang) return;
+    shownLang = lang;
+    checkSpelling(lang);
+  });
   toPage = (frame) => {
     if (page && frame.session === page.current && !page.wc.isDestroyed()) page.wc.send(KEYS_PUSH, frame);
   };
@@ -290,7 +303,7 @@ function act(a: MenuAction): void {
     appWindow.open();
     return host.push("command", command);
   }
-  const win = page?.win;
+  const win = liveWindow();
   if (a === "open") appWindow.open();
   else if (a === "restart") host.restartToUpdate();
   else if (a === "quit") app.quit();
@@ -302,10 +315,12 @@ function act(a: MenuAction): void {
 }
 
 const appWindow = windowStart({
-  alive: () => !!page && !page.win.isDestroyed(),
+  alive: () => liveWindow() !== null,
   create: createWindow,
-  show: () => host.showWindow(),
-  openLink: handleDeepLink,
+  show: () => {
+    if (page?.ready) host.showWindow();
+  },
+  openLink: queueDeepLink,
 });
 
 const linuxIcon = (): string | undefined => [path.join(process.resourcesPath, "icon.png"), path.join(app.getAppPath(), "icon.png")].find((f) => fs.existsSync(f));
@@ -334,9 +349,10 @@ function createWindow(): BrowserWindow {
   });
   hadWindow = true;
   const wc = win.webContents;
-  const me: Page = { win, wc, current: null };
+  const me: Page = { win, wc, current: null, ready: false };
   page = me;
   const load = (): void => {
+    if (win.isDestroyed()) return;
     me.current = null;
     void win.loadURL(pageUrl(search()));
   };
@@ -348,6 +364,7 @@ function createWindow(): BrowserWindow {
     reload: load,
   });
   followPower(wc);
+  showTextMenu(win, () => shownLang);
   if (!mac)
     wc.on("before-input-event", (e, input) => {
       const a = keyShortcut(input);
@@ -357,24 +374,33 @@ function createWindow(): BrowserWindow {
     });
   win.on("maximize", () => host.push("maximized", true));
   win.on("unmaximize", () => host.push("maximized", false));
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => {
+    if (win.isDestroyed()) return;
+    me.ready = true;
+    win.show();
+  });
   const gone = keepPageAlive({
     reload: load,
-    ask: async (message, buttons) => (await dialog.showMessageBox(win, { type: "warning", message, buttons, defaultId: 1, cancelId: 0 })).response === 1,
-    quit: () => app.quit(),
+    ask: async (message, buttons) => !win.isDestroyed() && (await dialog.showMessageBox(win, { type: "warning", message, buttons, defaultId: 1, cancelId: 0 })).response === 1,
+    quit: () => {
+      if (!win.isDestroyed()) app.quit();
+    },
     log: logMainError,
-    quitting: () => quitting,
+    quitting: () => quitting || win.isDestroyed(),
     now: Date.now,
   });
   wc.on("render-process-gone", (_e, d) => gone(`its renderer ended (${d.reason})`));
   win.on("close", (e) => {
-    if (quitting) return;
+    if (quitting || onClose === "close") return;
     e.preventDefault();
-    if (hideOnClose) win.hide();
+    if (onClose === "hide") win.hide();
     else win.minimize();
   });
   win.on("closed", () => {
-    if (page === me) page = null;
+    detachWindow(win);
+    if (page !== me) return;
+    page = null;
+    if (me.current) keys.pageGone();
   });
   load();
   return win;
@@ -387,68 +413,90 @@ function followAccent(): void {
 }
 
 let quitting = false;
-let flushed = false;
+let keysStopped = false;
+let unused: string | null = null;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  app.on("open-url", (e, url) => {
+    e.preventDefault();
+    const link = opensChannel(url);
+    if (link) appWindow.open(link);
+  });
   app.on("second-instance", (_e, argv) => appWindow.open(linkIn(argv)));
   app.on("web-contents-created", (_e, wc) => lockContents(wc));
   app.on("activate", () => appWindow.open());
   app.on("child-process-gone", (_e, d) => {
-    const error = childGoneError(d, flushed);
+    const error = childGoneError(d, keysStopped);
     if (error) logMainError(error);
   });
   app.on("window-all-closed", () => {
     if (!mac && hadWindow) app.quit();
   });
+  app.on("quit", () => dropCopy(unused));
+  const mayEnd = quitOnce({
+    stopWork: stopCliWork,
+    flushKeys: () => keys.flush(),
+    keysStopped: () => {
+      keysStopped = true;
+    },
+    look: async () => {
+      unused = await unusedCopy(process.env, process.execPath);
+    },
+    log: logMainError,
+    quit: () => app.quit(),
+  });
   app.on("before-quit", (e) => {
-    if (!quitting) stopCliWork();
     quitting = true;
-    if (flushed) return;
-    e.preventDefault();
-    void keys
-      .flush()
-      .catch(() => {})
-      .finally(() => {
-        flushed = true;
-        app.quit();
+    if (!mayEnd()) e.preventDefault();
+  });
+  void app
+    .whenReady()
+    .then(async () => {
+      fs.mkdirSync(dataDir, { recursive: true });
+      void fs.promises.rm(path.join(dataDir, "crashes"), { recursive: true, force: true }).catch(() => undefined);
+      await openTheStore();
+      const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
+      if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
+      lockSession();
+      attachKeys((m) => keys.tell(m));
+      const broken = brokenStore();
+      if (broken) logMainError(broken);
+      else keys.start();
+      await openOldPage();
+      listen();
+      checkSpelling(shownLang);
+      void keepDaemon(() => quitting).catch(logMainError);
+      setMenu(appMenu(process.platform, app.isPackaged), act);
+      if (app.isPackaged && !KIWI_EL_TEST && IDENTIFIER === RELEASE_ID) {
+        if (process.platform === "linux") keepMenuEntry();
+        else app.setAsDefaultProtocolClient(JOIN_SCHEME);
+      }
+      powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
+      nativeTheme.on("updated", () => liveWindow()?.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
+      followAccent();
+      if (mac && !app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), "icon.png"));
+      let tray: ReturnType<typeof makeTray> | null = null;
+      try {
+        tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
+      } catch (e) {
+        // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
+        logMainError(e);
+      }
+      attachTrayUnread((count) => tray?.unread(count));
+      startUpdates((u) => {
+        host.push("update", u);
+        tray?.refresh(u);
       });
-  });
-  void app.whenReady().then(async () => {
-    fs.mkdirSync(dataDir, { recursive: true });
-    void fs.promises.rm(path.join(dataDir, "crashes"), { recursive: true, force: true }).catch(() => undefined);
-    await openTheStore();
-    const relay = normalizeRelay(fromEnv("KIWI_EL_RELAY") ?? "");
-    if (relay && !brokenStore()) mutate((s) => void (s.relayUrl = relay));
-    lockSession();
-    attachKeys((m) => keys.tell(m));
-    const broken = brokenStore();
-    if (broken) logMainError(broken);
-    else keys.start();
-    await openOldPage();
-    listen();
-    void keepDaemon(() => quitting).catch(logMainError);
-    setMenu(appMenu(process.platform, app.isPackaged), act);
-    if (app.isPackaged && process.platform === "linux") keepMenuEntry();
-    if (app.isPackaged) app.setAsDefaultProtocolClient(JOIN_SCHEME);
-    powerMonitor.on("resume", () => keys.tell({ type: "nudge" }));
-    nativeTheme.on("updated", () => page?.win.setBackgroundColor(windowBackground(nativeTheme.shouldUseDarkColors)));
-    followAccent();
-    if (mac && !app.isPackaged) app.dock?.setIcon(path.join(app.getAppPath(), "icon.png"));
-    appWindow.started(linkIn(process.argv));
-    let tray: ReturnType<typeof makeTray> | null = null;
-    try {
-      tray = makeTray(path.join(app.getAppPath(), "assets"), act, updateState());
-    } catch (e) {
-      // Without a tray the app still checks for updates, and closing the window quits it instead of hiding it out of reach.
-      logMainError(e);
-    }
-    startUpdates((u) => {
-      host.push("update", u);
-      tray?.refresh(u);
+      if (tray) onClose = process.platform === "linux" ? closeAction(await linuxTrayHost(), process.env) : "hide";
+      if (!quitting) appWindow.started(linkIn(process.argv));
+    })
+    .catch((err: unknown) => {
+      logMainError(err);
+      try {
+        dialog.showErrorBox("Channels couldn't start", errorText(err));
+      } finally {
+        app.exit(1);
+      }
     });
-    attachTrayUnread((count) => tray?.unread(count));
-    if (process.platform === "linux") hideOnClose = tray !== null && closeAction(await linuxTrayHost(), process.env) === "hide";
-    else hideOnClose = mac || tray !== null;
-  });
 }

@@ -116,9 +116,13 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
   }, [])
   const discard = useCallback((key: number) => void changeUnsent(roomId, (list) => list.filter((p) => p.key !== key)), [roomId])
 
+  const takeBack = useCallback(async (): Promise<void> => {
+    throw new Error(t("live.home.open.to.retry"))
+  }, [])
+
   const run = useMemo(
-    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    (): Run => ({ code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines }),
+    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, retry, discard, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
   useLayoutEffect(() => publishHome(code, gone ? null : { channel: summary, run }), [code, summary, run, gone])

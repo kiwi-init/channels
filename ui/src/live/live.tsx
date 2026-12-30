@@ -13,7 +13,8 @@ import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel
 import { isMuted } from "~/live/mute"
 import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
-import { bridge, useSecrets } from "@kiwi/secrets/secrets.ts"
+import { relayUrl } from "@kiwi/secrets/relay.ts"
+import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
 import { useAccount, useEnrolling, useGithubGate, useGithubSignIn } from "~/live/account"
 import { makeActions } from "~/live/actions"
 import { OpenMember, type View } from "~/live/channel"
@@ -126,13 +127,19 @@ function useDuties(rows: ChannelRow[], person: string | undefined) {
   }, [person])
 }
 
+function asideOf(kept: readonly ChannelView[] | undefined): App["aside"] {
+  const now = relayUrl()
+  return kept?.flatMap((c) => (c.code ? [{ code: c.code, title: c.name ?? c.label, relay: c.relay ?? now, here: (c.relay ?? now) === now }] : []))
+}
+
 export function useLive(open: string | null): App {
   const account = useAccount()
   const rows = useChannelList()
   const prefs = usePrefs()
   const home = useHome()
   const channels = useTiles(rows, prefs.muted, home)
-  useDuties(rows, useSecrets().person?.pk)
+  const kept = useSecrets()
+  useDuties(rows, kept.person?.pk)
   useWaitingJoins()
   useEffect(() => keepStartingIn(new Set(rows.map((r) => r.code))), [rows])
   const opened = useOpened()
@@ -146,15 +153,17 @@ export function useLive(open: string | null): App {
   const channel = opened && opened.code === open ? opened.channel : null
   const lost = useGone()
   const gone = !channel && lost && lost.code === open ? lost : null
+  const aside = useMemo(() => asideOf(kept.aside), [kept.aside])
   return useMemo(
-    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
-    [account, channels, home, channel, gone, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
+    () => ({ account, channels, home, channel, ...(gone ? { gone } : {}), ...(aside ? { aside } : {}), prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions }),
+    [account, channels, home, channel, gone, aside, prefs, harnesses, personas, ownPersonalities, computer, enrolling, signIn, actions]
   )
 }
 
 function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   const [taker] = useState(() => linkTaker((code) => !!loadMember(code) || !!loadPending(code)))
   const take = useRef<(code: string, jump?: true) => void>(() => {})
+  const reading = useRef(Promise.resolve())
   useEffect(() => {
     take.current = (code: string, jump?: true) => taker.take(go, code, jump)
   }, [go, taker])
@@ -176,28 +185,39 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   useEffect(() => {
     const b = bridge()
     if (!b || !ready) return
-    const pick = () =>
-      void b
-        .getDeepLink()
-        .then((url) => {
-          if (!url) return
-          if (url.trim().startsWith(OPEN_LINK))
-            return import("~/live/open-link").then((m) =>
-              m.openLinkHere(
-                url,
-                allMembers().map((x) => x.code),
-                (c) => take.current(c, true)
-              )
-            )
-          const code = joinCodeFromLink(url)
-          if (!code) return
-          const seq = messageOfLink(url)
-          if (seq) openFromNote(code, seq, (c) => take.current(c, true))
-          else take.current(code)
+    let listening = true
+    const open = async (url: string) => {
+      if (url.trim().startsWith(OPEN_LINK)) {
+        const { openLinkHere } = await import("~/live/open-link")
+        return openLinkHere(
+          url,
+          allMembers().map((x) => x.code),
+          (c) => take.current(c, true)
+        )
+      }
+      const code = joinCodeFromLink(url)
+      if (!code) return
+      const seq = messageOfLink(url)
+      if (seq) openFromNote(code, seq, (c) => take.current(c, true))
+      else take.current(code)
+    }
+    const pick = () => {
+      reading.current = reading.current
+        .then(async () => {
+          while (listening) {
+            const url = await b.getDeepLink()
+            if (!url) return
+            await open(url).catch(() => {})
+          }
         })
         .catch(() => {})
+    }
+    const unlisten = b.onDeepLink(pick)
     pick()
-    return b.onDeepLink(pick)
+    return () => {
+      listening = false
+      unlisten()
+    }
   }, [ready])
 }
 

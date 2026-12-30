@@ -40,6 +40,7 @@ import type {
   ThisComputer,
   Channel,
   ChannelTile,
+  AsideChannel,
   GoneChannel,
   Message,
   OldPrivate,
@@ -49,6 +50,7 @@ import type {
   Task,
   TaskStep,
   Usage,
+  Where,
 } from "~/model"
 import { deletedTheme, savedTheme } from "~/theme/themes"
 import { announce } from "~/kit/toasts"
@@ -105,6 +107,7 @@ interface State {
   enrolling?: Enrolling | null
   signIn?: GithubSignIn | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
 }
 
 const HARNESSES: App["harnesses"] = [
@@ -360,7 +363,7 @@ function withoutLead(c: Channel, youOwn: boolean): Channel {
 
 function underTheRule<C extends Channel>(c: C): C {
   const agents = new Set(c.people.filter((p) => p.kind === "agent" && p.name !== c.lead).map((p) => p.name))
-  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: true as const } : m)) }
+  return { ...c, messages: c.messages.map((m) => (!m.system && agents.has(m.from) && m.where.kind === "room" && m.where.room === "general" ? { ...m, aside: m.from } : m)) }
 }
 
 function withLeftOut(c: Channel): Channel {
@@ -617,6 +620,31 @@ function withCompact(c: Channel, approved: boolean): Channel {
   }
 }
 
+function withDirect(c: Channel, detour: boolean): Channel {
+  if (detour) return { ...c, detour: { code: "not_here", why: "this computer isn't paired with a person" } }
+  const at = (min: number) => Date.now() - min * 60_000
+  const where: Where = { kind: "room", room: "general" }
+  const lead = c.lead ?? "atlas"
+  return {
+    ...c,
+    connection: "connecting",
+    messages: [
+      ...c.messages,
+      { seq: -901, from: c.you, at: at(0.6), text: wrote("What's left before the release?"), where, local: { id: "demo-ask", copy: { state: "waiting" }, mine: true } },
+      {
+        seq: -902,
+        from: lead,
+        at: at(0.5),
+        text: wrote("Two things: the installer check on Linux, and maya's sign-off. Both should land today."),
+        where,
+        inThread: -901,
+        local: { id: "demo-answer", copy: { state: "waiting" } },
+      },
+      { seq: -903, from: c.you, at: at(0.4), text: wrote("Good. Hold the announcement until both are in."), where, local: { id: "demo-held", copy: { state: "waiting" }, mine: true, held: true } },
+    ],
+  }
+}
+
 export type Scenario =
   | "full"
   | "agent-limit"
@@ -628,6 +656,8 @@ export type Scenario =
   | "rail-marks"
   | "lead-session"
   | "lead-rest"
+  | "lead-direct"
+  | "lead-detour"
   | "no-lead"
   | "no-lead-member"
   | "no-rule"
@@ -694,6 +724,9 @@ export type Scenario =
   | "start-asked"
   | "start-asked-lapsed"
   | "start-elsewhere"
+  | "relay-away"
+  | "relay-lost"
+  | "set-aside"
   | "github-sign-in"
   | "github-code"
   | "github-signed-in"
@@ -922,6 +955,7 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
   if (scenario === "agent-command") channels.set("kiwi", { ...withCommands(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "idle-ask") channels.set("kiwi", { ...withIdleAsk(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "held-message") channels.set("kiwi", { ...withHeldMessage(DEMO_CHANNEL), docs: demoDocs("kiwi") })
+  if (scenario === "lead-direct" || scenario === "lead-detour") channels.set("kiwi", { ...withDirect(DEMO_CHANNEL, scenario === "lead-detour"), docs: demoDocs("kiwi") })
   if (scenario === "no-lead" || scenario === "no-lead-member") channels.set("kiwi", { ...withoutLead(DEMO_CHANNEL, scenario === "no-lead"), docs: demoDocs("kiwi") })
   if (scenario === "twins") channels.set("kiwi", { ...withTwins(DEMO_CHANNEL), docs: demoDocs("kiwi") })
   if (scenario === "departed-dms") channels.set("kiwi", { ...withDepartedDms(DEMO_CHANNEL), docs: demoDocs("kiwi") })
@@ -992,6 +1026,21 @@ function initial(scenario: Scenario, look: Partial<Prefs>): State {
     const { folders, tabOrder } = ownPrefs()
     return { ...base, prefs: { ...base.prefs, folders, tabOrder }, tiles: scenario === "tabs-3" ? TABS_3 : TABS_8 }
   }
+  if (scenario === "relay-away")
+    return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels: new Map([...channels].map(([code, c]) => [code, { ...c, connection: "reconnecting" }])), prefs, seq: 1000 }
+  if (scenario === "relay-lost") return { account: DEMO_ACCOUNT, tiles: DEMO_TILES, channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: "closed", lost: true } }
+  if (scenario === "set-aside")
+    return {
+      account: DEMO_ACCOUNT,
+      tiles: DEMO_TILES,
+      channels,
+      prefs,
+      seq: 1000,
+      aside: [
+        { code: "northwind", title: "northwind", relay: "https://relay.example.com", here: true },
+        { code: "old-notes", title: "old notes", relay: "https://notes.example.org", here: false },
+      ],
+    }
   if (scenario === "closed" || scenario === "removed")
     return { account: DEMO_ACCOUNT, tiles: DEMO_TILES.filter((t) => t.code !== "studio"), channels, prefs, seq: 1000, gone: { code: "studio", title: "studio", why: scenario } }
   const tiles = scenario === "side-unread" ? DEMO_TILES.map((t) => (t.code === "interlinked" ? { ...t, unread: 4 } : t.code === "landing" ? { ...t, unread: 2 } : t)) : DEMO_TILES
@@ -1182,6 +1231,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       retry: (code, seq) => edit(code, (c) => ({ ...c, messages: c.messages.map((m) => (m.seq === seq ? { ...m, failed: undefined } : m)) })),
       loadImage: () => {},
+      takeBack: (code, id) => edit(code, (c) => ({ ...c, messages: c.messages.filter((m) => m.local?.id !== id) })),
       openDoc: (code, thread, th, on) => openDemoDoc(code, thread, th, on),
       keepDocLines: (code, thread, lines) => keepDemoDocLines(code, thread, lines),
       findDoc: async () => null,
@@ -1611,7 +1661,22 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           invite: demoInvite(as),
         }),
       inviteLink: async (code) => `https://channels.kiwiinit.com/#${code}-x7Qp2LmR`,
-      leaveChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      leaveChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
+      setAside: async (code) => {
+        setState((s) => ({
+          ...s,
+          tiles: s.tiles.filter((t) => t.code !== code),
+          aside: [...(s.aside ?? []), { code, title: s.tiles.find((t) => t.code === code)?.title ?? code, relay: "https://relay.example.com", here: true }],
+        }))
+        return "aside"
+      },
+      bringBack: async (code) => {
+        setState((s) => ({ ...s, aside: (s.aside ?? []).filter((c) => c.code !== code), tiles: [...s.tiles, ...DEMO_TILES.filter((t) => t.code === code)] }))
+        return true
+      },
       newChannel: async (title) => {
         if (title.toLowerCase() === "offline") throw new Error("the relay returned 503")
         const code = title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
@@ -1706,7 +1771,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       signOut: () => setState((s) => ({ ...s, account: null, tiles: [] })),
       setNewMembers: (code, can) => edit(code, (c) => ({ ...c, newMembers: can })),
       setNewPowers: (code, powers) => edit(code, (c) => ({ ...c, newPowers: powers })),
-      closeChannel: (code) => setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) })),
+      closeChannel: async (code) => {
+        setState((s) => ({ ...s, tiles: s.tiles.filter((t) => t.code !== code) }))
+        return "done"
+      },
       enrollAnswer: () => setState((s) => (s.account?.enrollAsk ? { ...s, account: { ...s.account, enrollAsk: { ...s.account.enrollAsk, stage: "digits" } } } : s)),
       enrollConfirm: async (_id, digits) => {
         if (digits === "000000") throw new Error("the relay didn't answer")
@@ -1726,9 +1794,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       },
       cancelGithubSignIn: () => setState((s) => (s.signIn?.stage === "sign-in" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
       retrySignInCheck: () => setState((s) => (s.signIn?.stage === "unreachable" ? { ...s, signIn: { stage: "sign-in", code: null, problem: null } } : s)),
-      enrollBegin: () => {
+      enrollBegin: async () => {
         setState((s) => ({ ...s, enrolling: { stage: "asking" } }))
         setTimeout(() => setState((s) => (s.enrolling ? { ...s, enrolling: { stage: "digits", digits: "482915" } } : s)), 1500)
+        return true
       },
       enrollKeep: () => setState((s) => ({ ...s, enrolling: null })),
       enrollCancel: () => setState((s) => ({ ...s, enrolling: null })),
@@ -1740,6 +1809,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),
       setContextLine: (on) => setComputer((c) => ({ ...c, contextLine: on })),
       launchedFrom: async (ids) => DEMO_LAUNCHED.filter((a) => ids.includes(a.from)),
+      remoteHere: async (on) => ({ on: on ?? false, online: true }),
+      placesOn: async () => ({ on: true, home: "/home/jow", recent: [], harnesses: HARNESSES }),
+      foldersOn: async (_id, folder) => ({
+        path: folder,
+        parent: folder.split("/").slice(0, -1).join("/") || null,
+        folders: folder === "/home/jow" ? ["code", "Documents", "Downloads"] : folder.endsWith("/code") ? ["channels", "landing", "todo"] : ["src", "test"],
+        more: false,
+        git: false,
+      }),
       computerSettings: () =>
         new Promise((done) =>
           setTimeout(
@@ -1824,6 +1902,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     home,
     channel,
     ...(state.gone && state.gone.code === open ? { gone: state.gone } : {}),
+    aside: state.aside ?? [],
     prefs: state.prefs,
     harnesses: HARNESSES,
     personas: PERSONAS,

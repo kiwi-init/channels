@@ -1,4 +1,4 @@
-export const UI_CONTRACT = "3.26.0";
+export const UI_CONTRACT = "3.28.0";
 
 export const UI_REQUIRES = "3.0.0";
 
@@ -208,7 +208,9 @@ export const UI_SURFACE_DELTAS: readonly (readonly [string, SurfaceDelta])[] = [
   ["3.23.0", { add: ["kiwi.forgetComputer", "kiwi.githubCancel"], remove: [] }],
   ["3.24.0", { add: ["kiwi.agentSession", "kiwi.agentsDoing"], remove: [] }],
   ["3.25.0", { add: ["kiwi.cancelStartOver", "kiwi.startOver"], remove: [] }],
-  ["3.26.0", { add: ["kiwi.deleteOldPrivate", "kiwi.oldPrivate"], remove: [] }],
+  ["3.26.0", { add: ["kiwi.leadReach", "kiwi.leadSend", "kiwi.leadTurns", "kiwi.leadWithdraw"], remove: [] }],
+  ["3.27.0", { add: ["kiwi.foldersOn", "kiwi.placesOn", "kiwi.remoteHere", "kiwi.startAgentOn", "kiwi.stopAgentOn"], remove: [] }],
+  ["3.28.0", { add: ["kiwi.deleteOldPrivate", "kiwi.oldPrivate"], remove: [] }],
 ];
 
 export function buildSurfaces(firstVersion: string, firstSurfaces: readonly string[], deltas: readonly (readonly [string, SurfaceDelta])[]): Record<string, readonly string[]> {

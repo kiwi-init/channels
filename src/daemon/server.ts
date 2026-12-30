@@ -741,9 +741,11 @@ export async function startDaemon(dir = home(), opts: DaemonOptions = {}): Promi
 
   const heardList = (m: Message): void => {
     if (!m.sigOk || m.kind !== "event" || m.ev?.op !== "devices") return;
-    void takeDeviceList(m.ev.links).catch(() => {
-      // A list this computer can't take, or a send the relay refused: the next list or the next start tries again.
-    });
+    for (const links of [m.ev.links, ...(m.ev.branches ?? [])]) {
+      void takeDeviceList(links).catch(() => {
+        // A list this computer can't take, or a send the relay refused: the next list or the next start tries again.
+      });
+    }
   };
 
   const onListen = async (conn: ConnState, id: number, params: Record<string, unknown>): Promise<void> => {

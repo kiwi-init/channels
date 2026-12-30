@@ -122,7 +122,7 @@ fn drop_seat(path: &Path, alias: &str, name: &str) {
     }
 }
 
-fn forget_runner(home: &Path, alias: &str, name: &str) {
+pub(super) fn forget_runner(home: &Path, alias: &str, name: &str) {
     drop_seat(&runners_path(home), alias, name);
 }
 
@@ -866,21 +866,25 @@ async fn start_in_turn(shared: &Arc<Shared>, req: StartRunner) -> Result<Started
                         detected.refresh(shared, &mut s, given_card, None).await;
                     }
                     s.look_again();
-                    let state = s
-                        .state(&shared.store, now_ms())
-                        .await
-                        .map(|next| next.state)
-                        .unwrap_or(v.state);
+                    let view = s.state(&shared.store, now_ms()).await.unwrap_or(v);
+                    let messages = s.start_messages(&view.messages, &view.state).await;
+                    let state = view.state;
                     let lead = state.lead.as_deref() == Some(req.name.as_str());
-                    let brief = kiwi_core::brief::briefing(
+                    let brief = kiwi_core::brief::hosted_briefing(
                         &state,
                         &req.name,
                         &req.alias,
-                        None,
                         now_ms(),
-                        "kiwi",
-                        crate::cmds::spawn::role_here(&shared.home, &req.alias, &req.name)
+                        kiwi_core::brief::Given {
+                            first: None,
+                            role: crate::cmds::spawn::role_here(
+                                &shared.home,
+                                &req.alias,
+                                &req.name,
+                            )
                             .as_deref(),
+                            messages: Some(&messages),
+                        },
                     );
                     let latest_head = s.head().await.unwrap_or(0);
                     (latest_head.max(0) as u64, lead, brief)

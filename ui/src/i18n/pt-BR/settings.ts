@@ -387,4 +387,7 @@ export default {
   "settings.agents.hooks.removing": "Removendo hooks",
   "settings.personalities.deleted": "{name} excluída",
   "settings.appearance.sample": "Aa",
+  "settings.computers.remote": "Deixar seus outros computadores iniciarem agentes aqui",
+  "settings.computers.remote.hint": "Eles podem ver os nomes das pastas deste computador e iniciar um agente em qualquer uma.",
+  "settings.computers.remote.failed": "Não mudou",
 } satisfies Catalog

@@ -15,7 +15,7 @@ const RENAMED = "smoke-v2-renamed";
 const AGENT = "bot";
 const OLD = "smoke-v2-old";
 const BEFORE = "written in the classic look";
-const FROM_AGENT = "an agent in the main chat";
+const FROM_AGENT = "an agent before it led";
 const OTHER = "helper";
 const FROM_OTHER = "another agent answering it";
 const AFTER = "still answering here";
@@ -38,10 +38,11 @@ const cliEnv = {
   PATH: `${join(cli, "bin")}:${process.env.PATH}`,
 };
 const kiwi = (args: string[], limitMs = 30_000): Promise<string> => runCall({ cmd: "bun", args: ["src/cli/main.ts", ...args], cwd: ROOT, env: cliEnv, limitMs, name: `kiwi ${args.join(" ")}` });
-const { relay, port } = await startLocalRelay(data, DIST);
+let { relay, port } = await startLocalRelay(data, DIST);
 const BASE = `http://127.0.0.1:${port}/`;
 const errors: string[] = [];
 let at = "start";
+let relayDown = false;
 const step = (line: string) => console.log(`ok  ${line}`);
 
 const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined }).catch((e: unknown) => {
@@ -52,6 +53,7 @@ const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMI
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 await pageErrors(page, (e) => errors.push(`${at}: ${e}`));
 page.on("console", (m) => {
+  if (relayDown && m.text().includes("ERR_CONNECTION_")) return;
   if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(`${at}: console: ${m.text()}`);
 });
 const mod = process.platform === "darwin" ? "Meta" : "Control";
@@ -190,25 +192,37 @@ try {
   await handLead();
   step(at);
 
-  at = "the orchestrator's row opens the main chat, with your direct messages in it";
+  at = "the orchestrator's row opens its chat, named after it, with your direct messages in it";
   await rail.getByRole("button", { name: "Board" }).click();
   const lead = rail.locator(".v2-agent-open", { hasText: AGENT });
   if (await lead.getAttribute("aria-current")) throw new Error("the orchestrator's row is highlighted on the Board");
   await lead.click();
   await rail.locator('.v2-agent-open[aria-current="page"]', { hasText: AGENT }).waitFor({ timeout: 5000 });
-  if (await page.locator(".v2-crumb").count()) throw new Error(`the orchestrator opened a page of its own: ${await page.locator(".v2-crumb").innerText()}`);
+  await page.locator("h1.v2-crumb-title", { hasText: AGENT }).waitFor({ timeout: 5000 });
   const old = page.locator(".msg", { hasText: direct });
-  await old.getByText("Direct message", { exact: true }).waitFor({ timeout: 15000 });
-  if (await old.getByRole("button", { name: "Reply", exact: true }).count()) throw new Error("a direct message in the main chat offers Reply");
+  await old.waitFor({ timeout: 15000 });
+  if (await old.locator('button[aria-label="Reply"]').count()) throw new Error("a direct message in the orchestrator's chat offers Reply");
   step(at);
 
-  at = "what you type in the main chat goes to the main chat";
-  const typed = "sup from the main chat";
+  at = "what you type in the orchestrator's chat shows once it's sent, and can be replied to";
+  const typed = "sup orchestrator";
   await page.locator(".compose textarea").fill(typed);
   await page.keyboard.press("Enter");
   const sent = page.locator(".msg:not(.is-pending)", { hasText: typed });
   await sent.waitFor({ timeout: 15000 });
-  if (await sent.getByText("Direct message", { exact: true }).count()) throw new Error("a message typed in the main chat went to the direct conversation");
+  await sent.locator('button[aria-label="Reply"]').waitFor({ state: "attached", timeout: 5000 });
+  step(at);
+
+  at = "the orchestrator's reply shows once, under what you said";
+  const answer = "all good from the orchestrator";
+  await kiwi(["-c", NAME, "--as", AGENT, "send", `@${owner} ${answer}`]);
+  const reply = page.locator(".msg", { hasText: answer });
+  await reply.waitFor({ timeout: 15000 });
+  const order = await page.locator(".msg").allInnerTexts();
+  const [askedAt, answeredAt] = [order.findIndex((m) => m.includes(typed)), order.findIndex((m) => m.includes(answer))];
+  if (askedAt < 0 || answeredAt < askedAt) throw new Error(`the reply is row ${answeredAt}, the message it answers row ${askedAt}`);
+  if ((await reply.count()) !== 1) throw new Error(`the reply shows ${await reply.count()} times`);
+  if (await page.getByText("Not in the channel yet").count()) throw new Error("a message that reached the channel says it hasn't");
   step(at);
 
   at = "a spec written on the Board comes back through the relay, has Approve and no comment box, and stays after a reload";
@@ -285,16 +299,46 @@ try {
   if (await page.locator(".v2-start-form").count()) throw new Error("the failed start came back after it was closed");
   step(at);
 
-  at = "agents' old messages stay once the channel has an orchestrator";
+  at = "once a channel has an orchestrator, what it said before stays in its chat and another agent's messages are in that agent's chat";
   await kiwi(["-c", OLD, "--as", AGENT, "send", "--to", `@${owner}`, "ready to lead"]);
   await handLead();
   await page.locator(".v2-pulse").waitFor({ timeout: 15000 });
   await page.locator(".msg", { hasText: FROM_AGENT }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_OTHER }).count()) throw new Error("another agent's message is still in the orchestrator's chat");
+  await page
+    .getByRole("button", { name: new RegExp(`^${OTHER}\\b`) })
+    .first()
+    .click();
+  await page.locator("h1.v2-crumb-title", { hasText: OTHER }).waitFor({ timeout: 5000 });
+  await page.locator(".msg", { hasText: FROM_OTHER }).waitFor({ timeout: 5000 });
+  if (await page.locator(".msg", { hasText: FROM_AGENT }).count()) throw new Error("the orchestrator's message is in another agent's chat");
   step(at);
 
   at = "Home lists the channel";
   await page.locator(".v2-side-head").click();
   await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 5000 });
+  step(at);
+
+  at = "with its relay gone the owner's channel can't be deleted, only set aside, and it comes back with its key";
+  await page.locator(".v2-index-row", { hasText: RENAMED }).click();
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await settings.getByRole("button", { name: "General" }).click();
+  await settings.getByRole("button", { name: /^Delete channel/ }).click();
+  await page.getByLabel(`Type ${RENAMED} to confirm`).fill(RENAMED);
+  const stopped = new Promise((ok) => relay.once("exit", ok));
+  relayDown = true;
+  relay.kill("SIGKILL");
+  await stopped;
+  await page.locator("dialog[open]").last().getByRole("button", { name: "Delete channel" }).click();
+  await page.getByRole("button", { name: "Set aside" }).click({ timeout: 30000 });
+  const listed = sidebar.getByRole("button", { name: RENAMED, exact: true });
+  await listed.waitFor({ state: "detached", timeout: 15000 });
+  if (await page.getByText(`Deleted ${RENAMED}`).count()) throw new Error("it says the channel was deleted, but the relay never confirmed it");
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await page.locator(".v2-side-head").click();
+  await page.getByRole("button", { name: `Bring back ${RENAMED}` }).click({ timeout: 5000 });
+  await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  await listed.waitFor({ timeout: 5000 });
   step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);

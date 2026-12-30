@@ -368,6 +368,16 @@ async fn handle(
                     .map(|found| json!({ "presence": found })),
             ));
         }
+        "turn-app" | "turn-reach" | "turn-submit" | "turn-withdraw" | "turns" => {
+            return Some(match crate::said::verb(shared, verb, p).await {
+                Ok(v) => ok(id, obj(v)),
+                Err(no) => {
+                    let mut v = fail(id, no.why, None);
+                    v["code"] = no.code.into();
+                    v
+                }
+            });
+        }
         "hosting" => hosting(shared, p),
         "session" => agent_session(shared, p).await,
         "doing" => doing(shared, p).await,
@@ -377,6 +387,12 @@ async fn handle(
         "unpair" => crate::pairing::unpair_here(shared.home.clone())
             .await
             .map(|()| Map::new()),
+        "remote" => match p.get("on").and_then(Value::as_bool) {
+            Some(on) => crate::remote::set(shared, on)
+                .await
+                .map(|()| obj(crate::remote::status(shared))),
+            None => Ok(obj(crate::remote::status(shared))),
+        },
         "cmd" => return Some(cmd(shared, id, p).await),
         "hook" => {
             let params = serde_json::from_value::<kiwi_ipc::HookParams>(p.clone())
@@ -572,11 +588,13 @@ async fn agent_session(shared: &Arc<Shared>, p: &Value) -> Result<Map<String, Va
         .harness
         .mid_turn(&seat.id[..seat.id.len() - agent.len() - 1], agent);
     let harness = seat.harness.clone();
+    let channel = &seat.id[..seat.id.len() - agent.len() - 1];
+    let marks = shared.store.said_marks(channel, agent).unwrap_or_default();
     let mut said = crate::codex_queue::off_thread(move || {
         let env = std::env::vars().collect();
         obj(match row {
             Some(row) => json!({ "body": crate::agent_session::body(&home, &env, &seat, &row) }),
-            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref()),
+            None => crate::agent_session::read(&home, &env, &seat, limit, seen.as_deref(), &marks),
         })
     })
     .await

@@ -36,6 +36,7 @@ export function Start({ channel, where }: { channel: Channel; where: Where }) {
     return (
       <div className="feed-start">
         <p className="feed-start-title">{t("v2.feed.start")}</p>
+        {channel.lead && memberOf(channel, channel.lead)?.kind === "agent" && <p className="feed-start-title">{t("chat.feed.notes.dm.everyone", { name: nickname(channel, channel.lead) })}</p>}
       </div>
     )
   if (where.kind === "room" && !channel.people.some((p) => p.kind === "agent"))

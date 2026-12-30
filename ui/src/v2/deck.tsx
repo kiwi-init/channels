@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { isSpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 
@@ -20,6 +20,7 @@ import { useActions } from "~/nav"
 import { shown } from "~/names"
 import { wordsPlain, wordsRaw } from "~/words"
 import { altHint, dialogOpen } from "~/kit/keys"
+import { openedRun } from "~/live/store"
 import { heldKey } from "~/v2/held"
 import { answerKey, coordinatorOf, openDecisions, optionParts } from "~/v2/parts"
 import { cutText } from "~/kit/cut-text"
@@ -67,41 +68,68 @@ function LeadPulse({ channel, lead }: { channel: Channel; lead: Person }) {
   )
 }
 
-type Held = { ask: string; text: string; shown: string; until: number }
+export type HeldAnswer = { ask: string; text: string; shown: string; until: number; draft?: string }
+
+export const heldAnswer = (ask: string, text: string, shown: string, until: number, typed?: string): HeldAnswer => ({
+  ask,
+  text,
+  shown,
+  until,
+  ...(typed !== undefined ? { draft: typed } : {}),
+})
+
+export const heldStillOpen = (run: { state: { openAsks: readonly { seq: number }[] } } | null, ask: string): boolean => !run || run.state.openAsks.some((a) => a.seq === Number(ask))
+
+export function sendHeldAnswer(
+  run: { state: { openAsks: readonly { seq: number }[] } } | null,
+  code: string,
+  ask: string,
+  text: string,
+  answer: (code: string, ask: string, text: string) => void
+): void {
+  if (!heldStillOpen(run, ask)) return
+  answer(code, ask, text)
+}
+
+export const restoreHeldDraft = (draft: Draft, held: Pick<HeldAnswer, "draft"> | null): void => {
+  if (held?.draft !== undefined) draft.restore(held.draft)
+}
 
 function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel; ask: QuestionAsk; draft: Draft; place: { at: number; of: number }; onNext: () => void }) {
   const actions = useActions()
   const busy = useAnswering().has(heldKey(channel.code, ask.id))
-  const [held, setHeld] = useState<Held | null>(null)
-  const sending = useRef<Held | null>(null)
-  useEffect(() => {
-    sending.current = held
-  }, [held])
+  const [held, setHeld] = useState<HeldAnswer | null>(null)
+  const sending = useRef<HeldAnswer | null>(null)
   const code = channel.code
   const answer = actions.answerQuestion
+  const sendHeld = useCallback((now: HeldAnswer) => sendHeldAnswer(openedRun(code), code, now.ask, now.text, answer), [code, answer])
   useEffect(() => {
     if (!held) return
     const timer = window.setTimeout(() => {
       haptic("levelChange")
       sending.current = null
-      answer(code, held.ask, held.text)
+      sendHeld(held)
       setHeld(null)
     }, held.until - Date.now())
     return () => window.clearTimeout(timer)
-  }, [held, code, answer])
+  }, [held, sendHeld])
   useEffect(
     () => () => {
       const now = sending.current
-      if (now) answer(code, now.ask, now.text)
+      if (now) sendHeld(now)
     },
-    [code, answer]
+    [sendHeld]
   )
-  const pick = (text: string, label: string) => {
+  const pick = (text: string, label: string, typed?: string) => {
     haptic("generic")
-    setHeld({ ask: ask.id, text, shown: label, until: Date.now() + UNDO_HOLD_MS })
+    const next = heldAnswer(ask.id, text, label, Date.now() + UNDO_HOLD_MS, typed)
+    sending.current = next
+    setHeld(next)
   }
   const undo = () => {
     haptic("alignment")
+    sending.current = null
+    restoreHeldDraft(draft, held)
     setHeld(null)
   }
   const options = ask.options.map((o, i) => ({ raw: wordsRaw(o), ...optionParts(wordsPlain(o, channel.nicknames), i) }))
@@ -183,7 +211,7 @@ function DecisionDeck({ channel, ask, draft, place, onNext }: { channel: Channel
             disabled={busy}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
-              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`)
+              pick(typed, `“${typed.length > 40 ? `${cutText(typed, 40)}…` : typed}”`, typed)
               draft.clear()
             }}
           >

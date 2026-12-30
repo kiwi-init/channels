@@ -24,6 +24,7 @@ export interface Run {
   hold?: (where: Where, text: string, opts: SendExtras) => () => void
   retry: (key: number) => Promise<number>
   discard: (key: number) => void
+  takeBack: (id: string) => Promise<void>
   refreshRequests: () => Promise<void>
   refreshRoster: () => Promise<void>
   foldFrom: (messages: Wire[], base: FoldBase | null) => ChannelState
@@ -128,6 +129,16 @@ const goneListeners = new Set<() => void>()
 
 export function leavingOnPurpose(code: string): void {
   leaving.add(code)
+}
+
+export function staying(code: string): void {
+  leaving.delete(code)
+}
+
+export function clearGone(code: string): void {
+  if (gone?.code !== code) return
+  gone = null
+  for (const l of goneListeners) l()
 }
 
 export function markGone(next: GoneChannel): void {

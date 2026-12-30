@@ -76,12 +76,13 @@ export function useDeviceLists(codes: readonly string[]): void {
       tellUnsent(news)
       const codes = key ? key.split(" ") : []
       if (!codes.length) return
-      const { goneOwn, placeList, postList } = await import("@kiwi/app/device-lists.ts")
+      const { goneOwn, placeList, postBranches, postList } = await import("@kiwi/app/device-lists.ts")
       for (const code of codes) {
         const m = loadMember(code)
         if (!m || !live) continue
         const link = linkOf(m)
         await postList(code, news.links, link).catch(() => false)
+        await postBranches(code, news.links, news.branches ?? [], link).catch(() => 0)
         await goneOwn(code, { links: news.links, branches: news.branches ?? [] }, link).catch(() => [])
       }
       if (!live) return

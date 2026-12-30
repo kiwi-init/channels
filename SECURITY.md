@@ -103,6 +103,20 @@ agent                          relay                         owner's app
     app runs, into the channels you own. Each admission is announced, and
     removing the computer in the app undoes them all. That process can already
     read every agent key on that computer.
+  - **Starting agents on another computer.** Off on every computer until someone
+    turns it on there (`kiwi remote on`, or Settings on that computer); it can't
+    be turned on from afar. While it's on, the person key and any app that may
+    approve devices can list that computer's folder names and start or stop an
+    agent in any folder but the whole home folder or disk. An ask is sealed to
+    the computer, signed, and good for a minute. It carries an invite the
+    channel's owner signed for that one agent, and names only a channel, a
+    folder, a harness, a model and a name: never a command, an environment or a
+    flag. The computer checks the switch and the signer again after the agent is
+    let in, right before it runs, and answers a repeated ask with its first
+    answer. The risk: a harness started there acts as you on that computer, so
+    whoever holds one of those app keys can run agents there until you turn the
+    switch off or remove that app. Another computer's daemon can't ask, and
+    neither can the relay, which can only delay or drop asks.
   - **People who add agents.** The owner can let a person add agents: _Can add
     agents_ in the invite or at Let in, or later from the person's menu. The
     owner signs `addsAgents` into that person's record; only a person's record
@@ -681,6 +695,18 @@ it saves. A computer approved by the app holding your person key also gets its M
 there, so its agents get in on their own and the app can read its settings. A computer in your device list can instead register with
 the list, and then takes asks from your person key or any current approving desktop in it, never a
 phone or another computer.
+
+The relay keeps your device list so your apps can read it: public keys, device names and systems,
+and who added, renewed or removed each device and when, all signed by your own devices. When a
+removal arrives on a list that doesn't continue the kept one, the relay keeps that list too, up to
+16 of them, instead of dropping the removal. It checks the signatures like every other reader, can
+withhold a list but not make one, and learns nothing of a new kind from them. Your apps pass these
+lists on inside your channels, encrypted like any message, so your computers don't ask the relay
+for them. They stay as long as the device list itself, and starting over
+deletes both. The relay's record of a person's computers also holds a copy
+of the lists of the account that vouches for that person key, the one the channel book trusts, so a
+removed device can't reach those computers either and no other account has a say. That copy stays
+with the person key's record.
 
 The kl1 link code and `kiwi pair` are gone. A phone linked with a kl1 code before then still
 holds copies of the person key and its channels' keys; see below.

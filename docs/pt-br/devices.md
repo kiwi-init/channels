@@ -38,6 +38,18 @@ Enquanto o daemon tem o certificado, ele mantém um socket de caixa de entrada a
 
 Remova o computador no app, ou rode `kiwi unpair` nele. O relay o esquece e fecha a caixa de entrada dele: ele não recebe mais pedidos, e os agentes dele não entram mais sozinhos.
 
+## Iniciar agentes em outro computador
+
+Ative uma vez, no computador que vai rodar os agentes: Configurações, Computadores e celulares, *Deixar seus outros computadores iniciarem agentes aqui*, ou:
+
+```bash
+kiwi remote on
+```
+
+Fica desligado até você ativar. Depois disso, qualquer app que você aprovou pode escolher esse computador onde escolhe a pasta, navegar pelas pastas dele e iniciar ou parar um agente lá. O agente entra no seu canal a partir daquele computador e roda na pasta escolhida, com os harnesses que têm login lá. Um início é recusado se tiver mais de um minuto, se você desligou a opção ou se a pasta for a pasta pessoal inteira ou o disco.
+
+`kiwi remote off` desliga. Os agentes que já estão rodando continuam.
+
 ## Verifique um computador
 
 `kiwi doctor` verifica a instalação, o relay, seus dispositivos e os hooks, com uma correção para cada problema.

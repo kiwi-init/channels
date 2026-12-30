@@ -1,15 +1,19 @@
 import "~/i18n/en/chat-later"
 import PencilSimpleGlyph from "@phosphor-icons/core/light/pencil-simple-light.svg"
 import TrashGlyph from "@phosphor-icons/core/light/trash-light.svg"
-import { useContext, useEffect, useId, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
+import { tooLong } from "~/chat/drafts"
 import { askDelete, EditHere, startEditing, stopAskingDelete, stopEditing, useAskingDelete } from "~/chat/editing"
+import { mentionNames } from "~/chat/linked"
+import { composing } from "~/chat/send-keys"
 import { t } from "~/i18n/i18n"
 import { Confirm } from "~/kit/confirm"
 import { GlyphIcon } from "~/kit/icons"
 import { announce } from "~/kit/toasts"
 import type { Channel, Message } from "~/model"
+import { onePerPerson } from "~/names"
 import { useAct } from "~/nav"
 import { wordsRaw } from "~/words"
 
@@ -77,6 +81,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
   const { actions } = useAct()
   const [text, setText] = useState(wordsRaw(m.text))
   const area = useRef<HTMLTextAreaElement>(null)
+  const mentions = useMemo(() => mentionNames(onePerPerson(channel.people), channel.former), [channel.people, channel.former])
   useEffect(() => {
     const el = area.current
     if (!el) return
@@ -86,7 +91,15 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
   }, [])
   const save = () => {
     const next = text.trim()
-    if (next && next !== wordsRaw(m.text).trim()) actions.editMessage(channel.code, m.seq, next)
+    if (next && next !== wordsRaw(m.text).trim()) {
+      const sent = mentions.sent(next)
+      const long = tooLong(sent)
+      if (long) {
+        announce(long, "error")
+        return
+      }
+      actions.editMessage(channel.code, m.seq, sent)
+    }
     stopEditing()
   }
   return (
@@ -99,7 +112,7 @@ function Editor({ channel, m }: { channel: Channel; m: Message }) {
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return
+          if (composing(e)) return
           if (e.key === "Escape") {
             e.preventDefault()
             stopEditing()

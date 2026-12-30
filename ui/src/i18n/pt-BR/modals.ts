@@ -148,6 +148,14 @@ export default {
     "Toda mensagem, sala, DM, tarefa, especificação e nota é apagada para todos, toda pessoa e agente é removido e os convites param de funcionar. Não dá para desfazer: baixe o histórico antes se quiser uma cópia.",
   "modals.channel.settings.delete.channel": "Apagar canal",
   "modals.channel.settings.delete.type": "Digite {title} para confirmar",
+  "modals.channel.settings.away.title": "Não dá para alcançar o relay de {title}",
+  "modals.channel.settings.away.sub":
+    "Para apagar o canal, é preciso alcançar o relay em {relay}. Em vez disso, você pode pôr o canal de lado: ele sai da lista neste computador, e a chave fica neste app, então dá para trazer o canal de volta pelo Início.",
+  "modals.channel.settings.away.leave.sub":
+    "Para sair do canal, é preciso alcançar o relay em {relay}. Em vez disso, você pode pôr o canal de lado: ele sai da lista neste computador, e a chave fica neste app, então dá para trazer o canal de volta pelo Início.",
+  "modals.channel.settings.away.aside": "Pôr de lado",
+  "modals.channel.settings.away.there": "O relay voltou a responder, então nada foi posto de lado.",
+  "modals.channel.settings.away.done": "{title} foi posto de lado. Dá para trazer de volta pelo Início.",
   "modals.doc.versions.title": "Versões anteriores",
   "modals.doc.versions.restore.failed": "Não deu para restaurar essa versão. Tente de novo.",
   "modals.doc.versions.restored": "Documento restaurado para {day} às {time}",

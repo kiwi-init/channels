@@ -8,6 +8,7 @@ type Cut = Member & { why?: string };
 
 const SEEN_KEY = "mc.devices.seen";
 const POSTED_KEY = "mc.devices.posted";
+const BRANCHES_KEY = "mc.devices.branches";
 const PLACED_KEY = "mc.devices.placed";
 const GONE_KEY = "mc.devices.gone";
 const KEEP_KEY = "mc.devices.keep";
@@ -31,7 +32,7 @@ export interface GoneApi {
 }
 
 export interface PostApi {
-  send: (body: string, opts: { kind: "event"; ev: { op: "devices"; links: DeviceLink[]; keep?: DeviceKeep } }) => Promise<number>;
+  send: (body: string, opts: { kind: "event"; ev: { op: "devices"; links: DeviceLink[]; branches?: DeviceLink[][]; keep?: DeviceKeep } }) => Promise<number>;
 }
 
 const unsaved = new Map<string, string>();
@@ -57,21 +58,30 @@ function write(key: string, value: object): void {
   }
 }
 
-async function heardFrom(was: ListSet | undefined, links: DeviceLink[]): Promise<ListSet | undefined> {
-  if (was && continuesList(was.links, links)) return was;
+type Sets = ReadonlyMap<string, ListSet>;
+
+async function hearing(sets: Map<string, ListSet>, links: DeviceLink[]): Promise<void> {
+  const known = sets.get(links[0]?.person ?? "");
+  if (known && continuesList(known.links, links)) return;
   const read = await readDeviceList(links);
-  if (!read.ok) return was;
-  const longer = !was || links.length >= was.links.length;
-  if (was?.links[0]?.person !== read.list.person) return longer ? { links, branches: [] } : was;
-  return longer ? adoptList(was, links) : joinList(was, links);
+  if (!read.ok) return;
+  const was = sets.get(read.list.person);
+  sets.set(read.list.person, !was ? { links, branches: [] } : links.length >= was.links.length ? adoptList(was, links) : joinList(was, links));
 }
 
-export async function postedLists(messages: readonly Message[], into: Record<string, ListSet> = {}): Promise<Record<string, ListSet>> {
-  const out = { ...into };
+async function besideIn(sets: Map<string, ListSet>, person: string, branch: DeviceLink[]): Promise<void> {
+  const was = sets.get(person);
+  if (!was || [was.links, ...was.branches].some((l) => continuesList(l, branch))) return;
+  const read = await readDeviceList(branch);
+  if (read.ok && read.list.person === person) sets.set(person, joinList(was, branch));
+}
+
+export async function postedLists(messages: readonly Message[], into: Sets = new Map()): Promise<Map<string, ListSet>> {
+  const out = new Map(into);
   for (const m of messages) {
-    if (m.kind !== "event" || m.ev?.op !== "devices") continue;
-    const set = await heardFrom(out[m.from], m.ev.links);
-    if (set) out[m.from] = set;
+    if (!m.sigOk || m.kind !== "event" || m.ev?.op !== "devices") continue;
+    await hearing(out, m.ev.links);
+    for (const b of m.ev.branches ?? []) await besideIn(out, m.ev.links[0]?.person ?? "", b);
   }
   return out;
 }
@@ -98,7 +108,13 @@ export function keepAgents(code: string, links: DeviceLink[], keep: DeviceKeep):
   write(KEEP_KEY, { ...all, [code]: { links, keep: { device: keep.device, agents: [...agents.values()].slice(-KEEP_MAX) } } });
 }
 
-const setsIn = (seen: Seen[string]): Record<string, ListSet> => Object.fromEntries(Object.entries(seen.links).map(([from, links]) => [from, { links, branches: seen.branches?.[from] ?? [] }]));
+async function setsIn(seen: Seen[string]): Promise<Map<string, ListSet>> {
+  const out = new Map<string, ListSet>();
+  const stored = Object.entries(seen.links).map(([by, links]) => ({ by, set: { links, branches: seen.branches?.[by] ?? [] } }));
+  for (const { by, set } of stored) if (set.links[0]?.person === by) out.set(by, set);
+  for (const { by, set } of stored) if (!out.has(by)) for (const links of [set.links, ...set.branches]) await hearing(out, links);
+  return out;
+}
 
 async function scan(code: string, api: Pick<ListsApi, "history">): Promise<void> {
   const seen = read<Seen>(SEEN_KEY);
@@ -106,9 +122,9 @@ async function scan(code: string, api: Pick<ListsApi, "history">): Promise<void>
   const { messages } = await api.history(was.through);
   const through = messages.reduce((n, m) => Math.max(n, m.seq), was.through);
   if (through === was.through) return;
-  const sets = Object.entries(await postedLists(messages, setsIn(was)));
-  const links = Object.fromEntries(sets.map(([from, set]) => [from, set.links]));
-  const branches = Object.fromEntries(sets.flatMap(([from, set]) => (set.branches.length ? [[from, set.branches]] : [])));
+  const sets = [...(await postedLists(messages, await setsIn(was)))];
+  const links = Object.fromEntries(sets.map(([person, set]) => [person, set.links]));
+  const branches = Object.fromEntries(sets.flatMap(([person, set]) => (set.branches.length ? [[person, set.branches]] : [])));
   write(SEEN_KEY, { ...read<Seen>(SEEN_KEY), [code]: { through, links, branches, keeps: postedKeeps(messages, was.keeps) } });
 }
 
@@ -119,7 +135,7 @@ const revokedKey = (list: DeviceList): string => [list.version, ...list.revoked]
 export async function tendLists(code: string, own: ListSet, api: ListsApi): Promise<{ lists: Map<string, DeviceList>; cut: Cut[] }> {
   await scan(code, api);
   const seen = read<Seen>(SEEN_KEY);
-  const posted = Object.values(seen).flatMap((c) => (c ? Object.values(setsIn(c)) : []));
+  const posted = (await Promise.all(Object.values(seen).map(async (c) => (c ? [...(await setsIn(c)).values()] : [])))).flat();
   const lists = await mergeLists(posted, own.links.length ? own : null);
   keepLists(lists);
   const done = cutFor.get(code) ?? new Map<string, string>();
@@ -197,11 +213,34 @@ export async function placeList(codes: readonly string[], links: readonly Device
 }
 
 export async function postList(code: string, links: readonly DeviceLink[], api: PostApi): Promise<boolean> {
-  const posted = read<Record<string, number>>(POSTED_KEY);
-  if (!links.length || (posted[code] ?? 0) >= links.length) return false;
+  const head = links.at(-1)?.sig;
+  if (!head) return false;
+  const told = read<Record<string, number | string>>(POSTED_KEY)[code];
+  if (typeof told === "number" ? told >= links.length : told === head) return false;
   await send(code, links, api);
-  write(POSTED_KEY, { ...read<Record<string, number>>(POSTED_KEY), [code]: links.length });
+  write(POSTED_KEY, { ...read<Record<string, number | string>>(POSTED_KEY), [code]: head });
   return true;
+}
+
+export async function postBranches(code: string, links: readonly DeviceLink[], branches: readonly DeviceLink[][], api: PostApi): Promise<number> {
+  if (!links.length) return 0;
+  const posted = read<Record<string, string[]>>(BRANCHES_KEY)[code] ?? [];
+  const heads = new Map(branches.flatMap((b) => (b.length ? [[b.at(-1)!.sig, b] as const] : [])));
+  const done = posted.filter((head) => heads.has(head));
+  let sent = 0;
+  for (const [head, branch] of heads) {
+    if (done.includes(head)) continue;
+    try {
+      await api.send("updated their list of devices", { kind: "event", ev: { op: "devices", links: [...links], branches: [branch] } });
+    } catch {
+      // Not posted: the next pass sends this one again, and the others still go out now.
+      continue;
+    }
+    done.push(head);
+    sent++;
+    write(BRANCHES_KEY, { ...read<Record<string, string[]>>(BRANCHES_KEY), [code]: done });
+  }
+  return sent;
 }
 
 export async function goneOwn(code: string, own: ListSet, api: GoneApi): Promise<Member[]> {

@@ -1,3 +1,4 @@
+import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
@@ -273,7 +274,7 @@ interface SpecMark {
 export interface Spec {
   ask: number
   title: Words
-  words: Words
+  words: Words | null
   by: string
   at: number
   text: Words
@@ -302,7 +303,7 @@ export interface SpecAsk {
 }
 
 type TaskGroupHead =
-  | { kind: "ask"; id: number; by: string; words: string; goal?: string; mayName: boolean }
+  | { kind: "ask"; id: number; by: string; words: string | null; goal?: string; mayName: boolean }
   | { kind: "unfiled" }
   | { kind: "next"; name?: string }
   | { kind: "release"; tag: string; at: number }
@@ -328,6 +329,7 @@ export interface Room {
   unread: number
   mentions: number
   seen?: number
+  fresh?: readonly number[]
   members?: string[]
   muted?: true
 }
@@ -351,6 +353,7 @@ export interface Direct {
   unread: number
   last: number
   seen?: number
+  asideSeen?: number
   membersOnly?: true
   doc?: string
 }
@@ -422,8 +425,19 @@ export interface ThreadItem {
   people: string[]
 }
 
+export type LocalCopy = { state: "waiting" | "refused" | "unknown" | "published"; why?: string }
+
+export interface Local {
+  id: string
+  copy: LocalCopy
+  mine?: true
+  held?: true
+  unheard?: string
+}
+
 export interface Message {
   seq: number
+  local?: Local
   from: string
   at: number
   text: Words
@@ -450,7 +464,7 @@ export interface Message {
   failed?: string
   mentionsYou?: boolean
   leftOut?: string
-  aside?: true
+  aside?: string
   forged?: true
   fromDoc?: true
   receipt?: string
@@ -493,7 +507,7 @@ export interface QuestionAsk {
   irreversible?: true
   options: Words[]
   holds: number[]
-  heads?: readonly ({ readonly id: number; readonly by: string; readonly words: string } | undefined)[]
+  heads?: readonly { readonly id: number; readonly by: string; readonly words: string | null }[]
   task?: number
   idle?: true
   typed?: { text: Words; by: string; at: number; seq: number }
@@ -669,6 +683,8 @@ export interface Channel {
   youTrusted?: boolean
   you: string
   lead?: string
+  direct?: { images: boolean }
+  detour?: { code: string | null; why: string }
   starting?: number
   goal?: string
   facts?: Fact[]
@@ -720,6 +736,13 @@ export interface Channel {
   rosterPending?: true
   behind?: true
   waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
+}
+
+export interface RemoteLook {
+  on: boolean
+  home: string | null
+  recent: string[]
+  harnesses: App["harnesses"]
 }
 
 export interface Computer {
@@ -836,6 +859,8 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  direct?: true
+  inChannel?: true
 }
 
 export interface Folder {
@@ -852,6 +877,7 @@ export interface Actions {
   retry(code: string, seq: number): void
   loadImage(code: string, spot: string): void
   discard(code: string, seq: number): void
+  takeBack(code: string, id: string): void
   markRead(code: string, where: Where): void
   markChannelRead(code: string, head?: number): void
   followThread(code: string, root: number, on: boolean): void
@@ -926,9 +952,11 @@ export interface Actions {
   removeRepo(code: string, repo: string): void
   inviteLink(code: string): Promise<string>
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
-  leaveChannel(code: string): void
+  leaveChannel(code: string): Promise<Ended>
+  setAside(code: string): Promise<AsideAnswer>
+  bringBack(code: string): Promise<boolean>
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
@@ -968,10 +996,10 @@ export interface Actions {
   renewDevice(...ids: string[]): void
   startOver(): void
   cancelStartOver(id: string): void
-  enrollBegin(): void
+  enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
-  closeChannel(code: string): void
+  closeChannel(code: string): Promise<Ended>
   saveTheme(theme: CustomTheme): void
   deleteTheme(id: string): void
   savePersonalities(list: Personality[]): void
@@ -986,6 +1014,9 @@ export interface Actions {
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>
   setContextLine(on: boolean): void
   computerSettings(id: string): Promise<[string, string[]][]>
+  remoteHere(on?: boolean): Promise<RemoteHere>
+  placesOn(id: string): Promise<RemoteLook>
+  foldersOn(id: string, folder: string): Promise<RemoteFolders>
   launchedFrom(ids: string[]): Promise<LaunchedAgent[]>
   myUsage(): Promise<Usage | null>
 }
@@ -1034,6 +1065,18 @@ export interface GoneChannel {
   code: string
   title: string
   why: "closed" | "removed"
+  lost?: true
+}
+
+export type Ended = "done" | "away" | "failed"
+
+type AsideAnswer = "aside" | "there" | "failed"
+
+export interface AsideChannel {
+  code: string
+  title: string
+  relay: string
+  here: boolean
 }
 
 export interface App {
@@ -1042,6 +1085,7 @@ export interface App {
   home: HomeChannel[]
   channel: Channel | null
   gone?: GoneChannel
+  aside?: AsideChannel[]
   prefs: Prefs
   harnesses: { id: Harness; label: string; installed: boolean; version?: string; path?: string; kit?: Kit; kitState?: KitState }[]
   personas: { id: string; label: string; about: string }[]
