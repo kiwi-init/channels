@@ -18,6 +18,7 @@ import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
+import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
 import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
@@ -382,13 +383,17 @@ export function makeActions(): Actions {
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
     startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
     cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
-    enrollBegin: () =>
-      attempt(t("live.actions.enroll.failed"), async () =>
-        (await account()).enrollBegin(
+    enrollBegin: async () => {
+      const started = await tried(t("live.actions.enroll.failed"), async () => {
+        const a = await account()
+        await a.enrollBegin(
           async () => (await auth()).tokenForCreate(),
           (d) => attempt(t("live.actions.join.channels.failed"), async () => (await joining()).joinGranted(d))
         )
-      ),
+        return true
+      })
+      return started === true
+    },
     enrollKeep: () => attempt(t("live.actions.enroll.keep.failed"), async () => (await account()).enrollKeep()),
     enrollCancel: () => attempt(t("live.actions.enroll.cancel.failed"), async () => (await account()).enrollCancel()),
     saveTheme,
@@ -402,6 +407,9 @@ export function makeActions(): Actions {
     bringPickedBack,
     setLauncher: setSeatLauncher,
     computerSettings,
+    remoteHere,
+    placesOn,
+    foldersOn,
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
     setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
   }

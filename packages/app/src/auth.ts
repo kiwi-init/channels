@@ -15,21 +15,30 @@ import { bridge, secrets } from "@kiwi/secrets/secrets.ts";
 
 export type SignInMode = "loading" | "off" | "github" | "dev";
 
-let mode: Promise<SignInMode> | null = null;
+interface SignInModeEntry {
+  relay: string;
+  promise: Promise<SignInMode>;
+}
+
+let mode: SignInModeEntry | null = null;
 
 function signInMode(): Promise<SignInMode> {
-  mode ??= run(
-    relayFx.relayConfig(relayUrl()).pipe(
+  const relay = relayUrl();
+  if (mode?.relay === relay) return mode.promise;
+  const entry = { relay } as SignInModeEntry;
+  entry.promise = run(
+    relayFx.relayConfig(relay).pipe(
       Effect.map((c): SignInMode => (c.dev ? "dev" : c.githubSignIn && c.githubClientId ? "github" : "off")),
       Effect.catchCause(() =>
         Effect.sync((): SignInMode => {
-          mode = null;
+          if (mode === entry) mode = null;
           return "off";
         }),
       ),
     ),
   );
-  return mode;
+  mode = entry;
+  return entry.promise;
 }
 
 export function useSignInMode(): SignInMode {

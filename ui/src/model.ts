@@ -1,3 +1,4 @@
+import type { RemoteFolders, RemoteHere } from "@kiwi/core/remote-start.ts"
 import type { ListNote } from "@kiwi/core/list-notes.ts"
 import type { Words } from "./words.ts"
 import type { Score } from "@kiwi/core/outcomes.ts"
@@ -737,6 +738,13 @@ export interface Channel {
   waiting?: { code: string; since: number; state?: "waiting" | "unreachable" | "declined"; problem?: string; owner?: string }
 }
 
+export interface RemoteLook {
+  on: boolean
+  home: string | null
+  recent: string[]
+  harnesses: App["harnesses"]
+}
+
 export interface Computer {
   id: string
   label: string
@@ -946,7 +954,7 @@ export interface Actions {
   joinCommand(code: string, as: { nick?: string; persona?: string }): Promise<string>
   leaveChannel(code: string): void
   newChannel(title: string): Promise<string>
-  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string }): Promise<string | null>
+  startCoordinator(code: string, pick: { folder: string; harness: SpawnHarness; model?: string; effort?: string; on?: string }): Promise<string | null>
   cancelCoordinator(code: string): Promise<void>
   stopAgent(code: string, handle: string): void
   spawnAgent(code: string, role: string, nick: string): Promise<string | null>
@@ -986,7 +994,7 @@ export interface Actions {
   renewDevice(...ids: string[]): void
   startOver(): void
   cancelStartOver(id: string): void
-  enrollBegin(): void
+  enrollBegin(): Promise<boolean>
   enrollKeep(): void
   enrollCancel(): void
   closeChannel(code: string): void
@@ -1002,6 +1010,9 @@ export interface Actions {
   setLauncher(seat: UpPick, words: string): Promise<LauncherAnswer>
   setContextLine(on: boolean): void
   computerSettings(id: string): Promise<[string, string[]][]>
+  remoteHere(on?: boolean): Promise<RemoteHere>
+  placesOn(id: string): Promise<RemoteLook>
+  foldersOn(id: string, folder: string): Promise<RemoteFolders>
   launchedFrom(ids: string[]): Promise<LaunchedAgent[]>
   myUsage(): Promise<Usage | null>
 }

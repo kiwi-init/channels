@@ -124,6 +124,7 @@ impl Seat {
             effort: None,
             log_path: tmp.path().join("fox.log"),
             caller_env: Env::new(),
+            gate: None,
         };
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();
         let seat = Seat {
