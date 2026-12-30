@@ -18,7 +18,7 @@ import { DEFAULT_RELAY, loadIdentity, saveConfig, type ChannelConfig } from "../
 import { ownHome } from "../test/kiwi-home.ts";
 import { b64url, newRoomId } from "@kiwi/core/crypto.ts";
 
-Object.assign(process.env, ownHome({ KIWI_HOME: process.env.KIWI_HOME ?? mkdtempSync(join(tmpdir(), "mc-demo-")) }));
+Object.assign(process.env, ownHome({ KIWI_HOME: mkdtempSync(join(tmpdir(), "mc-demo-")) }));
 const relay = (process.env.KIWI_RELAY ?? DEFAULT_RELAY).replace(/\/+$/, "");
 const pace = Number(process.env.DEMO_PACE ?? 250);
 // The demo's human owns the channel and admits every agent up front.

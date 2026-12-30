@@ -11,6 +11,7 @@ const desktop = path.resolve(import.meta.dir, "..");
 const devOut = path.join(desktop, "release-el", "dev");
 const repo = path.resolve(desktop, "..");
 const ui = path.join(repo, "ui", "dist");
+const HOME_OPTION = "--kiwi-home=";
 
 function buildIfStale(what: string, out: string, from: readonly string[], script: string): void {
   if (!stale(out, from)) return;
@@ -69,9 +70,10 @@ if (import.meta.main) {
     buildIfStale("the kiwi CLI", path.join(repo, "dist", "kiwi"), [path.join(repo, "src"), packages], "build");
     await buildEl();
     const electron = (await import("electron")).default as unknown as string;
-    const home = process.env["KIWI_HOME"] ?? path.join(desktop, "release-el", "kiwi-home");
+    const own = rest.find((arg) => arg.startsWith(HOME_OPTION))?.slice(HOME_OPTION.length);
+    const home = own ? path.resolve(own) : path.join(desktop, "release-el", "kiwi-home");
     const env = { ...process.env, KIWI_EL_UI: ui, KIWI_HOME: home, CHANNELS_HOME: home };
-    const child = spawn(electron, [devOut, ...rest], { stdio: "inherit", env });
+    const child = spawn(electron, [devOut, ...rest.filter((arg) => !arg.startsWith(HOME_OPTION))], { stdio: "inherit", env });
     child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
   } else throw new Error(`el: ${command} isn't a command; use dev or build`);
 }

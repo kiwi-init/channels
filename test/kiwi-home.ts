@@ -31,5 +31,7 @@ export function ownHome(env: Env): Env {
   return { ...env, KIWI_HOME: home, CHANNELS_HOME: home, [PERSON_ENV]: person() };
 }
 
+export const NO_HOME = { KIWI_HOME: undefined, CHANNELS_HOME: undefined };
+
 export const runsKiwi = (cmd: readonly string[]): boolean =>
   cmd.some((part) => /(?:^|[\\/])(src[\\/]cli[\\/]main|test[\\/](parity|owner)-cli)\.ts$/.test(part) || (!!part && part === process.env["KIWI_PARITY_BIN"]));

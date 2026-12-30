@@ -13,6 +13,7 @@ import { appDataBytes, appDataDirs } from "./footprint-app-data.ts";
 import { VERSION } from "../src/version.ts";
 import { setupChannel } from "../test/owner.ts";
 import { logFiles } from "./footprint-logs.ts";
+import { NO_HOME } from "../test/kiwi-home.ts";
 
 export interface Budget {
   min?: number;
@@ -876,7 +877,6 @@ async function main(): Promise<void> {
   const relay = startRelay({ port: 0, hostname: "127.0.0.1", dataDir: path.join(root, "relay"), devNoRateLimits: true });
   const relayUrl = relay.url.origin;
   const kiwiHome = path.join(home, ".kiwi");
-  const noHome = { KIWI_HOME: undefined, CHANNELS_HOME: undefined };
   const kiwiBin = path.join(kiwiHome, "bin", process.platform === "win32" ? "kiwi.exe" : "kiwi");
   const userEnv: Record<string, string> = {
     HOME: home,
@@ -936,7 +936,7 @@ async function main(): Promise<void> {
       const running = (await snap()).some((p) => p.kind === "app" && p.role !== "app crashpad-handler");
       const ended = running
         ? { failed: "not tried, the app was still running", shortcuts: null }
-        : await uninstall(home, uninstaller, (within) => startUninstaller(uninstaller, { ...process.env, ...noHome, ...userEnv }, within));
+        : await uninstall(home, uninstaller, (within) => startUninstaller(uninstaller, { ...process.env, ...NO_HOME, ...userEnv }, within));
       measured["install.uninstall_failed"] = ended.failed ? 1 : 0;
       if (ended.failed) notes.push(`Windows: the uninstall failed: ${ended.failed.replace(home, "~")}.`);
       if (ended.shortcuts) measured["install.shortcuts_left"] = ended.shortcuts.length;
@@ -972,7 +972,7 @@ async function main(): Promise<void> {
       const image = installer ? path.join(home, "AppData", "Local", "Programs", "Channels") : path.join(home, "Applications", bundle ? "Channels.app" : "Channels.AppImage");
       fs.mkdirSync(path.dirname(image), { recursive: true });
       if (installer) {
-        const setup = spawnSync(values.app, ["/S", `/D=${image}`], { env: { ...process.env, ...noHome, ...userEnv } });
+        const setup = spawnSync(values.app, ["/S", `/D=${image}`], { env: { ...process.env, ...NO_HOME, ...userEnv } });
         if (setup.status !== 0) throw new Error(`footprint: the installer exited ${setup.status}: ${setup.stderr}`);
       } else if (bundle) {
         const copied = spawnSync("ditto", [values.app, image]);

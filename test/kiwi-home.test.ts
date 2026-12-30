@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { ownHome, PERSON_ENV, runsKiwi } from "./kiwi-home.ts";
@@ -17,14 +17,37 @@ test("a command gets the test's home under both names, whatever the session arou
   expect(process.env["CHANNELS_HOME"]).toBeUndefined();
 });
 
-test("every script that names a home gives it under both names", () => {
-  const scripts = join(import.meta.dir, "..", "scripts");
-  const named = readdirSync(scripts)
-    .filter((name) => name.endsWith(".ts"))
-    .map((name) => ({ name, text: readFileSync(join(scripts, name), "utf8") }))
-    .filter(({ text }) => /\bKIWI_HOME(: (?!undefined)| (\?\?)?= )/.test(text));
-  expect(named.length).toBeGreaterThan(20);
-  expect(named.filter(({ text }) => !text.includes("ownHome({") && !text.includes("CHANNELS_HOME: ")).map(({ name }) => name)).toEqual([]);
+const NAMES_HOME = /\bKIWI_HOME\b["'\]]*\s*(?::(?!\s*undefined)|\?\?=|=(?![=>]))/g;
+const MOVES_HOME = /\{[^{}]*\.\.\.process\.env\b[^{}]*\b(?:HOME|USERPROFILE): [^{}]*\}/g;
+
+const insideOwnHome = (text: string, at: number): boolean => {
+  const from = text.lastIndexOf("ownHome(", at);
+  if (from < 0) return false;
+  const between = text.slice(from + "ownHome".length, at);
+  return between.split("(").length > between.split(")").length;
+};
+
+const looseHomes = (text: string): string[] => [
+  ...[...text.matchAll(NAMES_HOME)].filter((m) => !insideOwnHome(text, m.index)).map((m) => m[0]),
+  ...[...text.matchAll(MOVES_HOME)].filter((m) => !m[0].includes("...NO_HOME") && !insideOwnHome(text, m.index)).map((m) => m[0]),
+];
+
+test("every launch in a script gives Kiwi a home under both names, or takes both away", () => {
+  const root = join(import.meta.dir, "..");
+  const scripts = ["scripts", "desktop/scripts"].flatMap((dir) => [...new Bun.Glob("**/*.ts").scanSync(join(root, dir))].map((name) => `${dir}/${name.replaceAll("\\", "/")}`));
+  const own = scripts.filter((name) => !/\/(eb-[^/]+|[^/]+-eb|el)\.ts$/.test(name));
+  expect(own.length).toBeGreaterThan(80);
+  expect(own.flatMap((name) => looseHomes(readFileSync(join(root, name), "utf8")).map((loose) => `${name}: ${loose}`))).toEqual([]);
+
+  const guarded = "spawn(cmd, { env: ownHome({ ...process.env, KIWI_HOME: join(a, b), HOME: a }) });";
+  expect(looseHomes(guarded)).toEqual([]);
+  for (const loose of [
+    "spawn(cmd, { env: { ...process.env, KIWI_HOME: home } });",
+    "process.env.KIWI_HOME = home;",
+    'process.env["KIWI_HOME"] ??= home;',
+    "const env = { ...process.env, HOME: home };",
+  ])
+    expect(looseHomes(`${guarded}\n${loose}`)).toHaveLength(1);
 });
 
 test("a command never starts in the person's own home", () => {

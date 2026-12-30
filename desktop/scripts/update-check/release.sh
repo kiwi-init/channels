@@ -29,7 +29,7 @@ for n in $names; do
   [ -e "$n" ] || problems+=("the site names $n, which the release doesn't have")
 done
 
-export KIWI_HOME="$OUT/kiwi-home"
+export KIWI_HOME="$OUT/kiwi-home" CHANNELS_HOME="$OUT/kiwi-home"
 curl -fsSL https://channels.kiwiinit.com/install | sh > install.log 2>&1 || problems+=("the install script failed: $(tail -n 5 install.log | tr '\n' ' ')")
 got=$("$HOME/.kiwi/bin/kiwi" --version 2> /dev/null || "$KIWI_HOME/bin/kiwi" --version 2> /dev/null)
 echo "the install script's kiwi: $got"
