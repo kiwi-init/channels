@@ -66,6 +66,14 @@ function writeMark(room: string, next: Mark) {
   emit();
 }
 
+export function forgetNews(room: string): void {
+  const { [room]: gone, ...rest } = readMarks();
+  if (!gone) return;
+  marks = rest;
+  writeLater(KEY, JSON.stringify(marks));
+  emit();
+}
+
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 
 if (typeof window !== "undefined") {
