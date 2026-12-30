@@ -10,6 +10,7 @@ import type { SendOptions } from "@kiwi/core/client.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
 import { OpenMember } from "~/live/channel"
+import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
 import { restoreUnsent, unsentIn } from "~/live/unsent"
 import type { SendExtras, Where } from "~/model"
@@ -104,6 +105,8 @@ afterEach(async () => {
 
 const offline: Answer = () => Promise.reject(new Error("offline"))
 
+const lineOf = (up: boolean) => ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [] }) as unknown as ReturnType<typeof leadTurns.useLeadLine>
+
 async function opened() {
   const relay = new Map<string, string>()
   const tried: { body: string; id: string | undefined; block: string | undefined }[] = []
@@ -118,6 +121,8 @@ async function opened() {
     return answer(body, opts)
   }
   let handle = handleOf("reconnecting", send)
+  let line = lineOf(false)
+  spies.push(spyOn(leadTurns, "useLeadLine").mockImplementation(() => line))
   spies.push(spyOn(channels, "useChannel").mockImplementation(() => handle))
   root = createRoot(container() as unknown as HTMLElement)
   const draw = () => act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
@@ -138,11 +143,121 @@ async function opened() {
       handle = handleOf("live", send)
       await draw()
     },
+    away: async () => {
+      handle = handleOf("reconnecting", send)
+      await draw()
+    },
+    lead: async (up: boolean) => {
+      line = lineOf(up)
+      await draw()
+    },
     answers: (next: Answer) => void (answer = next),
     land,
     pass: (ms: number) => act(async () => void jest.advanceTimersByTime(ms)),
   }
 }
+
+describe("a send that fails at once while the connection is up (#3658)", () => {
+  test("is tried again after pauses that grow to a minute", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    const at: number[] = []
+    let seen = 0
+    for (let s = 0; s <= 300; s++) {
+      if (ch.tried.length > seen) at.push(s)
+      seen = ch.tried.length
+      await ch.pass(1_000)
+    }
+    expect(at).toEqual([0, 2, 6, 14, 30, 62, 122, 182, 242])
+    expect(ch.tried).toHaveLength(10)
+    expect(new Set(ch.tried.map((x) => x.id)).size).toBe(1)
+  })
+
+  test("goes at once when the connection comes back, however long the pause had become", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    await ch.pass(2_000)
+    for (let s = 0; s < 130; s++) await ch.pass(1_000)
+    const before = ch.tried.length
+    await ch.away()
+    await ch.pass(1_000)
+    expect(ch.tried).toHaveLength(before)
+    await ch.live()
+    expect(ch.tried).toHaveLength(before + 1)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("one too old to go by itself doesn't slow down a new one", async () => {
+    kept.set("kiwi:unsent", JSON.stringify({ room: [{ key: 1, where: general, text: "old", at: NOW - 51 * 60_000, failed: "offline", id: "old" }] }))
+    restoreUnsent(storage)
+    const ch = await opened()
+    await ch.live(offline)
+    for (let s = 0; s < 63; s++) await ch.pass(1_000)
+    expect(ch.tried).toEqual([])
+    await ch.say("ship it")
+    ch.answers(ch.land)
+    await ch.pass(2_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("deleting the one that kept failing doesn't leave its long pause to the next", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 63; s++) await ch.pass(1_000)
+    await ch.discard(unsentIn("room")[0]?.key ?? 0)
+    await ch.say("and the notes")
+    ch.answers(ch.land)
+    await ch.pass(2_000)
+    expect([...ch.relay.values()]).toEqual(["and the notes"])
+  })
+
+  test("another message that fails doesn't put off one that was waiting", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 119; s++) await ch.pass(1_000)
+    await ch.say("and the notes")
+    const other = unsentIn("room").find((p) => p.text === "and the notes")
+    expect(ch.tried.filter((x) => x.id === other?.id)).toHaveLength(2)
+    await ch.discard(other?.key ?? 0)
+    ch.answers(ch.land)
+    for (let s = 0; s < 2; s++) await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual([])
+    await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("a lead that comes and goes doesn't hurry a message for the relay", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 63; s++) await ch.pass(1_000)
+    const before = ch.tried.length
+    for (const up of [true, false, true, false]) {
+      await ch.lead(up)
+      await ch.pass(1_000)
+    }
+    expect(ch.tried).toHaveLength(before)
+  })
+
+  test("a message that got through starts the pauses over for the next one", async () => {
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.say("ship it")
+    for (let s = 0; s < 70; s++) await ch.pass(1_000)
+    ch.answers(ch.land)
+    for (let s = 0; s < 60; s++) await ch.pass(1_000)
+    expect([...ch.relay.values()]).toEqual(["ship it"])
+    ch.answers(offline)
+    const before = ch.tried.length
+    await ch.say("and the notes")
+    for (let s = 0; s < 7; s++) await ch.pass(1_000)
+    expect(ch.tried).toHaveLength(before + 4)
+  })
+})
 
 describe("a message that couldn't be sent, then typed again", () => {
   test("arrives once when the connection is back", async () => {
