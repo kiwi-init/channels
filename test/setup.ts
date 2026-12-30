@@ -70,6 +70,7 @@ function isolate(): void {
 }
 
 for (const [key, dir] of Object.entries(DIRS)) process.env[key] = dir;
+delete process.env["CHANNELS_HOME"];
 process.env[SOURCE_HOOKS_ENV] = "1";
 isolate();
 beforeEach(isolate);

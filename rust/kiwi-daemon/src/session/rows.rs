@@ -1,3 +1,4 @@
+use super::folds::Folds;
 use kiwi_core::wire::Message;
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ struct Held {
 #[derive(Default)]
 pub(super) struct Pool {
     held: Mutex<Held>,
+    pub(super) folds: Folds,
 }
 
 const TIDY_FROM: usize = 4_096;

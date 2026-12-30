@@ -52,7 +52,6 @@ export function makeTray(assets: string, act: (a: MenuAction) => void, update: U
   if (!mac) tray.on("click", () => act("open"));
   const draw = (): void => {
     tray.setImage(image(unreadLabel(count) !== null));
-    tray.setToolTip(trayTitle(count));
   };
   const themed = (): void => {
     if (!mac) draw();
@@ -61,9 +60,11 @@ export function makeTray(assets: string, act: (a: MenuAction) => void, update: U
   return {
     refresh: (u) => tray.setContextMenu(trayMenu(trayItems(u), act)),
     unread: (next) => {
-      const was = unreadLabel(count);
+      if (next === count) return;
+      const wasUnread = unreadLabel(count) !== null;
       count = next;
-      if (unreadLabel(next) !== was) draw();
+      if ((unreadLabel(count) !== null) !== wasUnread) draw();
+      tray.setToolTip(trayTitle(count));
     },
     destroy: () => {
       nativeTheme.off("updated", themed);

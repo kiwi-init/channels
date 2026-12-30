@@ -50,7 +50,7 @@ export function NeedsDrawer({ channel, onClose }: { channel: Channel; onClose: (
           </div>
         ) : (
           <Suspense fallback={null}>
-            <NeedsYou channel={channel} />
+            <NeedsYou channel={channel} tactile />
           </Suspense>
         )}
       </div>

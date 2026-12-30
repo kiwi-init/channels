@@ -3,6 +3,7 @@ import { useState, type KeyboardEvent } from "react"
 
 import { useNames, useTaskIds } from "~/chat/conversation"
 import { Body } from "~/chat/body"
+import { composing } from "~/chat/send-keys"
 import { type Words, wordsPlain, wordsRaw, wrote } from "~/words"
 import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
@@ -116,6 +117,7 @@ function Editor({ channel, spec, onDone, onSave }: { channel: Channel; spec: Spe
   }
   const discard = useDiscard(text.trim() !== wordsRaw(spec.text).trim(), onDone)
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (composing(e)) return
     if (e.key.toLowerCase() === "s" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault()
       save()

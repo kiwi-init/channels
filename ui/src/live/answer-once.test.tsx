@@ -83,7 +83,7 @@ function room(ask: Wire) {
     show,
     atHome: () => publishHome("c", { channel: { code: "c" } as never, run: run() }),
     card: () => draw((q, ch) => <QuestionCard channel={ch} ask={q} />),
-    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {} }} />),
+    deck: () => draw((_, ch) => <Deck channel={ch} draft={{ text: "", clear: () => {}, restore: () => {} }} />),
     land: (m: Wire) => {
       messages = [...messages, m]
       show()

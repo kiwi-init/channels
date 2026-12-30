@@ -317,7 +317,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const still = !motionOk()
   const step = (now: number) => {
     const g = live.current
-    if (!g) return
+    if (!g || live.current !== g) return
     const dt = Math.min(2, (now - (g.last || now - 16.7)) / 16.7)
     g.last = now
     const r = g.over ? spots.current.find((x) => x.role === g.over) : undefined
@@ -341,12 +341,22 @@ export function RoutingPage({ channel }: { channel: Channel }) {
     g.rot += (tilt - g.rot) * Math.min(1, 0.3 * dt)
     const el = ghost.current
     if (el) el.style.transform = `translate3d(${g.gx.toFixed(1)}px, ${g.gy.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${g.rot.toFixed(2)}deg) scale(${g.s.toFixed(3)})`
+    if (live.current !== g) return
     g.frame = requestAnimationFrame(step)
   }
-  useEffect(() => () => cancelAnimationFrame(live.current?.frame ?? 0), [])
+  useEffect(
+    () => () => {
+      const g = live.current
+      live.current = null
+      if (g) cancelAnimationFrame(g.frame)
+    },
+    []
+  )
   const grab = (id: string, from: RoleName | null) => (e: ReactPointerEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("select, button.v2-hand-x")) return
+    const grip = e.currentTarget as HTMLElement | null
     holdStill(e)
+    grip?.addEventListener("lostpointercapture", () => stop(), { once: true })
     measure()
     const box = hand.current!.getBoundingClientRect()
     const x = e.clientX - box.left
@@ -376,7 +386,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       setCard({ id: g.id, from: g.from, over, at })
     }
   }
-  const end = (): Live | null => {
+  const stop = (): Live | null => {
     const g = live.current
     live.current = null
     if (g) cancelAnimationFrame(g.frame)
@@ -390,14 +400,14 @@ export function RoutingPage({ channel }: { channel: Channel }) {
       e.preventDefault()
       e.stopImmediatePropagation()
       haptic("alignment")
-      end()
+      stop()
     }
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
   }, [dragging])
   const [landed, setLanded] = useState<string | null>(null)
   const drop = () => {
-    const g = end()
+    const g = stop()
     if (!g) return
     const target = byId.get(g.id)
     if (!target) return
@@ -453,7 +463,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
   const endGap = (role: RoleName, group: Group, i: number) => (gapAt(role, group, i) ? <li className="v2-hand-gap" aria-hidden="true" /> : null)
 
   return (
-    <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={move} onPointerUp={drop} onPointerCancel={end}>
+    <div className={cx("v2-hand", card && "is-dragging")} ref={hand} onPointerMove={move} onPointerUp={drop} onPointerCancel={() => stop()} onLostPointerCapture={() => stop()}>
       <p className="v2-hand-hint">{t("v2.hand.hint")}</p>
       <div className="v2-hand-table">
         {roleNames.map((role) => {
@@ -516,6 +526,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         tabIndex={0}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
                         onKeyDown={rankKeys(role, target, `${role}|agent|${id}`, i, agents.length)}
+                        onBlur={() => setKeyed(null)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{i + 1}</span>
@@ -544,6 +555,7 @@ export function RoutingPage({ channel }: { channel: Channel }) {
                         tabIndex={0}
                         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+Home Alt+End Delete"
                         onKeyDown={rankKeys(role, target, `${role}|harness|${id}`, i, models.length)}
+                        onBlur={() => setKeyed(null)}
                         onPointerDown={grab(id, role)}
                       >
                         <span className="v2-hand-rank num">{agents.length + i + 1}</span>
@@ -684,7 +696,8 @@ function AddRole({ taken, known, onAdd }: { taken: readonly string[]; known: rea
           if (!e.target.value.trim()) setNamed(null)
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (composing(e)) return
+          if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault()
             add()
           }
@@ -786,7 +799,8 @@ function RoleAbout({ brief, areas, open, onSay }: { brief: string | undefined; a
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (composing(e)) return
+            if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault()
               done(true)
             }
