@@ -34,6 +34,7 @@ pub mod live;
 pub mod lock;
 pub mod loops;
 mod machine_inbox;
+mod machine_line;
 mod mcode;
 pub mod minisign;
 mod mux;

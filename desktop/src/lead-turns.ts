@@ -21,6 +21,8 @@ import {
 import { EVENT_OPS_VERSION, PROTOCOL_VERSION, type ImageAttachment } from "@kiwi/core/protocol.ts";
 
 import { DaemonReplied, daemonAsk, daemonHello } from "./daemon-client.ts";
+import { asker, otherMachine } from "./ipc/machines.ts";
+import { askOnLine, closeLines, LineClosed } from "./machine-line.ts";
 import { personSigner, store } from "./store.ts";
 
 const TURN_MS = 15_000;
@@ -45,10 +47,11 @@ function speaker(room: string): Identity {
 
 async function proved(ask: TurnAsk, subject: Subject): Promise<{ proof: object; person?: object }> {
   if (signedOut()) throw new Error("this app is signed out");
-  const hello = await daemonHello();
-  if (!hello) throw new Error("the daemon didn't answer");
-  const machine = hello.machine.pk;
-  const by = hello.paired ? personSigner().signer : null;
+  const there = otherMachine(ask.on);
+  const hello = there ? null : await daemonHello();
+  if (!there && !hello) throw new Error("the daemon didn't answer");
+  const machine = there?.pk ?? hello!.machine.pk;
+  const by = there || hello?.paired ? personSigner().signer : null;
   const proof = await sign(speaker(ask.room), {
     t: TURN_PROOF,
     machine,
@@ -61,6 +64,16 @@ async function proved(ask: TurnAsk, subject: Subject): Promise<{ proof: object; 
   });
   return by ? { proof, person: await sign(by, { t: TURN_PERSON, machine, proof: proof.sig }) } : { proof };
 }
+
+async function tell(ask: TurnAsk, verb: string, params: object): Promise<Record<string, unknown>> {
+  const there = otherMachine(ask.on);
+  if (!there) return daemonAsk(verb, params, TURN_MS);
+  const got = await askOnLine(asker(), there, verb, params);
+  if (got["ok"] !== true) throw new DaemonReplied(typeof got["error"] === "string" ? got["error"] : "that computer refused", got["code"]);
+  return got;
+}
+
+const tried = new Set<string>();
 
 function refusalOf(err: unknown): TurnRefusal {
   if (err instanceof DaemonReplied) return { refused: turnCode(err.code), why: err.message };
@@ -84,7 +97,7 @@ const turnIn = (reply: Record<string, unknown>): TurnAnswer => {
   return { turn };
 };
 
-const reachIn = (ask: TurnAsk) => daemonAsk("turn-reach", { room: ask.room, agent: ask.agent }, TURN_MS);
+const reachIn = (ask: TurnAsk) => tell(ask, "turn-reach", { room: ask.room, agent: ask.agent });
 
 async function sayWhichApp(held: unknown): Promise<boolean> {
   const hello = await daemonHello();
@@ -98,6 +111,7 @@ async function sayWhichApp(held: unknown): Promise<boolean> {
 
 export async function forgetThisApp(): Promise<void> {
   left = true;
+  closeLines();
   await daemonAsk("turn-app", { app: null }, TURN_MS);
 }
 
@@ -105,16 +119,17 @@ export async function leadReach(ask: TurnAsk): Promise<TurnReach> {
   if (signedOut()) return { takes: false, code: "not_here", why: "this app is signed out" };
   try {
     const got = await reachIn(ask);
-    return readTurnReach("app" in got && (await sayWhichApp(got["app"])) ? await reachIn(ask) : got);
+    return readTurnReach(!otherMachine(ask.on) && "app" in got && (await sayWhichApp(got["app"])) ? await reachIn(ask) : got);
   } catch (err) {
     if (err instanceof DaemonReplied) return { takes: false, code: turnCode(err.code), why: err.message };
+    if (err instanceof LineClosed) return { takes: false, code: null, why: err.message };
     throw err;
   }
 }
 
 export async function leadSend(send: TurnSend): Promise<TurnAnswer> {
   const { images, room, agent, agentPk, id, body, to, re, reIds } = send;
-  const ask = { room, agent, agentPk };
+  const ask = { room, agent, agentPk, ...(send.on ? { on: send.on } : {}) };
   const { imgs, blobs } = await sealed(images ?? []);
   const me = speaker(room);
   const payload = await sign(me, {
@@ -138,8 +153,12 @@ export async function leadSend(send: TurnSend): Promise<TurnAnswer> {
     return { refused: null, why: err instanceof Error ? err.message : String(err) };
   }
   try {
-    return turnIn(await daemonAsk("turn-submit", { room, agent, payload, ...signed, ...(blobs.length ? { blobs } : {}) }, TURN_MS));
+    const turn = turnIn(await tell(ask, "turn-submit", { room, agent, payload, ...signed, ...(blobs.length ? { blobs } : {}) }));
+    tried.delete(id);
+    return turn;
   } catch (err) {
+    if (err instanceof LineClosed && !err.sent && !tried.has(id)) return { refused: null, why: err.message };
+    if (!(err instanceof DaemonReplied)) tried.add(id);
     return refusalOf(err);
   }
 }
@@ -147,7 +166,7 @@ export async function leadSend(send: TurnSend): Promise<TurnAnswer> {
 export async function leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<TurnAnswer> {
   const signed = await proved(ask, { op: "withdraw", id: payload.id, digest: digestOf(payload) });
   try {
-    return turnIn(await daemonAsk("turn-withdraw", { room: ask.room, agent: ask.agent, id: payload.id, ...signed }, TURN_MS));
+    return turnIn(await tell(ask, "turn-withdraw", { room: ask.room, agent: ask.agent, id: payload.id, ...signed }));
   } catch (err) {
     return refusalOf(err);
   }
@@ -156,7 +175,7 @@ export async function leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<
 export async function leadTurns(ask: TurnAsk, seen?: string): Promise<TurnsAnswer> {
   const signed = await proved(ask, { op: "read", nonce: newNonce() });
   try {
-    return readTurns(await daemonAsk("turns", { room: ask.room, agent: ask.agent, ...(seen ? { seen } : {}), ...signed }, TURN_MS));
+    return readTurns(await tell(ask, "turns", { room: ask.room, agent: ask.agent, ...(seen ? { seen } : {}), ...signed }));
   } catch (err) {
     return refusalOf(err);
   }

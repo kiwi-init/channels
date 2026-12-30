@@ -493,10 +493,10 @@ export interface KiwiBridge {
   stopAgent(stop: AgentStop): Promise<AgentStopped>;
   /** Restarts an agent running headless on this computer on another harness with `kiwi run --switch`, in the same seat and folder. */
   switchAgent(to: AgentSwitch): Promise<AgentSwitched>;
-  /** The session of an agent this computer started: what it said, the tools it ran and what they gave back. It never leaves this computer. */
+  /** The session of an agent this computer started: what it said, the tools it ran and what they gave back. With `on`, one of the person's other computers is asked over a sealed line. */
   agentSession(ask: SessionAsk): Promise<SessionAnswer>;
-  /** What each agent this computer started for a channel is doing now. */
-  agentsDoing(room: string): Promise<AgentDoing[]>;
+  /** What each agent this computer, and any of the person's computers in `on`, runs for a channel is doing now. */
+  agentsDoing(room: string, on?: string[]): Promise<AgentDoing[]>;
   leadReach(ask: TurnAsk): Promise<TurnReach>;
   leadSend(send: TurnSend): Promise<TurnAnswer>;
   leadWithdraw(ask: TurnAsk, payload: TurnPayload): Promise<TurnAnswer>;

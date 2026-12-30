@@ -196,8 +196,8 @@ function leadBridge(): LeadBridge | null {
   return b && typeof b.leadSend === "function" && typeof b.leadTurns === "function" ? b : null
 }
 
-export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined): LeadLine {
-  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() && v2Wanted() ? { room, agent, agentPk } : null), [room, agent, agentPk])
+export function useLeadLine(room: string, agent: string | undefined, agentPk: string | undefined, on?: string): LeadLine {
+  const ask = useMemo((): TurnAsk | null => (agent && agentPk && leadBridge() && v2Wanted() ? { room, agent, agentPk, ...(on ? { on } : {}) } : null), [room, agent, agentPk, on])
   const [read, setRead] = useState<{ ask: TurnAsk; reach: TurnReach | null; turns: readonly LeadTurn[] } | null>(null)
   const [detour, setDetour] = useState<{ ask: TurnAsk; code: TurnCode | null; why: string } | null>(null)
   const look = useRef<() => void>(() => {})

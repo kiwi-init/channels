@@ -177,8 +177,8 @@ fn app_shown(app: &LocalApp) -> Value {
     }
 }
 
-async fn reach(shared: &Arc<Shared>, p: &Value) -> Value {
-    let app = here_now(shared).map(|(_, app)| app);
+async fn reach(shared: &Arc<Shared>, p: &Value, by: Option<LocalApp>) -> Value {
+    let app = by.map_or_else(|| here_now(shared).map(|(_, app)| app), Ok);
     let shown = app.as_ref().map_or(Value::Null, app_shown);
     let can = async {
         let seat = seated(shared, p)?;
@@ -204,8 +204,10 @@ fn proved(
     agent_pk: &str,
     owner_pk: &str,
     op: Op,
+    by: Option<LocalApp>,
 ) -> Result<String, Refused> {
     let (machine, app) = here_now(shared)?;
+    let app = by.unwrap_or(app);
     let here = Here {
         machine: &machine,
         app: &app,
@@ -258,11 +260,11 @@ fn addressed(known: &Known, agent: &str, payload: &Value) -> Result<(), Refused>
     Ok(())
 }
 
-async fn submit(shared: &Arc<Shared>, p: &Value) -> Result<Value, Refused> {
+async fn submit(shared: &Arc<Shared>, p: &Value, by: Option<LocalApp>) -> Result<Value, Refused> {
     let seat = seated(shared, p)?;
     let kind = harness_of(&seat)?;
     let (agent_pk, owner_pk) = keys_of(shared, &seat)?;
-    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Submit)?;
+    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Submit, by)?;
     let payload = &p["payload"];
     proof::payload_ok(payload, &p["proof"])?;
     let (room, id) = (text(p, "room"), text(payload, "id"));
@@ -303,10 +305,10 @@ async fn submit(shared: &Arc<Shared>, p: &Value) -> Result<Value, Refused> {
     Ok(turn)
 }
 
-fn withdraw(shared: &Shared, p: &Value) -> Result<Value, Refused> {
+fn withdraw(shared: &Shared, p: &Value, by: Option<LocalApp>) -> Result<Value, Refused> {
     let seat = seated(shared, p)?;
     let (agent_pk, owner_pk) = keys_of(shared, &seat)?;
-    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Withdraw)?;
+    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Withdraw, by)?;
     let (id, room) = (text(p, "id"), text(p, "room"));
     let find = || shared.store.said_find(room, &by, id).map_err(unsaved);
     let kept = find()?.ok_or_else(|| no("not_saved", "this computer has no such message"))?;
@@ -322,10 +324,10 @@ fn withdraw(shared: &Shared, p: &Value) -> Result<Value, Refused> {
     shared.store.said_shown(&now).map_err(unsaved)
 }
 
-fn turns(shared: &Shared, p: &Value) -> Result<Value, Refused> {
+fn turns(shared: &Shared, p: &Value, by: Option<LocalApp>) -> Result<Value, Refused> {
     let seat = seated(shared, p)?;
     let (agent_pk, owner_pk) = keys_of(shared, &seat)?;
-    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Read)?;
+    let by = proved(shared, p, &agent_pk, &owner_pk, Op::Read, by)?;
     let turns = shared
         .store
         .said_read(text(p, "room"), &by)
@@ -347,13 +349,18 @@ fn set_app(shared: &Shared, p: &Value) -> Result<Value, Refused> {
         .map_err(|why| no("not_here", why))
 }
 
-pub(crate) async fn verb(shared: &Arc<Shared>, verb: &str, p: &Value) -> Result<Value, Refused> {
+pub(crate) async fn verb(
+    shared: &Arc<Shared>,
+    verb: &str,
+    p: &Value,
+    by: Option<LocalApp>,
+) -> Result<Value, Refused> {
     match verb {
         "turn-app" => set_app(shared, p),
-        "turn-reach" => Ok(reach(shared, p).await),
-        "turn-submit" => submit(shared, p).await.map(|t| json!({ "turn": t })),
-        "turn-withdraw" => withdraw(shared, p).map(|t| json!({ "turn": t })),
-        _ => turns(shared, p),
+        "turn-reach" => Ok(reach(shared, p, by).await),
+        "turn-submit" => submit(shared, p, by).await.map(|t| json!({ "turn": t })),
+        "turn-withdraw" => withdraw(shared, p, by).map(|t| json!({ "turn": t })),
+        _ => turns(shared, p, by),
     }
 }
 

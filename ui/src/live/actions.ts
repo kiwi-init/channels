@@ -311,11 +311,12 @@ export function makeActions(): Actions {
       }),
     agentsDoing: async (code) => {
       const b = bridge()
-      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId) : null
+      return b && typeof b.agentsDoing === "function" ? b.agentsDoing(need(code).roomId, [...new Set(need(code).roster.flatMap((m) => (m.active && m.from ? [m.from.pk] : [])))]) : null
     },
     agentSession: async (code, ask) => {
       const b = bridge()
-      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId }) : null
+      const on = need(code).roster.find((m) => m.active && m.name === ask.agent)?.from?.pk
+      return b && typeof b.agentSession === "function" ? b.agentSession({ ...ask, room: need(code).roomId, ...(on ? { on } : {}) }) : null
     },
     setFact: (code, key, value) =>
       attempt(t("live.actions.not.changed"), async () => {

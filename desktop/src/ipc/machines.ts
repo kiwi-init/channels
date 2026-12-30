@@ -10,7 +10,7 @@ import { personSigner, store } from "../store.ts";
 
 const MACHINE_PK = /^[A-Za-z0-9_-]{20,128}$/;
 
-const asker = (): Asker => ({ ...personSigner(), relay: store.relayUrl });
+export const asker = (): Asker => ({ ...personSigner(), relay: store.relayUrl });
 
 function paired(machinePk: unknown): ComputerView | null {
   if (typeof machinePk !== "string" || !MACHINE_PK.test(machinePk)) return null;
@@ -45,12 +45,17 @@ async function machines(): Promise<MachineView[]> {
   );
 }
 
+export function otherMachine(machinePk: unknown): { pk: string; xpk: string } | null {
+  const c = paired(machinePk);
+  return c ? { pk: c.machinePk, xpk: c.machineXpk } : null;
+}
+
 const NOT_YOURS = { ok: false, detail: "that isn't one of your computers" } as const;
 const HERE_MS = 10_000;
 
 async function there<T>(machinePk: unknown, ask: (machine: { pk: string; xpk: string }) => Promise<FromMachine<T>>): Promise<FromMachine<T>> {
-  const c = paired(machinePk);
-  return c ? ask({ pk: c.machinePk, xpk: c.machineXpk }) : NOT_YOURS;
+  const m = otherMachine(machinePk);
+  return m ? ask(m) : NOT_YOURS;
 }
 
 async function remoteHere(on: unknown): Promise<RemoteHere> {
