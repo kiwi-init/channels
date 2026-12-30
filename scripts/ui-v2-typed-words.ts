@@ -341,6 +341,14 @@ async function scheduling(browser: Browser) {
   await page.getByText("Both are there now").waitFor();
   expect((await names()).join() === "probe,second-probe", "a new name: the old one, paused by somebody else meanwhile, is kept, and that is said");
   await someone(page, { kind: "fact", code: "kiwi", by: "jow", key: "schedule.second-probe", value: null });
+  await fact("weekdays 09:00 tz=Asia/Tokyo | sort the issues");
+  await rename("fourth-probe");
+  await form.locator(".v2-sched-acts > .v2-rail-act").last().click();
+  await holdSaves(page, false);
+  await row.nth(1).waitFor();
+  await page.waitForTimeout(100);
+  expect((await names()).join() === "fourth-probe,probe", "a new name: cancelled while it is saved, the old one is kept");
+  await someone(page, { kind: "fact", code: "kiwi", by: "jow", key: "schedule.fourth-probe", value: null });
   await rename("third-probe");
   await holdSaves(page, false);
   await form.waitFor({ state: "detached" });

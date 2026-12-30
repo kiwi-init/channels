@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import { readWhen, type Schedule } from "@kiwi/core/schedules.ts"
+import { readWhen, type Schedule, scheduleText } from "@kiwi/core/schedules.ts"
 
 import { draftFrom, removeRenamed, type ScheduleDraft, scheduleMoved, settled, unsavedSchedule, whenOf } from "~/v2/schedule-drafts"
+import { scheduleNow, scheduleSeen, showing } from "~/v2/unsaved-sections"
 
 const schedule = (when: string, prompt: string, off?: true): Schedule => {
   const at = readWhen(when)
@@ -111,9 +112,9 @@ describe("the time zone is a part of its own", () => {
 })
 
 describe("after a new name the old schedule goes only when that is certain", () => {
-  const end = async (now: Schedule | null | undefined, sure: boolean, works = true) => {
+  const end = async (now: Schedule | null | undefined, mine: boolean, works = true, seen = true) => {
     let asked = 0
-    const how = await removeRenamed(nine, now, sure, async () => (asked++, works))
+    const how = await removeRenamed(nine, now, { mine, seen }, async () => (asked++, works))
     return { how, asked }
   }
 
@@ -130,7 +131,30 @@ describe("after a new name the old schedule goes only when that is certain", () 
 
   test("cancelled meanwhile: kept; signed out: nothing is said; removed by somebody: nothing to do", async () => {
     expect(await end(nine, false)).toEqual({ how: "kept", asked: 0 })
-    expect(await end(undefined, false)).toEqual({ how: "unknown", asked: 0 })
-    expect(await end(null, true)).toEqual({ how: "removed", asked: 0 })
+    expect(await end(undefined, false)).toEqual({ how: "nothing", asked: 0 })
+    expect(await end(null, true)).toEqual({ how: "nothing", asked: 0 })
+    expect(await end(null, false)).toEqual({ how: "nothing", asked: 0 })
+  })
+
+  test("the new one is not in the channel yet: kept", async () => {
+    expect(await end(nine, true, true, false)).toEqual({ how: "kept", asked: 0 })
+  })
+
+  test("the old one is looked at only where the new one is there too, with all that came before it", async () => {
+    const paused: Schedule = { ...nine, off: true }
+    const sent: Schedule = { ...schedule("weekends 09:00 tz=UTC", "sort the issues"), name: "second" }
+    const show = (...all: Schedule[]) => showing({ code: "kiwi", facts: all.map((s) => ({ key: `schedule.${s.name}`, value: scheduleText(s), by: "jow", at: 1 })) })
+    show(nine)
+    let seen: boolean | null = null
+    const waiting = scheduleSeen("kiwi", sent).then((yes) => (seen = yes))
+    show(paused)
+    await Promise.resolve()
+    expect(seen).toBeNull()
+    show(paused, sent)
+    expect(await waiting).toBe(true)
+    expect(scheduleNow("kiwi", "triage")?.off).toBe(true)
+    expect(await scheduleSeen("other", sent, 5)).toBe(false)
+    showing(null)
+    expect(await scheduleSeen("kiwi", sent, 5)).toBe(false)
   })
 })

@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from "react"
 import { memoryOf, type MemoryNote } from "@kiwi/core/memory.ts"
-import { type Schedule, schedulesOf } from "@kiwi/core/schedules.ts"
+import { readSchedule, type Schedule, schedulesOf, scheduleText } from "@kiwi/core/schedules.ts"
 
+import { store } from "~/live/value"
 import type { Channel } from "~/model"
 import type { ChannelTab } from "~/nav"
 import { caughtUp, type Draft, drafts, keeper, unsaved } from "~/v2/kept-words"
@@ -36,9 +37,32 @@ const schedulesIn = (facts: Channel["facts"]): Schedule[] => schedulesOf(new Map
 export const unsavedSchedules = (kept: ReadonlyMap<string, ScheduleDraft>, schedules: readonly Schedule[]): string[] =>
   [...kept].flatMap(([name, draft]) => (unsavedSchedule(draft, schedules.find((s) => s.name === name) ?? null) ? [name] : []))
 
-let open: { code: string; facts: Channel["facts"] } | null = null
+const open = store<{ code: string; facts: Channel["facts"] } | null>(null)
+export const showing = open.set
+const SEEN_MS = 5_000
 
-export const scheduleNow = (code: string, name: string): Schedule | null | undefined => (open?.code === code && open.facts ? (schedulesIn(open.facts).find((s) => s.name === name) ?? null) : undefined)
+export function scheduleNow(code: string, name: string): Schedule | null | undefined {
+  const now = open.get()
+  return now?.code === code && now.facts ? (schedulesIn(now.facts).find((s) => s.name === name) ?? null) : undefined
+}
+
+export function scheduleSeen(code: string, sent: Schedule, wait = SEEN_MS): Promise<boolean> {
+  const text = scheduleText(readSchedule(sent.name, scheduleText(sent)) ?? sent)
+  const there = () => {
+    const now = scheduleNow(code, sent.name)
+    return !!now && scheduleText(now) === text
+  }
+  if (there()) return Promise.resolve(true)
+  return new Promise((done) => {
+    const end = (seen: boolean) => {
+      stop()
+      clearTimeout(timer)
+      done(seen)
+    }
+    const stop = open.subscribe(() => there() && end(true))
+    const timer = setTimeout(() => end(false), wait)
+  })
+}
 
 function catchUpSchedules(code: string, schedules: readonly Schedule[]): void {
   for (const [name, draft] of scheduleDrafts.in(code)) {
@@ -60,10 +84,10 @@ export function useCatchUp(channel: Channel | null): void {
   const facts = channel?.facts
   const goal = channel?.goal ?? ""
   useEffect(() => {
-    open = code === undefined ? null : { code, facts }
+    showing(code === undefined ? null : { code, facts })
     if (code !== undefined && drafts.in(code).size) catchUp(code, notesOf(facts), goal)
     if (code !== undefined && scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
-    return () => void (open = null)
+    return () => showing(null)
   }, [code, facts, goal])
 }
 

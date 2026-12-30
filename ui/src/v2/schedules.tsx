@@ -31,6 +31,7 @@ import {
   NEW_SCHEDULE,
   type Repeat,
   removeRenamed,
+  type Renaming,
   repeatOf,
   type ScheduleDraft,
   scheduleDrafts,
@@ -39,7 +40,7 @@ import {
   unsavedSchedule,
   whenOf,
 } from "~/v2/schedule-drafts"
-import { scheduleNow, unsavedSchedules } from "~/v2/unsaved-sections"
+import { scheduleNow, scheduleSeen, unsavedSchedules } from "~/v2/unsaved-sections"
 import { dateFormat, useNow, weekdayName } from "~/kit/time"
 
 import { radioKeys } from "./radio-keys"
@@ -85,8 +86,8 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
     haptic("generic")
     return app.actions.setFact(code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s))
   }
-  const renamed = async (was: Schedule, name: string, sure: boolean) => {
-    const end = await removeRenamed(was, scheduleNow(code, was.name), sure, () => app.actions.clearFact(code, `${SCHEDULE_FACT}${was.name}`))
+  const renamed = async (was: Schedule, name: string, how: Renaming) => {
+    const end = await removeRenamed(was, scheduleNow(code, was.name), how, () => app.actions.clearFact(code, `${SCHEDULE_FACT}${was.name}`))
     if (end === "kept") announce(t("v2.sched.both", { name, was: was.name }), "error")
     if (end === "removed" && facts.has(`${RAN_FACT}${was.name}`)) void app.actions.clearFact(code, `${RAN_FACT}${was.name}`)
   }
@@ -106,7 +107,7 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
       taken={names.filter((n) => n !== name)}
       onClose={() => setEditing((now) => (now === name ? null : now))}
       onSave={save}
-      onRenamed={(was, to, sure) => void renamed(was, to, sure)}
+      onRenamed={(was, to, how) => void renamed(was, to, how)}
       {...(saved ? { onRemove: () => void remove(name) } : {})}
     />
   )
@@ -223,7 +224,7 @@ function ScheduleForm({
   taken: readonly string[]
   onClose: () => void
   onSave: (s: Schedule) => Promise<boolean>
-  onRenamed: (was: Schedule, name: string, sure: boolean) => void
+  onRenamed: (was: Schedule, name: string, how: Renaming) => void
   onRemove?: () => void
 }) {
   const [start] = useState(() => draftFrom(saved))
@@ -251,12 +252,15 @@ function ScheduleForm({
     const saving = {}
     scheduleDrafts.keep(code, at, { ...draft, saving })
     const off = (saved ?? base)?.off
-    const ok = await onSave({ name: slug, when, prompt: prompt.trim(), ...(off ? { off } : {}) })
+    const sent: Schedule = { name: slug, when, prompt: prompt.trim(), ...(off ? { off } : {}) }
+    const ok = await onSave(sent)
+    const was = ok && saved && saved.name !== slug ? saved : null
+    const seen = !was || (await scheduleSeen(code, sent))
     const left = scheduleDrafts.get(code, at)
     const mine = left?.saving === saving
     if (mine && ok) stop()
     if (mine && !ok) scheduleDrafts.keep(code, at, { name: left.name, prompt: left.prompt, timing: left.timing, base: left.base })
-    if (ok && saved && saved.name !== slug) onRenamed(saved, slug, mine)
+    if (was) onRenamed(was, slug, { mine, seen })
   }
   const now = useNow(60_000)
   const next = when ? nextRun(when, now) : null

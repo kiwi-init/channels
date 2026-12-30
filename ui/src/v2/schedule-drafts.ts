@@ -96,8 +96,12 @@ export function scheduleMoved(draft: ScheduleDraft, saved: Schedule | null): "ch
   return sameWords(from.prompt, saved.prompt) && clock(from.when) === clock(saved.when) ? null : "changed"
 }
 
-export async function removeRenamed(was: Schedule, now: Schedule | null | undefined, sure: boolean, remove: () => Promise<boolean>): Promise<"removed" | "kept" | "unknown"> {
-  if (now === null) return "removed"
-  if (!sure || !now || scheduleText(now) !== scheduleText(was)) return now || sure ? "kept" : "unknown"
-  return (await remove()) ? "removed" : "kept"
+export interface Renaming {
+  mine: boolean
+  seen: boolean
+}
+
+export async function removeRenamed(was: Schedule, now: Schedule | null | undefined, { mine, seen }: Renaming, remove: () => Promise<boolean>): Promise<"removed" | "kept" | "nothing"> {
+  if (mine && seen && now && scheduleText(now) === scheduleText(was)) return (await remove()) ? "removed" : "kept"
+  return now || (mine && now === undefined) ? "kept" : "nothing"
 }
