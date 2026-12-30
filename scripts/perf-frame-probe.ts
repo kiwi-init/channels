@@ -73,6 +73,12 @@ const hide = `document.getElementById("list").style.visibility = "hidden";`;
 const PLACES: PlaceCase[] = [
   { name: "a place shown after a delay", list: "", pressed: later(`document.getElementById("list").innerHTML = ${JSON.stringify(article)};`), atLeast: SHOW_AT },
   { name: "a place whose list is still held back", list: article, pressed: `document.getElementById("list").setAttribute("data-unfinished", ""); ${hide} ${later(show)}`, atLeast: SHOW_AT },
+  {
+    name: "a place scrolled out of its own list",
+    list: `<div id="box" style="height:100px;overflow:auto"><div style="height:300px"></div>${article}</div>`,
+    pressed: later(`document.getElementById("box").scrollTop = 1000;`),
+    atLeast: SHOW_AT,
+  },
   { name: "a place shown for one frame, then hidden", list: article, pressed: `requestAnimationFrame(() => requestAnimationFrame(() => { ${hide} })); ${later(show)}`, atLeast: SHOW_AT },
 ];
 

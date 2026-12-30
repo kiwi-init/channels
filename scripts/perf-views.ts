@@ -12,30 +12,55 @@ export interface Marker {
 
 export const PLACE_BUTTONS = ".v2-rail button, .spec-links button";
 
-type OnScreen = (selector: string, marker: Marker) => boolean;
+type Settled = (selector: string, marker: Marker, deadline: number) => Promise<boolean>;
 
-function onScreenInPage(): void {
-  const onScreen: OnScreen = (selector, { text, times }) =>
-    [...document.querySelectorAll<HTMLElement>(selector)].some((el) => {
-      if ((el.textContent ?? "").split(text).length <= times) return false;
-      if (el.closest("[data-unfinished]")) return false;
-      if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
-    });
-  Reflect.set(window, "__onScreen", onScreen);
+function settledInPage(): void {
+  const inView = (el: HTMLElement): boolean => {
+    let { top, bottom, left, right } = el.getBoundingClientRect();
+    if (right <= left || bottom <= top) return false;
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      if (getComputedStyle(up).overflow === "visible") continue;
+      const clip = up.getBoundingClientRect();
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    return Math.min(bottom, innerHeight) > Math.max(top, 0) && Math.min(right, innerWidth) > Math.max(left, 0);
+  };
+  const onScreen = (selector: string, { text, times }: Marker): boolean =>
+    [...document.querySelectorAll<HTMLElement>(selector)].some(
+      (el) =>
+        (el.textContent ?? "").split(text).length > times &&
+        !el.closest("[data-unfinished]") &&
+        el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) &&
+        inView(el),
+    );
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const settled: Settled = async (selector, marker, deadline) => {
+    while (performance.now() < deadline) {
+      await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+      if (!onScreen(selector, marker)) continue;
+      await frame();
+      await frame();
+      if (onScreen(selector, marker)) return true;
+    }
+    return false;
+  };
+  Reflect.set(window, "__settled", settled);
 }
 
 export async function watchScreen(context: BrowserContext): Promise<void> {
-  await context.addInitScript(onScreenInPage);
+  await context.addInitScript(settledInPage);
 }
 
 export async function onScreen(page: Page, selector: string, text: string, timeout: number): Promise<void> {
-  await page.waitForFunction(
-    ({ selector, text }) => (window as unknown as { __onScreen: (s: string, m: { text: string; times: number }) => boolean }).__onScreen(selector, { text, times: 1 }),
-    { selector, text },
-    { timeout, polling: "raf" },
-  );
+  const there = await page.evaluate(({ selector, text, timeout }) => (window as unknown as { __settled: Settled }).__settled(selector, { text, times: 1 }, performance.now() + timeout), {
+    selector,
+    text,
+    timeout,
+  });
+  if (!there) throw new Error(`"${text}" was not on screen in ${selector} within ${timeout} ms`);
 }
 
 export async function openTimed(page: Page, { button, shows }: Place, marker: Marker): Promise<{ ms: number; startMs: number; endMs: number }> {
@@ -44,22 +69,14 @@ export async function openTimed(page: Page, { button, shows }: Place, marker: Ma
       const flat = (s: string) => s.replace(/\s+/g, "");
       const pressed = [...document.querySelectorAll<HTMLElement>(buttons)].find((b) => flat(b.textContent ?? "").startsWith(flat(button)));
       if (!pressed) throw new Error(`no ${button} to press`);
-      const shown = () => (window as unknown as { __onScreen: (s: string, m: typeof marker) => boolean }).__onScreen(shows, marker);
-      const frame = () => new Promise((r) => requestAnimationFrame(r));
       const t0 = performance.now();
       pressed.click();
-      const deadline = t0 + 15000;
-      while (performance.now() < deadline) {
-        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-        if (!shown()) continue;
-        await frame();
-        await frame();
-        if (!shown()) continue;
-        const t1 = performance.now();
-        return { ms: Math.round(t1 - t0), startMs: t0, endMs: t1 };
+      if (!(await (window as unknown as { __settled: Settled }).__settled(shows, marker, t0 + 15000))) {
+        const main = (document.querySelector<HTMLElement>(".v2-main")?.innerText ?? "").replace(/\n+/g, " / ").slice(0, 1200);
+        throw new Error(`${button} opened without "${marker.text}" ${marker.times} time(s) on screen in ${shows}; the page shows: ${main}`);
       }
-      const main = (document.querySelector<HTMLElement>(".v2-main")?.innerText ?? "").replace(/\n+/g, " / ").slice(0, 1200);
-      throw new Error(`${button} opened without "${marker.text}" ${marker.times} time(s) on screen in ${shows}; the page shows: ${main}`);
+      const t1 = performance.now();
+      return { ms: Math.round(t1 - t0), startMs: t0, endMs: t1 };
     },
     { button, shows, marker, buttons: PLACE_BUTTONS },
   );
