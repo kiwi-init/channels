@@ -1,5 +1,5 @@
 import type { Pending } from "~/live/map"
-import type { Owner, TextShelf } from "~/live/unsent-shelf"
+import { entriesUnder, type Owner, type TextShelf } from "~/live/unsent-shelf"
 
 const GONE = "kiwi:unsent:gone:"
 const OUT = "kiwi:unsent:out:"
@@ -96,7 +96,7 @@ export class Marks {
   }
 
   private exits(): Exit[] {
-    return this.under(OUT)
+    return entriesUnder(this.on, OUT)
       .map((key) => this.read(key))
       .filter(isExit)
   }
@@ -122,18 +122,12 @@ export class Marks {
     }
   }
 
-  private under(prefix: string): string[] {
-    const on = this.on
-    if (!on) return []
-    return Array.from({ length: on.length }, (_, i) => on.key(i)).filter((key): key is string => !!key?.startsWith(prefix))
-  }
-
   private tidy(): void {
     try {
       const now = Date.now()
       const isOld = (value: unknown): boolean => isMark(value) && now - value.at > MARK_MS
-      for (const key of this.under(GONE)) if (isOld(this.read(key))) this.on?.removeItem(key)
-      for (const key of this.under(OUT)) {
+      for (const key of entriesUnder(this.on, GONE)) if (isOld(this.read(key))) this.on?.removeItem(key)
+      for (const key of entriesUnder(this.on, OUT)) {
         const value = this.read(key)
         if (!isExit(value) || isOld(value) || value.at > now) this.on?.removeItem(key)
       }

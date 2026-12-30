@@ -25,7 +25,7 @@ let byOwner = new Map<Owner, Pending[]>()
 let boxed: { owner: Owner; row: Pending }[] = []
 let stored = new Set<string>()
 let inNote = new Set<string>()
-let notedOnDisk = new Set<string>()
+let heldBack = new Set<string>()
 let loans = new Map<string, Loan>()
 let atBox = new Set<string>()
 let toldUnmarked = false
@@ -46,17 +46,11 @@ const fromDisk = (p: Pending, isOpen: boolean): Pending => {
 
 export const owedAgain = (p: Pending): boolean => p.failed !== undefined || !!p.resend
 
-function saveNotes(): boolean {
-  const saved = kept.notes.save()
-  if (saved) notedOnDisk = new Set(kept.notes.keys())
-  return saved
-}
-
 function dropNote(key: string): void {
   inNote.delete(key)
   loans.get(key)?.gone()
   loans.delete(key)
-  if (kept.notes.delete(key)) saveNotes()
+  kept.notes.delete(key)
 }
 
 async function load(): Promise<void> {
@@ -108,7 +102,7 @@ function start(): Promise<void> {
   boxed = []
   stored = new Set()
   inNote = new Set()
-  notedOnDisk = new Set(kept.notes.keys())
+  heldBack = new Set()
   loans = new Map()
   atBox = new Set()
   toldUnmarked = false
@@ -149,27 +143,30 @@ const holds = (owner: Owner, id: string): boolean => unsentIn(owner).some((p) =>
 
 function note(key: string, row: Pending, isNew: boolean): boolean {
   const { shelf, notes } = kept
-  notes.set(key, shelf ? withoutImages(row) : row)
-  const noted = saveNotes()
+  const noted = notes.keep(key, shelf ? withoutImages(row) : row)
   if (noted && (!shelf || (!row.images?.length && !row.lostImages))) inNote.add(key)
   else inNote.delete(key)
   if (!noted && isNew && row.box) loans.set(key, drafts.lend(row.box.key))
   return noted
 }
 
-const isOnDisk = (key: string): boolean => stored.has(key) || busy.has(key) || notedOnDisk.has(key)
+const isOnDisk = (key: string): boolean => stored.has(key) || busy.has(key) || kept.notes.isSaved(key)
 
 function write(owner: Owner, change: Pending, keep: boolean, isNew = false, signal?: AbortSignal): void {
-  if (keep && isOver(owner, change.at)) return
   const { shelf, marks } = kept
   const row = marks.stamped(change)
   const key = keyOf(owner, row.id)
+  const isHeld = (): boolean => {
+    if (!isOver(owner, row.at)) return false
+    heldBack.add(key)
+    return true
+  }
   const isStopped = (): boolean => {
     const standing = marks.of(owner, row)
     if (standing === "gone") letGo(owner, row.id)
     return standing === "gone" || standing === "leaving"
   }
-  if (keep && isStopped()) return
+  if (keep && (isHeld() || isStopped())) return
   if (!keep && isOnDisk(key) && !marks.mark(row.id)) tellUnmarked()
   if (!keep) atBox.delete(key)
   else if (atBox.has(key)) return
@@ -181,7 +178,7 @@ function write(owner: Owner, change: Pending, keep: boolean, isNew = false, sign
     }
     const box = stored.has(key) ? undefined : row.box
     if (box) await attached.settled()
-    if (signal?.aborted || (keep && (isOver(owner, row.at) || isStopped()))) return false
+    if (signal?.aborted || (keep && (isHeld() || isStopped()))) return false
     if (!keep && !stored.has(key)) dropNote(key)
     if (keep) {
       await shelf.put(owner, row, box, signal)
@@ -321,8 +318,9 @@ export function leaveUnsent(): () => void {
   const undo = holdExit()
   return () => {
     undo()
-    stored.clear()
-    for (const [one, list] of byOwner) for (const p of recorded(list)) write(one, p, true)
+    const waited = heldBack
+    heldBack = new Set()
+    for (const [one, list] of byOwner) for (const p of recorded(list)) if (waited.has(keyOf(one, p.id))) write(one, p, true)
   }
 }
 

@@ -136,6 +136,8 @@ const textOn = (text: Map<string, string>, isFull: (key: string) => boolean = ()
 })
 
 const GONE = "kiwi:unsent:gone:"
+const NOTE = "kiwi:unsent:note:"
+const notesIn = (text: Map<string, string>): object => Object.fromEntries([...text].filter(([k]) => k.startsWith(NOTE)).map(([k, v]) => [k.slice(NOTE.length), JSON.parse(v)]))
 const markedElsewhere = (text: Map<string, string>, id: string, mark = "elsewhere") => text.set(GONE + id, JSON.stringify({ id: mark, at: Date.now() }))
 
 function disk() {
@@ -169,7 +171,7 @@ function disk() {
       }
     },
   }
-  const noted = (): object => JSON.parse(text.get("kiwi:unsent:notes") ?? "{}") as object
+  const noted = () => notesIn(text)
   return { rows, steps, state, shelf, notes, text, noted, open: () => restoreUnsent(shelf, notes) }
 }
 
@@ -233,7 +235,8 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
     expect(drafts.get(box)).toBeUndefined()
     await openUnsent(member("room-a"))
     expect(drafts.get(box)).toBe("see the board")
-    expect(JSON.parse(text.get("kiwi:unsent:notes") ?? "")).not.toContainKey(`${seat("room-a")}\np2`)
+    expect(notesIn(text)).not.toContainKey(`${seat("room-a")}\np2`)
+    expect(text.has("kiwi:unsent:notes")).toBe(false)
   })
 
   test("a new draft with the same words stays, whatever goes out", async () => {
@@ -334,7 +337,7 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       await open()
       await settle()
       expect(texts("room-a")).toEqual([])
-      expect([rows.size, text.get("kiwi:unsent:notes")]).toEqual([0, "{}"])
+      expect([rows.size, notesIn(text), text.has("kiwi:unsent:notes")]).toEqual([0, {}, false])
     })
 
     test("one whose record is simply missing stays and is written again", async () => {
@@ -405,6 +408,8 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       markedElsewhere(text, "p1")
       rows.delete(key)
       stay()
+      expect(stoppedBy(me, "p1", true)).toBe("that message is gone")
+      fails("offline")
       await settle()
       expect(texts("room-a")).toEqual(["mine"])
       expect(rows.has(key)).toBe(false)
@@ -441,6 +446,56 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       text.delete("kiwi:unsent:out:x")
       expect(stoppedBy(me, "p1")).toBeNull()
       expect(texts("room-a")).toEqual(["ship it", "typed since"])
+    })
+
+    test("without a database: a sign-out that fails, and any other write here, leaves what another window noted since", async () => {
+      const text = new Map<string, string>()
+      const notes = textOn(text)
+      await restoreUnsent(null, notes)
+      changeUnsent(me, () => [pending(1, "ship it")])
+      text.set(`${NOTE}${me}\np9`, JSON.stringify(pending(9, "from the second window")))
+      const stay = leaveUnsent()
+      fails("offline")
+      stay()
+      changeUnsent(me, (list) => [...list, pending(2, "one more")])
+      await returnUnsent(me, "p2", "taken back")
+      await restoreUnsent(null, notes)
+      expect(texts("room-a").toSorted()).toEqual(["from the second window", "ship it"])
+      expect(unsentIn(me).find((p) => p.id === "p1")).toMatchObject({ failed: "offline" })
+    })
+
+    test("a sign-out clears the notes of every window, and a failed one writes only what it had held back", async () => {
+      const { rows, text, steps } = await shared()
+      changeUnsent(me, (list) => [...list, pending(2, "changed meanwhile")])
+      await settle()
+      steps.length = 0
+      const stay = leaveUnsent()
+      changeUnsent(me, (list) => list.map((p) => (p.id === "p2" ? { ...p, failed: "offline" } : p)))
+      stay()
+      await settle()
+      expect(steps).toEqual(["put p2"])
+      text.set(`${NOTE}${me}\np9`, JSON.stringify(pending(9, "from the second window")))
+      await forgetUnsent()
+      await settle()
+      expect([rows.size, notesIn(text)]).toEqual([0, {}])
+    })
+
+    test("the notes of before, all in one value, are taken over once; what doesn't fit stays there until it is gone", async () => {
+      const { text, state, open } = disk()
+      const together = () => Object.keys(JSON.parse(text.get("kiwi:unsent:notes") ?? "{}") as object)
+      text.set("kiwi:unsent:notes", JSON.stringify({ [key]: pending(1, "ship it"), [`${me}\np2`]: pending(2, "and this") }))
+      state.refuses = true
+      state.full = true
+      await open()
+      await settle()
+      expect(texts("room-a").toSorted()).toEqual(["and this", "ship it"])
+      expect(together()).toHaveLength(2)
+      state.full = false
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("returned")
+      expect(together()).toEqual([`${me}\np2`])
+      await open()
+      expect(texts("room-a")).toEqual(["and this"])
+      expect([text.has("kiwi:unsent:notes"), Object.keys(notesIn(text))]).toEqual([false, [`${me}\np2`]])
     })
 
     test("once the sign-out has happened, the other window lets go of it too, and who joins again writes", async () => {
@@ -732,7 +787,7 @@ describe("every way out clears what was waiting (#3603)", () => {
     steps.length = 0
     await open()
     expect(steps).toEqual(["clear"])
-    expect([rows.size, text.get("kiwi:unsent:exits"), text.get("kiwi:unsent:notes")]).toEqual([0, "{}", "{}"])
+    expect([rows.size, text.get("kiwi:unsent:exits"), notesIn(text)]).toEqual([0, "{}", {}])
   })
 
   test("nothing is cleared before the sign-out has happened, the old store neither; then all of it is", async () => {
@@ -789,11 +844,11 @@ describe("every way out clears what was waiting (#3603)", () => {
       ["kiwi:unsent:notes", JSON.stringify({ [`${seat("room-a")}\np1`]: pending(1, "for maya", "offline") })],
     ])
     const was = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
-    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => text.get(k) ?? null, setItem: (k: string, v: string) => void text.set(k, v) } })
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: textOn(text) })
     const path = `${import.meta.dir}/unsent-exit.ts?started`
     const started = (await import(path)) as typeof import("~/live/unsent-exit")
     expect(await started.exitsFinished).toBe(true)
-    expect([text.get("kiwi:unsent:exits"), text.get("kiwi:unsent:notes")]).toEqual(["{}", "{}"])
+    expect([text.get("kiwi:unsent:exits"), notesIn(text), text.has("kiwi:unsent:notes")]).toEqual(["{}", {}, false])
     if (was) Object.defineProperty(globalThis, "localStorage", was)
     else Reflect.deleteProperty(globalThis, "localStorage")
   })

@@ -29,6 +29,7 @@ const member = { code: "kiwi", identity: { name: "jow", pk: "pk-jow" }, access: 
 const state = fold([], roster, NOW)
 const me = ownerOf("room", "pk-jow")
 const ROWS = "kiwi:unsent:notes"
+const notes = () => [...kept].filter(([k]) => k.startsWith("kiwi:unsent:note:")).map(([, v]) => v)
 
 type Answer = (body: string, opts: SendOptions) => Promise<number>
 
@@ -79,7 +80,15 @@ const GLOBALS = ["window", "document", "localStorage", "IS_REACT_ACT_ENVIRONMENT
 const saved = GLOBALS.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
 const spies: { mockRestore: () => void }[] = []
 const kept = new Map<string, string>()
-const storage = { length: 0, key: () => null, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }
+const storage = {
+  get length() {
+    return kept.size
+  },
+  key: (i: number) => [...kept.keys()][i] ?? null,
+  getItem: (k: string) => kept.get(k) ?? null,
+  setItem: (k: string, v: string) => void kept.set(k, v),
+  removeItem: (k: string) => void kept.delete(k),
+}
 let root: Root | null = null
 
 const set = (name: (typeof GLOBALS)[number], value: unknown) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
@@ -228,7 +237,7 @@ describe("a message cut short by a quit, reopened late (#3659)", () => {
     expect(unsentIn(me)).toHaveLength(1)
     await ch.arrived({ v: 1, id: "a", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW - 61 * 60_000, rts: NOW - 61 * 60_000 } as Wire)
     expect(unsentIn(me)).toEqual([])
-    expect(kept.get(ROWS)).toBe("{}")
+    expect([kept.has(ROWS), notes()]).toEqual([false, []])
     expect(ch.tried).toEqual([])
   })
 
@@ -495,9 +504,9 @@ describe("one message, one record (#3603)", () => {
     await ch.live()
     await ch.say("see the board", { images: [image], box: { key: "k" } })
     expect(ch.tried.length).toBe(0)
-    expect(kept.get("kiwi:unsent:notes")).toContain("see the board")
+    expect(notes()).toEqual([expect.stringContaining("see the board")])
     await saved()
-    expect(kept.get("kiwi:unsent:notes")).toBe("{}")
+    expect(notes()).toEqual([])
     expect(ch.tried).toMatchObject([{ body: "see the board", imgs: 1 }])
     await saved()
     expect(steps).toEqual(["put", "drop"])
@@ -529,13 +538,13 @@ describe("one message, one record (#3603)", () => {
     await ch.say("ship it")
     await saved()
     expect(ch.tried.length).toBeGreaterThan(0)
-    expect(kept.get("kiwi:unsent:notes")).toContain("ship it")
+    expect(notes()).toEqual([expect.stringContaining("ship it")])
     ch.answers(ch.land)
     await ch.retry()
     await saved()
     await saved()
     expect(new Set(ch.tried.map((x) => x.id)).size).toBe(1)
-    expect(kept.get("kiwi:unsent:notes")).toBe("{}")
+    expect(notes()).toEqual([])
   })
 
   test("taken away during the send, a refusal never puts it back into the box", async () => {
@@ -793,7 +802,7 @@ describe("one message, one record (#3603)", () => {
       const refuses = () => {
         throw new Error("QuotaExceededError")
       }
-      await restoreUnsent(shelf, { ...storage, setItem: refuses })
+      await restoreUnsent(shelf, { ...storage, length: 0, setItem: refuses })
       drafts.delete(box)
       attached.delete(box)
       takeReturned(box)

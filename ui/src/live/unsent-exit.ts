@@ -1,11 +1,12 @@
 import { EVERYONE, Marks } from "~/live/unsent-marks"
+import { Notes } from "~/live/unsent-notes"
 import { isOldRow, openShelf, placeOf, rowIn, storage, TextMap, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 
 interface Kept {
   shelf: RecordShelf | null
   text: TextShelf | null
   old: TextMap
-  notes: TextMap
+  notes: Notes
   exits: TextMap
   left: Map<string, number>
   marks: Marks
@@ -14,7 +15,7 @@ interface Kept {
 const open = (shelf: RecordShelf | null, text: TextShelf | null): Kept => {
   const exits = new TextMap(text, "kiwi:unsent:exits")
   const left = new Map([...exits].flatMap(([who, at]): [string, number][] => (typeof at === "number" ? [[who, at]] : [])))
-  return { shelf, text, old: new TextMap(text, "kiwi:unsent"), notes: new TextMap(text, "kiwi:unsent:notes"), exits, left, marks: new Marks(text, shelf !== null) }
+  return { shelf, text, old: new TextMap(text, "kiwi:unsent"), notes: new Notes(text), exits, left, marks: new Marks(text, shelf !== null) }
 }
 
 export let kept = open(openShelf(), storage())
@@ -58,17 +59,16 @@ export async function finishExits(): Promise<boolean> {
   const asked = [...exits].flatMap(([who, at]): [string, number][] => (typeof at === "number" ? [[who, at]] : []))
   if (!asked.length) return true
   const isAsked = (owner: string, at: number): boolean => asked.some(([who, until]) => (who === EVERYONE || who === owner) && at <= until)
-  const over = [...notes].flatMap(([key, value]) => {
-    const place = placeOf(key)
-    return place && isAsked(place.owner, rowIn(value)?.at ?? 0) ? [key] : []
-  })
   try {
     await shelf?.clear(isAsked)
   } catch {
     // The database refused: the exit note stays, and the next start tries again.
     return false
   }
-  for (const key of over) notes.delete(key)
+  notes.dropWhere((key, value) => {
+    const place = placeOf(key)
+    return !!place && isAsked(place.owner, rowIn(value)?.at ?? 0)
+  })
   for (const [who, at] of asked)
     for (const room of who === EVERYONE ? [...old.keys()] : [who.split("\n")[0] ?? ""]) {
       const rows = old.get(room)
@@ -76,7 +76,7 @@ export async function finishExits(): Promise<boolean> {
       if (later.length) old.set(room, later)
       else old.delete(room)
     }
-  const cleared = text === null || (notes.save() && old.save())
+  const cleared = text === null || old.save()
   if (!cleared) return false
   for (const [who, at] of asked) if (exits.get(who) === at) exits.delete(who)
   exits.save()

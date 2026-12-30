@@ -135,6 +135,8 @@ export class TextMap extends Map<string, unknown> {
   }
 }
 
+export const entriesUnder = (on: TextShelf | null, prefix: string): string[] => Array.from({ length: on?.length ?? 0 }, (_, i) => on?.key(i)).filter((key): key is string => !!key?.startsWith(prefix))
+
 export function storage(): Storage | null {
   try {
     return localStorage
