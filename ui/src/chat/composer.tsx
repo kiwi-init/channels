@@ -15,6 +15,7 @@ import { STASH_SHOT, stashText, useStash } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { tr } from "~/i18n/rich"
 import { cx } from "~/kit/bits"
+import { onTouch } from "~/kit/touch"
 import { Icon } from "~/kit/icons"
 import { openMenu } from "~/kit/menu-open"
 import type { Channel, Upload, Where } from "~/model"
@@ -122,7 +123,7 @@ function ComposerIn({ channel, where, placeholder, inThread, doc, deck }: Compos
   }, [text])
 
   useEffect(() => {
-    if (quoting || inThread !== undefined) area.current?.focus()
+    if (quoting || (inThread !== undefined && !onTouch())) area.current?.focus()
   }, [quoting, inThread])
 
   useEffect(() => {
