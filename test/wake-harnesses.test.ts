@@ -24,7 +24,7 @@ describe("waking an agent in its own session, by harness, and when the daemon st
     const prior = { home: process.env.HOME, path: process.env.PATH };
     rmSync(join(bin, "codex"));
     process.env.HOME = fakeHome;
-    process.env.PATH = "/usr/bin:/bin";
+    process.env.PATH = join(fakeHome, "no-programs");
     try {
       await w.ownerCh.send("found through the fallback", { to: ["claude"] });
       await until("a wake from the fallback directory", () => calls().length === before + 1);
