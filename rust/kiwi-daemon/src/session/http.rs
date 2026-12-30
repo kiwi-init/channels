@@ -150,6 +150,12 @@ pub async fn until_silent<T>(work: impl Future<Output = T>) -> Option<T> {
     }
 }
 
+pub(super) async fn pass_silence_on() {
+    if SILENT.try_with(|silent| silent.notify_one()).is_ok() {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// Send one request and read the whole answer, within `timeout`.
 pub async fn request(
     url: &str,
@@ -173,9 +179,7 @@ pub async fn request(
         Ok(Ok(r)) => Ok(r),
         Ok(Err((why, broken))) => Err(fail(why, broken)),
         Err(_) => {
-            if SILENT.try_with(|silent| silent.notify_one()).is_ok() {
-                std::future::pending::<()>().await;
-            }
+            pass_silence_on().await;
             Err(fail(format!("no answer in {}s", timeout.as_secs()), false))
         }
     }

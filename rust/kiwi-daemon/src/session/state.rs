@@ -7,6 +7,7 @@ use super::behind::{Behind, Handed, Older, Range};
 use super::cache::Change;
 use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
+use super::http;
 use super::receive::Reader;
 use super::relay_api::Refusal;
 use super::rows::{self, Pool, Row};
@@ -474,9 +475,7 @@ impl Session {
         &mut self,
         base: i64,
         now: i64,
-        turn: Option<&Turn>,
     ) -> Result<Option<(Vec<Message>, i64)>, Refusal> {
-        let heard = || turn.into_iter().for_each(Turn::heard);
         if self.not_whole == Some(base) {
             return Ok(None);
         }
@@ -484,8 +483,7 @@ impl Session {
             self.not_whole = Some(base);
             return Ok(None);
         }
-        heard();
-        let page = history::history_heard(&mut self.access, 0, now, heard).await?;
+        let page = history::history(&mut self.access, 0, now).await?;
         self.head = Some(page.head);
         let messages = self.read_page(&page);
         if !page.whole() {
@@ -539,10 +537,10 @@ impl Session {
             && self.not_whole != Some(base.map_or(0, |b| b.n))
     }
 
-    async fn replay_whole(&mut self, store: &Store, now: i64, turn: Option<&Turn>) -> End {
+    async fn replay_whole(&mut self, store: &Store, now: i64) -> End {
         let store = &store.written_by(&self.access.id, self.history, self.keys.as_deref());
         let based = self.base.as_ref().map_or(0, |b| b.n);
-        let (whole, head) = match self.whole_log(based, now, turn).await {
+        let (whole, head) = match self.whole_log(based, now).await {
             Ok(Some(whole)) => whole,
             Err(e) if e.stops_everybody() => return End::Failed,
             Ok(None) | Err(_) => return End::OnlyMine,
@@ -605,8 +603,12 @@ impl Session {
         if late && when_late == WhenLate::GoesOn {
             return Ok(None);
         }
-        let end = self.replay_whole(store, now, turn.as_ref()).await;
-        Ok(pool.turns.end(turn, end))
+        let end = http::until_silent(self.replay_whole(store, now)).await;
+        let turn = pool.turns.end(turn, end.unwrap_or(End::Failed));
+        if end.is_none() {
+            http::pass_silence_on().await;
+        }
+        Ok(turn)
     }
 
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
@@ -656,7 +658,7 @@ impl Session {
             };
             let whole = match &offered {
                 Some(o) if older_rules(o.rules) || covers_sealed(o) => {
-                    self.whole_log(o.n, now, None).await.ok().flatten()
+                    self.whole_log(o.n, now).await.ok().flatten()
                 }
                 _ => None,
             };
@@ -1504,7 +1506,7 @@ pub(crate) mod tests {
     async fn sessions_with_an_older_base_do_not_queue_for_a_relay_that_is_gone() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
-        let (relay, asked, server) = stand_in(Some("")).await;
+        let (relay, asked, server) = stand_in(Some((0, ""))).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
         keep_older_base(&store);
@@ -1532,7 +1534,7 @@ pub(crate) mod tests {
     }
 
     async fn stand_in(
-        answer: Option<&'static str>,
+        answer: Option<(u64, &'static str)>,
     ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let relay = format!("http://{}", l.local_addr().unwrap());
@@ -1545,7 +1547,8 @@ pub(crate) mod tests {
                 let n = s.read(&mut buf).await.unwrap_or(0);
                 let line = String::from_utf8_lossy(&buf[..n]).into_owned();
                 heard.lock().unwrap().push(line);
-                if let Some(answer) = answer {
+                if let Some((after, answer)) = answer {
+                    tokio::time::sleep(Duration::from_secs(after)).await;
                     let _ = s.write_all(answer.as_bytes()).await;
                 } else {
                     open.push(s);
@@ -1556,73 +1559,91 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_silent_relay_costs_everybody_one_wait_and_one_download() {
+    async fn a_silent_relay_costs_everybody_one_wait_at_most() {
         let id = kiwi_proto::Identity::generate("wren");
         let key = kiwi_proto::crypto::new_channel_key();
         let (relay, asked, server) = stand_in(None).await;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
         keep_older_base(&store);
-        let mut crew = crew(&id, &key, relay, dir.path());
+        let from_start = || {
+            let asked = std::mem::take(&mut *asked.lock().unwrap());
+            asked.iter().filter(|a| a.contains("since=0&")).count()
+        };
+
+        let mut single = crew(&id, &key, relay.clone(), dir.path());
         let began = tokio::time::Instant::now();
-        let looks = crew.iter_mut().enumerate().map(|(i, s)| {
-            let store = &store;
-            async move {
-                let (starts, when_late) = match i {
-                    3 => (1, WhenLate::Downloads),
-                    4 => (28, WhenLate::Downloads),
-                    _ => (0, WhenLate::GoesOn),
-                };
-                tokio::time::sleep(Duration::from_secs(starts)).await;
-                let look = s.renew(store, 5_000, when_late);
-                let end = crate::session::http::until_silent(look).await;
-                let holds_a_turn = end.map(|got| got.unwrap().is_some());
-                (holds_a_turn, began.elapsed().as_secs())
-            }
-        });
-        let ends = futures_util::future::join_all(looks).await;
-        let went_on = |at| (Some(false), at);
-        let cut_off = (None, 30);
-        assert_eq!(
-            ends,
-            [cut_off, went_on(5), went_on(5), went_on(6), went_on(30)]
+        let _ = single[0].state(&store, 5_000).await;
+        let alone = began.elapsed().as_secs();
+        assert_eq!(from_start(), 1);
+
+        let mut crew = crew(&id, &key, relay, dir.path());
+        let [first, wakes, wakes_too, writes, comes_late] = &mut crew[..] else {
+            panic!("a crew of five");
+        };
+        let began = tokio::time::Instant::now();
+        let wake = async |s: &mut Session| {
+            let look = s.renew(&store, 5_000, WhenLate::GoesOn);
+            let renewed = http::until_silent(look).await;
+            (renewed.is_some(), began.elapsed().as_secs())
+        };
+        let write = async |s: &mut Session, starts: u64| {
+            tokio::time::sleep(Duration::from_secs(starts)).await;
+            let _ = s.state(&store, 5_000).await;
+            began.elapsed().as_secs() - starts
+        };
+        let ends = tokio::join!(
+            wake(first),
+            wake(wakes),
+            wake(wakes_too),
+            write(writes, 1),
+            write(comes_late, 28),
         );
-        assert_eq!(asked.lock().unwrap().len(), 1);
+        let (cut_off, went_on) = ((false, 30), (true, 5));
+        let without_its_own = alone - 30;
+        let wrote = (alone + 5, without_its_own + 2);
+        assert_eq!(ends, (cut_off, went_on, went_on, wrote.0, wrote.1));
+        assert_eq!(from_start(), 2);
         server.abort();
     }
 
     #[tokio::test]
     async fn a_removed_seat_that_goes_first_holds_nobody_back() {
-        let id = kiwi_proto::Identity::generate("wren");
-        let key = kiwi_proto::crypto::new_channel_key();
-        let envs = (1..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let members = json!([record(&id, &key, &id)]);
-        let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
         let refusal = "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
                        content-length: 42\r\nconnection: close\r\n\r\n\
                        {\"error\":\"not a member\",\"tag\":\"NotMember\"}";
-        let (refuses, refused, refusing) = stand_in(Some(refusal)).await;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
-        keep_older_base(&store);
-        let mut crew = crew(&id, &key, relay, dir.path());
-        crew[0].access.relay = refuses;
-        let looks = crew
-            .iter_mut()
-            .map(|s| s.renew(&store, 5_000, WhenLate::Downloads));
-        let looks = looks.map(|look| async { look.await.map(drop) });
-        for look in futures_util::future::join_all(looks).await {
-            assert!(look.is_ok());
+        for after in [0, 7] {
+            let id = kiwi_proto::Identity::generate("wren");
+            let key = kiwi_proto::crypto::new_channel_key();
+            let envs = (1..=6).map(|s| envelope(&id, &key, s, &format!("hi {s}")));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let members = json!([record(&id, &key, &id)]);
+            let (relay, server) = relay_counting(envs.collect(), members, asked.clone()).await;
+            let (refuses, refused, refusing) = stand_in(Some((after, refusal))).await;
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("kiwi.db")).unwrap();
+            keep_older_base(&store);
+            let mut crew = crew(&id, &key, relay, dir.path());
+            crew[0].access.relay = refuses;
+            let began = tokio::time::Instant::now();
+            let looks = crew.iter_mut().take(if after == 0 { 5 } else { 2 });
+            let looks = looks.map(|s| async {
+                let turn = s.renew(&store, 5_000, WhenLate::Downloads).await;
+                assert!(turn.is_ok());
+                drop(turn);
+                (s.base.is_none(), began.elapsed().as_secs())
+            });
+            let ends = futures_util::future::join_all(looks).await;
+            assert_eq!(refused.lock().unwrap().len(), 1);
+            let (first, others) = ends.split_first().unwrap();
+            assert!(!first.0);
+            assert!(others.iter().all(|(renewed, took)| *renewed && *took < 7));
+            let asked = asked.lock().unwrap();
+            let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
+            assert_eq!(from_start, 2);
+            server.abort();
+            refusing.abort();
         }
-        assert_eq!(refused.lock().unwrap().len(), 1);
-        let renewed: Vec<bool> = crew.iter().map(|s| s.base.is_none()).collect();
-        assert_eq!(renewed, [false, true, true, true, true]);
-        let asked = asked.lock().unwrap();
-        let from_start = asked.iter().filter(|a| a.contains("since=0&")).count();
-        assert_eq!(from_start, 2);
-        server.abort();
-        refusing.abort();
     }
 
     #[tokio::test]
@@ -1642,12 +1663,6 @@ pub(crate) mod tests {
         let Place::First { turn, .. } = place else {
             panic!("somebody else is first");
         };
-        let long = async {
-            loop {
-                turn.heard();
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        };
         let [reads, writes, later, ..] = &mut crew[..] else {
             panic!("a crew of five");
         };
@@ -1655,7 +1670,7 @@ pub(crate) mod tests {
             let asked = asked.lock().unwrap();
             asked.iter().filter(|a| a.contains("since=0&")).count()
         };
-        let looks = async {
+        {
             let began = tokio::time::Instant::now();
             assert!(reads.state_to_read(&store, 5_000).await.is_ok());
             assert!(reads.state_to_read(&store, 5_000).await.is_ok());
@@ -1674,11 +1689,8 @@ pub(crate) mod tests {
             let read = later.state_to_read(&store, 5_000).await.unwrap();
             assert_eq!(read.messages.len(), 6);
             assert_eq!(from_start(), 2);
-        };
-        tokio::select! {
-            () = looks => {}
-            () = long => unreachable!(),
         }
+        drop(turn);
         server.abort();
     }
 

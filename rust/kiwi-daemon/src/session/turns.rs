@@ -1,10 +1,9 @@
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 pub(super) const WAITS: Duration = Duration::from_secs(5);
-const SILENT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -20,32 +19,9 @@ pub(super) enum End {
     OnlyMine,
 }
 
-#[derive(Clone)]
-struct Heard(Arc<Mutex<Instant>>);
-
-impl Heard {
-    fn now() -> Heard {
-        Heard(Arc::new(Mutex::new(Instant::now())))
-    }
-
-    fn at(&self) -> MutexGuard<'_, Instant> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn silent(&self) -> bool {
-        self.at().elapsed() >= SILENT
-    }
-}
-
-#[derive(Clone)]
-struct Running {
-    step: watch::Receiver<Step>,
-    heard: Heard,
-}
-
 #[derive(Default)]
 struct Now {
-    running: Option<Running>,
+    running: Option<watch::Receiver<Step>>,
     saved: bool,
 }
 
@@ -57,7 +33,6 @@ pub(super) struct Turns {
 
 pub(super) struct Turn {
     tells: watch::Sender<Step>,
-    heard: Heard,
 }
 
 pub(super) enum Place {
@@ -67,48 +42,29 @@ pub(super) enum Place {
     Late { saved: bool },
 }
 
-impl Turn {
-    pub(super) fn heard(&self) {
-        *self.heard.at() = Instant::now();
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        let runs = *self.tells.borrow() == Step::Runs;
-        if runs && self.heard.silent() {
-            self.tells.send_replace(Step::Failed);
-        }
-    }
-}
-
 impl Turns {
     fn now(&self) -> MutexGuard<'_, Now> {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn join(&self) -> Result<Running, Place> {
+    fn join(&self) -> Result<watch::Receiver<Step>, Place> {
         let mut now = self.now();
         let running = now.running.as_ref();
-        if let Some(running) = running.filter(|r| r.step.has_changed().is_ok()) {
-            return Ok(running.clone());
+        if let Some(step) = running.filter(|step| step.has_changed().is_ok()) {
+            return Ok(step.clone());
         }
         let (tells, step) = watch::channel(Step::Runs);
-        let heard = Heard::now();
-        now.running = Some(Running {
-            step,
-            heard: heard.clone(),
-        });
+        now.running = Some(step);
         Err(Place::First {
-            turn: Turn { tells, heard },
+            turn: Turn { tells },
             saved_before: now.saved,
         })
     }
 
     pub(super) async fn place(&self, until: Instant) -> Place {
         loop {
-            let Running { mut step, heard } = match self.join() {
-                Ok(running) => running,
+            let mut step = match self.join() {
+                Ok(step) => step,
                 Err(first) => return first,
             };
             let ended = timeout_at(until, step.wait_for(|s| *s != Step::Runs)).await;
@@ -122,10 +78,8 @@ impl Turns {
                 Ok(Ok(Step::Failed)) => return Place::Failed,
                 Ok(Ok(Step::Runs) | Err(_)) => {}
                 Err(_) => {
-                    let saved = self.now().saved;
-                    return match !saved && heard.silent() {
-                        true => Place::Failed,
-                        false => Place::Late { saved },
+                    return Place::Late {
+                        saved: self.now().saved,
                     };
                 }
             }
@@ -158,7 +112,7 @@ impl Turns {
             End::Failed => {
                 turn.tells.send_replace(Step::Failed);
             }
-            End::OnlyMine => turn.heard(),
+            End::OnlyMine => {}
         }
         None
     }
@@ -217,13 +171,13 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stopped_download_is_taken_over_unless_the_relay_was_silent() {
-        for (silent, told) in [(Duration::from_secs(1), "first"), (SILENT, "failed")] {
+    async fn a_stopped_download_is_taken_over_however_long_it_ran() {
+        for ran in [1, 4, 40] {
             let turns = Turns::default();
             let turn = first(&turns).await;
-            tokio::time::advance(silent).await;
+            tokio::time::advance(Duration::from_secs(ran)).await;
             let (place, took) = while_waiting(&turns, || drop(turn)).await;
-            assert_eq!((name(&place), took), (told, Duration::ZERO));
+            assert_eq!((name(&place), took), ("first", Duration::ZERO));
         }
     }
 
@@ -232,18 +186,6 @@ mod tests {
         let turns = Turns::default();
         let turn = first(&turns).await;
         let (place, took) = while_waiting(&turns, || {}).await;
-        assert_eq!((name(&place), took), ("failed", WAITS));
-
-        let answers = async {
-            loop {
-                turn.heard();
-                tokio::time::sleep(Duration::from_secs(1)).await;
-            }
-        };
-        let (place, took) = tokio::select! {
-            waited = while_waiting(&turns, || {}) => waited,
-            () = answers => unreachable!(),
-        };
         assert_eq!((name(&place), took), ("late", WAITS));
 
         let another = || assert!(turns.end(None, End::Saved).is_none());
@@ -257,6 +199,7 @@ mod tests {
                 ..
             }
         ));
+        drop(turn);
     }
 
     #[tokio::test]

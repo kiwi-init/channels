@@ -152,15 +152,6 @@ pub fn open_envelope(a: &Access, env: &Value) -> Result<Opened, bool> {
 
 /// history.ts history(since): every envelope past `since`, through the relay's page offers.
 pub async fn history(a: &mut Access, since: i64, now: i64) -> Result<Page, Refusal> {
-    history_heard(a, since, now, || {}).await
-}
-
-pub(super) async fn history_heard(
-    a: &mut Access,
-    since: i64,
-    now: i64,
-    heard: impl Fn() + Send + Sync,
-) -> Result<Page, Refusal> {
     let mut since = since;
     let mut page = Page {
         head: since,
@@ -183,7 +174,6 @@ pub(super) async fn history_heard(
                 },
             )
             .await?;
-        heard();
         ask_pages = false;
         let envelopes = list_in(&got, "GET /messages", &a.relay)?;
         page.head = got.get("head").and_then(Value::as_i64).unwrap_or(page.head);
@@ -217,7 +207,6 @@ pub(super) async fn history_heard(
                     let Ok(envs) = r.and_then(|p| list_in(&p, "GET /pages", &a.relay)) else {
                         break;
                     };
-                    heard();
                     let inside: Vec<Value> = envs
                         .into_iter()
                         .filter(|e| {
