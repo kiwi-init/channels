@@ -298,7 +298,6 @@ fn said_to(state: &ChannelState, me: &str, room: Option<&str>, said: &str) -> St
     }
 }
 
-/// `offDutyLines(state, me, since, until)`: what happened while the lead was off duty.
 pub fn off_duty_lines(state: &ChannelState, me: &str, since: i64, until: i64) -> Vec<String> {
     let notes: Vec<&DutyNote> = state
         .off_duty
@@ -379,7 +378,6 @@ pub fn off_duty_lines(state: &ChannelState, me: &str, since: i64, until: i64) ->
     lines
 }
 
-/// `handLines(after, me, name, seq, now)`: the duty, the take-over, and the off-duty notes after a hand-over.
 pub fn hand_lines(after: &ChannelState, me: &str, name: &str, seq: i64, now: i64) -> Vec<String> {
     let mut lines = duty_lines(after);
     let lead = after.lead.as_deref().unwrap_or(name);

@@ -63,7 +63,7 @@ use crate::steps::steps_of_then;
 use crate::wire::{
     EVENT_OPS_VERSION, FOLD_RULES, GENERAL_ROOM, GITHUB_CLOSED_KEEP_MS, HANDOVER_CHECKPOINT_OPS,
     MAX_GOAL_NAME, MAX_ROOMS, Message, POWERS, Power, TaskState, Trust, WakeGot, WakeSeen,
-    editable, ignored, is_overlay, older_rules, power_change, room_id_ok, truthy,
+    editable, ignored, is_overlay, power_change, room_id_ok, truthy,
 };
 
 const CLOCK_BLIND_OPS: [&str; 24] = [
@@ -97,6 +97,7 @@ const STALE_MS: i64 = 24 * 3_600_000;
 const SENT_WINDOW_MS: i64 = 2 * STALE_MS;
 const KEEP_SEQS: i64 = 5_000;
 const SENT_CAP: usize = 3_000;
+const RUN_RULES: i64 = 25;
 const STEP_RULES: i64 = 27;
 const PASSED_ASKS_KEPT: usize = 500;
 
@@ -323,7 +324,7 @@ fn touch(task: Option<&mut Task>, name: &str, at: i64) {
     }
 }
 
-fn task_from_older(t: &BaseTask, stepless: bool) -> Task {
+fn task_from(t: &BaseTask, stepless: bool) -> Task {
     let mut task = t.task.clone();
     if stepless
         && t.then.as_deref().is_some_and(|x| !x.is_empty())
@@ -577,6 +578,8 @@ pub struct Cursor {
     pub(crate) rooms_since: i64,
     pub(crate) secret: OMap<String, SecretRoom>,
     pub(crate) room_of: OMap<i64, String>,
+    rooms_kept_after: i64,
+    room_unknown: HashSet<i64>,
     pub(crate) place_of: OMap<i64, Place>,
     pub(crate) line_left: Vec<(i64, i64)>,
     // FoldCtx fields the events write.
@@ -981,6 +984,8 @@ impl Cursor {
             rooms_since: -1,
             secret: OMap::new(),
             room_of: OMap::new(),
+            rooms_kept_after: 0,
+            room_unknown: HashSet::new(),
             place_of: OMap::new(),
             line_left: Vec::new(),
             charter: None,
@@ -1105,23 +1110,14 @@ impl Cursor {
             .collect();
         role_floors.sort_by_key(|f| f.since);
         c.role_floors = role_floors.into();
-        let older = from.as_ref().is_some_and(|f| older_rules(f.rules));
-        let runs_kept = from.is_some() && !older;
-        let stepless = older && from.as_ref().and_then(|f| f.rules).unwrap_or(0) < STEP_RULES;
+        let base_rules = from.as_ref().map(|f| f.rules.unwrap_or(0));
+        let runs_kept = base_rules.is_some_and(|r| r >= RUN_RULES);
+        let stepless = base_rules.is_some_and(|r| r < STEP_RULES);
         if let Some(f) = &from {
             c.tasks = f
                 .tasks
                 .iter()
-                .map(|t| {
-                    (
-                        t.task.id,
-                        if older {
-                            task_from_older(t, stepless)
-                        } else {
-                            t.task.clone()
-                        },
-                    )
-                })
+                .map(|t| (t.task.id, task_from(t, stepless)))
                 .collect();
             c.facts = f.facts.iter().map(|x| (x.key.clone(), x.clone())).collect();
             c.docs = f.docs.clone().unwrap_or_default().into_iter().collect();
@@ -1213,6 +1209,7 @@ impl Cursor {
                 .map(|(seq, p)| (*seq, p.iter().cloned().collect()))
                 .collect();
             c.room_of = f.room_of.iter().cloned().collect();
+            c.rooms_kept_after = f.n - KEEP_SEQS;
             c.ask_heads = f
                 .ask_heads
                 .iter()
@@ -2062,6 +2059,14 @@ impl Cursor {
                     return Ok(());
                 }
             }
+            if parent.is_some_and(|p| {
+                self.room_unknown.contains(&p)
+                    || (p <= self.rooms_kept_after
+                        && !self.room_of.contains_key(&p)
+                        && !self.tasks.contains_key(&p))
+            }) {
+                self.room_unknown.insert(m.seq);
+            }
             self.room_of.insert(m.seq, room.clone());
             let superseded = open_check(
                 &mut self.checks,
@@ -2325,11 +2330,12 @@ impl Cursor {
             if r >= m.seq {
                 continue;
             }
-            let room = self
-                .room_of
-                .get(&m.seq)
-                .map_or(GENERAL_ROOM, String::as_str)
-                .to_owned();
+            let room = (!self.room_unknown.contains(&m.seq)).then(|| {
+                self.room_of
+                    .get(&m.seq)
+                    .map_or(GENERAL_ROOM, String::as_str)
+                    .to_owned()
+            });
             let settles = m.kind != "event"
                 && (r > self.after || self.base_asks.contains(&r))
                 && !self.closed_asks.contains(&r)
@@ -2340,7 +2346,7 @@ impl Cursor {
                 by: m.from.clone(),
                 seq: m.seq,
                 said: inline_text(&m.body, DUTY_SAID_MAX as i64),
-                room: Some(room.clone()),
+                room: room.clone(),
             };
             if let Some(handed) = self.lead_asks.get(&r).cloned() {
                 if settles
@@ -3625,7 +3631,7 @@ impl Cursor {
             room_of: self
                 .room_of
                 .iter()
-                .filter(|(s, _)| **s > cut)
+                .filter(|(s, _)| **s > cut || open_seqs.contains(s))
                 .map(|(s, r)| (*s, r.clone()))
                 .collect(),
             place_of: self

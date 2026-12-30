@@ -2,7 +2,6 @@ import {
   editable,
   EVENT_OPS_VERSION,
   FOLD_RULES,
-  olderRules,
   GENERAL_ROOM,
   GITHUB_CLOSED_KEEP_MS,
   HANDOVER_CHECKPOINT_OPS,
@@ -107,14 +106,23 @@ const STALE_MS = 24 * 3_600_000;
 const SENT_WINDOW_MS = 2 * STALE_MS;
 const KEEP_SEQS = 5_000;
 const SENT_CAP = 3_000;
+const RUN_RULES = 25;
 const STEP_RULES = 27;
+const GATELESS_RULES = 28;
+const WAIT_KIND_RULES = 34;
 const closedLongAgo = (at: number, hw: number) => hw - at > GITHUB_CLOSED_KEEP_MS;
 
-function taskFromOlder(t: FoldBase["tasks"][number], stepless: boolean): Task {
+type BaseTask = FoldBase["tasks"][number];
+
+function withoutGate(t: BaseTask): Task {
   const rest = omit(t, "then", "landed");
-  const run: Task = rest.run ? { ...rest, run: { id: rest.run.id, seq: rest.run.seq, by: rest.run.by } } : rest;
-  const task: Task = run.steps ? { ...run, steps: run.steps.map(stepFromOlder) } : run;
-  if (stepless && t.then && !task.steps && task.state !== "done") seedSteps(task, stepsOfThen(t.then), "then");
+  return rest.run ? { ...rest, run: { id: rest.run.id, seq: rest.run.seq, by: rest.run.by } } : rest;
+}
+
+function taskFrom(rules: number, t: BaseTask): Task {
+  const gateless: Task = rules < GATELESS_RULES ? withoutGate(t) : t;
+  const task: Task = rules < WAIT_KIND_RULES && gateless.steps ? { ...gateless, steps: gateless.steps.map(stepFromOlder) } : gateless;
+  if (rules < STEP_RULES && t.then && !task.steps && task.state !== "done") seedSteps(task, stepsOfThen(t.then), "then");
   return task;
 }
 
@@ -432,10 +440,10 @@ export function cursor(
   const passRoleFloors = (seq: number) => {
     lead = drainRoleFloors(roleFloors, members, lead, seq);
   };
-  const older = !!from && olderRules(from);
-  const runsKept = !!from && !older;
-  const stepless = older && (from.rules ?? 0) < STEP_RULES;
-  const tasks = shown<number, Task>(from?.tasks.map((t) => [t.id, older ? taskFromOlder(t, stepless) : t]));
+  const baseRules = from?.rules ?? 0;
+  const runsKept = !!from && baseRules >= RUN_RULES;
+  const stepless = !!from && baseRules < STEP_RULES;
+  const tasks = shown<number, Task>(from?.tasks.map((t) => [t.id, taskFrom(baseRules, t)]));
   const facts = shown<string, Fact>(from?.facts.map((f) => [f.key, f]));
   const docs = shown<string, string>(from?.docs);
   const leases = shown<string, Lease>(from?.leases.map((l) => [l.name, l]));
@@ -478,6 +486,8 @@ export function cursor(
   const threadOf = shown<number, number>(from?.threadOf);
   const threadPeople = shown<number, Set<string>>(from?.threadPeople.map(([seq, people]) => [seq, new Set(people)]));
   const roomOf = shown<number, string>(from?.roomOf);
+  const roomsKeptAfter = from ? from.n - KEEP_SEQS : 0;
+  const roomUnknown = new Set<number>();
   const askHeads = shown<number, AskHead>(from?.askHeads?.map((h) => [h.id, withRoom(deleted.has(h.id) ? { ...h, words: DELETED } : h, { roomOf, tasks })]));
   const specs = shown<number, Spec>(from?.specs?.map((sp) => [sp.ask, sp]));
   if (stepless) migrateChecks(tasks, new Map(from?.checks?.map((c) => [c.seq, c])));
@@ -816,6 +826,7 @@ export function cursor(
             return;
           }
         }
+        if (parent !== undefined && (roomUnknown.has(parent) || (parent <= roomsKeptAfter && !roomOf.has(parent) && !tasks.has(parent)))) roomUnknown.add(m.seq);
         roomOf.set(m.seq, room);
         const superseded = openCheck(checks, m);
         if (superseded !== undefined) closedAsks.add(superseded);
@@ -890,7 +901,14 @@ export function cursor(
         if (!(r < m.seq)) continue;
         const settles = m.kind !== "event" && (r > after || baseAsks.has(r)) && !closedAsks.has(r) && !ignored(trust.get(r)) && !typedOnly(m, r);
         const handed = leadAsks.get(r);
-        const said = (): DutyNote => ({ kind: "answer", ask: r, by: m.from, seq: m.seq, said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX), room: roomOf.get(m.seq) ?? GENERAL_ROOM });
+        const said = (): DutyNote => ({
+          kind: "answer",
+          ask: r,
+          by: m.from,
+          seq: m.seq,
+          said: inlineText(String(m.body ?? ""), DUTY_SAID_MAX),
+          ...(roomUnknown.has(m.seq) ? {} : { room: roomOf.get(m.seq) ?? GENERAL_ROOM }),
+        });
         if (settles && handed && !handed.answer && answersLeadAsk(members, handed, leadNow(), m.from)) {
           leadAsks.set(r, { ...handed, answer: { by: m.from, seq: m.seq } });
           dutyNote(said());
@@ -1120,6 +1138,7 @@ export function cursor(
   const finish = (at: number, keep: ((base: FoldBase) => void) | undefined): ChannelStateDraft => {
     now = at;
     const openAsks = [...(from?.asks ?? []), ...stepped].filter(stillOpen);
+    const openSeqs = new Set(openAsks.map((m) => m.seq));
     const cut = head - KEEP_SEQS;
     const keyIndex = new Map<string, number>();
     const keptSent = [...queue].map(([id, pk]): [string, number, number, number] => [id, sent.get(id)!, sentAt.get(id)!, keyIndex.get(pk) ?? keyIndex.set(pk, keyIndex.size).size - 1]);
@@ -1221,15 +1240,15 @@ export function cursor(
         checkpoint,
         offDuty: keptOffDuty(dutyLeft, dutyNotes),
         standbys: [...standbys],
-        leadAsks: [...leadAsks].filter(([seq, a]) => seq > cut || (a.answer?.seq ?? 0) > cut || openAsks.some((o) => o.seq === seq)),
-        leadOwned: [...leadOwned].filter(([seq, o]) => seq > cut || (o.answer?.seq ?? 0) > cut || openAsks.some((a) => a.seq === seq)),
+        leadAsks: [...leadAsks].filter(([seq, a]) => seq > cut || (a.answer?.seq ?? 0) > cut || openSeqs.has(seq)),
+        leadOwned: [...leadOwned].filter(([seq, o]) => seq > cut || (o.answer?.seq ?? 0) > cut || openSeqs.has(seq)),
         checks: [...checks.values()],
         answered: openAsks.flatMap((m): [number, string[]][] => [[m.seq, [...(answered.get(m.seq) ?? [])]]]),
         threadOf: keptThreads,
         threadPeople: [...threadPeople].filter(([root]) => root > cut || keptRoots.has(root)).map(([seq, people]): [number, string[]] => [seq, [...people]]),
         rooms: [...rooms.values()],
         secret: [...secret].map(([id, r]): [string, SecretRoom] => [id, { ...r }]),
-        roomOf: recent(roomOf),
+        roomOf: [...roomOf].filter(([seq]) => seq > cut || openSeqs.has(seq)),
         placeOf: recent(placeOf),
         personaLeads: [...personaLead],
         powers: [...powers].map(([name, p]): [string, Partial<Record<Power, boolean>>] => [name, { ...p }]),

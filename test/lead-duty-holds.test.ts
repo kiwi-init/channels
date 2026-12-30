@@ -3,7 +3,7 @@ import type { CheckArtifact } from "@kiwi/core/checks.ts";
 import { heldSteps, offDutyLines, takenOverLines } from "@kiwi/core/duty.ts";
 import { stepLines } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { CHECKPOINT_MAX_LENGTH, EVENT_OPS_VERSION, FOLD_RULES, HANDOVER_CHECKPOINT_OPS, PROTOCOL_VERSION, wellFormed, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { CHECKPOINT_MAX_LENGTH, EVENT_OPS_VERSION, HANDOVER_CHECKPOINT_OPS, PROTOCOL_VERSION, wellFormed, type Event, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
 import { omit } from "@kiwi/core/omit.ts";
 import { reentryText } from "@kiwi/core/reentry.ts";
 import { fold, handedOver, type ChannelState, type FoldBase, type Roster } from "@kiwi/core/state.ts";
@@ -76,7 +76,7 @@ function resumedAt(log: Message[], cut: number, now = at(10_000)): ChannelState 
   return fold(log.slice(cut), roster, now, null, null, baseAt(log, cut, now));
 }
 
-const fromOlder = (base: FoldBase): FoldBase => ({ ...structuredClone(base), rules: FOLD_RULES - 1, checkpoint: null });
+const fromOlder = (base: FoldBase): FoldBase => ({ ...structuredClone(base), rules: 33, checkpoint: null });
 
 const withoutOps = (log: readonly Message[]): Message[] => log.map((m) => omit(m, "ops"));
 

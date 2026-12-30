@@ -1,0 +1,1286 @@
+{
+ "note": "Bases saved by the TypeScript core at e89e3def7, under fold rules 36. Do not regenerate with a newer core.",
+ "now": 1760003600000,
+ "roster": [
+  {
+   "name": "jow",
+   "pk": "pk-jow",
+   "owner": true,
+   "at": 0,
+   "active": true,
+   "kind": "human"
+  },
+  {
+   "name": "lead",
+   "pk": "pk-lead",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent",
+   "role": "lead"
+  },
+  {
+   "name": "spare",
+   "pk": "pk-spare",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  },
+  {
+   "name": "zed",
+   "pk": "pk-zed",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  },
+  {
+   "name": "ann",
+   "pk": "pk-ann",
+   "owner": false,
+   "at": 0,
+   "active": true,
+   "kind": "agent"
+  }
+ ],
+ "cases": [
+  {
+   "name": "a run that succeeded before the base still ends its step",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 37,
+     "ev": {
+      "op": "repos.set",
+      "repos": [
+       "o/r"
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 37,
+     "ev": {
+      "op": "github",
+      "items": [
+       {
+        "event": "workflow_run",
+        "repo": "o/r",
+        "at": 1760000002000,
+        "action": "in_progress",
+        "run": 41,
+        "title": "deploy-41",
+        "started": 1760000002000
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 37,
+     "ev": {
+      "op": "task.add",
+      "title": "deploy",
+      "owner": "ann",
+      "review": "spare",
+      "steps": [
+       {
+        "words": "deploy",
+        "run": {
+         "id": "42",
+         "expected": 60000
+        }
+       },
+       {
+        "words": "soak",
+        "by": "ann",
+        "wait": {
+         "reason": "a quiet day",
+         "ms": 86400000
+        }
+       },
+       {
+        "words": "tell people"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 37,
+     "ev": {
+      "op": "task.steps",
+      "task": 3,
+      "edit": {
+       "kind": "hold",
+       "id": "s3",
+       "reason": "until the notes are in"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 37,
+     "ev": {
+      "op": "github",
+      "items": [
+       {
+        "event": "workflow_run",
+        "repo": "o/r",
+        "at": 1760000005000,
+        "action": "in_progress",
+        "run": 42,
+        "title": "deploy-42",
+        "started": 1760000005000
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6",
+     "seq": 6,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000006000,
+     "rts": 1760000006000,
+     "ops": 37,
+     "ev": {
+      "op": "github",
+      "items": [
+       {
+        "event": "workflow_run",
+        "repo": "o/r",
+        "at": 1760000006000,
+        "action": "completed",
+        "run": 42,
+        "title": "deploy-42",
+        "started": 1760000006000,
+        "conclusion": "success"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m7",
+     "seq": 7,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000007000,
+     "rts": 1760000007000,
+     "ops": 37,
+     "ev": {
+      "op": "task.update",
+      "task": 3,
+      "state": "review",
+      "at": "1111111111111111111111111111111111111111"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m8",
+     "seq": 8,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000008000,
+     "rts": 1760000008000,
+     "ops": 37,
+     "ev": {
+      "op": "task.update",
+      "task": 3,
+      "state": "done",
+      "verdict": "approved",
+      "round": 1,
+      "at": "1111111111111111111111111111111111111111"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m9",
+     "seq": 9,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "deploying",
+     "ts": 1760000009000,
+     "rts": 1760000009000,
+     "ops": 37
+    },
+    {
+     "v": 1,
+     "id": "m10",
+     "seq": 10,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000010000,
+     "rts": 1760000010000,
+     "ops": 37,
+     "ev": {
+      "op": "task.landed",
+      "task": 3,
+      "step": "s1",
+      "artifact": {
+       "kind": "run",
+       "id": "42"
+      }
+     }
+    }
+   ],
+   "base": {
+    "n": 9,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000006000,
+      "messages": 4,
+      "ops": {
+       "pk-jow": 37
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760000009000,
+      "messages": 3,
+      "ops": {
+       "pk-lead": 37
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 1760000008000,
+      "messages": 1,
+      "ops": {
+       "pk-spare": 37
+      }
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760000007000,
+      "messages": 1,
+      "ops": {
+       "pk-ann": 37
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [
+     "o/r"
+    ],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [
+      {
+       "repo": "o/r",
+       "run": 41,
+       "started": 1760000002000,
+       "title": "deploy-41"
+      },
+      {
+       "repo": "o/r",
+       "run": 42,
+       "started": 1760000005000,
+       "title": "deploy-42",
+       "conclusion": "success"
+      }
+     ],
+     "runsSince": 2,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [
+     {
+      "id": 3,
+      "title": "deploy",
+      "state": "landing",
+      "owner": "ann",
+      "createdBy": "lead",
+      "createdAt": 1760000003000,
+      "createdRts": 1760000003000,
+      "updatedAt": 1760000008000,
+      "notes": [
+       {
+        "seq": 4,
+        "by": "lead",
+        "ts": 1760000004000,
+        "text": "step s3 “tell people” is held: until the notes are in"
+       }
+      ],
+      "review": "spare",
+      "workedBy": [
+       "ann"
+      ],
+      "rounds": [
+       {
+        "n": 1,
+        "at": "1111111111111111111111111111111111111111",
+        "by": "ann",
+        "seq": 7,
+        "ts": 1760000007000,
+        "rts": 1760000007000,
+        "result": {
+         "kind": "approved",
+         "by": "spare",
+         "seq": 8,
+         "ts": 1760000008000,
+         "rts": 1760000008000
+        }
+       }
+      ],
+      "stepCount": 3,
+      "steps": [
+       {
+        "id": "s1",
+        "words": "deploy",
+        "run": {
+         "id": "42",
+         "expected": 60000,
+         "due": 1760000068000
+        },
+        "progress": {
+         "kind": "open"
+        }
+       },
+       {
+        "id": "s2",
+        "words": "soak",
+        "by": "ann",
+        "wait": {
+         "kind": "timed",
+         "reason": "a quiet day",
+         "ms": 86400000
+        },
+        "progress": {
+         "kind": "open"
+        }
+       },
+       {
+        "id": "s3",
+        "words": "tell people",
+        "progress": {
+         "kind": "open"
+        },
+        "wait": {
+         "kind": "hold",
+         "reason": "until the notes are in",
+         "by": "lead",
+         "seq": 4
+        }
+       }
+      ],
+      "clock": {
+       "key": "ann|land|s1|",
+       "seq": 8,
+       "at": 1760000008000
+      },
+      "approvedBy": "spare",
+      "touched": {
+       "ann": 1760000007000
+      }
+     }
+    ],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      9,
+      "lead"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "lead"
+     ],
+     "runs": [
+      9,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      1,
+      "verified"
+     ],
+     [
+      2,
+      "verified"
+     ],
+     [
+      3,
+      "verified"
+     ],
+     [
+      4,
+      "verified"
+     ],
+     [
+      5,
+      "verified"
+     ],
+     [
+      6,
+      "verified"
+     ],
+     [
+      7,
+      "verified"
+     ],
+     [
+      8,
+      "verified"
+     ],
+     [
+      9,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      0
+     ],
+     [
+      "m6",
+      6,
+      1760000006000,
+      0
+     ],
+     [
+      "m7",
+      7,
+      1760000007000,
+      2
+     ],
+     [
+      "m8",
+      8,
+      1760000008000,
+      3
+     ],
+     [
+      "m9",
+      9,
+      1760000009000,
+      1
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-lead",
+     "pk-ann",
+     "pk-spare"
+    ],
+    "sentFloors": [],
+    "hw": 1760000009000,
+    "placesBefore": [],
+    "asks": [],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": null,
+    "checkpoint": null,
+    "offDuty": null,
+    "standbys": [],
+    "leadAsks": [],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [],
+    "threadOf": [
+     [
+      9,
+      9
+     ]
+    ],
+    "threadPeople": [
+     [
+      9,
+      [
+       "lead"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      9,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      1,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      2,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      3,
+      {
+       "kind": "task",
+       "task": 3
+      }
+     ],
+     [
+      4,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      5,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      6,
+      {
+       "kind": "main"
+      }
+     ],
+     [
+      7,
+      {
+       "kind": "task",
+       "task": 3
+      }
+     ],
+     [
+      8,
+      {
+       "kind": "task",
+       "task": 3
+      }
+     ],
+     [
+      9,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  },
+  {
+   "name": "a question asked in a members-only room long before the base",
+   "messages": [
+    {
+     "v": 1,
+     "id": "m1",
+     "seq": 1,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000001000,
+     "rts": 1760000001000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.standby",
+      "name": "spare",
+      "on": true
+     }
+    },
+    {
+     "v": 1,
+     "id": "m2",
+     "seq": 2,
+     "pk": "pk-jow",
+     "sigOk": true,
+     "from": "jow",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000002000,
+     "rts": 1760000002000,
+     "ops": 37,
+     "ev": {
+      "op": "room.create",
+      "id": "hutroom1",
+      "name": "hut",
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ]
+     }
+    },
+    {
+     "v": 1,
+     "id": "m3",
+     "seq": 3,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000003000,
+     "rts": 1760000003000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ],
+     "room": "hutroom1"
+    },
+    {
+     "v": 1,
+     "id": "m4",
+     "seq": 4,
+     "pk": "pk-ann",
+     "sigOk": true,
+     "from": "ann",
+     "kind": "blocking",
+     "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+     "ts": 1760000004000,
+     "rts": 1760000004000,
+     "ops": 37,
+     "to": [
+      "lead"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m5",
+     "seq": 5,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "event",
+     "body": "",
+     "ts": 1760000005000,
+     "rts": 1760000005000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "spare",
+      "from": 0,
+      "checkpoint": "#3 and #4 are open"
+     }
+    },
+    {
+     "v": 1,
+     "id": "m6000",
+     "seq": 6000,
+     "pk": "pk-lead",
+     "sigOk": true,
+     "from": "lead",
+     "kind": "msg",
+     "body": "five thousand messages later",
+     "ts": 1760006000000,
+     "rts": 1760006000000,
+     "ops": 37
+    },
+    {
+     "v": 1,
+     "id": "m6001",
+     "seq": 6001,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "msg",
+     "body": "under the blue pot",
+     "ts": 1760006001000,
+     "rts": 1760006001000,
+     "ops": 37,
+     "re": [
+      3
+     ],
+     "to": [
+      "ann"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6002",
+     "seq": 6002,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "msg",
+     "body": "eu-west-3",
+     "ts": 1760006002000,
+     "rts": 1760006002000,
+     "ops": 37,
+     "re": [
+      4
+     ],
+     "to": [
+      "ann"
+     ]
+    },
+    {
+     "v": 1,
+     "id": "m6003",
+     "seq": 6003,
+     "pk": "pk-spare",
+     "sigOk": true,
+     "from": "spare",
+     "kind": "event",
+     "body": "",
+     "ts": 1760006003000,
+     "rts": 1760006003000,
+     "ops": 37,
+     "ev": {
+      "op": "lead.duty",
+      "to": "lead",
+      "from": 5,
+      "checkpoint": "both are answered"
+     }
+    }
+   ],
+   "base": {
+    "n": 6000,
+    "members": [
+     {
+      "name": "jow",
+      "lastSeen": 1760000002000,
+      "messages": 2,
+      "ops": {
+       "pk-jow": 37
+      }
+     },
+     {
+      "name": "lead",
+      "role": "lead",
+      "lastSeen": 1760006000000,
+      "messages": 2,
+      "ops": {
+       "pk-lead": 37
+      }
+     },
+     {
+      "name": "spare",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "zed",
+      "lastSeen": 0,
+      "messages": 0
+     },
+     {
+      "name": "ann",
+      "lastSeen": 1760000004000,
+      "messages": 2,
+      "ops": {
+       "pk-ann": 37
+      }
+     }
+    ],
+    "lead": "lead",
+    "charter": null,
+    "compact": null,
+    "compactProposal": null,
+    "repos": [],
+    "github": {
+     "prs": [],
+     "checks": [],
+     "issues": [],
+     "rules": [],
+     "releases": [],
+     "runs": [],
+     "runsSince": null,
+     "runsForgotten": null
+    },
+    "hold": null,
+    "githubWrite": null,
+    "branchPrefix": null,
+    "landing": null,
+    "scopesByKey": [
+     [
+      "pk-jow",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-lead",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-spare",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-zed",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ],
+     [
+      "pk-ann",
+      [
+       "post",
+       "ask",
+       "tasks",
+       "facts"
+      ]
+     ]
+    ],
+    "scopeSets": [],
+    "roleSets": [],
+    "gone": [],
+    "nicknames": [],
+    "tasks": [],
+    "facts": [],
+    "docs": [],
+    "leases": [],
+    "reactions": [],
+    "reactSeqs": [],
+    "chatBy": [
+     [
+      6000,
+      "lead"
+     ]
+    ],
+    "authors": {
+     "names": [
+      "lead"
+     ],
+     "runs": [
+      6000,
+      1,
+      0
+     ]
+    },
+    "edits": [],
+    "deleted": [],
+    "trust": [
+     [
+      6000,
+      "verified"
+     ]
+    ],
+    "rejected": [],
+    "sent": [
+     [
+      "m1",
+      1,
+      1760000001000,
+      0
+     ],
+     [
+      "m2",
+      2,
+      1760000002000,
+      0
+     ],
+     [
+      "m3",
+      3,
+      1760000003000,
+      1
+     ],
+     [
+      "m4",
+      4,
+      1760000004000,
+      1
+     ],
+     [
+      "m5",
+      5,
+      1760000005000,
+      2
+     ],
+     [
+      "m6000",
+      6000,
+      1760006000000,
+      2
+     ]
+    ],
+    "oldSent": [],
+    "sentKeys": [
+     "pk-jow",
+     "pk-ann",
+     "pk-lead"
+    ],
+    "sentFloors": [],
+    "hw": 1760006000000,
+    "placesBefore": [
+     [
+      {
+       "kind": "main"
+      },
+      5,
+      5
+     ]
+    ],
+    "asks": [
+     {
+      "v": 1,
+      "id": "m3",
+      "seq": 3,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Where is the key?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000003000,
+      "rts": 1760000003000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ],
+      "room": "hutroom1"
+     },
+     {
+      "v": 1,
+      "id": "m4",
+      "seq": 4,
+      "pk": "pk-ann",
+      "sigOk": true,
+      "from": "ann",
+      "kind": "blocking",
+      "body": "Which region?\n\nHanded to you, the Lead: ann doesn't ask people. Decide it yourself, or ask a person with kiwi ask-human.",
+      "ts": 1760000004000,
+      "rts": 1760000004000,
+      "ops": 37,
+      "to": [
+       "lead"
+      ]
+     }
+    ],
+    "askHeads": [],
+    "specs": [],
+    "specsOnly": null,
+    "duty": {
+     "lead": "spare",
+     "since": 5,
+     "by": "lead",
+     "at": 1760000005000
+    },
+    "checkpoint": {
+     "text": "#3 and #4 are open",
+     "by": "lead",
+     "seq": 5,
+     "at": 1760000005000
+    },
+    "offDuty": {
+     "left": [
+      [
+       "lead",
+       5
+      ]
+     ],
+     "notes": []
+    },
+    "standbys": [
+     [
+      "spare",
+      {
+       "since": 1,
+       "by": "jow"
+      }
+     ]
+    ],
+    "leadAsks": [
+     [
+      3,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ],
+     [
+      4,
+      {
+       "sentTo": "lead",
+       "from": "ann",
+       "plain": true
+      }
+     ]
+    ],
+    "leadOwned": [],
+    "checks": [],
+    "answered": [
+     [
+      3,
+      []
+     ],
+     [
+      4,
+      []
+     ]
+    ],
+    "threadOf": [
+     [
+      6000,
+      6000
+     ]
+    ],
+    "threadPeople": [
+     [
+      6000,
+      [
+       "lead"
+      ]
+     ]
+    ],
+    "rooms": [
+     {
+      "id": "general",
+      "name": "general",
+      "createdBy": null,
+      "at": 0
+     },
+     {
+      "id": "hutroom1",
+      "name": "hut",
+      "createdBy": "jow",
+      "at": 1760000002000,
+      "members": [
+       {
+        "name": "jow",
+        "pk": "pk-jow"
+       },
+       {
+        "name": "lead",
+        "pk": "pk-lead"
+       },
+       {
+        "name": "ann",
+        "pk": "pk-ann"
+       },
+       {
+        "name": "spare",
+        "pk": "pk-spare"
+       }
+      ],
+      "posters": [
+       "ann"
+      ]
+     }
+    ],
+    "secret": [],
+    "roomOf": [
+     [
+      6000,
+      "general"
+     ]
+    ],
+    "placeOf": [
+     [
+      6000,
+      {
+       "kind": "main"
+      }
+     ]
+    ],
+    "personaLeads": [],
+    "powers": [],
+    "folded": 37,
+    "rules": 36
+   }
+  }
+ ]
+}
