@@ -2,7 +2,7 @@ import { b64url, fromB64url, openWith, sealWith } from "./crypto.ts";
 import { mailboxId } from "./mailbox.ts";
 
 export const LINE_FRAME_MAX = 256 * 1024;
-export const LINE_MESSAGE_MAX = 12 * 1024 * 1024;
+const LINE_MESSAGE_MAX = 12 * 1024 * 1024;
 const PIECE_CHARS = 40_000;
 const ROW_SETS_KEPT = 8;
 
