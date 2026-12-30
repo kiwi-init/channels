@@ -658,6 +658,50 @@ describe("one message, one record (#3603)", () => {
     expect(unsentIn(me)).toMatchObject([{ id: held?.id, failed: "offline" }])
   })
 
+  test("a message written from Home is on disk before it goes out (#3660)", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live()
+    await ch.home()
+    await ch.say("see the board", { images: [image], replyTo: 7 })
+    expect([ch.tried.length, rows.size]).toEqual([0, 0])
+    ch.answers(() => new Promise(() => {}))
+    await saved()
+    expect([...rows.values()]).toMatchObject([{ text: "see the board", replyTo: 7, images: [image] }])
+    expect(ch.tried).toMatchObject([{ body: "see the board", id: unsentIn(me)[0]?.id, imgs: 1 }])
+  })
+
+  test("after a failed send from Home and a restart it still has its reply, its thread and its pictures, and Retry sends them (#3660)", async () => {
+    const { shelf, rows, saved } = slow()
+    await restoreUnsent(shelf)
+    const ch = await opened()
+    await ch.live(offline)
+    await ch.home()
+    await ch.say("see the board", { images: [image], replyTo: 7, inThread: 5 })
+    await saved()
+    await saved()
+    const whole = { text: "see the board", replyTo: 7, inThread: 5, images: [image], failed: "offline" }
+    expect(unsentIn(me)).toMatchObject([whole])
+    const id = unsentIn(me)[0]?.id
+    ;(await quit())()
+    await restoreUnsent(shelf)
+    expect(unsentIn(me)).toMatchObject([{ ...whole, id }])
+    const after = await opened()
+    const re: SendOptions["re"][] = []
+    await after.live((body, opts) => {
+      re.push(opts.re)
+      return after.land(body, opts)
+    })
+    await after.retry()
+    await saved()
+    await saved()
+    expect(after.tried).toMatchObject([{ body: "see the board", id, imgs: 1 }])
+    expect(re).toEqual([[7]])
+    await saved()
+    expect(rows.size).toBe(0)
+  })
+
   test("a member who left meanwhile sends nothing from Home and leaves no record", async () => {
     const { shelf, rows, saved } = slow()
     await restoreUnsent(shelf, storage)
