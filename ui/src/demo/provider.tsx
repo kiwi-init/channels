@@ -63,6 +63,8 @@ import { demoRound, withCheckpoints } from "~/demo/checkpoints"
 import { ownPrefs, setPrefs as setOwnPrefs } from "~/live/prefs"
 import { withLeadDuty } from "~/demo/lead-duty"
 import { withHeldStep, withTaskWait } from "~/demo/task-wait"
+import { demoSave, playedBySomeone, withFact } from "~/demo/someone"
+import { forgetKeptWords } from "~/v2/kept-words"
 
 const demoStart = () => ({ id: "demo-start", label: "studio-laptop", os: "Linux", at: Date.now() - 86_400_000, ends: Date.now() + 6 * 86_400_000 })
 
@@ -1194,6 +1196,19 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
     return () => window.clearInterval(timer)
   }, [scenario])
 
+  useEffect(
+    () =>
+      playedBySomeone((part) =>
+        setState((s) => {
+          const c = s.channels.get(part.code)
+          if (!c) return s
+          const next = part.kind === "fact" ? withFact(c, part.key, part.value, part.by) : { ...c, goal: part.text || undefined }
+          return { ...s, channels: new Map(s.channels).set(part.code, next), seq: s.seq + 1 }
+        })
+      ),
+    []
+  )
+
   const numbered = useMemo(
     () => (scenario === "numbered" ? numberedDemo((change) => setState((s) => ({ ...s, channels: new Map([...s.channels].map(([code, c]) => [code, code === "kiwi" ? change(c) : c])) }))) : null),
     [scenario]
@@ -1672,13 +1687,13 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         )
         return name || null
       },
-      setFact: (code, key, value) => edit(code, (c) => ({ ...c, facts: [...(c.facts ?? []).filter((f) => f.key !== key), { key, value, by: c.you, at: Date.now() }] })),
-      clearFact: (code, key) => edit(code, (c) => ({ ...c, facts: c.facts?.filter((f) => f.key !== key) })),
+      setFact: (code, key, value) => demoSave(() => edit(code, (c) => withFact(c, key, value, c.you))),
+      clearFact: (code, key) => demoSave(() => edit(code, (c) => withFact(c, key, null, c.you))),
       renameChannel: (code, title) => {
         edit(code, (c) => ({ ...c, title }))
         setState((s) => ({ ...s, tiles: s.tiles.map((t) => (t.code === code ? { ...t, title } : t)) }))
       },
-      setGoal: (code, goal) => edit(code, (c) => ({ ...c, goal: goal || undefined })),
+      setGoal: (code, goal) => demoSave(() => edit(code, (c) => ({ ...c, goal: goal || undefined }))),
       setHold: (code, on, note) => edit(code, (c) => ({ ...c, hold: on ? { note, by: c.you, at: Date.now() } : undefined })),
       askCompact: (code) => edit(code, (c) => (c.proposal ? c : withCompact(c, false))),
       approveCompact: async (code, proposal) => edit(code, (c) => (c.proposal?.seq === proposal ? { ...c, compact: { ...c.proposal, by: c.you, at: Date.now() }, proposal: undefined } : c)),
@@ -1801,7 +1816,10 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
         if (!/^https?:\/\//.test(url.trim())) throw new Error("that isn't a relay URL (https, or http on localhost)")
       },
       installUpdate: () => setState((s) => (s.account?.update ? { ...s, account: { ...s.account, version: s.account.update.version, update: undefined } } : s)),
-      signOut: () => setState((s) => ({ ...s, account: null, tiles: [] })),
+      signOut: () => {
+        forgetKeptWords()
+        setState((s) => ({ ...s, account: null, tiles: [] }))
+      },
       setNewMembers: (code, can) => edit(code, (c) => ({ ...c, newMembers: can })),
       setNewPowers: (code, powers) => edit(code, (c) => ({ ...c, newPowers: powers })),
       closeChannel: async (code) => {

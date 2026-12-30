@@ -1,0 +1,308 @@
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { pageErrors } from "./page-errors.ts";
+
+const flag = (name: string): string | undefined => {
+  const at = process.argv.indexOf(name);
+  return at > 0 ? process.argv[at + 1] : undefined;
+};
+
+if (process.argv.includes("--help")) {
+  console.log(`Types into the sheets of the demo (no relay) with real keys, leaves by every way out (Escape, the close button, a click beside
+the sheet, another section, Close from the desktop menu, the palette, an invite link) and checks that the words are there when
+the sheet opens again, that Save and Cancel leave none behind, that a refused save keeps them, and that somebody else's change to
+the same words is shown before anything is replaced.
+
+  bun scripts/ui-v2-typed-words.ts --dist ui/dist         SMOKE_CHROMIUM=<path> to use another Chromium
+  bun scripts/ui-v2-typed-words.ts --url http://localhost:5175         the running bun run ui:dev instead of a build`);
+  process.exit(0);
+}
+
+const url = flag("--url");
+const dist = resolve(flag("--dist") ?? join(import.meta.dir, "../ui/dist"));
+if (!url && !existsSync(join(dist, "index.html"))) throw new Error(`no index.html in ${dist}: run bun run ui:build first`);
+
+const server = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  async fetch(req) {
+    const path = decodeURIComponent(new URL(req.url).pathname);
+    const file = Bun.file(join(dist, path === "/" || !path.includes(".") ? "index.html" : path));
+    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
+  },
+});
+const fails: string[] = [];
+const expect = (ok: boolean, what: string) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) fails.push(what);
+};
+
+const SHEET = ".v2-sheet";
+const WORDS = "words typed and not saved";
+
+async function open(browser: Browser, shot: string): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.setDefaultTimeout(5000);
+  await pageErrors(page, (e) => fails.push(`${shot} threw: ${e}`));
+  await page.goto(`${url ?? `http://127.0.0.1:${server.port}`}/?shot=${shot}&v2=1`);
+  await page.locator(".v2-scrim").waitFor({ timeout: 15000 });
+  return page;
+}
+
+const gone = (page: Page, what: string) =>
+  page
+    .locator(what)
+    .waitFor({ state: "detached", timeout: 2000 })
+    .then(
+      () => true,
+      () => false,
+    );
+const section = (page: Page, name: string) => page.locator(".v2-sheet-side button").filter({ hasText: name }).click();
+const reopen = async (page: Page) => {
+  await page.getByRole("button", { name: "Channel settings" }).first().click();
+  await page.locator(SHEET).waitFor();
+};
+const closeFromMenu = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("demo:close-command")));
+const elsewhere = async (page: Page) => {
+  await page.keyboard.press("Control+K");
+  await page.locator(".v2-scrim.is-palette input").click();
+  await page.keyboard.type("landing");
+  await page.keyboard.press("Enter");
+  await gone(page, SHEET);
+  await page.locator(".v2-side-row").filter({ hasText: "kiwi" }).first().click();
+};
+const beside = (page: Page) => page.mouse.click(8, 450);
+
+const LEAVE: readonly (readonly [string, (page: Page) => Promise<unknown>])[] = [
+  ["the close button", (page) => page.locator(".v2-sheet-close").click()],
+  ["Close from the desktop menu", closeFromMenu],
+  ["another channel from the palette", elsewhere],
+  [
+    "Escape, twice",
+    async (page) => {
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+    },
+  ],
+];
+
+async function editedNote(browser: Browser) {
+  for (const [how, leave] of LEAVE) {
+    const page = await open(browser, "channel-settings-memory");
+    await page.locator(".v2-mem-head").first().click();
+    const note = page.locator("textarea.v2-mem-text");
+    await note.click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(WORDS);
+    await leave(page);
+    expect(await gone(page, SHEET), `an edited note: ${how} closes the sheet`);
+    await reopen(page);
+    expect((await page.locator(".v2-sheet-side .v2-sheet-kept").count()) === 1, `an edited note: after ${how}, the sheet marks one section`);
+    await section(page, "Memory");
+    expect((await note.inputValue()).endsWith(WORDS), `an edited note: after ${how}, its words are back`);
+    await page.close();
+  }
+
+  const page = await open(browser, "channel-settings-memory");
+  await page.locator(".v2-mem-head").first().click();
+  const note = page.locator("textarea.v2-mem-text");
+  await note.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await section(page, "Memory");
+  await beside(page);
+  expect(await page.locator(SHEET).isVisible(), "an edited note: the tab already open, then a click beside the sheet, leaves it open");
+  expect((await note.inputValue()).endsWith(WORDS), "an edited note: and its words stay");
+  await section(page, "General");
+  await beside(page);
+  expect(await gone(page, SHEET), "an edited note: from another section, a click beside the sheet closes it");
+  await reopen(page);
+  await section(page, "Memory");
+  expect((await note.inputValue()).endsWith(WORDS), "an edited note: and its words are back");
+  await page.locator(".v2-mem-save").click();
+  expect((await page.locator(".v2-sheet-kept").count()) === 0, "a saved note leaves no mark");
+  await page.close();
+}
+
+async function otherWords(browser: Browser) {
+  const page = await open(browser, "channel-settings-memory");
+  await page.locator(".v2-mem-new").click();
+  await page.keyboard.type("focus probe");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  expect(await gone(page, SHEET), "a new note: Close from the desktop menu closes the sheet");
+  await reopen(page);
+  await section(page, "Memory");
+  const fresh = page.locator("form.v2-mem-note textarea");
+  expect((await page.locator(".v2-mem-name").inputValue()) === "focus probe" && (await fresh.inputValue()) === WORDS, "a new note: its topic and words are back");
+  await page.locator("form.v2-mem-note .v2-rail-act").click();
+  await page.locator(".v2-mem-new").click();
+  expect((await fresh.inputValue()) === "", "a new note: Cancel drops the words");
+
+  await section(page, "Overview");
+  await page.locator(".v2-ov-instr-head .v2-rail-act").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  await gone(page, SHEET);
+  await reopen(page);
+  expect((await page.locator(".v2-ov-text").inputValue()).endsWith(WORDS), "instructions: their words are back after Close from the desktop menu");
+  await page.locator(".v2-ov-acts .v2-rail-act").click();
+  await page.locator(".v2-ov-instr-head .v2-rail-act").click();
+  expect(!(await page.locator(".v2-ov-text").inputValue()).includes(WORDS), "instructions: Cancel drops the words");
+  await page.locator(".v2-ov-acts .v2-rail-act").click();
+
+  await section(page, "Routing");
+  await page.locator("button.v2-hand-brief").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await closeFromMenu(page);
+  await gone(page, SHEET);
+  await reopen(page);
+  await section(page, "Routing");
+  expect((await page.locator("button.v2-hand-brief").first().innerText()).endsWith(WORDS), "a role's description: Close from the desktop menu saves it, as leaving the field does");
+  await page.close();
+}
+
+const refuseSaves = (page: Page, on: boolean) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("demo:refuse-saves", { detail })), on);
+const someone = (page: Page, detail: object) => page.evaluate((part) => window.dispatchEvent(new CustomEvent("demo:someone", { detail: part })), detail);
+const marks = (page: Page) => page.locator(".v2-sheet-kept").count();
+
+async function somebodyElse(browser: Browser) {
+  const page = await open(browser, "channel-settings-memory");
+  const head = page.locator(".v2-mem-head").first();
+  const topic = await head.locator(".v2-mem-topic").innerText();
+  const row = page.locator(".v2-mem-note").filter({ has: page.locator(".v2-mem-topic", { hasText: new RegExp(`^${topic}$`) }) });
+  const note = row.locator("textarea");
+  const save = row.locator(".v2-mem-save");
+  const fact = (value: string | null) => someone(page, { kind: "fact", code: "kiwi", by: "maya", key: `memory.${topic}`, value });
+
+  await head.click();
+  await note.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" ");
+  expect((await marks(page)) === 0 && (await save.isDisabled()), "a space at the end is no change: no mark, nothing to save");
+  await page.keyboard.type(WORDS);
+  expect((await marks(page)) === 1, "words after it are a change");
+
+  await note.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true })));
+  expect(await note.isVisible(), "Escape that belongs to the input method leaves the note open");
+
+  await refuseSaves(page, true);
+  await save.click();
+  await page.waitForTimeout(100);
+  expect((await note.inputValue()).endsWith(WORDS) && (await marks(page)) === 1, "a refused save keeps the words and the mark");
+  await refuseSaves(page, false);
+
+  const mine = await note.inputValue();
+  await fact(mine);
+  await fact("what maya wrote first");
+  expect((await note.inputValue()) === "what maya wrote first" && (await marks(page)) === 0, "words somebody else saved are saved: a later change does not bring them back");
+  await note.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await fact("what maya wrote");
+  const moved = row.locator(".v2-moved");
+  await moved.waitFor();
+  expect((await moved.innerText()).includes("what maya wrote"), "somebody else's change is shown next to the words");
+  expect((await note.inputValue()).endsWith(WORDS) && (await save.innerText()) === "Save mine instead", "and replacing it takes a button that says so");
+  await moved.locator("button").click();
+  expect((await note.inputValue()) === "what maya wrote" && (await marks(page)) === 0, "Drop mine shows what the note says now");
+  expect(await note.evaluate((el) => el === document.activeElement), "and the keyboard stays in the note");
+
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await fact(null);
+  await moved.waitFor();
+  expect((await note.inputValue()).endsWith(WORDS), "a note somebody removed keeps the words typed in it");
+  await save.click();
+  await moved.waitFor({ state: "detached" });
+  expect((await note.inputValue()).endsWith(WORDS) && (await marks(page)) === 0, "and saving puts it back");
+
+  await page.locator(".v2-mem-new").click();
+  await page.keyboard.type("refused probe");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type(WORDS);
+  await refuseSaves(page, true);
+  await page.locator("form.v2-mem-note .v2-mem-save").click();
+  await page.waitForTimeout(100);
+  expect((await page.locator("form.v2-mem-note textarea").inputValue()) === WORDS, "a new note: a refused save keeps it");
+  await refuseSaves(page, false);
+  await page.locator("form.v2-mem-note .v2-mem-save").click();
+  await page.locator("form.v2-mem-note").waitFor({ state: "detached" });
+  expect((await page.locator(".v2-mem-note.is-open .v2-mem-topic").innerText()) === "refused-probe", "a new note: the next save goes through");
+
+  await section(page, "Overview");
+  await page.locator(".v2-ov-instr-head .v2-rail-act").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(WORDS);
+  await someone(page, { kind: "goal", code: "kiwi", text: "what maya set" });
+  await page.locator(".v2-ov .v2-moved").waitFor();
+  expect((await page.locator(".v2-ov .v2-moved").innerText()).includes("what maya set"), "instructions: somebody else's change is shown");
+  await refuseSaves(page, true);
+  await page.locator(".v2-ov .v2-mem-save").click();
+  await page.waitForTimeout(100);
+  expect((await page.locator(".v2-ov-text").inputValue()).endsWith(WORDS), "instructions: a refused save keeps the words");
+  await refuseSaves(page, false);
+  await page.locator(".v2-ov .v2-mem-save").click();
+  await page.locator(".v2-ov-text").waitFor({ state: "detached" });
+  expect((await page.locator(".v2-ov-goal").innerText()).endsWith(WORDS) && (await marks(page)) === 0, "instructions: the next save goes through and leaves no mark");
+
+  await page.close();
+}
+
+async function joining(browser: Browser) {
+  const page = await open(browser, "join");
+  const name = page.locator(".v2-new-field input");
+  const toName = async () => {
+    await page.locator(".v2-new-go").click();
+    await page.locator(".v2-join-change, .v2-new-foot .v2-new-quiet").first().waitFor();
+  };
+  await name.click();
+  await page.keyboard.type("kiwi://join/garden-1234");
+  await toName();
+  await page.locator(".v2-join-change").click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("typed-name");
+  await closeFromMenu(page);
+  expect(await gone(page, ".v2-new"), "joining: Close from the desktop menu closes the sheet");
+  await page.keyboard.press("Control+K");
+  await page.locator(".v2-scrim.is-palette input").waitFor();
+  await page.keyboard.type("join");
+  await page.keyboard.press("Enter");
+  await page.locator(".v2-new").waitFor();
+  expect((await name.inputValue()).includes("garden-1234"), "joining: the invite is back");
+  await toName();
+  await page.waitForTimeout(200);
+  expect((await name.count()) === 1 && (await name.inputValue()) === "typed-name", "joining: the display name is back");
+  await page.locator(".v2-new-foot .v2-new-quiet").click();
+  await name.click();
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("kiwi://join/orchard-5678");
+  await toName();
+  await page.waitForTimeout(200);
+  expect((await name.count()) === 0 || (await name.inputValue()) !== "typed-name", "joining: another invite does not get that name");
+  await page.close();
+}
+
+const browser = await chromium.launch({ executablePath: process.env.SMOKE_CHROMIUM || undefined });
+try {
+  await Promise.all(
+    [editedNote, otherWords, somebodyElse, joining].map((run) =>
+      run(browser).catch((e: unknown) => {
+        fails.push(`${run.name} stopped: ${String(e).split("\n").slice(0, 4).join(" ")}`);
+      }),
+    ),
+  );
+} finally {
+  await browser.close();
+  server.stop(true);
+}
+
+if (fails.length) {
+  console.error(`\nv2 typed words check failed:\n${fails.map((f) => `  ${f}`).join("\n")}`);
+  process.exit(1);
+}
+console.log("\nv2 typed words check passed");
