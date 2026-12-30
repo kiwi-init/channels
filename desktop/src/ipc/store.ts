@@ -5,6 +5,7 @@ import { mergePublicChannels, migrateEntries, movedRelay, normalizeRelay, public
 import type { Host } from "../host.ts";
 import { unpairAt } from "../remote.ts";
 import { mutate, personSigner, store } from "../store.ts";
+import { storeSignIns } from "../signin.ts";
 import { stopSignIn } from "./github.ts";
 
 let makingPerson = false;
@@ -26,6 +27,7 @@ export function storeCalls(host: Host): Serves<"setRelayUrl" | "createPerson" | 
         s.relayUrl = norm;
         s.signin = undefined;
       });
+      storeSignIns.end();
       host.tellKeys({ type: "relay", relay: norm });
       host.reload();
       return norm;

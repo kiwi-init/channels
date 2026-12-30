@@ -14,7 +14,7 @@ export function signIns(account: () => string = () => ""): SignIns {
   const begin = () => {
     const mine = account();
     let ended = false;
-    const over = () => ended || account() !== mine;
+    const over = () => (ended ||= account() !== mine);
     return {
       over,
       check() {
@@ -26,7 +26,7 @@ export function signIns(account: () => string = () => ""): SignIns {
   let current: ReturnType<typeof begin> | null = null;
   return {
     now() {
-      if (!current || current.over()) current = begin();
+      if (current?.over() !== false) current = begin();
       return current;
     },
     end() {

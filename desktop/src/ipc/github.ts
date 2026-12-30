@@ -65,6 +65,7 @@ async function link(host: Host, signal: AbortSignal, show: (code: Pushes["github
   const found = await finishDevice(clientId, start, { fetch: timedFetch, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: Date.now, signal });
   signal.throwIfAborted();
   mutate((s) => (s.github = { ...found, at: Date.now(), relay, clientId }));
+  storeSignIns.now();
   linked(statusOn(config));
 }
 

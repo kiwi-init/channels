@@ -828,7 +828,15 @@ export function createEnrollee(deps: EnrolleeDeps): Enrollee {
       if (over()) throw new Error(SIGN_IN_CHANGED);
       const relay = deps.relayUrl();
       const device = await withExchangeKey(await generateIdentity(deps.label()));
-      const client = accountClient(relay, async () => (over() ? token : ((await deps.token()) ?? token)), device, deps.fetchImpl);
+      const send = deps.fetchImpl ?? fetch;
+      const whileMine = Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (init?.method === "POST" && over()) throw new Error(SIGN_IN_CHANGED);
+          return send(input, init);
+        },
+        { preconnect: send.preconnect },
+      );
+      const client = accountClient(relay, async () => (over() ? token : ((await deps.token()) ?? token)), device, whileMine);
       const { ask, nonce } = await askToEnroll(device, { label: deps.label(), os: deps.os(), as: deps.as ?? "desktop" });
       const id = await client.ask(ask);
       if (over()) {

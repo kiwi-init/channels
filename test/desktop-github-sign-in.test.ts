@@ -2,6 +2,8 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { useHost, type Host } from "../desktop/src/host.ts";
 import { githubCalls } from "../desktop/src/ipc/github.ts";
 import { signInCalls } from "../desktop/src/ipc/signin.ts";
+import { storeCalls } from "../desktop/src/ipc/store.ts";
+import { signIns } from "../desktop/src/sign-ins.ts";
 import { signInToken, storeSignIns } from "../desktop/src/signin.ts";
 import { openStore, store, type StoreFile } from "../desktop/src/store.ts";
 
@@ -24,7 +26,7 @@ function open(file: Partial<StoreFile>): void {
 }
 
 const pushed: string[] = [];
-const host = { push: (event: string) => void pushed.push(event), openExternal: async () => {}, tellKeys: () => {} } as unknown as Host;
+const host = { push: (event: string) => void pushed.push(event), openExternal: async () => {}, tellKeys: () => {}, reload: () => {} } as unknown as Host;
 useHost(host);
 
 beforeEach(() => void (pushed.length = 0));
@@ -76,6 +78,24 @@ describe("on a relay that takes GitHub sign-in", () => {
       expect(turn.over()).toBe(true);
       expect(storeSignIns.now().over()).toBe(false);
     }
+  });
+
+  test("a sign-in that ended stays ended when its account or its relay comes back", async () => {
+    let account = "ada";
+    const turns = signIns(() => account);
+    const ada = turns.now();
+    account = "grace";
+    const grace = turns.now();
+    account = "ada";
+    expect([ada.over(), grace.over(), turns.now().over()]).toEqual([true, true, false]);
+    expect(turns.now()).not.toBe(ada);
+
+    const relay = github.url.origin;
+    open({ relayUrl: relay, github: link(relay) });
+    const turn = storeSignIns.now();
+    await storeCalls(host).setRelayUrl(other.url.origin);
+    await storeCalls(host).setRelayUrl(relay);
+    expect(turn.over()).toBe(true);
   });
 
   test("signing out drops the GitHub token, so there is no token until the next sign-in asks GitHub again", async () => {

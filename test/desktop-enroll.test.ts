@@ -686,6 +686,40 @@ describe("a sign-out ends all that was asked for before it (#3587)", () => {
     expect(await e.status()).toBeNull();
     expect(await a.host.poll()).toBeNull();
 
+    let holdRead = true;
+    const reads: (() => void)[] = [];
+    const three = createEnrollee({
+      relayUrl: () => relay,
+      signIns: turns,
+      token: async () => a.token,
+      who: () => null,
+      enrolled: () => {},
+      label: () => "studio",
+      os: () => "Linux",
+      fetchImpl: Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const res = await fetch(input, init);
+          if (holdRead) await new Promise<void>((ok) => reads.push(ok));
+          return res;
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    const unsent = three.begin().then(
+      () => "asked",
+      (err: Error) => err.message,
+    );
+    await until(async () => reads.length === 1);
+    turns.end();
+    holdRead = false;
+    await three.begin();
+    const newer = (await a.host.poll())!.id;
+    for (const go of reads) go();
+    expect(await unsent).toContain("sign-in changed");
+    expect((await a.host.poll())?.id).toBe(newer);
+    expect(await three.status()).toEqual({ stage: "asking" });
+    await three.cancel();
+
     let token: Promise<string> | string = new Promise<string>((ok) => (free = () => ok(a.token)));
     const two = createEnrollee({ relayUrl: () => relay, token: async () => token, who: () => null, enrolled: () => {}, label: () => "studio", os: () => "Linux" });
     const early = two.begin().then(

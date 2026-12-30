@@ -27,6 +27,7 @@ export function signInCalls(host: Host): Serves<"signIn" | "devSignIn" | "getTok
       if (!config.dev) throw new Error("this relay doesn't take dev sign-in");
       const clean = name.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "dev";
       mutate((s) => (s.signin = { access: `dev:${clean}` }));
+      storeSignIns.end();
       signedInAgain();
       return { token: `dev:${clean}` };
     },
