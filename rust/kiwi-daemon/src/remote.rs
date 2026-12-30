@@ -1,7 +1,8 @@
 use crate::cmds::spawn;
 use crate::hooks::config;
-use crate::machine_inbox::{ASK_FRESH_MS, Ask};
+use crate::machine_inbox::{ASK_FRESH_MS, Ask, By};
 use crate::pairing;
+use crate::remote_lead::{self, Led, digest};
 use crate::session::join::{identity_path, read_invite};
 use crate::{Shared, cmds};
 use kiwi_core::spawn_harnesses::is_spawn_harness;
@@ -9,7 +10,6 @@ use kiwi_harness::HarnessKind;
 use kiwi_ipc::CmdParams;
 use kiwi_proto::crypto::{decode_join_code, owner_fingerprint};
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,11 +18,14 @@ const SWITCH: &str = "on";
 const RECEIPTS: &str = "remote-starts";
 const NONCES: &str = "remote-invites";
 const FOLDERS: &str = "remote-folders";
+const LED: &str = "remote-led";
+pub(crate) const COMPUTER_VERBS: [&str; 3] = ["places", "start", "stop"];
 const RECEIPT_KEEP_MS: i64 = 30 * 24 * 60 * 60_000;
 const START_FRESH_MS: i64 = 60_000;
 const FOLDERS_MAX: usize = 300;
 const LOG_KEEP_BYTES: u64 = 1_000_000;
 const SEATS_MAX: usize = 100;
+const LED_FOLDERS_MAX: usize = 20;
 const ROWS_MAX_BYTES: usize = 40_000;
 
 type No = &'static str;
@@ -72,15 +75,73 @@ fn no(why: No) -> Value {
 }
 
 pub(crate) async fn run(shared: &Arc<Shared>, ask: &Ask) -> Value {
+    if ask.by == By::Computer {
+        return run_led(shared, ask).await;
+    }
     match ask.verb.as_str() {
         "unpair" if ask.args.is_empty() => json!({ "ok": true }),
         "settings" if ask.args.is_empty() => settings(shared).await,
         "places" if ask.args.is_empty() => places(shared).await,
         "folders" => folders(shared, &ask.args).await,
-        "start" => start(shared, ask).await,
+        "start" => start(shared, ask, None).await,
         "stop" => stop(shared, &ask.args).await,
         "unpair" | "settings" | "places" => no("bad-args"),
         _ => no("unknown-verb"),
+    }
+}
+
+async fn run_led(shared: &Arc<Shared>, ask: &Ask) -> Value {
+    let me = crate::invite::machine_identity(&shared.home).map(|m| m.pk);
+    let led = me.and_then(|me| remote_lead::proven(&me, &ask.id, &ask.verb, &ask.args));
+    let Some(led) = led else {
+        return no("not-allowed");
+    };
+    if !is_on(shared) {
+        return no("off");
+    }
+    if !remote_lead::still_leads(shared, &led).await {
+        return no("not-lead");
+    }
+    match ask.verb.as_str() {
+        "places" if ask.args.len() == 2 => led_places(shared, &led.room).await,
+        "start" => start(shared, ask, Some(led)).await,
+        "stop" if ask.args.len() == 3 => led_stop(shared, &ask.args, &led.room).await,
+        _ => no("bad-args"),
+    }
+}
+
+async fn led_places(shared: &Arc<Shared>, room: &str) -> Value {
+    let harnesses: Vec<Value> = harness_rows(shared.plugins.harness.inventory().await)
+        .into_iter()
+        .filter(|r| !r["path"].is_null())
+        .map(|r| r["harness"].clone())
+        .collect();
+    let mut folders = recent_folders(shared, Some(room));
+    folders.truncate(LED_FOLDERS_MAX);
+    json!({ "ok": true, "harnesses": harnesses, "folders": folders })
+}
+
+fn led_key(room: &str, handle: &str) -> String {
+    format!("{room}/{}", handle.to_lowercase())
+}
+
+async fn led_stop(shared: &Arc<Shared>, args: &Map<String, Value>, room: &str) -> Value {
+    let Some(handle) = args.get("handle").and_then(Value::as_str) else {
+        return no("bad-args");
+    };
+    let key = led_key(room, handle);
+    if !matches!(shared.store.doc(LED, &key), Ok(Some(_))) {
+        return no("not-yours");
+    }
+    match spawn::end_for_other_computer(shared, room, handle).await {
+        Ok(stopped) => {
+            if stopped != "not-running" {
+                let _ = shared.store.drop_doc(LED, &key);
+            }
+            note(&shared.home, &["ended", handle, room]);
+            json!({ "ok": true, "stopped": stopped })
+        }
+        Err(left) => json!({ "ok": false, "why": "unpushed", "left": left }),
     }
 }
 
@@ -163,28 +224,34 @@ fn harness_rows(rows: Vec<Value>) -> Vec<Value> {
     out
 }
 
+fn rooms_of(shared: &Shared, folder: &str) -> Vec<String> {
+    let kept = shared.store.doc(FOLDERS, folder).ok().flatten();
+    kept.and_then(|k| serde_json::from_value(k.get("rooms")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn recent_folders(shared: &Shared, room: Option<&str>) -> Vec<String> {
+    let keys = shared.store.doc_keys(FOLDERS).unwrap_or_default();
+    let mut recent: Vec<(i64, String)> = keys
+        .into_iter()
+        .filter(|path| room.is_none_or(|r| rooms_of(shared, path).iter().any(|x| x == r)))
+        .filter_map(|path| {
+            let kept = shared.store.doc(FOLDERS, &path).ok()??;
+            let at = kept.get("at")?.as_i64()?;
+            Path::new(&path).is_dir().then_some((at, path))
+        })
+        .collect();
+    recent.sort_by(|a, b| b.cmp(a));
+    recent.into_iter().map(|(_, p)| p).collect()
+}
+
 async fn places(shared: &Arc<Shared>) -> Value {
     if !is_on(shared) {
         return json!({ "ok": true, "on": false });
     }
     let harnesses = harness_rows(shared.plugins.harness.inventory().await);
-    let mut recent: Vec<(i64, String)> = shared
-        .store
-        .doc_keys(FOLDERS)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|path| {
-            let at = shared
-                .store
-                .doc(FOLDERS, &path)
-                .ok()??
-                .get("at")?
-                .as_i64()?;
-            Path::new(&path).is_dir().then_some((at, path))
-        })
-        .collect();
-    recent.sort_by(|a, b| b.cmp(a));
-    let recent: Vec<String> = recent.into_iter().take(4).map(|(_, p)| p).collect();
+    let mut recent = recent_folders(shared, None);
+    recent.truncate(4);
     let home = crate::paths::home_dir().to_string_lossy().into_owned();
     json!({ "ok": true, "on": true, "harnesses": harnesses, "home": home, "recent": recent })
 }
@@ -264,12 +331,14 @@ struct Start {
     model: Option<String>,
     effort: Option<String>,
     nick: Option<String>,
+    role: Option<String>,
     folder: PathBuf,
 }
 
 const FIELDS: [&str; 8] = [
     "code", "handle", "invite", "harness", "model", "effort", "nick", "folder",
 ];
+const LED_FIELDS: [&str; 2] = [remote_lead::PROOF, "role"];
 
 fn option_word(s: &str) -> bool {
     let b = s.as_bytes();
@@ -279,8 +348,9 @@ fn option_word(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._:/@+-".contains(c))
 }
 
-fn start_of(args: &Map<String, Value>, now: i64) -> Result<Start, No> {
-    if args.keys().any(|k| !FIELDS.contains(&k.as_str())) || !args.values().all(Value::is_string) {
+fn start_of(args: &Map<String, Value>, now: i64, led: Option<&Led>) -> Result<Start, No> {
+    let known = |k: &str| FIELDS.contains(&k) || (led.is_some() && LED_FIELDS.contains(&k));
+    if !args.keys().all(|k| known(k)) || !args.values().all(Value::is_string) {
         return Err("bad-args");
     }
     let text = |k: &str| args.get(k).and_then(Value::as_str);
@@ -301,11 +371,18 @@ fn start_of(args: &Map<String, Value>, now: i64) -> Result<Start, No> {
         return Err("bad-args");
     }
     let invite = read_invite(need("invite")?).ok_or("invite")?;
-    let by_owner = owner_fingerprint(&invite.by).as_deref() == Some(jc.owner_fp.as_str());
+    let role = text("role");
+    if role.is_some_and(|r| !kiwi_core::roles::is_role_name(r)) {
+        return Err("bad-args");
+    }
+    let by_right = match led {
+        Some(led) => invite.by == led.lead,
+        None => owner_fingerprint(&invite.by).as_deref() == Some(jc.owner_fp.as_str()),
+    };
     let fits = invite.room == jc.room_id
         && invite.handle.as_deref() == Some(handle)
         && invite.harness.as_deref().is_none_or(|h| h == harness);
-    if !by_owner || !fits || invite.expires_at <= now {
+    if !by_right || !fits || invite.expires_at <= now {
         return Err("invite");
     }
     Ok(Start {
@@ -318,13 +395,9 @@ fn start_of(args: &Map<String, Value>, now: i64) -> Result<Start, No> {
         model: word("model")?,
         effort: word("effort")?,
         nick: nick.map(str::to_string),
+        role: role.map(str::to_string),
         folder: folder_of(args).ok_or("folder")?,
     })
-}
-
-fn digest(args: &Map<String, Value>) -> String {
-    let text = kiwi_proto::json::canonical(&Value::Object(args.clone()));
-    kiwi_proto::b64url(&Sha256::digest(text.as_bytes()))
 }
 
 fn receipt_answer(kept: &Value, digest: &str) -> Value {
@@ -353,9 +426,14 @@ fn prune(shared: &Shared, now: i64) {
 pub(crate) struct Gate {
     signer: String,
     folder: PathBuf,
+    led: Option<Led>,
 }
 
 impl Gate {
+    pub(crate) fn led(&self) -> bool {
+        self.led.is_some()
+    }
+
     pub(crate) async fn open(&self, shared: &Shared) -> Result<(), No> {
         if !is_on(shared) {
             return Err("off");
@@ -364,7 +442,11 @@ impl Gate {
         crate::codex_queue::on_blocking_pool(move || {
             let now = crate::store::now_ms();
             let m = pairing::read_only(&home).ok().flatten();
-            if !m.is_some_and(|m| pairing::app_may(&m, &gate.signer, now)) {
+            let may = match &gate.led {
+                Some(_) => pairing::computer_may,
+                None => pairing::app_may,
+            };
+            if !m.is_some_and(|m| may(&m, &gate.signer, now)) {
                 return Err("not-allowed");
             }
             match std::fs::canonicalize(&gate.folder) {
@@ -373,11 +455,22 @@ impl Gate {
             }
         })
         .await
-        .unwrap_or(Err("failed"))
+        .unwrap_or(Err("failed"))?;
+        let Some(led) = &self.led else {
+            return Ok(());
+        };
+        let granted = rooms_of(shared, &self.folder.to_string_lossy());
+        if !granted.contains(&led.room) {
+            return Err("folder");
+        }
+        match remote_lead::still_leads(shared, led).await {
+            true => Ok(()),
+            false => Err("not-lead"),
+        }
     }
 }
 
-async fn start(shared: &Arc<Shared>, ask: &Ask) -> Value {
+async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
     let _held = shared.remote_gate.lock().await;
     let now = crate::store::now_ms();
     let digest = digest(&ask.args);
@@ -390,7 +483,7 @@ async fn start(shared: &Arc<Shared>, ask: &Ask) -> Value {
     if ask.at.abs_diff(now) > START_FRESH_MS.min(ASK_FRESH_MS).unsigned_abs() {
         return no("stale");
     }
-    let (go, gate) = match ready(shared, ask, now).await {
+    let (go, gate) = match ready(shared, ask, now, led.clone()).await {
         Ok(r) => r,
         Err(why) => {
             let answer = no(why);
@@ -410,7 +503,15 @@ async fn start(shared: &Arc<Shared>, ask: &Ask) -> Value {
     let folder = gate.folder.to_string_lossy().into_owned();
     let answer = match launch(shared, &go, &folder, gate).await {
         Ok(()) => {
-            grant(shared, &folder, &go.room, now);
+            match &led {
+                Some(led) => {
+                    let by = json!({ "at": now, "lead": led.lead, "by": ask.signer });
+                    let _ = shared
+                        .store
+                        .put_doc(LED, &led_key(&go.room, &go.handle), &by);
+                }
+                None => grant(shared, &folder, &go.room, now),
+            }
             let device = signer_label(shared, &ask.signer);
             note(&shared.home, &["started", &go.handle, &folder, &device]);
             json!({ "ok": true, "handle": go.handle })
@@ -426,11 +527,16 @@ async fn start(shared: &Arc<Shared>, ask: &Ask) -> Value {
     answer
 }
 
-async fn ready(shared: &Arc<Shared>, ask: &Ask, now: i64) -> Result<(Start, Gate), No> {
+async fn ready(
+    shared: &Arc<Shared>,
+    ask: &Ask,
+    now: i64,
+    led: Option<Led>,
+) -> Result<(Start, Gate), No> {
     if !is_on(shared) {
         return Err("off");
     }
-    let go = start_of(&ask.args, now)?;
+    let go = start_of(&ask.args, now, led.as_ref())?;
     let folder = go.folder.clone();
     let folder = crate::codex_queue::off_thread(move || std::fs::canonicalize(folder).ok())
         .await
@@ -442,6 +548,7 @@ async fn ready(shared: &Arc<Shared>, ask: &Ask, now: i64) -> Result<(Start, Gate
     let gate = Gate {
         signer: ask.signer.clone(),
         folder,
+        led,
     };
     gate.open(shared).await?;
     let seated = shared
@@ -486,6 +593,7 @@ async fn launch(shared: &Arc<Shared>, go: &Start, folder: &str, gate: Gate) -> R
         ("model", go.model.as_deref()),
         ("effort", go.effort.as_deref()),
         ("nick", go.nick.as_deref()),
+        ("role", go.role.as_deref()),
     ] {
         if let Some(v) = v {
             args.insert(k.into(), json!(v));
@@ -505,10 +613,7 @@ async fn launch(shared: &Arc<Shared>, go: &Start, folder: &str, gate: Gate) -> R
 }
 
 fn grant(shared: &Shared, folder: &str, room: &str, now: i64) {
-    let kept = shared.store.doc(FOLDERS, folder).ok().flatten();
-    let mut rooms: Vec<String> = kept
-        .and_then(|k| serde_json::from_value(k.get("rooms")?.clone()).ok())
-        .unwrap_or_default();
+    let mut rooms = rooms_of(shared, folder);
     if !rooms.iter().any(|r| r == room) {
         rooms.push(room.to_string());
     }

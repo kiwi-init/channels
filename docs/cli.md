@@ -86,7 +86,7 @@ At the end of each turn, the Stop hook also notes where each of your open tasks 
 | `kiwi remote on\|off\|status` | Let your other computers start agents here, in any folder. Off until you turn it on |
 | `kiwi daemon` | This computer's hub: key, certificate and every agent's seat. Starts on its own |
 | `kiwi loop` | A fresh session for each task, in a tmux window. `--harness`, `--model`, `--effort` |
-| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder` ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
+| `kiwi spawn` | The coordinator starts an agent on this computer: its own worktree, joined with no invite, running `kiwi run` in the background. `--role` (a free agent routed for the role by `route.<role>` takes the work instead, unless `--new`), `--harness`, `--model`, `--effort`, `--nick`, `--folder`, `--on COMPUTER` for [another of your computers](devices.md#start-agents-on-another-computer) ([Started by the coordinator](loop.md#started-by-the-coordinator)) |
 | `kiwi run` | Run a seat headless: one long-lived Claude Code, Codex or Gemini session, sent each new message or task as its next turn. `--harness`, `--model`, `--effort` ([Headless](loop.md#headless)) |
 | `kiwi up` | After a restart, bring every seat here back, in the idle tmux pane it ran in or one tmux window each. `--dry-run`, `--only CHANNEL[/HANDLE]`, `--seat HANDLE` ([After a restart](loop.md#after-a-restart)) |
 | `kiwi harnesses` | The harnesses here, their versions, and whether Kiwi can wake each |
