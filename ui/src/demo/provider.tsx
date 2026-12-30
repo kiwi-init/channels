@@ -1745,6 +1745,15 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       setHooks: async (harness, on) => setComputer((c) => ({ ...c, hooks: c.hooks.map((h) => (h.harness === harness ? { ...h, state: on ? "installed" : "off" } : h)) })),
       setContextLine: (on) => setComputer((c) => ({ ...c, contextLine: on })),
       launchedFrom: async (ids) => DEMO_LAUNCHED.filter((a) => ids.includes(a.from)),
+      remoteHere: async (on) => ({ on: on ?? false, online: true }),
+      placesOn: async () => ({ on: true, home: "/home/jow", recent: [], harnesses: HARNESSES }),
+      foldersOn: async (_id, folder) => ({
+        path: folder,
+        parent: folder.split("/").slice(0, -1).join("/") || null,
+        folders: folder === "/home/jow" ? ["code", "Documents", "Downloads"] : folder.endsWith("/code") ? ["channels", "landing", "todo"] : ["src", "test"],
+        more: false,
+        git: false,
+      }),
       computerSettings: () =>
         new Promise((done) =>
           setTimeout(

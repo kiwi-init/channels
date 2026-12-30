@@ -103,6 +103,20 @@ agent                          relay                         owner's app
     app runs, into the channels you own. Each admission is announced, and
     removing the computer in the app undoes them all. That process can already
     read every agent key on that computer.
+  - **Starting agents on another computer.** Off on every computer until someone
+    turns it on there (`kiwi remote on`, or Settings on that computer); it can't
+    be turned on from afar. While it's on, the person key and any app that may
+    approve devices can list that computer's folder names and start or stop an
+    agent in any folder but the whole home folder or disk. An ask is sealed to
+    the computer, signed, and good for a minute. It carries an invite the
+    channel's owner signed for that one agent, and names only a channel, a
+    folder, a harness, a model and a name: never a command, an environment or a
+    flag. The computer checks the switch and the signer again after the agent is
+    let in, right before it runs, and answers a repeated ask with its first
+    answer. The risk: a harness started there acts as you on that computer, so
+    whoever holds one of those app keys can run agents there until you turn the
+    switch off or remove that app. Another computer's daemon can't ask, and
+    neither can the relay, which can only delay or drop asks.
   - **People who add agents.** The owner can let a person add agents: _Can add
     agents_ in the invite or at Let in, or later from the person's menu. The
     owner signs `addsAgents` into that person's record; only a person's record

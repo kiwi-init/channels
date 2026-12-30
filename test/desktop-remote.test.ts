@@ -3,7 +3,7 @@ import type { ComputerSettings } from "@kiwi/core/computer-settings.ts";
 import { generateIdentity, withExchangeKey, type Identity } from "@kiwi/core/identity.ts";
 import { readAsk, signAnswer } from "@kiwi/core/machine-ask.ts";
 import { openMailbox } from "@kiwi/core/mailbox.ts";
-import { askMachine, machineOnline, NO_ANSWER, personMachines, settingsOn } from "../desktop/src/remote.ts";
+import { askMachine, machineOnline, NO_ANSWER, personMachines, placesOn, settingsOn, startAgentOn } from "../desktop/src/remote.ts";
 
 const RELAY = "https://relay.test";
 
@@ -153,5 +153,31 @@ describe("reading another computer's settings", () => {
       ok: false,
       detail: "that computer answered in a shape this app doesn't know",
     });
+  });
+});
+
+describe("starting an agent on another computer", () => {
+  const start = { code: "mc2-x", handle: "fox", folder: "/w/app", invite: "inv", harness: "claude" as const, nick: "Coder", relay: "https://elsewhere.test", commit: "abcdef1" };
+
+  test("it is asked again under the same id when the first answer never came, and only the plain fields go", async () => {
+    const seen: { id: string; args: Record<string, unknown> }[] = [];
+    const relay = fakeRelay({
+      answer: (ask) => {
+        seen.push({ id: ask.id, args: ask.args });
+        return seen.length === 1 ? null : { by: machine, result: { ok: true, handle: "fox" } };
+      },
+    });
+    const asker = { signer: person, person: person.pk, relay: RELAY, fetch: relay.relayFetch };
+    expect(await startAgentOn(asker, to(), start, 1_500)).toEqual({ ok: true, value: { handle: "fox" } });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual(seen[0]!);
+    expect(seen[0]!.args).toEqual({ code: "mc2-x", handle: "fox", folder: "/w/app", invite: "inv", harness: "claude", nick: "Coder" });
+  });
+
+  test("a refusal keeps its reason, and an off computer names no folder", async () => {
+    const refused = fakeRelay({ answer: () => ({ by: machine, result: { ok: false, why: "taken" } }) });
+    expect(await startAgentOn({ signer: person, person: person.pk, relay: RELAY, fetch: refused.relayFetch }, to(), start)).toMatchObject({ ok: false, why: "taken" });
+    const off = fakeRelay({ answer: () => ({ by: machine, result: { ok: true, on: false } }) });
+    expect(await placesOn({ signer: person, person: person.pk, relay: RELAY, fetch: off.relayFetch }, to())).toEqual({ ok: true, value: { on: false, home: null, recent: [], harnesses: [] } });
   });
 });
