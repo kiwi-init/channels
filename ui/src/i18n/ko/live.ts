@@ -124,6 +124,7 @@ export default {
   "live.unsent.may.stay": "보내지 않은 글이 이 컴퓨터에 남아 있을 수 있습니다: 저장 공간이 가득 찼습니다",
   "live.unsent.older.not.saved": "이전 앱에서 보내지 않은 내용을 이 컴퓨터에 저장하지 못했습니다. 보내거나 Channels를 열어 두세요.",
   "live.unsent.not.removed": "지금은 이 컴퓨터에서 지울 수 없습니다. 다시 시도하세요",
+  "live.unsent.not.marked": "메시지는 보냈지만 이 컴퓨터의 저장 공간이 가득 찼습니다. 다른 창에는 아직 보내지 않은 것으로 보일 수 있으니 거기서 다시 보내지 마세요.",
   "live.unsent.not.kept": "이 컴퓨터에 메시지를 저장하지 못했습니다. 보낼 때까지 입력란에 남아 있으니 Channels를 열어 두세요.",
   "live.unsent.only.here": "보내지 않은 메시지를 이 컴퓨터에 저장하지 못했습니다. 보낼 때까지 Channels를 열어 두세요.",
   "live.unsent.unsure.in.box": "응답이 없어 확인되지 않았습니다. 이미 도착했을 수 있습니다. 입력란에 남아 있습니다.",
