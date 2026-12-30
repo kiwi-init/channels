@@ -9,7 +9,7 @@ export function nameFrom(user: string | undefined): string {
   return !handle || handle === "person" || RESERVED_NAMES.has(nameKey(handle)) ? freeHandle([]) : handle
 }
 
-export async function computerName(): Promise<string> {
+async function computerName(): Promise<string> {
   const b = bridge()
   if (!b || typeof b.capabilities !== "function") return nameFrom(undefined)
   try {
