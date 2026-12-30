@@ -1,0 +1,111 @@
+import { afterAll, beforeEach, expect, test } from "bun:test"
+
+const shelf = () => {
+  const held = new Map<string, string>()
+  const state = { room: Infinity }
+  return {
+    held,
+    state,
+    getItem: (k: string) => held.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      const used = [...held].reduce((sum, [key, value]) => sum + (key === k ? 0 : key.length + value.length), 0)
+      if (used + k.length + v.length > state.room) throw new Error("QuotaExceededError")
+      held.set(k, v)
+    },
+    removeItem: (k: string) => void held.delete(k),
+    key: (i: number) => [...held.keys()][i] ?? null,
+    get length() {
+      return held.size
+    },
+  }
+}
+const disk = shelf()
+const session = shelf()
+const was = (["localStorage", "sessionStorage"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: disk })
+Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: session })
+const { drafts } = await import("~/chat/drafts")
+const { linesNow, park } = await import("~/chat/stash")
+const { takeOlder } = await import("~/chat/older")
+const { takeUnkept } = await import("~/chat/box-key")
+
+afterAll(() => {
+  for (const [name, had] of was) {
+    if (had) Object.defineProperty(globalThis, name, had)
+    else Reflect.deleteProperty(globalThis, name)
+  }
+})
+
+let box = ""
+let boxes = 0
+beforeEach(() => {
+  disk.state.room = Infinity
+  disk.held.clear()
+  session.held.clear()
+  takeUnkept()
+  box = `c:{"kind":"room","room":"o${++boxes}"}:`
+})
+
+const saved = () => [...disk.held].filter(([k]) => k.startsWith("kiwi:draft:")).map(([k, v]) => [k.slice("kiwi:draft:".length), (JSON.parse(v) as { text: string }).text])
+const older = (all: object) => disk.held.set("kiwi:drafts", JSON.stringify(all))
+const stashed = () => linesNow(box).map((line) => line.text)
+
+test("drafts of the older app, also those in the session copy, come into their boxes once", async () => {
+  older({ [box]: "newer", [`${box}7`]: "in a thread" })
+  session.held.set("kiwi:drafts", JSON.stringify({ [`${box}8`]: "from the session" }))
+  await takeOlder()
+  expect(saved()).toEqual([
+    [box, "newer"],
+    [`${box}7`, "in a thread"],
+    [`${box}8`, "from the session"],
+  ])
+  expect([disk.held.has("kiwi:drafts"), session.held.size]).toEqual([false, 0])
+  expect(drafts.get(`${box}8`)).toBe("from the session")
+})
+
+test("a box somebody typed in meanwhile keeps its words, also when it is empty again: the older ones go to its stash", async () => {
+  older({ [box]: "older words" })
+  drafts.set(box, "typed just now")
+  drafts.set(box, "")
+  await takeOlder()
+  expect([drafts.get(box), stashed(), disk.held.has("kiwi:drafts")]).toEqual(["", ["older words"], false])
+})
+
+test("what was copied before a crash is not copied again", async () => {
+  older({ [box]: "half a thought" })
+  await takeOlder()
+  older({ [box]: "half a thought" })
+  disk.held.set("kiwi:stash", JSON.stringify({ [box]: [{ text: "parked", at: 5 }] }))
+  park(box, { id: "copied", text: "parked", at: 5 })
+  await takeOlder()
+  expect([drafts.get(box), stashed(), disk.held.has("kiwi:drafts"), disk.held.has("kiwi:stash")]).toEqual(["half a thought", ["parked"], false, false])
+})
+
+test("a stash that is full takes every older line, and loses none", async () => {
+  for (let i = 0; i < 20; i++) park(box, { id: `l${i}`, text: `line ${i}`, at: 100 + i })
+  disk.held.set("kiwi:stash", JSON.stringify({ [box]: [{ text: "older line", at: 1 }] }))
+  await takeOlder()
+  expect([stashed().length, stashed().at(-1)]).toEqual([21, "older line"])
+})
+
+test("a disk with no room for two copies still takes them over", async () => {
+  older({ [box]: "x".repeat(2000), [`${box}7`]: "y".repeat(2000) })
+  disk.state.room = 4600
+  await takeOlder()
+  expect([saved().length, disk.held.has("kiwi:drafts"), takeUnkept()]).toEqual([2, false, false])
+})
+
+test("a disk that refuses everything new keeps the older copy, shows the words and says so", async () => {
+  const key = `c:pk:{"kind":"room","room":"o${boxes}"}:`
+  older({ [key]: "half a thought" })
+  disk.state.room = [...disk.held].reduce((sum, [k, v]) => sum + k.length + v.length, 0)
+  await takeOlder()
+  expect([drafts.get(key), saved(), disk.held.get("kiwi:drafts"), takeUnkept()]).toEqual(["half a thought", [], JSON.stringify({ [key]: "half a thought" }), true])
+})
+
+test("a second window that finds nothing older any more shows what the first one took over", async () => {
+  older({ [`${box}9`]: "still to come" })
+  disk.held.set(`kiwi:draft:${box}`, JSON.stringify({ text: "taken over there", at: 1 }))
+  await takeOlder()
+  expect(drafts.get(box)).toBe("taken over there")
+})

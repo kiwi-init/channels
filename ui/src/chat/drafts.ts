@@ -2,96 +2,62 @@ import { useSyncExternalStore } from "react"
 
 import { loadMember } from "@kiwi/channel/store.ts"
 import { MAX_BODY_LENGTH } from "@kiwi/core/protocol.ts"
-import { boxOf, moveOver, noteUnkept, ownKey } from "~/chat/box-key"
+import { boxOf, isOpenBox, noteUnkept, ownKey } from "~/chat/box-key"
 import { change, everyIn, hasDatabase } from "~/chat/kept-db"
 import { t } from "~/i18n/i18n"
 import { exitsFinished } from "~/live/unsent-exit"
-import { isKeptFiles, ownerOf, type KeptFiles } from "~/live/unsent-shelf"
+import { entriesUnder, isKeptFiles, ownerOf, storage, type KeptFiles, type TextShelf } from "~/live/unsent-shelf"
 import { type Lent, type SendExtras, type Upload, type Where } from "~/model"
 import { keysHint } from "~/kit/keys"
 
 export const composerKey = (code: string, where: Where, inThread?: number): string => `${boxOf(code)}${JSON.stringify(where)}:${inThread ?? ""}`
 
-type Shelf = Pick<Storage, "getItem" | "setItem" | "removeItem">
-
-const SAVED = "kiwi:drafts"
+const BOX = "kiwi:draft:"
 const WRITE_MS = 500
 const KEEP_DRAFTS = 50
 const KEEP_CHARS = 1_000_000
 const KEEP_FILES = 20
 
-function shelf(pick: () => Storage): Shelf | null {
-  try {
-    return pick()
-  } catch {
-    // No storage (tests, a locked-down page): drafts last until the window reloads.
-    return null
-  }
-}
+type Entry = { key: string; text: string; at: number }
 
-function saved(on: Shelf | null): { all: [string, string][]; moved: boolean } {
+function entryIn(key: string, saved: string): Entry {
   try {
-    const got: unknown = JSON.parse(on?.getItem(SAVED) ?? "{}")
-    if (typeof got !== "object" || got === null) return { all: [], moved: false }
-    const all = Object.entries(got).flatMap(([was, text]: [string, unknown]): [string, string][] => {
-      const key = ownKey(was)
-      return key !== null && typeof text === "string" && text.trim() ? [[key, text]] : []
-    })
-    return { all, moved: Object.keys(got).some((key) => ownKey(key) !== key) }
+    const got: unknown = JSON.parse(saved)
+    if (typeof got === "object" && got !== null && "text" in got && "at" in got && typeof got.text === "string" && typeof got.at === "number") return { key, text: got.text, at: got.at }
   } catch {
-    // Junk in storage: start with no saved drafts.
-    return { all: [], moved: false }
+    // Junk in storage is no draft, and the first to go.
   }
-}
-
-function newestThatFit(all: Iterable<[string, string]>): [string, string][] {
-  const kept: [string, string][] = []
-  let room = KEEP_CHARS
-  for (const [key, text] of [...all].reverse()) {
-    if (kept.length === KEEP_DRAFTS) break
-    if (!text.trim() || text.length > room) continue
-    room -= text.length
-    kept.unshift([key, text])
-  }
-  return kept
+  return { key, text: "", at: 0 }
 }
 
 export type Loan = { back: () => boolean; gone: () => void }
 
 class Kept extends Map<string, string> {
   private timer: ReturnType<typeof setTimeout> | null = null
+  private last = 0
   private readonly lent = new Set<{ key: string; text: string }>()
+  private readonly waiting = new Map<string, number>()
+  private readonly touched = new Set<string>()
 
   constructor(
-    private readonly on: Shelf | null,
-    private readonly waitMs: number,
-    before: Shelf | null
+    private readonly on: TextShelf | null,
+    private readonly waitMs: number
   ) {
-    const { all, moved } = saved(on)
-    super(all)
-    const carried = saved(before).all.filter(([key]) => !super.has(key))
-    for (const [key, text] of carried) super.set(key, text)
-    if (on && moved) moveOver(on, SAVED, () => this.write())
-    else if (carried.length) this.write()
-    try {
-      before?.removeItem(SAVED)
-    } catch {
-      // The old session copy stays: it is read again, and never beats a newer draft.
-    }
+    super()
+    this.showSaved()
   }
 
   override set(key: string, text: string): this {
     const emptied = !text.trim() && !!super.get(key)?.trim()
-    super.delete(key)
     super.set(key, text)
-    this.soon()
+    this.changed(key)
     if (emptied) this.flush()
     return this
   }
 
   override delete(key: string): boolean {
     const had = super.delete(key)
-    if (had) this.soon()
+    if (had) this.changed(key)
     return had
   }
 
@@ -101,59 +67,102 @@ class Kept extends Map<string, string> {
     this.set(key, "")
     const end = (): boolean => {
       const had = this.lent.delete(loan)
-      if (had) this.soon()
+      if (had) this.changed(key)
       return had
     }
     return { back: end, gone: () => void end() }
   }
 
   forget(mine: (key: string) => boolean): void {
-    for (const key of [...this.keys()].filter(mine)) this.delete(key)
+    for (const key of [...this.keys()].filter(mine)) super.delete(key)
     for (const loan of [...this.lent].filter(({ key }) => mine(key))) this.lent.delete(loan)
-    this.soon()
-    this.flush()
-  }
-
-  private withLent(): Map<string, string> {
-    const all = new Map<string, string>(this)
-    for (const { key, text } of this.lent) all.set(key, [text, all.get(key) ?? ""].filter((words) => words.trim()).join("\n\n"))
-    return all
+    for (const key of [...this.waiting.keys()].filter(mine)) this.waiting.delete(key)
+    for (const { key } of this.onDisk()) if (mine(key)) this.save(key, "", 0)
   }
 
   flush = (): void => {
-    if (this.timer === null) return
-    clearTimeout(this.timer)
-    this.write()
-  }
-
-  private soon(): void {
-    if (this.on) this.timer ??= setTimeout(() => this.write(), this.waitMs)
-  }
-
-  private write(): boolean {
+    if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null
-    if (!this.on) return false
-    const kept = newestThatFit(this.withLent())
+    if (this.waiting.size) this.write()
+  }
+
+  isSaved(key: string): boolean {
+    this.flush()
+    return !this.waiting.has(key)
+  }
+
+  isTouched(key: string): boolean {
+    return this.touched.has(key)
+  }
+
+  takeIn(key: string, text: string, at: number): boolean {
+    const isSaved = this.save(key, text, at)
+    if (isSaved) super.set(key, text)
+    return isSaved
+  }
+
+  showSaved(): void {
+    for (const { key, text } of this.onDisk()) if (text && !this.has(key) && !this.touched.has(key)) super.set(key, text)
+  }
+
+  private changed(key: string): void {
+    this.touched.add(key)
+    if (!this.on) return
+    this.last = Math.max(Date.now(), this.last + 1)
+    this.waiting.set(key, this.last)
+    this.timer ??= setTimeout(this.flush, this.waitMs)
+  }
+
+  private withLent(key: string): string {
+    const lent = [...this.lent].filter((loan) => loan.key === key).map((loan) => loan.text)
+    return [...lent, this.get(key) ?? ""].filter((words) => words.trim()).join("\n\n")
+  }
+
+  private write(): void {
+    const all = [...this.waiting].map(([key, at]): Entry => ({ key, text: this.withLent(key), at }))
+    for (const { key, text, at } of all.sort((a, b) => Number(!!a.text) - Number(!!b.text))) if (isOpenBox(key) && this.save(key, text, at)) this.waiting.delete(key)
+    this.dropOldest()
+  }
+
+  private save(key: string, text: string, at: number): boolean {
+    if (text.length > KEEP_CHARS) return false
     try {
-      if (kept.length) this.on.setItem(SAVED, JSON.stringify(Object.fromEntries(kept)))
-      else this.on.removeItem(SAVED)
+      if (text.trim()) this.on?.setItem(BOX + key, JSON.stringify({ text, at }))
+      else this.on?.removeItem(BOX + key)
       return true
     } catch {
-      // Storage full or off: the draft still lives in memory until the window reloads.
+      // Storage full or off: the draft still lives in memory, and is written again with the next change.
       return false
+    }
+  }
+
+  private dropOldest(): void {
+    let count = 0
+    let room = KEEP_CHARS
+    for (const { key, text } of this.onDisk().sort((a, b) => b.at - a.at)) {
+      if (!text || count === KEEP_DRAFTS || text.length > room) this.save(key, "", 0)
+      else {
+        count++
+        room -= text.length
+      }
+    }
+  }
+
+  private onDisk(): Entry[] {
+    try {
+      return entriesUnder(this.on, BOX).map((name) => entryIn(name.slice(BOX.length), this.on?.getItem(name) ?? ""))
+    } catch {
+      // Not readable now: what is on the disk stays there.
+      return []
     }
   }
 }
 
-export type KeptDrafts = Map<string, string> & { flush: () => void; lend: (key: string) => Loan; forget: (mine: (key: string) => boolean) => void }
+export type KeptDrafts = Pick<Kept, keyof Map<string, string> | "flush" | "lend" | "forget" | "isSaved" | "isTouched" | "takeIn" | "showSaved">
 
-export const keptDrafts = (on: Shelf | null, waitMs = WRITE_MS, before: Shelf | null = null): KeptDrafts => new Kept(on, waitMs, before)
+export const keptDrafts = (on: TextShelf | null, waitMs = WRITE_MS): KeptDrafts => new Kept(on, waitMs)
 
-export const drafts = keptDrafts(
-  shelf(() => localStorage),
-  WRITE_MS,
-  shelf(() => sessionStorage)
-)
+export const drafts = keptDrafts(storage())
 
 if (typeof addEventListener === "function") {
   addEventListener("pagehide", drafts.flush)
@@ -278,13 +287,7 @@ export type KeptAttached = Map<string, Upload[]> & { lend: (key: string) => Lent
 export const keptAttached = (on: FileShelf | null, onLoad: () => void = () => {}, first: Promise<boolean> = Promise.resolve(true), whose: Whose = () => null): KeptAttached =>
   new Attached(on, onLoad, first, whose)
 
-const ofChannel =
-  (code: string) =>
-  (key: string): boolean =>
-    key.startsWith(`${code}:`)
-
-export function forgetDrafts(code?: string, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
-  const mine = code === undefined ? () => true : ofChannel(code)
+export function forgetDrafts(mine: (key: string) => boolean = () => true, kept: KeptDrafts = drafts, files: KeptAttached = attached): Promise<void> {
   const empty = () => [...files.keys()].filter(mine).map((key) => files.delete(key))
   kept.forget(mine)
   empty()
@@ -296,15 +299,7 @@ export function forgetDrafts(code?: string, kept: KeptDrafts = drafts, files: Ke
 
 let restored = 0
 
-export const attached = keptAttached(
-  fileShelf(),
-  () => {
-    restored++
-    for (const l of listeners) l()
-  },
-  exitsFinished,
-  memberOf
-)
+export const attached = keptAttached(fileShelf(), noteRestored, exitsFinished, memberOf)
 
 const backs = new Map<string, number>()
 const listeners = new Set<() => void>()
@@ -367,6 +362,11 @@ export function wordsBack(key: string, text: string, stash: (key: string, text: 
 
 function noteBack(key: string): void {
   backs.set(key, (backs.get(key) ?? 0) + 1)
+  for (const l of listeners) l()
+}
+
+export function noteRestored(): void {
+  restored++
   for (const l of listeners) l()
 }
 

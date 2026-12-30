@@ -14,6 +14,18 @@ export function ownKey(key: string): string | null {
   return `${boxOf(code)}${key.slice(code.length + 1)}`
 }
 
+const WITH_MEMBER = /^([^:]+):([^:]+):(?=\{|turn:)/
+
+export function isOpenBox(key: string): boolean {
+  const [, code, pk] = WITH_MEMBER.exec(key) ?? []
+  return code === undefined || loadMember(code)?.identity.pk === pk
+}
+
+export const boxesOf =
+  (code: string, pk: string) =>
+  (key: string): boolean =>
+    key.startsWith(`${code}:${pk}:`) || WITHOUT_MEMBER.exec(key)?.[1] === code
+
 let unkept = false
 
 export const noteUnkept = (): void => void (unkept = true)
@@ -22,13 +34,4 @@ export function takeUnkept(): boolean {
   const was = unkept
   unkept = false
   return was
-}
-
-export function moveOver(on: Pick<Storage, "removeItem">, name: string, write: () => boolean): void {
-  try {
-    on.removeItem(name)
-  } catch {
-    // Storage is off: the write right after it says so.
-  }
-  if (!write()) noteUnkept()
 }
