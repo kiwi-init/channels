@@ -382,14 +382,12 @@ struct SpawnTask {
     log_path: PathBuf,
     caller_env: Env,
     gate: Option<crate::remote::Gate>,
-    called_off: crate::seat_turns::CalledOff,
+    start: crate::seat_turns::Start,
 }
 
+const CALLED_OFF: &str = "not started: stopped while it was joining";
+
 async fn still_allowed(shared: &Shared, task: &SpawnTask) -> bool {
-    if task.called_off.is_set() {
-        append_log(&task.log_path, "not started: stopped while it was joining");
-        return false;
-    }
     let Some(gate) = &task.gate else {
         return true;
     };
@@ -421,16 +419,38 @@ fn forget_key(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Ide
     }
 }
 
-fn undo(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
-    forget_key(shared, task, made);
-    if task.gate.is_some() {
-        crate::remote::not_started(shared, &task.room_id, &task.handle);
-    }
+/// Takes back what a start that came to nothing made, unless another start of that name may
+/// use it by now.
+fn undo(
+    shared: &Shared,
+    task: &SpawnTask,
+    made: &OnceLock<kiwi_proto::Identity>,
+    turn: Option<(&str, crate::seat_turns::Turn)>,
+) {
+    let take_back = || {
+        if hosted_in(shared, &task.room_id, &task.handle).is_some() {
+            return;
+        }
+        forget_key(shared, task, made);
+        if task.gate.is_some() {
+            crate::remote::not_started(shared, &task.room_id, &task.handle);
+        }
+    };
+    shared
+        .joining
+        .if_only(&task.start, &task.room_id, &task.handle, || match turn {
+            Some((alias, turn)) => {
+                shared
+                    .turns
+                    .if_last_start(alias, &task.handle, turn, take_back);
+            }
+            None => take_back(),
+        });
 }
 
 fn undo_remote(shared: &Shared, task: &SpawnTask, made: &OnceLock<kiwi_proto::Identity>) {
     if task.gate.is_some() {
-        undo(shared, task, made);
+        undo(shared, task, made, None);
     }
 }
 
@@ -753,8 +773,12 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return undo_remote(&shared, &task, &made);
         }
     };
+    if task.start.is_called_off() {
+        append_log(&task.log_path, CALLED_OFF);
+        return undo(&shared, &task, &made, None);
+    }
     if !still_allowed(&shared, &task).await {
-        return undo(&shared, &task, &made);
+        return undo(&shared, &task, &made, None);
     }
 
     let mut probe = crate::session::history::Access::from_channel(
@@ -821,7 +845,13 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
             return undo_remote(&shared, &task, &made);
         }
     };
-    let turn = shared.turns.start(&alias, &task.handle);
+    let turn = shared
+        .joining
+        .hand_over(&task.start, || shared.turns.start(&alias, &task.handle));
+    let Some(turn) = turn else {
+        append_log(&task.log_path, CALLED_OFF);
+        return undo(&shared, &task, &made, None);
+    };
     let bound = {
         let (home, alias, task, token) = (
             shared.home.clone(),
@@ -835,19 +865,23 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         crate::timed(&say, "holding the seat", bind).await
     };
     if let Err(e) = bound {
-        shared.turns.settled(&alias, &task.handle, turn);
         append_log(&task.log_path, &format!("couldn't hold the seat ({e})"));
-        return undo_remote(&shared, &task, &made);
+        if task.gate.is_some() {
+            undo(&shared, &task, &made, Some((&alias, turn)));
+        }
+        return shared.turns.settled(&alias, &task.handle, turn);
     }
     append_log(
         &task.log_path,
         &format!("holding {} in {alias}", task.handle),
     );
-    shared.turns.if_last(&alias, &task.handle, turn, || {
+    let listed = shared.turns.if_last(&alias, &task.handle, turn, || {
         write_runner_entry(&shared.home, &alias, &task);
     });
-    if task.gate.is_some() {
-        crate::remote::joined(&shared, &task.room_id, &task.handle);
+    if listed.is_none() {
+        append_log(&task.log_path, CALLED_OFF);
+        super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
+        return undo(&shared, &task, &made, Some((&alias, turn)));
     }
 
     let still = || shared.turns.is_last(&alias, &task.handle, turn);
@@ -969,10 +1003,12 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         initial_since: head,
     };
     if !still_allowed(&shared, &task).await {
-        shared.turns.if_last(&alias, &task.handle, turn, || {
+        let forgotten = shared.turns.if_last(&alias, &task.handle, turn, || {
             super::run::forget_runner(&shared.home, &alias, &task.handle);
-            undo(&shared, &task, &made);
         });
+        if forgotten.is_some() {
+            undo(&shared, &task, &made, Some((&alias, turn)));
+        }
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
         return;
@@ -1122,7 +1158,7 @@ async fn from_app(
 
     let task = SpawnTask {
         code: code.to_string(),
-        called_off: shared.joining.begin(&jc.room_id, &handle),
+        start: shared.joining.begin(&jc.room_id, &handle),
         room_id: jc.room_id,
         owner_fp: jc.owner_fp,
         relay,
@@ -1568,7 +1604,7 @@ async fn from_seat(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
-        called_off: Default::default(),
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
     wait_joined(shared, c, &seat, &handle_wait, lines, data).await
@@ -1867,7 +1903,7 @@ pub async fn fork(shared: &Arc<Shared>, c: &CmdParams) -> Out {
         log_path,
         caller_env,
         gate: None,
-        called_off: Default::default(),
+        start: Default::default(),
     };
     tokio::spawn(run_spawned(shared.clone(), task));
 
@@ -2628,7 +2664,7 @@ mod tests {
             log_path: home.join("fox.log"),
             caller_env: Env::new(),
             gate: None,
-            called_off: Default::default(),
+            start: Default::default(),
         }
     }
 

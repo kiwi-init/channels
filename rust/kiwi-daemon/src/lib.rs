@@ -634,7 +634,6 @@ impl Daemon {
                 let _ = shared.store.drop_agent(&row.channel, &row.agent);
             }
         }
-        remote::forget_unfinished(&shared);
         let seats = shared.sync_seats();
         if seats > 0 {
             log(format!("opened {seats} seats from config.json"));

@@ -122,14 +122,6 @@ fn drop_seat(path: &Path, alias: &str, name: &str) {
     }
 }
 
-pub(crate) fn has_runner(home: &Path, room: &str, name: &str) -> bool {
-    let cfg = config::load(home).unwrap_or_default();
-    let room_of = |alias: &str| config::channel(&cfg, alias)?.get("roomId")?.as_str();
-    read_runners(home)
-        .iter()
-        .any(|r| r.as_ == name && room_of(&r.alias) == Some(room))
-}
-
 pub(super) fn forget_runner(home: &Path, alias: &str, name: &str) {
     drop_seat(&runners_path(home), alias, name);
 }
@@ -457,22 +449,28 @@ async fn bind_seat_hold_for(
     .map(|_| ())
 }
 
-fn joined_alias(home: &Path, code: &str) -> Result<String, Failure> {
+fn room_of_code(code: &str) -> Result<String, Failure> {
     let jc = kiwi_proto::crypto::decode_join_code(code.trim()).ok_or_else(|| {
         fail(format!(
             "{}: --code takes the project's join code (mc2-…)",
             usage()
         ))
     })?;
+    Ok(jc.room_id)
+}
+
+fn alias_of_room(home: &Path, room: &str) -> Result<Option<String>, Failure> {
     let cfg = config::load(home).map_err(fail)?;
     let channels = cfg.get("channels").and_then(Value::as_object);
-    let alias = channels.and_then(|map| {
+    Ok(channels.and_then(|map| {
         map.iter().find_map(|(a, ch)| {
-            (ch.get("roomId").and_then(Value::as_str) == Some(jc.room_id.as_str()))
-                .then(|| a.clone())
+            (ch.get("roomId").and_then(Value::as_str) == Some(room)).then(|| a.clone())
         })
-    });
-    alias.ok_or_else(|| fail("that join code is to a channel this computer hasn't joined"))
+    }))
+}
+
+fn not_joined_here() -> Failure {
+    fail("that join code is to a channel this computer hasn't joined")
 }
 
 fn has_identity(home: &Path, room_id: &str, name: &str) -> bool {
@@ -515,7 +513,8 @@ pub(crate) fn resolve_seat(
                 usage()
             ))
         })?;
-        let alias = joined_alias(&shared.home, code)?;
+        let room = room_of_code(code)?;
+        let alias = alias_of_room(&shared.home, &room)?.ok_or_else(not_joined_here)?;
         return Ok((alias, name.to_string()));
     }
     let cfg = config::load(&shared.home).map_err(fail)?;
@@ -645,11 +644,19 @@ async fn stop_runner(shared: &Arc<Shared>, alias: &str, name: &str) -> (&'static
         forget_runner(&shared.home, alias, name);
         drop_seat(&uncleared_path(&shared.home), alias, name);
     });
-    let how = match stop_running(shared, alias, name).await {
+    (stop_now(shared, alias, name, was_starting).await, turn)
+}
+
+async fn stop_now(
+    shared: &Arc<Shared>,
+    alias: &str,
+    name: &str,
+    was_starting: bool,
+) -> &'static str {
+    match stop_running(shared, alias, name).await {
         "not-running" if was_starting => "stopped",
         how => how,
-    };
-    (how, turn)
+    }
 }
 
 async fn stop_running(shared: &Arc<Shared>, alias: &str, name: &str) -> &'static str {
@@ -1107,38 +1114,70 @@ pub(crate) async fn note_end(shared: &Arc<Shared>, alias: &str, name: &str, why:
     }
 }
 
-async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
-    if arg(c, "code").is_some() && arg(c, "as").is_none() {
-        return Err(fail(format!(
-            "{}: kiwi run --stop --code CODE needs --as HANDLE",
-            usage()
-        )));
-    }
-    let joining = arg(c, "code")
-        .and_then(kiwi_proto::crypto::decode_join_code)
-        .zip(arg(c, "as"));
-    let called_off = joining.is_some_and(|(jc, name)| shared.joining.call_off(&jc.room_id, name));
-    let (alias, name) = match resolve_seat_off_thread(shared, c, None, "--stop").await {
-        Err(_) if called_off => {
-            let name = arg(c, "as").unwrap_or_default();
-            return done(
-                format!("stopped {name} before it joined"),
-                json!({ "handle": name, "stopped": "stopped" }),
-            );
-        }
-        seat => seat?,
+/// Stops the agent of that name in the room, also one that still joins it. `None` when this
+/// computer has neither.
+pub(crate) async fn stop_in_room(
+    shared: &Arc<Shared>,
+    room: &str,
+    name: &str,
+) -> Result<Option<(Option<String>, &'static str)>, Failure> {
+    let (called_off, asked) = shared.joining.call_off(room, name, || shared.turns.now());
+    let (home, room) = (shared.home.clone(), room.to_string());
+    let alias = crate::codex_queue::on_blocking_pool(move || alias_of_room(&home, &room))
+        .await
+        .map_err(|e| fail(format!("couldn't read this computer's channels ({e})")))??;
+    let Some(alias) = alias else {
+        return Ok(called_off.then_some((None, "stopped")));
     };
-    let ran = runs_in(shared, &alias, &name);
-    let (how, turn) = match stop_runner(shared, &alias, &name).await {
-        ("not-running", turn) if called_off => ("stopped", turn),
-        stopped => stopped,
+    let how = match stop_seat(shared, &alias, name, asked).await {
+        "not-running" if called_off => "stopped",
+        how => how,
     };
+    Ok(Some((Some(alias), how)))
+}
+
+async fn stop_seat(shared: &Arc<Shared>, alias: &str, name: &str, asked: Turn) -> &'static str {
+    let ran = runs_in(shared, alias, name);
+    let stop = shared.turns.stop_asked_at(alias, name, asked, || {
+        forget_runner(&shared.home, alias, name);
+        drop_seat(&uncleared_path(&shared.home), alias, name);
+    });
+    let Some((turn, was_starting)) = stop else {
+        return "stopped";
+    };
+    let how = stop_now(shared, alias, name, was_starting).await;
     if how != "not-running" {
         if let Some(ran) = ran {
-            keep_stopped(shared, &alias, &name, ran, turn).await;
+            keep_stopped(shared, alias, name, ran, turn).await;
         }
-        note_end(shared, &alias, &name, STOPPED, turn).await;
+        note_end(shared, alias, name, STOPPED, turn).await;
     }
+    how
+}
+
+async fn stop_one(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    let (alias, name, how) = if let Some(code) = arg(c, "code") {
+        let Some(name) = arg(c, "as") else {
+            return Err(fail(format!(
+                "{}: kiwi run --stop --code CODE needs --as HANDLE",
+                usage()
+            )));
+        };
+        let stopped = stop_in_room(shared, &room_of_code(code)?, name).await?;
+        let (alias, how) = stopped.ok_or_else(not_joined_here)?;
+        let Some(alias) = alias else {
+            return done(
+                format!("stopped {name} before it joined"),
+                json!({ "handle": name, "stopped": how }),
+            );
+        };
+        (alias, name.to_string(), how)
+    } else {
+        let asked = shared.turns.now();
+        let (alias, name) = resolve_seat_off_thread(shared, c, None, "--stop").await?;
+        let how = stop_seat(shared, &alias, &name, asked).await;
+        (alias, name, how)
+    };
     let text = match how {
         "not-running" => format!("{name} in {alias} isn't running"),
         "stopped" => format!("stopped {name} in {alias}"),

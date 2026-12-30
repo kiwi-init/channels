@@ -125,7 +125,7 @@ impl Seat {
             log_path: tmp.path().join("fox.log"),
             caller_env: Env::new(),
             gate: None,
-            called_off: Default::default(),
+            start: Default::default(),
         };
         let d = Daemon::start(&home, Plugins::default()).await.unwrap();
         let seat = Seat {
@@ -296,7 +296,7 @@ async fn stopped_while_joining(kept_before: bool) {
     assert_eq!(said.unwrap()["data"]["stopped"], "stopped");
 
     until(&|| std::fs::read_to_string(&log).is_ok_and(|l| l.contains("not started"))).await;
-    until(&|| !d.shared.joining.call_off(ROOM, "fork-1")).await;
+    until(&|| !d.shared.joining.call_off(ROOM, "fork-1", || ()).0).await;
     assert!(d.shared.agents.lock().unwrap().is_empty());
     assert!(!home.join("agents/runners.json").exists());
     assert_eq!(key_file.exists(), kept_before);
@@ -312,6 +312,34 @@ async fn stopped_while_joining(kept_before: bool) {
 #[tokio::test(flavor = "current_thread")]
 async fn a_stop_while_the_agent_is_still_joining_calls_the_start_off() {
     stopped_while_joining(false).await;
+}
+
+impl Seat {
+    fn is_listed(&self) -> bool {
+        let runners = self.d.shared.home.join("agents/runners.json");
+        std::fs::read_to_string(runners).is_ok_and(|t| t.contains("fox"))
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stop_that_cannot_read_the_channels_is_an_error_and_never_stopped() {
+    let (mut seat, _) = Seat::stopped_once().await;
+    let config = seat.d.shared.home.join("config.json");
+    let kept = std::fs::read(&config).unwrap();
+    std::fs::write(&config, "{").unwrap();
+    seat.task.start = seat.d.shared.joining.begin(ROOM, "fox");
+    let stop = async || crate::cmds::run::stop_in_room(&seat.d.shared, ROOM, "fox").await;
+    let said = stop().await.map_err(|e| e.error);
+    assert!(said.unwrap_err().contains("isn't valid JSON"));
+    assert!(seat.task.start.is_called_off());
+
+    std::fs::write(&config, kept).unwrap();
+    seat.task.start = Default::default();
+    seat.spawn().await;
+    std::fs::write(&config, "{").unwrap();
+    assert!(stop().await.is_err());
+    assert!(seat.is_listed() && seat.d.shared.agent("main", "fox").is_some());
+    seat.close().await;
 }
 
 #[tokio::test(flavor = "current_thread")]

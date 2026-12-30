@@ -19,7 +19,6 @@ const RECEIPTS: &str = "remote-starts";
 const NONCES: &str = "remote-invites";
 const FOLDERS: &str = "remote-folders";
 const LED: &str = "remote-led";
-const JOINING: &str = "remote-joining";
 pub(crate) const COMPUTER_VERBS: [&str; 3] = ["places", "start", "stop"];
 const RECEIPT_KEEP_MS: i64 = 30 * 24 * 60 * 60_000;
 const START_FRESH_MS: i64 = 60_000;
@@ -141,36 +140,9 @@ fn seat_key(room: &str, handle: &str) -> String {
     format!("{room}/{}", handle.to_lowercase())
 }
 
-pub(crate) fn joined(shared: &Shared, room: &str, handle: &str) {
-    let _ = shared.store.drop_doc(JOINING, &seat_key(room, handle));
-}
-
 pub(crate) fn not_started(shared: &Shared, room: &str, handle: &str) {
-    joined(shared, room, handle);
     if led_open(shared, room, handle) {
         let _ = shared.store.drop_doc(LED, &seat_key(room, handle));
-    }
-}
-
-pub(crate) fn forget_unfinished(shared: &Shared) {
-    for key in shared.store.doc_keys(JOINING).unwrap_or_default() {
-        let who = shared.store.doc(JOINING, &key).ok().flatten();
-        let text = |k: &str| who.as_ref()?.get(k)?.as_str();
-        let (Some(room), Some(handle)) = (text("room"), text("handle")) else {
-            let _ = shared.store.drop_doc(JOINING, &key);
-            continue;
-        };
-        if cmds::run::has_runner(&shared.home, room, handle) {
-            joined(shared, room, handle);
-            continue;
-        }
-        let keys = crate::keys::ProtoKeys {
-            home: shared.home.clone(),
-        };
-        if let Some(id) = keys.identity(room, handle) {
-            crate::session::join::drop_made(&shared.home, room, &id);
-        }
-        not_started(shared, room, handle);
     }
 }
 
@@ -364,20 +336,16 @@ async fn stop(shared: &Arc<Shared>, args: &Map<String, Value>) -> Value {
     let (Some(code), Some(handle), 2) = (text("code"), text("handle"), args.len()) else {
         return no("bad-args");
     };
-    if decode_join_code(code).is_none() || !kiwi_core::member_record::name_ok(handle) {
+    let Some(jc) = decode_join_code(code).filter(|_| kiwi_core::member_record::name_ok(handle))
+    else {
         return no("bad-args");
-    }
-    let c = CmdParams {
-        path: vec!["run".into()],
-        args: serde_json::from_value(json!({ "stop": true, "code": code, "as": handle }))
-            .unwrap_or_default(),
-        cwd: shared.home.clone(),
-        json: true,
-        ..CmdParams::default()
     };
-    match cmds::run::cmd(shared, &c).await {
-        Ok(v) => json!({ "ok": true, "stopped": v["data"]["stopped"] }),
-        Err(_) => json!({ "ok": true, "stopped": "not-running" }),
+    match cmds::run::stop_in_room(shared, &jc.room_id, handle).await {
+        Ok(found) => {
+            let how = found.map_or("not-running", |(_, how)| how);
+            json!({ "ok": true, "stopped": how })
+        }
+        Err(_) => no("failed"),
     }
 }
 
@@ -573,11 +541,6 @@ async fn start(shared: &Arc<Shared>, ask: &Ask, led: Option<Led>) -> Value {
         .store
         .put_receipt(NONCES, &go.nonce, &json!({ "at": now, "id": ask.id }))
         .and_then(|()| shared.store.put_receipt(RECEIPTS, &ask.id, &began))
-        .and_then(|()| {
-            let who = json!({ "room": go.room, "handle": go.handle });
-            let key = seat_key(&go.room, &go.handle);
-            shared.store.put_receipt(JOINING, &key, &who)
-        })
         .and_then(|()| {
             let key = seat_key(&go.room, &go.handle);
             match &led {

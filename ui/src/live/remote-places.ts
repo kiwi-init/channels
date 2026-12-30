@@ -93,6 +93,14 @@ export function noteAgentAt(code: string, handle: string, id: string): void {
   }
 }
 
+export function forgetAgentAt(code: string, handle: string): void {
+  try {
+    localStorage.removeItem(atKey(code, handle))
+  } catch {
+    // Storage off: nothing was noted there either.
+  }
+}
+
 export function agentAt(code: string, handle: string): string | null {
   try {
     return localStorage.getItem(atKey(code, handle))
