@@ -95,7 +95,7 @@ async fn channel() -> Channel {
         keys: json!({"0": key}).as_object().cloned().unwrap(),
         id: wren,
     };
-    let mut session = Session::new("ch", dir.path().to_path_buf(), access);
+    let mut session = Session::without_key_file("ch", dir.path().to_path_buf(), access);
     session.state(&store, 5_000).await.unwrap();
     let base = std::sync::Arc::make_mut(session.base.as_mut().unwrap());
     assert!(base.n < UNDER_DIRECT);
