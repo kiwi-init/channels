@@ -406,9 +406,7 @@ async function dump(w: Win): Promise<string> {
 }
 
 async function shown(w: Win): Promise<string[]> {
-  return w.page.evaluate(() =>
-    [...document.querySelectorAll(".thread-doc section.blk")].map((s) => (s as unknown as { pmViewDesc?: { node?: { textContent: string } } }).pmViewDesc?.node?.textContent ?? ""),
-  );
+  return w.page.evaluate(() => [...document.querySelectorAll(".v2-main article.msg .msg-text, .v2-main .thread-doc section.blk:not(.is-hidden)")].map((s) => s.textContent ?? ""));
 }
 
 console.log(`seed ${SEED}: ${WINDOWS} windows of one person + the orchestrator, ${STEPS} steps, keys every ${KEY_MIN}-${KEY_MAX} ms, relay lag up to ${MAX_LAG} ms, in ${ENGINE}`);
@@ -477,7 +475,7 @@ try {
       const lost = inOrder(out, w.sent, me);
       if (lost) fail(`${w.label} sent ${JSON.stringify(lost)}, but the doc doesn't have that whole line as ${me}'s, in order`);
     }
-    for (const [i, d] of docs.entries()) if (JSON.stringify(d) !== JSON.stringify(docs[0])) fail(`${wins[i]!.label} shows a different doc than w1 after the relay drained`);
+    for (const [i, d] of docs.entries()) if (JSON.stringify(d) !== JSON.stringify(docs[0])) fail(`${wins[i]!.label} shows other lines than w1 after the relay drained`);
   }
 } finally {
   agentsOn = false;
