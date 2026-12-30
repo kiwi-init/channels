@@ -1,0 +1,189 @@
+body {
+  font-family: var(--sans);
+  font-size: var(--t-body);
+  line-height: 1.45;
+}
+
+.field-label,
+.field-hint,
+.seg button,
+.toggle,
+.msg-failed,
+.msg-head,
+.msg-image-spot,
+.msg-thread,
+.msg-on-spec,
+.react,
+.sys,
+.fold,
+.left-out-why,
+.ask-state,
+.ask-earlier,
+.ask-done,
+.ask-who,
+.gh-size,
+.gh-card-meta,
+.gh-card-row,
+.gh-check,
+.gh-task-who,
+.spec-need-hint {
+  font-family: var(--ui);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  line-height: normal;
+}
+
+.heading h3,
+.msg-failed-act,
+.fold-act {
+  font-family: var(--ui);
+  font-size: var(--t-meta);
+  font-weight: 600;
+  line-height: normal;
+}
+
+.msg-more,
+.ask-label {
+  font-family: var(--ui);
+  font-size: var(--t-meta);
+  font-weight: 500;
+  line-height: normal;
+}
+
+.set-group-hint,
+.set-row-hint,
+.spec-comment-quote {
+  font-family: var(--ui);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.gh-task-id,
+.ask-letter {
+  font-family: var(--mono);
+  font-size: var(--t-meta);
+  font-weight: 400;
+  line-height: normal;
+}
+
+.input,
+.textarea,
+.empty-text,
+.discard-ask,
+.feed-start,
+.feed-start-title,
+.banner,
+.msg-quote,
+.chip,
+.gh-card,
+.gh-task,
+.needs-head,
+.spec-card-main,
+.set-row-label,
+.set-inline-value {
+  font-family: var(--ui);
+  font-size: var(--t-ui);
+  font-weight: 400;
+  line-height: normal;
+}
+
+.btn,
+.toast,
+.compose-drop {
+  font-family: var(--ui);
+  font-size: var(--t-ui);
+  font-weight: 500;
+  line-height: normal;
+}
+
+.av,
+.empty-title,
+.toast-action,
+.msg-name,
+.ask-title,
+.needs-name,
+.spec-comment-name {
+  font-family: var(--ui);
+  font-size: var(--t-ui);
+  font-weight: 600;
+  line-height: normal;
+}
+
+.gh-card-title {
+  font-family: var(--ui);
+  font-size: var(--t-ui);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.modal-title p,
+.result-sub,
+.result-tried,
+.inside-none,
+.spec-need-words {
+  font-family: var(--ui);
+  font-size: var(--t-ui);
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.count,
+.msg-time-hover,
+.msg-receipt,
+.msg-edited {
+  font-family: var(--ui);
+  font-size: var(--t-stamp);
+  font-weight: 400;
+  line-height: normal;
+}
+
+.spec-card-kind,
+.spec-card-meta,
+.spec-comment-time,
+.needs-time,
+.inside-h,
+.inside-task-meta {
+  font-family: var(--mono);
+  font-size: var(--t-stamp);
+  font-weight: 400;
+  line-height: normal;
+}
+
+.msg-text,
+.ask-option,
+.ask-reply,
+.ask-why,
+.ask-do {
+  font-family: var(--sans);
+  font-size: var(--t-body);
+  font-weight: 400;
+  line-height: 1.375rem;
+}
+
+.spec-boxes,
+.inside-task-title {
+  font-family: var(--sans);
+  font-size: var(--t-body);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.spec-boxes.is-small {
+  font-size: var(--t-ui);
+}
+
+.spec-need-title,
+.result-words {
+  font-family: var(--sans);
+  font-size: var(--t-body);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.modal-title h2 {
+  font-family: var(--ui);
+  font-size: var(--t-title);
+  font-weight: 600;
+  line-height: 1.3;
+}

@@ -13,7 +13,8 @@ import type { Identity } from "@kiwi/core/identity.ts";
 import type { Message } from "@kiwi/core/protocol.ts";
 import type { FoldBase } from "@kiwi/core/state.ts";
 import { AgentLive, AgentSession, runAgent } from "../src/agent.ts";
-import { appendCache, Cache, forgetIdentity, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
+import { appendCache, Cache, loadIdentity, readCache, saveIdentity, writeCursor } from "../src/config.ts";
+import { identityDir } from "../src/config/identities.ts";
 import { changeCache, clearOutgrown, forgetCache, loadCache, readBase, readUnopened, WAITS_BEHIND, savePiece, type Piece, type Unopened, type Writer } from "../src/config/cache.ts";
 import { readCursor, readSeen } from "../src/config/cursors.ts";
 import { deliveredUpTo, notePending, reachOf, settlePending } from "../src/hooks/delivered.ts";
@@ -63,7 +64,7 @@ afterEach(() => {
 });
 
 function wipe() {
-  for (const seat of [wren, finch]) forgetIdentity(seat.id.name, s.roomId);
+  for (const seat of [wren, finch]) rmSync(join(identityDir(s.roomId), `${seat.id.name}.json`));
   forgetCache(s.roomId);
 }
 

@@ -4,9 +4,11 @@
 
 use super::stream::Frames;
 use super::{Out, arg, done, fail, pos};
+use crate::hooks::config;
 use crate::session::http::{Url, connects};
+use crate::session::key_files::key_after;
 use crate::session::people::{
-    Keys, Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
+    Leaving, PRIVATE_LEFT, RelayHas, SeatKey, forget_member, identity_dir, keys_in,
     owner_cant_leave, set_aside,
 };
 use crate::session::relay_api::noting_gone;
@@ -19,6 +21,7 @@ use kiwi_core::room_rules::sent_to;
 use kiwi_core::wake::{as_option, channel_option};
 use kiwi_ipc::CmdParams;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -191,26 +194,60 @@ const MESSAGES_DELETED: &str =
     "No other agent here is in it, so its messages and downloads are deleted on this computer too.";
 
 struct Forgotten {
+    whole: bool,
     others: Vec<String>,
+    unread: Option<PathBuf>,
+    after: Option<String>,
     kept: bool,
 }
 
 impl Forgotten {
+    fn unread_stays(&self, alias: &str) -> Option<String> {
+        let path = self.unread.as_ref().filter(|_| !self.whole)?;
+        Some(format!(
+            "\"{alias}\" and its messages stay on this computer, because {} can't be read and may be its owner's key",
+            path.display()
+        ))
+    }
+
     fn text(&self, me: &str, alias: &str) -> String {
-        let said = match self.others.as_slice() {
-            [] => format!(
-                "forgot \"{alias}\" on this computer: {me}'s key, the channel's messages and its downloads are deleted here"
-            ),
-            others => format!(
-                "forgot {me} in \"{alias}\" on this computer: its key and what it had read are deleted here. The channel stays here for {}",
-                others.join(", ")
-            ),
+        let said = if self.whole {
+            let what = match &self.after {
+                Some(after) => format!(
+                    "the channel's messages and its downloads are deleted here. {me}'s key {after}"
+                ),
+                None => {
+                    format!("{me}'s key, the channel's messages and its downloads are deleted here")
+                }
+            };
+            format!("forgot \"{alias}\" on this computer: {what}")
+        } else {
+            let what = match &self.after {
+                Some(after) => format!("what it had read is deleted here. Its key {after}"),
+                None => "its key and what it had read are deleted here".into(),
+            };
+            let others = (!self.others.is_empty())
+                .then(|| format!("The channel stays here for {}", self.others.join(", ")));
+            let stays: Vec<String> = others.into_iter().chain(self.unread_stays(alias)).collect();
+            format!(
+                "forgot {me} in \"{alias}\" on this computer: {what}. {}",
+                stays.join(". ")
+            )
         };
         match self.kept {
             true => format!("{said}\n{PRIVATE_LEFT}"),
             false => said,
         }
     }
+}
+
+fn partly_left(me: &str, alias: &str, why: &str) -> String {
+    let why = [", so", " and"]
+        .iter()
+        .flat_map(|by| ["changed", "forgotten"].map(|what| format!("{by} nothing was {what}")))
+        .find_map(|end| why.strip_suffix(end.as_str()))
+        .unwrap_or(why);
+    format!("{me} left \"{alias}\" on the relay, but something stayed on this computer: {why}")
 }
 
 fn forget_here(
@@ -233,19 +270,26 @@ fn forget_here(
     let mut kept = deleted.map_err(fail)?;
     let stays = |e: rusqlite::Error| {
         fail(format!(
-            "{me}'s key is deleted, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
+            "{me} is forgotten here, but some of what Kiwi kept of \"{alias}\" could not be: {e}"
         ))
     };
     shared.store.forget_reads(alias, me).map_err(stays)?;
-    let Keys {
-        names: others,
-        unread,
-    } = keys_in(&shared.home, room);
-    if others.is_empty() && unread.is_empty() {
+    let cfg = config::load(&shared.home).map_err(fail)?;
+    let whole = config::channel(&cfg, alias).is_none();
+    let left = keys_in(&shared.home, room);
+    let mut others = left.names;
+    others.retain(|n| !whole && n != me);
+    if whole {
         kept = shared.store.log_forget(&shared.home, room).map_err(stays)?;
         shared.store.forget_members(room).map_err(stays)?;
     }
-    Ok(Forgotten { others, kept })
+    Ok(Forgotten {
+        whole,
+        others,
+        unread: left.unread.into_iter().next(),
+        after: key_after(&shared.home, me, seat),
+        kept,
+    })
 }
 
 async fn gone_for_good(
@@ -388,12 +432,6 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
     if !keys.names.contains(&me) {
         return Err(fail(format!("{me} isn't in {alias} on this computer")));
     }
-    if let Some(p) = keys.unread.first() {
-        return Err(fail(format!(
-            "couldn't read {}, which may be somebody's key for this channel, so nothing was forgotten and {me} is still in it",
-            p.display()
-        )));
-    }
     let relay = Url::parse(&s.access.relay).ok_or_else(|| {
         fail(format!(
             "the relay's address kept for \"{alias}\" can't be read ({}), so nothing was forgotten",
@@ -431,7 +469,7 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
         Leaving::NotReached(u) => return Err(answers_badly(&u.origin, &u.why)),
     };
     let gone = forget_here(shared, &alias, &me, &key)
-        .map_err(|e| fail(format!("{me} left \"{alias}\". {}", e.error)))?;
+        .map_err(|e| fail(partly_left(&me, &alias, &e.error)))?;
     let mut lines = Vec::new();
     if !back.is_empty() {
         let ids: Vec<String> = back.iter().map(|id| format!("T{id}")).collect();
@@ -440,12 +478,12 @@ async fn leave(shared: &Arc<Shared>, c: &CmdParams, frames: Option<&Frames>) -> 
             ids.join(", ")
         ));
     }
-    lines.push(format!(
-        "{me} left \"{alias}\"; its key is gone from this machine"
-    ));
-    if gone.others.is_empty() {
+    let after = gone.after.as_deref().unwrap_or("is gone from this machine");
+    lines.push(format!("{me} left \"{alias}\"; its key {after}"));
+    if gone.whole {
         lines.push(MESSAGES_DELETED.into());
     }
+    lines.extend(gone.unread_stays(&alias));
     if gone.kept {
         lines.push(PRIVATE_LEFT.into());
     }
