@@ -95,9 +95,12 @@ export function runWhenOpened(code: string, ms: number): Promise<Run | null> {
   })
 }
 
-export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
+const LAND_WAIT_MS = 30_000
+
+export function whenLandedOrClosed(code: string, seq: number, ms = LAND_WAIT_MS): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
+      clearTimeout(timer)
       listeners.delete(check)
       homeListeners.delete(check)
       resolve()
@@ -107,6 +110,7 @@ export function whenLandedOrClosed(code: string, seq: number): Promise<void> {
       if (!run) queueMicrotask(() => openedRun(code) || done())
       else if ((run.messages.at(-1)?.seq ?? 0) >= seq) done()
     }
+    const timer = setTimeout(done, ms)
     listeners.add(check)
     homeListeners.add(check)
     check()
@@ -131,18 +135,21 @@ export function leavingOnPurpose(code: string): void {
   leaving.add(code)
 }
 
+export function cameBack(code: string): void {
+  leaving.delete(code)
+}
+
 export function markGone(next: GoneChannel): void {
-  if (leaving.has(next.code) || gone?.code === next.code) return
+  if (leaving.has(next.code) || (gone?.code === next.code && gone.title === next.title && gone.why === next.why)) return
   gone = next
   for (const l of goneListeners) l()
 }
 
+export const goneNow = (): GoneChannel | null => gone
+
 export function useGone(): GoneChannel | null {
-  return useSyncExternalStore(
-    (l) => {
-      goneListeners.add(l)
-      return () => void goneListeners.delete(l)
-    },
-    () => gone
-  )
+  return useSyncExternalStore((l) => {
+    goneListeners.add(l)
+    return () => void goneListeners.delete(l)
+  }, goneNow)
 }

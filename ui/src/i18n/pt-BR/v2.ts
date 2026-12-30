@@ -72,6 +72,7 @@ export default {
   "v2.spawn.more": "Outro computador…",
   "v2.spawn.as": "Iniciar {role} em {harness}",
   "v2.spawn.failed": "Agente não iniciado",
+  "v2.spawn.role.not.set": "{name} entrou, mas sem a função {role}: {why}. Defina pelo menu de {name}",
   "v2.spawn.no.folder": "Escolha a pasta do projeto primeiro, em Novo canal.",
   "v2.role.default": "Qualquer papel",
   "v2.role.coder": "Programador",

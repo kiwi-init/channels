@@ -102,7 +102,8 @@ export function makeActions(): Actions {
         announce(t("live.actions.left.room"))
       }),
     markRead: (code, where) => {
-      const run = need(code)
+      const run = openedRun(code)
+      if (!run) return
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
       if (!last) return
       const split = keepsApart() && !!run.state.lead

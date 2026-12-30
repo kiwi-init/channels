@@ -63,7 +63,8 @@ import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
 import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
-import { closeOpened, markGone, publish, type Run } from "~/live/store"
+import { useRolesDue } from "~/live/spawn-roles"
+import { cameBack, closeOpened, markGone, publish, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
 import { useSharedHere } from "~/live/shared"
 import { appCan } from "~/live/app-can"
@@ -608,6 +609,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
+  useLayoutEffect(() => cameBack(code), [code])
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
     markGone({ code, title, why: gone })
@@ -622,7 +624,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const admitSpawned = useEffectEvent(() => {
     void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
   })
-  const spawning = isOwner && requests.some((r) => r.kind === "agent")
+  const rolesDue = useRolesDue(code, roster) && connection === "live"
+  const spawning = isOwner && (rolesDue || requests.some((r) => r.kind === "agent"))
   useEffect(() => {
     if (!spawning || !ready) return
     admitSpawned()

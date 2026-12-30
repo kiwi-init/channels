@@ -72,6 +72,7 @@ export default {
   "v2.spawn.more": "別のコンピュータ…",
   "v2.spawn.as": "{harness} で{role}を起動",
   "v2.spawn.failed": "エージェントは起動しませんでした",
+  "v2.spawn.role.not.set": "{name} は参加しましたが、ロール {role} を設定できませんでした: {why}。{name} のメニューから設定してください",
   "v2.spawn.no.folder": "先に「新しいチャンネル」でプロジェクトのフォルダを選んでください。",
   "v2.role.default": "すべての役割",
   "v2.role.coder": "コーダー",
