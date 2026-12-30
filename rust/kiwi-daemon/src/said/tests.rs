@@ -248,7 +248,9 @@ impl World {
     }
 
     async fn run(&self, name: &str, p: &Value) -> Result<Value, &'static str> {
-        verb(self.shared(), name, p).await.map_err(|no| no.code)
+        verb(self.shared(), name, p, None)
+            .await
+            .map_err(|no| no.code)
     }
 
     async fn submit(&self, payload: &Value) -> Result<Value, &'static str> {
