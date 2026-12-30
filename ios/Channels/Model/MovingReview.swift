@@ -29,6 +29,12 @@
                     let news = NewsView(kind: "new", name: nil, round: now.round, at: now.at)
                     throw EngineError.changed(ChangedView(task: task, sent: false, news: [news], shown: now))
                 }
+                if UserDefaults.standard.bool(forKey: "reviewSlow") {
+                    try await Task.sleep(for: .seconds(8))
+                    now = after
+                    show([review()])
+                    return Data("null".utf8)
+                }
                 if now == before {
                     now = after
                     show([review()])

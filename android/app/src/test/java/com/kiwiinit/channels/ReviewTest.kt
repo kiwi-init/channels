@@ -10,6 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -33,9 +36,11 @@ import com.kiwiinit.channels.model.Words
 import com.kiwiinit.channels.model.changedWords
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import com.kiwiinit.channels.ui.Dock
 import com.kiwiinit.channels.ui.Guarded
 import com.kiwiinit.channels.ui.NeedsList
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -218,6 +223,66 @@ class ReviewTest {
         compose.onNodeWithText("add a test").assertExists()
     }
 
+    @Test
+    fun wordsTypedWhileARejectionIsOnItsWayStay() {
+        val confirmed = CompletableDeferred<Unit>()
+        val model = numbered { if ("press" in it) confirmed.await() }
+        val away = mutableStateOf(false)
+        show { if (!away.value) NeedsList(model) {} }
+        compose.onNodeWithText("Send back").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("add a test")
+        compose.onNodeWithContentDescription("Send back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("add a test").performTextInput(" and a note")
+        flip(away)
+        confirmed.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("and a note").assertExists()
+    }
+
+    @Test
+    fun wordsStayWithTheReviewTheyWereTypedFor() {
+        val asked = mutableListOf<JsonObject>()
+        val model = numbered { asked += it }
+        val room = model.rooms.getValue(DEV)
+        val other = room.reviews.single().copy(task = 535, title = "android / device: the emulator step hangs", at = room.reviews.single().at + 1)
+        model.rooms[DEV] = room.copy(reviews = room.reviews + other)
+        val spot = Spot(DEV)
+        val focus = FocusRequester()
+        show { Dock(model, model.rooms.getValue(DEV), spot, replyTo = null, answering = null, focus = focus, clearReply = {}, clearAnswer = {}) }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextInput("good morning")
+        model.sendingBack[spot] = room.reviews.single()
+        compose.waitForIdle()
+        field.performTextInput("add a test")
+        model.sendingBack[spot] = other
+        compose.waitForIdle()
+        field.assert(!hasText("add a test"))
+        field.performTextInput("wrong job")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        val sent = asked.single { it.text("op") == "sendBack" }
+        assertEquals(listOf("535", "wrong job"), listOf(sent.text("task"), sent.text("why")))
+        field.assert(hasText("good morning"))
+        model.sendingBack[spot] = room.reviews.single()
+        compose.waitForIdle()
+        field.assert(hasText("add a test"))
+    }
+
+    @Test
+    fun aRejectionStartedByMistakeCanBeTakenBack() {
+        val model = numbered {}
+        val away = mutableStateOf(false)
+        show { if (!away.value) NeedsList(model) {} }
+        compose.onNodeWithText("Send back").performClick()
+        flip(away)
+        compose.onNodeWithText("Approve").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Cancel").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Approve").assertExists()
+        compose.onNodeWithText("Send back").assertExists()
+    }
+
     private fun flip(state: MutableState<Boolean>) {
         state.value = true
         compose.waitForIdle()
@@ -252,7 +317,7 @@ class ReviewTest {
         return ChangedException(changedWords(Words(RuntimeEnvironment.getApplication().resources), changed), changed)
     }
 
-    private fun numbered(calls: (JsonObject) -> Unit): AppModel {
+    private fun numbered(calls: suspend (JsonObject) -> Unit): AppModel {
         val model = sample(RuntimeEnvironment.getApplication()) {
             calls(it)
             JsonNull

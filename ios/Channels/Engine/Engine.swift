@@ -35,7 +35,7 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let web: WKWebView
     var demo = false
     #if DEBUG
-        var standIn: (@MainActor ([String: Any]) throws -> Data)?
+        var standIn: (@MainActor ([String: Any]) async throws -> Data)?
     #endif
     private var loaded: CheckedContinuation<Void, Error>?
     private let decoder = JSONDecoder()
@@ -76,7 +76,7 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     @discardableResult
     func ask(_ request: [String: Any]) async throws -> Data {
         #if DEBUG
-            if let standIn { return try standIn(request) }
+            if let standIn { return try await standIn(request) }
         #endif
         if demo { throw EngineError.refused(Demo.refusal) }
         let json = String(data: try JSONSerialization.data(withJSONObject: request), encoding: .utf8) ?? "{}"

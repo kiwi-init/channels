@@ -94,10 +94,10 @@ enum class Buzz { Tap, Warn, Fail, Done }
 
 class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val mime: String)
 
-data class Draft(val text: String = "", val attached: List<Attached> = emptyList(), val sendingBack: ReviewView? = null) {
+data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
 
-    fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text }, sendingBack = null)
+    fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text })
 }
 
 data class Reason(val text: String, val on: ShownView)
@@ -151,6 +151,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
+    val sendingBack = mutableStateMapOf<Spot, ReviewView>()
     val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
     val pending = mutableStateMapOf<String, List<Pending>>()
@@ -291,6 +292,16 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
 
     fun keep(draft: Draft, spot: Spot) {
         if (draft.isEmpty) drafts.remove(spot.id) else drafts[spot.id] = draft
+    }
+
+    fun about(review: ReviewView, code: String): ReviewView {
+        val now = rooms[code]?.reviews?.firstOrNull { it.task == review.task }
+        val reason = reasons[reasonKey(code, review.task)]?.takeIf { it.text.isNotEmpty() } ?: return now ?: review
+        return now?.takeIf { it.on == reason.on } ?: review.copy(on = reason.on)
+    }
+
+    fun write(text: String, review: ReviewView, code: String) {
+        reasons[reasonKey(code, review.task)] = Reason(text, about(review, code).on)
     }
 
     fun open(spot: Spot) {
@@ -510,13 +521,23 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
+    suspend fun sendReason(spot: Spot, review: ReviewView, press: PressView) =
+        withContext(NonCancellable) {
+            sendReason(spot.code, review, press)
+            if (sendingBack[spot]?.task == review.task && reasonKey(spot.code, review.task) !in reasons) sendingBack.remove(spot)
+        }
+
     suspend fun sendReason(code: String, review: ReviewView, press: PressView) =
         withContext(NonCancellable) {
             val key = reasonKey(code, review.task)
             val reason = reasons[key] ?: return@withContext
             try {
-                sendBack(code, review.task, reason.text.trim(), press)
-                reasons.remove(key)
+                val sent = reason.text.trim()
+                sendBack(code, review.task, sent, press)
+                reasons[key]?.let {
+                    val left = Draft(it.text).without(sent).text
+                    if (left.isBlank()) reasons.remove(key) else reasons[key] = it.copy(text = left)
+                }
             } catch (e: ChangedException) {
                 val shown = e.changed.shown
                 if (shown != null) reasons[key]?.let { reasons[key] = it.copy(on = shown) }
@@ -681,6 +702,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         rooms.clear()
         feeds.clear()
         drafts.clear()
+        sendingBack.clear()
         reasons.clear()
         pending.clear()
         sentAs.clear()

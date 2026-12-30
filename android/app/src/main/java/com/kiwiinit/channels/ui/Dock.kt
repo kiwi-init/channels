@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -96,6 +97,7 @@ import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Outgoing
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
+import com.kiwiinit.channels.model.reasonKey
 import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
@@ -103,7 +105,6 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
@@ -146,32 +147,42 @@ fun Dock(
     spot: Spot,
     replyTo: MessageView?,
     answering: AskView?,
-    sendingBack: ReviewView?,
     focus: FocusRequester,
     clearReply: () -> Unit,
     clearAnswer: () -> Unit,
-    setSendBack: (ReviewView?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tone = Tone.current
     val view = LocalView.current
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     var value by remember { mutableStateOf(TextFieldValue("")) }
     var attached by remember { mutableStateOf<List<Attached>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val current by rememberUpdatedState(spot)
-    val choosing by rememberUpdatedState(sendingBack)
     val say = words()
+    val sendingBack = model.sendingBack[spot]?.let { model.about(it, spot.code) }
+    val reason = sendingBack?.let { model.reasons[reasonKey(spot.code, it.task)] }?.text.orEmpty()
+    var reasoning by remember(spot, sendingBack?.task) { mutableStateOf(TextFieldValue("")) }
+    val typed = if (sendingBack == null) value else reasoning.takeIf { it.text == reason } ?: TextFieldValue(reason, TextRange(reason.length))
+
+    fun type(now: TextFieldValue) {
+        if (sendingBack == null) {
+            value = now
+            return
+        }
+        reasoning = now
+        if (now.text.isEmpty()) model.reasons.remove(reasonKey(spot.code, sendingBack.task)) else model.write(now.text, sendingBack, spot.code)
+    }
 
     DisposableEffect(spot) {
         val kept = model.draft(spot)
         value = TextFieldValue(kept.text, TextRange(kept.text.length))
         attached = kept.attached
         error = null
-        setSendBack(kept.sendingBack)
-        onDispose { model.keep(Draft(value.text, attached, choosing), spot) }
+        onDispose { model.keep(Draft(value.text, attached), spot) }
     }
     val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
@@ -181,11 +192,11 @@ fun Dock(
         }
     }
 
-    val hasText = value.text.isNotBlank()
+    val hasText = typed.text.isNotBlank()
     val deciding = answering != null || sendingBack != null
     val canSend = !sending && room.connection == Connection.Live && (hasText || (!deciding && attached.isNotEmpty()))
     val here = room.placeView(spot.place)
-    val mention = mentioning.find(value.text)?.groupValues?.get(1)?.lowercase()
+    val mention = mentioning.find(typed.text)?.groupValues?.get(1)?.lowercase()
     val mentionable = if (mention == null) {
         emptyList()
     } else {
@@ -201,14 +212,14 @@ fun Dock(
     }
 
     fun complete(name: String) {
-        val word = mentioning.find(value.text)?.groupValues?.get(1) ?: return
-        val text = value.text.dropLast(word.length + 1) + "@$name "
-        value = TextFieldValue(text, TextRange(text.length))
+        val word = mentioning.find(typed.text)?.groupValues?.get(1) ?: return
+        val text = typed.text.dropLast(word.length + 1) + "@$name "
+        type(TextFieldValue(text, TextRange(text.length)))
         view.buzz(Buzz.Tap)
     }
 
     fun send() {
-        val text = value.text.trim()
+        val text = typed.text.trim()
         if (!canSend) return
         if (attached.isEmpty() && answering == null && sendingBack == null) {
             model.post(spot, text, replyTo?.seq)
@@ -231,25 +242,17 @@ fun Dock(
             try {
                 var body = text
                 if (review != null && press != null) {
-                    withContext(NonCancellable) {
-                        model.sendBack(from.code, review.task, text, press)
-                        model.keep(model.draft(from).without(text), from)
-                    }
-                    if (current == from) {
-                        setSendBack(null)
-                        val left = Draft(value.text).without(text).text
-                        value = TextFieldValue(left, TextRange(left.length))
-                    }
+                    model.sendReason(from, review, press)
                     body = ""
                 } else if (ask != null) {
                     model.answer(from.code, ask.seq, text)
                     clearAnswer()
                     body = ""
                 }
-                if (body.isEmpty() && current == from && value.text.trim() == text) value = TextFieldValue("")
+                if (ask != null && current == from && value.text.trim() == text) value = TextFieldValue("")
                 if (pictures.isNotEmpty()) model.send(from, body, re, pictures)
                 if (current == from) {
-                    if (value.text.trim() == text) value = TextFieldValue("")
+                    if (review == null && value.text.trim() == text) value = TextFieldValue("")
                     attached = emptyList()
                     clearReply()
                 } else if (review == null) {
@@ -257,14 +260,11 @@ fun Dock(
                 }
             } catch (e: EngineException) {
                 error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
-                val still = choosing
-                val now = (e as? ChangedException)?.changed?.shown
-                if (now != null && still != null && still.task == review?.task) {
-                    val owner = model.rooms[from.code]?.reviews?.firstOrNull { it.task == still.task }?.owner
-                    setSendBack(still.copy(on = now, owner = owner))
-                }
                 view.buzz(Buzz.Fail)
-                if (e is ChangedException) watched?.refused(now)
+                if (e is ChangedException && watched != null) {
+                    if (!watched.whole) keyboard?.hide()
+                    watched.refused(e.changed.shown)
+                }
             }
             sending = false
         }
@@ -282,7 +282,7 @@ fun Dock(
                 stringResource(R.string.send_back_task, taskLabel(sendingBack.task)),
                 sendingBack.title,
                 under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
-            ) { setSendBack(null) }
+            ) { model.sendingBack.remove(spot) }
         } else if (answering != null) {
             Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, cancel = clearAnswer)
         } else if (replyTo != null) {
@@ -320,8 +320,8 @@ fun Dock(
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
                     BasicTextField(
-                        value = value,
-                        onValueChange = { value = it },
+                        value = typed,
+                        onValueChange = { type(it) },
                         modifier = Modifier.weight(1f).padding(start = 18.dp, end = 8.dp, top = 13.dp, bottom = 13.dp).focusRequester(focus),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

@@ -175,6 +175,49 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testWordsTypedWhileARejectionIsOnItsWayStay() throws {
+        let app = try demo(["-reviewSlow", "YES"])
+        app.tabBars.buttons["Needs You"].tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 1 at aaaaaaaaa'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the review in the list")
+        row.tap()
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'What needs to change'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the field for the reason")
+        field.tap()
+        field.typeText("add a test")
+        app.buttons["Send Back"].firstMatch.tap()
+        field.typeText(" and a note")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 15), "the page closes once it is confirmed")
+        let next = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 2 at bbbbbbbbb'")).firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5), "the next round")
+        next.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "and a note")
+    }
+
+    @MainActor
+    func testWordsStayWithWhatTheyWereTypedForAndTheComposerShowsItsLine() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let app = try reviewThatMoves(log, ["-reviewNew", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText("good morning")
+        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch
+        back.tap()
+        XCTAssertNotEqual(field.value as? String, "good morning", "the message isn't the reason")
+        field.typeText("add a test")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(reports(log, 1, "sendBack dock"), "the press")
+        RunLoop.current.run(until: Date.now.addingTimeInterval(2))
+        XCTAssertEqual(try reported(log).last { $0.hasPrefix("card dock") }, "card dock 1 shown", "the refused press leaves the whole line on the screen")
+        XCTAssertEqual(field.value as? String, "add a test")
+        add(shot(app, "send back in large text"))
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(field.value as? String, "good morning")
+    }
+
+    @MainActor
     func testARefusedPressBringsTheLineIntoView() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }
@@ -201,10 +244,10 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    private func reports(_ log: URL, _ count: Int) -> Bool {
+    private func reports(_ log: URL, _ count: Int, _ prefix: String = "") -> Bool {
         let end = Date.now.addingTimeInterval(10)
         while Date.now < end {
-            if let steps = try? reported(log), steps.count >= count { return true }
+            if let steps = try? reported(log), steps.filter({ prefix.isEmpty || $0.hasPrefix(prefix) }).count >= count { return true }
             RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
         }
         return false
@@ -238,12 +281,16 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    private func reviewThatMoves(_ log: URL? = nil, _ more: [String] = []) throws -> XCUIApplication {
+    private func demo(_ more: [String]) throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "YES", "-reviewMoves", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchArguments += more
-        if let log { app.launchArguments += ["-cardLog", log.path] }
+        app.launchArguments = ["-demo", "YES", "-reviewMoves", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + more
         app.launch()
+        return app
+    }
+
+    @MainActor
+    private func reviewThatMoves(_ log: URL? = nil, _ more: [String] = []) throws -> XCUIApplication {
+        let app = try demo(more + (log.map { ["-cardLog", $0.path] } ?? []))
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))
         general.tap()

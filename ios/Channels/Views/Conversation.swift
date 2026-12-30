@@ -514,6 +514,7 @@ struct Bubble: View {
                                 }
                             }
                         }
+                        .covering()
                         .presentationCompactAdaptation(.popover)
                     }
             }

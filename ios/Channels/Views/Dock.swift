@@ -79,13 +79,19 @@ struct Dock: View {
     @State private var sight = Sight()
 
     private var here: PlaceView? { room.placeView(spot.place) }
-    private var sendingBack: ReviewView? { model.sendingBack[spot] }
-    private var hasText: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var sendingBack: ReviewView? { model.sendingBack[spot].map { model.about($0, in: spot.code) } }
+    private var words: String {
+        get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }
+        nonmutating set {
+            if let sendingBack { model.write(newValue, about: sendingBack, in: spot.code) } else { draft = newValue }
+        }
+    }
+    private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var deciding: Bool { answering != nil || sendingBack != nil }
     private var canSend: Bool { !sending && room.connection == .live && (hasText || (!deciding && !attached.isEmpty)) }
 
     private var mention: String? {
-        guard let token = draft.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
+        guard let token = words.split(separator: " ", omittingEmptySubsequences: false).last, token.hasPrefix("@") else { return nil }
         return String(token.dropFirst()).lowercased()
     }
 
@@ -165,7 +171,7 @@ struct Dock: View {
         VStack(alignment: .leading, spacing: 0) {
             if !attached.isEmpty { tray }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(placeholder, text: $draft, axis: .vertical)
+                TextField(placeholder, text: Binding(get: { words }, set: { words = $0 }), axis: .vertical)
                     .type(.body)
                     .foregroundStyle(Tone.ink)
                     .lineLimit(1...6)
@@ -213,7 +219,8 @@ struct Dock: View {
                     .foregroundStyle(Tone.ink2)
                     .lineLimit(1)
                 if let review {
-                    Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(review.card("dock", room), sight)
+                    Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).fixedSize(horizontal: false, vertical: true).watched(review.card("dock", room), sight)
+                        .bringing { typing.wrappedValue = false }
                 }
             }
             Spacer()
@@ -301,10 +308,10 @@ struct Dock: View {
     }
 
     private func complete(_ name: String) {
-        var words = draft.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        if !words.isEmpty { words.removeLast() }
-        words.append("@\(name) ")
-        draft = words.joined(separator: " ")
+        var parts = words.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        if !parts.isEmpty { parts.removeLast() }
+        parts.append("@\(name) ")
+        words = parts.joined(separator: " ")
         Haptic.tap()
     }
 
@@ -332,7 +339,7 @@ struct Dock: View {
     }
 
     private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         if attached.isEmpty && answering == nil && sendingBack == nil {
             model.post(spot, text, re: replyTo?.seq)
@@ -345,7 +352,7 @@ struct Dock: View {
             return
         }
         if let sendingBack {
-            sendBack(sendingBack, text, sight.lift(sendingBack.card("dock", room).press))
+            sendBack(sendingBack, sight.lift(sendingBack.card("dock", room).press))
             return
         }
         sending = true
@@ -382,7 +389,7 @@ struct Dock: View {
         photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
     }
 
-    private func sendBack(_ review: ReviewView, _ text: String, _ press: PressView) {
+    private func sendBack(_ review: ReviewView, _ press: PressView) {
         sending = true
         error = nil
         answered = nil
@@ -391,10 +398,8 @@ struct Dock: View {
         let photos = attached
         Task {
             do {
-                try await sight.decide(model) { try await model.sendBack(from.code, task: review.task, why: text, press: press) }
-                model.keep(model.draft(from.code, from.place).without(text), from.code, from.place)
-                if drafting == from { draft = Draft(text: draft).without(text).text }
-                if model.sendingBack[from]?.task == review.task { model.sendingBack[from] = nil }
+                try await model.sendReason(from.code, task: review.task, press: press, sight)
+                if model.sendingBack[from]?.task == review.task && model.reasons[reasonKey(from.code, review.task)] == nil { model.sendingBack[from] = nil }
                 if !photos.isEmpty {
                     try await model.send(from, "", re: nil, pictures: outgoing(photos))
                     model.keep(Draft(text: model.draft(from.code, from.place).text), from.code, from.place)
@@ -402,11 +407,6 @@ struct Dock: View {
                 }
             } catch EngineError.changed(let changed) {
                 answered = changed.words
-                if let shown = changed.shown, var still = model.sendingBack[from], still.task == changed.task {
-                    still.on = shown
-                    still.owner = model.rooms[from.code]?.reviews.first { $0.task == changed.task }?.owner
-                    model.sendingBack[from] = still
-                }
             } catch EngineError.sent(let why) {
                 answered = why
             } catch {

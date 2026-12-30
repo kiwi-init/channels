@@ -104,6 +104,7 @@ struct ConversationScreen: View {
                 Centered(title: "This channel is gone", detail: spoken("Its owner closed it, or this phone was removed from it."))
             }
         }
+        .framesCards()
         .background(Tone.canvas)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)

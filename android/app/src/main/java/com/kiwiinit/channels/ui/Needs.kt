@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -352,7 +353,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BasicTextField(
                     value = reason.text,
-                    onValueChange = { model.reasons[key] = reason.copy(text = it) },
+                    onValueChange = { model.write(it, review, room.code) },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(tone.wash2).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -363,6 +364,9 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
                         }
                     },
                 )
+                IconButton(onClick = { model.reasons.remove(key) }, enabled = !busy) {
+                    Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.cancel), tint = tone.ink3)
+                }
                 FilledIconButton(
                     onClick = {
                         val press = watched.press().copy(on = reason.on)

@@ -104,7 +104,7 @@ class AnswerTest {
         compose.setContent {
             ChannelsTheme {
                 Surface(Modifier.fillMaxSize()) {
-                    Dock(model, room, spot, replyTo = null, answering = ask, sendingBack = null, focus = focus, clearReply = {}, clearAnswer = clearAnswer, setSendBack = {})
+                    Dock(model, room, spot, replyTo = null, answering = ask, focus = focus, clearReply = {}, clearAnswer = clearAnswer)
                 }
             }
         }

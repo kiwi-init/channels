@@ -162,6 +162,10 @@ extension View {
         modifier(Watching(card: card, sight: sight))
     }
 
+    func bringing(_ go: @escaping @MainActor () -> Void) -> some View {
+        environment(\.bring) { _ in go() }
+    }
+
     func covering(_ on: Bool = true) -> some View {
         modifier(Covering(on: on))
     }

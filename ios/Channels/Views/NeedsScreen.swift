@@ -359,12 +359,11 @@ private struct ReviewDetail: View {
     @State private var sight = Sight()
 
     private var card: WatchedCard { review.card("detail", room) }
-    private var key: String { "\(room.code)/\(review.task)" }
-    private var reason: Reason? { model.reasons[key] }
+    private var reason: Reason? { model.reasons[reasonKey(room.code, review.task)] }
     private var why: Binding<String> {
         Binding(
-            get: { model.reasons[key]?.text ?? "" },
-            set: { text in model.reasons[key] = text.isEmpty ? nil : Reason(text: text, on: model.reasons[key]?.on ?? review.on) })
+            get: { reason?.text ?? "" },
+            set: { model.write($0, about: review, in: room.code) })
     }
 
     var body: some View {
@@ -388,7 +387,7 @@ private struct ReviewDetail: View {
                 Button("Send Back", role: .destructive) {
                     guard let reason else { return }
                     let down = sight.lift(card.press)
-                    act($doing, dismiss) { try await sendBack(reason, PressView(card: down.card, on: reason.on, at: down.at)) }
+                    act($doing, dismiss) { try await model.sendReason(room.code, task: review.task, press: PressView(card: down.card, on: reason.on, at: down.at), sight) }
                 }
                 .pressed(sight, on: card)
                 .disabled(doing.busy || why.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -404,16 +403,6 @@ private struct ReviewDetail: View {
         .framesCards()
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func sendBack(_ reason: Reason, _ press: PressView) async throws {
-        do {
-            try await sight.decide(model) { try await model.sendBack(room.code, task: review.task, why: reason.text, press: press) }
-            model.reasons[key] = nil
-        } catch EngineError.changed(let changed) {
-            if let shown = changed.shown { model.reasons[key]?.on = shown }
-            throw EngineError.changed(changed)
-        }
     }
 }
 

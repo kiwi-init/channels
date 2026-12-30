@@ -44,6 +44,8 @@ struct Reason {
     var on: ShownView
 }
 
+func reasonKey(_ code: String, _ task: Int) -> String { "\(code)/\(task)" }
+
 @MainActor
 @Observable
 final class AppModel {
@@ -110,6 +112,20 @@ final class AppModel {
 
     func keep(_ draft: Draft, _ code: String, _ place: String) {
         drafts["\(code)|\(place)"] = draft.isEmpty ? nil : draft
+    }
+
+    func about(_ review: ReviewView, in code: String) -> ReviewView {
+        let now = rooms[code]?.reviews.first { $0.task == review.task }
+        guard let reason = reasons[reasonKey(code, review.task)] else { return now ?? review }
+        if let now, now.on == reason.on { return now }
+        var then = review
+        then.on = reason.on
+        return then
+    }
+
+    func write(_ text: String, about review: ReviewView, in code: String) {
+        let key = reasonKey(code, review.task)
+        reasons[key] = text.isEmpty ? nil : Reason(text: text, on: reasons[key]?.on ?? about(review, in: code).on)
     }
 
     func open(_ code: String, place: String) async {
@@ -499,7 +515,23 @@ final class AppModel {
         try await engine.ask(["op": "approve", "code": code, "task": task, "press": press.asked])
     }
 
-    func sendBack(_ code: String, task: Int, why: String, press: PressView) async throws {
+    func sendReason(_ code: String, task: Int, press: PressView, _ sight: Sight) async throws {
+        let key = reasonKey(code, task)
+        guard let reason = reasons[key] else { return }
+        let why = reason.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await sight.decide(self) { try await sendBack(code, task: task, why: why, press: press) }
+            if let now = reasons[key] {
+                let left = Draft(text: now.text).without(why)
+                reasons[key] = left.isEmpty ? nil : Reason(text: left.text, on: now.on)
+            }
+        } catch EngineError.changed(let changed) {
+            if let shown = changed.shown { reasons[key]?.on = shown }
+            throw EngineError.changed(changed)
+        }
+    }
+
+    private func sendBack(_ code: String, task: Int, why: String, press: PressView) async throws {
         try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why, "press": press.asked])
     }
 
