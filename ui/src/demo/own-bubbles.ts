@@ -1,7 +1,7 @@
 import type { Channel, Message } from "~/model"
 import { wrote } from "~/words"
 
-const general = { kind: "room", room: "general" } as const
+const design = { kind: "room", room: "design" } as const
 
 const WIDE_SHOT = `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="750"><rect width="1200" height="750" fill="#18181b"/><rect x="300" y="150" width="600" height="450" rx="36" fill="#212125"/><rect x="360" y="225" width="300" height="30" rx="15" fill="#ececef"/><rect x="360" y="300" width="480" height="60" rx="18" fill="#111113"/><rect x="360" y="405" width="480" height="135" rx="18" fill="#111113"/></svg>`
@@ -50,6 +50,6 @@ export function withOwnBubbles(c: Channel): Channel {
       thread: { replies: 2, last: m(1), people: ["atlas", "win"] },
     },
   ]
-  const messages: Message[] = rows.map((r, i) => ({ ...r, seq: first + i, where: general }))
-  return { ...c, messages: [...c.messages.filter((x) => x.where.kind !== "room" || x.where.room !== "general"), ...messages] }
+  const messages: Message[] = rows.map((r, i) => ({ ...r, seq: first + i, where: design }))
+  return { ...c, messages: [...c.messages.filter((x) => x.where.kind !== "room" || x.where.room !== "design"), ...messages] }
 }

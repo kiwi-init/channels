@@ -7,7 +7,7 @@ import { publicPerson } from "../guard.ts";
 import { asideEntries, asideSeats, publicAccess } from "../public-channel.ts";
 import { createDeviceHost, createEnrollee, type DeviceHost } from "../devices.ts";
 import { freshPerson, takeLinked } from "../fresh-person.ts";
-import { relayConfig, signInToken } from "../signin.ts";
+import { relayConfig, signInToken, storeSignIns } from "../signin.ts";
 import { listedChannels, mutate, store, upsertComputer } from "../store.ts";
 
 const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macOS", linux: "Linux", win32: "Windows" };
@@ -20,6 +20,7 @@ const person = () => (store.person ? { name: store.person.name, pk: store.person
 export function storeDeviceHost(): DeviceHost {
   return createDeviceHost({
     relayUrl: () => store.relayUrl,
+    signIns: storeSignIns,
     token: () => signInToken(),
     person: () => (freshPerson(store) ? null : person()),
     who: () => (freshPerson(store) ? null : who()),
@@ -81,9 +82,13 @@ export function devicesCalls(
 > {
   const enrollee = createEnrollee({
     relayUrl: () => store.relayUrl,
+    signIns: storeSignIns,
     token: () => signInToken(),
     who: () => (freshPerson(store) ? null : who()),
-    enrolled: (grant, device) => mutate((s) => takeLinked(s, grant, device)),
+    enrolled: (grant, device) => {
+      mutate((s) => takeLinked(s, grant, device));
+      storeSignIns.end();
+    },
     label,
     os: osName,
   });

@@ -1736,7 +1736,6 @@ async fn join_code(
         keys: keys.clone(),
         signed_keys: pinned.signed_keys,
         resumed,
-        made: created,
     };
     let mut probe = crate::session::history::Access::from_channel(
         json!({"relay": relay, "roomId": room, "ownerPk": pinned.owner_pk, "epoch": epoch, "keys": keys})

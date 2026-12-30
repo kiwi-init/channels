@@ -14,6 +14,7 @@ use kiwi_proto::crypto::{request_info, seal_to};
 use kiwi_proto::sas;
 use serde_json::{Map, Value, json};
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const POLL: Duration = Duration::from_millis(1_000);
@@ -120,6 +121,8 @@ pub struct Ask<'a> {
     /// wait also runs this computer's admitter (`kiwi run` pokes the daemon's for that).
     pub store: Option<&'a crate::store::Store>,
     pub say: &'a (dyn Fn(String) + Sync),
+    /// Holds the key as soon as this join creates its file, also when the join then fails.
+    pub made: &'a OnceLock<Identity>,
 }
 
 /// A seat let in: its key and the channel's access, as config.json keeps it.
@@ -133,8 +136,6 @@ pub struct Joined {
     pub signed_keys: bool,
     /// Already a member: the key was kept, nothing new was granted.
     pub resumed: bool,
-    /// This join created the key file. A key that was here before can also be let in anew.
-    pub made: bool,
 }
 
 use crate::hooks::config::locked;
@@ -286,6 +287,7 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         wait,
         store,
         say,
+        made,
     } = ask;
     let pinned = crate::timed(
         say,
@@ -294,6 +296,9 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
     )
     .await?;
     let (id, had) = load_identity(home, room, name)?;
+    if !had {
+        let _ = made.set(id.clone());
+    }
     let joined = |epoch, keys, resumed| Joined {
         id: id.clone(),
         owner_pk: pinned.owner_pk.clone(),
@@ -302,7 +307,6 @@ pub async fn join(home: &Path, ask: Ask<'_>) -> Result<Joined, String> {
         keys,
         signed_keys: pinned.signed_keys,
         resumed,
-        made: !had,
     };
     if had {
         let got = relay_api::call(
@@ -810,6 +814,7 @@ mod tests {
             json!({"channels": {"main": {"relay": url, "roomId": ROOM, "ownerPk": owner.pk, "epoch": 0, "keys": {"0": key}, "as": "lead"}}}).to_string(),
         )
         .unwrap();
+        let made = OnceLock::new();
         let j = join(
             home.path(),
             Ask {
@@ -824,11 +829,16 @@ mod tests {
                 wait: Duration::from_secs(10),
                 store: None,
                 say: &|_| (),
+                made: &made,
             },
         )
         .await
         .unwrap();
-        assert_eq!((j.resumed, j.made), (false, !kept_before));
+        assert!(!j.resumed);
+        assert_eq!(
+            made.get().map(|id| &id.pk),
+            (!kept_before).then_some(&j.id.pk)
+        );
         assert_eq!(j.keys.get("0"), Some(&json!(key)));
         let saved = crate::keys::ProtoKeys {
             home: home.path().to_path_buf(),
@@ -848,6 +858,49 @@ mod tests {
                 .starts_with("POST /v1/rooms/0123456789abcdef0123456789abcdef/requests/r1/reveal")),
             "{lines:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_join_that_fails_still_names_the_key_it_made() {
+        let home = tempfile::tempdir().unwrap();
+        let (owner, lead) = (Identity::generate("owner"), Identity::generate("lead"));
+        let token = crate::invite::mint_invite(
+            &lead,
+            ROOM,
+            Some("fork-1"),
+            Some("Fork"),
+            None,
+            crate::store::now_ms(),
+        )
+        .unwrap();
+        let nonce = peek_invite(&token).unwrap().nonce;
+        let (url, _) = relay(owner.clone(), kiwi_proto::crypto::new_channel_key(), nonce).await;
+        let fp = super::super::info::owner_fingerprint(&owner.pk).unwrap();
+        for first in [true, false] {
+            let made = OnceLock::new();
+            join(
+                home.path(),
+                Ask {
+                    relay: &url,
+                    room: ROOM,
+                    owner_fp: &fp,
+                    name: "fork-1",
+                    nick: None,
+                    invite: Some(&token),
+                    runs: None,
+                    card: json!({}),
+                    wait: Duration::ZERO,
+                    store: None,
+                    say: &|_| (),
+                    made: &made,
+                },
+            )
+            .await
+            .unwrap_err();
+            let saved = load_identity(home.path(), ROOM, "fork-1").unwrap().0.pk;
+            let named = made.get().map(|id| id.pk.clone());
+            assert_eq!(named, first.then_some(saved));
+        }
     }
 
     #[test]

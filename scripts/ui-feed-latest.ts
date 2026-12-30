@@ -25,6 +25,7 @@ const WHEEL = 1200;
 const NEAR_TOP = 600;
 const LOADS_UNDER = 3;
 const CLEAR = 200;
+const END_GAP = 80;
 
 const server = serveDist(dist);
 const browser = await (engine === "webkit" ? webkit : chromium).launch({ executablePath: engine === "chromium" ? process.env.SMOKE_CHROMIUM || undefined : undefined });
@@ -37,8 +38,8 @@ const expect = (ok: boolean, what: string) => {
 async function open(): Promise<{ page: Page; opened: Place }> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed`);
-  await page.waitForSelector(".main .feed-list > [data-seq]", { timeout: 15_000 });
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=long-feed&v2=1`);
+  await page.waitForSelector(".v2-main .feed-list > [data-seq]", { timeout: 15_000 });
   return { page, opened: await rests(page, (p) => p.pill === "" && p.rows > 20) };
 }
 
@@ -53,7 +54,7 @@ async function stopped(page: Page, from: number): Promise<void> {
   await page.evaluate(
     (from) =>
       new Promise<void>((done) => {
-        const feed = document.querySelector<HTMLElement>(".main .feed");
+        const feed = document.querySelector<HTMLElement>(".v2-main .feed");
         let last = Number.NaN;
         let still = 0;
         let left = 240;
@@ -71,7 +72,7 @@ async function stopped(page: Page, from: number): Promise<void> {
 }
 
 async function shown(page: Page, opened: Place, at: string): Promise<{ x: number; y: number } | null> {
-  const pill = page.locator(".main .feed-jump");
+  const pill = page.locator(".v2-main .feed-jump");
   const there = await pill
     .waitFor({ timeout: 10_000 })
     .then(() => true)
@@ -103,9 +104,17 @@ async function lands(page: Page, opened: Place, at: string): Promise<void> {
 
 try {
   const first = await open();
+  const end = await first.page.evaluate(() => {
+    const feed = document.querySelector<HTMLElement>(".v2-main .feed");
+    const row = [...document.querySelectorAll(".v2-main .feed-list > [data-seq]")].at(-1)?.getBoundingClientRect();
+    const box = document.querySelector(".v2-main .compose")?.getBoundingClientRect();
+    if (!feed || !row || !box) return { below: Number.NaN, top: Number.NaN, gap: Number.NaN };
+    return { below: feed.scrollHeight - feed.clientHeight - feed.scrollTop, top: row.top - feed.getBoundingClientRect().top, gap: box.top - row.bottom };
+  });
+  expect(first.opened.pill === "" && first.opened.rows > 20 && end.below <= 1, `the long feed opens at its end with no Jump to latest (${first.opened.rows} rows, ${px(end.below)} left to scroll)`);
   expect(
-    first.opened.pill === "" && first.opened.rows > 20 && first.opened.under <= 0.5 && first.opened.under > -200,
-    `the long feed opens on its last line with no Jump to latest (${first.opened.rows} rows, row ${first.opened.last} ends ${px(-first.opened.under)} above the bottom of the view)`,
+    end.top >= 0 && end.gap >= 0 && end.gap <= END_GAP,
+    `and its last line is in view, right above the message box (row ${first.opened.last} starts ${px(end.top)} under the top of the view and ends ${px(end.gap)} above the box)`,
   );
   for (const count of WHEELS) {
     const at = `${count * WHEEL}px of wheel up`;
@@ -119,7 +128,7 @@ try {
 
   const near = await open();
   const top = "near the top of the rows it holds";
-  const edge = (await near.page.evaluate(() => document.querySelector<HTMLElement>(".main .feed")?.clientHeight ?? 0)) * LOADS_UNDER + CLEAR;
+  const edge = (await near.page.evaluate(() => document.querySelector<HTMLElement>(".v2-main .feed")?.clientHeight ?? 0)) * LOADS_UNDER + CLEAR;
   await wheels(near.page, near.opened.top - edge);
   await rests(near.page, () => true, 5_000);
   await wheelUp(near.page, edge - NEAR_TOP);
@@ -135,7 +144,7 @@ try {
   await wheels(busy.page, WHEEL);
   const pill = await shown(busy.page, busy.opened, loading);
   if (pill) {
-    const from = await busy.page.evaluate(() => document.querySelector<HTMLElement>(".main .feed")?.scrollTop ?? 0);
+    const from = await busy.page.evaluate(() => document.querySelector<HTMLElement>(".v2-main .feed")?.scrollTop ?? 0);
     await busy.page.mouse.wheel(0, -Math.max(0, from - NEAR_TOP));
     await stopped(busy.page, from);
     await busy.page.mouse.click(pill.x, pill.y);

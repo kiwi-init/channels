@@ -241,13 +241,15 @@ This computer
                                                  -c or --as (--all adds the seats that aren't running)
   kiwi loop [--harness claude|codex|gemini|grok|mimo|kimi|zcode] [--model ID] [--effort LEVEL]   run in a tmux window from a seat's folder: a
                                                  fresh session for each task, review round or message, ended when that work is done
-  kiwi spawn [--role ROLE [--new]] [--harness claude|codex|agy|opencode|kimi|grok|cursor|mimo|pi|mcode] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR]
+  kiwi spawn [--role ROLE [--new]] [--harness claude|codex|agy|opencode|kimi|grok|cursor|mimo|pi|mcode] [--model ID] [--effort LEVEL] [--nick NAME] [--folder DIR] [--on COMPUTER]
                                                  the coordinator starts an agent on this computer: its own worktree (or folder),
                                                  joined with no invite and running kiwi run in the background (log under
                                                  ~/.kiwi/agents/logs); the role's preference (kiwi note role.reviewer
                                                  "codex gpt-6 high") picks harness and model; a free
                                                  agent routed for the role (kiwi note route.reviewer
-                                                 "sumi flint") is named instead, unless --new
+                                                 "sumi flint") is named instead, unless --new; --on starts it
+                                                 on another of your computers, in a folder where you already
+                                                 started an agent for this project (kiwi remote on, there)
   kiwi invite --needs xcode,gpu [--task T7] [--nick NAME] [--force]
                                                  when no agent's machine has what the work needs: the coordinator mints an
                                                  add-agent invite named after the need; with --task it asks the owner in Needs

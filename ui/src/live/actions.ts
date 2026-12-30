@@ -191,15 +191,15 @@ export function makeActions(): Actions {
     editMessage: (code, seq, text) => attempt(t("live.actions.not.edited"), async () => (await rare()).change(code, seq, text)),
     deleteMessage: (code, seq) => attempt(t("live.actions.not.deleted"), async () => (await rare()).change(code, seq, null)),
     answerPermission: (code, id, allow) => attempt(t("live.actions.not.answered"), () => answerOnce(code, id, async () => (await rare()).answerPermission(code, id, allow))),
-    answerQuestion: (code, id, text) =>
-      attempt(t("live.actions.not.answered"), () =>
+    answerQuestion: async (code, id, text) =>
+      (await tried(t("live.actions.not.answered"), () =>
         answerOnce(code, id, async () => {
           const run = need(code)
           const m = run.messages.find((x) => x.seq === Number(id))
           if (!m) throw new Error(t("live.actions.question.gone"))
           return run.send(text, { ...answerAddress(m, (seq) => run.messages.find((x) => x.seq === seq)), kind: "msg", side: true, pick: true })
         })
-      ),
+      )) ?? false,
     overrule: (code, id, text) =>
       attempt(t("live.actions.not.sent"), async () => {
         const run = need(code)
@@ -213,6 +213,7 @@ export function makeActions(): Actions {
       attempt(t(yes ? "live.actions.let.in.failed" : "live.actions.turn.away.failed"), () => answerOnce(code, id, async () => (await manage()).answerJoin(code, id, yes, choice))),
     endStep: (code, id, step) => attempt(t("live.actions.step.not.ended"), async () => (await rare()).endStep(code, id, step)),
     approveTask: (code, id, approve, why) => attempt(t(approve ? "live.actions.not.approved" : "live.actions.not.sent.back"), async () => (await rare()).approveTask(code, id, approve, why)),
+    approveSeen: (code, id, seen) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSeen(code, id, seen)),
     addTask: (code, ask, title) =>
       attempt(t("live.actions.task.not.added"), async () => {
         const run = need(code)

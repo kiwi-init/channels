@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { flushHeld, heldKey, heldNow, hold, settleHeld, undoHeld } from "~/v2/held"
+import { flushHeld, heldKey, heldNow, hold, holdInPalette, settleHeld, undoHeld } from "~/v2/held"
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -15,11 +15,11 @@ describe("an answer waits behind Undo before it goes", () => {
     expect(heldNow()).toEqual([])
   })
 
-  test("Undo takes back the latest answer, and it never goes", async () => {
+  test("Undo takes back the answer it names, and that one never goes", async () => {
     const sent: string[] = []
     hold("a", "Yes", () => sent.push("a"), 10)
     hold("b", "Allow", () => sent.push("b"), 10)
-    expect(undoHeld()?.label).toBe("Allow")
+    expect(undoHeld("b")?.label).toBe("Allow")
     expect(heldNow().map((h) => h.id)).toEqual(["a"])
     await wait(30)
     expect(sent).toEqual(["a"])
@@ -79,13 +79,22 @@ describe("an answer waits behind Undo before it goes", () => {
     )
     settleHeld("b")
     expect(undone).toEqual([])
-    undoHeld()
+    undoHeld("a")
     expect(undone).toEqual(["a2"])
   })
 
   test("Undo with nothing held does nothing", () => {
-    expect(undoHeld()).toBeNull()
     expect(undoHeld("gone")).toBeNull()
+  })
+
+  test("only an answer picked in the palette is marked as the palette's own", () => {
+    hold("a", "maya", () => {}, 60_000)
+    holdInPalette("b", "Yes", () => {})
+    expect(heldNow().map((h) => [h.id, h.inPalette])).toEqual([
+      ["a", undefined],
+      ["b", true],
+    ])
+    flushHeld()
   })
 
   test("one key per channel and ask, so the palette and the composer hold the same answer", () => {
