@@ -33,6 +33,18 @@ function endOf(list: HTMLElement): number {
   return (last ?? list).getBoundingClientRect().bottom
 }
 
+function roomsOf(list: HTMLElement): Map<Element, number> {
+  const doc = list.querySelector(".thread-doc")
+  const rooms = new Map<Element, number>()
+  for (const el of list.children) {
+    if (!laidOut(el) || el.contains(doc)) continue
+    const { top, bottom } = el.getBoundingClientRect()
+    const { marginTop, marginBottom } = getComputedStyle(el)
+    rooms.set(el, bottom - top + Number.parseFloat(marginTop) + Number.parseFloat(marginBottom))
+  }
+  return rooms
+}
+
 function spot(box: HTMLElement, list: HTMLElement, el: Element, seq: number): Anchor {
   const { top, bottom } = el.getBoundingClientRect()
   return { el, seq, top: top - box.getBoundingClientRect().top, at: box.scrollTop, under: endOf(list) - top, tall: bottom - top }
@@ -92,6 +104,7 @@ export function useStick(following = true, still = false) {
   const room = useRef(0)
   const width = useRef(0)
   const seen = useRef(Number.NaN)
+  const rooms = useRef(new Map<Element, number>())
   const wheeled = useRef(Number.NEGATIVE_INFINITY)
   const reserve = useRef(0)
   const placed = useRef<Anchor | null>(null)
@@ -103,6 +116,11 @@ export function useStick(following = true, still = false) {
   const pressed = useRef(false)
   const reserveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const person = () => pressed.current || Date.now() - Math.max(acted.current, wheeled.current) < WHEEL_MS
+  const leftRoom = (): number => {
+    let sum = 0
+    for (const [el, tall] of rooms.current) if (!el.isConnected) sum += tall
+    return sum
+  }
   const clearReserveTimer = useCallback(() => {
     if (reserveTimer.current !== undefined) {
       clearTimeout(reserveTimer.current)
@@ -160,7 +178,8 @@ export function useStick(following = true, still = false) {
         return
       }
       const holding = placed.current === a && Date.now() < holdUntil.current
-      const clamped = still && box.scrollTop < a.at && box.scrollTop >= box.scrollHeight - box.clientHeight - 0.5
+      const pulled = a.at - box.scrollTop
+      const clamped = still && pulled > 0 && (box.scrollTop >= box.scrollHeight - box.clientHeight - 0.5 || (!person() && pulled <= leftRoom() + 1))
       const now = el.getBoundingClientRect()
       const at = now.top
       const aim = reflow ? aimOf(a, now) : clamped || holding ? a.top : a.top - (box.scrollTop - a.at)
@@ -195,13 +214,14 @@ export function useStick(following = true, still = false) {
     older.current = false
     if (!reflow && box.scrollTop !== from) parked.current = null
     if (reflow || box.scrollTop !== from || (stuck.current && gapIn(box) <= 0.5)) seen.current = box.scrollTop
+    if (still) rooms.current = roomsOf(list)
   }, [correct, still])
 
   const remember = useCallback(() => {
     const box = scroller.current
     const list = content.current
     if (!box || !list) return
-    if (height.current && list.offsetHeight !== height.current) settle()
+    if (height.current && (list.offsetHeight !== height.current || leftRoom() > 0)) settle()
     if (reserve.current > 0 && Date.now() - wheeled.current >= WHEEL_MS) {
       clearReserveTimer()
       reserve.current = 0
@@ -305,15 +325,20 @@ export function useStick(following = true, still = false) {
     const release = () => {
       pressed.current = false
     }
+    const moved = (e: PointerEvent) => {
+      if (e.buttons === 0) release()
+    }
     const kinds = [...TOUCHES, "wheel", "pointerup", "pointercancel"] as const
     const winKinds = ["blur", "pointerup", "pointercancel", "contextmenu"] as const
     const win = page.defaultView ?? (typeof window !== "undefined" && typeof window.addEventListener === "function" ? window : null)
     for (const kind of kinds) page.addEventListener(kind, reader, { passive: true })
     page.addEventListener("contextmenu", release, { passive: true })
+    page.addEventListener("pointermove", moved, { passive: true })
     for (const kind of winKinds) win?.addEventListener(kind, release, { passive: true })
     return () => {
       for (const kind of kinds) page.removeEventListener(kind, reader)
       page.removeEventListener("contextmenu", release)
+      page.removeEventListener("pointermove", moved)
       for (const kind of winKinds) win?.removeEventListener(kind, release)
     }
   }, [])

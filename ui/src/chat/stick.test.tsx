@@ -9,7 +9,7 @@ const VIEW_H = 700
 const LINE = 26.4
 const DOC_PAD = 40
 
-type Listener = (e: { deltaY: number; type: string }) => void
+type Listener = (e: { deltaY: number; type: string; buttons?: number }) => void
 
 let clock = Date.parse("2026-01-01T00:00:00Z")
 
@@ -25,7 +25,7 @@ const COMPOSER = new FakeField()
 const SEND = new FakeElement()
 
 class Feed {
-  rows: { seq: number; h: number }[] = []
+  rows: { seq: number; h: number; margin?: number }[] = []
   lines = 10
   pad = 0
   top = 0
@@ -44,7 +44,7 @@ class Feed {
   }
 
   get above(): number {
-    return this.rows.reduce((sum, r) => sum + r.h, 0)
+    return this.rows.reduce((sum, r) => sum + r.h + (r.margin ?? 0), 0)
   }
 
   get natural(): number {
@@ -122,6 +122,7 @@ class Feed {
 
   readonly doc = {
     isConnected: true,
+    contains: () => true,
     classList: { contains: (c: string) => c === "thread-doc" },
     previousElementSibling: null,
     hasAttribute: () => false,
@@ -131,6 +132,7 @@ class Feed {
 
   readonly workingLine = {
     isConnected: true,
+    contains: () => false,
     previousElementSibling: this.doc,
     hasAttribute: (name: string) => name === "data-aside",
     getClientRects: () => (this.working > 0 ? [{}] : []),
@@ -143,6 +145,9 @@ class Feed {
     },
     lastElementChild: this.workingLine,
     querySelector: (sel: string) => (sel === ".thread-doc" ? this.doc : null),
+    get children(): unknown[] {
+      return [...feed().rows.map((r) => feed().rowEl(r.seq)), feed().doc, feed().workingLine]
+    },
     querySelectorAll: () => this.rows.map((r) => this.rowEl(r.seq)),
   }
 
@@ -152,13 +157,19 @@ class Feed {
     const at = (): number => {
       let y = VIEW_TOP + this.lift - this.top
       for (const r of this.rows) {
+        y += r.margin ?? 0
         if (r.seq === seq) return y
         y += r.h
       }
       return Number.NaN
     }
+    const margin = (): number => this.rows.find((r) => r.seq === seq)?.margin ?? 0
     const el = {
+      get margin(): number {
+        return margin()
+      },
       dataset: { seq: String(seq) },
+      contains: () => false,
       get isConnected(): boolean {
         return !Number.isNaN(at())
       },
@@ -172,8 +183,8 @@ class Feed {
     return el
   }
 
-  fireDoc(kind: string, target: unknown = this.box): void {
-    for (const f of this.docListeners.get(kind) ?? []) f({ deltaY: 0, type: kind, target })
+  fireDoc(kind: string, target: unknown = this.box, buttons = 0): void {
+    for (const f of this.docListeners.get(kind) ?? []) f({ deltaY: 0, type: kind, target, buttons })
   }
 
   fireWin(kind: string): void {
@@ -218,6 +229,7 @@ const saved = {
   node: Reflect.get(globalThis, "Node"),
   element: Reflect.get(globalThis, "HTMLElement"),
   field: Reflect.get(globalThis, "HTMLTextAreaElement"),
+  style: Reflect.get(globalThis, "getComputedStyle"),
   act: Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
 }
 
@@ -227,6 +239,7 @@ beforeAll(() => {
   Reflect.set(globalThis, "Node", FakeElement)
   Reflect.set(globalThis, "HTMLElement", FakeElement)
   Reflect.set(globalThis, "HTMLTextAreaElement", FakeField)
+  Reflect.set(globalThis, "getComputedStyle", (el: { margin?: number }) => ({ marginTop: `${el.margin ?? 0}px`, marginBottom: "0px" }))
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true)
   Reflect.set(
     globalThis,
@@ -253,6 +266,7 @@ afterAll(() => {
   Reflect.set(globalThis, "HTMLElement", saved.element)
   Reflect.set(globalThis, "HTMLTextAreaElement", saved.field)
   Reflect.set(globalThis, "ResizeObserver", saved.observer)
+  Reflect.set(globalThis, "getComputedStyle", saved.style)
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", saved.act)
 })
 
@@ -270,6 +284,7 @@ async function mount(f: Feed, following: boolean, still: boolean): Promise<{ sti
   const root = createRoot(container() as unknown as HTMLElement)
   await act(async () => root.render(<Probe />))
   if (!stick) throw new Error("the hook did not render")
+  f.resized()
   return { stick, root }
 }
 
@@ -449,6 +464,217 @@ describe("useStick in a thread doc", () => {
       expect(f.max - f.top).toBeLessThan(1)
       later(200)
     }
+    await act(async () => root.unmount())
+  })
+
+  test("reading a little above the bottom, a tall row that leaves as another arrives above the doc lets the browser clamp the view: the doc stays where it was", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -60)
+    later()
+    stick.remember()
+    const before = f.docTop
+    f.rows.splice(0, 2)
+    expect(f.layout()).toBe(true)
+    f.rows.push({ seq: 51, h: 95 })
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  test("reading a little above the bottom, a row leaves, the last one grows and another arrives, all in one go: the doc stays where it was", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -60)
+    later()
+    stick.remember()
+    const before = f.docTop
+    f.rows.splice(0, 2)
+    expect(f.layout()).toBe(true)
+    f.rows = f.rows.map((r) => (r.seq === 50 ? { ...r, h: r.h + 61 } : r))
+    f.rows.push({ seq: 51, h: 95 })
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  for (const [what, leave] of [
+    ["rows in the middle leave", (f: Feed) => f.rows.splice(20, 3)],
+    ["the last rows leave", (f: Feed) => f.rows.splice(-3)],
+    ["more rows than fill the view leave at once", (f: Feed) => f.rows.splice(0, 15)],
+  ] as const) {
+    for (const grows of [0, 61]) {
+      test(`reading a little above the bottom, ${what}, the browser clamps the view, the last row grows by ${grows} and a line arrives: the doc stays where it was`, async () => {
+        const f = new Feed(100)
+        const { stick, root } = await mount(f, true, true)
+        f.scrollTo(f.max)
+        userScroll(f, stick, -60)
+        later()
+        stick.remember()
+        const before = f.docTop
+        leave(f)
+        expect(f.layout()).toBe(true)
+        f.rows = f.rows.map((r, i) => (i === f.rows.length - 1 ? { ...r, h: r.h + grows } : r))
+        f.rows.push({ seq: 101, h: 95 })
+        stick.settle()
+        f.resized()
+        expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+        await act(async () => root.unmount())
+      })
+    }
+  }
+
+  for (const [what, compact, leaves] of [
+    ["a regular row leaves and a compact one becomes the first", (i: number) => i !== 0, 1],
+    ["a compact row leaves and a regular one becomes the first", (i: number) => i !== 1, 1],
+    ["a regular row and the compact ones after it leave", (i: number) => i % 4 !== 0, 6],
+  ] as const) {
+    test(`reading 5 px above the bottom, ${what}: the browser's pull counts with the margins, the doc stays where it was`, async () => {
+      const f = new Feed(50)
+      f.rows = f.rows.map((r, i) => ({ ...r, margin: compact(i) ? 0 : 16 }))
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      userScroll(f, stick, -5)
+      later()
+      stick.remember()
+      const before = f.docTop
+      f.rows.splice(0, leaves)
+      expect(f.layout()).toBe(true)
+      f.rows.push({ seq: 51, h: 95, margin: 16 })
+      stick.settle()
+      f.resized()
+      expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+      await act(async () => root.unmount())
+    })
+  }
+
+  test("a row as tall as the one that left arrives after the browser clamped the view: the doc stays where it was", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -20)
+    later()
+    stick.remember()
+    const before = f.docTop
+    f.rows.shift()
+    expect(f.layout()).toBe(true)
+    f.rows.push({ seq: 101, h: 52.8 })
+    stick.remember()
+    expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  test("the room the wheel keeps below runs out by itself, then rows leave and the browser clamps the view: the doc stays where it was", async () => {
+    const f = new Feed(100)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -60)
+    const roomy = f.max
+    later()
+    await Bun.sleep(450)
+    expect(f.max).toBeLessThan(roomy - 600)
+    const before = f.docTop
+    f.rows.splice(0, 3)
+    expect(f.layout()).toBe(true)
+    f.rows.push({ seq: 101, h: 95 })
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - before)).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  test("a press whose end was missed is over once the pointer moves with no button down", async () => {
+    for (const buttons of [1, 0]) {
+      const f = new Feed(50)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      stick.remember()
+      f.fireDoc("pointerdown")
+      f.fireDoc("pointermove", f.box, buttons)
+      later(2_000)
+      f.scrollTo(f.top - 20)
+      stick.settle()
+      if (buttons) expect(f.max - f.top).toBeGreaterThan(10)
+      else expect(f.max - f.top).toBeLessThan(1)
+      await act(async () => root.unmount())
+    }
+  })
+
+  test("a scrollbar held since long ago and pulled up a little as a row leaves is kept", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -200)
+    f.fireDoc("pointerdown")
+    later(5_000)
+    stick.remember()
+    const before = f.docTop
+    f.scrollTo(f.top - 30)
+    f.rows.shift()
+    f.rows.push({ seq: 51, h: 95 })
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - (before + 30))).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  test("find in page or a screen reader that jumps far up as a row leaves is kept, from near the bottom and from further up", async () => {
+    for (const from of [-60, -900]) {
+      const f = new Feed(100)
+      const { stick, root } = await mount(f, true, true)
+      f.scrollTo(f.max)
+      userScroll(f, stick, from)
+      later()
+      stick.remember()
+      const jumped = f.top - 1_200
+      const seen = f.rowEl(40) as { getBoundingClientRect: () => { top: number } }
+      f.scrollTo(jumped)
+      const at = seen.getBoundingClientRect().top
+      f.rows.shift()
+      f.rows.push({ seq: 101, h: 52.8 })
+      stick.settle()
+      f.resized()
+      expect(Math.abs(seen.getBoundingClientRect().top - at)).toBeLessThan(60)
+      await act(async () => root.unmount())
+    }
+  })
+
+  test("a small scroll up of your own as a row leaves is kept", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -200)
+    later()
+    stick.remember()
+    const before = f.docTop
+    f.fireDoc("keydown")
+    f.scrollTo(f.top - 30)
+    f.rows.shift()
+    f.rows.push({ seq: 51, h: 95 })
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - (before + 30))).toBeLessThan(1)
+    await act(async () => root.unmount())
+  })
+
+  test("reading a little above the bottom, rows that leave and one that arrives before the browser clamps the view: the doc stays where it was", async () => {
+    const f = new Feed(50)
+    const { stick, root } = await mount(f, true, true)
+    f.scrollTo(f.max)
+    userScroll(f, stick, -60)
+    later()
+    stick.remember()
+    const before = f.docTop
+    f.rows.splice(0, 3)
+    f.rows.push({ seq: 51, h: 38 })
+    expect(f.layout()).toBe(true)
+    stick.settle()
+    f.resized()
+    expect(Math.abs(f.docTop - before)).toBeLessThan(1)
     await act(async () => root.unmount())
   })
 
