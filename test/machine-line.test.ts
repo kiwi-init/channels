@@ -208,7 +208,7 @@ test("a line closes when the computer goes away, and says whether the ask had be
 });
 
 test("an orchestrator there gets the app's words with a proof made for that computer, and a lost answer never sends them another way", async () => {
-  const was = { ...store };
+  const { relayUrl, person: wasPerson, channels, computers } = store;
   const me = await key("jow");
   Object.assign(store, {
     relayUrl: relay,
@@ -232,7 +232,7 @@ test("an orchestrator there gets the app's words with a proof made for that comp
     expect(await leadSend({ ...send, id: "fedcba9876543210" })).toMatchObject({ refused: null });
     expect(await leadReach(ask)).toMatchObject({ takes: false, code: null });
   } finally {
-    Object.assign(store, was);
+    Object.assign(store, { relayUrl, channels, computers, person: wasPerson });
   }
 });
 
