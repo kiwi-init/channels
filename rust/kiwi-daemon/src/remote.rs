@@ -27,15 +27,24 @@ const ROWS_MAX_BYTES: usize = 40_000;
 
 type No = &'static str;
 
+fn person_here(shared: &Shared) -> Option<String> {
+    let m = pairing::read_only(&shared.home).ok().flatten()?;
+    pairing::trusted_person(&m)
+}
+
 pub(crate) fn is_on(shared: &Shared) -> bool {
-    shared.store.doc(NS, SWITCH).ok().flatten() == Some(Value::Bool(true))
+    let kept = shared.store.doc(NS, SWITCH).ok().flatten();
+    kept.as_ref().is_some_and(Value::is_string) && kept == person_here(shared).map(Value::String)
 }
 
 pub(crate) async fn set(shared: &Shared, on: bool) -> Result<(), String> {
-    let _held = shared.remote_gate.lock().await;
+    let person = on.then(|| person_here(shared));
+    if person == Some(None) {
+        return Err("add this computer to your devices first: kiwi login".into());
+    }
     shared
         .store
-        .put_receipt(NS, SWITCH, &json!(on))
+        .put_receipt(NS, SWITCH, &json!(person.flatten()))
         .map_err(|e| e.to_string())
 }
 
@@ -377,14 +386,19 @@ async fn start(shared: &Arc<Shared>, ask: &Ask) -> Value {
         Ok(None) => {}
         Err(_) => return no("failed"),
     }
+    prune(shared, now);
     if ask.at.abs_diff(now) > START_FRESH_MS.min(ASK_FRESH_MS).unsigned_abs() {
         return no("stale");
     }
     let (go, gate) = match ready(shared, ask, now).await {
         Ok(r) => r,
-        Err(why) => return no(why),
+        Err(why) => {
+            let answer = no(why);
+            let kept = json!({ "at": now, "digest": digest, "by": ask.signer, "answer": answer });
+            let _ = shared.store.put_receipt(RECEIPTS, &ask.id, &kept);
+            return answer;
+        }
     };
-    prune(shared, now);
     let began = json!({ "at": now, "digest": digest, "by": ask.signer });
     let kept = shared
         .store

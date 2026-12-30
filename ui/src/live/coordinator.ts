@@ -32,8 +32,8 @@ export interface CoordinatorPick {
 
 async function startAt(on: string | undefined, start: AgentStart): Promise<AgentStarted> {
   if (on === undefined) return startHere(start)
+  noteAgentAt(start.code, start.handle, on)
   const { handle } = await startThere(on, start)
-  noteAgentAt(start.code, handle, on)
   return { handle, dir: start.folder, place: null }
 }
 

@@ -102,9 +102,8 @@ interface Pick {
 function usePick(): [Pick, (p: Partial<Pick>) => void] {
   const [kept, setPick] = useState<Pick>(lastPick)
   const others = useOthers()
-  const gone = kept.where === "there" && !others.some((c) => c.id === kept.on)
-  const pick = gone ? { ...kept, where: "here" as const, on: undefined, folder: lastFolder() } : kept
-  return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
+  const known = (p: Pick): Pick => (p.where === "there" && !others.some((c) => c.id === p.on) ? { ...p, where: "here", on: undefined, folder: lastFolder() } : p)
+  return [known(kept), (p) => setPick((was) => ({ ...known(was), ...p }))]
 }
 
 export async function startOn(actions: { startCoordinator: Actions["startCoordinator"] }, code: string, pick: Pick, kit: ReturnType<typeof kitOf>): Promise<void> {

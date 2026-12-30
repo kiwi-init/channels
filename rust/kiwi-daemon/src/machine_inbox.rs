@@ -20,6 +20,7 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 const CLAIMS: &str = "machine-asks";
+const ASKS_AT_ONCE: usize = 16;
 const CLAIM_KEEP_MS: i64 = 15 * 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +112,8 @@ pub(crate) fn read_ask(m: &Machine, id: &Identity, sealed: &str, now: i64) -> Re
 }
 
 fn claim(shared: &Shared, id: &str, now: i64) -> Result<(), Refused> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let store = &shared.store;
     for k in store.doc_keys(CLAIMS).map_err(|_| Refused::Replayed)? {
         let at = store.doc(CLAIMS, &k).ok().flatten();
@@ -333,14 +336,20 @@ async fn hold(shared: &Weak<Shared>, p: &Paired) -> bool {
     let Some(d) = dial(p) else { return false };
     let (events, mut link) = mpsc::channel(16);
     let (_out, mut outbox) = mpsc::unbounded_channel();
+    let room = Arc::new(tokio::sync::Semaphore::new(ASKS_AT_ONCE));
     let take = async {
         while let Some(e) = link.recv().await {
             let Some(s) = shared.upgrade() else { return };
             match e {
                 LinkEvent::Open => s.remote_online(true),
                 LinkEvent::Frame(f) => {
-                    if let Some((id, sealed)) = delivered(&f) {
-                        tokio::spawn(handle(s, p.clone(), id, sealed));
+                    let free = room.clone().try_acquire_owned();
+                    if let (Some((id, sealed)), Ok(held)) = (delivered(&f), free) {
+                        let p = p.clone();
+                        tokio::spawn(async move {
+                            handle(s, p, id, sealed).await;
+                            drop(held);
+                        });
                     }
                 }
                 LinkEvent::Closed { .. } => {}

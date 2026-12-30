@@ -45,8 +45,7 @@ async fn world() -> World {
 
 impl World {
     fn invite(&self, by: &Identity, handle: &str) -> String {
-        let nonce =
-            kiwi_proto::b64url(&Sha256::digest(kiwi_proto::Identity::generate("n").pk)[..16]);
+        let nonce = kiwi_proto::b64url(&Sha256::digest(Identity::generate("n").pk)[..16]);
         let v = signed(
             by,
             json!({
@@ -85,7 +84,8 @@ impl World {
     }
 
     async fn why(&self, args: Map<String, Value>) -> String {
-        let got = self.say("start", "ask-refused", args).await;
+        let id = Identity::generate("ask").pk;
+        let got = self.say("start", &id, args).await;
         assert_eq!(got["ok"], false, "{got}");
         got["why"].as_str().unwrap().to_string()
     }
@@ -123,7 +123,11 @@ async fn a_computer_answers_nothing_about_its_folders_until_it_is_switched_on() 
     assert_eq!(w.say("places", "ask-0004", none).await["on"], true);
 
     set(shared, false).await.unwrap();
-    assert_eq!(w.why(w.args()).await, "off");
+    let refused = w.args();
+    let off = w.say("start", "ask-0005", refused.clone()).await;
+    assert_eq!(off["why"], "off");
+    set(shared, true).await.unwrap();
+    assert_eq!(w.say("start", "ask-0005", refused).await, off);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -198,7 +202,8 @@ async fn the_gate_shuts_when_the_switch_or_the_signer_goes() {
     assert_eq!(gate.open(shared).await, Err("off"));
     set(shared, true).await.unwrap();
     pairing::unpair(w.home.path()).unwrap();
-    assert_eq!(gate.open(shared).await, Err("not-allowed"));
+    assert_eq!(gate.open(shared).await, Err("off"));
+    assert!(set(shared, true).await.is_err());
 }
 
 #[tokio::test(flavor = "current_thread")]

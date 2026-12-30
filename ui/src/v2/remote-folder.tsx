@@ -87,18 +87,27 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
   const [why, setWhy] = useState<string | null>(null)
   const [open, setOpen] = useState(!value && look.recent.length === 0)
   const id = useId()
+  const asked = useRef(0)
+  useEffect(
+    () => () => {
+      asked.current = -1
+    },
+    []
+  )
   const go = async (folder: string, pick = true) => {
     if (busy || !folder.trim()) return
+    const mine = ++asked.current
     setBusy(true)
     setWhy(null)
     try {
       const got = await foldersOn(on, folder.trim())
+      if (asked.current !== mine) return
       setAt(got)
       if (pick) onChange(got.path)
     } catch (err) {
-      setWhy(plainWhy(err))
+      if (asked.current === mine) setWhy(plainWhy(err))
     } finally {
-      setBusy(false)
+      if (asked.current !== -1) setBusy(false)
     }
   }
   const show = () => {
@@ -128,6 +137,8 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
               autoComplete="off"
               spellCheck={false}
               defaultValue={at?.path ?? value}
+              onChange={() => value && onChange("")}
+              onBlur={(e) => e.currentTarget.value !== (at?.path ?? value) && void go(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key !== "Enter" || composing(e)) return
                 e.preventDefault()
@@ -182,6 +193,7 @@ function Browse({ on, device, look, value, onChange }: { on: string; device: str
               title={f}
               onClick={() => {
                 haptic("alignment")
+                asked.current++
                 setOpen(false)
                 onChange(f)
               }}

@@ -909,6 +909,10 @@ async fn run_spawned(shared: Arc<Shared>, task: SpawnTask) {
         initial_since: head,
     };
     if !still_allowed(&shared, &task).await {
+        shared.turns.if_last(&alias, &task.handle, turn, || {
+            super::run::forget_runner(&shared.home, &alias, &task.handle);
+            forget_key(&shared.home, &task);
+        });
         shared.turns.settled(&alias, &task.handle, turn);
         super::run::give_back_hold(&shared.home, &alias, &task.handle, &token).await;
         return;
