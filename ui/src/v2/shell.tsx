@@ -16,6 +16,7 @@ import { columnAt, columnKey, dragColumn, fitColumn, keepColumn, shownWidth, sto
 import { RailIcons } from "~/v2/rail-icons"
 import { cx, Loading, useLate } from "~/kit/bits"
 import { Boundary, Crashed } from "~/kit/boundary"
+import { sayLost } from "~/kit/held"
 import { haptic } from "~/kit/haptic"
 import { holdStill } from "~/kit/hold-still"
 import { announce } from "~/kit/toasts"
@@ -56,7 +57,9 @@ import { BASE_TITLE, titleName } from "~/kit/window-title"
 import { askedTiles, coordinatorSeat, gripKey, hasChat, isLeadChat, leadChatKeeps, letInStep, projectCards, wantsLead, windowTitle } from "~/v2/parts"
 import { wordsPlain } from "~/words"
 import { walkRows } from "~/v2/arrows"
-import { Sidebar, SideToggle, useSide } from "~/v2/sidebar"
+import { CrashedBar, CrashedSheet, CrashedSide, SheetGuard } from "~/v2/guards"
+import { SideToggle } from "~/v2/side-toggle"
+import { Sidebar, useSide } from "~/v2/sidebar"
 
 const ChannelSheet = later(() => import("~/v2/channel-sheet").then((m) => m.ChannelSheet))
 const SpecsPage = later(() => import("~/v2/specs-page").then((m) => m.SpecsPage))
@@ -125,6 +128,10 @@ export function V2Shell({ broken }: { broken?: Broken }) {
     keepColumn(next)
   }
   const floating = document.documentElement.dataset["wm"] === "floating"
+  const controls = floating ? <WindowControls control={app.actions.windowControl} /> : null
+  const spot = `${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`
+  const closeDialog = () => go({ to: "dialog", dialog: null })
+  const closeModal = () => go({ to: "modal", modal: null })
   const side = useSide(wide)
   const closeSide = useCallback(() => side.set(false), [side])
   const channelModal = nav.modal?.kind === "channel" ? nav.modal : null
@@ -145,25 +152,38 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   return (
     <LookContext value="logos">
       <div className={cx("v2", side.open && wide && "has-side")}>
-        {side.open && <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />}
+        {side.open && (
+          <Boundary
+            resetKey={spot}
+            frame={(crashed) => (
+              <CrashedSide over={!wide} close={closeSide}>
+                {crashed}
+              </CrashedSide>
+            )}
+          >
+            <Sidebar over={!wide} close={closeSide} onToggle={closeSide} />
+          </Boundary>
+        )}
         <div className="v2-body" style={{ "--rail-w": `${width}px` } as CSSProperties}>
-          <TopBar
-            sideOpen={side.open}
-            openSide={() => side.set(true)}
-            find={live ? find : null}
-            channel={channel ?? null}
-            live={live}
-            crumb={crumb}
-            task={thread}
-            railOpen={rail}
-            agentsShown={rail && !panel && !icons}
-            toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
-            needsOpen={needsOpen}
-            toggleNeeds={toggleNeeds}
-            end={floating ? <WindowControls control={app.actions.windowControl} /> : null}
-          />
+          <Boundary resetKey={spot} frame={(_, retry, again) => <CrashedBar sideOpen={side.open} openSide={() => side.set(true)} retry={retry} again={again} end={controls} />}>
+            <TopBar
+              sideOpen={side.open}
+              openSide={() => side.set(true)}
+              find={live ? find : null}
+              channel={channel ?? null}
+              live={live}
+              crumb={crumb}
+              task={thread}
+              railOpen={rail}
+              agentsShown={rail && !panel && !icons}
+              toggleRail={() => (panel ? go({ to: "panel", panel: null }) : setRailOpen(!railOpen))}
+              needsOpen={needsOpen}
+              toggleNeeds={toggleNeeds}
+              end={controls}
+            />
+          </Boundary>
           <div className={cx("v2-workspace", rail && "has-rail")}>
-            <Boundary resetKey={`${channel?.code ?? "home"}\n${JSON.stringify([nav.where, nav.tab, nav.spec])}`}>
+            <Boundary resetKey={spot} onCrash={sayLost}>
               {broken ? (
                 <Plate>
                   <Crashed title={t(broken.channel ? "kit.boundary.channel.title" : "kit.boundary.view.title")} sub={t("kit.boundary.retry.sub")}>
@@ -242,30 +262,30 @@ export function V2Shell({ broken }: { broken?: Broken }) {
           </div>
         </div>
         {nav.page === "settings" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={() => go({ to: "back" })}>
             <SettingsSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "new-channel" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={closeDialog}>
             <NewProjectSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         {nav.dialog === "join" && (
-          <Suspense fallback={null}>
+          <SheetGuard close={closeDialog}>
             <JoinSheet />
-          </Suspense>
+          </SheetGuard>
         )}
         <Palette channel={channel ?? null} onSearch={live ? find.open : null} />
         {channel && channelModal && (
-          <Suspense fallback={null}>
-            <ChannelSheet key={channel.code} channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={() => go({ to: "modal", modal: null })} />
-          </Suspense>
+          <SheetGuard key={JSON.stringify([channel.code, channelModal.tab, channelModal.end])} close={closeModal}>
+            <ChannelSheet channel={channel} tab={channelModal.tab} end={channelModal.end} onClose={closeModal} />
+          </SheetGuard>
         )}
-        {channel && !channelModal && (
-          <Suspense fallback={null}>
-            <ModalView channel={channel} />
-          </Suspense>
+        {channel && nav.modal && !channelModal && (
+          <SheetGuard key={JSON.stringify(nav.modal)} close={closeModal}>
+            <ModalView channel={channel} frame={(crashed) => <CrashedSheet close={closeModal}>{crashed}</CrashedSheet>} />
+          </SheetGuard>
         )}
       </div>
     </LookContext>
@@ -287,8 +307,14 @@ interface Find {
 function useFind(code: string | null, visit: number): Find {
   const here = `${code ?? ""}:${visit}`
   const [searching, setSearching] = useState(false)
-  const [focusAsk, setFocusAsk] = useState(0)
   const [seed, setSeed] = useState("")
+  const [at, setAt] = useState(code)
+  if (at !== code) {
+    setAt(code)
+    setSearching(false)
+    setSeed("")
+  }
+  const [focusAsk, setFocusAsk] = useState(0)
   const [found, setFound] = useState<{ here: string; jump: Jump | null; older: Older | null }>({ here, jump: null, older: null })
   const open = useCallback((query = "") => {
     setSeed(query)
@@ -573,7 +599,16 @@ function TopBar({
         {channel && find?.searching && (
           <div className="v2-find">
             <Suspense fallback={null}>
-              <SearchBox key={find.seed} channel={channel} seed={find.seed} focusAsk={find.focusAsk} onJump={find.setJump} places={placesIn(channel)} onOlder={find.setOlder} onClose={find.close} />
+              <SearchBox
+                key={JSON.stringify([channel.code, find.seed])}
+                channel={channel}
+                seed={find.seed}
+                focusAsk={find.focusAsk}
+                onJump={find.setJump}
+                places={placesIn(channel)}
+                onOlder={find.setOlder}
+                onClose={find.close}
+              />
             </Suspense>
           </div>
         )}
@@ -984,8 +1019,8 @@ function Palette({ channel, onSearch }: { channel: Channel | null; onSearch: ((q
   }, [])
   if (!open) return null
   return (
-    <Suspense fallback={null}>
+    <SheetGuard palette close={() => setOpen(false)}>
       <PaletteSheet channel={channel} close={() => setOpen(false)} onSearch={onSearch} />
-    </Suspense>
+    </SheetGuard>
   )
 }

@@ -1684,6 +1684,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
       newChannel: async (title) => {
         if (title.toLowerCase() === "offline") throw new Error("the relay returned 503")
         const code = title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+        if (code.includes("slow")) await new Promise((r) => setTimeout(r, 1500))
         setState((s) => {
           const channels = new Map(s.channels)
           channels.set(code, { ...DEMO_EMPTY, code, title })
@@ -1697,6 +1698,8 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
           .replace(/^kiwi:\/\/join\//, "")
           .replace(/^https?:\/\/\S*#/, "")
         if (code.includes("gone")) return { code, owner: null, state: "gone" }
+        if (code.includes("slow")) await new Promise((r) => setTimeout(r, 1500))
+        if (code.includes("mine")) return { code: "reedy", owner: "maya", state: "member" }
         return { code, owner: "maya", state: "ok" }
       },
       joinChannel: async (code) => {
