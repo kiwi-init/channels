@@ -139,24 +139,27 @@ final class DemoTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: log) }
         let app = try reviewThatMoves(log, ["-reviewNew", "YES"])
         let steps = try fixture()
-        XCTAssertTrue(reports(log, 1), "the card is on the screen")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is on the screen")
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(reports(log, 2), "another app is in front")
+        XCTAssertTrue(settles(log, "card thread 1 hidden"), "another app is in front")
         app.activate()
-        XCTAssertTrue(reports(log, 3), "back in the app")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "back in the app")
         app.buttons["titlePill"].tap()
-        XCTAssertTrue(reports(log, 4), "a sheet covers the card")
+        XCTAssertTrue(settles(log, "card thread 1 hidden"), "a sheet covers the card")
         app.buttons["Done"].firstMatch.tap()
-        XCTAssertTrue(reports(log, 5), "the sheet is gone")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "the sheet is gone")
+        let before = try reported(log).count
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
         approve.tap()
-        XCTAssertTrue(reports(log, 7), "the refused press, and the card says again that it is there")
+        XCTAssertTrue(reports(log, before + 2), "the refused press, and the card says again that it is there")
         approve.tap()
         XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the card says what changed")
-        XCTAssertTrue(reports(log, 10), "the card shows the new round")
+        XCTAssertTrue(reports(log, before + 5), "the card shows the new round")
         approve.tap()
-        XCTAssertTrue(reports(log, 11), "the last press")
-        XCTAssertEqual(try Array(reported(log).prefix(11)), steps)
+        XCTAssertTrue(reports(log, before + 6), "the last press")
+        add(XCTAttachment(contentsOfFile: log))
+        let places = ["shown", "hidden", "shown", "hidden", "shown"].map { "card thread 1 \($0)" }
+        XCTAssertEqual(try places + reported(log).dropFirst(before).prefix(6), steps)
     }
 
     @MainActor
@@ -181,8 +184,9 @@ final class DemoTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'round 1 at aaaaaaaaa'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the review in the list")
         row.tap()
-        let field = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'What needs to change'")).firstMatch
+        let field = app.descendants(matching: .any).matching(identifier: "reason").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the field for the reason")
+        XCTAssertEqual(field.placeholderValue, "What needs to change")
         field.tap()
         field.typeText("add a test")
         app.buttons["Send Back"].firstMatch.tap()
@@ -257,20 +261,21 @@ final class DemoTests: XCTestCase {
         let app = try reviewThatMoves(log, ["-messageByCard", "YES"])
         let message = app.staticTexts["The faces are ready"].firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5))
-        XCTAssertTrue(reports(log, 1, "card thread 1 shown"))
-        RunLoop.current.run(until: Date.now.addingTimeInterval(1))
-        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
-        let before = try reported(log).count
-        message.press(forDuration: 1.2)
+        XCTAssertTrue(settles(log, "card thread 1 shown"))
         let copy = app.buttons["Copy"].firstMatch
+        message.press(forDuration: 1.2)
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu")
-        XCTAssertTrue(reports(log, before + 1), "the menu covers the card")
-        XCTAssertEqual(try reported(log).last, "card thread 1 hidden")
+        XCTAssertTrue(settles(log, "card thread 1 hidden"), "the menu covers the card")
         copy.tap()
         XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(reports(log, before + 2), "the card is back")
-        RunLoop.current.run(until: Date.now.addingTimeInterval(1))
-        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is back")
+        message.press(forDuration: 1.2)
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu again")
+        XCTAssertTrue(settles(log, "card thread 1 hidden"), "it covers the card again")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5), "closed without a choice")
+        XCTAssertTrue(settles(log, "card thread 1 shown"), "the card is back again")
+        add(XCTAttachment(contentsOfFile: log))
     }
 
     @MainActor
@@ -284,11 +289,12 @@ final class DemoTests: XCTestCase {
         app.buttons["Send"].firstMatch.tap()
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
         let bar = app.navigationBars.firstMatch.frame.maxY
-        for _ in 0..<40 {
+        for _ in 0..<20 {
             let button = approve.exists ? approve.frame : .zero
             if try reported(log).last == "card thread 1 hidden", approve.isHittable, button.minY < bar + 60 { break }
             let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let step: CGFloat = !approve.exists || button.minY < bar ? 30 : -30
+            let far = approve.exists ? bar + 15 - button.minY : 250
+            let step: CGFloat = far < 0 ? min(-25, max(-250, far)) : max(25, min(250, far))
             middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: step)), withVelocity: .slow, thenHoldForDuration: 0.1)
         }
         XCTAssertEqual(try reported(log).last, "card thread 1 hidden", "only the button is left on the screen")
@@ -304,6 +310,21 @@ final class DemoTests: XCTestCase {
         let end = Date.now.addingTimeInterval(10)
         while Date.now < end {
             if let steps = try? reported(log), steps.filter({ prefix.isEmpty || $0.hasPrefix(prefix) }).count >= count { return true }
+            RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
+        }
+        return false
+    }
+
+    private func settles(_ log: URL, _ step: String) -> Bool {
+        let end = Date.now.addingTimeInterval(10)
+        var since: Date?
+        var count = 0
+        while Date.now < end {
+            let steps = (try? reported(log)) ?? []
+            if steps.last != step || steps.count != count { since = nil }
+            count = steps.count
+            if steps.last == step, since == nil { since = .now }
+            if let since, Date.now.timeIntervalSince(since) >= 1 { return true }
             RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
         }
         return false

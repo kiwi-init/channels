@@ -6,6 +6,34 @@ import UIKit.UIGestureRecognizerSubclass
 final class Covers {
     var count = 0
     var menu = false
+    @ObservationIgnored private var watch: Task<Void, Never>?
+
+    fileprivate func menuOpened() {
+        menu = true
+        watch?.cancel()
+        watch = Task {
+            var seen = false
+            var clear = 0
+            while menu {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+                switch Self.overlaid {
+                case true?:
+                    seen = true
+                    clear = 0
+                case false?: clear += 1
+                case nil: clear = 0
+                }
+                if seen && clear == 5 { menu = false }
+            }
+        }
+    }
+
+    private static var overlaid: Bool? {
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window, let app = window.rootViewController?.view else { return nil }
+        let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+        return window.hitTest(middle, with: nil).map { !$0.isDescendant(of: app) }
+    }
 }
 
 private struct Covering: ViewModifier {
@@ -194,8 +222,7 @@ extension View {
     }
 
     func menuCovers(_ covers: Covers) -> some View {
-        onAppear { covers.menu = true }
-            .onDisappear { covers.menu = false }
+        onAppear { covers.menuOpened() }
     }
 
     func pressed(_ sight: Sight, on card: WatchedCard?) -> some View {

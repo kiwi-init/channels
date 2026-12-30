@@ -396,6 +396,7 @@ private struct ReviewDetail: View {
             Section {
                 TextField("What needs to change", text: why, axis: .vertical)
                     .focused($writing)
+                    .accessibilityIdentifier("reason")
                     .onChange(of: writing) { _, now in opened = now ? review.on : nil }
                     .onChange(of: doing.failed) { opened = nil }
                 Button("Send Back", role: .destructive) {
