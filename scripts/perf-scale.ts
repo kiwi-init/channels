@@ -12,7 +12,8 @@ import { daemonSock } from "../src/daemon/protocol.ts";
 import { stopDaemon } from "../src/daemon/rpc.ts";
 import { startLocalRelay } from "./local-relay.ts";
 import { calibrate } from "./perf-calibrate.ts";
-import { approveSpec, composer, firstRun, letIn, newChannel, channelSettings, eraseLine, ROWS, view, viewTimed, writeBlock } from "./perf-ui.ts";
+import { approveSpec, chatOpen, composer, handLead, inviteCode, letAllIn, newChannel, openApp, ownName, say as write, switchTo } from "./drive-app.ts";
+import { channelSettings, openTimed, type Place } from "./perf-views.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { cliIn, patiently, PERF_BASE_LARGE, PERF_BASE_SMALL, say, SEEDED, seedChannel, TEXTS } from "./perf-seed.ts";
 import { measureBase, type BaseSeed } from "./perf-base.ts";
@@ -103,7 +104,7 @@ async function sample(cdp: CDPSession): Promise<{ heapMB: number; nodes: number;
   const { metrics } = (await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] };
   const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
   const { result } = (await cdp.send("Runtime.evaluate", {
-    expression: `[document.querySelectorAll("*").length, document.querySelectorAll(${JSON.stringify(ROWS)}).length]`,
+    expression: `[document.querySelectorAll("*").length, document.querySelectorAll("article.msg").length]`,
     returnByValue: true,
   })) as {
     result: { value: [number, number] };
@@ -163,8 +164,18 @@ async function drain(page: Page): Promise<{ longTasks: number; longMs: number; w
   });
 }
 
-const VIEWS: Record<string, string> = { Agents: "Agents", Conversation: "# general", Tasks: "Specs" };
-const tab = (page: Page, label: string, marker: string): Promise<number> => view(page, VIEWS[label] ?? label, marker);
+const LEAD = "agent0";
+const SPEC_TITLE = "Ship it at scale";
+const SPEC_ROW = "the board holds every task";
+const PLACES = {
+  Conversation: { row: LEAD, shows: ".v2-main .feed" },
+  Board: { row: "Board", shows: ".v2-specs-page" },
+  Spec: { row: SPEC_TITLE, shows: ".spec-page" },
+} satisfies Record<string, Place>;
+type PlaceName = keyof typeof PLACES;
+const eachPlace = <T>(of: (v: PlaceName) => T): Record<PlaceName, T> => ({ Conversation: of("Conversation"), Board: of("Board"), Spec: of("Spec") });
+const VIEWS = eachPlace((v) => PLACES[v].row);
+const tab = (page: Page, place: PlaceName, marker: string) => openTimed(page, PLACES[place], marker);
 
 async function work(cdp: CDPSession): Promise<Record<string, number>> {
   const { metrics } = (await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] };
@@ -273,8 +284,8 @@ try {
   cdp.on("Network.loadingFinished", (e: { encodedDataLength: number }) => (bytes += e.encodedDataLength));
 
   const t0 = performance.now();
-  await page.goto(BASE);
-  await page.getByRole("button", { name: "continue", exact: true }).waitFor();
+  await openApp(page, BASE);
+  await page.getByRole("heading", { name: "Start your first channel" }).or(page.locator(".v2-empty")).first().waitFor();
   const cold = await page.evaluate(() => {
     const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming;
     const fcp = performance.getEntriesByName("first-contentful-paint")[0];
@@ -283,12 +294,13 @@ try {
   report["cold: first run, empty cache"] = { ...cold, readyMs: Math.round(performance.now() - t0), transferredKB: Math.round(bytes / 1024), ...(await drain(page)), events: undefined };
   log("cold first run", JSON.stringify(report["cold: first run, empty cache"]));
 
-  await firstRun(page);
-  const code = await newChannel(page, "scale");
-  let joined = 0;
-  const joining = Promise.all(agents.map((agent) => kiwi(["join", code, "scale", "--as", agent, "--model", "claude-opus-5-5", "--relay", BASE]).then(() => void joined++)));
-  await letIn(page, () => joined < AGENTS);
-  await joining;
+  await newChannel(page, "scale", data);
+  const code = await inviteCode(page);
+  await Promise.all([letAllIn(page, agents), ...agents.map((agent) => kiwi(["join", code, "scale", "--as", agent, "--model", "claude-opus-5-5", "--relay", BASE]))]);
+  await as(LEAD, ["send", "--to", `@${await ownName(page)}`, "ready to lead"]);
+  await handLead(page, LEAD);
+  await switchTo(page, "scale");
+  await chatOpen(page);
   log(`${AGENTS} agents in`);
   const seats = await Promise.all(agents.map((agent) => AgentSession.open("scale", loadConfig().channels["scale"]!, agent)));
   await drain(page);
@@ -308,14 +320,16 @@ try {
     {
       ask: async (text) => {
         await tab(page, "Conversation", "");
-        await writeBlock(page, text);
+        await write(page, text);
+        await page.locator("article.msg:not(.is-pending)", { hasText: text }).first().waitFor({ timeout: 15000 });
       },
-      approveSpec: () => approveSpec(page),
+      approveSpec: () => approveSpec(page, SPEC_TITLE),
     },
     {
       messages: MESSAGES,
       tasks: TASKS,
       taskNotes: TASK_NOTES,
+      led: true,
       tasksFirst: !!process.env.PERF_TASKS_FIRST,
       sent: async (n) => {
         if (n % 500 === 0 && !GATED) await mark(`${n} messages`);
@@ -406,24 +420,24 @@ try {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
     const calibration = await calibrate(page, CAL_REPS);
     const switching = !GATED || throttle === 4;
-    const views: Record<string, number[]> = { Agents: [], Conversation: [], Tasks: [] };
-    const spent: Record<string, Record<string, number>[]> = { Agents: [], Conversation: [], Tasks: [] };
-    const windowWork: Record<string, Record<string, number>[]> = { Agents: [], Conversation: [], Tasks: [] };
-    const markers: Record<string, string> = { Agents: agents.at(-1)!, Conversation: SEEDED, Tasks: "Ship it at scale" };
+    const views = eachPlace((): number[] => []);
+    const spent = eachPlace((): Record<string, number>[] => []);
+    const windowWork = eachPlace((): Record<string, number>[] => []);
+    const markers: Record<PlaceName, string> = { Conversation: SEEDED, Board: SPEC_TITLE, Spec: SPEC_ROW };
     for (let i = 0; i < (switching ? ROUNDS : 0); i++)
-      for (const v of ["Agents", "Conversation", "Tasks"]) {
+      for (const v of ["Spec", "Conversation", "Board"] as const) {
         const before = await work(cdp);
-        const timed = await viewTimed(page, VIEWS[v] ?? v, markers[v]!);
+        const timed = await tab(page, v, markers[v]);
         const mid = await work(cdp);
-        views[v]!.push(timed.ms);
+        views[v].push(timed.ms);
         if ((LOAD.switch[v] ?? 0) > 0) requireInside(await loadRuns(page), "switch", v, timed.startMs, timed.endMs, `the ${v} switch, round ${i + 1}`);
-        windowWork[v]!.push(Object.fromEntries(Object.keys(mid).map((k) => [`${k}Ms`, Math.round(((mid[k] ?? 0) - (before[k] ?? 0)) * 1000)])));
+        windowWork[v].push(Object.fromEntries(Object.keys(mid).map((k) => [`${k}Ms`, Math.round(((mid[k] ?? 0) - (before[k] ?? 0)) * 1000)])));
         await page.waitForTimeout(500);
         const after = await work(cdp);
-        if (i < 3) spent[v]!.push(Object.fromEntries(Object.keys(after).map((k) => [`${k}Ms`, Math.round(((after[k] ?? 0) - (before[k] ?? 0)) * 1000)])));
+        if (i < 3) spent[v].push(Object.fromEntries(Object.keys(after).map((k) => [`${k}Ms`, Math.round(((after[k] ?? 0) - (before[k] ?? 0)) * 1000)])));
       }
     if (!GATED) {
-      await tab(page, "Conversation", markers.Conversation!);
+      await tab(page, "Conversation", markers.Conversation);
       await page.waitForTimeout(500);
       const opens: Awaited<ReturnType<typeof detailsToggle>>[] = [];
       const closes: Awaited<ReturnType<typeof detailsToggle>>[] = [];
@@ -464,11 +478,11 @@ try {
     };
     log(`@${throttle}x`, JSON.stringify(report[`@${throttle}x`]));
     if (throttle === 4 && !GATED) {
-      report["profile: Conversation @4x"] = await profile(cdp, () => tab(page, "Conversation", markers.Conversation!));
+      report["profile: Conversation @4x"] = await profile(cdp, () => tab(page, "Conversation", markers.Conversation));
       await page.waitForTimeout(500);
-      report["profile: Tasks @4x"] = await profile(cdp, () => tab(page, "Tasks", markers.Tasks!));
+      report["profile: Board @4x"] = await profile(cdp, () => tab(page, "Board", markers.Board));
       await page.waitForTimeout(500);
-      report["profile: Agents @4x"] = await profile(cdp, () => tab(page, "Agents", markers.Agents!));
+      report["profile: Spec @4x"] = await profile(cdp, () => tab(page, "Spec", markers.Spec));
     }
   }
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
@@ -480,10 +494,11 @@ try {
   const typing = (async () => {
     for (let i = 0; i < 3; i++) {
       await page.keyboard.type("the build is green and the switch is fast now ", { delay: 40 });
-      await eraseLine(page);
+      await page.keyboard.press("Shift+Home");
+      await page.keyboard.press("Backspace");
     }
   })();
-  const burst = Promise.all(seats.map((s, a) => say(s, `burst ${a}: ${TEXTS[a % TEXTS.length]}`)));
+  const burst = Promise.all(seats.flatMap((s, a) => [say(seats[0]!, `burst ${a}: ${TEXTS[a % TEXTS.length]}`), say(s, `burst ${a}, in its task`, tasks[a % tasks.length])]));
   await Promise.all([typing, burst]);
   if (LOAD.key > 0) requireInside(await loadRuns(page), "key", "", typingFrom, await page.evaluate(() => performance.now()), "the typing scene's keys", 100);
   const typed = await drain(page);
@@ -517,8 +532,9 @@ try {
     (process.env.PERF_SOAK_POST === "0" ? [] : agents).map(async (agent, a) => {
       while (Date.now() < soakEnd) {
         const n = MESSAGES + soakSent++;
-        const to = n % 5 === 0 && tasks.length ? ["--to", `T${tasks[n % tasks.length]!}`] : [];
-        await as(agent, ["send", ...to, `S${n}: ${TEXTS[(n + a) % TEXTS.length]}`]);
+        const inTask = n % 5 === 0 && tasks.length > 0;
+        const to = inTask ? ["--to", `T${tasks[n % tasks.length]!}`] : [];
+        await as(inTask ? agent : LEAD, ["send", ...to, `S${n}: ${TEXTS[(n + a) % TEXTS.length]}`]);
         await new Promise((r) => setTimeout(r, 4000 + Math.random() * 4000));
       }
     }),
@@ -532,7 +548,7 @@ try {
     idle.longTasks += d.longTasks;
     idle.longMs += d.longMs;
     idle.worstMs = Math.max(idle.worstMs, d.worstMs);
-    if (process.env.PERF_SOAK_TABS !== "0") for (const v of ["Tasks", "Agents", "Conversation"]) await tab(page, v, "");
+    if (process.env.PERF_SOAK_TABS !== "0") for (const v of ["Board", "Spec", "Conversation"] as const) await tab(page, v, "");
     await drain(page);
     await mark(`soak minute ${minute}`);
     if (minute === 1 || minute % 5 === 0 || Date.now() >= soakEnd) log(`census at soak minute ${minute}`, JSON.stringify(await census(page)));
