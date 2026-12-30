@@ -227,6 +227,7 @@ function app(relay: string): Keyring {
     save: async () => {},
     access: async () => {},
     forget: async () => {},
+    settle: async () => false,
     prove: async () => null,
     githubToken: async () => null,
     person: () => null,

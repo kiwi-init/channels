@@ -11,7 +11,7 @@ import type { ChannelIdentityView, ComputerView, PendingItem, PersonView, PhoneV
 import { asideSeats } from "./public-channel.ts";
 import { publicChannel } from "./seats.ts";
 
-export { acceptSeat, mergeChannels, mergePublicChannels, migrateEntries, movedRelay, putAside, takeBack, withAccess, withClosing } from "./seats.ts";
+export { acceptSeat, mergeChannels, mergePublicChannels, migrateEntries, movedRelay, putAside, settleSeat, takeBack, withAccess, withClosing } from "./seats.ts";
 
 /** `url`, if it may go to the system browser: http(s) only (never file:, javascript:, a custom scheme). */
 export type ExternalUrl = string & { readonly checked: "http(s)" };

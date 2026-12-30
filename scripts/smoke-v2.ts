@@ -295,6 +295,33 @@ try {
   await page.locator(".v2-bar-title", { hasText: RENAMED }).waitFor({ timeout: 15000 });
   await listed.waitFor({ timeout: 5000 });
   step(at);
+
+  at = "a channel whose creation never reached the relay keeps its key until its owner says twice to delete it";
+  const HALF = "half-made";
+  await sidebar.getByRole("button", { name: "New channel" }).click();
+  await form.getByRole("textbox").first().fill(HALF);
+  await form.getByPlaceholder(/code/).fill(data);
+  const gone = new Promise((ok) => relay.once("exit", ok));
+  relay.kill("SIGKILL");
+  await gone;
+  await form.getByRole("button", { name: "Create channel" }).click();
+  await form.locator(".v2-new-failed").waitFor({ timeout: 15000 });
+  ({ relay, port } = await startLocalRelay(data, DIST, { port }));
+  await page.goto(`${BASE}?v2=1`);
+  await page.locator(".v2-side-head").click();
+  const drop = page.getByRole("button", { name: `Delete key of ${HALF}` });
+  await drop.click({ timeout: 15000 });
+  const sure = page.getByRole("dialog", { name: `Delete the key of ${HALF}?` });
+  await sure.getByRole("button", { name: "Cancel" }).click();
+  await sure.waitFor({ state: "detached", timeout: 5000 });
+  await drop.click();
+  await sure.getByRole("button", { name: "Delete key" }).click();
+  await drop.waitFor({ state: "detached", timeout: 5000 });
+  await page.reload();
+  await page.locator(".v2-side-head").click();
+  await page.locator(".v2-index-row", { hasText: RENAMED }).waitFor({ timeout: 15000 });
+  if (await drop.count()) throw new Error("the deleted key came back after a reload");
+  step(at);
 } catch (e) {
   errors.push(`${at}: ${e instanceof Error ? e.message.split("\n").slice(0, 6).join(" | ") : String(e)}`);
 } finally {

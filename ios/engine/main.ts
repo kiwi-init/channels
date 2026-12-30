@@ -14,7 +14,7 @@ import { Keyring } from "../../desktop/src/keyring.ts";
 import { channelAccess } from "../../desktop/src/seats.ts";
 import { personMachines, type Asker, type PairedComputer } from "../../desktop/src/remote.ts";
 import { withoutPurchaseLinks } from "./refusal.ts";
-import { acceptSeat, withAccess } from "../../desktop/src/seats.ts";
+import { acceptSeat, settleSeat, withAccess } from "../../desktop/src/seats.ts";
 import { needsOf } from "./needs.ts";
 import { liveKeys, registerLive, unregisterLive } from "./live.ts";
 import { registerPush, unregisterPush } from "./push.ts";
@@ -131,6 +131,11 @@ function start(next: Saved, kept: Record<string, unknown> = {}): number {
     },
     forget: async (code) => {
       if (saved && keyring === ring) keep({ ...saved, seats: saved.seats.filter((c) => c.code !== code) });
+    },
+    settle: async (code, how) => {
+      const next = saved && keyring === ring ? settleSeat(saved.seats, code, how, saved.relay) : null;
+      if (saved && next) keep({ ...saved, seats: next });
+      return !!next;
     },
     prove: async (code, memberPk) => {
       const device = saved?.device;
