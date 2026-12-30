@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from "react"
 
 import { onRefit } from "~/chat/hug"
+import { inText } from "~/kit/keys"
 import { motionOk } from "~/kit/motion"
 
 const NEAR_BOTTOM = 48
@@ -294,9 +295,10 @@ export function useStick(following = true, still = false) {
   useLayoutEffect(() => {
     const page = scroller.current?.ownerDocument
     if (!page) return
-    const reader = ({ type }: Event) => {
+    const reader = ({ type, target }: Event) => {
       placed.current = null
       going.current = false
+      if (!pressed.current && target instanceof Node && !scroller.current?.contains(target) && (type !== "keydown" || inText(target))) return
       acted.current = Date.now()
       pressed.current = type === "pointerdown" || (pressed.current && !type.startsWith("pointer"))
     }
