@@ -445,6 +445,7 @@ fn well_formed_duty_note(n: &Value) -> bool {
                 && n.get("said")
                     .and_then(Value::as_str)
                     .is_some_and(|s| js::len(s) <= DUTY_SAID_MAX)
+                && n.get("room").is_none_or(Value::is_string)
         }
         Some("hold") => {
             seq_ok(n.get("task"))

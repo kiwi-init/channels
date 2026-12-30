@@ -160,7 +160,7 @@ function wellFormedDutyNote(x: unknown): boolean {
   if (!x || typeof x !== "object") return false;
   const n = x as Record<string, unknown>;
   if (!seqOk(n.seq)) return false;
-  if (n.kind === "answer") return seqOk(n.ask) && nameOk(n.by) && typeof n.said === "string" && n.said.length <= DUTY_SAID_MAX;
+  if (n.kind === "answer") return seqOk(n.ask) && nameOk(n.by) && typeof n.said === "string" && n.said.length <= DUTY_SAID_MAX && (n.room === undefined || typeof n.room === "string");
   if (n.kind === "hold") return seqOk(n.task) && typeof n.step === "string" && nameOk(n.by) && typeof n.reason === "string";
   if (n.kind === "unhold") return seqOk(n.task) && typeof n.step === "string" && nameOk(n.by);
   if (n.kind === "closed") return seqOk(n.task) && typeof n.title === "string";

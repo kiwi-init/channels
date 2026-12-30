@@ -398,10 +398,18 @@ pub struct GithubRun {
     pub conclusion: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergedBefore {
+    pub repo: String,
+    pub numbers: Vec<i64>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubState {
     pub prs: OMap<String, GithubPr>,
+    #[serde(default, skip_serializing_if = "indexmap::IndexSet::is_empty")]
+    pub merged_before: OSet<String>,
     pub checks: OMap<String, OMap<String, GithubCheck>>,
     pub issues: OMap<String, GithubIssue>,
     pub rules: OMap<String, GithubRules>,
@@ -1159,6 +1167,8 @@ pub enum DutyNote {
         by: String,
         seq: i64,
         said: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        room: Option<String>,
     },
     Hold {
         task: i64,
@@ -1554,6 +1564,8 @@ pub struct BaseMember {
 #[serde(rename_all = "camelCase")]
 pub struct BaseGithub {
     pub prs: Vec<GithubPr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged_before: Vec<MergedBefore>,
     pub checks: Vec<(String, Vec<GithubCheck>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issues: Option<Vec<GithubIssue>>,

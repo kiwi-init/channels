@@ -12,9 +12,11 @@ use crate::format::ago;
 use crate::js;
 use crate::lead_lines::duty_lines;
 use crate::membership::inline_text;
+use crate::room_rules::sent_here;
 use crate::state::ChannelState;
 use crate::state::asks::handed_to;
 use crate::state::compact::HANDOVER_OPEN;
+use crate::state::rooms::OUTSIDE_ROOM;
 use crate::state::types::{DutyNote, LandingStep, Place, StepProgress, Task};
 use crate::steps::{hold_of, span_text, step_text};
 use crate::wire::{Message, TaskState};
@@ -287,8 +289,17 @@ fn duty_note_seq(n: &DutyNote) -> i64 {
     }
 }
 
-/// `offDutyLines(state, since, until)`: what happened while the lead was off duty.
-pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<String> {
+fn said_to(state: &ChannelState, me: &str, room: Option<&str>, said: &str) -> String {
+    match room {
+        None => String::new(),
+        Some(room) if !sent_here(state, room, me) => format!(": {OUTSIDE_ROOM}"),
+        Some(_) if said.is_empty() => String::new(),
+        Some(_) => format!(": {said}"),
+    }
+}
+
+/// `offDutyLines(state, me, since, until)`: what happened while the lead was off duty.
+pub fn off_duty_lines(state: &ChannelState, me: &str, since: i64, until: i64) -> Vec<String> {
     let notes: Vec<&DutyNote> = state
         .off_duty
         .iter()
@@ -304,14 +315,16 @@ pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<Strin
     let mut ticked: Vec<(i64, i64)> = Vec::new();
     for n in &notes {
         match n {
-            DutyNote::Answer { ask, by, seq, said } => answered.push(format!(
+            DutyNote::Answer {
+                ask,
+                by,
+                seq,
+                said,
+                room,
+            } => answered.push(format!(
                 "#{ask}, answered by {} (#{seq}){}",
                 inline_text(by, 40),
-                if said.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {said}")
-                }
+                said_to(state, me, room.as_deref(), said)
             )),
             DutyNote::Hold {
                 task,
@@ -366,8 +379,8 @@ pub fn off_duty_lines(state: &ChannelState, since: i64, until: i64) -> Vec<Strin
     lines
 }
 
-/// `handLines(after, name, seq, now)`: the duty, the take-over, and the off-duty notes after a hand-over.
-pub fn hand_lines(after: &ChannelState, name: &str, seq: i64, now: i64) -> Vec<String> {
+/// `handLines(after, me, name, seq, now)`: the duty, the take-over, and the off-duty notes after a hand-over.
+pub fn hand_lines(after: &ChannelState, me: &str, name: &str, seq: i64, now: i64) -> Vec<String> {
     let mut lines = duty_lines(after);
     let lead = after.lead.as_deref().unwrap_or(name);
     lines.extend(taken_over_lines(after, lead, now));
@@ -378,7 +391,7 @@ pub fn hand_lines(after: &ChannelState, name: &str, seq: i64, now: i64) -> Vec<S
             .map(|(_, at)| *at)
     });
     if let Some(left) = left.filter(|l| *l < seq) {
-        lines.extend(off_duty_lines(after, left, seq));
+        lines.extend(off_duty_lines(after, me, left, seq));
     }
     lines
 }
@@ -458,6 +471,41 @@ mod tests {
         assert!(!named(
             json!({ "from": "ann", "seq": 5, "kind": "event", "body": "@lead" })
         ));
+    }
+
+    #[test]
+    fn an_answer_in_a_members_only_room_is_read_by_its_members_alone() {
+        let answer = |seq: i64, said: &str, room: Option<&str>| {
+            serde_json::from_value::<DutyNote>(json!({
+                "kind": "answer", "ask": 3, "by": "spare", "seq": seq, "said": said, "room": room,
+            }))
+            .unwrap()
+        };
+        let mut s = handed("lead", "lead", &["lead"]);
+        for room in [
+            json!({ "id": "general", "name": "general", "createdBy": null, "at": 0 }),
+            json!({ "id": "hut", "name": "hut", "createdBy": "jon", "at": 0,
+                "members": [{ "name": "spare", "pk": "s" }] }),
+        ] {
+            let id = room["id"].as_str().unwrap().to_owned();
+            s.rooms.insert(id, serde_json::from_value(room).unwrap());
+        }
+        s.off_duty.as_mut().unwrap().notes = vec![
+            answer(6, "under the blue pot", Some("hut")),
+            answer(7, "eu-west-3", Some("general")),
+            answer(8, "from an older snapshot", None),
+        ];
+        let answers = |me: &str| hand_lines(&s, me, "lead", 9, 0).join("\n");
+        let line = |seq: i64, said: &str| format!("#3, answered by spare (#{seq}){said}\n");
+        for (me, hut) in [
+            ("spare", ": under the blue pot"),
+            ("zed", ": from a room you are not in"),
+        ] {
+            let lines = answers(me);
+            assert!(lines.contains(&line(6, hut)), "{me}: {lines}");
+            assert!(lines.contains(&line(7, ": eu-west-3")), "{me}: {lines}");
+            assert!(lines.contains(&line(8, "")), "{me}: {lines}");
+        }
     }
 
     #[test]
