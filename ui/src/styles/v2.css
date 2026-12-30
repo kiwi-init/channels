@@ -505,6 +505,7 @@
 .v2 .feed-start-title {
   color: var(--ink-3);
   font: 400 var(--t-ui) var(--ui);
+  overflow-wrap: anywhere;
 }
 
 .v2-rail {
@@ -2072,6 +2073,18 @@ button.v2-step-line:hover,
   padding: 0 4px 8px;
 }
 
+.v2-readers {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.45 var(--ui);
+  overflow-wrap: anywhere;
+}
+
+.v2-canvas:has(.feed-start) .v2-readers {
+  display: none;
+}
+
 .v2-start-card {
   display: flex;
   align-items: center;
@@ -3580,6 +3593,8 @@ button.v2-step-line:hover,
 .v2-index-name {
   grid-area: name;
   min-width: 0;
+  margin-bottom: -8px;
+  padding-bottom: 8px;
   overflow: hidden;
   font: 400 var(--t-index) / 1.1 var(--display);
   letter-spacing: -0.02em;
@@ -7807,4 +7822,90 @@ button.v2-step-line:hover,
   .v2-find input:focus-visible {
     outline: 2px solid Highlight;
   }
+}
+
+.v2-there {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--r-ctl);
+  background: var(--bg-3);
+}
+
+.v2-there-at {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline-start: 4px;
+}
+
+.v2-there-at input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+}
+
+.v2-there-list {
+  max-height: 176px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+
+.v2-there-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-tag);
+  background: none;
+  color: var(--ink-2);
+  font: 400 var(--t-ui) var(--ui);
+  text-align: start;
+  cursor: pointer;
+}
+
+.v2-there-list button:hover:not(:disabled) {
+  background: var(--wash-2);
+  color: var(--ink);
+}
+
+.v2-there-list button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-there-none {
+  padding: 6px 8px;
+  color: var(--ink-3);
+  font: 400 var(--t-meta) / 1.45 var(--ui);
+}
+
+.v2-there-again {
+  align-self: start;
+}
+
+.v2-place {
+  max-width: 100%;
+}
+
+.v2-place span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.v2-place-form {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px 0;
 }

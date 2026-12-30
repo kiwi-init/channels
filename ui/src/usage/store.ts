@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react"
 
-import { signInTurn } from "~/live/sign-in"
 import { whileShown } from "~/live/shown"
 import type { Usage } from "~/model"
 
@@ -13,18 +12,17 @@ export type SeenUsage = Usage & { checkedAt: number }
 let usage: SeenUsage | null = null
 let fetchedAt = 0
 let loading = false
-let asking = 0
+let generation = 0
 const usageSubs = new Set<() => void>()
 
 export function loadUsage(get: Get, force = false): void {
   if (loading || (!force && Date.now() - fetchedAt < FRESH_MS)) return
   loading = true
   fetchedAt = Date.now()
-  const signIn = signInTurn()
-  const mine = ++asking
+  const mine = generation
   get()
     .then((u) => {
-      if (signIn.over()) return
+      if (mine !== generation) return
       usage = u && { ...u, checkedAt: Date.now() }
       for (const f of usageSubs) f()
     })
@@ -32,18 +30,19 @@ export function loadUsage(get: Get, force = false): void {
       // Account and the rail show the last numbers until the next try.
     })
     .finally(() => {
-      if (mine === asking) loading = false
+      if (mine === generation) loading = false
     })
 }
 
 export function clearUsage(): void {
-  loading = false
+  generation++
   usage = null
   fetchedAt = 0
+  loading = false
   for (const f of usageSubs) f()
 }
 
-export const seenUsage = (): SeenUsage | null => usage
+export const usageNow = (): SeenUsage | null => usage
 
 const onUsage = (f: () => void) => {
   usageSubs.add(f)
@@ -51,7 +50,7 @@ const onUsage = (f: () => void) => {
 }
 
 export function useUsage(get: Get): SeenUsage | null {
-  const now = useSyncExternalStore(onUsage, seenUsage)
+  const now = useSyncExternalStore(onUsage, usageNow)
   useEffect(() => {
     const again = () => loadUsage(get)
     again()

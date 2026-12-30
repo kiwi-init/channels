@@ -18,12 +18,13 @@ import { cancelStarts, noteStart } from "~/live/lead-start"
 import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
+import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
 import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
-import { lastIn, seenKeyOf } from "~/live/seen-place"
+import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
 import { closeOpened, leavingOnPurpose, openedRun, type Run } from "~/live/store"
 import { answerOnce } from "~/live/answering"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
@@ -35,6 +36,7 @@ const account = () => import("~/live/account-rare")
 const joining = () => import("~/live/join-rare")
 const auth = () => import("@kiwi/app/auth.ts")
 import { asideIn, keepsApart } from "~/live/aside"
+import { readTogether } from "~/live/asides-from"
 import { setWake } from "~/live/wakes"
 import { findDoc } from "~/chat/doc/find-doc"
 import type { Actions } from "~/model"
@@ -103,7 +105,10 @@ export function makeActions(): Actions {
     markRead: (code, where) => {
       const run = need(code)
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
-      if (last) markSeenIn(run.roomId, { [seenKeyOf(run.state, where, run.me)]: last })
+      if (!last) return
+      const split = keepsApart() && !!run.state.lead
+      markSeenIn(run.roomId, marksOf(run.state, where, run.me, last, split))
+      if (!split && isGeneral(where)) readTogether(run.roomId, last)
     },
     markChannelRead: (code, head) => {
       const run = openedRun(code)
@@ -378,13 +383,17 @@ export function makeActions(): Actions {
     renewDevice: (...ids) => attempt(t("live.actions.device.renew.failed"), async () => (await account()).renewDevice(...ids)),
     startOver: () => attempt(t("live.actions.start.over.failed"), async () => (await account()).startOver()),
     cancelStartOver: (id) => attempt(t("live.actions.start.cancel.failed"), async () => (await account()).cancelStartOver(id)),
-    enrollBegin: () =>
-      attempt(t("live.actions.enroll.failed"), async () =>
-        (await account()).enrollBegin(
+    enrollBegin: async () => {
+      const started = await tried(t("live.actions.enroll.failed"), async () => {
+        const a = await account()
+        await a.enrollBegin(
           async () => (await auth()).tokenForCreate(),
           (d) => attempt(t("live.actions.join.channels.failed"), async () => (await joining()).joinGranted(d))
         )
-      ),
+        return true
+      })
+      return started === true
+    },
     enrollKeep: () => attempt(t("live.actions.enroll.keep.failed"), async () => (await account()).enrollKeep()),
     enrollCancel: () => attempt(t("live.actions.enroll.cancel.failed"), async () => (await account()).enrollCancel()),
     saveTheme,
@@ -398,6 +407,9 @@ export function makeActions(): Actions {
     bringPickedBack,
     setLauncher: setSeatLauncher,
     computerSettings,
+    remoteHere,
+    placesOn,
+    foldersOn,
     launchedFrom: async (ids) => (await account()).launchedFrom(ids),
     setContextLine: (on) => attempt(t("live.actions.change.failed"), () => setContextLine(on)),
   }

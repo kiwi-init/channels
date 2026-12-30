@@ -4,13 +4,12 @@ import { launchedBy } from "@kiwi/app/forgotten-computers.ts"
 import { t } from "~/i18n/i18n"
 import { Plain } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
-import { devices, enrollAsk, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
+import { devices, enrollAsk, forgetAccount, github, githubBusy, githubCode, githubGate, listenForCodes, moved, refreshGithub, selfEnroll } from "~/live/account"
 import { postDevicesNow } from "~/live/devices"
 import { endSignIn, signInTurn } from "~/live/sign-in"
 import { downloadAndRestart } from "~/live/update"
 import { stuckHere } from "~/live/update-stuck"
 import type { KeptAgent, LaunchedAgent } from "~/model"
-import { clearUsage } from "~/usage/store"
 
 const ENROLLING_MS = 2_000
 
@@ -44,20 +43,22 @@ export async function enrollBegin(toSignIn: () => Promise<unknown>, done: (d: En
   if (enrollTimer) clearTimeout(enrollTimer)
   const mine = { done }
   enrollRun = mine
+  const ended = () => signIn.over() || enrollRun !== mine
   selfEnroll.set({ stage: "asking" })
   const tick = async () => {
     enrollTimer = null
+    if (ended()) return
     let next: Awaited<ReturnType<typeof b.enrollStatus>>
     try {
       next = await b.enrollStatus()
     } catch (err) {
-      if (enrollRun !== mine) return
+      if (ended()) return
       enrollRun = null
       selfEnroll.set(null)
       announce(t("live.account.enroll.failed", { why: err instanceof Error ? err.message : String(err) }), "error")
       return
     }
-    if (enrollRun !== mine) return
+    if (ended()) return
     if (!next || next.stage === "gone" || next.stage === "done") {
       enrollRun = null
       selfEnroll.set(null)
@@ -82,16 +83,12 @@ export async function enrollKeep(): Promise<void> {
   if (!signIn.over()) mine.done(kept)
 }
 
-function stopEnrolling(): void {
+export async function enrollCancel(): Promise<void> {
   enrollTurn++
   if (enrollTimer) clearTimeout(enrollTimer)
   enrollTimer = null
   enrollRun = null
   selfEnroll.set(null)
-}
-
-export async function enrollCancel(): Promise<void> {
-  stopEnrolling()
   await enrollBridge().enrollCancel()
 }
 
@@ -230,15 +227,6 @@ export async function linkGithub(): Promise<void> {
   } finally {
     if (latest === mine) githubCode.set(null)
   }
-}
-
-function forgetAccount(): void {
-  endSignIn()
-  stopEnrolling()
-  devices.clear()
-  enrollAsk.clear()
-  clearUsage()
-  postDevicesNow()
 }
 
 export async function unlinkGithub(): Promise<void> {

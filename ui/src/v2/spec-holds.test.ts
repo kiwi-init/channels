@@ -54,6 +54,8 @@ describe("spec holds and quick actions", () => {
     expect(specQuickKind(spec({ stage: "delivered", ready: undefined }))).toBe("accept")
     expect(specQuickKind(spec({ stage: "delivered", canJudge: false }))).toBeNull()
     expect(specWaitsOnYou(spec({ stage: "accepted" }))).toBe(false)
+    expect(specWaitsOnYou(spec({ ready: { by: "atlas", at: 1000, v: 0 } }))).toBe(false)
+    expect(specQuickKind(spec({ ready: { by: "atlas", at: 1000, v: 0 } }))).toBeNull()
   })
 
   test("holdSpecAction commits on flush and cancels cleanly on undo", () => {

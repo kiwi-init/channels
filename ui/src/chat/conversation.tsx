@@ -175,8 +175,10 @@ export const shows = (where: Where, also: Also | null, m: Message): boolean => s
 
 export function unreadIn(channel: Channel, where: Where, also: Also | null): (m: Message) => boolean {
   const here = seenOf(channel, where) ?? Number.POSITIVE_INFINITY
+  const listed = where.kind === "room" ? channel.rooms.find((r) => r.id === where.room)?.fresh : undefined
+  const fresh = listed && new Set(listed)
   const readTo = (m: Message) => (sameWhere(m.where, where) ? here : (also?.seen(m) ?? Number.POSITIVE_INFINITY))
-  return (m) => shows(where, also, m) && m.seq > readTo(m) && m.from !== channel.you && !m.system && !m.leftOut
+  return (m) => shows(where, also, m) && (fresh && sameWhere(m.where, where) ? fresh.has(m.seq) : m.seq > readTo(m)) && m.from !== channel.you && !m.system && !m.leftOut
 }
 
 function firstUnreadIn(channel: Channel, where: Where, also: Also | null, flat: boolean): number | undefined {

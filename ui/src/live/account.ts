@@ -6,12 +6,13 @@ import { useUnsealedKeys } from "@kiwi/secrets/keys-at-rest.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ComputerView, type DeviceNewsView, type MovedView, type PhoneView } from "@kiwi/secrets/secrets.ts"
 import { useUpdate } from "@kiwi/app/update.ts"
+import { clearUsage } from "~/usage/store"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { signInTurn } from "~/live/sign-in"
-import { deviceNews } from "~/live/devices"
+import { deviceNews, postDevicesNow } from "~/live/devices"
 import { keepAsking, type Asking } from "~/live/keep-asking"
 import { paced } from "~/live/paced"
+import { endSignIn, signInTurn } from "~/live/sign-in"
 import { store, type Listener } from "~/live/value"
 import { stuckHere } from "~/live/update-stuck"
 import { useOwnAgents } from "~/live/wakes"
@@ -100,6 +101,8 @@ export const enrollAsk = (() => {
     get: () => value,
     check,
     clear: () => {
+      if (timer) clearTimeout(timer)
+      timer = null
       polling = null
       next = null
       set(null)
@@ -183,14 +186,36 @@ export async function refreshGithub(still: () => boolean = () => true): Promise<
   const b = bridge()
   if (!b) {
     github.set(null)
+    relayMissed.set(false)
     return githubGate.set("off")
   }
   listenForCodes()
+  const signIn = signInTurn()
   const s = await b.githubStatus()
-  if (!still()) return
+  if (signIn.over() || !still()) return
   github.set(s.account ? { login: s.account.login } : null)
   if (s.unreachable) return relayMissed.set(true)
+  relayMissed.set(false)
   githubGate.set(!s.signIn ? "off" : s.account ? "signed-in" : "needed")
+}
+
+export function forgetAccount(): void {
+  endSignIn()
+  selfEnroll.set(null)
+  devices.clear()
+  deviceNews.set(null)
+  enrollAsk.clear()
+  clearUsage()
+  postDevicesNow()
+}
+
+function signInGone(): void {
+  if (githubGate.get() === "needed") return
+  forgetAccount()
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
+  githubGate.set("needed")
 }
 
 async function askGate(): Promise<boolean> {
@@ -218,10 +243,12 @@ export function useGithubSignIn(): GithubSignIn | null {
     asking.now()
     window.addEventListener("focus", asking.now)
     window.addEventListener("online", asking.now)
+    window.addEventListener("mc:sign-in-gone", signInGone)
     return () => {
       asking.stop()
       window.removeEventListener("focus", asking.now)
       window.removeEventListener("online", asking.now)
+      window.removeEventListener("mc:sign-in-gone", signInGone)
     }
   }, [])
   return useMemo((): GithubSignIn | null => {

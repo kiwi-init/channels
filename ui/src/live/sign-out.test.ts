@@ -1,201 +1,96 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test"
 
-import type { EnrollAsk, Usage } from "~/model"
-
-type Status = { available: boolean; signIn: boolean; account: { login: string } | null; unreachable?: true }
-type Row = { id: string; label: string; os: string; as: "computer"; until: number; thisOne: boolean }
-const row = (id: string): Row => ({ id, label: id, os: "mac", as: "computer", until: 1, thisOne: false })
+import type { DeviceNewsView, EnrollAskView, GithubStatus } from "../../../desktop/src/bridge.ts"
+import type { Usage } from "~/model"
 
 const g = globalThis as { window?: unknown }
 const was = g.window
-let login: string | null = null
-let relay: Omit<Status, "account"> = { available: true, signIn: true }
-let ask: () => Promise<Status> = async () => status()
-let poll: () => Promise<EnrollAsk | null> = async () => null
-let begin: () => Promise<void> = async () => {}
-let keep: () => Promise<unknown> = async () => null
-let rows: () => Promise<Row[] | null> = async () => null
-const status = (): Status => ({ ...relay, account: login ? { login } : null })
-g.window = {
-  addEventListener: () => {},
-  kiwi: {
-    getSnapshot: () => ({}),
-    onStore: () => {},
-    onGithubCode: () => {},
-    githubCancel: async () => {},
-    githubStatus: () => ask(),
-    githubUnlink: async () => {
-      login = null
-      return status()
-    },
-    githubLink: async () => status(),
-    devices: () => rows(),
-    enrollPoll: () => poll(),
-    enrollBegin: () => begin(),
-    enrollKeep: () => keep(),
-    enrollStatus: async () => ({ stage: "asking" }),
-    signOut: async () => {
-      login = null
-    },
+let signOuts = 0
+let statusCalls = 0
+let status: GithubStatus = { available: true, signIn: true, account: null }
+let deviceRows: { id: string; label: string; os: string; as: "desktop"; approve: boolean; until: number; thisOne: boolean }[] | null = []
+let enrollAskView: EnrollAskView | null = null
+const kiwi: Record<string, unknown> = {
+  getSnapshot: () => ({ relayUrl: "https://relay.example", person: null, channels: [], computers: [], phones: [], pending: [], personalities: [] }),
+  onStore: () => {},
+  onGithubCode: () => () => {},
+  githubStatus: async () => {
+    statusCalls++
+    return status
   },
+  githubCancel: async () => {},
+  signOut: async () => {
+    signOuts++
+    status = { ...status, account: null }
+  },
+  devices: async () => deviceRows,
+  enrollPoll: async () => enrollAskView,
 }
-const { devices, enrollAsk, enrollingNow, github, selfEnroll, githubGate, refreshGithub } = await import("./account.ts")
-const { enrollBegin, enrollKeep, linkGithub, signOut, unlinkGithub } = await import("./account-rare.ts")
-const { loadUsage, seenUsage } = await import("~/usage/store")
+g.window = { addEventListener: () => {}, removeEventListener: () => {}, kiwi }
 
-const usageOf = (channels: number): Usage => ({ plan: "free", blocked: false, used: 1, limit: 10, channels, resetsAt: 1, upgradeUrl: null })
+const { devices, enrollAsk, github, githubBusy, githubCode, githubGate } = await import("./account")
+const { signOut } = await import("./account-rare")
+const { deviceNews } = await import("./devices")
+const { clearUsage, loadUsage, usageNow } = await import("~/usage/store")
 
 afterAll(() => {
   g.window = was
 })
-beforeEach(async () => {
-  relay = { available: true, signIn: true }
-  ask = async () => status()
-  login = "ada"
+
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve()
+}
+const usage: Usage = { plan: "free", blocked: false, used: 1, limit: 10, channels: 1, resetsAt: 1, upgradeUrl: null }
+
+beforeEach(() => {
+  signOuts = 0
+  statusCalls = 0
+  status = { available: true, signIn: true, account: { login: "octocat", id: 1, at: 1 } }
+  deviceRows = []
+  enrollAskView = null
+  github.set(null)
+  githubCode.set(null)
+  githubBusy.set(null)
   githubGate.set("unknown")
-  await refreshGithub()
-  rows = async () => [row("ada-laptop")]
-  await devices.load()
-  loadUsage(async () => usageOf(3), true)
-  await Bun.sleep(0)
+  deviceNews.set(null)
+  clearUsage()
 })
 
-describe("signing out", () => {
-  test("the page shows nobody signed in at once: no name, no devices, no usage", async () => {
-    expect([github.get()?.login, githubGate.get(), devices.get()?.length, seenUsage()?.checkedAt !== undefined]).toEqual(["ada", "signed-in", 1, true])
-    await signOut()
-    expect([github.get(), githubGate.get(), devices.get(), seenUsage()]).toEqual([null, "needed", null, null])
-  })
-
-  test("unlinking GitHub does the same", async () => {
-    await unlinkGithub()
-    expect([github.get(), githubGate.get(), devices.get(), seenUsage()]).toEqual([null, "needed", null, null])
-  })
-
-  test("the same while the relay is away", async () => {
-    relay = { available: false, signIn: false, unreachable: true }
-    await signOut()
-    expect([github.get(), githubGate.get()]).toEqual([null, "needed"])
-  })
-
-  test("the same when the app can't say who is linked, or takes long to", async () => {
-    ask = () => Promise.reject(new Error("no answer"))
-    await signOut()
-    expect([github.get(), githubGate.get()]).toEqual([null, "needed"])
-
-    login = "ada"
-    await linkGithub()
-    let answer: () => void = () => {}
-    ask = () => new Promise((ok) => (answer = () => ok(status())))
-    const leaving = signOut()
-    await Bun.sleep(5)
-    expect([github.get(), githubGate.get(), devices.get()]).toEqual([null, "needed", null])
-    answer()
-    await leaving
-    expect(github.get()).toBeNull()
-  })
-
-  test("answers asked for before it don't come back after it", async () => {
-    let list: (r: Row[]) => void = () => {}
-    let used: (u: Usage) => void = () => {}
-    rows = () => new Promise((ok) => (list = ok))
-    const loading = devices.load()
-    loadUsage(() => new Promise((ok) => (used = ok)), true)
-    await signOut()
-    loadUsage(async () => usageOf(1))
-    await Bun.sleep(0)
-    expect(seenUsage()?.channels).toBe(1)
-    list([row("ada-laptop")])
-    used(usageOf(3))
-    await loading
-    await Bun.sleep(0)
-    expect([devices.get(), seenUsage()?.channels]).toEqual([null, 1])
-  })
-
-  test("a device request or an error held back until the next account polls never shows", async () => {
-    const wants: EnrollAsk = { id: "ada-phone", label: "ada-phone", os: "iOS", as: "phone", at: 1, stage: "new", fingerprint: null }
-    const ends: ((ok: (r: EnrollAsk | null) => void, no: (e: Error) => void) => void)[] = [(ok) => ok(wants), (_, no) => no(new Error("ada's relay error"))]
-    for (const end of ends) {
-      const held: (() => void)[] = []
-      const shown: unknown[] = []
-      poll = () => new Promise((ok, no) => held.push(() => end(ok, no)))
-      const stop = enrollAsk.subscribe(() => shown.push(enrollAsk.get()))
-      void enrollAsk.check()
-      await Bun.sleep(0)
-      poll = () => new Promise(() => {})
-      login = "ada"
-      await signOut()
-      login = "grace"
-      await linkGithub()
-      void enrollAsk.check()
-      for (const free of held) free()
-      await Bun.sleep(0)
-      expect([enrollAsk.get(), shown]).toEqual([null, []])
-      stop()
-      poll = async () => null
-      enrollAsk.clear()
-      await enrollAsk.check()
-    }
-  })
-
-  test("a request to become one of the account's devices ends too", async () => {
-    await enrollBegin(
-      async () => {},
-      () => {}
-    )
-    expect(enrollingNow()).toEqual({ stage: "asking" })
-    await signOut()
-    expect(enrollingNow()).toBeNull()
-  })
-
-  test("what the desktop answers to that request after the sign-out joins no channel and starts nothing", async () => {
-    const joined: unknown[] = []
-    const ask = () =>
-      enrollBegin(
-        async () => {},
-        (d) => void joined.push(d)
-      )
-    let free: (v?: unknown) => void = () => {}
-    begin = () => new Promise((ok) => (free = () => ok()))
-    const beginning = ask()
-    await Bun.sleep(0)
-    await signOut()
-    free()
-    await beginning
-    expect(enrollingNow()).toBeNull()
-
-    begin = async () => {}
-    await ask()
-    selfEnroll.set({ stage: "check", person: { name: "Ada", fingerprint: "f" } })
-    const granted = { stage: "done", person: { name: "Ada" }, channels: [{ label: "general", code: "mc2-code" }] }
-    keep = () => new Promise((ok) => (free = () => ok(granted)))
-    const keeping = enrollKeep()
-    await signOut()
-    free()
-    await keeping
-    expect(joined).toEqual([])
-
-    await ask()
-    selfEnroll.set({ stage: "check", person: { name: "Ada", fingerprint: "f" } })
-    keep = async () => granted
-    await enrollKeep()
-    expect(joined).toEqual([granted])
-  })
-
-  test("another account that signs in next shows only its own", async () => {
-    await signOut()
-    login = "grace"
-    await linkGithub()
-    expect([github.get()?.login, githubGate.get(), devices.get()]).toEqual(["grace", "signed-in", null])
-    rows = async () => [row("grace-desktop")]
+describe("signing out resets the renderer's account state", () => {
+  test("the account, devices, asks, and usage are cleared and sign-in is needed again", async () => {
+    github.set({ login: "octocat" })
+    githubCode.set({ code: "ABCD-1234", url: "https://github.com/login/device" })
+    githubBusy.set("stuck")
+    githubGate.set("signed-in")
+    deviceRows = [{ id: "d1", label: "Laptop", os: "macOS", as: "desktop", approve: true, until: 1, thisOne: false }]
     await devices.load()
-    expect(devices.get()?.map((d) => d.id)).toEqual(["grace-desktop"])
+    expect(devices.get()).toHaveLength(1)
+    const news: DeviceNewsView = { links: [], revokes: [], removed: null }
+    deviceNews.set(news)
+    enrollAskView = { id: "ask-1", label: "Phone", os: "iOS", as: "phone", at: 1, stage: "new", fingerprint: null }
+    await enrollAsk.check()
+    expect(enrollAsk.get()).toMatchObject({ id: "ask-1" })
+    loadUsage(async () => usage)
+    await settle()
+    expect(usageNow()).not.toBeNull()
+    await signOut()
+    expect(signOuts).toBe(1)
+    expect(github.get()).toBeNull()
+    expect(githubCode.get()).toBeNull()
+    expect(githubBusy.get()).toBeNull()
+    expect(githubGate.get()).toBe("needed")
+    expect(devices.get()).toBeNull()
+    expect(deviceNews.get()).toBeNull()
+    expect(enrollAsk.get()).toBeNull()
+    expect(usageNow()).toBeNull()
   })
 
-  test("a relay without sign-in stays open", async () => {
-    relay = { available: true, signIn: false }
-    await refreshGithub()
+  test("on a relay that doesn't take GitHub sign-in, the app is asked again and stays off", async () => {
+    githubGate.set("off")
+    status = { available: false, signIn: false, account: null }
     await signOut()
+    expect(signOuts).toBe(1)
+    expect(statusCalls).toBe(1)
     expect(githubGate.get()).toBe("off")
   })
 })

@@ -11,9 +11,11 @@ import { HarnessLogo } from "~/kit/harness-logo"
 import { Icon } from "~/kit/icons"
 import { CommandBox, useJoinCommand } from "~/modals/add-agent"
 import { kitOf, spawnChoices } from "~/live/harness-rows"
-import type { Actions, Channel } from "~/model"
+import type { Actions, App, Channel } from "~/model"
 import { useActions, useApp, useGo } from "~/nav"
 import { FolderPick, folderName, noteFolder, usableFolder } from "~/v2/folder-pick"
+import { notePlace } from "~/live/remote-places"
+import { harnessesOn, lookAt, RemoteFolder, subscribeLooks, useOthers } from "~/v2/remote-folder"
 import { useNow } from "~/kit/time"
 import { tally } from "~/v2/lead-state"
 import { ModelPick, settled } from "~/v2/model-pick"
@@ -43,8 +45,9 @@ export function readPick(folder: string | null, saved: string | null): Pick {
   const harness = isSpawnHarness(said["harness"]) ? said["harness"] : "claude"
   const model = word(said["model"])
   const effort = word(said["effort"])
-  const where: Where = said["where"] === "invite" ? "invite" : "here"
-  return { folder: folder ?? "", where, harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+  const on = word(said["on"])
+  const where: Where = said["where"] === "invite" ? "invite" : said["where"] === "there" && on ? "there" : "here"
+  return { folder: (where === "there" ? word(said["folder"]) : folder) ?? "", where, ...(where === "there" ? { on } : {}), harness, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
 }
 
 function lastPick(): Pick {
@@ -56,39 +59,63 @@ function lastPick(): Pick {
   }
 }
 
+function lastFolder(): string {
+  try {
+    return localStorage.getItem(FOLDER_KEY) ?? ""
+  } catch {
+    // Storage can be off: the folder field starts empty.
+    return ""
+  }
+}
+
 function keepPick(pick: Pick): void {
   if (pick.where === "here") noteFolder(pick.folder)
   try {
-    if (pick.folder.trim()) localStorage.setItem(FOLDER_KEY, pick.folder.trim())
-    localStorage.setItem(PICK_KEY, JSON.stringify({ where: pick.where, harness: pick.harness, ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}) }))
+    if (pick.where !== "there" && pick.folder.trim()) localStorage.setItem(FOLDER_KEY, pick.folder.trim())
+    localStorage.setItem(
+      PICK_KEY,
+      JSON.stringify({
+        where: pick.where,
+        ...(pick.where === "there" ? { on: pick.on, folder: pick.folder.trim() } : {}),
+        harness: pick.harness,
+        ...(pick.model ? { model: pick.model } : {}),
+        ...(pick.effort ? { effort: pick.effort } : {}),
+      })
+    )
   } catch {
     // Storage can be off: next time the fields start empty, nothing else changes.
   }
 }
 
-/** Where the orchestrator runs: started here by spawn, or invited from anywhere with a join command. */
-type Where = "here" | "invite"
+/** Where the orchestrator runs: started here or on another of your computers, or invited from anywhere with a join command. */
+type Where = "here" | "there" | "invite"
 
 interface Pick {
   folder: string
   where: Where
+  on?: string
   harness: SpawnHarness
   model?: string
   effort?: string
 }
 
 function usePick(): [Pick, (p: Partial<Pick>) => void] {
-  const [pick, setPick] = useState<Pick>(lastPick)
-  return [pick, (p) => setPick((was) => ({ ...was, ...p }))]
+  const [kept, setPick] = useState<Pick>(lastPick)
+  const others = useOthers()
+  const known = (p: Pick): Pick => (p.where === "there" && !others.some((c) => c.id === p.on) ? { ...p, where: "here", on: undefined, folder: lastFolder() } : p)
+  return [known(kept), (p) => setPick((was) => ({ ...known(was), ...p }))]
 }
 
 export async function startOn(actions: { startCoordinator: Actions["startCoordinator"] }, code: string, pick: Pick, kit: ReturnType<typeof kitOf>): Promise<void> {
   keepPick(pick)
-  mark(code, { kind: "starting", at: Date.now() })
+  const on = pick.where === "there" ? pick.on : undefined
+  notePlace(code, { folder: pick.folder.trim(), ...(on ? { on } : {}) })
+  mark(code, { kind: "starting", at: Date.now(), ...(on ? { on } : {}) })
   try {
     const log = await actions.startCoordinator(code, {
       folder: pick.folder.trim(),
       harness: pick.harness,
+      ...(on ? { on } : {}),
       ...settled(kit, pick),
     })
     const was = starts.get().get(code)
@@ -99,9 +126,38 @@ export async function startOn(actions: { startCoordinator: Actions["startCoordin
 }
 
 /** A pick can go ahead: an invited orchestrator needs no folder here, a local one does. */
-export const pickReady = (pick: Pick): boolean => pick.where === "invite" || usableFolder(pick.folder)
+export function pickReady(pick: Pick): boolean {
+  if (pick.where === "invite") return true
+  if (!usableFolder(pick.folder)) return false
+  if (pick.where === "here") return true
+  const look = lookAt(pick.on)
+  return look?.at === "here" && look.look.on
+}
+
+function useKits(pick: Pick): App["harnesses"] {
+  const { app } = useApp()
+  const look = useSyncExternalStore(
+    subscribeLooks,
+    () => lookAt(pick.on),
+    () => lookAt(pick.on)
+  )
+  return pick.where === "there" ? harnessesOn(look) : app.harnesses
+}
 
 function WherePick({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
+  const others = useOthers()
+  const choose = (id: string) => {
+    if (id === "invite") return set({ where: "invite", on: undefined })
+    if (id === "here") return set({ where: "here", on: undefined, folder: lastFolder() })
+    const saved = lastPick()
+    set({ where: "there", on: id, folder: saved.on === id ? saved.folder : "", model: undefined, effort: undefined })
+  }
+  const note =
+    pick.where === "invite"
+      ? t("v2.new.where.invite.note")
+      : pick.where === "there"
+        ? t("v2.new.where.there.note", { device: others.find((c) => c.id === pick.on)?.label ?? "" })
+        : t("v2.new.where.here.note")
   return (
     <div className="v2-new-field">
       <span>{t("v2.new.where")}</span>
@@ -109,14 +165,11 @@ function WherePick({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void 
         chips
         label={t("v2.new.where")}
         className="is-field"
-        value={pick.where}
-        options={[
-          { id: "here", label: t("v2.new.where.here") },
-          { id: "invite", label: t("v2.new.where.invite") },
-        ]}
-        onChange={(id) => set({ where: id === "invite" ? "invite" : "here" })}
+        value={pick.where === "there" && pick.on ? pick.on : pick.where}
+        options={[{ id: "here", label: t("v2.new.where.here") }, ...others, { id: "invite", label: t("v2.new.where.invite") }]}
+        onChange={choose}
       />
-      <small>{pick.where === "invite" ? t("v2.new.where.invite.note") : t("v2.new.where.here.note")}</small>
+      <small>{note}</small>
     </div>
   )
 }
@@ -140,16 +193,22 @@ export function whoWords(pick: Pick, kit: ReturnType<typeof kitOf>): string {
 }
 
 function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) => void }) {
-  const { app } = useApp()
-  const kit = kitOf(app.harnesses, pick.harness)
-  const installed = spawnChoices(app.harnesses).some((c) => c.id === pick.harness && c.installed)
-  const [open, setOpen] = useState(!installed)
+  const harnesses = useKits(pick)
+  const others = useOthers()
+  const kit = kitOf(harnesses, pick.harness)
+  const installed = spawnChoices(harnesses).some((c) => c.id === pick.harness && c.installed)
+  const [opened, setOpen] = useState(!installed)
+  const open = opened || !installed
   const id = useId()
   if (pick.where === "invite") return <WherePick pick={pick} set={set} />
   return (
     <>
       <WherePick pick={pick} set={set} />
-      <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
+      {pick.where === "there" && pick.on ? (
+        <RemoteFolder key={pick.on} on={pick.on} device={others.find((c) => c.id === pick.on)?.label ?? ""} value={pick.folder} onChange={(folder) => set({ folder })} />
+      ) : (
+        <FolderPick label={t("v2.new.folder")} note="" value={pick.folder} onChange={(folder) => set({ folder })} />
+      )}
       {!open ? (
         <div className="v2-new-field">
           <span id={`${id}-label`}>{t("v2.new.coordinator")}</span>
@@ -176,12 +235,12 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
             label={t("v2.new.coordinator")}
             className="is-field"
             value={pick.harness}
-            options={spawnChoices(app.harnesses).map(({ id, installed }) => ({
+            options={spawnChoices(harnesses).map(({ id, installed }) => ({
               id,
               label: harnessName(id),
               icon: <HarnessLogo harness={id} size={14} />,
               disabled: !installed,
-              ...(installed ? {} : { note: t("v2.agents.missing", { harness: harnessName(id) }) }),
+              ...(installed ? {} : { note: t(pick.where === "there" ? "v2.agents.missing.there" : "v2.agents.missing", { harness: harnessName(id) }) }),
             }))}
             onChange={(id) => set({ harness: id as SpawnHarness, model: undefined, effort: undefined })}
           />
@@ -200,7 +259,6 @@ function CoordinatorFields({ pick, set }: { pick: Pick; set: (p: Partial<Pick>) 
 }
 
 export function NewProjectSheet() {
-  const { app } = useApp()
   const go = useGo()
   const actions = useActions()
   const [name, setName] = useState("")
@@ -227,6 +285,7 @@ export function NewProjectSheet() {
     return () => window.removeEventListener("keydown", onKey)
   }, [busy, go])
   const title = name.trim()
+  const kits = useKits(pick)
   const ready = !!title && pickReady(pick) && !busy
   const create = async () => {
     if (!ready) return
@@ -237,7 +296,7 @@ export function NewProjectSheet() {
       go({ to: "channel", code })
       // Nothing starts on its own: a local orchestrator starts only when that was the pick,
       // an invited one waits for whoever runs the join command the channel then shows.
-      if (pick.where === "here") void startOn(actions, code, pick, kitOf(app.harnesses, pick.harness))
+      if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
       else keepPick(pick)
     } catch (err) {
       setBusy(false)
@@ -320,12 +379,16 @@ function useStart(channel: Channel) {
   const since = channel.starting
   const waiting = now?.kind === "starting" || (since !== undefined && now?.kind !== "failed")
   const log = now?.kind === "starting" ? now.log : undefined
+  const on = now?.kind === "starting" ? now.on : undefined
   useEffect(() => {
     if (!waiting) return
     const left = waitLeft(since)
-    const late = window.setTimeout(() => mark(channel.code, { kind: "failed", why: log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }), Math.max(0, left))
+    const late = window.setTimeout(
+      () => mark(channel.code, { kind: "failed", why: on ? t("v2.new.start.late.there") : log ? t("v2.new.start.late.log", { log }) : t("v2.new.start.late") }),
+      Math.max(0, left)
+    )
     return () => window.clearTimeout(late)
-  }, [waiting, since, channel.code, log])
+  }, [waiting, since, channel.code, log, on])
   return { waiting, at: now?.kind === "starting" ? now.at : since, why: now?.kind === "failed" ? now.why : undefined }
 }
 
@@ -342,16 +405,16 @@ export function NoCoordinator({ channel }: { channel: Channel }) {
 }
 
 function StartForm({ channel, why, onClose }: { channel: Channel; why: string | undefined; onClose?: () => void }) {
-  const { app } = useApp()
   const actions = useActions()
   const [pick, set] = usePick()
+  const kits = useKits(pick)
   const asked = useSyncExternalStore(firstAsks.subscribe, firstAsks.get, firstAsks.get).get(channel.code)
   return (
     <form
       className={cx("v2-new is-inline", onClose && "v2-start-form")}
       onSubmit={(e) => {
         e.preventDefault()
-        if (pick.where === "here" && usableFolder(pick.folder)) void startOn(actions, channel.code, pick, kitOf(app.harnesses, pick.harness))
+        if (pick.where !== "invite" && pickReady(pick)) void startOn(actions, channel.code, pick, kitOf(kits, pick.harness))
       }}
     >
       <div className="v2-new-head">
@@ -365,7 +428,7 @@ function StartForm({ channel, why, onClose }: { channel: Channel; why: string | 
         <InviteLead code={channel.code} />
       ) : (
         <footer className="v2-new-foot is-end">
-          <button type="submit" className="v2-new-go" disabled={!usableFolder(pick.folder)}>
+          <button type="submit" className="v2-new-go" disabled={!pickReady(pick)}>
             {t("v2.new.start")}
           </button>
         </footer>

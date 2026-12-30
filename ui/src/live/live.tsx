@@ -155,6 +155,7 @@ export function useLive(open: string | null): App {
 function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   const [taker] = useState(() => linkTaker((code) => !!loadMember(code) || !!loadPending(code)))
   const take = useRef<(code: string, jump?: true) => void>(() => {})
+  const reading = useRef(Promise.resolve())
   useEffect(() => {
     take.current = (code: string, jump?: true) => taker.take(go, code, jump)
   }, [go, taker])
@@ -176,28 +177,39 @@ function useOpenLinks(go: (g: Go) => void, ready: boolean, known: boolean) {
   useEffect(() => {
     const b = bridge()
     if (!b || !ready) return
-    const pick = () =>
-      void b
-        .getDeepLink()
-        .then((url) => {
-          if (!url) return
-          if (url.trim().startsWith(OPEN_LINK))
-            return import("~/live/open-link").then((m) =>
-              m.openLinkHere(
-                url,
-                allMembers().map((x) => x.code),
-                (c) => take.current(c, true)
-              )
-            )
-          const code = joinCodeFromLink(url)
-          if (!code) return
-          const seq = messageOfLink(url)
-          if (seq) openFromNote(code, seq, (c) => take.current(c, true))
-          else take.current(code)
+    let listening = true
+    const open = async (url: string) => {
+      if (url.trim().startsWith(OPEN_LINK)) {
+        const { openLinkHere } = await import("~/live/open-link")
+        return openLinkHere(
+          url,
+          allMembers().map((x) => x.code),
+          (c) => take.current(c, true)
+        )
+      }
+      const code = joinCodeFromLink(url)
+      if (!code) return
+      const seq = messageOfLink(url)
+      if (seq) openFromNote(code, seq, (c) => take.current(c, true))
+      else take.current(code)
+    }
+    const pick = () => {
+      reading.current = reading.current
+        .then(async () => {
+          while (listening) {
+            const url = await b.getDeepLink()
+            if (!url) return
+            await open(url).catch(() => {})
+          }
         })
         .catch(() => {})
+    }
+    const unlisten = b.onDeepLink(pick)
     pick()
-    return b.onDeepLink(pick)
+    return () => {
+      listening = false
+      unlisten()
+    }
   }, [ready])
 }
 

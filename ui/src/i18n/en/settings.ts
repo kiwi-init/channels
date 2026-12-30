@@ -358,6 +358,9 @@ const words = {
   "settings.agents.hooks.removing": "Removing hooks",
   "settings.personalities.deleted": "Deleted {name}",
   "settings.appearance.sample": "Aa",
+  "settings.computers.remote": "Let your other computers start agents here",
+  "settings.computers.remote.hint": "They can see this computer's folder names and start an agent in any of them.",
+  "settings.computers.remote.failed": "Not changed",
 } as const satisfies Record<string, Msg>
 
 addWords(words)
