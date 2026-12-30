@@ -12,10 +12,14 @@ Object.defineProperty(globalThis, "sessionStorage", {
   configurable: true,
   value: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) },
 })
+const dev = process.env.DEV
+process.env.DEV = "true"
 const { drafts } = await import("~/chat/drafts")
 const { takeOlder } = await import("~/chat/older")
 
 afterAll(() => {
+  if (dev === undefined) delete process.env.DEV
+  else process.env.DEV = dev
   for (const [name, had] of was) {
     if (had) Object.defineProperty(globalThis, name, had)
     else Reflect.deleteProperty(globalThis, name)
