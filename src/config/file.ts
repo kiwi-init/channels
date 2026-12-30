@@ -162,6 +162,7 @@ export function updateConfig(change: (cfg: Config) => void): Config {
 const LOCK_WAIT_MS = 5_000;
 const LOCK_STALE_MS = 30_000;
 const LOCK_UNWRITTEN_MS = 2_000;
+const LOCK_AHEAD_MS = 86_400_000;
 const PID_MAX = 2 ** 32 - 1;
 
 interface LockOwner {
@@ -207,7 +208,7 @@ function lockAge(lock: string): number | null {
   const taken = statSync(lock, { throwIfNoEntry: false });
   if (!taken) return null;
   const age = Date.now() - taken.mtimeMs;
-  return age < -LOCK_STALE_MS ? Infinity : Math.max(0, age);
+  return age < -LOCK_AHEAD_MS ? Infinity : Math.max(0, age);
 }
 
 type StartOf = (pid: number) => string | null;
@@ -286,13 +287,18 @@ export function withLock<T>(lock: string, fn: () => T, waitMs = LOCK_WAIT_MS): T
   for (;;) {
     try {
       mkdirSync(lock);
-      writeFileSync(join(lock, "owner"), token);
       break;
     } catch {
-      if (abandoned(lock, startOf) && takeOver(lock, startOf)) continue;
       if (performance.now() > deadline) throw new Error(`couldn't lock ${lock}: ${whoHolds(lock, startNow)}`);
+      if (abandoned(lock, startOf) && takeOver(lock, startOf)) continue;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
     }
+  }
+  try {
+    writeFileSync(join(lock, "owner"), token);
+  } catch (err) {
+    if (!lockOwner(lock)) rmSync(lock, { recursive: true, force: true });
+    throw new Error(`couldn't lock ${lock}: its owner file can't be written (${err instanceof Error ? err.message : String(err)})`, { cause: err });
   }
   taken.push({ lock, token, changed: [] });
   try {

@@ -18,6 +18,7 @@ pub type Binding = Map<String, Value>;
 const LOCK_WAIT_MS: u64 = 5_000;
 const LOCK_STALE_MS: u128 = 30_000;
 const LOCK_UNWRITTEN_MS: u128 = 2_000;
+const LOCK_AHEAD_MS: u128 = 86_400_000;
 
 pub fn config_path(home: &Path) -> PathBuf {
     home.join("config.json")
@@ -110,7 +111,7 @@ fn age(lock: &Path, now: SystemTime) -> Option<Duration> {
     };
     Some(match now.duration_since(taken) {
         Ok(age) => age,
-        Err(ahead) if ahead.duration().as_millis() > LOCK_STALE_MS => Duration::MAX,
+        Err(ahead) if ahead.duration().as_millis() > LOCK_AHEAD_MS => Duration::MAX,
         Err(_) => Duration::ZERO,
     })
 }
@@ -255,8 +256,14 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     let deadline = std::time::Instant::now() + Duration::from_millis(LOCK_WAIT_MS);
     loop {
         if std::fs::create_dir(lock).is_ok() {
-            let _ = std::fs::write(lock.join("owner"), &token);
             break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "couldn't lock {}: {}",
+                lock.display(),
+                who_holds(lock)
+            ));
         }
         let mut start_of = |pid| {
             let start = starts.entry(pid).or_insert_with(|| start_if_running(pid));
@@ -267,14 +274,16 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
         {
             continue;
         }
-        if std::time::Instant::now() > deadline {
-            return Err(format!(
-                "couldn't lock {}: {}",
-                lock.display(),
-                who_holds(lock)
-            ));
-        }
         std::thread::sleep(Duration::from_millis(15));
+    }
+    if let Err(e) = std::fs::write(lock.join("owner"), &token) {
+        if owner(lock).is_none() {
+            let _ = std::fs::remove_dir_all(lock);
+        }
+        return Err(format!(
+            "couldn't lock {}: its owner file can't be written ({e})",
+            lock.display()
+        ));
     }
     let holding = Holding::note(lock, &token);
     let out = f();
@@ -541,9 +550,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let lock = home.path().join("config.lock");
         std::fs::create_dir(&lock).unwrap();
-        let now = SystemTime::now();
-        let year_back = now - Duration::from_secs(365 * 86_400);
-        let bit_back = now - Duration::from_secs(10);
+        let taken = std::fs::metadata(&lock).unwrap().modified().unwrap();
+        let day = Duration::from_secs(86_400);
+        let just_over = taken - day - Duration::from_millis(1);
+        let just_under = taken - day + Duration::from_millis(1);
         let runs = |_| Alive::Runs;
         let start = |_| Some("boot:1".to_string());
         for (owner, trusted) in [
@@ -554,11 +564,11 @@ mod tests {
         ] {
             std::fs::write(lock.join("owner"), owner).unwrap();
             assert_eq!(
-                abandoned(&lock, year_back, runs, start),
+                abandoned(&lock, just_over, runs, start),
                 !trusted,
                 "{owner}"
             );
-            assert!(!abandoned(&lock, bit_back, runs, start), "{owner}");
+            assert!(!abandoned(&lock, just_under, runs, start), "{owner}");
         }
     }
 
@@ -569,7 +579,12 @@ mod tests {
         std::fs::create_dir(&lock).unwrap();
         for (number, read) in [
             ("7", Some(7)),
+            ("0007", Some(7)),
             ("4294967295", Some(u32::MAX)),
+            ("00004294967295", Some(u32::MAX)),
+            ("7\n", None),
+            ("7\r\n", None),
+            ("00", None),
             ("4294967296", None),
             ("1e0", None),
             ("+7", None),
@@ -628,6 +643,28 @@ mod tests {
             assert!(lock.join("owner").exists());
         }
         last_look().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_whose_owner_cannot_be_written_is_given_up_at_once_and_leaves_nothing() {
+        let longest = if cfg!(target_os = "macos") {
+            1024
+        } else {
+            4096
+        };
+        let home = tempfile::tempdir().unwrap();
+        let mut dir = home.path().to_path_buf();
+        while dir.as_os_str().len() < longest - 300 {
+            dir.push("d".repeat(200));
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("l".repeat(longest - 4 - dir.as_os_str().len() - 1));
+        let from = std::time::Instant::now();
+        let said = with_lock(&lock, || panic!("ran without an owner")).unwrap_err();
+        assert!(said.contains("its owner file can't be written"), "{said}");
+        assert!(from.elapsed() < Duration::from_secs(2));
+        assert!(!lock.exists());
     }
 
     #[test]

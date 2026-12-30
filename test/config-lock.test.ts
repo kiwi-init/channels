@@ -150,28 +150,51 @@ test("commands that find the same abandoned lock at once change the file one aft
   }
 }, 20_000);
 
-test("a lock from before the clock was set back is old, unless its process is known", () => {
+test("a lock dated more than a day ahead is from before the clock was set back, and one dated up to a day ahead waits like a fresh one", () => {
   const { dir, lock } = scratch();
   const holder = spawnOwned(["sleep", "30"]);
-  const nextYear = new Date(Date.now() + 365 * 86_400_000);
-  const soon = new Date(Date.now() + 10_000);
-  const left = (owner: string, at: Date) => {
+  const taken = new Date(1_800_000_000_000);
+  const day = 86_400_000;
+  let now = 0;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const left = (owner: string) => {
     rmSync(lock, { recursive: true, force: true });
     mkdirSync(lock);
     writeFileSync(join(lock, "owner"), owner);
-    utimesSync(lock, at, at);
+    utimesSync(lock, taken, taken);
   };
   try {
     for (const owner of ["", `${holder.pid}:holding`, `${holder.pid}:holding@elsewhere:boot`]) {
-      left(owner, nextYear);
+      left(owner);
+      for (const ahead of [1, 60_000, day - 1, day]) {
+        now = taken.getTime() - ahead;
+        expect(() => withLock(lock, () => "ran", 50)).toThrow("couldn't lock");
+      }
+      now = taken.getTime() - day - 1;
       expect(withLock(lock, () => "ran", 300)).toBe("ran");
-      left(owner, soon);
-      expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
     }
-    left(`${holder.pid}:holding:${processStart(holder.pid)}`, nextYear);
+    left(`${holder.pid}:holding:${processStart(holder.pid)}`);
     expect(() => withLock(lock, () => "ran", 100)).toThrow("has held it since before the clock was set back. It is free again when that process ends");
   } finally {
+    clock.mockRestore();
     holder.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")("a lock whose owner can't be written is given up at once, and leaves nothing behind", () => {
+  const longest = process.platform === "darwin" ? 1024 : 4096;
+  const { dir } = scratch();
+  let deep = dir;
+  while (deep.length < longest - 300) deep = join(deep, "d".repeat(200));
+  const lock = join(deep, "l".repeat(longest - 4 - deep.length - 1));
+  try {
+    mkdirSync(deep, { recursive: true });
+    const from = performance.now();
+    expect(() => withLock(lock, () => "ran")).toThrow("its owner file can't be written");
+    expect(performance.now() - from).toBeLessThan(2_000);
+    expect(existsSync(lock)).toBe(false);
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -199,6 +222,10 @@ test("only digits are a process number, so any other owner is unreadable and goe
     const at = new Date(Date.now() - 5_000);
     for (const [number, taken] of [
       [`${process.pid}`, false],
+      [`000${process.pid}`, false],
+      [`${process.pid}\n`, true],
+      [`${process.pid}\r\n`, true],
+      ["00", true],
       [`${process.pid}e0`, true],
       [`+${process.pid}`, true],
       [` ${process.pid}`, true],
