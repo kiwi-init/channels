@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import "~/i18n/en/v2"
-import { sayHeld, sayLost } from "~/kit/held"
+import { sayHeld, sayLost, settleUnsaid } from "~/kit/held"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { awayFrom, isChannelHold, quietHold, repoHold } from "~/v2/channel-holds"
-import { heldNow, holdInPalette, holdValue, settleHeld, undoHeld } from "~/v2/held"
+import { heldNow, holdInPalette, holdValue, settleHeld, undoable, undoHeld } from "~/v2/held"
 
 const id = repoHold("c")
 let said: { text: string; action: ToastAction | undefined }[] = []
@@ -46,7 +46,7 @@ describe("a sheet that closes says what it still holds", () => {
     expect(removed).toEqual([])
   })
 
-  test("the message is over exactly when the change is: sent, taken back or held again", () => {
+  test("the message is over exactly when the change is: sent or taken back", () => {
     const over: string[] = []
     const listen = (at: number, name: string) => said[at]?.action?.lasts?.until(() => over.push(name))
     remove("a/one")
@@ -57,12 +57,9 @@ describe("a sheet that closes says what it still holds", () => {
     settleHeld(quietHold("c"))
     expect(over).toEqual(["quiet"])
     stops[1]?.()
-    sayHeld((held) => isChannelHold("c", held), "kiwi")
+    undoHeld(id)
     expect(over).toEqual(["quiet", "repo"])
     stops[0]?.()
-    listen(2, "repo again")
-    undoHeld(id)
-    expect(over).toEqual(["quiet", "repo", "repo again"])
   })
 
   test("its Undo never takes back a later change of the same kind", () => {
@@ -86,6 +83,26 @@ describe("a part that breaks hands over what is held", () => {
     said[0]?.action?.run()
     expect(heldNow()).toEqual([])
     expect(sent).toBe(0)
+  })
+
+  test("the clean-up of the broken part leaves the handed-over Undo and its time alone", () => {
+    let size = "large"
+    undoable("size", "Text size · Large", () => (size = "normal"))
+    remove("a/one")
+    sayLost()
+    const before = heldNow()
+    settleUnsaid("size")
+    sayHeld((held) => isChannelHold("c", held), "kiwi")
+    expect(heldNow()).toBe(before)
+    expect(said).toHaveLength(2)
+    said[0]?.action?.run()
+    expect(size).toBe("normal")
+  })
+
+  test("a normal clean-up still settles a change nobody was told about", () => {
+    undoable("size", "Text size · Large", () => {})
+    settleUnsaid("size")
+    expect(heldNow()).toEqual([])
   })
 
   test("breaking again says nothing twice and doesn't start the time over", () => {

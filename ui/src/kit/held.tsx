@@ -38,15 +38,19 @@ export function useHeld(id: string, commit: (value: string) => void): Held {
   return { value: live?.value ?? null, at: live?.until ?? 0, hold, undo, flush }
 }
 
-const said = new WeakSet<Change>()
+type Whose = { mine: (id: string) => boolean; where: string | undefined }
 
-export function sayHeld(mine: (id: string) => boolean, where?: string): void {
-  for (const { id } of heldNow().filter((h) => mine(h.id))) {
+const said = new WeakSet<Change>()
+const sheets = new Set<Whose>()
+
+function say(changes: readonly Change[], where: (id: string) => string | undefined): void {
+  for (const { id } of changes) {
     const held = holdAgain(id)
     if (!held) continue
     said.add(held)
     const label = held.inPalette ? t("v2.palette.held", { answer: held.label }) : held.label
-    const text = where ? `${where} · ${label}` : label
+    const place = where(id)
+    const text = place ? `${place} · ${label}` : label
     announce(text, "info", {
       label: t("settings.undo"),
       lasts: { key: id, until: (over) => whenOver(held, over) },
@@ -58,18 +62,31 @@ export function sayHeld(mine: (id: string) => boolean, where?: string): void {
   }
 }
 
-export function sayLost(): void {
-  const lost = new Set(
-    heldNow()
-      .filter((h) => !said.has(h))
-      .map((h) => h.id)
+const unsaid = (): readonly Change[] => heldNow().filter((h) => !said.has(h))
+
+export function sayHeld(mine: (id: string) => boolean, where?: string): void {
+  say(
+    unsaid().filter((h) => mine(h.id)),
+    () => where
   )
-  sayHeld((id) => lost.has(id))
+}
+
+export function sayLost(): void {
+  say(unsaid(), (id) => [...sheets].find((s) => s.mine(id))?.where)
+}
+
+export function settleUnsaid(id: string): void {
+  if (unsaid().some((h) => h.id === id)) settleHeld(id)
 }
 
 export function useSayHeld(mine: (id: string) => boolean, where?: string): void {
-  const say = useEffectEvent(() => sayHeld(mine, where))
-  useEffect(() => () => say(), [])
+  useEffect(() => {
+    const sheet = { mine, where }
+    sheets.add(sheet)
+    return () => void sheets.delete(sheet)
+  }, [mine, where])
+  const leave = useEffectEvent(() => sayHeld(mine, where))
+  useEffect(() => () => leave(), [])
 }
 
 function HeldFill({ at }: { at: number }) {

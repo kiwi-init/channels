@@ -7,12 +7,12 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { useGlide } from "~/kit/glide"
 import { haptic } from "~/kit/haptic"
-import { useSayHeld } from "~/kit/held"
+import { settleUnsaid, useSayHeld } from "~/kit/held"
 import { GlyphIcon, Icon } from "~/kit/icons"
 import { useNow } from "~/kit/time"
 import { useApp, useGo, useNav, type Section } from "~/nav"
 import { Current, SECTIONS } from "~/settings/settings"
-import { settleHeld, undoHeld } from "~/v2/held"
+import { undoHeld } from "~/v2/held"
 import { holdShownInline, isDestructive, SETTINGS_CHANGE, settingsBadges, useSettingsHeld, useSettingsPreviewing } from "~/v2/settings-state"
 import { scrimDismiss, useEscape } from "~/v2/dismiss"
 import { useTrap } from "~/v2/trap"
@@ -32,7 +32,7 @@ export function SettingsSheet() {
   const now = useNow(60_000)
   const close = () => go({ to: "back" })
   useSayHeld(isDestructive)
-  useEffect(() => () => settleHeld(SETTINGS_CHANGE), [])
+  useEffect(() => () => settleUnsaid(SETTINGS_CHANGE), [])
   const box = useRef<HTMLDivElement>(null)
   const sideRef = useGlide<HTMLElement>(".v2-sheet-row.is-on")
   const previewing = useSettingsPreviewing()

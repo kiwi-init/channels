@@ -199,6 +199,25 @@ const sheetUndo = () =>
     expect((await forget.count()) > 0 && !(await undo.isVisible()), "and the computer is still there");
   });
 
+const settingUndo = () =>
+  withFault("v2-sheet-title", async (page, broken) => {
+    const toast = page.locator(".toast.has-action");
+    const language = page.getByRole("dialog", { name: "Settings" }).locator("select:has(option[value='pt-BR'])");
+    await openSettings(page);
+    await section(/^Appearance/)(page);
+    const before = await language.inputValue();
+    await language.selectOption("en");
+    await broken(true);
+    await section("Computers")(page);
+    await alertIn(page).waitFor();
+    expect(await shows(toast), "when Settings breaks, the Undo of a changed language moves into a message");
+    await toast.getByRole("button", { name: "Undo" }).click();
+    await broken(false);
+    await alertIn(page).getByRole("button", { name: "Try again" }).click();
+    await section(/^Appearance/)(page);
+    expect(before !== "en" && (await until(async () => (await language.inputValue()) === before)), "and it brings the language back");
+  });
+
 const paletteOnTop = () =>
   withFault("v2-palette-search", async (page, broken) => {
     const toast = page.locator(".toast.has-action");
@@ -229,7 +248,7 @@ const paletteOnTop = () =>
   });
 
 try {
-  await Promise.all([...parts.map(check), sheetUndo(), paletteOnTop()]);
+  await Promise.all([...parts.map(check), sheetUndo(), settingUndo(), paletteOnTop()]);
 } finally {
   await browser.close();
 }
