@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client"
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
 import { OpenMember } from "~/live/channel"
@@ -138,6 +139,13 @@ async function opened() {
             .catch(() => {})
       ),
     discard: (key: number) => act(async () => openedRun("kiwi")?.discard(key)),
+    retry: () =>
+      act(
+        async () =>
+          void openedRun("kiwi")
+            ?.retry(unsentIn("room")[0]?.key ?? 0)
+            .catch(() => {})
+      ),
     live: async (next: Answer = land) => {
       answer = next
       handle = handleOf("live", send)
@@ -145,6 +153,10 @@ async function opened() {
     },
     away: async () => {
       handle = handleOf("reconnecting", send)
+      await draw()
+    },
+    arrived: async (m: Wire) => {
+      handle = { ...handleOf("live", send), messages: [m], head: m.seq }
       await draw()
     },
     lead: async (up: boolean) => {
@@ -156,6 +168,67 @@ async function opened() {
     pass: (ms: number) => act(async () => void jest.advanceTimersByTime(ms)),
   }
 }
+
+const quit = async () => {
+  const onDisk = new Map(kept)
+  await act(async () => root?.unmount())
+  root = null
+  return () => {
+    for (const [k, v] of onDisk) kept.set(k, v)
+  }
+}
+
+describe("a message cut short by a quit, reopened late (#3659)", () => {
+  const cut = (ago: number) => {
+    kept.set("kiwi:unsent", JSON.stringify({ room: [{ key: 1, where: general, text: "ship it", at: NOW - ago, id: "a" }] }))
+    restoreUnsent(storage)
+  }
+
+  test("past its 50 minutes it is not confirmed and waits for Retry, also after another restart", async () => {
+    cut(51 * 60_000)
+    const ch = await opened()
+    await ch.live()
+    await ch.pass(60_000)
+    expect(ch.tried).toEqual([])
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
+    ;(await quit())()
+    restoreUnsent(storage)
+    expect(unsentIn("room")).toMatchObject([{ text: "ship it", id: "a", failed: expect.any(String), unsure: true }])
+
+    const after = await opened()
+    await after.live()
+    await after.retry()
+    expect(after.tried).toMatchObject([{ body: "ship it", id: "a" }])
+    expect([...after.relay.values()]).toEqual(["ship it"])
+  })
+
+  test("goes away for good once the history shows that it arrived", async () => {
+    cut(61 * 60_000)
+    const ch = await opened()
+    await ch.pass(1_000)
+    expect(unsentIn("room")).toHaveLength(1)
+    await ch.arrived({ v: 1, id: "a", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW - 61 * 60_000, rts: NOW - 61 * 60_000 } as Wire)
+    expect(unsentIn("room")).toEqual([])
+    expect(kept.get("kiwi:unsent")).toBe("{}")
+    expect(ch.tried).toEqual([])
+  })
+
+  test("one whose 50 minutes run out while there is no connection says so then", async () => {
+    cut(40 * 60_000)
+    const ch = await opened()
+    await ch.pass(9 * 60_000)
+    expect(unsentIn("room").map((p) => p.failed)).toEqual([undefined])
+    await ch.pass(2 * 60_000)
+    expect(unsentIn("room").map((p) => typeof p.failed)).toEqual(["string"])
+  })
+
+  test("one still inside its 50 minutes goes by itself", async () => {
+    cut(40 * 60_000)
+    const ch = await opened()
+    await ch.live()
+    expect(ch.tried).toMatchObject([{ body: "ship it", id: "a" }])
+  })
+})
 
 describe("a send that fails at once while the connection is up (#3658)", () => {
   test("is tried again after pauses that grow to a minute", async () => {

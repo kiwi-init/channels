@@ -162,6 +162,15 @@ export async function retryUnsent(list: readonly Pending[], key: number, drop: (
 
 const fresh = (p: Pending, now: number): boolean => now - (p.first ?? p.at) < FRESH
 
+const waitsCutShort = (p: Pending): boolean => !!p.resend && p.failed === undefined
+
+export function lateFrom(list: readonly Pending[]): number | null {
+  const starts = list.filter(waitsCutShort).map((p) => p.first ?? p.at)
+  return starts.length ? Math.min(...starts) + FRESH : null
+}
+
+export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
+
 const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
