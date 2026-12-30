@@ -883,6 +883,7 @@ export interface SendExtras {
   first?: number
   direct?: true
   inChannel?: true
+  byItself?: true
 }
 
 export interface Folder {

@@ -9,7 +9,7 @@ import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { limitWords, refusal } from "~/live/refused"
-import { exitsFinished, finishExits, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
+import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
 import { isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
 import { sameWhere } from "~/nav"
@@ -38,10 +38,10 @@ const resending = new Map<Owner, Promise<void>>()
 
 const recorded = (list: readonly Pending[]): Pending[] => list.filter((p) => p.seq === undefined)
 
-const fromDisk = (p: Pending, isReadable: boolean): Pending => {
+const fromDisk = (p: Pending, isOpen: boolean): Pending => {
   if (p.failed !== undefined) return p
   if (p.lostImages) return { ...p, failed: t("chat.message.attachments.lost") }
-  return p.byHand || !isReadable ? { ...p, failed: t("chat.message.not.sent") } : { ...p, resend: true }
+  return p.byHand || !isOpen ? { ...p, failed: t("chat.message.not.sent") } : { ...p, resend: true }
 }
 
 export const owedAgain = (p: Pending): boolean => p.failed !== undefined || !!p.resend
@@ -66,7 +66,6 @@ async function load(): Promise<void> {
   if (shelf !== kept.shelf || notes !== kept.notes) return
   const all = new Map([...notes].map(([key, value]) => [key, { value, isStored: false }]))
   for (const [key, value] of rows ?? []) all.set(key, { value, isStored: true })
-  const isReadable = marks.isReadable()
   const found = [...all].flatMap(([key, { value, isStored }]) => {
     const place = placeOf(key)
     const row = rowIn(value)
@@ -80,9 +79,9 @@ async function load(): Promise<void> {
           // The mark still counts: the next start tries again.
         })
     }
-    return standing === "gone" || standing === "leaving" ? [] : [{ key, owner: place.owner, row, isStored }]
+    return standing === "gone" ? [] : [{ key, owner: place.owner, row, isStored, isOpen: standing === "open" }]
   })
-  for (const { key, owner, row, isStored } of found.sort((a, b) => b.row.at - a.row.at)) {
+  for (const { key, owner, row, isStored, isOpen } of found.sort((a, b) => b.row.at - a.row.at)) {
     if (isStored) {
       stored.add(key)
       dropNote(key)
@@ -91,7 +90,7 @@ async function load(): Promise<void> {
       continue
     }
     const here = unsentIn(owner)
-    if (!here.some((p) => p.id === row.id)) byOwner.set(owner, [{ ...fromDisk(row, isReadable), key: nextUnsentKey() }, ...here])
+    if (!here.some((p) => p.id === row.id)) byOwner.set(owner, [{ ...fromDisk(row, isOpen), key: nextUnsentKey() }, ...here])
   }
   tell()
   for (const { owner, row } of found) if (row.lostImages) void onlyByHand(owner, row.id)
@@ -209,14 +208,14 @@ function tellUnmarked(): void {
   announce(t("live.unsent.not.marked"), "error")
 }
 
-export function stoppedBy(owner: Owner, id: string): string | null {
+export function stoppedBy(owner: Owner, id: string, byItself = false): string | null {
   const row = unsentIn(owner).find((p) => p.id === id)
   const standing = row ? kept.marks.of(owner, row) : "gone"
   if (standing === "gone") {
     letGo(owner, id)
     return t("live.channel.message.gone")
   }
-  if (standing !== "leaving") return null
+  if (standing === "open" || (standing === "unknown" && !byItself)) return null
   const why = t("chat.message.not.sent")
   changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, failed: why } : p)))
   return why
@@ -318,9 +317,8 @@ export function moveToBox(owner: Owner, id: string): boolean {
 
 export const outOfBox = (owner: Owner, id: string): void => void atBox.delete(keyOf(owner, id))
 
-export async function leaveUnsent(owner?: Owner): Promise<() => void> {
-  const { noted, undo } = noteExit(owner)
-  if (!noted && !(await inTime(finishExits()))) announce(t("live.unsent.may.stay"), "error")
+export function leaveUnsent(): () => void {
+  const undo = holdExit()
   return () => {
     undo()
     stored.clear()
@@ -329,7 +327,7 @@ export async function leaveUnsent(owner?: Owner): Promise<() => void> {
 }
 
 export async function forgetUnsent(owner?: Owner): Promise<void> {
-  const left = leaveUnsent(owner)
+  const leaving = noteExit(owner) ? null : inTime(finishExits())
   if (owner === undefined) {
     byOwner.clear()
     void forgetDrafts()
@@ -338,8 +336,14 @@ export async function forgetUnsent(owner?: Owner): Promise<void> {
   for (const [key, loan] of loans) if (owner === undefined || key.startsWith(`${owner}\n`)) loan.gone()
   drafts.flush()
   tell()
-  await left
+  if (leaving && !(await leaving)) announce(t("live.unsent.may.stay"), "error")
   void finishExits()
+}
+
+export function settleLeaving(isSignedOut: boolean): void {
+  const { marks } = kept
+  if (!isSignedOut) marks.stayed()
+  else if (marks.wasLeaving()) void forgetUnsent()
 }
 
 function tellUnkept(): void {
@@ -433,10 +437,10 @@ export const resendOf = (p: Pending): SendExtras => ({
   first: p.first ?? p.at,
 })
 
-export async function retryUnsent(list: readonly Pending[], key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>): Promise<number> {
+export async function retryUnsent(list: readonly Pending[], key: number, post: (where: Where, text: string, extras: SendExtras) => Promise<number>, byItself = false): Promise<number> {
   const p = list.find((x) => x.key === key)
   if (!p || !owedAgain(p)) throw new Error(t("live.channel.message.gone"))
-  return post(p.where, p.text, resendOf(p))
+  return post(p.where, p.text, { ...resendOf(p), ...(byItself ? { byItself: true as const } : {}) })
 }
 
 const fresh = (p: Pending, now: number): boolean => now - (p.first ?? p.at) < FRESH
@@ -502,9 +506,14 @@ export class Pace {
   }
 }
 
-export function nextResend(list: readonly Pending[], now: number, dueAt: (p: Pending) => number): number | null {
-  if (!kept.marks.isReadable()) return null
-  const next = Math.min(...list.filter((p) => dueAgain(p, now)).map(dueAt))
+const canTell = (owner: Owner, p: Pending): boolean => kept.marks.of(owner, p) !== "unknown"
+
+export function nextResend(owner: Owner, now: number, dueAt: (p: Pending) => number): number | null {
+  const next = Math.min(
+    ...unsentIn(owner)
+      .filter((p) => dueAgain(p, now) && canTell(owner, p))
+      .map(dueAt)
+  )
   return Number.isFinite(next) ? Math.max(0, next - now) : null
 }
 
@@ -518,8 +527,7 @@ export function resendDue(owner: Owner, now: number, retry: (key: number) => Pro
 
 async function resendPass(owner: Owner, now: number, retry: (key: number) => Promise<number>, landed: ReadonlySet<string>, dueAt: (p: Pending) => number): Promise<void> {
   changeUnsent(owner, (list) => landedOut(list, landed))
-  if (!kept.marks.isReadable()) return
-  const due = unsentIn(owner).filter((p) => dueAgain(p, now) && dueAt(p) <= now)
+  const due = unsentIn(owner).filter((p) => dueAgain(p, now) && dueAt(p) <= now && canTell(owner, p))
   for (const { key } of due.sort((a, b) => dueAt(a) - dueAt(b))) {
     if (!unsentIn(owner).some((p) => p.key === key && dueAgain(p, now))) continue
     try {

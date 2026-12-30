@@ -55,6 +55,7 @@ export function staysInBox(owner: Owner, { id, box }: Pending): boolean {
 
 interface Way {
   held: boolean
+  byItself: boolean
   blockBack: boolean
   send: (stillGoes: () => void) => Promise<number>
   refused: (words: string) => string
@@ -66,7 +67,7 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
   const { id, block, images = [] } = row
   const here = (): boolean => !hasLeft(owner, member.at) && unsentIn(owner).some((p) => p.id === id && !p.byHand)
   const stillGoes = (): void => {
-    const why = here() ? stoppedBy(owner, id) : t("live.channel.message.gone")
+    const why = here() ? stoppedBy(owner, id, way.byItself) : t("live.channel.message.gone")
     if (why !== null) throw new Error(why)
   }
   const change = (part: Partial<Pending>): void => void changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, ...part } : p)))

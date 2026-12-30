@@ -4,6 +4,7 @@ import type { Owner, TextShelf } from "~/live/unsent-shelf"
 const GONE = "kiwi:unsent:gone:"
 const OUT = "kiwi:unsent:out:"
 const MARK_MS = 7 * 24 * 60 * 60_000
+const LEAVING_MS = 60_000
 
 export const EVERYONE = ""
 
@@ -16,7 +17,11 @@ interface Mark {
 
 const isMark = (v: unknown): v is Mark => typeof v === "object" && v !== null && "id" in v && typeof v.id === "string" && "at" in v && typeof v.at === "number"
 
-const isExit = (v: unknown): v is Mark & { who: string } => isMark(v) && "who" in v && typeof v.who === "string"
+type Exit = Mark & { who: string; isTrying?: true }
+
+const isExit = (v: unknown): v is Exit => isMark(v) && "who" in v && typeof v.who === "string" && (!("isTrying" in v) || v.isTrying === true)
+
+const isStale = (exit: Exit): boolean => Date.now() - exit.at > LEAVING_MS
 
 export class Marks {
   private readonly over = new Map<string, string>()
@@ -28,36 +33,23 @@ export class Marks {
     this.tidy()
   }
 
-  isReadable(): boolean {
-    if (!this.on) return !this.isShared
-    try {
-      this.on.getItem(GONE)
-      return true
-    } catch {
-      // Not readable is not the same as no mark: the caller must not send by itself.
-      return false
-    }
-  }
-
   of(owner: Owner, row: Pick<Pending, "id" | "at" | "first">): Standing {
     if (!this.on) return this.isShared ? "unknown" : "open"
     try {
       const mark = this.read(GONE + row.id)
       if (mark !== null && !isMark(mark)) return "unknown"
       if (mark && mark.id !== this.over.get(row.id)) return "gone"
-      const isLeaving = this.under(OUT).some((key) => {
-        const exit = this.read(key)
-        return isExit(exit) && (exit.who === EVERYONE || exit.who === owner) && (row.first ?? row.at) <= exit.at
-      })
-      return isLeaving ? "leaving" : "open"
+      const over = this.exits().filter((exit) => (exit.who === EVERYONE || exit.who === owner) && (row.first ?? row.at) <= exit.at)
+      if (over.some((exit) => !exit.isTrying)) return "gone"
+      return over.some((exit) => !isStale(exit)) ? "leaving" : "open"
     } catch {
-      // Storage that refuses, or junk in the entry, says nothing about the message.
+      // Storage that refuses says nothing about the message.
       return "unknown"
     }
   }
 
   mark(id: string): boolean {
-    if (!this.on) return true
+    if (!this.on) return !this.isShared
     const mark: Mark = { id: crypto.randomUUID(), at: Date.now() }
     if (!this.write(GONE + id, mark)) return false
     this.over.set(id, mark.id)
@@ -73,23 +65,57 @@ export class Marks {
     return over === undefined ? row : { ...row, over }
   }
 
-  leave(who: string, at: number): { noted: boolean; undo: () => void } {
+  tryToLeave(at: number): () => void {
     const id = crypto.randomUUID()
-    return {
-      noted: !this.on || this.write(OUT + id, { id, at, who }),
-      undo: () => this.on?.removeItem(OUT + id),
+    this.write(OUT + id, { id, at, who: EVERYONE, isTrying: true })
+    return () => this.on?.removeItem(OUT + id)
+  }
+
+  left(who: string, at: number): boolean {
+    const id = crypto.randomUUID()
+    if (!this.write(OUT + id, { id, at, who })) return false
+    if (who === EVERYONE) for (const exit of this.exits()) if (exit.isTrying) this.on?.removeItem(OUT + exit.id)
+    return true
+  }
+
+  wasLeaving(): boolean {
+    try {
+      return this.exits().some((exit) => exit.isTrying)
+    } catch {
+      // Not readable: asked again the next time.
+      return false
     }
+  }
+
+  stayed(): void {
+    try {
+      for (const exit of this.exits()) if (exit.isTrying && isStale(exit)) this.on?.removeItem(OUT + exit.id)
+    } catch {
+      // It counts for a minute only, and goes the next time.
+    }
+  }
+
+  private exits(): Exit[] {
+    return this.under(OUT)
+      .map((key) => this.read(key))
+      .filter(isExit)
   }
 
   private read(key: string): unknown {
     const got = this.on?.getItem(key) ?? null
-    return got === null ? null : JSON.parse(got)
+    if (got === null) return null
+    try {
+      return JSON.parse(got)
+    } catch {
+      // Junk is an entry all the same: the caller must not take it for none.
+      return got
+    }
   }
 
-  private write(key: string, value: Mark & { who?: string }): boolean {
+  private write(key: string, value: Mark | Exit): boolean {
     try {
       this.on?.setItem(key, JSON.stringify(value))
-      return true
+      return this.on !== null
     } catch {
       // Full or off: the caller says so.
       return false
@@ -105,9 +131,11 @@ export class Marks {
   private tidy(): void {
     try {
       const now = Date.now()
-      for (const key of [...this.under(GONE), ...this.under(OUT)]) {
+      const isOld = (value: unknown): boolean => isMark(value) && now - value.at > MARK_MS
+      for (const key of this.under(GONE)) if (isOld(this.read(key))) this.on?.removeItem(key)
+      for (const key of this.under(OUT)) {
         const value = this.read(key)
-        if (!isMark(value) || now - value.at > MARK_MS || (isExit(value) && value.at > now)) this.on?.removeItem(key)
+        if (!isExit(value) || isOld(value) || value.at > now) this.on?.removeItem(key)
       }
     } catch {
       // The old marks stay a little longer: the next start tries again.

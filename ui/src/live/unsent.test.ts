@@ -22,6 +22,7 @@ import {
   restoreUnsent,
   retryUnsent,
   returnUnsent,
+  settleLeaving,
   stoppedBy,
   unsentIn,
   withoutLost,
@@ -393,36 +394,86 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       expect(rows.get(key)).toMatchObject({ text: "ship it now" })
     })
 
-    test("a sign-out that fails takes back its own mark only: what another window deleted meanwhile stays deleted", async () => {
+    const tries = (text: Map<string, string>) => [...text].filter(([k]) => k.startsWith("kiwi:unsent:out:")).map(([, v]) => JSON.parse(v) as object)
+
+    test("a sign-out that fails takes back its own entry only: what another window deleted meanwhile stays deleted", async () => {
       const { rows, text } = await shared()
       changeUnsent(me, (list) => [...list, pending(2, "mine")])
       await settle()
-      const stay = await leaveUnsent()
-      expect([...text.keys()].filter((k) => k.startsWith("kiwi:unsent:out:"))).toHaveLength(1)
+      const stay = leaveUnsent()
+      expect(tries(text)).toMatchObject([{ isTrying: true }])
       markedElsewhere(text, "p1")
       rows.delete(key)
       stay()
       await settle()
       expect(texts("room-a")).toEqual(["mine"])
       expect(rows.has(key)).toBe(false)
-      expect([...text.keys()].filter((k) => k.startsWith("kiwi:unsent:out:"))).toEqual([])
+      expect(tries(text)).toEqual([])
       expect(text.has(`${GONE}p1`)).toBe(true)
+    })
+
+    test("a window that opens while a sign-out is on its way cleans nothing, also not what the first window never saw", async () => {
+      const { rows, text, steps, open } = await shared()
+      leaveUnsent()
+      rows.set(`${me}\np9`, pending(9, "from the second window"))
+      steps.length = 0
+      await open()
+      await settle()
+      expect(steps).toEqual([])
+      expect(rows.size).toBe(2)
+      expect(texts("room-a").toSorted()).toEqual(["from the second window", "ship it"])
+      expect([await passes(), stoppedBy(me, "p9")]).toEqual([2, "Couldn't send"])
+      for (const k of [...text.keys()]) if (k.startsWith("kiwi:unsent:out:")) text.delete(k)
+      expect(stoppedBy(me, "p9")).toBeNull()
     })
 
     test("while the person signs out in another window nothing of theirs is written or sent here, and nothing is thrown away", async () => {
       const { rows, text } = await shared()
       rows.clear()
-      text.set("kiwi:unsent:out:x", JSON.stringify({ id: "x", at: Date.now(), who: me }))
+      text.set("kiwi:unsent:out:x", JSON.stringify({ id: "x", at: Date.now(), who: "", isTrying: true }))
       fails("offline")
       await settle()
       expect(rows.size).toBe(0)
       expect(stoppedBy(me, "p1")).toBe("Couldn't send")
       expect(await returnUnsent(me, "p1", "taken back")).toBe("kept")
-      changeUnsent(me, (list) => [...list, { ...pending(2, "joined again"), at: Date.now() + 5 }])
+      changeUnsent(me, (list) => [...list, { ...pending(2, "typed since"), at: Date.now() + 5 }])
       expect(stoppedBy(me, "p2")).toBeNull()
       text.delete("kiwi:unsent:out:x")
       expect(stoppedBy(me, "p1")).toBeNull()
-      expect(texts("room-a")).toEqual(["ship it", "joined again"])
+      expect(texts("room-a")).toEqual(["ship it", "typed since"])
+    })
+
+    test("once the sign-out has happened, the other window lets go of it too, and who joins again writes", async () => {
+      const { rows, text } = await shared()
+      rows.clear()
+      text.set("kiwi:unsent:out:x", JSON.stringify({ id: "x", at: Date.now(), who: me }))
+      expect(stoppedBy(me, "p1")).toBe("that message is gone")
+      expect(texts("room-a")).toEqual([])
+      changeUnsent(me, () => [{ ...pending(2, "joined again"), at: Date.now() + 5 }])
+      await settle()
+      expect([rows.size, stoppedBy(me, "p2")]).toEqual([1, null])
+    })
+
+    test("closed in the middle of a sign-out: signed out means that all is cleared, still signed in means that it all stays", async () => {
+      const { rows, text, open } = await shared()
+      leaveUnsent()
+      await open()
+      settleLeaving(false)
+      expect(tries(text)).toHaveLength(1)
+      const old = JSON.stringify({ id: "x", at: Date.now() - 61_000, who: "", isTrying: true })
+      for (const k of [...text.keys()]) if (k.startsWith("kiwi:unsent:out:")) text.delete(k)
+      text.set("kiwi:unsent:out:x", old)
+      expect(stoppedBy(me, "p1")).toBeNull()
+      settleLeaving(false)
+      expect([tries(text), rows.size, texts("room-a")]).toEqual([[], 1, ["ship it"]])
+      settleLeaving(true)
+      await settle()
+      expect(rows.size).toBe(1)
+      text.set("kiwi:unsent:out:x", old)
+      settleLeaving(true)
+      await settle()
+      expect([rows.size, texts("room-a")]).toEqual([0, []])
+      expect(tries(text)).toEqual([expect.not.objectContaining({ isTrying: true })])
     })
 
     test("a delete whose mark can't be written says that it failed; a sent message stays sent, with one notice", async () => {
@@ -440,29 +491,45 @@ describe("a message has one record until it has arrived (T1755, #3603)", () => {
       expect(rows.size).toBe(0)
     })
 
-    test("a mark that can't be read is not no mark: the app sends nothing by itself, the person can", async () => {
-      const { text, shelf } = await shared()
+    test("a mark that can't be read, or holds junk, is not no mark: the app sends nothing by itself, the person can", async () => {
+      const { rows, text, shelf, open } = await shared()
       expect(await passes()).toBe(1)
-      const junk = textOn(text)
-      await restoreUnsent(shelf, {
-        ...junk,
-        getItem: (k) => {
-          if (k.startsWith(GONE)) throw new Error("not readable")
-          return junk.getItem(k)
-        },
-      })
-      expect(unsentIn(me)).toMatchObject([{ text: "ship it", failed: "Couldn't send" }])
-      expect([await passes(), nextResend(unsentIn(me), 1, () => 0)]).toEqual([0, null])
-      expect(stoppedBy(me, "p1")).toBeNull()
+      const working = textOn(text)
+      const nowhere = { ...working, getItem: (k: string) => (k === `${GONE}p1` ? unreadable() : working.getItem(k)) }
+      const unreadable = (): never => {
+        throw new Error("not readable")
+      }
+      rows.set(`${me}\np2`, pending(2, "this one is clear"))
+      const holds = async () => {
+        expect(unsentIn(me).find((p) => p.id === "p1")).toMatchObject({ text: "ship it", failed: "Couldn't send" })
+        expect([await passes(), nextResend(me, 1, (p) => (p.id === "p1" ? 5 : 9))]).toEqual([1, 8])
+        expect([stoppedBy(me, "p1", true), stoppedBy(me, "p1")]).toEqual(["Couldn't send", null])
+      }
+      await restoreUnsent(shelf, nowhere)
+      await holds()
+      text.set(`${GONE}p1`, "{broken")
+      await open()
+      await holds()
+    })
+
+    test("a database without a text store: no window can be told, so nothing goes by itself and a delete says that it failed", async () => {
+      const { shelf } = await shared()
+      await restoreUnsent(shelf)
+      expect(await passes()).toBe(0)
+      expect(await returnUnsent(me, "p1", "taken back")).toBe("kept")
+      expect(texts("room-a")).toEqual(["ship it"])
     })
 
     test("marks go after a week, and one from a clock that was ahead does not stop a person who is back", async () => {
       const { text, open } = await shared()
       text.set(`${GONE}old`, JSON.stringify({ id: "m", at: Date.now() - 8 * 24 * 60 * 60_000 }))
       text.set(`${GONE}new`, JSON.stringify({ id: "m", at: Date.now() - 6 * 24 * 60 * 60_000 }))
+      text.set("kiwi:unsent:out:junk", "{broken")
       text.set("kiwi:unsent:out:ahead", JSON.stringify({ id: "ahead", at: Date.now() + 60_000, who: "" }))
       await open()
       expect([...text.keys()].filter((k) => k.startsWith(GONE) || k.startsWith("kiwi:unsent:out:"))).toEqual([`${GONE}new`])
+      text.set("kiwi:unsent:out:junk", "{broken")
+      expect(await passes()).toBe(1)
       expect(texts("room-a")).toEqual(["ship it"])
     })
   })
@@ -668,19 +735,24 @@ describe("every way out clears what was waiting (#3603)", () => {
     expect([rows.size, text.get("kiwi:unsent:exits"), text.get("kiwi:unsent:notes")]).toEqual([0, "{}", "{}"])
   })
 
-  test("closed between the note and the end of signing out, all is cleared, the old store too; a sign-out that fails keeps it", async () => {
-    const { rows, text, open } = disk()
+  test("nothing is cleared before the sign-out has happened, the old store neither; then all of it is", async () => {
+    const { rows, text, steps, open } = disk()
     text.set("kiwi:unsent", JSON.stringify({ "room-b": [{ key: 1, where, text: "hidden", at: 1_000, failed: "offline" }] }))
     await open()
     changeUnsent(seat("room-a"), () => [pending(1, "for maya", "offline")])
     await settle()
-    const stay = await leaveUnsent()
+    const stay = leaveUnsent()
+    await forgetUnsent(seat("room-c"))
     stay()
     await settle()
     await open()
     expect(texts("room-a")).toEqual(["for maya"])
     expect(text.get("kiwi:unsent")).toContain("hidden")
-    await leaveUnsent()
+    leaveUnsent()
+    expect(rows.size).toBe(1)
+    await forgetUnsent()
+    await settle()
+    steps.length = 0
     await open()
     expect([texts("room-a"), rows.size, text.get("kiwi:unsent"), text.get("kiwi:unsent:exits")]).toEqual([[], 0, "{}", "{}"])
   })
@@ -691,7 +763,7 @@ describe("every way out clears what was waiting (#3603)", () => {
     changeUnsent(seat("room-a"), () => [pending(1, "for maya", "offline")])
     await settle()
     state.full = true
-    await leaveUnsent(seat("room-a"))
+    await forgetUnsent(seat("room-a"))
     expect(rows.size).toBe(0)
   })
 
@@ -702,10 +774,10 @@ describe("every way out clears what was waiting (#3603)", () => {
     await settle()
     const said = spyOn(toasts, "announce").mockImplementation(() => {})
     state.keepsAll = true
-    await leaveUnsent(seat("room-a"))
+    await forgetUnsent(seat("room-a"))
     expect(said).toHaveBeenCalledTimes(1)
     state.keepsAll = false
-    await leaveUnsent(seat("room-a"))
+    await forgetUnsent(seat("room-a"))
     expect(rows.size).toBe(0)
     expect(said).toHaveBeenCalledTimes(1)
     said.mockRestore()
@@ -756,14 +828,14 @@ describe("every way out clears what was waiting (#3603)", () => {
     expect(texts("room-a")).toEqual(["ship it"])
   })
 
-  test("a sign-out that fails after such a wait has everything back", async () => {
+  test("a sign-out that fails while the text store is full has everything back", async () => {
     const { rows, state, open } = disk()
     await open()
     changeUnsent(seat("room-a"), () => [pending(1, "for maya", "offline")])
     await settle()
     state.full = true
-    const stay = await leaveUnsent()
-    expect(rows.size).toBe(0)
+    const stay = leaveUnsent()
+    expect(rows.size).toBe(1)
     stay()
     await settle()
     expect(rows.size).toBe(1)

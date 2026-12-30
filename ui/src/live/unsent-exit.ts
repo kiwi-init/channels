@@ -30,38 +30,40 @@ export const isOver = (owner: string, at: number): boolean => at <= Math.max(kep
 
 export const isClearing = (room: string): boolean => [...kept.exits.keys()].some((who) => who === EVERYONE || who.startsWith(`${room}\n`))
 
-export function noteExit(owner?: Owner): { noted: boolean; undo: () => void } {
+export function holdExit(): () => void {
+  const { left, marks } = kept
+  const was = left.get(EVERYONE)
+  const at = Math.max(Date.now(), was ?? 0)
+  left.set(EVERYONE, at)
+  const undo = marks.tryToLeave(at)
+  return () => {
+    if (was === undefined) left.delete(EVERYONE)
+    else left.set(EVERYONE, was)
+    undo()
+  }
+}
+
+export function noteExit(owner?: Owner): boolean {
   const { exits, left, marks } = kept
   const who = owner ?? EVERYONE
-  const was = left.get(who)
-  const waiting = exits.get(who)
-  const at = Math.max(Date.now(), was ?? 0)
+  const at = Math.max(Date.now(), left.get(who) ?? 0)
   left.set(who, at)
   exits.set(who, at)
-  const out = marks.leave(who, at)
-  return {
-    noted: exits.save() && out.noted,
-    undo: () => {
-      out.undo()
-      if (was === undefined) left.delete(who)
-      else left.set(who, was)
-      if (waiting === undefined) exits.delete(who)
-      else exits.set(who, waiting)
-      exits.save()
-    },
-  }
+  const isMarked = marks.left(who, at)
+  return exits.save() && isMarked
 }
 
 export async function finishExits(): Promise<boolean> {
   const { shelf, text, old, notes, exits } = kept
   const asked = [...exits].flatMap(([who, at]): [string, number][] => (typeof at === "number" ? [[who, at]] : []))
   if (!asked.length) return true
+  const isAsked = (owner: string, at: number): boolean => asked.some(([who, until]) => (who === EVERYONE || who === owner) && at <= until)
   const over = [...notes].flatMap(([key, value]) => {
     const place = placeOf(key)
-    return place && isOver(place.owner, rowIn(value)?.at ?? 0) ? [key] : []
+    return place && isAsked(place.owner, rowIn(value)?.at ?? 0) ? [key] : []
   })
   try {
-    await shelf?.clear(isOver)
+    await shelf?.clear(isAsked)
   } catch {
     // The database refused: the exit note stays, and the next start tries again.
     return false

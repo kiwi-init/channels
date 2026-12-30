@@ -279,7 +279,7 @@ export async function signOut(): Promise<void> {
   if (!b) throw new Error(t("live.account.sign.in.desktop"))
   const turn = await stopGithub()
   endSignIn()
-  const stay = await leaveUnsent()
+  const stay = leaveUnsent()
   try {
     await b.signOut()
   } catch (err) {
