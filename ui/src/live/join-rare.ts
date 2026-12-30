@@ -49,16 +49,23 @@ export async function newChannel(title: string): Promise<string> {
   return m.code
 }
 
+let lookups = 0
+const answered = new Map<string, number>()
+
 export async function lookUpInvite(typed: string): Promise<InviteInfo> {
   const code = joinCodeOf(typed)
   if (!code) throw new Error(t("live.join.not.invite"))
   if (isAside(code)) await bringBack(code)
   if (loadMember(code) || loadPending(code)) return { code, owner: null, state: "member" }
+  const turn = ++lookups
   const info = await inviteInfo(code).catch((err: unknown) => {
     throw err instanceof NoAnswer ? new Error(t("live.join.no.answer"), { cause: err }) : err
   })
   if (!info) return { code, owner: null, state: "gone" }
-  if (info.ownerName) rememberOwner(code, info.ownerName)
+  if (turn > (answered.get(code) ?? 0)) {
+    answered.set(code, turn)
+    if (info.ownerName) rememberOwner(code, info.ownerName)
+  }
   return { code, owner: info.ownerName, state: "ok" }
 }
 
