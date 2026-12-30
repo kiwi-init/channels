@@ -97,6 +97,8 @@ import type {
   Settled,
   TaskStatus,
   TheirDirect,
+  DmAim,
+  DmWaits,
   Upload,
   Where,
 } from "~/model"
@@ -566,7 +568,9 @@ export interface Pending {
   box?: Lent
   id: string
   first?: number
+  aim?: DmAim
   dmRoom?: string
+  waits?: DmWaits
   block?: DocBlockRef
   media?: BlockFiles
 }
@@ -768,7 +772,12 @@ export function messagesOf(
       text: wrote(p.text),
       where: p.where,
       ...(p.failed !== undefined
-        ? { failed: p.failed, ...(p.unsure ? { unsure: true as const } : {}), ...(p.lostImages ? { lostImages: p.byHand ? ("choice" as const) : ("unwritten" as const) } : {}) }
+        ? {
+            failed: p.failed,
+            ...(p.waits ? { waits: p.waits } : {}),
+            ...(p.unsure ? { unsure: true as const } : {}),
+            ...(p.lostImages ? { lostImages: p.byHand ? ("choice" as const) : ("unwritten" as const) } : {}),
+          }
         : { pending: true, ...(p.byHand ? { preparing: true as const } : {}) }),
       ...(p.inThread !== undefined ? { inThread: p.inThread } : {}),
       ...(p.inThread !== undefined && p.side ? { side: true as const } : {}),

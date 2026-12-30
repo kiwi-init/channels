@@ -112,7 +112,7 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         held: extras.held !== undefined,
         byItself: false,
         blockBack: false,
-        send: (stillGoes) => sendRow({ ch, me, send, state, people, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, row, opts, plain, stillGoes),
+        send: (stillGoes) => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, row, opts, plain, stillGoes),
         refused: (words) => t("live.home.refused", { title, text: words }),
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
       })

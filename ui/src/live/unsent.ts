@@ -11,7 +11,7 @@ import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
 import { forgetAsides } from "~/live/asides-from"
-import { limitWords, refusal } from "~/live/refused"
+import { limitWords, notTheirs, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
 import { keyOf, OLDER_NOTES, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
 import type { BlockFiles, SendExtras, Where } from "~/model"
@@ -415,6 +415,7 @@ export const rowOf = (where: Where, text: string, id: string, key: number, opts:
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
   ...(opts.box !== undefined ? { box: opts.box } : {}),
+  ...(opts.aim ? { aim: opts.aim } : {}),
   ...(opts.dmRoom !== undefined ? { dmRoom: opts.dmRoom } : {}),
 })
 
@@ -448,6 +449,7 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
   ...(p.box !== undefined ? { box: p.box } : {}),
+  ...(p.aim ? { aim: p.aim } : {}),
   ...(p.dmRoom !== undefined ? { dmRoom: p.dmRoom } : {}),
   id: p.id,
   ...(p.direct ? { direct: true as const } : {}),
@@ -471,7 +473,7 @@ export function lateFrom(list: readonly Pending[]): number | null {
 
 export const tooLate = (list: Pending[], now: number): Pending[] => list.map((p) => (waitsCutShort(p) && !fresh(p, now) ? { ...p, failed: t("chat.message.not.confirmed"), unsure: true } : p))
 
-const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
+const dueAgain = (p: Pending, now: number): boolean => owedAgain(p) && !p.lostImages && !p.byHand && !notTheirs(p) && !(p.failed !== undefined && limitWords(p.failed)) && fresh(p, now)
 
 const beingResent = (p: Pending): boolean => p.first !== undefined && p.failed === undefined && p.seq === undefined
 

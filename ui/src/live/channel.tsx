@@ -102,7 +102,7 @@ import { arrived, attached, composerKey, giveBack, onlyDirect, takeReturned, use
 import { giveBackBlock, takeOutBlock } from "~/chat/doc/give-back"
 import { stashText } from "~/chat/stash"
 import { useShown } from "~/live/shown"
-import { dmRoomOf, dmsOnce } from "~/live/dm"
+import { aimAt, dmRoomFor, dmsOnce } from "~/live/dm"
 import { freeOf, specAsksOf, specsOf } from "~/live/specs"
 import { clock, useNow } from "~/kit/time"
 import type { Channel, Held, SendExtras, Where } from "~/model"
@@ -156,8 +156,10 @@ export function inDoc(state: Pick<ChannelState, "docs">, me: string, where: Excl
 }
 
 export function withDmRoom(opts: SendExtras, had: Pending | undefined, state: ChannelState, me: string, where: Where): SendExtras {
-  const room = where.kind === "dm" ? (opts.dmRoom ?? had?.dmRoom ?? dmRoomOf(state, me, where.with)) : undefined
-  return room === undefined ? opts : { ...opts, dmRoom: room }
+  if (where.kind !== "dm") return opts
+  const aim = opts.aim ?? (had ? had.aim : aimAt(state, where.with))
+  const room = opts.dmRoom ?? had?.dmRoom ?? (aim?.person ? dmRoomFor(state, me, aim.pk) : undefined)
+  return { ...opts, ...(aim ? { aim } : {}), ...(room === undefined ? {} : { dmRoom: room }) }
 }
 
 const nameOf = (item: { name: string }): string => item.name
@@ -536,7 +538,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
         blockBack: !!again,
-        send: (stillGoes) => inTurn(() => sendRow({ ch, me, send, state, people: channel.people, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, next, opts, plain, stillGoes)),
+        send: (stillGoes) => inTurn(() => sendRow({ ch, me, send, state, roster, settled: ready && rosterIn && caughtUp, dmOnce }, owner, next, opts, plain, stillGoes)),
         refused: (words) => words,
         failed: (err, why, inBox) => {
           if (inBox) announce(t("live.channel.not.sent", { why }), "error")
@@ -546,7 +548,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         },
       })
     },
-    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, channel, roster, ready, rosterIn, caughtUp, ch, code, owner, line, member]
+    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, roster, ready, rosterIn, caughtUp, ch, code, owner, line, member]
   )
 
   const discard = useCallback(

@@ -6,14 +6,14 @@ import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBac
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
-import { dmRoomOf, isAgent, type dmsOnce } from "~/live/dm"
+import { aimAt, type dmsOnce } from "~/live/dm"
 import type { Pending } from "~/live/map"
-import { BackInBox, refusal } from "~/live/refused"
+import { BackInBox, DmNotYet, refusal } from "~/live/refused"
 import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
 import type { Run } from "~/live/store"
-import type { Channel, SendExtras } from "~/model"
+import type { SendExtras } from "~/model"
 
 const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   const re = opts.replyTo ?? opts.inThread
@@ -31,7 +31,6 @@ const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
 }
 
 export interface DmFrom extends Pick<Run, "ch" | "me" | "roster" | "send" | "state"> {
-  people: Channel["people"]
   settled: boolean
   dmOnce: ReturnType<typeof dmsOnce>
 }
@@ -49,13 +48,17 @@ async function toRoom<T>({ state }: DmFrom, room: string, send: () => Promise<T>
 export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: SendExtras, plain: SendOptions, stillGoes: () => void): Promise<number> {
   const { where, text, id } = row
   const other = where.kind === "dm" ? where.with : null
-  const known = other === null ? undefined : (opts.dmRoom ?? dmRoomOf(from.state, from.me, other))
-  if (other === null || (known === undefined && isAgent(from.state, from, other))) {
+  const now = other === null ? undefined : aimAt(from.state, other)
+  const isToAgent = !!row.aim && !row.aim.person && now?.person === false && now.pk === row.aim.pk
+  const room = other === null || isToAgent ? null : (row.dmRoom ?? (await (await import("~/live/dm-room")).roomMadeFor(from, other, row.aim)))
+  if (room === null) {
     stillGoes()
     return from.send(text, plain)
   }
-  const room = known ?? (await (await import("~/live/dm-room")).roomMadeFor(from, other))
-  if (row.dmRoom !== room) changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, dmRoom: room } : p)))
+  if (row.dmRoom !== room) {
+    changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, dmRoom: room } : p)))
+    await onRecord(owner, id)
+  }
   stillGoes()
   return toRoom(from, room, () => from.send(text, inRoom(room, id, opts)))
 }
@@ -118,7 +121,7 @@ export async function overRelay(member: StoredMember, row: Pending, way: Way): P
       const words = err instanceof Error ? err.message : String(err)
       way.failed(err, words, inBox)
       if (inBox) throw new BackInBox(words)
-      change({ failed: words })
+      change({ failed: words, ...(err instanceof DmNotYet ? { waits: err.waits } : {}) })
       throw err
     }
     if (block || inBox) announce(way.refused(t("live.channel.not.sent", { why })), "error")
