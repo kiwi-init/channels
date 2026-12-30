@@ -11,12 +11,14 @@ final class Covers {
     fileprivate func menuOpened() {
         menu = true
         watch?.cancel()
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window else { return }
         watch = Task {
             var seen = false
             var clear = 0
-            while menu {
+            for tick in 0..<300 where menu && (seen || tick < 30) {
                 guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
-                switch Self.overlaid {
+                switch Self.overlaid(window) {
                 case true?:
                     seen = true
                     clear = 0
@@ -28,9 +30,8 @@ final class Covers {
         }
     }
 
-    private static var overlaid: Bool? {
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let window, let app = window.rootViewController?.view else { return nil }
+    private static func overlaid(_ window: UIWindow) -> Bool? {
+        guard let app = window.rootViewController?.view else { return nil }
         let middle = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
         return window.hitTest(middle, with: nil).map { !$0.isDescendant(of: app) }
     }
