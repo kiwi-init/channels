@@ -11,7 +11,7 @@ const flag = (name: string): string | undefined => {
 };
 
 if (process.argv.includes("--help")) {
-  console.log(`Presses every button that decides on a task while its review round changes (demo, no relay), and checks that a press
+  console.log(`Presses every button that decides on a task while its review round or landing step changes (demo, no relay), and checks that a press
 counts only for the round its own screen showed: right after a change it is refused and the next press counts, a second
 after the change it counts at once, and an open dialog keeps the round it opened with.
 
@@ -482,6 +482,24 @@ async function lateRefusal(screen: Screen, box: Box): Promise<void> {
   });
 }
 
+async function boxOverStep(screen: Screen, box: Box): Promise<void> {
+  const at = `${screen.name}, ${box.what}, a new step`;
+  await on(screen, async (page, root) => {
+    const send = button(page.locator(".task-sendback, dialog"), box.send);
+    await box.open(root, page);
+    if (box.why) await page.getByRole("textbox", { name: box.why }).fill("Not needed any more");
+    await send.waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("demo:next-step")));
+    await page.clock.runFor(SETTLE_MS * 3);
+    await send.click();
+    expect(await said(page.getByText("at the step “Write the release note”")), `${at}: an open box keeps the step it opened with, and the note names the open step`);
+    if (!(await send.isVisible())) await box.open(root, page);
+    await send.click();
+    expect(await said(send, "hidden"), `${at}: the next press closes the box`);
+    expect(await said(button(root, "Approve"), "hidden"), `${at}: it sends the new step and counts`);
+  });
+}
+
 async function undoTime(): Promise<void> {
   const at = "palette, a change while Undo is offered";
   await on(PALETTE, async (page, root) => {
@@ -513,6 +531,12 @@ try {
     ...inPanel.map((press) => direct(DETAIL, press)),
     ...boxes(fromMenu).map((box) => dialog(PANEL, box)),
     ...boxes(fromPage).map((box) => dialog(DETAIL, box)),
+    ...boxes(fromMenu)
+      .slice(1)
+      .map((box) => boxOverStep(PANEL, box)),
+    ...boxes(fromPage)
+      .slice(1)
+      .map((box) => boxOverStep(DETAIL, box)),
     ...inPanel.slice(0, 1).flatMap((press) => [away(PANEL, press), away(DETAIL, press)]),
     away(NEEDS, approve),
     away(PALETTE, { ...approve, wait: PALETTE_MS }),
