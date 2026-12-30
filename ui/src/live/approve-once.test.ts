@@ -59,7 +59,7 @@ describe.each(["accepted", "back", "dropped"] as const)("a held decision about a
   test("a spec that is closed or gone meanwhile sends nothing", async () => {
     const other = verdict === "accepted" ? "dropped" : "accepted"
     spec(read, { result: { verdict: other } })
-    await expect(judge()).rejects.toThrow(`nothing was sent. The spec was already ${other}.`)
+    await expect(judge()).rejects.toThrow(`nothing was sent. The spec was already ${other === "dropped" ? "cancelled" : other}.`)
     open({ specs: new Map() })
     await expect(judge()).rejects.toThrow("nothing was sent. #1 has no spec")
     expect(sent).toEqual([])
