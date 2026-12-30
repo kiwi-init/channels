@@ -1,4 +1,5 @@
 import { chromium } from "playwright-core";
+import { openTimed, watchScreen } from "./perf-views.ts";
 import { readSeededFrame, watchSeededFrame } from "./seeded-frame.ts";
 
 const SEQ = 7;
@@ -59,10 +60,32 @@ const CASES: Case[] = [
   { name: "never shown", body: row("", "visibility:hidden"), expect: "fails" },
 ];
 
+interface PlaceCase {
+  name: string;
+  list: string;
+  pressed: string;
+  atLeast: number;
+}
+
+const article = `<article class="msg">${TEXT}</article>`;
+const show = `document.getElementById("list").removeAttribute("data-unfinished"); document.getElementById("list").style.visibility = "";`;
+const hide = `document.getElementById("list").style.visibility = "hidden";`;
+const PLACES: PlaceCase[] = [
+  { name: "a place shown after a delay", list: "", pressed: later(`document.getElementById("list").innerHTML = ${JSON.stringify(article)};`), atLeast: SHOW_AT },
+  { name: "a place whose list is still held back", list: article, pressed: `document.getElementById("list").setAttribute("data-unfinished", ""); ${hide} ${later(show)}`, atLeast: SHOW_AT },
+  { name: "a place shown for one frame, then hidden", list: article, pressed: `requestAnimationFrame(() => requestAnimationFrame(() => { ${hide} })); ${later(show)}`, atLeast: SHOW_AT },
+];
+
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   fetch(req) {
+    const place = PLACES[Number(new URL(req.url).searchParams.get("place") ?? "-1")];
+    if (place)
+      return new Response(
+        `<!doctype html><html><body style="margin:0"><div class="v2-rail"><button id="b">Chat</button></div><div class="v2-main" id="list">${place.list}</div><script>document.getElementById("b").addEventListener("click", () => { ${place.pressed} });</script></body></html>`,
+        { headers: { "content-type": "text/html" } },
+      );
     const c = CASES[Number(new URL(req.url).searchParams.get("case"))];
     if (!c) return new Response("no such case", { status: 404 });
     return new Response(`<!doctype html><html><body style="margin:0">${c.body}<script>${c.script ?? ""}</script></body></html>`, { headers: { "content-type": "text/html" } });
@@ -108,12 +131,23 @@ try {
     console.log(`${pass ? "ok  " : "FAIL"} ${c.name}: ${saw} (expected: ${expected})`);
     if (!pass) failures.push(c.name);
   }
+  for (const [i, c] of PLACES.entries()) {
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    await watchScreen(context);
+    const page = await context.newPage();
+    await page.goto(`${server.url.origin}/?place=${i}`);
+    const { ms } = await openTimed(page, { button: "Chat", shows: ".v2-main article.msg" }, { text: TEXT, times: 1 });
+    await context.close();
+    const pass = ms >= c.atLeast;
+    console.log(`${pass ? "ok  " : "FAIL"} ${c.name}: timed at ${ms} ms (expected: at or after ${c.atLeast} ms)`);
+    if (!pass) failures.push(c.name);
+  }
 } finally {
   await browser.close();
   server.stop(true);
 }
 if (failures.length) {
-  console.error(`the reload probe ended early or wrongly in ${failures.length} case(s): ${failures.join(", ")}`);
+  console.error(`the probes ended early or wrongly in ${failures.length} case(s): ${failures.join(", ")}`);
   process.exit(1);
 }
-console.log(`the reload probe held in all ${CASES.length} cases`);
+console.log(`the probes held in all ${CASES.length + PLACES.length} cases`);

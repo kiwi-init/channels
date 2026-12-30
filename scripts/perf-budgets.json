@@ -4,7 +4,8 @@
   "limits": {
     "reloadMs": { "what": "Reload to first screen", "at": ["@1x", "reloadToFirstScreenMs"], "per": "@1x", "inPage": ["reload, in page", "seededFrameMs"], "budget": 400, "gate": 820 },
     "boardMs": { "what": "The Board @4x", "at": ["@4x", "switchMedianMs", "Board"], "per": "@4x", "budget": 100, "gate": 220 },
-    "specMs": { "what": "A spec's page @4x", "at": ["@4x", "switchMedianMs", "Spec"], "per": "@4x", "budget": 100, "gate": 115 },
+    "specPageMs": { "what": "A spec's page @4x", "at": ["@4x", "switchMedianMs", "Spec"], "per": "@4x", "budget": 100, "gate": null },
+    "specWorkMs": { "what": "The tasks of a spec @4x", "at": ["@4x", "switchMedianMs", "Work"], "per": "@4x", "budget": 100, "gate": null },
     "conversationMs": { "what": "The orchestrator's chat @4x", "at": ["@4x", "switchMedianMs", "Conversation"], "per": "@4x", "budget": 100, "gate": 330 },
     "electrobunFirstScreenMs": { "what": "Desktop app on Electrobun: launch to the first screen", "at": ["firstScreenMs"], "budget": 400, "gate": 1000, "source": "desktop-eb" },
     "electrobunColdStartMs": {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { chromium, type CDPSession } from "playwright-core";
 import { startLocalRelay } from "./local-relay.ts";
 import { harnessDist } from "./ui-harness.ts";
+import { onScreen, watchScreen } from "./perf-views.ts";
 import { chatOpen, composer, newChat, openApp, say, switchTo } from "./drive-app.ts";
 
 if (process.argv.includes("--help")) {
@@ -121,6 +122,7 @@ const round = (n: number): number => Math.round(n * 100) / 100;
 try {
   const reader = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   await reader.addInitScript(watch);
+  await watchScreen(reader);
   const a = await reader.newPage();
   let frames = 0;
   a.on("websocket", (ws) => ws.on("framereceived", () => void frames++));
@@ -190,7 +192,7 @@ try {
   const last = `profiled line ${SENDS} of ${SENDS}`;
   const from = performance.now();
   await a.reload();
-  await a.waitForFunction((want) => document.querySelector(".v2-main .feed-list")?.textContent?.includes(want), last, { timeout: 120000 });
+  await onScreen(a, ".v2-main article.msg, .v2-main .thread-doc .blk", last, 120_000);
   const feedMs = Math.round(performance.now() - from);
   await chatOpen(a);
   const docMs = Math.round(performance.now() - from);

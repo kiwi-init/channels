@@ -19,7 +19,7 @@ function run(boardMs: number, i: number, speed = 1, calibrated = true, at: Parti
     JSON.stringify({
       "@1x": { reloadToFirstScreenMs: reload.total, ...calibration("@1x") },
       "reload, in page": { seededFrameMs: reload.inPage },
-      "@4x": { switchMedianMs: { Board: boardMs, Spec: 90, Conversation: 95 }, ...calibration("@4x") },
+      "@4x": { switchMedianMs: { Board: boardMs, Spec: 90, Work: 90, Conversation: 95 }, ...calibration("@4x") },
       "typing while 10 agents post": { p95Ms: 30 },
       soak: { heapSlopeMBPerHour: 60, nodesSlopePerHour: 152000, listenersSlopePerHour: 22000 },
     }),
@@ -61,6 +61,14 @@ test("a timing without its run's calibration counts as not measured", () => {
   const r = check([run(50, 14, 1, false)]);
   expect(r.code).toBe(1);
   expect(r.out).toContain("The Board @4x: not measured");
+});
+
+test("a timing of 0 has no samples behind it, so it counts as not measured", () => {
+  const empty = run(50, 33);
+  writeFileSync(empty, readFileSync(empty, "utf8").replace('"p95Ms":30', '"p95Ms":0'));
+  const r = check([empty]);
+  expect(r.code).toBe(1);
+  expect(r.out).toContain("Typing while agents post, p95 key event: not measured");
 });
 
 test("a run whose calibration is out of range is left out of the scaled timings, and the output says why", () => {
@@ -152,7 +160,7 @@ test("every workflow step that pipes perf-check runs under pipefail, so an over-
   for (const { path, run, shell } of steps) if (run!.includes("|")) expect({ path, shell }).toEqual({ path, shell: "bash" });
 });
 
-function pairRun(side: string, i: number, ms: { board?: number; spec?: number } = {}, extra: Record<string, unknown> = {}): string {
+function pairRun(side: string, i: number, ms: { board?: number; chat?: number } = {}, extra: Record<string, unknown> = {}): string {
   const file = join(dir, `perf-pair-${i}-${side}.json`);
   writeFileSync(
     file,
@@ -161,7 +169,7 @@ function pairRun(side: string, i: number, ms: { board?: number; spec?: number } 
       app: side === "base" ? "b".repeat(40) : "h".repeat(40),
       "@1x": { reloadToFirstScreenMs: 500, calibrationMs: reference["@1x"] },
       "reload, in page": { seededFrameMs: 425 },
-      "@4x": { switchMedianMs: { Board: ms.board ?? 150, Spec: ms.spec ?? 90, Conversation: 95 }, calibrationMs: reference["@4x"] },
+      "@4x": { switchMedianMs: { Board: ms.board ?? 150, Spec: 90, Work: 90, Conversation: ms.chat ?? 95 }, calibrationMs: reference["@4x"] },
       "typing while 10 agents post": { p95Ms: 30 },
       ...extra,
     }),
@@ -169,7 +177,7 @@ function pairRun(side: string, i: number, ms: { board?: number; spec?: number } 
   return file;
 }
 
-const pair = (base: { board?: number; spec?: number }, head: { board?: number; spec?: number }, offset = 0) => [
+const pair = (base: { board?: number; chat?: number }, head: { board?: number; chat?: number }, offset = 0) => [
   ...[1, 4, 5, 8].map((i) => pairRun("base", offset + i, base)),
   ...[2, 3, 6, 7].map((i) => pairRun("head", offset + i, head)),
 ];
@@ -186,28 +194,28 @@ test("paired: slower by more than 15% but not by more than 10 ms, or by more tha
 });
 
 test("paired: a gate the base also misses doesn't fail a head that isn't a regression, and says so", () => {
-  const r = pairedCheck(pair({ spec: 250 }, { spec: 260 }, 400));
+  const r = pairedCheck(pair({ chat: 400 }, { chat: 410 }, 400));
   expect(r.code).toBe(0);
   expect(r.text).toContain("over its gate, exempt: the base is over it too");
   expect(r.text).toContain("Over a gate the base also misses (not a failure):");
 });
 
 test("paired: a head newly over a gate the base meets fails, and a regression on a red base still fails", () => {
-  const newlyRed = pairedCheck(pair({ spec: 110 }, { spec: 120 }, 500));
+  const newlyRed = pairedCheck(pair({ chat: 320 }, { chat: 335 }, 500));
   expect(newlyRed.code).toBe(1);
-  expect(newlyRed.text).toContain("over its gate 115, which the base meets (110)");
-  const worse = pairedCheck(pair({ spec: 250 }, { spec: 300 }, 600));
+  expect(newlyRed.text).toContain("over its gate 330, which the base meets (320)");
+  const worse = pairedCheck(pair({ chat: 400 }, { chat: 480 }, 600));
   expect(worse.code).toBe(1);
   expect(worse.text).toContain("| regression |");
 });
 
 test("paired: missing or failed runs can't earn the exemption", () => {
-  const files = pair({ spec: 250 }, { spec: 260 }, 700);
+  const files = pair({ chat: 400 }, { chat: 410 }, 700);
   const twoHeads = files.filter((f) => !/-70[367]-head\.json$/.test(f));
   const short = pairedCheck(twoHeads);
   expect(short.code).toBe(1);
   expect(short.text).toContain("head: 1 reports, 4 expected");
-  expect(short.text).toContain("| A spec's page @4x | 250 | not measured |");
+  expect(short.text).toContain("| The orchestrator's chat @4x | 400 | not measured |");
   expect(short.text).not.toContain("exempt: the base is over it too");
   const failed = pairedCheck(files, ["run 3 head"]);
   expect(failed.code).toBe(1);
@@ -218,8 +226,8 @@ test("paired: uncalibrated runs, mislabelled reports and one app on both sides f
   const files = pair({}, {}, 800);
   const uncalibrated = [
     ...files.slice(0, 6),
-    pairRun("head", 806, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Conversation: 95 } } }),
-    pairRun("head", 807, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Conversation: 95 } } }),
+    pairRun("head", 806, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 95 } } }),
+    pairRun("head", 807, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 95 } } }),
   ];
   expect(pairedCheck(uncalibrated).code).toBe(1);
   const mislabelled = [...files.slice(0, 7), pairRun("head", 808, {}, { control: "base" })];
@@ -228,42 +236,46 @@ test("paired: uncalibrated runs, mislabelled reports and one app on both sides f
   expect(pairedCheck(sameApp).text).toContain("base and head ran the same app commit");
 });
 
-const without = (metric: "Spec" | "Board", ms: { board?: number; spec?: number }) => {
-  const views: Record<string, number> = { Board: ms.board ?? 150, Spec: ms.spec ?? 90, Conversation: 95 };
+const without = (metric: "Conversation" | "Board", ms: { board?: number; chat?: number }) => {
+  const views: Record<string, number> = { Board: ms.board ?? 150, Spec: 90, Work: 90, Conversation: ms.chat ?? 95 };
   delete views[metric];
   return { "@4x": { switchMedianMs: views, calibrationMs: reference["@4x"] } };
 };
 
 test("paired: one missing value on either side fails that metric and names the file, never exempting it", () => {
-  const red = { spec: 250 };
+  const red = { chat: 400 };
   const headGap = [
     ...[1, 4, 5, 8].map((i) => pairRun("base", 1000 + i, red)),
-    ...[2, 3, 6].map((i) => pairRun("head", 1000 + i, { spec: 260 })),
-    pairRun("head", 1007, {}, without("Spec", { spec: 260 })),
+    ...[2, 3, 6].map((i) => pairRun("head", 1000 + i, { chat: 410 })),
+    pairRun("head", 1007, {}, without("Conversation", { chat: 410 })),
   ];
   const h = pairedCheck(headGap);
   expect(h.code).toBe(1);
-  expect(h.text).toContain("A spec's page @4x: perf-pair-1007-head.json has no usable value (the metric is missing)");
-  expect(h.text).toContain("| A spec's page @4x | 250 | not measured |");
-  expect(h.text).not.toContain("A spec's page @4x: 260, over its gate 115; the base is over it too");
-  const baseGap = [pairRun("base", 1101, {}, without("Spec", red)), ...[4, 5, 8].map((i) => pairRun("base", 1100 + i, red)), ...[2, 3, 6, 7].map((i) => pairRun("head", 1100 + i, { spec: 260 }))];
+  expect(h.text).toContain("The orchestrator's chat @4x: perf-pair-1007-head.json has no usable value (the metric is missing)");
+  expect(h.text).toContain("| The orchestrator's chat @4x | 400 | not measured |");
+  expect(h.text).not.toContain("The orchestrator's chat @4x: 410, over its gate 330; the base is over it too");
+  const baseGap = [
+    pairRun("base", 1101, {}, without("Conversation", red)),
+    ...[4, 5, 8].map((i) => pairRun("base", 1100 + i, red)),
+    ...[2, 3, 6, 7].map((i) => pairRun("head", 1100 + i, { chat: 410 })),
+  ];
   const b = pairedCheck(baseGap);
   expect(b.code).toBe(1);
-  expect(b.text).toContain("A spec's page @4x: perf-pair-1101-base.json has no usable value (the metric is missing)");
+  expect(b.text).toContain("The orchestrator's chat @4x: perf-pair-1101-base.json has no usable value (the metric is missing)");
 });
 
 test("paired: one unusable calibration on either side fails every scaled metric of that run, never exempting it", () => {
-  const red = { spec: 250 };
-  const offBounds = { "@4x": { switchMedianMs: { Board: 150, Spec: 260, Conversation: 95 }, calibrationMs: 5000 } };
-  const head = [...[1, 4, 5, 8].map((i) => pairRun("base", 1200 + i, red)), ...[2, 3, 6].map((i) => pairRun("head", 1200 + i, { spec: 260 })), pairRun("head", 1207, {}, offBounds)];
+  const red = { chat: 400 };
+  const offBounds = { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 410 }, calibrationMs: 5000 } };
+  const head = [...[1, 4, 5, 8].map((i) => pairRun("base", 1200 + i, red)), ...[2, 3, 6].map((i) => pairRun("head", 1200 + i, { chat: 410 })), pairRun("head", 1207, {}, offBounds)];
   const h = pairedCheck(head);
   expect(h.code).toBe(1);
-  expect(h.text).toContain("A spec's page @4x: perf-pair-1207-head.json has no usable value (its @4x calibration 5000 ms is outside");
+  expect(h.text).toContain("The orchestrator's chat @4x: perf-pair-1207-head.json has no usable value (its @4x calibration 5000 ms is outside");
   expect(h.text).not.toContain("exempt: the base is over it too");
   const base = [
-    pairRun("base", 1301, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 250, Conversation: 95 }, calibrationMs: 5000 } }),
+    pairRun("base", 1301, {}, { "@4x": { switchMedianMs: { Board: 150, Spec: 90, Work: 90, Conversation: 400 }, calibrationMs: 5000 } }),
     ...[4, 5, 8].map((i) => pairRun("base", 1300 + i, red)),
-    ...[2, 3, 6, 7].map((i) => pairRun("head", 1300 + i, { spec: 260 })),
+    ...[2, 3, 6, 7].map((i) => pairRun("head", 1300 + i, { chat: 410 })),
   ];
   expect(pairedCheck(base).text).toContain("perf-pair-1301-base.json has no usable value (its @4x calibration 5000 ms is outside");
 });
