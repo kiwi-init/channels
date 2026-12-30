@@ -1,4 +1,3 @@
-import type { Frozen } from "@kiwi/core/state.ts";
 import { BASE_WIRE_VERSION, baseFromWire, readableWire, toWire } from "@kiwi/core/base-wire.ts";
 import type { CachedKept, CachedRow } from "@kiwi/core/cache-row.ts";
 import { ChannelGone, type RoomsSetting, type SendOptions } from "@kiwi/core/client.ts";
@@ -8,7 +7,7 @@ import { stepReplyText } from "@kiwi/app/step-reply.ts";
 import { permissionReply } from "@kiwi/core/permission.ts";
 import { wakeList } from "@kiwi/core/phone-wake.ts";
 import { rootOf } from "@kiwi/core/room-rules.ts";
-import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor, type Task } from "@kiwi/core/state.ts";
+import { answerAddress, fold, MAIN, placeFromKey, taskId, type ChannelState, type FoldBase, type GuardFloor } from "@kiwi/core/state.ts";
 
 import type { ChannelIdentityView, FollowEvent, WireError } from "../../desktop/src/bridge.ts";
 import type { Keyring } from "../../desktop/src/keyring.ts";
@@ -16,14 +15,14 @@ import { usableBase } from "@kiwi/channel/base-plan.ts";
 import { foldRoster } from "@kiwi/channel/fold-roster.ts";
 import { hear, onlineByName, type Online } from "@kiwi/channel/online.ts";
 import { trimmed } from "@kiwi/channel/trim.ts";
-import { approveTask, sendBackTask, type OnScreen, type TaskSend } from "@kiwi/channel/task-actions.ts";
+import { approveTask, sendBackTask, type TaskSend } from "@kiwi/channel/task-actions.ts";
 import { closedDigest } from "@kiwi/channel/task-digest.ts";
 import { TEND_SAFETY_MS, tendOwned } from "@kiwi/app/approval-tend.ts";
 import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts";
 import { Showings } from "./decide.ts";
 import { askedFor, STAND_AGAIN_MS, standAsk } from "./stand.ts";
 import { isRoomKey, leadChatKey, roomKeysFor, roomOfKey, roomView, standLabel } from "./view.ts";
-import type { Connection, NeedView, Picture, RoomView, ShownView } from "./wire.ts";
+import type { CardView, Connection, NeedView, Picture, PressView, RoomView, ShownView, UnsureView } from "./wire.ts";
 
 const WINDOW = 400;
 const KEEP = 1_500;
@@ -38,12 +37,23 @@ const merged = (prev: readonly Message[], more: readonly Message[]): Message[] =
   return [...prev, ...more.filter((m) => !seen.has(m.seq))].sort((a, b) => a.seq - b.seq);
 };
 
-export class SentError extends Error {}
+const DECIDED = { approved: { what: "The approval of", not: "wasn't approved", again: "approve" }, rejected: { what: "The rejection of", not: "wasn't sent back", again: "send it back" } };
 
-async function within<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
+export class SentError extends Error {
+  constructor(
+    readonly unsure: UnsureView,
+    why?: string,
+  ) {
+    const { what, not, again } = DECIDED[unsure.verdict];
+    const id = taskId(unsure.task);
+    super(unsure.outcome === "late" ? `${what} ${id} was sent, but the channel hasn't confirmed it yet. Look at the task before you ${again} again.` : `${id} ${not}: ${why}`);
+  }
+}
+
+async function within<T>(work: Promise<T>, ms: number, late: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, fail) => {
-    timer = setTimeout(() => fail(new SentError(late)), ms);
+    timer = setTimeout(() => fail(late()), ms);
   });
   try {
     return await Promise.race([work, limit]);
@@ -345,24 +355,24 @@ export class Room {
     return this.keyring.call(this.code, "send", body, state ? { ...opts, wake: wakeList(state, this.me, opts) } : opts);
   }
 
-  front(on: boolean): void {
-    this.showings.front(on, Date.now());
+  card(card: CardView): void {
+    this.showings.card(card);
   }
 
-  async approve(id: number, shown: ShownView | null): Promise<number> {
-    const { state, task, on } = this.deciding(id, shown);
+  async approve(id: number, press: PressView): Promise<number> {
+    const { state, task, on } = this.deciding(id, press);
     const digest = closedDigest(state, this.messages, task, { by: this.me });
     const { seq, outcome } = await this.decide(approveTask(task, on));
     outcome
       .then((refused) => (refused === null ? this.post(digest) : null))
       .catch((e: unknown) => this.hooks.log(`${taskId(id)} is approved, but its summary didn't go out: ${e instanceof Error ? e.message : String(e)}`));
-    return this.confirmed(id, on, seq, outcome, { late: "The approval of", refused: "wasn't approved", again: "approve again" });
+    return this.confirmed(id, press.on, seq, outcome, "approved");
   }
 
-  async sendBack(id: number, why: string, shown: ShownView | null): Promise<number> {
-    const { task, on } = this.deciding(id, shown);
+  async sendBack(id: number, why: string, press: PressView): Promise<number> {
+    const { task, on } = this.deciding(id, press);
     const { seq, outcome } = await this.decide(sendBackTask(task, why, on));
-    return this.confirmed(id, on, seq, outcome, { late: "The rejection of", refused: "wasn't sent back", again: "send it back again" });
+    return this.confirmed(id, press.on, seq, outcome, "rejected");
   }
 
   async allow(id: string, allow: boolean): Promise<number> {
@@ -430,14 +440,12 @@ export class Room {
     }
   }
 
-  private deciding(id: number, shown: ShownView | null): { state: ChannelState; task: Frozen<Task>; on: OnScreen | undefined } {
+  private deciding(id: number, press: PressView) {
     const { state } = this;
     if (!state) throw new Error("this channel hasn't loaded yet");
     const task = state.tasks.get(id);
-    if (!task && state.numbered !== null) throw this.showings.gone(id);
-    const on = task && this.showings.check(state, task, shown, Date.now());
-    if (!task || task.state !== "review") throw new Error(`${taskId(id)} isn't waiting for a review any more`);
-    return { state, task, on };
+    if (!task) throw this.showings.gone(id);
+    return { state, task, on: this.showings.check(state, task, press) };
   }
 
   private async decide(decision: TaskSend): Promise<{ seq: number; outcome: Promise<string | null> }> {
@@ -445,11 +453,12 @@ export class Room {
     return { seq, outcome: this.outcome(seq) };
   }
 
-  private async confirmed(id: number, on: OnScreen | undefined, seq: number, outcome: Promise<string | null>, said: { late: string; refused: string; again: string }): Promise<number> {
-    const late = `${said.late} ${taskId(id)} was sent, but the channel hasn't confirmed it yet. Look at the task before you ${said.again}.`;
-    const refused = await within(outcome, this.hooks.confirmMs ?? CONFIRM_MS, late);
+  private async confirmed(task: number, on: ShownView, seq: number, outcome: Promise<string | null>, verdict: UnsureView["verdict"]): Promise<number> {
+    const refused = await within(outcome, this.hooks.confirmMs ?? CONFIRM_MS, () => new SentError({ task, verdict, outcome: "late" }));
     if (refused === null) return seq;
-    throw (this.state && this.showings.refusal(this.state, id, on)) ?? new SentError(`${taskId(id)} ${said.refused}: ${refused}`);
+    const e = (this.state && this.showings.refusal(this.state, task, on)) ?? new SentError({ task, verdict, outcome: "refused" }, refused);
+    this.hooks.log(e.message);
+    throw e;
   }
 
   private post({ body, opts }: TaskSend): Promise<number> {
@@ -600,28 +609,24 @@ export class Room {
     this.state = fold(this.messages, roster, now, this.rooms, this.guard, this.base);
     this.settle(this.state);
     const keyOf = new Map(admitted.filter((m) => m.active).map((m) => [m.name, m.pk]));
-    const view = roomView({
-      code: this.code,
-      title: this.title,
-      icon: this.icon,
-      me: this.me,
-      isOwner: this.isOwner,
-      connection: this.connection,
-      gone: this.gone,
-      error: this.error,
-      head: this.head,
-      whole: this.since === 0,
-      messages: this.messages,
-      state: this.state,
-      online: onlineByName(this.heard, keyOf, now),
-      place: this.place,
-      needs: this.hooks.needs?.(this.state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
-    });
-    this.showings.drew(
-      this.state,
-      view.reviews.map((r) => r.task),
-      now,
+    this.hooks.emit(
+      roomView({
+        code: this.code,
+        title: this.title,
+        icon: this.icon,
+        me: this.me,
+        isOwner: this.isOwner,
+        connection: this.connection,
+        gone: this.gone,
+        error: this.error,
+        head: this.head,
+        whole: this.since === 0,
+        messages: this.messages,
+        state: this.state,
+        online: onlineByName(this.heard, keyOf, now),
+        place: this.place,
+        needs: this.hooks.needs?.(this.state, this.messages, this.me, this.isOwner, this.requests, admitted, now) ?? [],
+      }),
     );
-    this.hooks.emit(view);
   }
 }

@@ -96,12 +96,14 @@ import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Outgoing
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
+import com.kiwiinit.channels.model.shownWords
 import com.kiwiinit.channels.model.taskLabel
 import com.kiwiinit.channels.theme.Tone
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
@@ -168,8 +170,10 @@ fun Dock(
         value = TextFieldValue(kept.text, TextRange(kept.text.length))
         attached = kept.attached
         error = null
-        onDispose { model.keep(Draft(value.text, attached), spot) }
+        setSendBack(kept.sendingBack)
+        onDispose { model.keep(Draft(value.text, attached, choosing), spot) }
     }
+    val watched = sendingBack?.let { watched(model, spot.code, it.task, "dock", it.on) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         scope.launch {
@@ -214,6 +218,7 @@ fun Dock(
             view.buzz(Buzz.Tap)
             return
         }
+        val press = watched?.press()
         sending = true
         error = null
         view.buzz(Buzz.Tap)
@@ -225,9 +230,16 @@ fun Dock(
         scope.launch {
             try {
                 var body = text
-                if (review != null) {
-                    model.sendBack(from.code, review.task, text, review.on)
-                    setSendBack(null)
+                if (review != null && press != null) {
+                    withContext(NonCancellable) {
+                        model.sendBack(from.code, review.task, text, press)
+                        model.keep(model.draft(from).without(text), from)
+                    }
+                    if (current == from) {
+                        setSendBack(null)
+                        val left = Draft(value.text).without(text).text
+                        value = TextFieldValue(left, TextRange(left.length))
+                    }
                     body = ""
                 } else if (ask != null) {
                     model.answer(from.code, ask.seq, text)
@@ -240,13 +252,17 @@ fun Dock(
                     if (value.text.trim() == text) value = TextFieldValue("")
                     attached = emptyList()
                     clearReply()
-                } else {
+                } else if (review == null) {
                     model.keep(Draft(), from)
                 }
             } catch (e: EngineException) {
                 error = if (e is SentException || e is ChangedException) e.message else say(R.string.not_sent, e.message.orEmpty())
                 val still = choosing
-                if (e is ChangedException && still != null && still.task == e.changed.task) setSendBack(still.copy(on = e.changed.shown))
+                val now = (e as? ChangedException)?.changed?.shown
+                if (now != null && still != null && still.task == review?.task) {
+                    val owner = model.rooms[from.code]?.reviews?.firstOrNull { it.task == still.task }?.owner
+                    setSendBack(still.copy(on = now, owner = owner))
+                }
                 view.buzz(Buzz.Fail)
             }
             sending = false
@@ -259,7 +275,13 @@ fun Dock(
         }
         if (mentionable.isNotEmpty()) Mentions(mentionable) { complete(it) }
         if (sendingBack != null) {
-            Bar(Icons.AutoMirrored.Filled.Reply, tone.decide, stringResource(R.string.send_back_task, taskLabel(sendingBack.task)), sendingBack.title) { setSendBack(null) }
+            Bar(
+                Icons.AutoMirrored.Filled.Reply,
+                tone.decide,
+                stringResource(R.string.send_back_task, taskLabel(sendingBack.task)),
+                sendingBack.title,
+                under = { Text(shownWords(words(), room, sendingBack) ?: taskLabel(sendingBack.task), style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = watched?.shows ?: Modifier) },
+            ) { setSendBack(null) }
         } else if (answering != null) {
             Bar(Icons.Filled.PanTool, tone.decide, room.display(answering.from), answering.plain, clearAnswer)
         } else if (replyTo != null) {
@@ -315,7 +337,7 @@ fun Dock(
                         FilledIconButton(
                             onClick = { send() },
                             enabled = canSend,
-                            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp),
+                            modifier = Modifier.padding(end = 6.dp, bottom = 6.dp).size(36.dp).then(watched?.finger ?: Modifier),
                             colors = IconButtonDefaults.filledIconButtonColors(),
                         ) {
                             if (sending) {
@@ -351,7 +373,7 @@ private fun Mentions(members: List<MemberView>, pick: (String) -> Unit) {
 }
 
 @Composable
-private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, who: String, body: String, cancel: () -> Unit) {
+private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, who: String, body: String, under: @Composable () -> Unit = {}, cancel: () -> Unit) {
     val tone = Tone.current
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 14.dp),
@@ -359,17 +381,19 @@ private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Col
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$who: ") }
-                append(body.oneLine())
-            },
-            style = MaterialTheme.typography.labelLarge,
-            color = tone.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append("$who: ") }
+                    append(body.oneLine())
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = tone.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            under()
+        }
         IconButton(onClick = cancel) { Icon(Icons.Filled.Cancel, contentDescription = stringResource(R.string.cancel), tint = tone.ink3) }
     }
 }

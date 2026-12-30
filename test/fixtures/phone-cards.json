@@ -1,0 +1,11 @@
+[
+  { "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "op": "card", "card": "thread", "round": 1, "visible": true },
+  { "op": "approve", "card": "thread", "round": 1, "news": "round" },
+  { "op": "card", "card": "thread", "round": 1, "visible": false },
+  { "op": "card", "card": "thread", "round": 2, "visible": true },
+  { "op": "approve", "card": "thread", "round": 2, "news": null }
+]

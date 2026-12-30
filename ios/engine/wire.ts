@@ -44,8 +44,9 @@ export type Ask =
   | { op: "answer"; code: string; seq: number; text: string }
   | { op: "answerStep"; code: string; seq: number; reply: StepReply }
   | { op: "react"; code: string; seq: number; emoji: string | null }
-  | { op: "approve"; code: string; task: number; on: ShownView | null }
-  | { op: "sendBack"; code: string; task: number; why: string; on: ShownView | null }
+  | ({ op: "card"; code: string } & CardView)
+  | { op: "approve"; code: string; task: number; press: PressView }
+  | { op: "sendBack"; code: string; task: number; why: string; press: PressView }
   | { op: "allow"; code: string; id: string; allow: boolean }
   | { op: "letIn"; code: string; id: string }
   | { op: "turnAway"; code: string; id: string }
@@ -67,7 +68,7 @@ export interface Picture {
   data: string;
 }
 
-export type Reply = { ok: true; value: unknown } | { ok: false; error: string; sent: boolean; changed?: ChangedView };
+export type Reply = { ok: true; value: unknown } | { ok: false; error: string; sent: boolean; changed?: ChangedView; unsure?: UnsureView };
 
 export type Fetched = { id: number; status: number; body: string } | { id: number; error: string };
 
@@ -163,12 +164,30 @@ export interface AskView {
 }
 
 export interface ShownView {
-  seen: number;
+  seen: number | null;
   round?: number;
   at?: string;
 }
 
-export type NewsView = { kind: "new" } | { kind: "owner"; name: string | null } | { kind: "round"; round: number; at: string | null } | { kind: "noRound" };
+export interface CardView {
+  card: string;
+  task: number;
+  on: ShownView;
+  visible: boolean;
+  at: number;
+}
+
+export interface PressView {
+  card: string;
+  on: ShownView;
+  at: number;
+}
+
+export type NewsView =
+  | { kind: "new"; name: string | null; round: number | null; at: string | null }
+  | { kind: "owner"; name: string | null }
+  | { kind: "round"; round: number; at: string | null }
+  | { kind: "noRound" };
 
 export interface ChangedView {
   task: number;
@@ -177,13 +196,19 @@ export interface ChangedView {
   shown: ShownView | null;
 }
 
+export interface UnsureView {
+  task: number;
+  verdict: "approved" | "rejected";
+  outcome: "late" | "refused";
+}
+
 export interface ReviewView {
   task: number;
   title: string;
   by: string | null;
   owner: string | null;
   at: number;
-  on: ShownView | null;
+  on: ShownView;
 }
 
 export type NeedView =

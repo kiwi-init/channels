@@ -114,7 +114,11 @@
     <string name="send_failed">送信できませんでした · 再試行</string>
     <string name="changed_unsent">何も送信されていません。</string>
     <string name="changed_refused">送信されましたが、チャンネルに拒否されました。</string>
-    <string name="changed_new">%1$s はここに表示されたばかりです。</string>
+    <string name="changed_new">%1$s はここに表示されたばかりです: %2$s。</string>
+    <string name="approval_late">%1$s の承認は送信されましたが、チャンネルはまだ確認していません。もう一度承認する前にタスクを確認してください。</string>
+    <string name="approval_refused">チャンネルが %1$s の承認を拒否しました。タスクを確認してください。</string>
+    <string name="rejection_late">%1$s の差し戻しは送信されましたが、チャンネルはまだ確認していません。もう一度差し戻す前にタスクを確認してください。</string>
+    <string name="rejection_refused">チャンネルが %1$s の差し戻しを拒否しました。タスクを確認してください。</string>
     <string name="changed_owner">%1$s は割り当てが変わり、現在の担当は %2$s です。</string>
     <string name="changed_round">%1$s は現在、%3$s のラウンド %2$d です。</string>
     <string name="changed_no_round">%1$s には現在、開いているレビューがありません。</string>

@@ -31,6 +31,17 @@ struct Draft {
     var attached: [Attached] = []
 
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty }
+
+    func without(_ sent: String) -> Draft {
+        let start = text.drop(while: \.isWhitespace)
+        let left = start.hasPrefix(sent) ? String(start.dropFirst(sent.count).drop(while: \.isWhitespace)) : text
+        return Draft(text: left, attached: attached)
+    }
+}
+
+struct Reason {
+    var text: String
+    var on: ShownView
 }
 
 @MainActor
@@ -63,6 +74,9 @@ final class AppModel {
     var seen: [String: Int] = UserDefaults.standard.dictionary(forKey: "seen") as? [String: Int] ?? [:]
     var placeSeen: [String: Int] = UserDefaults.standard.dictionary(forKey: "placeSeen") as? [String: Int] ?? [:]
     var drafts: [String: Draft] = [:]
+    var sendingBack: [Spot: ReviewView] = [:]
+    var reasons: [String: Reason] = [:]
+    let covers = Covers()
     var feeds: [String: Feed] = [:]
     var pending: [String: [Pending]] = [:]
     var sentAs: [String: [Int: UUID]] = [:]
@@ -470,12 +484,23 @@ final class AppModel {
         try await engine.ask(["op": "answerStep", "code": code, "seq": seq, "reply": reply])
     }
 
-    func approve(_ code: String, task: Int, on: ShownView?) async throws {
-        try await engine.ask(["op": "approve", "code": code, "task": task, "on": on?.asked ?? NSNull()])
+    func card(_ card: WatchedCard, visible: Bool) {
+        let request: [String: Any] = ["op": "card", "code": card.code, "card": card.card, "task": card.task, "on": card.on.asked, "visible": visible, "at": PressView.now]
+        Task {
+            do {
+                try await engine.ask(request)
+            } catch {
+                Trouble.note("card", error)
+            }
+        }
     }
 
-    func sendBack(_ code: String, task: Int, why: String, on: ShownView?) async throws {
-        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why, "on": on?.asked ?? NSNull()])
+    func approve(_ code: String, task: Int, press: PressView) async throws {
+        try await engine.ask(["op": "approve", "code": code, "task": task, "press": press.asked])
+    }
+
+    func sendBack(_ code: String, task: Int, why: String, press: PressView) async throws {
+        try await engine.ask(["op": "sendBack", "code": code, "task": task, "why": why, "press": press.asked])
     }
 
     func allow(_ code: String, id: String, allow: Bool) async throws {
@@ -664,6 +689,8 @@ final class AppModel {
         rooms = [:]
         feeds = [:]
         drafts = [:]
+        sendingBack = [:]
+        reasons = [:]
         pending = [:]
         sentAs = [:]
         path = []

@@ -124,6 +124,7 @@ struct Conversation: View {
                 .scrollTargetLayout()
                 .padding(.horizontal, 12)
             }
+            .framesCards()
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -688,7 +689,9 @@ struct ReviewCard: View {
     @State private var approving = false
     @State private var failed: String?
 
-    private var shown: String? { review.shown(room) }
+    @State private var finger = Finger()
+
+    private var card: WatchedCard { review.card("thread", room) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -698,10 +701,8 @@ struct ReviewCard: View {
                 .padding(.bottom, 4)
             (Text(taskLabel(review.task)).foregroundStyle(Tone.ink3) + Text(" \(review.title)").foregroundStyle(Tone.ink))
                 .type(.body)
-                .padding(.bottom, shown == nil ? 10 : 2)
-            if let shown {
-                Text(shown).type(.meta).foregroundStyle(Tone.ink3).padding(.bottom, 10)
-            }
+                .padding(.bottom, 2)
+            Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(card).padding(.bottom, 10)
             Rectangle().fill(Tone.line).frame(height: 0.5)
             Button(action: approve) {
                 HStack(spacing: 10) {
@@ -715,6 +716,7 @@ struct ReviewCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .finger(finger, on: card)
             .disabled(approving)
             Rectangle().fill(Tone.line).frame(height: 0.5).padding(.leading, 32)
             Button(action: back) {
@@ -747,12 +749,13 @@ struct ReviewCard: View {
 
     private func approve() {
         guard !approving else { return }
+        let press = finger.lift(card.press)
         approving = true
         failed = nil
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         Task {
             do {
-                try await model.approve(room.code, task: review.task, on: review.on)
+                try await model.approve(room.code, task: review.task, press: press)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             } catch EngineError.changed(let changed) {
                 failed = changed.words
@@ -931,7 +934,7 @@ struct Picture: View {
                 failed = true
             }
         }
-        .fullScreenCover(item: $shown) { s in Viewer(image: s.image) }
+        .fullScreenCover(item: $shown) { s in Viewer(image: s.image).covering() }
     }
 }
 

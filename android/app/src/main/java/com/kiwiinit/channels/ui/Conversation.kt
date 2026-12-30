@@ -790,7 +790,8 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val unsent = stringResource(R.string.send_failed)
-    val shown = shownWords(words(), room, review)
+    val shown = shownWords(words(), room, review) ?: taskLabel(review.task)
+    val watched = watched(model, room.code, review.task, "thread", review.on)
     var approving by remember(review.task) { mutableStateOf(false) }
     var failed by remember(review.task) { mutableStateOf<String?>(null) }
     Column(
@@ -813,18 +814,19 @@ private fun ReviewCard(model: AppModel, room: RoomView, review: ReviewView, back
             },
             style = MaterialTheme.typography.bodyLarge,
             color = tone.onThem,
-            modifier = Modifier.padding(bottom = if (shown == null) 10.dp else 2.dp),
+            modifier = Modifier.padding(bottom = 2.dp),
         )
-        if (shown != null) Text(shown, style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = Modifier.padding(bottom = 10.dp))
+        Text(shown, style = MaterialTheme.typography.labelMedium, color = tone.ink3, modifier = Modifier.padding(bottom = 10.dp).then(watched.shows))
         HorizontalDivider(color = tone.line)
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = !approving) {
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).then(watched.finger).clickable(enabled = !approving) {
+                val press = watched.press()
                 approving = true
                 failed = null
                 view.buzz(Buzz.Tap)
                 scope.launch {
                     try {
-                        model.approve(room.code, review.task, review.on)
+                        model.approve(room.code, review.task, press)
                         view.buzz(Buzz.Done)
                     } catch (e: EngineException) {
                         failed = if (e is SentException || e is ChangedException) e.message else unsent

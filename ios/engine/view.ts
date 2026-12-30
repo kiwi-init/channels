@@ -14,7 +14,8 @@ import { knownHarness, monoHarness } from "@kiwi/app/harness.ts";
 import { named, namedMarkdown } from "@kiwi/app/mentions.ts";
 import { lastPreview } from "@kiwi/app/preview.ts";
 import { preview } from "../../ui/src/chat/preview.ts";
-import { onScreen, reviewsFor } from "@kiwi/channel/task-actions.ts";
+import { reviewsFor } from "@kiwi/channel/task-actions.ts";
+import { shownOf } from "./decide.ts";
 import { hiddenBy, standBoard, standsIn, standView, type StandScope } from "./stand.ts";
 import type { AskView, Connection, IconView, MemberView, MessageView, NeedView, PlaceView, ReviewView, RoomView, TaskView } from "./wire.ts";
 
@@ -325,7 +326,7 @@ export function roomView(r: RoomInput): RoomView {
     by: t.owner ?? t.workedBy.at(-1) ?? null,
     owner: t.owner ?? null,
     at: openRound(t)?.ts ?? t.updatedAt,
-    on: onScreen(state.numbered, t) ?? null,
+    on: shownOf(state, t),
   }));
 
   return {

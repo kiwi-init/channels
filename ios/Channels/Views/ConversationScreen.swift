@@ -7,7 +7,6 @@ struct ConversationScreen: View {
     @State private var spot: Spot
     @State private var replyTo: MessageView?
     @State private var answering: AskView?
-    @State private var sendingBack: ReviewView?
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = Follow()
     @State private var visible = false
@@ -18,6 +17,11 @@ struct ConversationScreen: View {
 
     init(start: Spot) {
         _spot = State(initialValue: start)
+    }
+
+    private var sendingBack: ReviewView? {
+        get { model.sendingBack[spot] }
+        nonmutating set { model.sendingBack[spot] = newValue }
     }
 
     var body: some View {
@@ -56,6 +60,7 @@ struct ConversationScreen: View {
                         StandPage(room: room, stand: stand, waiting: needs(room, at: wide).count + asks(room, at: wide).count + reviews(room, at: wide).count) { target in
                             land(target)
                         }
+                        .covering()
                         .modifier(ZoomIn(zoom: zoom))
                         .allowsHitTesting(zoom.zoomed)
                         .accessibilityAction(.escape) { zoom.set(false, still: still) }
@@ -71,7 +76,7 @@ struct ConversationScreen: View {
                 }
                 .bar(.bottom) {
                     if !zoom.zoomed && (talks(room) || answering != nil || sendingBack != nil) {
-                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: $answering, sendingBack: $sendingBack, typing: $typing)
+                        Dock(room: room, spot: spot, replyTo: $replyTo, answering: $answering, typing: $typing)
                             .modifier(ZoomAway(zoom: zoom))
                     }
                 }
@@ -82,7 +87,6 @@ struct ConversationScreen: View {
                             guard next != spot else { return }
                             replyTo = nil
                             answering = nil
-                            sendingBack = nil
                             withAnimation(Motion.ease) { spot = next }
                         } answer: { ask in
                             replyTo = nil

@@ -114,7 +114,11 @@
     <string name="send_failed">发送失败 · 重试</string>
     <string name="changed_unsent">没有发送任何内容。</string>
     <string name="changed_refused">已发送，但被频道拒绝。</string>
-    <string name="changed_new">%1$s 刚刚出现在这里。</string>
+    <string name="changed_new">%1$s 刚刚出现在这里：%2$s。</string>
+    <string name="approval_late">%1$s 的批准已发送，但频道尚未确认。再次批准前请查看任务。</string>
+    <string name="approval_refused">频道拒绝了 %1$s 的批准。请查看任务。</string>
+    <string name="rejection_late">%1$s 的退回已发送，但频道尚未确认。再次退回前请查看任务。</string>
+    <string name="rejection_refused">频道拒绝了 %1$s 的退回。请查看任务。</string>
     <string name="changed_owner">%1$s 已重新分配，现在由 %2$s 负责。</string>
     <string name="changed_round">%1$s 现在是第 %2$d 轮，提交 %3$s。</string>
     <string name="changed_no_round">%1$s 现在没有进行中的审核。</string>

@@ -63,24 +63,14 @@ struct NeedsScreen: View {
                     }
                 }
                 ForEach(room.reviews) { review in
-                    NavigationLink {
-                        ReviewDetail(review: review, room: room, open: open)
-                    } label: {
-                        NeedsRow(face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at, shown: review.shown(room))
-                    }
-                    .bare()
-                    .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task, on: review.on) } }
-                            .tint(.green)
-                    }
-                    .contextMenu {
-                        Button("Approve", systemImage: "checkmark") { quick { try await model.approve(room.code, task: review.task, on: review.on) } }
-                        Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
+                    ReviewLine(review: review, room: room, open: open) { press in
+                        quick { try await model.approve(room.code, task: review.task, press: press) }
                     }
                 }
             }
         }
         .listStyle(.plain)
+        .framesCards()
         .scrollContentBackground(.hidden)
         .background(Tone.canvas)
         .overlay {
@@ -117,12 +107,46 @@ extension View {
     }
 }
 
+private struct ReviewLine: View {
+    let review: ReviewView
+    let room: RoomView
+    let open: (Spot) -> Void
+    let approve: (PressView) -> Void
+    @State private var finger = Finger()
+
+    private var card: WatchedCard { review.card("needs", room) }
+
+    var body: some View {
+        NavigationLink {
+            ReviewDetail(review: review, room: room, open: open)
+        } label: {
+            NeedsRow(face: review.by, room: room, kind: spoken("Review \(taskLabel(review.task))"), text: review.title, at: review.at, card: card, shown: review.shown(room))
+                .finger(finger, on: card)
+        }
+        .bare()
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button("Approve", systemImage: "checkmark", action: press)
+                .tint(.green)
+        }
+        .contextMenu {
+            Button("Approve", systemImage: "checkmark", action: press)
+            Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
+        }
+    }
+
+    private func press() {
+        let now = card.press
+        approve(PressView(card: now.card, on: finger.lift(now).on, at: now.at))
+    }
+}
+
 private struct NeedsRow: View {
     let face: String?
     let room: RoomView
     let kind: String
     let text: String
     let at: Double
+    var card: WatchedCard? = nil
     var shown: String? = nil
 
     var body: some View {
@@ -142,8 +166,8 @@ private struct NeedsRow: View {
                         .fixedSize()
                 }
                 Text(text).type(.ui).foregroundStyle(Tone.ink).lineLimit(3)
-                if let shown {
-                    Text(shown).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2)
+                if let card, let shown {
+                    Text(shown).type(.meta).foregroundStyle(Tone.ink3).lineLimit(2).watched(card)
                 }
             }
         }
@@ -323,32 +347,42 @@ private struct ReviewDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var doing = Doing()
-    @State private var why = ""
-    @State private var started: ShownView?
-    @State private var told: ShownView?
+    @State private var finger = Finger()
+
+    private var card: WatchedCard { review.card("detail", room) }
+    private var key: String { "\(room.code)/\(review.task)" }
+    private var reason: Reason? { model.reasons[key] }
+    private var why: Binding<String> {
+        Binding(
+            get: { model.reasons[key]?.text ?? "" },
+            set: { text in model.reasons[key] = text.isEmpty ? nil : Reason(text: text, on: model.reasons[key]?.on ?? review.on) })
+    }
 
     var body: some View {
         Form {
             Section {
                 Text(review.title).type(.body, .semibold)
-                if let shown = review.shown(room) {
-                    Text(shown).type(.meta).foregroundStyle(Tone.ink3)
-                }
+                Text(review.shown(room)).type(.meta).foregroundStyle(Tone.ink3).watched(card)
             } header: {
                 Text([taskLabel(review.task), review.by.map { spoken("by \(room.display($0))") }].compactMap { $0 }.joined(separator: " · "))
             }
             Section {
                 Button("Approve") {
-                    act($doing, dismiss) { try await decide { try await model.approve(room.code, task: review.task, on: told ?? review.on) } }
+                    let press = finger.lift(card.press)
+                    act($doing, dismiss) { try await model.approve(room.code, task: review.task, press: press) }
                 }
+                .finger(finger, on: card)
                 .disabled(doing.busy)
             }
             Section {
-                TextField("What needs to change", text: $why, axis: .vertical)
+                TextField("What needs to change", text: why, axis: .vertical)
                 Button("Send Back", role: .destructive) {
-                    act($doing, dismiss) { try await decide { try await model.sendBack(room.code, task: review.task, why: why, on: told ?? started) } }
+                    guard let reason else { return }
+                    let down = finger.lift(card.press)
+                    act($doing, dismiss) { try await sendBack(reason, PressView(card: down.card, on: reason.on, at: down.at)) }
                 }
-                .disabled(doing.busy || why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .finger(finger, on: card)
+                .disabled(doing.busy || why.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: {
                 Text("Send back")
             } footer: {
@@ -358,17 +392,17 @@ private struct ReviewDetail: View {
                 Button("Open \(taskLabel(review.task))") { open(Spot(code: room.code, place: "task:\(review.task)")) }
             }
         }
+        .framesCards()
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: why.isEmpty) { _, empty in started = empty ? nil : review.on }
-        .onChange(of: review.on) { _, now in if told != now { told = nil } }
     }
 
-    private func decide(_ go: () async throws -> Void) async throws {
+    private func sendBack(_ reason: Reason, _ press: PressView) async throws {
         do {
-            try await go()
+            try await model.sendBack(room.code, task: review.task, why: reason.text, press: press)
+            model.reasons[key] = nil
         } catch EngineError.changed(let changed) {
-            told = changed.shown
+            if let shown = changed.shown { model.reasons[key]?.on = shown }
             throw EngineError.changed(changed)
         }
     }

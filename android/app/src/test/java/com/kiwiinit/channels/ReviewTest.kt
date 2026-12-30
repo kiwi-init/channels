@@ -1,9 +1,13 @@
 package com.kiwiinit.channels
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasSetTextAction
@@ -12,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kiwiinit.channels.engine.ChangedException
@@ -26,10 +31,17 @@ import com.kiwiinit.channels.model.Words
 import com.kiwiinit.channels.model.changedWords
 import com.kiwiinit.channels.theme.ChannelsTheme
 import com.kiwiinit.channels.ui.ConversationScreen
+import com.kiwiinit.channels.ui.Guarded
 import com.kiwiinit.channels.ui.NeedsList
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -100,12 +112,12 @@ class ReviewTest {
         show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
         compose.onNodeWithText("Android Builder · round 1 at aaaaaaaaa").assertExists()
         press("review-round-thread")
-        assertEquals(listOf(shown(1, "a")), asked.filter { "on" in it }.map { it["on"] })
+        assertEquals(listOf(shown(1, "a")), pressed(asked))
     }
 
     @Test
     fun aChangedReviewSaysWhatChangedInTheThread() {
-        val model = numbered { throw changed() }
+        val model = numbered { if ("press" in it) throw changed() }
         show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
         press("review-changed-thread")
         compose.onNodeWithText(CHANGED).assertExists()
@@ -117,7 +129,7 @@ class ReviewTest {
         val asked = mutableListOf<JsonObject>()
         val model = numbered {
             asked += it
-            if (asked.size == 1) throw changed()
+            if ("press" in it && pressed(asked).size == 1) throw changed()
         }
         show { NeedsList(model) {} }
         compose.onNodeWithText("Send back").performClick()
@@ -130,7 +142,75 @@ class ReviewTest {
         compose.onRoot().captureRoboImage("build/screens/review-changed-needs.png")
         compose.onNodeWithContentDescription("Send back").performClick()
         compose.waitForIdle()
-        assertEquals(listOf(shown(1, "a"), shown(2, "b")), asked.map { it["on"] })
+        assertEquals(listOf(shown(1, "a"), shown(2, "b")), pressed(asked))
+    }
+
+    @Test
+    fun whatTheCardReportsIsWhatTheRuleIsCheckedWith() {
+        val asked = mutableListOf<JsonObject>()
+        lateinit var model: AppModel
+        model = numbered {
+            asked += it
+            if ("press" in it && pressed(asked).size == 1) {
+                model.rooms[DEV] = model.rooms.getValue(DEV).let { room -> room.copy(reviews = room.reviews.map { r -> r.copy(on = ShownView(90, 2, "b".repeat(40))) }) }
+                throw changed()
+            }
+        }
+        val locked = mutableStateOf(false)
+        val away = mutableStateOf(false)
+        show {
+            Guarded(locked.value, unlock = {}) {
+                Box(Modifier.offset(y = if (away.value) 5000.dp else 0.dp)) { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
+            }
+        }
+        flip(locked)
+        flip(away)
+        compose.onNodeWithText("Approve").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Approve").performClick()
+        compose.waitForIdle()
+        val steps = Json.parseToJsonElement(File("../../test/fixtures/phone-cards.json").readText()).jsonArray.map { it.jsonObject }
+        assertEquals(steps.map { step(it, it["round"]) }, asked.filter { it.text("op") in setOf("card", "approve") }.take(steps.size).map { step(it, (it["press"]?.jsonObject ?: it)["on"]?.jsonObject?.get("round")) })
+    }
+
+    @Test
+    fun aWindowOverTheAppTakesTheCardOffTheScreen() {
+        val asked = mutableListOf<JsonObject>()
+        val model = numbered { asked += it }
+        show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
+        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(false) }
+        compose.waitForIdle()
+        assertEquals(listOf("true", "false"), asked.mapNotNull { it.text("visible") })
+        compose.runOnUiThread { compose.activity.window.decorView.dispatchWindowFocusChanged(true) }
+        compose.waitForIdle()
+        assertEquals(listOf("true", "false", "true"), asked.mapNotNull { it.text("visible") })
+    }
+
+    @Test
+    fun aReasonStaysWithItsReviewWhileTheListIsAway() {
+        val model = numbered {}
+        val away = mutableStateOf(false)
+        show { if (!away.value) NeedsList(model) {} }
+        compose.onNodeWithText("Send back").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("add a test")
+        flip(away)
+        compose.onNodeWithText("add a test").assertExists()
+    }
+
+    private fun flip(state: MutableState<Boolean>) {
+        state.value = true
+        compose.waitForIdle()
+        state.value = false
+        compose.waitForIdle()
+    }
+
+    private fun pressed(asked: List<JsonObject>) = asked.mapNotNull { it["press"]?.jsonObject?.get("on") }
+
+    private fun JsonObject.text(key: String): String? = this[key]?.jsonPrimitive?.content
+
+    private fun step(request: JsonObject, round: JsonElement?): List<String?> {
+        val press = request["press"]?.jsonObject ?: request
+        return listOf(request.text("op"), press.text("card"), round?.jsonPrimitive?.content, request.text("visible"))
     }
 
     private fun shown(round: Int, commit: String): JsonObject = buildJsonObject {

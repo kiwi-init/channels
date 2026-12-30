@@ -133,17 +133,45 @@ struct AskView: Codable, Sendable, Hashable, Identifiable {
 }
 
 struct ShownView: Codable, Sendable, Hashable {
-    let seen: Int
-    let round: Int?
-    let at: String?
+    var seen: Int? = nil
+    var round: Int? = nil
+    var at: String? = nil
 
     var words: String? { round.map { spoken("round \($0) at \(commitWords(at))") } }
 
     var asked: [String: Any] {
-        var fields: [String: Any] = ["seen": seen]
+        var fields: [String: Any] = ["seen": seen ?? NSNull()]
         fields["round"] = round
         fields["at"] = at
         return fields
+    }
+}
+
+struct PressView: Sendable, Equatable {
+    let card: String
+    let on: ShownView
+    let at: Int
+
+    static var now: Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
+
+    var asked: [String: Any] { ["card": card, "on": on.asked, "at": at] }
+}
+
+struct UnsureView: Codable, Sendable, Hashable {
+    let task: Int
+    let verdict: String
+    let outcome: String
+
+    var words: String {
+        let id = taskLabel(task)
+        if verdict == "approved" {
+            return outcome == "late"
+                ? spoken("The approval of \(id) was sent, but the channel hasn't confirmed it yet. Look at the task before you approve again.")
+                : spoken("The channel refused the approval of \(id). Look at the task.")
+        }
+        return outcome == "late"
+            ? spoken("The rejection of \(id) was sent, but the channel hasn't confirmed it yet. Look at the task before you send it back again.")
+            : spoken("The channel refused the rejection of \(id). Look at the task.")
     }
 }
 
@@ -154,7 +182,10 @@ struct NewsView: Codable, Sendable, Hashable {
     let at: String?
 
     func words(_ task: String) -> String {
-        if kind == "new" { return spoken("\(task) has only just appeared here.") }
+        if kind == "new" {
+            let words = [name ?? spoken("nobody"), ShownView(round: round, at: at).words].compactMap { $0 }.joined(separator: " · ")
+            return spoken("\(task) has only just appeared here: \(words).")
+        }
         if kind == "owner" { return spoken("\(task) was reassigned and is now with \(name ?? spoken("nobody")).") }
         if let round { return spoken("\(task) is now in round \(round) at \(commitWords(at)).") }
         return spoken("\(task) has no open review now.")
@@ -184,15 +215,18 @@ struct ReviewView: Codable, Sendable, Hashable, Identifiable {
     let by: String?
     let at: Double
     var owner: String? = nil
-    var on: ShownView? = nil
+    var on = ShownView()
 
     var id: Int { task }
     var date: Date { Date(timeIntervalSince1970: at / 1000) }
 
-    func shown(_ room: RoomView) -> String? {
-        guard let on else { return nil }
+    func shown(_ room: RoomView) -> String {
         let words = [owner.map { room.display($0) }, on.words].compactMap { $0 }
-        return words.isEmpty ? nil : words.joined(separator: " · ")
+        return words.isEmpty ? taskLabel(task) : words.joined(separator: " · ")
+    }
+
+    func card(_ name: String, _ room: RoomView) -> WatchedCard {
+        WatchedCard(code: room.code, card: name, task: task, on: on)
     }
 }
 

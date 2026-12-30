@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.LruCache
@@ -18,6 +19,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.kiwiinit.channels.R
+import com.kiwiinit.channels.engine.ChangedException
 import com.kiwiinit.channels.engine.Connection
 import com.kiwiinit.channels.engine.Engine
 import com.kiwiinit.channels.engine.EngineException
@@ -25,7 +28,9 @@ import com.kiwiinit.channels.engine.EnrollDigits
 import com.kiwiinit.channels.engine.EnrollPerson
 import com.kiwiinit.channels.engine.EnrollStart
 import com.kiwiinit.channels.engine.MessageView
+import com.kiwiinit.channels.engine.PressView
 import com.kiwiinit.channels.engine.Push
+import com.kiwiinit.channels.engine.ReviewView
 import com.kiwiinit.channels.engine.RoomView
 import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.engine.StepOutcome
@@ -34,6 +39,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -57,7 +63,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import com.kiwiinit.channels.R
 
 sealed interface Phase {
     data object Starting : Phase
@@ -89,9 +94,15 @@ enum class Buzz { Tap, Warn, Fail, Done }
 
 class Attached(val id: String, val image: ImageBitmap, val data: ByteArray, val mime: String)
 
-data class Draft(val text: String = "", val attached: List<Attached> = emptyList()) {
+data class Draft(val text: String = "", val attached: List<Attached> = emptyList(), val sendingBack: ReviewView? = null) {
     val isEmpty: Boolean get() = text.isBlank() && attached.isEmpty()
+
+    fun without(sent: String): Draft = copy(text = text.trimStart().let { if (it.startsWith(sent)) it.drop(sent.length).trimStart() else text }, sendingBack = null)
 }
+
+data class Reason(val text: String, val on: ShownView)
+
+fun reasonKey(code: String, task: Int): String = "$code/$task"
 
 class Outgoing(val name: String, val mime: String, val data: String)
 
@@ -140,6 +151,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     val placeSeen = mutableStateMapOf<String, Int>().apply { putAll(counts("placeSeen")) }
     private val heldUnread = mutableStateListOf<String>().apply { addAll(names("heldUnread")) }
     val drafts = mutableStateMapOf<String, Draft>()
+    val reasons = mutableStateMapOf<String, Reason>()
     val feeds = mutableStateMapOf<String, Feed>()
     val pending = mutableStateMapOf<String, List<Pending>>()
     val sentAs = mutableStateMapOf<String, Map<Int, String>>()
@@ -456,28 +468,61 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         )
     }
 
-    suspend fun approve(code: String, task: Int, on: ShownView?) {
+    fun card(code: String, card: String, task: Int, on: ShownView, visible: Boolean) {
+        val request = buildJsonObject {
+            put("op", "card")
+            put("code", code)
+            put("card", card)
+            put("task", task)
+            put("on", wire.encodeToJsonElement(on))
+            put("visible", visible)
+            put("at", SystemClock.uptimeMillis())
+        }
+        scope.launch {
+            try {
+                ask(request)
+            } catch (e: EngineException) {
+                // An engine that missed what a card showed asks the person to look once more.
+            }
+        }
+    }
+
+    suspend fun approve(code: String, task: Int, press: PressView) {
         ask(
             buildJsonObject {
                 put("op", "approve")
                 put("code", code)
                 put("task", task)
-                put("on", wire.encodeToJsonElement(on))
+                put("press", wire.encodeToJsonElement(press))
             },
         )
     }
 
-    suspend fun sendBack(code: String, task: Int, why: String, on: ShownView?) {
+    suspend fun sendBack(code: String, task: Int, why: String, press: PressView) {
         ask(
             buildJsonObject {
                 put("op", "sendBack")
                 put("code", code)
                 put("task", task)
                 put("why", why)
-                put("on", wire.encodeToJsonElement(on))
+                put("press", wire.encodeToJsonElement(press))
             },
         )
     }
+
+    suspend fun sendReason(code: String, review: ReviewView, press: PressView) =
+        withContext(NonCancellable) {
+            val key = reasonKey(code, review.task)
+            val reason = reasons[key] ?: return@withContext
+            try {
+                sendBack(code, review.task, reason.text.trim(), press)
+                reasons.remove(key)
+            } catch (e: ChangedException) {
+                val shown = e.changed.shown
+                if (shown != null) reasons[key]?.let { reasons[key] = it.copy(on = shown) }
+                throw e
+            }
+        }
 
     suspend fun allow(code: String, id: String, allow: Boolean) {
         ask(
@@ -636,6 +681,7 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
         rooms.clear()
         feeds.clear()
         drafts.clear()
+        reasons.clear()
         pending.clear()
         sentAs.clear()
         visited.clear()

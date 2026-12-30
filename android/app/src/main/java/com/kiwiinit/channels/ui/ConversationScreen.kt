@@ -121,7 +121,6 @@ fun ConversationScreen(
         previous = spot
         replyTo = null
         answering = null
-        sendingBack = null
         toLead = !next.general
         spot = next
     }

@@ -133,6 +133,75 @@ final class DemoTests: XCTestCase {
         XCTAssertFalse(app.staticTexts[Self.changed].exists, "and the old news is gone")
     }
 
+    @MainActor
+    func testWhatTheCardReportsIsWhatTheRuleIsCheckedWith() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let app = try reviewThatMoves(log)
+        let steps = try fixture()
+        XCTAssertTrue(reports(log, 1), "the card is on the screen")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(reports(log, 2), "another app is in front")
+        app.activate()
+        XCTAssertTrue(reports(log, 3), "back in the app")
+        app.buttons["titlePill"].tap()
+        XCTAssertTrue(reports(log, 4), "a sheet covers the card")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(reports(log, 5), "the sheet is gone")
+        let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Approve'")).firstMatch
+        approve.tap()
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the card says what changed")
+        XCTAssertTrue(reports(log, 8), "the card shows the new round")
+        approve.tap()
+        XCTAssertTrue(reports(log, 9), "the next press")
+        XCTAssertEqual(try Array(reported(log).prefix(9)), steps)
+    }
+
+    @MainActor
+    func testACardScrolledAwayIsNotOnTheScreen() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let app = try reviewThatMoves(log, ["-demoLong", "YES"])
+        XCTAssertTrue(reports(log, 1), "the card is on the screen")
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(reports(log, 2), "scrolled away")
+        XCTAssertEqual(try reported(log).last, "card thread 1 hidden")
+        app.buttons["Jump to the latest"].tap()
+        XCTAssertTrue(reports(log, 3), "back at the end")
+        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+    }
+
+    @MainActor
+    private func reports(_ log: URL, _ count: Int) -> Bool {
+        let end = Date.now.addingTimeInterval(10)
+        while Date.now < end {
+            if let steps = try? reported(log), steps.count >= count { return true }
+            RunLoop.current.run(until: Date.now.addingTimeInterval(0.1))
+        }
+        return false
+    }
+
+    private func reported(_ log: URL) throws -> [String] {
+        try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { line in
+            let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] ?? [:]
+            let press = request["press"] as? [String: Any]
+            let from = press ?? request
+            let on = from["on"] as? [String: Any]
+            return step(request["op"], from["card"], on?["round"], request["visible"])
+        }
+    }
+
+    private func fixture() throws -> [String] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../test/fixtures/phone-cards.json")
+        let steps = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]] ?? []
+        return steps.map { step($0["op"], $0["card"], $0["round"], $0["visible"]) }
+    }
+
+    private func step(_ op: Any?, _ card: Any?, _ round: Any?, _ visible: Any?) -> String {
+        [op as? String, card as? String, (round as? Int).map(String.init), (visible as? Bool).map { $0 ? "shown" : "hidden" }].compactMap { $0 }.joined(separator: " ")
+    }
+
     private static let changed = "Nothing was sent. T14 is now in round 2 at bbbbbbbbb. Check it and press again."
 
     @MainActor
@@ -141,9 +210,11 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
-    private func reviewThatMoves() throws -> XCUIApplication {
+    private func reviewThatMoves(_ log: URL? = nil, _ more: [String] = []) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-reviewMoves", "YES", "-lockOff", "YES", "-language", "system", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchArguments += more
+        if let log { app.launchArguments += ["-cardLog", log.path] }
         app.launch()
         let general = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'general'")).firstMatch
         XCTAssertTrue(general.waitForExistence(timeout: 15))

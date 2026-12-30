@@ -1,29 +1,38 @@
-import { onScreen, sameOnScreen, type OnScreen } from "@kiwi/channel/task-actions.ts";
+import { onScreen, roundOf, type OnScreen } from "@kiwi/channel/task-actions.ts";
 import { taskId, type ChannelState, type Frozen, type Task } from "@kiwi/core/state.ts";
 
-import type { ChangedView, NewsView, ShownView } from "./wire.ts";
+import type { CardView, ChangedView, NewsView, PressView, ShownView } from "./wire.ts";
 
 const SETTLE_MS = 1_000;
 
-function newsOf(state: ChannelState, task: Frozen<Task>, now: OnScreen, on: OnScreen | null): NewsView[] {
-  if (!on) return [{ kind: "new" }];
-  const owner = task.owner ? (state.members.get(task.owner)?.display ?? task.owner) : null;
-  const sameRound = now.round === on.round && now.at === on.at;
-  const reviewing = task.state === "review";
-  return [
-    ...(now.seen === on.seen ? [] : [{ kind: "owner" as const, name: owner }]),
-    ...(reviewing && sameRound ? [] : [reviewing && now.round !== undefined ? { kind: "round" as const, round: now.round, at: now.at ?? null } : { kind: "noRound" as const }]),
-  ];
+export function shownOf(state: ChannelState, task: Frozen<Task>): ShownView {
+  return onScreen(state.numbered, task) ?? { seen: null, ...roundOf(task) };
 }
+
+const covers = (on: ShownView | undefined, now: ShownView): boolean => on !== undefined && (now.seen === null || now.seen === on.seen) && now.round === on.round && now.at === on.at;
+
+function newsOf(state: ChannelState, task: Frozen<Task>, now: ShownView, on: ShownView | undefined): NewsView[] {
+  const owner = task.owner ? (state.members.get(task.owner)?.display ?? task.owner) : null;
+  const open = task.state === "review" && now.round !== undefined ? { round: now.round, at: now.at ?? null } : null;
+  const moved = now.seen !== null && typeof on?.seen === "number" && now.seen !== on.seen;
+  const sameRound = on && now.round === on.round && now.at === on.at;
+  const news: NewsView[] = [];
+  if (moved) news.push({ kind: "owner", name: owner });
+  if (!open) news.push({ kind: "noRound" });
+  else if (on && !sameRound) news.push({ kind: "round", ...open });
+  return news.length ? news : [{ kind: "new", name: owner, ...(open ?? { round: null, at: null }) }];
+}
+
+const roundWords = (n: { round: number | null; at: string | null }): string => (n.round === null ? "" : `round ${n.round} at ${n.at ?? "no commit"}`);
 
 const inEnglish = (id: string, news: NewsView): string => {
   switch (news.kind) {
     case "new":
-      return `${id} has only just appeared here.`;
+      return `${id} has only just appeared here: ${[news.name ?? "nobody", roundWords(news)].filter(Boolean).join(", ")}.`;
     case "owner":
       return `${id} was reassigned and is now with ${news.name ?? "nobody"}.`;
     case "round":
-      return `${id} is now in round ${news.round} at ${news.at ?? "no commit"}.`;
+      return `${id} is now in ${roundWords(news)}.`;
     case "noRound":
       return `${id} has no open review now.`;
     default:
@@ -39,61 +48,52 @@ export class ChangedError extends Error {
 }
 
 interface Showing {
-  now: OnScreen;
+  task: number;
+  on: ShownView;
   since: number;
-  settled: OnScreen | null;
 }
 
 export class Showings {
-  private readonly tasks = new Map<number, Showing>();
-  private inFront = false;
+  private readonly cards = new Map<string, Showing>();
+  private readonly read = new Map<number, ShownView>();
 
   constructor(private readonly settleMs = SETTLE_MS) {}
 
-  front(on: boolean, at: number): void {
-    if (on === this.inFront) return;
-    for (const [id, was] of this.tasks) this.tasks.set(id, { now: was.now, since: at, settled: this.settledAt(was, at) });
-    this.inFront = on;
+  card({ card, task, on, visible, at }: CardView): void {
+    const key = `${card}/${task}`;
+    const was = this.cards.get(key);
+    if (was) this.settle(was, at);
+    if (!visible) this.cards.delete(key);
+    else if (!was || !covers(was.on, on) || !covers(on, was.on)) this.cards.set(key, { task, on, since: at });
   }
 
-  drew(state: ChannelState, tasks: readonly number[], at: number): void {
-    for (const id of this.tasks.keys()) if (!tasks.includes(id)) this.tasks.delete(id);
-    for (const id of tasks) {
-      const task = state.tasks.get(id);
-      const now = task && onScreen(state.numbered, task);
-      const was = this.tasks.get(id);
-      if (!now) this.tasks.delete(id);
-      else if (!was) this.tasks.set(id, { now, since: at, settled: null });
-      else if (!sameOnScreen(now, was.now)) this.tasks.set(id, { now, since: at, settled: this.settledAt(was, at) });
-    }
-  }
-
-  check(state: ChannelState, task: Frozen<Task>, on: ShownView | null, at: number): OnScreen | undefined {
-    const now = onScreen(state.numbered, task);
-    if (!now) return on ?? undefined;
-    const showing = this.tasks.get(task.id);
-    const settled = showing ? this.settledAt(showing, at) : now;
-    const pressed = on && sameOnScreen(now, on) ? settled : on;
-    if (task.state === "review" && pressed && sameOnScreen(now, pressed)) return now;
-    throw this.changed(state, task, now, pressed, false);
+  check(state: ChannelState, task: Frozen<Task>, press: PressView): OnScreen | undefined {
+    const now = shownOf(state, task);
+    const key = `${press.card}/${task.id}`;
+    const card = this.cards.get(key);
+    if (card) this.settle(card, press.at);
+    else this.cards.set(key, { task: task.id, on: press.on, since: press.at });
+    const pressed = covers(press.on, now);
+    const read = this.read.get(task.id);
+    if (task.state === "review" && pressed && (now.seen === null || covers(read, now))) return onScreen(state.numbered, task);
+    throw this.changed(state, task, now, pressed ? read : press.on, false);
   }
 
   gone(id: number): ChangedError {
     return new ChangedError({ task: id, sent: false, news: [{ kind: "noRound" }], shown: null });
   }
 
-  refusal(state: ChannelState, id: number, on: OnScreen | undefined): ChangedError | null {
+  refusal(state: ChannelState, id: number, on: ShownView): ChangedError | null {
     const task = state.tasks.get(id);
-    const now = task && onScreen(state.numbered, task);
-    return now && !(on && task.state === "review" && sameOnScreen(now, on)) ? this.changed(state, task, now, on ?? null, true) : null;
+    const now = task && shownOf(state, task);
+    return now && !(task.state === "review" && covers(on, now)) ? this.changed(state, task, now, on, true) : null;
   }
 
-  private changed(state: ChannelState, task: Frozen<Task>, now: OnScreen, on: OnScreen | null, sent: boolean): ChangedError {
-    if (this.tasks.has(task.id)) this.tasks.set(task.id, { now, since: 0, settled: now });
+  private changed(state: ChannelState, task: Frozen<Task>, now: ShownView, on: ShownView | undefined, sent: boolean): ChangedError {
     return new ChangedError({ task: task.id, sent, news: newsOf(state, task, now, on), shown: task.state === "review" ? now : null });
   }
 
-  private settledAt(showing: Showing, at: number): OnScreen | null {
-    return this.inFront && at - showing.since >= this.settleMs ? showing.now : showing.settled;
+  private settle({ task, on, since }: Showing, at: number): void {
+    if (at - since >= this.settleMs) this.read.set(task, on);
   }
 }

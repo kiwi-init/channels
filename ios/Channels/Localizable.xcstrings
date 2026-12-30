@@ -158,34 +158,6 @@
         }
       }
     },
-    "%@ has only just appeared here." : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ はここに表示されたばかりです。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@이(가) 방금 여기에 나타났습니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ acabou de aparecer aqui."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 刚刚出现在这里。"
-          }
-        }
-      }
-    },
     "%@ is now in round %lld at %@." : {
       "localizations" : {
         "en" : {
@@ -7197,6 +7169,146 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "· %lld 个正在工作"
+          }
+        }
+      }
+    },
+    "%@ has only just appeared here: %@." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ はここに表示されたばかりです: %2$@。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@이(가) 방금 여기에 나타났습니다: %2$@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ acabou de aparecer aqui: %2$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 刚刚出现在这里：%2$@。"
+          }
+        }
+      }
+    },
+    "The approval of %@ was sent, but the channel hasn't confirmed it yet. Look at the task before you approve again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の承認は送信されましたが、チャンネルはまだ確認していません。もう一度承認する前にタスクを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 승인을 보냈지만 채널이 아직 확인하지 않았습니다. 다시 승인하기 전에 작업을 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A aprovação de %@ foi enviada, mas o canal ainda não confirmou. Veja a tarefa antes de aprovar de novo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的批准已发送，但频道尚未确认。再次批准前请查看任务。"
+          }
+        }
+      }
+    },
+    "The channel refused the approval of %@. Look at the task." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャンネルが %@ の承認を拒否しました。タスクを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채널이 %@ 승인을 거부했습니다. 작업을 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O canal recusou a aprovação de %@. Veja a tarefa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "频道拒绝了 %@ 的批准。请查看任务。"
+          }
+        }
+      }
+    },
+    "The rejection of %@ was sent, but the channel hasn't confirmed it yet. Look at the task before you send it back again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の差し戻しは送信されましたが、チャンネルはまだ確認していません。もう一度差し戻す前にタスクを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 반려를 보냈지만 채널이 아직 확인하지 않았습니다. 다시 반려하기 전에 작업을 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A devolução de %@ foi enviada, mas o canal ainda não confirmou. Veja a tarefa antes de devolver de novo."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的退回已发送，但频道尚未确认。再次退回前请查看任务。"
+          }
+        }
+      }
+    },
+    "The channel refused the rejection of %@. Look at the task." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャンネルが %@ の差し戻しを拒否しました。タスクを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채널이 %@ 반려를 거부했습니다. 작업을 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O canal recusou a devolução de %@. Veja a tarefa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "频道拒绝了 %@ 的退回。请查看任务。"
           }
         }
       }

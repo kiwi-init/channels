@@ -88,6 +88,9 @@ final class Engine: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let changed = reply["changed"] {
                 throw EngineError.changed(try decoder.decode(ChangedView.self, from: JSONSerialization.data(withJSONObject: changed)))
             }
+            if let unsure = reply["unsure"] {
+                throw EngineError.sent(try decoder.decode(UnsureView.self, from: JSONSerialization.data(withJSONObject: unsure)).words)
+            }
             let why = reply["error"] as? String ?? spoken("Something went wrong.")
             throw reply["sent"] as? Bool == true ? EngineError.sent(why) : EngineError.refused(why)
         }

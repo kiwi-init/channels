@@ -114,7 +114,11 @@
     <string name="send_failed">Couldn\'t send · Try again</string>
     <string name="changed_unsent">Nothing was sent.</string>
     <string name="changed_refused">It was sent, but the channel refused it.</string>
-    <string name="changed_new">%1$s has only just appeared here.</string>
+    <string name="changed_new">%1$s has only just appeared here: %2$s.</string>
+    <string name="approval_late">The approval of %1$s was sent, but the channel hasn\'t confirmed it yet. Look at the task before you approve again.</string>
+    <string name="approval_refused">The channel refused the approval of %1$s. Look at the task.</string>
+    <string name="rejection_late">The rejection of %1$s was sent, but the channel hasn\'t confirmed it yet. Look at the task before you send it back again.</string>
+    <string name="rejection_refused">The channel refused the rejection of %1$s. Look at the task.</string>
     <string name="changed_owner">%1$s was reassigned and is now with %2$s.</string>
     <string name="changed_round">%1$s is now in round %2$d at %3$s.</string>
     <string name="changed_no_round">%1$s has no open review now.</string>

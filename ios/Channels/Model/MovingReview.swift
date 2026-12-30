@@ -20,17 +20,31 @@
             }
             show([review()])
             engine.standIn = { request in
-                guard let op = request["op"] as? String, op == "approve" || op == "sendBack" else { throw EngineError.refused(Demo.refusal) }
+                guard let op = request["op"] as? String, ["card", "approve", "sendBack"].contains(op) else { throw EngineError.refused(Demo.refusal) }
+                note(request)
+                if op == "card" { return Data("null".utf8) }
                 if now == before {
                     now = after
                     show([review()])
                 }
-                guard let on = request["on"] as? [String: Any], NSDictionary(dictionary: on).isEqual(to: now.asked) else {
+                guard let on = (request["press"] as? [String: Any])?["on"] as? [String: Any], NSDictionary(dictionary: on).isEqual(to: now.asked) else {
                     let news = NewsView(kind: "round", name: nil, round: now.round, at: now.at)
                     throw EngineError.changed(ChangedView(task: task, sent: false, news: [news], shown: now))
                 }
                 show([])
                 return Data("null".utf8)
+            }
+        }
+
+        private static func note(_ request: [String: Any]) {
+            guard let path = UserDefaults.standard.string(forKey: "cardLog") else { return }
+            do {
+                let line = try JSONSerialization.data(withJSONObject: request) + Data("\n".utf8)
+                let url = URL(fileURLWithPath: path)
+                let before = FileManager.default.fileExists(atPath: path) ? try Data(contentsOf: url) : Data()
+                try (before + line).write(to: url)
+            } catch {
+                Trouble.note("cardLog", error)
             }
         }
     }
