@@ -546,10 +546,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         byItself: !!extras.byItself,
         blockBack: !!again,
         send: (stillGoes) => {
-          const { replyId } = opts
-          if (replyId === undefined) return inTurn(() => sendRow(dmFrom, owner, next, opts, plain, stillGoes))
+          const { replyId, replyFrom } = opts
+          if (replyId === undefined || replyFrom === undefined) return inTurn(() => sendRow(dmFrom, owner, next, opts, plain, stillGoes))
           const options = (view: LiveView, found: SendExtras) => ({ ...sendOptions(view.from.state, view.messages, me, where, body, { ...found, id }), ...imgs })
-          return sendReply(landing, { owner, row: next, opts: { ...opts, replyId }, options, inTurn, stillGoes })
+          return sendReply(landing, { owner, row: next, opts: { ...opts, replyId, replyFrom }, options, inTurn, stillGoes })
         },
         refused: (words) => words,
         failed: (err, why, inBox) => {

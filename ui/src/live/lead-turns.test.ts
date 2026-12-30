@@ -67,6 +67,21 @@ describe("a message and its answer show once", () => {
     expect(out.find((m) => m.from === "maya")!.at).toBe(100)
   })
 
+  test("a reply that names only an ID two authors share shows no parent, and an answer still shows its question", () => {
+    const reply = turn("b", 40, { payload: { id: "b", from: "jow", body: "ask b", reIds: ["a"] } })
+    const parentOf = (rows: Message[], words: string) => rows.find((m) => m.seq === rows.find((x) => wordsRaw(x.text) === words)!.inThread)
+    const alone = withTurns([], [], [turn("a", 20), reply], who)
+    expect(wordsRaw(parentOf(alone, "ask b")!.text)).toBe("ask a")
+    const asked = turn("a", 20, answered("a", 30))
+    for (const shared of [
+      withTurns([row(1, "maya", 10)], [wire(1, "maya", "a")], [asked, reply], who),
+      withTurns([], [], [asked, turn("c", 25, { session: "answered", reply: { id: "a", body: "answer c", at: 35, answers: ["c"], copy: { state: "waiting" } } }), reply], who),
+    ]) {
+      expect(parentOf(shared, "ask b")).toBeUndefined()
+      expect(wordsRaw(parentOf(shared, "answer a")!.text)).toBe("ask a")
+    }
+  })
+
   test("times never run backwards when others wrote during an outage", () => {
     const rows = [row(1, "maya", 100), row(2, "jow", 5_000)]
     const out = withTurns(rows, [wire(1, "maya", "m1"), wire(2, "jow", "a")], [turn("a", 20, { copy: { state: "published", seq: 2 } })], who)

@@ -65,26 +65,22 @@ const copiesIn = (turns: readonly LeadTurn[] | null, lead: string | undefined): 
     ...(x.reply && lead !== undefined ? [{ id: x.reply.id, from: lead, at: x.reply.at, copy: x.reply.copy, isGone: x.reply.copy.state === "none" }] : []),
   ])
 
-export function aimedById(id: string, by: string | undefined, { messages, turns, lead }: Seen): { at: Aimed; source: Copied | undefined } {
-  const copies = copiesIn(turns, lead)
-  const from = by ?? copies.find((x) => x.id === id)?.from
-  if (from === undefined) return { at: { id }, source: undefined }
-  const target = { id, from }
-  const source = copies.find((x) => isSame(x, target))
+export function aimedById(target: Named, { messages, turns, lead }: Seen): { at: Aimed; source: Copied | undefined } {
+  const source = copiesIn(turns, lead).find((x) => isSame(x, target))
   const seq = messages.find((m) => isSame(m, target))?.seq ?? (source?.copy.state === "published" ? source.copy.seq : undefined)
-  return { at: seq === undefined ? target : { seq, from }, source }
+  return { at: seq === undefined ? target : { seq, from: target.from }, source }
 }
 
 function aimedAt(seq: number, by: string | undefined, seen: Seen): Aimed {
   if (seq > 0) return { seq, ...(by === undefined ? {} : { from: by }) }
   const local = locals.get(-seq)
-  return local ? aimedById(local.id, by ?? local.from, seen).at : {}
+  return local ? aimedById({ id: local.id, from: by ?? local.from }, seen).at : {}
 }
 
 export function aimed(opts: SendExtras, seen: Seen): SendExtras {
   const { replyTo, replyId, replyFrom, inThread, ...others } = opts
   const rest = inThread === undefined || inThread < 0 ? others : { ...others, inThread }
-  const at = replyTo !== undefined ? aimedAt(replyTo, replyFrom, seen) : replyId !== undefined ? aimedById(replyId, replyFrom, seen).at : {}
+  const at = replyTo !== undefined ? aimedAt(replyTo, replyFrom, seen) : replyId !== undefined && replyFrom !== undefined ? aimedById({ id: replyId, from: replyFrom }, seen).at : {}
   return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }), ...(at.from === undefined ? {} : { replyFrom: at.from }) }
 }
 
@@ -132,6 +128,8 @@ export function withTurns(
   const saidAt = new Map(copies.map((x) => [nameOf(x), x.at]))
   const landed = new Map<string, number>()
   const early = new Map<number, number>()
+  const authors = new Map<string, Set<string>>(copies.map((x) => [x.id, new Set()]))
+  for (const x of [...copies, ...messages]) authors.get(x.id)?.add(x.from)
   for (const m of messages) {
     const said = saidAt.get(nameOf(m))
     if (said === undefined) continue
@@ -141,9 +139,10 @@ export function withTurns(
   const head = messages.at(-1)?.seq ?? 0
   const absent = (of: Named, copy: TurnCopy): boolean => !landed.has(nameOf(of)) && !(copy.state === "published" && copy.seq <= head)
   const here = new Map<number, Message>()
-  const root = (id: string | undefined): { inThread?: number } => {
-    const of = copies.find((x) => x.id === id)
-    if (!of) return {}
+  const root = (id: string, by?: string): { inThread?: number } => {
+    const [from, another] = by === undefined ? (authors.get(id) ?? []) : [by]
+    if (from === undefined || another !== undefined) return {}
+    const of = { id, from }
     const seq = landed.get(nameOf(of)) ?? (here.has(localSeq(of)) ? localSeq(of) : undefined)
     return seq === undefined ? {} : { inThread: seq }
   }
@@ -152,6 +151,7 @@ export function withTurns(
     if (x.session !== "withdrawn" && absent(mine, x.copy)) {
       const images = picturesOf(x.id)
       const re = x.payload.re?.[0]
+      const reId = x.payload.reIds?.[0]
       const seq = localSeq(mine)
       here.set(seq, {
         seq,
@@ -160,7 +160,7 @@ export function withTurns(
         text: wrote(x.payload.body),
         where: { kind: "room", room: "general" },
         local: { id: x.id, copy: copyOf(x.copy), mine: true, ...(x.session === "waiting" ? { held: true as const } : {}), ...(x.session === "failed" ? { unheard: x.why ?? "" } : {}) },
-        ...(re === undefined ? root(x.payload.reIds?.[0]) : { inThread: re }),
+        ...(re !== undefined ? { inThread: re } : reId !== undefined ? root(reId) : {}),
         ...(images.length ? { images: images.map((i) => ({ url: `data:${i.mime};base64,${i.data}`, width: 0, height: 0, alt: i.name })) } : {}),
       })
     }
@@ -175,7 +175,7 @@ export function withTurns(
       text: wrote(reply.body),
       where: { kind: "room", room: "general" },
       local: { id: reply.id, copy: copyOf(reply.copy) },
-      ...root(reply.answers[0] ?? x.id),
+      ...root(reply.answers[0] ?? x.id, x.payload.from),
     })
   }
   let last = 0

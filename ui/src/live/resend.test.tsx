@@ -240,6 +240,20 @@ test("after a restart, a reply that waits for its target holds up nobody, and go
   expect(wired.at(-1)).toMatchObject({ re: [5], to: ["atlas"], cid: "the-reply", imgs: [{ name: "a.png" }] })
 })
 
+test.each([{ state: "published", seq: 8 }, { state: "waiting" }] as const)("a reply saved without the author of its target goes out at once and without a target, %j (#3669)", async (copy) => {
+  turnsNow = [{ ...taken("same-id"), copy }]
+  kept.set(ROWS, JSON.stringify({ [`${me}\nold`]: { key: 1, where: general, text: "thanks", at: NOW - 2_000, id: "old", replyId: "same-id" } }))
+  await restoreUnsent(null, storage)
+  expect(unsentIn(me)).toMatchObject([{ text: "thanks", replyId: "same-id" }])
+  const ch = await opened()
+  const posted: SendOptions[] = []
+  await ch.live(async (body, opts) => (posted.push(opts), ch.land(body, opts)))
+  await ch.pass(3_000)
+  expect(posted).toMatchObject([{ cid: "old" }])
+  expect(posted[0]).not.toHaveProperty("re")
+  expect(posted[0]).not.toHaveProperty("to")
+})
+
 describe("a message cut short by a quit, reopened late (#3659)", () => {
   const cut = async (ago: number) => {
     kept.set(ROWS, JSON.stringify({ [`${me}\na`]: { key: 1, where: general, text: "ship it", at: NOW - ago, id: "a" } }))

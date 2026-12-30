@@ -21,7 +21,7 @@ export interface LiveView extends Seen {
 interface Reply {
   owner: Owner
   row: Pending
-  opts: SendExtras & { replyId: string }
+  opts: SendExtras & { replyId: string; replyFrom: string }
   options: (view: LiveView, opts: SendExtras) => SendOptions
   inTurn: (run: () => Promise<number>) => Promise<number>
   stillGoes: () => void
@@ -52,7 +52,7 @@ export class Landing {
     return this.view
   }
 
-  async target(id: string, from: string | undefined, slow: () => void): Promise<Aimed> {
+  async target(message: { id: string; from: string }, slow: () => void): Promise<Aimed> {
     this.now()
     const since = Date.now()
     return new Promise((resolve, reject) => {
@@ -62,7 +62,7 @@ export class Landing {
       }
       const look = () => {
         const view = this.now()
-        const { at, source } = aimedById(id, from, view)
+        const { at, source } = aimedById(message, view)
         const wait = source?.isGone ? 0 : source || view.turns === null ? LANDS_MS : UNKNOWN_MS
         if (at.seq === undefined && Date.now() - since < wait) return
         over()
@@ -83,7 +83,7 @@ export class Landing {
 export async function sendReply(landing: Landing, { owner, row, opts, options, inTurn, stillGoes }: Reply): Promise<number> {
   const { replyId, replyFrom, ...rest } = opts
   const slow = () => void changeUnsent(owner, (list) => list.map((p) => (p.id === row.id && p.failed === undefined ? { ...p, awaits: true as const } : p)))
-  const at = await landing.target(replyId, replyFrom, slow)
+  const at = await landing.target({ id: replyId, from: replyFrom }, slow)
   const found: SendExtras = at.seq === undefined ? rest : { ...rest, replyTo: at.seq, ...(at.from === undefined ? {} : { replyFrom: at.from }) }
   return inTurn(async () => {
     const view = landing.now()

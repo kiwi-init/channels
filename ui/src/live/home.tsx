@@ -118,13 +118,13 @@ const HomeMember = memo(function HomeMember({ member }: { member: StoredMember }
         byItself: false,
         blockBack: false,
         send: (stillGoes) => {
-          const { replyId } = opts
-          if (replyId === undefined) return sendRow(dmFrom, owner, row, opts, plain, stillGoes)
+          const { replyId, replyFrom } = opts
+          if (replyId === undefined || replyFrom === undefined) return sendRow(dmFrom, owner, row, opts, plain, stillGoes)
           const options = (view: LiveView, found: SendExtras) => ({
             ...sendOptions(view.from.state, view.messages, me, where, body, { ...found, id }),
             ...(found.images?.length ? { imgs: found.images } : {}),
           })
-          return sendReply(landing, { owner, row, opts: { ...opts, replyId }, options, inTurn: (run) => run(), stillGoes })
+          return sendReply(landing, { owner, row, opts: { ...opts, replyId, replyFrom }, options, inTurn: (run) => run(), stillGoes })
         },
         refused: (words) => t("live.home.refused", { title, text: words }),
         failed: (_err, why) => announce(t("live.home.not.sent", { title, why }), "error"),
