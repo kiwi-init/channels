@@ -866,6 +866,34 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                 )));
             }
         }
+        let me = s.me().to_string();
+        let thread = choose_thread(
+            &view.state,
+            &me,
+            &ThreadAsk {
+                task: opts.task,
+                main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
+                room: opts.room.as_deref(),
+                dm: dm_name.as_deref(),
+                direct: opts.direct.is_some(),
+                reply: opts.re.is_some(),
+                body: Some(&body),
+            },
+        )
+        .map_err(fail)?;
+        let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
+        if let Some(name) = &opts.direct {
+            let out = Outgoing {
+                to: thread.to.as_deref(),
+                re: opts.re.as_deref().unwrap_or(&[]),
+                room: thread.room.as_deref(),
+                task: thread.task,
+                dm: thread.dm,
+            };
+            if let Some(why) = not_direct(&view.state, &me, name, &out) {
+                return Err(fail(why));
+            }
+        }
         let re = opts.re.clone().unwrap_or_default();
         let parent = s
             .where_all(&re, &view.messages, &view.state)
@@ -899,34 +927,6 @@ async fn send(shared: &Arc<Shared>, c: &CmdParams) -> Out {
                     "#{} is in #{parent_name}, and a reply stays in its message's room: leave out --to '#{asked_name}' to answer there; nothing was sent",
                     re[0]
                 )));
-            }
-        }
-        let me = s.me().to_string();
-        let thread = choose_thread(
-            &view.state,
-            &me,
-            &ThreadAsk {
-                task: opts.task,
-                main: parsed.main || c.args.get("main").and_then(Value::as_bool) == Some(true),
-                room: opts.room.as_deref(),
-                dm: dm_name.as_deref(),
-                direct: opts.direct.is_some(),
-                reply: opts.re.is_some(),
-                body: Some(&body),
-            },
-        )
-        .map_err(fail)?;
-        let first_re = opts.re.as_ref().and_then(|r| r.first().copied());
-        if let Some(name) = &opts.direct {
-            let out = Outgoing {
-                to: thread.to.as_deref(),
-                re: opts.re.as_deref().unwrap_or(&[]),
-                room: thread.room.as_deref(),
-                task: thread.task,
-                dm: thread.dm,
-            };
-            if let Some(why) = not_direct(&view.state, &me, name, &out) {
-                return Err(fail(why));
             }
         }
         let went = match first_re {
