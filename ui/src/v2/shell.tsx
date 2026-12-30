@@ -91,7 +91,7 @@ export function V2Shell({ broken }: { broken?: Broken }) {
   const [kept, setKept] = useState(storedColumn)
   const [dragged, setDragged] = useState<ColumnSize | null>(null)
   const channel = app.channel
-  useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
+  const activeJump = useWantedJump(channel ?? null, find.jump, find.setJump, (m) => chatOf(channel, m))
   const view = channel ? viewOf(nav) : null
   const thread = channel && !view && nav.where.kind === "task" ? channel.tasks.find((k) => k.id === (nav.where as { task: number }).task) : undefined
   const place = channel && !view && !thread && !isLeadChat(nav.where)
@@ -204,11 +204,11 @@ export function V2Shell({ broken }: { broken?: Broken }) {
                     ) : view ? (
                       <PageView channel={channel} view={view} />
                     ) : thread ? (
-                      <ThreadView channel={channel} task={thread} jump={find.jump} />
+                      <ThreadView channel={channel} task={thread} jump={activeJump} />
                     ) : place ? (
-                      <PlaceView channel={channel} jump={find.jump} />
+                      <PlaceView channel={channel} jump={activeJump} />
                     ) : (
-                      <LeadView channel={channel} jump={find.jump} />
+                      <LeadView channel={channel} jump={activeJump} />
                     )}
                     {needsOpen && <NeedsDrawer key={channel.code} channel={channel} onClose={closeNeeds} />}
                   </div>

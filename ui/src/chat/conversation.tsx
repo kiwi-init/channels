@@ -705,10 +705,15 @@ function Feed({
       latest.current = false
       toBottom(false)
     }
-    if (wanted.current === null) return
+    const seq = wanted.current
+    if (seq === null) return
+    if (!all.some((m) => m.seq === seq)) {
+      wanted.current = null
+      return
+    }
     settle()
-    if (jumpTo(content.current, wanted.current)) wanted.current = null
-  })
+    if (jumpTo(content.current, seq) || list.slice(start, end).some((m) => m.seq === seq)) wanted.current = null
+  }, [list, all, start, end, following, live, toBottom, settle, content])
   const onQuote = useCallback(
     (seq: number, quoted = false) => {
       if (!quoted && specAsks.has(seq)) return openMessage(channel.code, seq)
