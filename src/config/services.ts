@@ -15,9 +15,10 @@ import {
   fileBlobMemory,
   fileRecordMemory,
   loadCache,
-  noteUnopened,
   type Noted,
+  type Piece,
   readUnopened,
+  savePiece,
   type CacheChange,
   type LoadedCache,
   type Unopened,
@@ -63,7 +64,7 @@ export class Cache extends Context.Service<
     readonly change: (roomId: string, change: CacheChange, by: Writer) => Effect.Effect<boolean>;
     readonly clearOutgrown: (roomId: string, by: Writer) => Effect.Effect<string | null>;
     readonly unopened: (roomId: string) => Effect.Effect<Unopened | null>;
-    readonly noteUnopened: (roomId: string, add: Unopened, gone: readonly number[], by: Writer) => Effect.Effect<Noted>;
+    readonly save: (roomId: string, piece: Piece, by: Writer) => Effect.Effect<Noted>;
   }
 >()("kiwi/Cache") {}
 
@@ -107,7 +108,7 @@ export const LocalFiles: Layer.Layer<Keystore | Cache | Cursor> = Layer.mergeAll
     change: (roomId, change, by) => Effect.sync(() => changeCache(roomId, change, by)),
     clearOutgrown: (roomId, by) => Effect.sync(() => clearOutgrown(roomId, by)),
     unopened: (roomId) => Effect.sync(() => readUnopened(roomId)),
-    noteUnopened: (roomId, add, gone, by) => Effect.sync(() => noteUnopened(roomId, add, gone, by)),
+    save: (roomId, piece, by) => Effect.sync(() => savePiece(roomId, piece, by)),
   }),
   Layer.succeed(Cursor, {
     read: (channel, agent) => Effect.sync(() => readCursor(channel, agent)),

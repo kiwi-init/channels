@@ -43,6 +43,9 @@ export function OlderView({ channel, older, places, onBack }: { channel: Channel
     row.scrollIntoView({ block: "center" })
     paintHits(row.querySelector<HTMLElement>(".msg-text") ?? row, older.terms)
     row.classList.add("is-flash")
+    return () => {
+      paintHits(null, [])
+    }
   }, [rows, older.seq, older.terms])
 
   return (

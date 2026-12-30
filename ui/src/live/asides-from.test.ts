@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import { markSeenIn, seenIn } from "@kiwi/app/threads.ts"
-import { asidesFrom, readTogether, splitAsides } from "~/live/asides-from"
+import { asidesFrom, readTogether, splitAsides, togetherAt } from "~/live/asides-from"
 
 const before = globalThis.localStorage
 let disk: Map<string, string>
@@ -48,14 +48,14 @@ describe("from where another agent's posts count as unread in its own chat", () 
     expect(asidesFrom(room)).toBe(20)
   })
 
-  test("back in one chat it moves up to what is read there, never down, and nothing is forgotten", () => {
+  test("what is read in one chat is kept beside it, only on this device, and never moves down", () => {
     const room = newRoom()
-    markSeenIn(room, { main: 20 })
+    markSeenIn(room, { main: 20, "aside:win": 10 })
     splitAsides(room)
     readTogether(room, 40)
     readTogether(room, 30)
-    splitAsides(room)
-    expect(asidesFrom(room)).toBe(40)
-    expect(disk.get(`kiwi:asides-from:${room}`)).toBe("40")
+    expect([asidesFrom(room), togetherAt(room)]).toEqual([20, 40])
+    expect(disk.get(`kiwi:asides-together:${room}`)).toBe("40")
+    expect(seenIn(room)).toEqual({ main: 20, "aside:win": 10 })
   })
 })

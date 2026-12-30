@@ -392,7 +392,7 @@ pub(crate) fn jitter(d: Duration) -> Duration {
 }
 
 /// Open one socket and pump it until it closes. Returns (code, reason, opened).
-async fn open_room(
+pub(crate) async fn open_room(
     dial: Dial,
     events: &mpsc::Sender<LinkEvent>,
     out: &mut mpsc::UnboundedReceiver<String>,

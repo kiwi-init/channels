@@ -7,8 +7,11 @@ const DAYLESS = /(?<!\d{4}-\d{2}-\d{2}T)(?<![\d:])\d{2}:\d{2}(?:Z| UTC)(?![\dA-Z
 
 const ENCODED = /[&\\]/
 
-export const parseKey = (markdown: string, at?: number): string =>
-  at === undefined || !(DAYLESS.test(markdown) || ENCODED.test(markdown)) ? markdown : `\u0000${new Date(at).toISOString().slice(0, 10)}\u0000${markdown}`
+export const parseKey = (markdown: string, at?: number): string => {
+  if (at === undefined || !Number.isFinite(at) || !(DAYLESS.test(markdown) || ENCODED.test(markdown))) return markdown
+  const date = new Date(at)
+  return Number.isNaN(date.getTime()) ? markdown : `\u0000${date.toISOString().slice(0, 10)}\u0000${markdown}`
+}
 
 export const parsedFor = (markdown: string): ASTNode | undefined => parsed.get(markdown)
 

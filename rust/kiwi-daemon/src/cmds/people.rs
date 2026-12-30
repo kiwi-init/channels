@@ -35,10 +35,22 @@ pub async fn cmd(shared: &Arc<Shared>, c: &CmdParams) -> Option<Out> {
         ["me", "color"] => color(shared, c).await,
         ["me", "hello"] => hello(shared, c).await,
         ["me", "unpair"] => unpair(shared).await,
+        ["me", "remote"] => remote(shared, c).await,
         ["rooms"] | ["channel", "rooms"] => rooms(shared, c).await,
         ["leave"] | ["channel", "leave"] => Box::pin(leave(shared, c, None)).await,
         _ => return None,
     })
+}
+
+async fn remote(shared: &Arc<Shared>, c: &CmdParams) -> Out {
+    match pos(c, 0) {
+        Some("on") => crate::remote::set(shared, true).await.map_err(fail)?,
+        Some("off") => crate::remote::set(shared, false).await.map_err(fail)?,
+        None | Some("status") => {}
+        Some(_) => return Err(fail("usage: kiwi remote on|off|status")),
+    }
+    let status = crate::remote::status(shared);
+    done(crate::remote::text(&status), status)
 }
 
 async fn unpair(shared: &Arc<Shared>) -> Out {

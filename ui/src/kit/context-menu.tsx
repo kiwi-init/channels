@@ -54,7 +54,10 @@ export default function Menu({ menu }: { menu: OpenMenu }) {
     const close = () => leave(false)
     const away = (e: PointerEvent) => {
       if (document.querySelector("dialog[open]")) return
-      if (!(e.target instanceof Node) || !box.current?.contains(e.target)) leave(true)
+      if (!(e.target instanceof Node) || !box.current?.contains(e.target)) {
+        e.stopPropagation()
+        leave(true)
+      }
     }
     const key = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return

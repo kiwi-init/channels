@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import { Channel, downWhy, OfflineReads, relayDown, type Info, type MemberRow, type Refused, type Relay } from "@kiwi/core/client.ts";
 import { Cache, Cursor, docsDir, loadConfig, type ChannelConfig } from "../config.ts";
-import { outgrownCache, WAITS_BEHIND, type Writer } from "../config/cache.ts";
+import { outgrownCache, WAITS_BEHIND, type CacheChange, type Writer } from "../config/cache.ts";
 import type { DocStore } from "@kiwi/core/doc/hub.ts";
 import { fileDocStore } from "@kiwi/core/node/doc-store.ts";
 import type { ChannelAccess } from "@kiwi/core/crypto.ts";
@@ -77,6 +77,7 @@ export class SessionState {
   private held = 0;
   private outgrown = false;
   private refused = false;
+  private owedChanges: readonly Extract<CacheChange, { kind: "dropGapped" | "keepBase" }>[] = [];
   private readonly letters: ReadonlyMap<number, Message>;
   private replayed: { page: WholeLog | null } | null = null;
   private folded: ChannelState | null = null;
@@ -161,13 +162,27 @@ export class SessionState {
 
   protected readonly keepHeard = Effect.fn("AgentSession.keepHeard")({ self: this }, function* (this: SessionState, m: Message) {
     this.unwritten = [...this.unwritten, m];
-    if (!(yield* this.noteWaiting())) return;
+    yield* this.saveHeard(m.seq);
+  });
+
+  protected readonly saveHeard = Effect.fn("AgentSession.saveHeard")({ self: this }, function* (this: SessionState, upto: number) {
     const log = this.log ?? [];
     const end = lastSeq(log);
-    yield* this.save([...log, ...this.unwritten.filter((h) => h.seq > end)], m.seq);
+    yield* this.save([...log, ...this.unwritten.filter((h) => h.seq > end)], upto);
+  });
+
+  private readonly settlesWhatItOwes = Effect.fn("AgentSession.settlesWhatItOwes")({ self: this }, function* (this: SessionState) {
+    const cache = yield* Cache;
+    for (const owed of this.owedChanges) {
+      const done = yield* Effect.exit(cache.change(this.cfg.roomId, owed, this.writer));
+      if (Exit.isFailure(done) || !done.value) return false;
+      this.owedChanges = this.owedChanges.filter((c) => c !== owed);
+    }
+    return true;
   });
 
   private readonly save = Effect.fn("AgentSession.save")({ self: this }, function* (this: SessionState, log: readonly Message[], upto: number) {
+    if (!(yield* this.settlesWhatItOwes())) return false;
     const cache = yield* Cache;
     const above = this.startMissing ? (this.base?.n ?? 0) : this.saved;
     const rows = this.sharedForm(
@@ -175,21 +190,18 @@ export class SessionState {
       above,
       upto,
     );
-    const done = this.startMissing ? yield* cache.change(this.cfg.roomId, { kind: "merge", messages: rows }, this.writer) : !rows.length || (yield* cache.append(this.cfg.roomId, rows, this.writer));
-    if (!done) return false;
+    const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
+    const skipped = [...this.ch.skipped];
+    if (this.startMissing || waiting.length || skipped.length) {
+      const done = yield* cache.save(this.cfg.roomId, { rows, over: this.startMissing, waiting, settled: [], skipped }, this.writer);
+      if (done.kind !== "noted") return false;
+      for (const [seq] of waiting) this.noted.add(seq);
+      for (const seq of done.covered) for (const waits of [this.ch.unopened, this.noted]) waits.delete(seq);
+      for (const seq of skipped) this.ch.skipped.delete(seq);
+    } else if (rows.length && !(yield* cache.append(this.cfg.roomId, rows, this.writer))) return false;
     this.startMissing = false;
     this.saved = Math.max(this.saved, lastSeq(rows));
     this.unwritten = this.unwritten.filter((m) => m.seq > this.saved);
-    return true;
-  });
-
-  protected readonly noteWaiting = Effect.fn("AgentSession.noteWaiting")({ self: this }, function* (this: SessionState) {
-    const waiting = [...this.ch.unopened].filter(([seq]) => !this.noted.has(seq));
-    if (!waiting.length) return true;
-    const done = yield* (yield* Cache).noteUnopened(this.cfg.roomId, waiting, [], this.writer);
-    if (done.kind !== "noted") return false;
-    for (const [seq] of waiting) this.noted.add(seq);
-    for (const seq of done.covered) for (const waits of [this.ch.unopened, this.noted]) waits.delete(seq);
     return true;
   });
 
@@ -206,8 +218,7 @@ export class SessionState {
     if (!settled.length) return;
     const cache = yield* Cache;
     const reopened = settled.flatMap((seq) => rows.get(seq) ?? []).filter((m) => m.seq > (this.base?.n ?? 0));
-    if (reopened.length && !(yield* cache.change(this.cfg.roomId, { kind: "merge", messages: reopened }, this.writer))) return;
-    if ((yield* cache.noteUnopened(this.cfg.roomId, [], settled, this.writer)).kind !== "noted") return;
+    if ((yield* cache.save(this.cfg.roomId, { rows: reopened, over: true, waiting: [], settled, skipped: [] }, this.writer)).kind !== "noted") return;
     for (const seq of settled) {
       this.noted.delete(seq);
       this.settled.delete(seq);
@@ -368,13 +379,12 @@ export class SessionState {
       );
       if (page) {
         this.held = Math.max(this.held, this.pageEnd(page));
-        const gap = page.first !== null && page.first > from + 1;
-        if (gap) {
+        if (page.first !== null && page.first > from + 1) {
           this.partial = true;
           this.base = null;
-          yield* cache.change(this.cfg.roomId, { kind: "dropBase" }, this.writer);
+          this.owedChanges = [...this.owedChanges, { kind: "dropGapped", first: page.first }];
         } else if (fetched) {
-          yield* cache.change(this.cfg.roomId, { kind: "keepBase", base: fetched }, this.writer);
+          this.owedChanges = [...this.owedChanges, { kind: "keepBase", base: fetched }];
           this.base ??= yield* this.ch.fx.openRooms(fetched);
           this.partial ||= coversSealed(fetched);
         }
@@ -391,7 +401,6 @@ export class SessionState {
       }
     }
     const log = this.log!;
-    if (!(yield* this.noteWaiting())) return log;
     if (yield* this.save(log, this.held)) yield* this.keepReopened(log);
     return log;
   });
@@ -403,7 +412,7 @@ export class SessionState {
     let messages = synced;
     if (this.base && !this.healed && poisoned(this.base, roster)) {
       this.healed = true;
-      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropBase" }, this.writer);
+      yield* (yield* Cache).change(this.cfg.roomId, { kind: "dropWrong", wrong: (base) => poisoned(base, roster) }, this.writer);
       this.base = null;
       messages = yield* this.sync(seen);
     }

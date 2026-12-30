@@ -5,17 +5,19 @@
 
 use super::behind::{Behind, Handed, Older, Range};
 use super::cache::Change;
+use super::folds::{Inputs, Shared};
 use super::history::{self, Access};
 use super::receive::Reader;
 use super::relay_api::Refusal;
-use super::unopened::Unopened;
+use super::rows::{self, Pool, Row};
+use super::unopened::{Owed, Rest, Unopened};
+use super::unsaved::Unsaved;
 use crate::store::Store;
 use kiwi_core::ChannelState;
 use kiwi_core::agent_state::Delivery;
 use kiwi_core::public_base::{covers_sealed, public_board};
 use kiwi_core::room_rules::public_view;
 use kiwi_core::state::fold::fold_with_base;
-use kiwi_core::state::fold_on::OpenFold;
 use kiwi_core::state::types::{FoldBase, GuardFloor, RoomsFloor, Roster};
 use kiwi_core::wire::{Message, older_rules};
 use serde_json::Value;
@@ -26,6 +28,7 @@ use std::time::Duration;
 /// state.ts CACHE_TRIM_AT, CACHE_KEEP, UNREAD_KEPT.
 const CACHE_TRIM_AT: usize = 800;
 const CACHE_KEEP: usize = 300;
+const TRIMS_AT_EACH: i64 = 500;
 const UNREAD_KEPT: usize = 800;
 
 const ENDED_RESTS: Duration = Duration::from_secs(60);
@@ -72,46 +75,13 @@ fn one_copy(base: FoldBase) -> Arc<FoldBase> {
     base
 }
 
-struct Kept {
-    open: OpenFold,
-    base: Option<Arc<FoldBase>>,
-    messages: Vec<Message>,
-    roster: Roster,
-    rooms_floor: Option<RoomsFloor>,
-    guard_floor: Option<GuardFloor>,
-}
-
-impl Kept {
-    fn step(
-        &mut self,
-        session: &Session,
-        messages: &[Message],
-        roster: &Roster,
-        now: i64,
-    ) -> Option<ChannelState> {
-        let same = self.roster == *roster
-            && self.rooms_floor.as_ref() == session.rooms_floor.as_ref().and_then(Option::as_ref)
-            && self.guard_floor.as_ref() == session.guard_floor.as_ref().and_then(Option::as_ref)
-            && match (&self.base, &session.base) {
-                (Some(was), Some(is)) => Arc::ptr_eq(was, is),
-                (was, is) => was.is_none() && is.is_none(),
-            };
-        let batch = messages
-            .strip_prefix(self.messages.as_slice())
-            .filter(|_| same)?;
-        let state = self.open.step(batch, now)?;
-        self.messages.extend_from_slice(batch);
-        Some(state)
-    }
-}
-
 /// One seat's view of one channel.
 pub struct Session {
     pub alias: String,
     pub home: PathBuf,
     pub access: Access,
     pub reader: Reader,
-    pub(super) log: Option<Vec<Message>>,
+    pub(super) log: Option<Vec<Row>>,
     saved: i64,
     pub(super) held: i64,
     pub(super) owed: i64,
@@ -147,11 +117,14 @@ pub struct Session {
     pub(super) numbering: Option<Option<i64>>,
     pub(super) behind: Behind,
     pub(super) unopened: Unopened,
+    pub(super) unsaved: Unsaved,
+    pub(super) owed_changes: Vec<Owed>,
+    pub(super) pool: Arc<Pool>,
     pub(super) history: u64,
     keys: Option<PathBuf>,
     pub(super) start_missing: bool,
     floors_old: bool,
-    kept: Option<Kept>,
+    pub(super) kept: Option<Shared>,
     ended: (i64, Vec<String>),
     used: tokio::time::Instant,
 }
@@ -198,6 +171,7 @@ impl Session {
     pub fn new(alias: &str, home: PathBuf, access: Access) -> Session {
         let reader = Reader::new(&access.room, &access.id.name, access.id.xsk.as_deref());
         Session {
+            pool: Pool::of(&access.room),
             alias: alias.to_string(),
             keys: Some(home.clone()),
             home,
@@ -232,6 +206,8 @@ impl Session {
             changes_at: None,
             behind: Behind::default(),
             unopened: Unopened::default(),
+            unsaved: Unsaved::default(),
+            owed_changes: Vec::new(),
             history: 0,
             start_missing: false,
             floors_old: false,
@@ -254,8 +230,12 @@ impl Session {
 
     pub(crate) fn rest(&mut self, store: &Store, ended: bool) -> bool {
         let wait = if ended { ENDED_RESTS } else { QUIET_RESTS };
-        if self.log.is_none() || self.used.elapsed() < wait || self.would_lose(store) {
+        if self.log.is_none() || self.used.elapsed() < wait {
             return false;
+        }
+        match self.rests_with(store) {
+            Rest::Stays => return false,
+            Rest::Goes(unread) => unread.into_iter().for_each(|part| self.unsaved.keep(part)),
         }
         self.log = None;
         self.base = None;
@@ -272,6 +252,7 @@ impl Session {
         self.healed = false;
         self.fetched = false;
         self.floors_old = true;
+        self.pool.tidy();
         true
     }
 
@@ -305,7 +286,8 @@ impl Session {
             .map(|m| self.reader.settle(&m));
         match m {
             Some(m) => {
-                self.log.get_or_insert_with(Vec::new).push(m);
+                let log = self.log.get_or_insert_with(Vec::new);
+                log.extend(self.pool.rows(vec![m]));
                 self.held = seq;
             }
             None => self.owe(seq),
@@ -409,7 +391,8 @@ impl Session {
                 .map(one_copy);
             self.partial |= self.covers_sealed();
         }
-        self.log = Some(self.open_rows(cached));
+        let opened = self.open_rows(cached);
+        self.log = Some(self.pool.rows(opened));
         self.recall_unopened(loaded.unopened);
         Ok(())
     }
@@ -452,8 +435,13 @@ impl Session {
         for o in &page.opened {
             if let Some(m) = self.reader.message(o) {
                 out.push(self.reader.settle(&m));
+            } else if !self.reader.letters.contains_key(&o.seq)
+                && self.reader.malformed.contains(&o.seq)
+            {
+                self.unopened.skip([o.seq]);
             }
         }
+        self.unopened.skip(page.malformed.iter().copied());
         for s in &page.malformed {
             self.reader.malformed.insert(*s);
         }
@@ -501,7 +489,7 @@ impl Session {
         self.behind.rebuilt();
         self.outgrown = false;
         self.aside = false;
-        self.log = Some(messages);
+        self.log = Some(self.pool.rows(messages));
     }
 
     /// state.ts sync: the log brought up to the relay's head, cached in kiwi.db.
@@ -525,7 +513,7 @@ impl Session {
                 self.outgrown = false;
                 self.saved = self.held;
                 self.start_missing = false;
-                self.log = Some(whole);
+                self.log = Some(self.pool.rows(whole));
             } else {
                 self.held = before;
                 self.refused = true;
@@ -597,15 +585,14 @@ impl Session {
             };
             let (fresh_msgs, page_first, page_head) = page;
             self.took(&fresh_msgs, page_head);
-            let gap = page_first.is_some_and(|f| f > from + 1);
-            if gap {
+            if let Some(first) = page_first.filter(|f| *f > from + 1) {
                 self.partial = true;
                 self.base = None;
                 self.behind.rebuilt();
-                let _ = store.log_change(&room, Change::DropBase);
+                self.owed_changes.push(Owed::Drop { first });
             } else if let Some(f) = fetched {
                 let base = kiwi_core::base_wire::to_wire(&f);
-                let _ = store.log_change(&room, Change::KeepBase { base: &base });
+                self.owed_changes.push(Owed::Keep { base });
                 if self.base.is_none() {
                     self.partial |= covers_sealed(&f);
                     self.base = Some(one_copy(self.open_rooms(&f)));
@@ -613,22 +600,21 @@ impl Session {
             }
             let mut next = log;
             if hole {
-                let mut by_seq: std::collections::BTreeMap<i64, Message> =
+                let mut by_seq: std::collections::BTreeMap<i64, Row> =
                     next.into_iter().map(|m| (m.seq, m)).collect();
-                for m in fresh_msgs {
-                    by_seq.insert(m.seq, m);
-                }
+                by_seq.extend(self.pool.rows(fresh_msgs).into_iter().map(|m| (m.seq, m)));
                 next = by_seq.into_values().collect();
                 self.start_missing = true;
             } else {
-                let top = last_seq(&next);
-                next.extend(fresh_msgs.into_iter().filter(|m| m.seq > top));
+                let top = next.last().map_or(0, |m| m.seq);
+                let newer = fresh_msgs.into_iter().filter(|m| m.seq > top).collect();
+                next.extend(self.pool.rows(newer));
             }
             self.log = Some(next);
             self.fetched = true;
         }
-        let log = self.log.clone().unwrap_or_default();
-        if !self.note_waiting(store) {
+        let log = rows::messages(self.log.as_deref().unwrap_or_default());
+        if !self.settles_what_it_owes(store) {
             return Ok(log);
         }
         let above = match self.start_missing {
@@ -636,14 +622,11 @@ impl Session {
             false => self.saved,
         };
         let rows = self.shared_form(&log, above);
+        let over = self.start_missing && !rows.is_empty();
+        if !self.save_piece(store, &rows, over) {
+            return Ok(log);
+        }
         if !rows.is_empty() {
-            let done = match self.start_missing {
-                true => store.log_change(&room, Change::Merge { rows: &rows }),
-                false => store.log_append(&room, &rows),
-            };
-            if !done.unwrap_or(false) {
-                return Ok(log);
-            }
             self.saved = self.held;
         }
         self.start_missing = false;
@@ -658,7 +641,7 @@ impl Session {
         now: i64,
     ) -> Option<ChannelState> {
         self.cached(store).ok()?;
-        let log = self.log.clone()?;
+        let log = rows::messages(self.log.as_deref()?);
         if log.is_empty() && self.base.is_none() {
             return None;
         }
@@ -674,36 +657,17 @@ impl Session {
             })
     }
 
-    fn go_on(&mut self, messages: &[Message], roster: &Roster, now: i64) -> Option<ChannelState> {
-        let mut kept = self.kept.take()?;
-        let state = kept.step(self, messages, roster, now)?;
-        self.kept = Some(kept);
-        Some(state)
-    }
-
     /// foldOnce: the channel's state from the log, the roster and the floors.
     pub fn fold(&mut self, messages: &[Message], roster: &Roster, now: i64) -> ChannelState {
-        if let Some(state) = self.go_on(messages, roster, now) {
-            return state;
-        }
-        let rooms_floor = self.rooms_floor.clone().flatten();
-        let guard_floor = self.guard_floor.clone().flatten();
-        let (open, state) = OpenFold::start(
+        let inputs = Inputs {
             messages,
             roster,
-            now,
-            rooms_floor.as_ref(),
-            guard_floor.as_ref(),
-            self.base.as_deref(),
-        );
-        self.kept = Some(Kept {
-            open,
-            base: self.base.clone(),
-            messages: messages.to_vec(),
-            roster: roster.clone(),
-            rooms_floor,
-            guard_floor,
-        });
+            rooms_floor: self.rooms_floor.as_ref().and_then(Option::as_ref),
+            guard_floor: self.guard_floor.as_ref().and_then(Option::as_ref),
+            base: self.base.as_ref(),
+        };
+        let (fold, state) = self.pool.folds.state(&self.pool, &inputs, now);
+        self.kept = Some(fold);
         state
     }
 
@@ -854,7 +818,11 @@ impl Session {
         {
             self.healed = true;
             let ours = store.written_by(&self.access.id, self.history, self.keys.as_deref());
-            let _ = ours.log_change(&self.room(), Change::DropBase);
+            let wrong = |base: &Value| {
+                kiwi_core::base_wire::base_from_wire(base)
+                    .is_some_and(|b| kiwi_core::agent_state::poisoned(&b, &roster))
+            };
+            let _ = ours.log_change(&self.room(), Change::DropWrong { wrong: &wrong });
             self.base = None;
             self.behind.rebuilt();
             self.look_again();
@@ -919,6 +887,11 @@ impl Session {
         if cut <= CACHE_TRIM_AT - CACHE_KEEP {
             return None;
         }
+        let together = above[cut - 1].seq / TRIMS_AT_EACH * TRIMS_AT_EACH;
+        let cut = above.partition_point(|m| m.seq <= together);
+        if cut == 0 {
+            return None;
+        }
         let mut older: Option<FoldBase> = None;
         let mut keep = |b: FoldBase| older = Some(b);
         fold_with_base(
@@ -954,7 +927,7 @@ impl Session {
             .seen_read(&self.home, &self.alias, &me)
             .unwrap_or_default();
         let log = self.log.take().unwrap_or_default();
-        let unread: Vec<Message> = log
+        let unread: Vec<Row> = log
             .iter()
             .filter(|m| m.seq > read_to && m.seq <= older.n && !seen.contains(&m.seq))
             .cloned()
@@ -964,11 +937,14 @@ impl Session {
         let dropped = dropped.max(self.unopened.trimmed(older.n));
         let kept = &kept[kept.partition_point(|m| Some(m.seq) <= dropped)..];
         self.behind.trimmed(since, read_to, dropped);
-        let mut next: Vec<Message> = kept.to_vec();
+        let mut next: Vec<Row> = kept.to_vec();
         next.extend(log.into_iter().filter(|m| m.seq > older.n));
         self.base = Some(one_copy(older));
-        self.log = Some(next.clone());
-        Some(next)
+        let messages = rows::messages(&next);
+        self.log = Some(next);
+        self.kept = None;
+        self.pool.tidy();
+        Some(messages)
     }
 
     /// state.ts unread: what this seat hasn't read and wants, past its cursor and seen set.
@@ -1421,7 +1397,17 @@ pub(crate) mod tests {
             keys: serde_json::Map::new(),
             id: kiwi_proto::Identity::generate("wren"),
         };
-        let session = || Session::new("ch", PathBuf::new(), access.clone());
+        let session = |room: &str| {
+            let room = room.to_string();
+            Session::new(
+                "ch",
+                PathBuf::new(),
+                Access {
+                    room,
+                    ..access.clone()
+                },
+            )
+        };
         let log: Vec<Message> = (1..=9)
             .map(|seq| {
                 let m = json!({
@@ -1444,17 +1430,17 @@ pub(crate) mod tests {
         let mut edited = log.clone();
         edited[1].body = "other words".into();
 
-        let mut s = session();
+        let mut s = session("GOES-ON");
         let look = |s: &mut Session, log: &[Message], roster: &Roster, goes_on: bool| {
             let now = last_seq(log) * 1_000;
-            let mut fresh = session();
+            let mut fresh = session("WHOLE");
             fresh.base = s.base.clone();
             fresh.rooms_floor = s.rooms_floor.clone();
             let whole = fresh.fold(log, roster, now);
-            let continued = s.go_on(log, roster, now);
-            assert_eq!(continued.is_some(), goes_on);
-            assert!(continued.is_none_or(|state| state == whole));
+            let was = s.kept.clone();
             assert!(s.fold(log, roster, now) == whole);
+            let went_on = was.is_some_and(|k| Arc::ptr_eq(&k, s.kept.as_ref().unwrap()));
+            assert_eq!(went_on, goes_on);
         };
         look(&mut s, &log[..3], &writes, false);
         look(&mut s, &log[..3], &writes, true);
@@ -2170,7 +2156,7 @@ pub(crate) mod tests {
         assert!(first.open, "a scan over the trimmed part should be open");
         let here = seqs(&first);
         assert!(
-            here.iter().all(|s| *s > 712) && here.contains(&714),
+            here.iter().all(|s| *s > 500) && here.contains(&714),
             "the local part: {here:?}"
         );
         assert_eq!(
@@ -2212,7 +2198,7 @@ pub(crate) mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         got.sort_unstable();
-        assert_eq!(got, (11..=712).collect::<Vec<_>>());
+        assert_eq!(got, (11..=500).collect::<Vec<_>>());
         assert_eq!(cursor(), 1_018);
         assert!(!store.log_aside("ROOM").unwrap());
 
@@ -2295,7 +2281,7 @@ pub(crate) mod tests {
             s.look_again();
             s.state(&store, 50_000).await.unwrap();
             assert_eq!(s.held, 1_110);
-            assert_eq!(s.base.as_ref().map(|b| b.n), Some(810));
+            assert_eq!(s.base.as_ref().map(|b| b.n), Some(500));
         }
         r.server.abort();
     }
@@ -2349,6 +2335,63 @@ pub(crate) mod tests {
             let left = r.on_disk("kiwi.db");
             assert!(!left.contains(LETTER) && !left.contains(PRIVATE_ASK));
         }
+        r.server.abort();
+    }
+
+    #[tokio::test]
+    async fn what_was_asked_to_be_direct_never_goes_out_anywhere_else() {
+        use super::super::post::EscalateAsk;
+        use kiwi_core::send::SendOptions;
+        let mut r = private_room(0, 0).await;
+        r.serve(1, Value::Null).await;
+        let store = r.store("kiwi.db");
+        let mut s = r.session(&r.outside);
+        s.state(&store, 50_000).await.unwrap();
+        let to_wren = SendOptions {
+            to: Some(vec!["wren".into()]),
+            direct: Some("wren".into()),
+            ..SendOptions::default()
+        };
+        let lost = s.post_msg(&store, "KEEPSAFE", to_wren.clone()).await;
+        assert!(
+            lost.unwrap_err()
+                .text()
+                .contains("wouldn't go to your direct thread with wren")
+        );
+        let answer = SendOptions {
+            dm: true,
+            re: Some(vec![1]),
+            ..to_wren.clone()
+        };
+        let why = s.post_msg(&store, "KEEPSAFE", answer).await;
+        assert!(
+            why.unwrap_err()
+                .text()
+                .contains("#1 is in the main conversation")
+        );
+        let question = SendOptions {
+            dm: true,
+            esc: true,
+            ..to_wren.clone()
+        };
+        let why = s.post_msg(&store, "KEEPSAFE", question).await;
+        assert!(why.unwrap_err().text().contains("can't go with --dm"));
+        let ask = EscalateAsk {
+            direct: Some("wren".into()),
+            ..EscalateAsk::default()
+        };
+        let why = s.escalate(&store, "KEEPSAFE", None, ask).await;
+        assert!(why.unwrap_err().text().contains("can't go with --dm"));
+        let doc = super::super::doc_write::DocPlace {
+            key: "main".into(),
+            th: "x".into(),
+        };
+        let why = s.send_to_doc(&store, "KEEPSAFE", &doc, to_wren).await;
+        assert!(
+            why.unwrap_err()
+                .text()
+                .contains("never goes into a shared doc")
+        );
         r.server.abort();
     }
 
@@ -2540,7 +2583,8 @@ pub(crate) mod tests {
                 }
                 "poisoned" => base["rejected"] = json!([[1, "wren isn't a member"]]),
                 "holed" => {
-                    store.log_change("ROOM", Change::DropBase).unwrap();
+                    let wrong = Change::DropWrong { wrong: &|_| true };
+                    store.log_change("ROOM", wrong).unwrap();
                 }
                 _ => {}
             }
@@ -2638,7 +2682,7 @@ pub(crate) mod tests {
             ("merge", Some(Change::Merge { rows: &public })),
             ("trim", Some(Change::Trim { base: &newer })),
             ("keep base", Some(Change::KeepBase { base: &newer })),
-            ("drop base", Some(Change::DropBase)),
+            ("drop base", Some(Change::DropWrong { wrong: &|_| true })),
             ("clear", None),
         ];
         for (name, change) in changes {

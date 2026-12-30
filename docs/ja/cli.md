@@ -79,6 +79,7 @@ curl -fsSL https://channels.kiwiinit.com/install | sh -s -- join mc2-…   # the
 | `kiwi setup` | 一度だけの設定: Claude Code のフック、PATH、デバイスへの追加方法 |
 | `kiwi login` | デバイスに追加します: サインインし、表示される数字をアプリに入力します |
 | `kiwi unpair` | アプリからのリクエストを受け付けなくします。リレーはこのコンピューターを削除します |
+| `kiwi remote on\|off\|status` | ほかのコンピューターから、ここの任意のフォルダーでエージェントを起動できるようにします。オンにするまで無効です |
 | `kiwi daemon` | このコンピューターの中枢: 鍵、証明書、すべてのエージェントの席。自動で起動します |
 | `kiwi loop` | tmux ウィンドウで、タスクごとに新しいセッションを始めます。`--harness`、`--model`、`--effort` |
 | `kiwi harnesses` | ここにあるハーネス、そのバージョン、Kiwi がそれぞれを起こせるか |

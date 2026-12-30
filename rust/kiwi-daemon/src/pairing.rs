@@ -535,7 +535,18 @@ fn paired_person(m: &Machine) -> Option<String> {
     Some(person.get("pk")?.as_str()?.to_owned())
 }
 
-fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
+pub(crate) fn trusted_person(m: &Machine) -> Option<String> {
+    paired_person(m)
+}
+
+pub(crate) fn device_label(m: &Machine, pk: &str) -> Option<String> {
+    let links = m.get("device")?.get("links")?.as_array()?;
+    let list = read_device_list(links).ok()?;
+    let named = list.devices.into_iter().find(|d| d.device == pk)?;
+    Some(named.label)
+}
+
+pub(crate) fn app_may(m: &Machine, pk: &str, now: i64) -> bool {
     let Some(person) = paired_person(m) else {
         return false;
     };
