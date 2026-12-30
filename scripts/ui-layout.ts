@@ -511,7 +511,9 @@ try {
         const layers = await page.evaluate(() => {
           const round = (r: DOMRect) => [r.left, r.top, r.right, r.bottom].map((n) => Math.round(n)).join(" ");
           const areas = [...document.querySelectorAll(".content")];
-          const area = areas[0]?.getBoundingClientRect();
+          const page = areas[0]?.getBoundingClientRect();
+          const around = areas[0] ? parseFloat(getComputedStyle(areas[0]).marginTop) : 0;
+          const area = page && new DOMRect(page.x - around, page.y - around, page.width + 2 * around, page.height + 2 * around);
           const strip = document.querySelector(".top")?.getBoundingClientRect();
           const side = document.querySelector(".side");
           const stray = [...document.querySelectorAll(".main, .views-bar, .track, .panel, .set-main, .start-area, .crash")]
@@ -534,6 +536,8 @@ try {
             area: area ? round(area) : "none",
             areaLeft: area?.left ?? -1,
             areaTop: area?.top ?? -1,
+            inset: around,
+            split: !!areas[0]?.querySelector(":scope > :is(.panes, .set-main)"),
             top: strip ? round(strip) : "none",
             stripBottom: strip?.bottom ?? -1,
             sideRight: side && getComputedStyle(side).display !== "none" && getComputedStyle(side).position !== "fixed" ? side.getBoundingClientRect().right : null,
@@ -560,6 +564,8 @@ try {
           `${shot}: nothing of the screen reaches into the shell${layers.spill.length ? ` (${layers.spill.join(", ")})` : ""}${layers.painted.length ? ` (painted: ${layers.painted.join(", ")})` : ""}`,
         );
         if (width > 760) {
+          const gap = layers.split ? 0 : 6;
+          expect(near(layers.inset, gap, 0), `${shot}: ${gap ? "the page is one pane with the pane gap around it" : "the panes bring their own gap"} (${layers.inset})`);
           expect(near(layers.areaTop, layers.stripBottom), `${shot}: the content area starts under the top bar (${layers.areaTop} of ${layers.stripBottom})`);
           expect(
             hidden ? near(layers.areaLeft, 0) : layers.sideRight !== null && near(layers.areaLeft, layers.sideRight),
