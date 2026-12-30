@@ -30,7 +30,7 @@ export const fail = (cause: Cause.Cause<unknown>) =>
       const after = keyAfter(yield* keys.config, name, seat);
       const forgotten = after ? `${name}'s key ${after}` : `forgot ${name}'s key on this machine`;
       if (forgot.kind === "agent-forgotten") return stop(`${err.message}; ${forgotten}. The owner's key of "${alias}" stays`, 4);
-      if (forgot.kind === "others-stay") return stop(`${err.message}. ${name} is no longer in it on this machine; the other keys of "${alias}" stay`, 4);
+      if (forgot.kind === "others-stay") return stop([err.message, `${name} is no longer in it on this machine; the other keys of "${alias}" stay`, ...forgot.keys].join(". "), 4);
       if (forgot.kind === "unread-stays") return stop(`${err.message}. A key of "${alias}" on this computer can't be read, and it may be the owner's, so nothing was deleted here`, 4);
       const told = goneText(err, alias, name);
       const gone = !after ? told : err.why === "closed" ? `${told}. ${name}'s key ${after}` : told.replace(`forgot ${name}'s key on this machine`, forgotten);

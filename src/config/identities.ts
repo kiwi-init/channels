@@ -134,6 +134,12 @@ function changeKey(name: string, roomId: string, was: string | null, next: Ident
 
 export const keyStill = (cfg: Config, name: string, seat: SeatKey): boolean => holds(name, seat, ownersOf(cfg, seat.roomId)) !== null;
 
+export const keysStaying = (cfg: Config, roomId: string): string[] =>
+  keysIn(roomId).held.flatMap((k) => {
+    const why = staysPut(cfg, k, roomId);
+    return why ? [`${k.name}'s key ${why}`] : [];
+  });
+
 export const keysFit = (roomId: string): boolean => keysIn(roomId).held.every(fits);
 
 export const dropKey = (cfg: Config, name: string, seat: SeatKey): boolean => changeKey(name, seat.roomId, seat.pk, null, cfg);

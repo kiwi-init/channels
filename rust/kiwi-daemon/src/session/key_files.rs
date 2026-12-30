@@ -315,6 +315,13 @@ pub fn key_still(home: &Path, cfg: &Config, name: &str, seat: &SeatKey) -> Resul
     holds(&path, name, &seat.pk, &owners_of(cfg, &seat.room)?).map(|k| k.is_some())
 }
 
+pub fn keys_staying(home: &Path, cfg: &Config, room: &str) -> Vec<String> {
+    let held = held_in(home, room).0;
+    held.iter()
+        .filter_map(|k| stays_put(cfg, room, k).map(|why| format!("{}'s key {why}", k.name)))
+        .collect()
+}
+
 pub fn keys_fit(home: &Path, room: &str) -> bool {
     held_in(home, room).0.iter().all(fits)
 }
