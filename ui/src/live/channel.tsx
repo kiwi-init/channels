@@ -61,7 +61,7 @@ import { checkpointRoundOf } from "~/live/checkpoints"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
-import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, notPastUnread, shownOfLead, seenByThread } from "~/live/seen-place"
+import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
 import { closeOpened, markGone, publish, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
@@ -653,7 +653,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   useEffect(() => {
     if (takenOver.current || !caughtUp || !writer || asidesAt === undefined) return
     takenOver.current = true
-    markSeenIn(roomId, notPastUnread(asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt), messages, state, seenIn(roomId), writer))
+    markSeenIn(roomId, asidesRead(messages, state, me, seenIn(roomId), writer, asidesAt))
   }, [caughtUp, writer, asidesAt, messages, state, me, roomId])
 
   useEffect(() => {
@@ -667,8 +667,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    const marks = { ...marksOf(state, where, me, lastHere, split), ...(split && writer && isGeneral(where) ? shownOfLead(messages, state, writer) : {}) }
-    markSeenIn(roomId, writer ? notPastUnread(marks, messages, state, seenIn(roomId), writer) : marks)
+    markSeenIn(roomId, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined))
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
   }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
