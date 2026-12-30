@@ -328,6 +328,48 @@ test("signing out ends the asking: a late answer changes and starts nothing, and
   });
 });
 
+test("signing out ends a check on its way: no signed request leaves after it, even once the relay answers", async () => {
+  const { host, store, seat, appears } = await unmade();
+  await appears();
+  const asked = omit(seat, "unmade");
+  store.seats = [asked];
+  const paths: string[] = [];
+  let hold = true;
+  let release: () => void = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  const between = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const { pathname, search } = new URL(req.url);
+      paths.push(pathname.replace(/^.*\//, ""));
+      const answer = await fetch(new URL(pathname + search, relay), { headers: req.headers });
+      const body = await answer.text();
+      if (hold) await held;
+      return new Response(body, { status: answer.status, headers: { "content-type": "application/json" } });
+    },
+  });
+  const keyring = new Keyring({ ...host, relay: () => between.url.origin });
+  try {
+    const checking = keyring.finishCreating();
+    for (let i = 0; i < 200 && !paths.length; i++) await Bun.sleep(10);
+    expect(paths).toEqual(["info"]);
+    keyring.quiet();
+    release();
+    await checking;
+    await Bun.sleep(200);
+    expect(paths).toEqual(["info"]);
+    expect(store.seats).toEqual([asked]);
+
+    hold = false;
+    await keyring.finishCreating();
+    expect(paths).toEqual(["info", "info", "keys"]);
+  } finally {
+    keyring.stopAll();
+    await between.stop(true);
+  }
+});
+
 test("a creation that fails after the app stopped keeps its key and asks nothing more", async () => {
   await heldRelay(async ({ host, store, after }) => {
     store.seats = [];

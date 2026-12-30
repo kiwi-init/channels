@@ -158,7 +158,7 @@ export class Keyring implements ChannelOps {
   private again: ReturnType<typeof setTimeout> | undefined;
   private againMs = FINISH_AGAIN_MS;
   private readonly asked = new Map<string, Promise<Settled["kind"]>>();
-  private spell = 0;
+  private asking = new AbortController();
   private readonly joinChecks = new Set<{ code: string; cancelled: boolean }>();
   private readonly follows = new Map<number, Follow>();
   private readonly docUsers = new Map<string, number>();
@@ -260,14 +260,14 @@ export class Keyring implements ChannelOps {
     const roomId = newRoomId();
     const code = encodeJoinCode({ roomId, ownerFp: await ownerFingerprint(owner.pk) });
     const seat: ChannelIdentityView = { label: name, idName: owner.name, ...keysOf(owner), roomId, code, at: Date.now(), name };
-    const { spell } = this;
+    const { signal } = this.asking;
     this.making.add(code);
     try {
       await this.host.save({ ...seat, creating: true });
       const relay = this.host.relay();
       const made = await Channel.create(relay, owner, info, [], roomId, token, name).catch(async (e: unknown) => {
         if (refusedToMake(e)) await this.host.forget(code);
-        else if ((await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) && spell === this.spell) this.finishLater();
+        else if ((await this.host.settle(code, { kind: "unanswered", pk: owner.pk, relay }).catch(() => false)) && !signal.aborted) this.finishLater();
         throw e;
       });
       const entry: ChannelIdentityView = { ...seat, access: made.access };
@@ -295,12 +295,12 @@ export class Keyring implements ChannelOps {
     clearTimeout(this.again);
     this.again = undefined;
     if (this.host.signedOut?.()) return;
-    const { spell } = this;
+    const { signal } = this.asking;
     const relay = this.host.relay();
     let unanswered = false;
     for (const seat of this.host.seats().filter((c) => isMaking(c) && c.code && !this.making.has(c.code) && this.here(c) && !(waitingOnly && c.unmade))) {
       const how = await this.ask(relay, seat.code!, seat);
-      if (spell !== this.spell) return;
+      if (signal.aborted) return;
       if (how === "unanswered" && !seat.unmade) unanswered = true;
     }
     if (unanswered && relay === this.host.relay()) this.finishLater();
@@ -318,14 +318,14 @@ export class Keyring implements ChannelOps {
   }
 
   private async settleBy(relay: string, code: string, seat: ChannelIdentityView): Promise<Settled["kind"]> {
-    const { spell } = this;
+    const { signal } = this.asking;
     const { pk } = seat;
-    const how = await Channel.resume(relay, code, identityOf(seat)).then(
+    const how = await Channel.resume(relay, code, identityOf(seat), signal).then(
       (access): Settled => ({ kind: "made", pk, relay, access }),
       (e: unknown): Settled => ({ kind: saysNoChannel(e) ? "unmade" : "unanswered", pk, relay }),
     );
     const known = how.kind === "unmade" ? seat.unmade : how.kind === "unanswered" && (seat.unmade || seat.unanswered);
-    if (known || spell !== this.spell) return how.kind;
+    if (known || signal.aborted) return how.kind;
     try {
       await this.host.settle(code, how);
     } catch {
@@ -338,7 +338,8 @@ export class Keyring implements ChannelOps {
     clearTimeout(this.again);
     this.again = undefined;
     this.asked.clear();
-    this.spell++;
+    this.asking.abort();
+    this.asking = new AbortController();
   }
 
   async requestJoin(code: string, name: string, key?: Identity, beforeSend?: () => void): Promise<ChannelView> {
