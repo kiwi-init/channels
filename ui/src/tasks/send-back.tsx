@@ -1,6 +1,6 @@
 import "~/i18n/en/specs"
 import { t } from "~/i18n/i18n"
-import { useReason } from "~/tasks/drafts"
+import { useReason, type ReasonKey } from "~/tasks/drafts"
 
 export function SendBack({
   reason,
@@ -9,7 +9,7 @@ export function SendBack({
   ask = t("tasks.sendback.ask"),
   submit = t("tasks.sendback.send"),
 }: {
-  reason: string
+  reason: ReasonKey
   onSend: (why: string) => void
   onCancel: () => void
   ask?: string

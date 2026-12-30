@@ -51,10 +51,10 @@ export function unlessChanged(run: Run, id: number, on: Seen): OnScreen | undefi
 }
 
 export async function unlessRefused(code: string, id: number, on: Seen, seq: number): Promise<"taken" | "unknown"> {
-  if (!on) return "taken"
   await whenLandedOrClosed(code, seq, waits.land)
   const run = openedRun(code)
-  const reason = run?.state.rejected.get(seq)
-  if (run && reason !== undefined) throw new Error(whyNot("refused", run, id, on, reason))
-  return run ? "taken" : "unknown"
+  if (!run || (run.messages.at(-1)?.seq ?? 0) < seq) return "unknown"
+  const reason = run.state.rejected.get(seq)
+  if (reason !== undefined) throw new Error(whyNot("refused", run, id, on, reason))
+  return "taken"
 }

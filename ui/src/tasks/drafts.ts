@@ -1,28 +1,27 @@
-import { useCallback, useSyncExternalStore } from "react"
+import { useCallback } from "react"
 
-const texts = new Map<string, string>()
-const listeners = new Set<() => void>()
+import { keeper } from "~/v2/kept-words"
 
-export const reasonKey = (code: string, task: number, what: "send-back" | "cancel"): string => `${code}/${task}/${what}`
-
-export function setReason(key: string, text: string): void {
-  if (text) texts.set(key, text)
-  else texts.delete(key)
-  for (const l of listeners) l()
+export interface ReasonKey {
+  code: string
+  field: string
 }
 
-export const reasonNow = (key: string): string => texts.get(key) ?? ""
+const reasons = keeper<string>()
 
-export function reasonTaken(key: string, sent: string): void {
-  if (texts.get(key)?.trim() === sent.trim()) setReason(key, "")
+export const reasonKey = (code: string, task: number, what: "send-back" | "cancel"): ReasonKey => ({ code, field: `${task}/${what}` })
+
+export function setReason({ code, field }: ReasonKey, text: string): void {
+  if (text) reasons.keep(code, field, text)
+  else reasons.drop(code, field)
 }
 
-const subscribe = (l: () => void): (() => void) => {
-  listeners.add(l)
-  return () => void listeners.delete(l)
+export const reasonNow = ({ code, field }: ReasonKey): string => reasons.get(code, field) ?? ""
+
+export function reasonTaken(key: ReasonKey, sent: string): void {
+  if (reasonNow(key).trim() === sent.trim()) setReason(key, "")
 }
 
-export function useReason(key: string): [string, (text: string) => void] {
-  const read = () => reasonNow(key)
-  return [useSyncExternalStore(subscribe, read, read), useCallback((text: string) => setReason(key, text), [key])]
+export function useReason({ code, field }: ReasonKey): [string, (text: string) => void] {
+  return [reasons.useIn(code).get(field) ?? "", useCallback((text: string) => setReason({ code, field }, text), [code, field])]
 }

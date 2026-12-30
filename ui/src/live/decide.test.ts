@@ -8,9 +8,11 @@ import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onAnnounce } from "~/kit/toasts"
 import { makeActions } from "~/live/actions"
 import { tasksFrom } from "~/live/map"
+import { waits } from "~/live/answering"
 import { publish } from "~/live/store"
 import type { Actions, Seen, Task } from "~/model"
 import { reasonKey, reasonNow, setReason } from "~/tasks/drafts"
+import { forgetKeptWords } from "~/v2/kept-words"
 
 const roster: Roster = [
   { name: "jow", pk: "pk-jow", owner: true, at: 0, active: true, kind: "human", display: "Jow" },
@@ -27,6 +29,8 @@ let log: Wire[] = []
 let said: { text: string; tone: string }[] = []
 let before: (() => void) | undefined
 let stop = () => {}
+let lags = false
+const LAND_MS = waits.land
 
 const now = () => fold(log, roster, log.length)
 const task = () => now().tasks.get(TASK)
@@ -48,7 +52,7 @@ async function send(body: string, opts: SendOptions): Promise<number> {
   before?.()
   before = undefined
   const seq = put("jow", opts, body)
-  setTimeout(show, 1)
+  if (!lags) setTimeout(show, 1)
   return seq
 }
 
@@ -101,10 +105,14 @@ beforeEach(() => {
   log = []
   said = []
   before = undefined
+  lags = false
+  waits.land = LAND_MS
   stop = onAnnounce((text, tone) => void said.push({ text, tone }))
 })
 
 afterEach(() => {
+  waits.land = LAND_MS
+  forgetKeptWords()
   stop()
   publish(null)
 })
@@ -307,9 +315,50 @@ describe("a task that is gone, and a typed reason", () => {
       setReason(key, "and the docs")
       await settle()
       expect(reasonNow(key)).toBe("and the docs")
-      setReason(key, "")
+    })
+
+    for (const numbered of [true, false])
+      test(`${what}: with numbering ${numbered ? "on" : "off"} the reason stays while the channel hasn't shown the decision, and goes when it has`, async () => {
+        start(numbered, "review")
+        setReason(key, "tests are missing")
+        lags = true
+        waits.land = 5
+        const { length } = log
+        expect(press(screen().onScreen)).toBe(true)
+        await settle()
+        expect(reasonNow(key)).toBe("tests are missing")
+        expect(said.filter((s) => s.tone === "error")).toEqual([])
+        lags = false
+        waits.land = LAND_MS
+        log = log.slice(0, length)
+        expect(press(screen().onScreen)).toBe(true)
+        await settle()
+        expect(reasonNow(key)).toBe("")
+      })
+
+    test(`${what}: a typed reason goes with the person who signs out, and with its channel`, () => {
+      const other = reasonKey("c2", TASK, what)
+      setReason(key, "tests are missing")
+      setReason(other, "too early")
+      forgetKeptWords("c1")
+      expect([reasonNow(key), reasonNow(other)]).toEqual(["", "too early"])
+      forgetKeptWords()
+      expect(reasonNow(other)).toBe("")
     })
   }
+})
+
+test("with numbering off a refused send-back keeps its reason and says why", async () => {
+  start(false, "review")
+  const key = reasonKey("c1", TASK, "send-back")
+  setReason(key, "tests are missing")
+  before = () => void post("win", { op: "task.update", task: TASK, state: "review", at: SECOND })
+  expect(makeActions().approveTask("c1", TASK, false, undefined, "tests are missing")).toBe(true)
+  await settle()
+  expect(now().rejected.size).toBe(1)
+  expect(reasonNow(key)).toBe("tests are missing")
+  expect(said.at(-1)).toMatchObject({ tone: "error" })
+  expect(said.at(-1)?.text).toContain("it was sent, but the channel refused it.")
 })
 
 describe("a landing step and closing without landing", () => {
