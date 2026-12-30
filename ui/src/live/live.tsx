@@ -11,7 +11,7 @@ import { joinCodeFromLink } from "@kiwi/app/deep-link.ts"
 import { useIcons, useMemberIcons } from "@kiwi/app/icons.ts"
 import { lastChannel, rememberChannel, reopenable } from "@kiwi/app/last-channel.ts"
 import { isMuted } from "~/live/mute"
-import { badgeTotal, markNeeds, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
+import { badgeTotal, markNeeds, needsNow, newsTotal, rowNews, startMarks, useMarks, useOpenNews, useTabNews } from "@kiwi/channel/news.ts"
 import { useOwnPersonalities } from "@kiwi/app/personalities.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
 import { bridge, useSecrets, type ChannelView } from "@kiwi/secrets/secrets.ts"
@@ -49,13 +49,13 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
   const openNews = useOpenNews()
   const icons = useIcons()
   const owned = useOwned()
-  const waiting = useMemo(() => new Map(home.flatMap((h) => (h.loading ? [] : [[h.code, h.asks.length] as const]))), [home])
+  const waiting = useMemo(() => new Map(home.flatMap((h) => (h.loading ? [] : [[h.code, { found: h.asks.length, whole: !h.behind }] as const]))), [home])
   const news = useMemo(
     () =>
       rows.map((r) => {
         const seen = rowNews(r, marks, openNews)
         const live = seen.open ? undefined : waiting.get(r.code)
-        const n = live === undefined ? seen : { ...seen, needs: live }
+        const n = live === undefined ? seen : { ...seen, needs: needsNow(r.room, live.found, live.whole) }
         return isMuted(muted, r.code) ? { ...n, fresh: false, count: n.mentions, muted: true } : n
       }),
     [rows, marks, openNews, muted, waiting]
@@ -64,7 +64,7 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
   useEffect(() => {
     for (const r of rows) {
       const live = waiting.get(r.code)
-      if (live !== undefined) markNeeds(r.room, live)
+      if (live !== undefined) markNeeds(r.room, needsNow(r.room, live.found, live.whole))
     }
   }, [rows, waiting, marks])
   const total = newsTotal(news)

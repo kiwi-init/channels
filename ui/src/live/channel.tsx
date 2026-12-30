@@ -12,7 +12,7 @@ import { useChannel } from "@kiwi/channel/use-channel.ts"
 import { useKnownChannels } from "@kiwi/channel/list.ts"
 import { keptWhenLost, type StoredMember } from "@kiwi/channel/store.ts"
 import { useIcons } from "@kiwi/app/icons.ts"
-import { markSeen, setOpenNews } from "@kiwi/channel/news.ts"
+import { markSeen, needsNow, setOpenNews } from "@kiwi/channel/news.ts"
 import { lastPreview } from "@kiwi/app/preview.ts"
 import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
@@ -737,10 +737,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const top = Math.max(live.head, messages.at(-1)?.seq ?? 0)
   const unreadHere = rooms.reduce((n, r) => n + (r.muted ? r.mentions : r.unread), 0) + directs.reduce((n, d) => n + d.unread, 0)
   useEffect(() => {
-    if (top > 0 && shown) markSeen(roomId, top, needs)
-  }, [roomId, top, needs, shown])
+    if (top > 0 && shown) markSeen(roomId, top, needsNow(roomId, needs, caughtUp))
+  }, [roomId, top, needs, caughtUp, shown])
   const mentionsHere = rooms.reduce((n, r) => n + r.mentions, 0) + directs.reduce((n, d) => n + d.unread, 0) + [...taskMentions.values()].reduce((n, k) => n + k, 0)
-  useEffect(() => setOpenNews({ room: roomId, unread: unreadHere, needs, mentions: mentionsHere }), [roomId, unreadHere, needs, mentionsHere])
+  useEffect(() => setOpenNews({ room: roomId, unread: unreadHere, needs: needsNow(roomId, needs, caughtUp), mentions: mentionsHere }), [roomId, unreadHere, needs, caughtUp, mentionsHere])
   useEffect(() => () => setOpenNews(null), [roomId])
 
   useEffect(() => {

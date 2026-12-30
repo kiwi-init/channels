@@ -97,6 +97,8 @@ export function markNeeds(room: string, needs: number) {
   writeMark(room, { seen: prev.seen, needs });
 }
 
+export const needsNow = (room: string, found: number, whole: boolean): number => (whole ? found : Math.max(found, readMarks()[room]?.needs ?? 0));
+
 /** A channel seen for the first time starts with nothing new: its first listing isn't a backlog. */
 export function startMarks(heads: { room: string; head?: number }[]) {
   const known = readMarks();

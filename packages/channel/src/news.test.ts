@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { badgeTotal, newsTotal, nextWithNews, rowNews, withHeads, type Mark } from "./news.ts";
+import { badgeTotal, markNeeds, markSeen, needsNow, newsTotal, nextWithNews, rowNews, withHeads, type Mark } from "./news.ts";
 
 const marks: Record<string, Mark> = { a: { seen: 5, needs: 0 }, b: { seen: 9, needs: 2 }, c: { seen: 3, needs: 0 } };
 
@@ -21,6 +21,16 @@ describe("rowNews", () => {
     expect(rowNews({ room: "a", head: 50 }, marks, { room: "a", unread: 0, needs: 1, mentions: 0 })).toEqual({ open: true, fresh: false, count: 0, needs: 1, mentions: 0 });
     expect(rowNews({ room: "a", head: 50 }, marks, { room: "a", unread: 3, needs: 0, mentions: 0 })).toEqual({ open: true, fresh: true, count: 3, needs: 0, mentions: 0 });
   });
+});
+
+test("while part of the history is missing, the questions counted never drop below the ones known before", () => {
+  markSeen("asks", 9, 2);
+  expect(needsNow("asks", 0, false)).toBe(2);
+  expect(needsNow("asks", 3, false)).toBe(3);
+  markNeeds("asks", needsNow("asks", 0, false));
+  expect(needsNow("asks", 0, false)).toBe(2);
+  expect(needsNow("asks", 0, true)).toBe(0);
+  expect(needsNow("never seen", 1, false)).toBe(1);
 });
 
 test("the tab total: the open channel's count, plus one per other channel with news", () => {
