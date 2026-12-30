@@ -39,25 +39,43 @@ export const turnImages = (code: string, id: string): string => `${boxOf(code)}t
 export interface Aimed {
   seq?: number
   id?: string
+  from?: string
 }
 
-export function aimedAt(seq: number, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
-  if (seq > 0) return { seq }
+export interface Seen {
+  messages: readonly Said[]
+  turns: readonly LeadTurn[] | null
+  lead: string | undefined
+}
+
+export function sourceOf(id: string, { turns, lead }: Seen): { from: string | undefined; copy: TurnCopy; isGone: boolean } | undefined {
+  for (const x of turns ?? []) {
+    if (x.id === id) return { from: x.payload.from, copy: x.copy, isGone: x.session === "withdrawn" || x.copy.state === "none" }
+    if (x.reply?.id === id) return { from: lead, copy: x.reply.copy, isGone: x.reply.copy.state === "none" }
+  }
+  return undefined
+}
+
+export function aimedById(id: string, by: string | undefined, seen: Seen): Aimed {
+  const source = sourceOf(id, seen)
+  const from = by ?? source?.from
+  if (from === undefined) return { id }
+  const landed = seen.messages.find((m) => m.id === id && m.from === from)
+  if (landed) return { seq: landed.seq, from }
+  return source?.copy.state === "published" ? { seq: source.copy.seq, from } : { id, from }
+}
+
+function aimedAt(seq: number, by: string | undefined, seen: Seen): Aimed {
+  if (seq > 0) return { seq, ...(by === undefined ? {} : { from: by }) }
   const id = localId(seq)
-  return id ? aimedById(id, messages, turns) : {}
+  return id ? aimedById(id, by, seen) : {}
 }
 
-function aimedById(id: string, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
-  const landed = messages.find((m) => m.id === id)
-  if (landed) return { seq: landed.seq }
-  const copy = turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
-  return copy?.state === "published" ? { seq: copy.seq } : { id }
-}
-
-export function aimed(opts: SendExtras, messages: readonly Said[], turns: readonly LeadTurn[]): SendExtras {
-  const { replyTo, replyId, ...rest } = opts
-  const at = replyTo !== undefined ? aimedAt(replyTo, messages, turns) : replyId !== undefined ? aimedById(replyId, messages, turns) : {}
-  return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }) }
+export function aimed(opts: SendExtras, seen: Seen): SendExtras {
+  const { replyTo, replyId, replyFrom, inThread, ...others } = opts
+  const rest = inThread === undefined || inThread < 0 ? others : { ...others, inThread }
+  const at = replyTo !== undefined ? aimedAt(replyTo, replyFrom, seen) : replyId !== undefined ? aimedById(replyId, replyFrom, seen) : {}
+  return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }), ...(at.from === undefined ? {} : { replyFrom: at.from }) }
 }
 
 export interface Outgoing {

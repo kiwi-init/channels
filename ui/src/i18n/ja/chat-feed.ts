@@ -65,6 +65,7 @@ export default {
   "chat.message.attachments.lost": "未確認です。添付ファイルを読み込めません",
   "chat.message.send.without": "添付なしで送信",
   "chat.message.preparing": "送信の準備をしています…",
+  "chat.message.awaits": "返信先のメッセージを待っています…",
   "chat.message.remove": "取り除く",
   "chat.message.retry": "再試行",
   "chat.message.back.to.draft": "下書きに戻す",

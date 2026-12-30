@@ -151,6 +151,7 @@ export function isOldRow(v: unknown): v is OldRow {
     !optional(v, "inThread", "number") ||
     !optional(v, "replyTo", "number") ||
     !optional(v, "replyId", "string") ||
+    !optional(v, "replyFrom", "string") ||
     !optional(v, "id", "string") ||
     !optional(v, "over", "string") ||
     !optional(v, "dmRoom", "string") ||

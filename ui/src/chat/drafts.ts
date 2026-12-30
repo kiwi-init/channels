@@ -328,7 +328,7 @@ export function giveBack(key: string, text: string, images: readonly Upload[], s
   return busy ? "stash" : "composer"
 }
 
-export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "direct"> & { id: string }
+export type Returned = Pick<SendExtras, "replyTo" | "replyId" | "replyFrom" | "direct"> & { id: string }
 
 const returned = new Map<string, Returned>()
 

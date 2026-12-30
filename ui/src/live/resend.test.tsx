@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client"
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { LeadTurn } from "@kiwi/core/lead-turns.ts"
 import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import { onTakeOut } from "~/chat/doc/give-back"
@@ -18,7 +19,7 @@ import { OpenMember } from "~/live/channel"
 import { HomeMembers } from "~/live/home"
 import * as leadTurns from "~/live/lead-turns"
 import { openedRun } from "~/live/store"
-import { forgetUnsent, restoreUnsent, returnUnsent, unsentIn } from "~/live/unsent"
+import { changeUnsent, forgetUnsent, restoreUnsent, rowOf, returnUnsent, unsentIn } from "~/live/unsent"
 import { ownerOf, type RecordShelf } from "~/live/unsent-shelf"
 import type { SendExtras, Upload, Where } from "~/model"
 
@@ -109,6 +110,7 @@ afterAll(() => {
 
 beforeEach(() => {
   kept.clear()
+  turnsNow = []
   restoreUnsent(null)
   jest.useFakeTimers({ now: NOW })
 })
@@ -124,9 +126,11 @@ afterEach(async () => {
 const offline: Answer = () => Promise.reject(new Error("offline"))
 
 const askedLead: string[] = []
+let turnsNow: LeadTurn[] = []
+const taken = (id: string): LeadTurn => ({ id, at: NOW, payload: { id, from: "jow", body: "ship it" }, session: "waiting", copy: { state: "waiting" }, reply: null })
 
 const lineOf = (up: boolean) =>
-  ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: [], send: async ({ id }: { id: string }) => (askedLead.push(id), "unsure") }) as unknown as ReturnType<
+  ({ reach: up ? { takes: true, images: true } : null, reachNow: async () => null, turns: turnsNow, send: async ({ id }: { id: string }) => (askedLead.push(id), "unsure") }) as unknown as ReturnType<
     typeof leadTurns.useLeadLine
   >
 
@@ -205,6 +209,36 @@ const quit = async () => {
     for (const [k, v] of onDisk) kept.set(k, v)
   }
 }
+
+test("after a restart, a reply that waits for its target holds up nobody, and goes with its picture once the target is there (#3669)", async () => {
+  const rows = new Map<string, unknown>()
+  const shelf: RecordShelf = {
+    all: async () => [...rows],
+    put: async (owner, row) => void rows.set(`${owner}\n${row.id}`, structuredClone(row)),
+    drop: async (owner, id) => void rows.delete(`${owner}\n${id}`),
+    tidy: async () => {},
+    clear: async () => rows.clear(),
+  }
+  await restoreUnsent(shelf, storage)
+  const ch = await opened()
+  await ch.live(offline)
+  changeUnsent(me, () => [
+    { ...rowOf(general, "and the notes", "the-other", 1, {}), at: NOW - 3_000 },
+    { ...rowOf(general, "see this", "the-reply", 2, { replyId: "the-target", replyFrom: "atlas", images: [{ name: "a.png", mime: "image/png", data: "aGk=" }] }), at: NOW - 2_000 },
+    { ...rowOf(general, "and the pictures", "the-last", 3, {}), at: NOW - 1_000 },
+  ])
+  await act(async () => root?.unmount())
+  await restoreUnsent(shelf, storage)
+
+  const after = await opened()
+  const wired: SendOptions[] = []
+  await after.live(async (body, opts) => (wired.push(opts), after.land(body, opts)))
+  await after.pass(3_000)
+  expect(after.tried.map((x) => x.body)).toEqual(["and the notes", "and the pictures"])
+  await after.arrived({ v: 1, id: "the-target", seq: 5, from: "atlas", pk: "pk-atlas", sigOk: true, kind: "msg", body: "Shipped.", ts: NOW, rts: NOW } as Wire)
+  expect(after.tried.map((x) => x.body)).toEqual(["and the notes", "and the pictures", "see this"])
+  expect(wired.at(-1)).toMatchObject({ re: [5], to: ["atlas"], cid: "the-reply", imgs: [{ name: "a.png" }] })
+})
 
 describe("a message cut short by a quit, reopened late (#3659)", () => {
   const cut = async (ago: number) => {
@@ -601,13 +635,15 @@ describe("one message, one record (#3603)", () => {
     await restoreUnsent(shelf, storage)
     const ch = await opened()
     await ch.live(offline)
+    turnsNow = [taken("the-first-one")]
+    await ch.lead(false)
     const target = leadTurns.localSeq("the-first-one")
     await ch.say("and the notes", { replyTo: target })
     await saved()
     await saved()
     await act(async () => root?.unmount())
     await restoreUnsent(shelf, storage)
-    expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyId: "the-first-one" }])
+    expect(unsentIn(me)).toMatchObject([{ text: "and the notes", replyId: "the-first-one", replyFrom: "jow" }])
 
     const after = await opened()
     await after.arrived({ v: 1, id: "the-first-one", seq: 5, from: "jow", pk: "pk-jow", sigOk: true, kind: "msg", body: "ship it", ts: NOW, rts: NOW } as Wire)
