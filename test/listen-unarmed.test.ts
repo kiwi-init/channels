@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { presenceWords } from "@kiwi/core/format.ts";
-import { readUnarmed, UNARMED_ALERT_MS } from "@kiwi/core/protocol.ts";
+import { UNARMED_ALERT_MS } from "@kiwi/core/protocol.ts";
+import { readUnarmed } from "@kiwi/core/protocol-checks.ts";
 import { daemonListeners, daemonSeat, daemonSock, reportUnarmed } from "../src/daemon.ts";
 import { youAre, created, joinSeats } from "./join-seats-setup.ts";
 

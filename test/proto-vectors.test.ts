@@ -15,7 +15,7 @@ import { writerFloor } from "@kiwi/core/doc/level.ts";
 import { canonical, sign, signText, verify, verifyText, type Identity } from "@kiwi/core/identity.ts";
 import { enrollDigits, enrollMailbox } from "@kiwi/core/enroll.ts";
 import { personFingerprint } from "@kiwi/core/fingerprint.ts";
-import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol.ts";
+import { knownOp, malformationOf, wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { commitTo, joinCheckCode, joinNonce, ownerNonceStatement, signedJoinNonce } from "@kiwi/core/sas.ts";
 
 const dir = join(import.meta.dir, "..", "rust", "kiwi-proto", "vectors");

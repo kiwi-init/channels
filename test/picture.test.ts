@@ -3,7 +3,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { describeEvent } from "@kiwi/core/format.ts";
 import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identity.ts";
-import { MAX_PICTURE_BYTES, isQuiet, wellFormedEvent, type Event, type MemberPicture, type Message } from "@kiwi/core/protocol.ts";
+import { MAX_PICTURE_BYTES, isQuiet, type Event, type MemberPicture, type Message } from "@kiwi/core/protocol.ts";
+import { wellFormedEvent } from "@kiwi/core/protocol-checks.ts";
 import { fold, type FoldBase, type Roster } from "@kiwi/core/state.ts";
 
 const ids: Record<string, Identity> = {};

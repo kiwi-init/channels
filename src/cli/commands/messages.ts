@@ -22,7 +22,6 @@ import {
   handoffUrl,
   ignored,
   isDecisionKind,
-  isGifReaction,
   wellFormedChoices,
   wellFormedArea,
   AREA_MAX_LENGTH,
@@ -32,6 +31,7 @@ import {
   type Message,
   type Step,
 } from "@kiwi/core/protocol.ts";
+import { isGifReaction } from "@kiwi/core/protocol-checks.ts";
 import { isEnded } from "@kiwi/core/finished.ts";
 import { inThread, threadForgotten } from "@kiwi/core/request.ts";
 import { recipients, waitsLines, waitsOf, type Busy, type Marks, type Reached } from "@kiwi/core/receipts.ts";

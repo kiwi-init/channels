@@ -9,7 +9,7 @@ import { open } from "@kiwi/core/crypto.ts";
 import { generateIdentity, sign, verify } from "@kiwi/core/identity.ts";
 import { NAME_RE, readRecord } from "@kiwi/core/membership.ts";
 import { openLetter } from "@kiwi/core/private-room.ts";
-import { wellFormed } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { openSnapshot } from "@kiwi/core/snapshot.ts";
 import v from "../rust/kiwi-core/vectors/halves.json";
 import { cachePath, readCache } from "../src/config/cache.ts";

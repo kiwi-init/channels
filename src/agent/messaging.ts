@@ -24,7 +24,6 @@ import {
   LEASE_NAME_RE,
   MAX_LEASE_SECONDS,
   MAX_SUMMARY,
-  wellFormedReaction,
   type Card,
   type Color,
   type DecisionKind,
@@ -37,6 +36,7 @@ import {
   type Step,
   type ForkedFrom,
 } from "@kiwi/core/protocol.ts";
+import { wellFormedReaction } from "@kiwi/core/protocol-checks.ts";
 import { Rejected } from "@kiwi/core/refusals.ts";
 import { canPost, describeScopes, refusal } from "@kiwi/core/scopes.ts";
 import {

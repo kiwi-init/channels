@@ -15,7 +15,8 @@ import {
   wellFormedPermission,
   type PermissionShown,
 } from "@kiwi/core/permission.ts";
-import { wellFormed, type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { type Kind, type Message, type Payload } from "@kiwi/core/protocol.ts";
+import { wellFormed } from "@kiwi/core/protocol-checks.ts";
 import { fold, type Roster } from "@kiwi/core/state.ts";
 import { startRelay } from "../src/relay/bun.ts";
 

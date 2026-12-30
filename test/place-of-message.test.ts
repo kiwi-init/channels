@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { knownOp, PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
+import { PROTOCOL_VERSION, type Message } from "@kiwi/core/protocol.ts";
+import { knownOp } from "@kiwi/core/protocol-checks.ts";
 import { fold, ownPlace, placeParent, type ChannelState, type Place } from "@kiwi/core/state.ts";
 import { whereabouts, type Whereabouts } from "@kiwi/core/state/where-is.ts";
 import { roster, stream, T0 } from "./fold-stream.ts";
 
-const source = readFileSync(new URL("../packages/core/src/protocol.ts", import.meta.url), "utf8");
+const source = readFileSync(new URL("../packages/core/src/protocol-checks.ts", import.meta.url), "utf8");
 const ops = [...new Set([...source.matchAll(/case "([a-z]+(?:\.[a-z]+)*)"/g)].map((m) => m[1]!))].filter(knownOp);
 
 const opened = (state: ChannelState, messages: readonly Message[], seq: number): Place => {
