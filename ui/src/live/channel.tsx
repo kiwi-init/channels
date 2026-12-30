@@ -18,7 +18,7 @@ import { sendsInTurn } from "@kiwi/app/send-order.ts"
 import { markSeenIn, roomsFrom, seenIn, sendFrom, useSeen } from "@kiwi/app/threads.ts"
 import { useNewMembers, useNewPowers } from "~/live/defaults"
 import { kept, useKept } from "~/live/keep"
-import { keepsApart, writtenAside } from "~/live/aside"
+import { apartFrom, keepsApart, writtenAside } from "~/live/aside"
 import { readTogether, splitAsides, useAsidesFrom, useTogetherAt } from "~/live/asides-from"
 import { usePendingStart } from "~/live/lead-start"
 import { startsLate, withReach } from "~/live/reach"
@@ -241,8 +241,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const asidesAt = useAsidesFrom(roomId)
   const together = useTogetherAt(roomId)
   const writer = useMemo(() => (split || asidesAt !== undefined ? writtenAside(state, messages) : undefined), [split, asidesAt, state, messages])
-  const asideOf = split ? writer : undefined
-  const asideRead = useMemo(() => (split || !writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [split, writer, asidesAt, together, seen])
+  const asideOf = useMemo(() => (split && writer ? apartFrom(state.lead, state, writer) : undefined), [split, writer, state])
+  const asideRead = useMemo(() => (!writer || asidesAt === undefined ? undefined : asideReadIn(writer, seen, asidesAt, together)), [writer, asidesAt, together, seen])
   const rooms = useKept(
     useMemo(
       () => roomsOf(state, messages, me, seen, from, asideOf, asideRead).map((r) => (isMuted(muted, code, r.id) ? { ...r, muted: true as const } : r)),
@@ -667,9 +667,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const lastHere = useMemo(() => (where ? lastIn(messages, state, me, where, asideOf) : 0), [messages, state, me, where, asideOf])
   useEffect(() => {
     if (!where || !lastHere || !shown) return
-    markSeenIn(roomId, marksOf(state, where, me, lastHere, split))
+    markSeenIn(roomId, marksOf(state, where, me, lastHere, split && writer ? { messages, seen: seenIn(roomId), writer } : undefined))
     if (!split && caughtUp && isGeneral(where)) readTogether(roomId, lastHere)
-  }, [where, lastHere, roomId, me, shown, state, split, caughtUp])
+  }, [where, lastHere, roomId, me, shown, messages, state, writer, split, caughtUp])
   const openThread = view.thread
   const lastInThread = useMemo(() => (openThread === null ? 0 : (threads.find((t) => t.root === openThread)?.lastSeq ?? 0)), [openThread, threads])
   useEffect(() => {

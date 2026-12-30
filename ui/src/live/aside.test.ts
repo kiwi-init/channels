@@ -4,7 +4,7 @@ import { generateIdentity, sign, verify, type Identity } from "@kiwi/core/identi
 import type { Event, Message as Wire, Payload } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 
-import { asideIn } from "~/live/aside"
+import { asideIn, writtenAside } from "~/live/aside"
 import { directsOf, leftOutOf, messagesOf, roomsOf } from "~/live/map"
 import { lastIn, marksOf } from "~/live/seen-place"
 import { spotOf } from "~/live/pictures"
@@ -31,6 +31,11 @@ const inLead = (log: Wire[], lead = "owl"): string[] =>
     .filter(leadChatKeeps)
     .map((m) => wordsRaw(m.text))
 const asides = (log: Wire[], lead: string | null = "owl") => rows(log, lead).flatMap((m) => (m.aside ? [[m.aside, wordsRaw(m.text)]] : []))
+
+const messagesWritten = (log: Wire[]) => {
+  const writer = writtenAside(fold(log, roster), log)
+  return log.flatMap((m) => (writer(m) ? [[writer(m), m.body]] : []))
+}
 
 beforeAll(async () => {
   for (const n of ["jon", "owl", "win"]) ids[n] = await generateIdentity(n)
@@ -66,6 +71,101 @@ describe("what another agent posted where the orchestrator reads is in that agen
     expect(inLead([await ev("jon", { op: "role.set", member: "owl", role: "lead" }), await put("owl", { body: "the plan" })], "win")).toEqual(["the plan"])
   })
 
+  test("what a new orchestrator wrote before stays the kind it was: in the orchestrator's chat now, in its own chat again afterwards", async () => {
+    const before = await put("win", { body: "found it" })
+    const log = [before, await ev("jon", { op: "role.set", member: "win", role: "lead" }), await put("win", { body: "my plan" })]
+    expect(inLead(log, "win")).toEqual(["found it", "my plan"])
+    expect(inLead(log, "owl")).toEqual(["my plan"])
+    expect(asides(log, "owl")).toEqual([["win", "found it"]])
+  })
+
+  test("leading ends and starts again: only what an agent wrote while it led is the orchestrator's", async () => {
+    const leads = (member: string) => ev("jon", { op: "role.set", member, role: "lead" })
+    const log = [
+      await leads("win"),
+      await put("win", { body: "first plan" }),
+      await leads("owl"),
+      await put("win", { body: "as a worker" }),
+      await leads("win"),
+      await put("win", { body: "second plan" }),
+    ]
+    expect(inLead(log, "win")).toEqual(["first plan", "as a worker", "second plan"])
+    log.push(await leads("owl"), await put("win", { body: "a worker again" }))
+    expect(inLead(log, "owl")).toEqual(["first plan", "second plan"])
+    expect(asides(log, "owl")).toEqual([
+      ["win", "as a worker"],
+      ["win", "a worker again"],
+    ])
+  })
+
+  test("an agent leads from the moment it is given the orchestrator's personality, and the one before it until then", async () => {
+    const gives = (member: string, lead: boolean) => ev("jon", { op: "scope.set", member, pk: ids[member]!.pk, scopes: null, lead, wasLead: !lead })
+    const log = [await put("owl", { body: "plan" }), await put("win", { body: "work" }), await gives("owl", false), await gives("win", true)]
+    log.push(await put("owl", { body: "worker now" }), await put("win", { body: "leading" }))
+    expect(fold(log, roster).rejected.size).toBe(0)
+    expect(inLead(log, "win")).toEqual(["plan", "work", "leading"])
+    expect(asides(log, "win")).toEqual([["owl", "worker now"]])
+    log.push(await gives("win", false), await gives("owl", true))
+    expect(inLead(log, "owl")).toEqual(["plan", "worker now", "leading"])
+    expect(asides(log, "owl")).toEqual([["win", "work"]])
+  })
+
+  test("a lead whose role is taken away writes in its own chat again", async () => {
+    const log = [
+      await ev("jon", { op: "role.set", member: "win", role: "lead" }),
+      await put("win", { body: "my plan" }),
+      await ev("jon", { op: "role.set", member: "win", role: null }),
+      await put("win", { body: "later" }),
+    ]
+    expect(inLead(log, "owl")).toEqual(["my plan"])
+    expect(asides(log, "owl")).toEqual([["win", "later"]])
+  })
+
+  test("the lead on duty is the orchestrator until the lead is handed on, and the lead from the start is it before and after", async () => {
+    const hands = (to: string, from: number) => ev("jon", { op: "lead.duty", to, from })
+    const log = [await put("owl", { body: "before" }), await ev("jon", { op: "lead.standby", name: "win", on: true })]
+    const out = await hands("win", 0)
+    log.push(out, await put("owl", { body: "off duty" }), await put("win", { body: "on duty" }))
+    log.push(await hands("owl", out.seq), await put("owl", { body: "back" }), await put("win", { body: "off again" }))
+    expect(fold(log, roster).rejected.size).toBe(0)
+    expect(inLead(log, "owl")).toEqual(["before", "off duty", "on duty", "back"])
+    expect(asides(log, "owl")).toEqual([["win", "off again"]])
+    expect(asides(log, "win")).toEqual([["owl", "off duty"]])
+  })
+
+  test("a personality changed later doesn't make the agent the orchestrator from the beginning", async () => {
+    const log = [await put("win", { body: "as a worker" }), await ev("jon", { op: "role.set", member: "win", role: "lead" }), await put("win", { body: "my plan" })]
+    expect(asides(log, "owl")).toEqual([["win", "as a worker"]])
+    log.push(await ev("jon", { op: "scope.set", member: "win", pk: ids["win"]!.pk, scopes: null, lead: true, wasLead: true }), await put("win", { body: "still leading" }))
+    expect(asides(log, "owl")).toEqual([["win", "as a worker"]])
+    expect(inLead(log, "owl")).toEqual(["my plan", "still leading"])
+  })
+
+  test.each(["with", "without"])("the lead on duty leaves (%s a word in the log): what the other one wrote off duty stays its own", async (word) => {
+    const log = [
+      await ev("jon", { op: "lead.standby", name: "win", on: true }),
+      await ev("jon", { op: "lead.duty", to: "win", from: 0 }),
+      await put("owl", { body: "off duty" }),
+      await put("win", { body: "on duty" }),
+    ]
+    const written = () => messagesWritten(log)
+    expect(written()).toEqual([["owl", "off duty"]])
+    if (word === "with") log.push(await ev("jon", { op: "member.gone", member: "win", pk: ids["win"]!.pk }), await put("owl", { body: "leading again" }))
+    const all = roster
+    roster = roster.map((r) => (r.name === "win" ? { ...r, active: false } : r))
+    const after = written()
+    roster = all
+    expect(after).toEqual([
+      ["owl", "off duty"],
+      ["win", "on duty"],
+    ])
+  })
+
+  test("an orchestrator that is removed keeps what it wrote as one", async () => {
+    const log = [await put("owl", { body: "plan" }), await ev("jon", { op: "member.gone", member: "owl", pk: ids["owl"]!.pk })]
+    expect(messagesWritten(log)).toEqual([])
+  })
+
   test("it counts as unread in that agent's chat alone, and reading one chat leaves the other", async () => {
     const log = [await put("win", { body: "old" }), await put("win", { body: "new" }), await put("owl", { body: "ok" })]
     const state = { ...fold(log, roster), lead: "owl" }
@@ -80,7 +180,7 @@ describe("what another agent posted where the orchestrator reads is in that agen
     expect(unread({ main: lead }, old)).toEqual([0, 1])
     const win = { kind: "dm", with: "win" } as const
     expect(lastIn(log, state, "jon", win, asideOf)).toBe(fresh)
-    expect(unread(marksOf(state, win, "jon", fresh, true))).toEqual([1, 0])
-    expect(unread(marksOf(state, win, "jon", fresh, false))).toEqual([1, 2])
+    expect(unread(marksOf(state, win, "jon", fresh, { messages: log, seen: { main: lead }, writer: writtenAside(state, log) }))).toEqual([1, 0])
+    expect(unread(marksOf(state, win, "jon", fresh))).toEqual([1, 2])
   })
 })
