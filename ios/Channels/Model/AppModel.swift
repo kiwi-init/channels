@@ -115,17 +115,14 @@ final class AppModel {
     }
 
     func about(_ review: ReviewView, in code: String) -> ReviewView {
-        let now = rooms[code]?.reviews.first { $0.task == review.task }
-        guard let reason = reasons[reasonKey(code, review.task)] else { return now ?? review }
-        if let now, now.on == reason.on { return now }
         var then = review
-        then.on = reason.on
-        return then
+        then.on = reasons[reasonKey(code, review.task)]?.on ?? review.on
+        return rooms[code]?.reviews.first { $0.task == then.task && $0.on == then.on } ?? then
     }
 
-    func write(_ text: String, about review: ReviewView, in code: String) {
-        let key = reasonKey(code, review.task)
-        reasons[key] = text.isEmpty ? nil : Reason(text: text, on: reasons[key]?.on ?? about(review, in: code).on)
+    func write(_ text: String, _ task: Int, on: ShownView, in code: String) {
+        let key = reasonKey(code, task)
+        reasons[key] = text.isEmpty ? nil : Reason(text: text, on: reasons[key]?.on ?? on)
     }
 
     func open(_ code: String, place: String) async {
@@ -526,7 +523,10 @@ final class AppModel {
                 reasons[key] = left.isEmpty ? nil : Reason(text: left.text, on: now.on)
             }
         } catch EngineError.changed(let changed) {
-            if let shown = changed.shown { reasons[key]?.on = shown }
+            if let shown = changed.shown {
+                reasons[key]?.on = shown
+                for spot in sendingBack.keys where spot.code == code && sendingBack[spot]?.task == task { sendingBack[spot]?.on = shown }
+            }
             throw EngineError.changed(changed)
         }
     }

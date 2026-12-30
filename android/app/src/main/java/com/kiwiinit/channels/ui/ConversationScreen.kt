@@ -194,7 +194,7 @@ fun ConversationScreen(
                             sendBack = { review ->
                                 replyTo = null
                                 answering = null
-                                model.sendingBack[spot] = review
+                                model.startSendBack(spot, review)
                                 type()
                             },
                         )

@@ -1,11 +1,12 @@
 #if DEBUG
-    import Foundation
+    import UIKit
 
     @MainActor
     enum MovingReview {
         private static let task = 14
-        private static let before = ShownView(seen: 40, round: 1, at: String(repeating: "a", count: 40))
-        private static let after = ShownView(seen: 40, round: 2, at: String(repeating: "b", count: 40))
+        private static let later = UserDefaults.standard.bool(forKey: "reviewLater")
+        private static let before = ShownView(seen: later ? nil : 40, round: 1, at: String(repeating: "a", count: 40))
+        private static let after = ShownView(seen: later ? nil : 40, round: 2, at: String(repeating: "b", count: 40))
 
         static func start(_ model: AppModel, _ engine: Engine) {
             guard var room = model.rooms.values.first else { return }
@@ -20,10 +21,20 @@
                 ReviewView(task: task, title: "Role faces on the iPhone", by: room.lead, at: Date.now.timeIntervalSince1970 * 1000, owner: room.lead, on: now)
             }
             show([review()])
+            if UserDefaults.standard.bool(forKey: "draftPhoto") {
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+                model.keep(Draft(attached: [Attached(image: image, data: image.jpegData(compressionQuality: 0.8) ?? Data())]), room.code, "main")
+            }
             engine.standIn = { request in
                 guard let op = request["op"] as? String, ["card", "approve", "sendBack"].contains(op) else { throw EngineError.refused(Demo.refusal) }
                 note(request)
-                if op == "card" { return Data("null".utf8) }
+                if op == "card" {
+                    if later && now == before && (request["card"] as? String) == "dock" {
+                        now = after
+                        show([review()])
+                    }
+                    return Data("null".utf8)
+                }
                 if fresh {
                     fresh = false
                     let news = NewsView(kind: "new", name: nil, round: now.round, at: now.at)

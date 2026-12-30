@@ -218,6 +218,61 @@ final class DemoTests: XCTestCase {
     }
 
     @MainActor
+    func testTheRoundIsFixedWhenSendBackIsOpened() throws {
+        let app = try reviewThatMoves(nil, ["-reviewLater", "YES"])
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
+        XCTAssertTrue(text(app, "round 2 at bbbbbbbbb").waitForExistence(timeout: 10), "a new round before the first letter")
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText("add a test")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5), "the words were for round 1")
+        XCTAssertEqual(field.value as? String, "add a test")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "the next press counts")
+    }
+
+    @MainActor
+    func testSendingBackLeavesThePhotoInTheDraft() throws {
+        let app = try reviewThatMoves(nil, ["-draftPhoto", "YES"])
+        let photo = app.images["attached"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5), "a photo waits in the chat")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Send back'")).firstMatch.tap()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 5), "it isn't part of the reason")
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText("add a test")
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[Self.changed].waitForExistence(timeout: 5))
+        app.buttons["Send"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Ready for your review"].waitForNonExistence(timeout: 5), "sent back")
+        XCTAssertTrue(photo.waitForExistence(timeout: 5), "the photo still waits")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Not sent'")).firstMatch.exists)
+    }
+
+    @MainActor
+    func testAMenuOverTheCardCoversIt() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let app = try reviewThatMoves(log)
+        let field = app.descendants(matching: .any).matching(identifier: "composer").firstMatch
+        field.tap()
+        field.typeText("hello there")
+        app.buttons["Send"].firstMatch.tap()
+        let message = app.staticTexts["hello there"].firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+        message.press(forDuration: 1.2)
+        let copy = app.buttons["Copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "the menu")
+        XCTAssertEqual(try reported(log).last, "card thread 1 hidden")
+        copy.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        RunLoop.current.run(until: Date.now.addingTimeInterval(1))
+        XCTAssertEqual(try reported(log).last, "card thread 1 shown")
+    }
+
+    @MainActor
     func testARefusedPressBringsTheLineIntoView() throws {
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("cards-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: log) }

@@ -295,13 +295,14 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
     }
 
     fun about(review: ReviewView, code: String): ReviewView {
-        val now = rooms[code]?.reviews?.firstOrNull { it.task == review.task }
-        val reason = reasons[reasonKey(code, review.task)]?.takeIf { it.text.isNotEmpty() } ?: return now ?: review
-        return now?.takeIf { it.on == reason.on } ?: review.copy(on = reason.on)
+        val then = review.copy(on = reasons[reasonKey(code, review.task)]?.on ?: review.on)
+        return rooms[code]?.reviews?.firstOrNull { it.task == then.task && it.on == then.on } ?: then
     }
 
-    fun write(text: String, review: ReviewView, code: String) {
-        reasons[reasonKey(code, review.task)] = Reason(text, about(review, code).on)
+    fun startSendBack(spot: Spot, review: ReviewView) {
+        val key = reasonKey(spot.code, review.task)
+        if (reasons[key]?.text.isNullOrEmpty()) reasons.remove(key)
+        sendingBack[spot] = review
     }
 
     fun open(spot: Spot) {
@@ -540,7 +541,10 @@ class AppModel(private val app: Application, private val calls: (suspend (JsonOb
                 }
             } catch (e: ChangedException) {
                 val shown = e.changed.shown
-                if (shown != null) reasons[key]?.let { reasons[key] = it.copy(on = shown) }
+                if (shown != null) {
+                    reasons[key]?.let { reasons[key] = it.copy(on = shown) }
+                    sendingBack.filter { (spot, about) -> spot.code == code && about.task == review.task }.forEach { (spot, about) -> sendingBack[spot] = about.copy(on = shown) }
+                }
                 throw e
             }
         }

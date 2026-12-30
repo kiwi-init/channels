@@ -40,15 +40,18 @@ struct NeedsScreen: View {
                         }
                     }
                     .contextMenu {
-                        if need.kind == "permission" && need.canAllow == true {
-                            Button("Allow Once", systemImage: "checkmark") { quick { try await model.allow(room.code, id: need.id, allow: true) } }
+                        Group {
+                            if need.kind == "permission" && need.canAllow == true {
+                                Button("Allow Once", systemImage: "checkmark") { quick { try await model.allow(room.code, id: need.id, allow: true) } }
+                            }
+                            if need.kind == "permission" {
+                                Button("Deny", systemImage: "xmark", role: .destructive) { quick { try await model.allow(room.code, id: need.id, allow: false) } }
+                            }
+                            Button("Open the Conversation", systemImage: "bubble.left") {
+                                open(Spot(code: room.code, place: need.task.map { "task:\($0)" } ?? "main"))
+                            }
                         }
-                        if need.kind == "permission" {
-                            Button("Deny", systemImage: "xmark", role: .destructive) { quick { try await model.allow(room.code, id: need.id, allow: false) } }
-                        }
-                        Button("Open the Conversation", systemImage: "bubble.left") {
-                            open(Spot(code: room.code, place: need.task.map { "task:\($0)" } ?? "main"))
-                        }
+                        .menuCovers(model.covers)
                     }
                 }
                 ForEach(room.asks) { ask in
@@ -59,7 +62,10 @@ struct NeedsScreen: View {
                     }
                     .bare()
                     .contextMenu {
-                        Button("Open the Conversation", systemImage: "bubble.left") { open(Spot(code: room.code, place: ask.place ?? "main")) }
+                        Group {
+                            Button("Open the Conversation", systemImage: "bubble.left") { open(Spot(code: room.code, place: ask.place ?? "main")) }
+                        }
+                        .menuCovers(model.covers)
                     }
                 }
                 ForEach(room.reviews) { review in
@@ -133,8 +139,11 @@ private struct ReviewNeed: View {
                 .tint(.green)
         }
         .contextMenu {
-            Button("Approve", systemImage: "checkmark", action: press)
-            Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
+            Group {
+                Button("Approve", systemImage: "checkmark", action: press)
+                Button("Open \(taskLabel(review.task))", systemImage: "bubble.left") { open(Spot(code: room.code, place: "task:\(review.task)")) }
+            }
+            .menuCovers(model.covers)
         }
     }
 
@@ -357,13 +366,15 @@ private struct ReviewDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var doing = Doing()
     @State private var sight = Sight()
+    @State private var opened: ShownView?
+    @FocusState private var writing: Bool
 
     private var card: WatchedCard { review.card("detail", room) }
     private var reason: Reason? { model.reasons[reasonKey(room.code, review.task)] }
     private var why: Binding<String> {
         Binding(
             get: { reason?.text ?? "" },
-            set: { model.write($0, about: review, in: room.code) })
+            set: { model.write($0, review.task, on: opened ?? review.on, in: room.code) })
     }
 
     var body: some View {
@@ -384,6 +395,9 @@ private struct ReviewDetail: View {
             }
             Section {
                 TextField("What needs to change", text: why, axis: .vertical)
+                    .focused($writing)
+                    .onChange(of: writing) { _, now in opened = now ? review.on : nil }
+                    .onChange(of: doing.failed) { opened = nil }
                 Button("Send Back", role: .destructive) {
                     guard let reason else { return }
                     let down = sight.lift(card.press)

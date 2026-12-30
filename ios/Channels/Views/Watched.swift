@@ -5,6 +5,7 @@ import UIKit.UIGestureRecognizerSubclass
 @Observable
 final class Covers {
     var count = 0
+    var menu = false
 }
 
 private struct Covering: ViewModifier {
@@ -59,6 +60,24 @@ struct WatchedCard: Equatable {
     var place: String { "\(code)/\(task)" }
 }
 
+private struct Pressing: ViewModifier {
+    let sight: Sight
+    let card: WatchedCard?
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        if let card {
+            content.gesture(
+                TouchDown {
+                    model.covers.menu = false
+                    sight.put(card.press)
+                })
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor
 final class Sight {
     fileprivate var whole = false
@@ -104,7 +123,7 @@ private struct Watching: ViewModifier {
         !line.isEmpty && (uncovered.map { CGRect(origin: .zero, size: $0).insetBy(dx: -1, dy: -1).contains(line) } ?? true)
     }
 
-    private var visible: Bool { present && whole && scene == .active && !lock.hides && model.covers.count == 0 }
+    private var visible: Bool { present && whole && scene == .active && !lock.hides && model.covers.count == 0 && !model.covers.menu }
 
     func body(content: Content) -> some View {
         content
@@ -174,12 +193,13 @@ extension View {
         modifier(Framing())
     }
 
-    @ViewBuilder func pressed(_ sight: Sight, on card: WatchedCard?) -> some View {
-        if let card {
-            gesture(TouchDown { sight.put(card.press) })
-        } else {
-            self
-        }
+    func menuCovers(_ covers: Covers) -> some View {
+        onAppear { covers.menu = true }
+            .onDisappear { covers.menu = false }
+    }
+
+    func pressed(_ sight: Sight, on card: WatchedCard?) -> some View {
+        modifier(Pressing(sight: sight, card: card))
     }
 }
 

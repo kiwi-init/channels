@@ -11,10 +11,12 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -31,6 +33,8 @@ import com.kiwiinit.channels.engine.NewsView
 import com.kiwiinit.channels.engine.SentException
 import com.kiwiinit.channels.engine.ShownView
 import com.kiwiinit.channels.model.AppModel
+import com.kiwiinit.channels.model.Attached
+import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.Words
 import com.kiwiinit.channels.model.changedWords
@@ -248,9 +252,11 @@ class ReviewTest {
         val other = room.reviews.single().copy(task = 535, title = "android / device: the emulator step hangs", at = room.reviews.single().at + 1)
         model.rooms[DEV] = room.copy(reviews = room.reviews + other)
         val spot = Spot(DEV)
+        model.keep(Draft(attached = listOf(Attached("p1", ImageBitmap(4, 4), ByteArray(8), "image/jpeg"))), spot)
         val focus = FocusRequester()
         show { Dock(model, model.rooms.getValue(DEV), spot, replyTo = null, answering = null, focus = focus, clearReply = {}, clearAnswer = {}) }
         val field = compose.onNode(hasSetTextAction())
+        compose.onNodeWithContentDescription("Attached photo").assertExists()
         field.performTextInput("good morning")
         model.sendingBack[spot] = room.reviews.single()
         compose.waitForIdle()
@@ -258,15 +264,55 @@ class ReviewTest {
         model.sendingBack[spot] = other
         compose.waitForIdle()
         field.assert(!hasText("add a test"))
+        assertEquals("a photo in the chat isn't part of the reason", 0, compose.onAllNodesWithContentDescription("Attached photo").fetchSemanticsNodes().size)
         field.performTextInput("wrong job")
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitForIdle()
         val sent = asked.single { it.text("op") == "sendBack" }
         assertEquals(listOf("535", "wrong job"), listOf(sent.text("task"), sent.text("why")))
         field.assert(hasText("good morning"))
+        compose.onNodeWithContentDescription("Attached photo").assertExists()
+        assertEquals("nothing but the reason goes out", setOf("card", "sendBack"), asked.map { it.text("op") }.toSet())
         model.sendingBack[spot] = room.reviews.single()
         compose.waitForIdle()
         field.assert(hasText("add a test"))
+    }
+
+    @Test
+    fun theRoundIsFixedWhenSendBackIsOpenedInTheList() {
+        val asked = mutableListOf<JsonObject>()
+        val model = unnumbered(asked)
+        show { NeedsList(model) {} }
+        compose.onNodeWithText("Send back").performClick()
+        moves(model)
+        compose.onNode(hasSetTextAction()).performTextInput("add a test")
+        compose.onNodeWithContentDescription("Send back").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(shown(1, "a", null)), pressed(asked))
+    }
+
+    @Test
+    fun theRoundIsFixedWhenSendBackIsOpenedInAConversation() {
+        val asked = mutableListOf<JsonObject>()
+        val model = unnumbered(asked)
+        show { ConversationScreen(model, Spot(DEV, "task:543"), back = {}) }
+        compose.onNodeWithText("Send back…").performClick()
+        moves(model)
+        compose.onNode(hasSetTextAction()).performTextInput("add a test")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(shown(1, "a", null)), pressed(asked))
+    }
+
+    private fun unnumbered(asked: MutableList<JsonObject>): AppModel {
+        val model = numbered { asked += it }
+        model.rooms[DEV] = model.rooms.getValue(DEV).let { room -> room.copy(reviews = room.reviews.map { it.copy(on = it.on.copy(seen = null)) }) }
+        return model
+    }
+
+    private fun moves(model: AppModel) {
+        model.rooms[DEV] = model.rooms.getValue(DEV).let { room -> room.copy(reviews = room.reviews.map { it.copy(on = ShownView(null, 2, "b".repeat(40))) }) }
+        compose.waitForIdle()
     }
 
     @Test
@@ -299,8 +345,8 @@ class ReviewTest {
         return listOf(request.text("op"), press.text("card"), round?.jsonPrimitive?.content, request.text("visible"))
     }
 
-    private fun shown(round: Int, commit: String): JsonObject = buildJsonObject {
-        put("seen", if (round == 1) 41 else 90)
+    private fun shown(round: Int, commit: String, seen: Int? = if (round == 1) 41 else 90): JsonObject = buildJsonObject {
+        seen?.let { put("seen", it) }
         put("round", round)
         put("at", commit.repeat(40))
     }

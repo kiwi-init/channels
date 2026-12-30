@@ -95,6 +95,7 @@ import com.kiwiinit.channels.model.fitImage
 import com.kiwiinit.channels.model.othersOf
 import com.kiwiinit.channels.model.Draft
 import com.kiwiinit.channels.model.Outgoing
+import com.kiwiinit.channels.model.Reason
 import com.kiwiinit.channels.model.Spot
 import com.kiwiinit.channels.model.oneLine
 import com.kiwiinit.channels.model.reasonKey
@@ -174,7 +175,8 @@ fun Dock(
             return
         }
         reasoning = now
-        if (now.text.isEmpty()) model.reasons.remove(reasonKey(spot.code, sendingBack.task)) else model.write(now.text, sendingBack, spot.code)
+        val key = reasonKey(spot.code, sendingBack.task)
+        if (now.text.isEmpty()) model.reasons.remove(key) else model.reasons[key] = Reason(now.text, sendingBack.on)
     }
 
     DisposableEffect(spot) {
@@ -240,22 +242,24 @@ fun Dock(
         val pictures = attached.mapIndexed { i, a -> Outgoing("photo-${i + 1}.${if (a.mime == "image/webp") "webp" else "jpg"}", a.mime, Base64.encodeToString(a.data, Base64.NO_WRAP)) }
         scope.launch {
             try {
+                if (review != null) {
+                    if (press != null) model.sendReason(from, review, press)
+                    sending = false
+                    return@launch
+                }
                 var body = text
-                if (review != null && press != null) {
-                    model.sendReason(from, review, press)
-                    body = ""
-                } else if (ask != null) {
+                if (ask != null) {
                     model.answer(from.code, ask.seq, text)
                     clearAnswer()
                     body = ""
                 }
-                if (ask != null && current == from && value.text.trim() == text) value = TextFieldValue("")
+                if (body.isEmpty() && current == from && value.text.trim() == text) value = TextFieldValue("")
                 if (pictures.isNotEmpty()) model.send(from, body, re, pictures)
                 if (current == from) {
-                    if (review == null && value.text.trim() == text) value = TextFieldValue("")
+                    if (value.text.trim() == text) value = TextFieldValue("")
                     attached = emptyList()
                     clearReply()
-                } else if (review == null) {
+                } else {
                     model.keep(Draft(), from)
                 }
             } catch (e: EngineException) {
@@ -289,16 +293,18 @@ fun Dock(
             Bar(Icons.AutoMirrored.Filled.Reply, MaterialTheme.colorScheme.primary, room.display(replyTo.from), replyTo.plain, cancel = clearReply)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalIconButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
+            if (sendingBack == null) {
+                FilledTonalIconButton(
+                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.add_photos))
+                }
             }
             Column(
                 Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                if (attached.isNotEmpty()) {
+                if (attached.isNotEmpty() && sendingBack == null) {
                     LazyRow(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(attached, key = { it.id }) { a ->
                             Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp))) {

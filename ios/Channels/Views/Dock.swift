@@ -83,7 +83,7 @@ struct Dock: View {
     private var words: String {
         get { sendingBack.map { model.reasons[reasonKey(spot.code, $0.task)]?.text ?? "" } ?? draft }
         nonmutating set {
-            if let sendingBack { model.write(newValue, about: sendingBack, in: spot.code) } else { draft = newValue }
+            if let sendingBack { model.write(newValue, sendingBack.task, on: sendingBack.on, in: spot.code) } else { draft = newValue }
         }
     }
     private var hasText: Bool { !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -119,7 +119,7 @@ struct Dock: View {
                 bar("arrowshape.turn.up.left.fill", Tone.accent, room.display(replyTo.from), replyTo.plain) { self.replyTo = nil }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                plus
+                if sendingBack == nil { plus }
                 field
             }
         }
@@ -169,7 +169,7 @@ struct Dock: View {
 
     private var field: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attached.isEmpty { tray }
+            if !attached.isEmpty && sendingBack == nil { tray }
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(placeholder, text: Binding(get: { words }, set: { words = $0 }), axis: .vertical)
                     .type(.body)
@@ -248,6 +248,7 @@ struct Dock: View {
                         .scaledToFill()
                         .frame(width: 64, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .accessibilityIdentifier("attached")
                         .overlay(alignment: .topTrailing) {
                             Button {
                                 attached.removeAll { $0.id == a.id }
@@ -364,6 +365,7 @@ struct Dock: View {
         let photos = attached
         let quoting = replyTo
         let ask = answering
+        let pictures = photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
         clear(sent: text, from)
         attached = []
         replyTo = nil
@@ -375,7 +377,7 @@ struct Dock: View {
                     if answering?.seq == ask.seq { answering = nil }
                     unsent = ""
                 }
-                if !photos.isEmpty { try await model.send(from, unsent.isEmpty ? "" : text, re: quoting?.seq, pictures: outgoing(photos)) }
+                if !pictures.isEmpty { try await model.send(from, unsent.isEmpty ? "" : text, re: quoting?.seq, pictures: pictures) }
             } catch {
                 Trouble.note("send from the composer", error)
                 self.error = error.localizedDescription
@@ -385,26 +387,16 @@ struct Dock: View {
         }
     }
 
-    private func outgoing(_ photos: [Attached]) -> [Outgoing] {
-        photos.enumerated().map { i, a in Outgoing(name: "photo-\(i + 1).jpg", mime: "image/jpeg", data: a.data.base64EncodedString()) }
-    }
-
     private func sendBack(_ review: ReviewView, _ press: PressView) {
         sending = true
         error = nil
         answered = nil
         Haptic.tap()
         let from = spot
-        let photos = attached
         Task {
             do {
                 try await model.sendReason(from.code, task: review.task, press: press, sight)
                 if model.sendingBack[from]?.task == review.task && model.reasons[reasonKey(from.code, review.task)] == nil { model.sendingBack[from] = nil }
-                if !photos.isEmpty {
-                    try await model.send(from, "", re: nil, pictures: outgoing(photos))
-                    model.keep(Draft(text: model.draft(from.code, from.place).text), from.code, from.place)
-                    if drafting == from { attached = [] }
-                }
             } catch EngineError.changed(let changed) {
                 answered = changed.words
             } catch EngineError.sent(let why) {

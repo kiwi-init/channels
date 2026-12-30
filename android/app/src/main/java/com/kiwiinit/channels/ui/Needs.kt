@@ -353,7 +353,7 @@ private fun ReviewRow(model: AppModel, room: RoomView, review: ReviewView, open:
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BasicTextField(
                     value = reason.text,
-                    onValueChange = { model.write(it, review, room.code) },
+                    onValueChange = { model.reasons[key] = reason.copy(text = it) },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(tone.wash2).padding(horizontal = 12.dp, vertical = 10.dp),
