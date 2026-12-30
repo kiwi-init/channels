@@ -245,6 +245,7 @@ export const hasLanding = (then: Landing | undefined): boolean => then !== undef
  */
 export const COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "indigo", "violet", "pink", "brown"] as const;
 export type Color = (typeof COLORS)[number];
+export const isColor = (x: unknown): x is Color => typeof x === "string" && (COLORS as readonly string[]).includes(x);
 export type TaskState = (typeof TASK_STATES)[number];
 export type OldTaskState = (typeof OLD_TASK_STATES)[number];
 

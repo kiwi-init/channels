@@ -14,8 +14,7 @@ import { openWith, sealWith } from "./crypto.ts";
 import { sign, verify, type Identity } from "./identity.ts";
 import { checkDevice, type DeviceClaim, type DeviceList } from "./devices.ts";
 import { checkComputer, checkPerson, type ComputerClaim, type PersonClaim } from "./person.ts";
-import { type Card, type Color } from "./protocol.ts";
-import { isColor } from "./protocol-checks.ts";
+import { isColor, type Card, type Color } from "./protocol.ts";
 import { readScopes, SCOPES, wireScopes, type Scope } from "./scopes.ts";
 
 /** The signed-in person an agent acts for, as the relay verified their sign-in. */

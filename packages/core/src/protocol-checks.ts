@@ -12,11 +12,10 @@ import {
   BLOB_ID_RE,
   BRANCH_PREFIX_RE,
   CHECKPOINT_MAX_LENGTH,
-  COLORS,
   type Card,
   type ChannelIcon,
   type CheckpointOwed,
-  type Color,
+  isColor,
   DOC_THREAD_RE,
   type DeviceKeep,
   type DocBlockRef,
@@ -115,7 +114,6 @@ export function wellFormedIcon(x: unknown): x is ChannelIcon {
 }
 
 const MAX_DOC_THREAD = 200;
-export const isColor = (x: unknown): x is Color => typeof x === "string" && (COLORS as readonly string[]).includes(x);
 const MAX_CHECKPOINT_AGENTS = 64;
 const MAX_CHECKPOINT_TASKS = 64;
 
