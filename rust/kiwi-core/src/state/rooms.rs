@@ -31,6 +31,20 @@ pub fn message_sent_to(state: &ChannelState, m: &Message, name: &str) -> bool {
     )
 }
 
+pub const OUTSIDE_ROOM: &str = "from a room you are not in";
+
+pub fn unless_outside(
+    state: &ChannelState,
+    messages: &[&Message],
+    me: &str,
+    text: String,
+) -> String {
+    match messages.iter().all(|m| message_sent_to(state, m, me)) {
+        true => text,
+        false => OUTSIDE_ROOM.to_owned(),
+    }
+}
+
 /// `roomName`: a room name from anything; not a string gives "".
 pub fn room_name(name: &Value) -> String {
     match name {
