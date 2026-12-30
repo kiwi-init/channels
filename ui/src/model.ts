@@ -881,6 +881,7 @@ export interface SendExtras {
   media?: BlockFiles
   id?: string
   first?: number
+  dmRoom?: string
   direct?: true
   inChannel?: true
   byItself?: true

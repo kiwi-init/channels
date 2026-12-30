@@ -6,12 +6,14 @@ import { arrived, backWords, boxIsFree, composerKey, giveBack, giveBackAs, isBac
 import { stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import { announce } from "~/kit/toasts"
+import { dmRoomOf, isAgent, type dmsOnce } from "~/live/dm"
 import type { Pending } from "~/live/map"
 import { BackInBox, refusal } from "~/live/refused"
 import { changeUnsent, moveToBox, onlyHere, onRecord, outOfBox, ownMedia, returnUnsent, stoppedBy, unsentIn } from "~/live/unsent"
 import { hasLeft } from "~/live/unsent-exit"
 import { ownerOf, type Owner } from "~/live/unsent-shelf"
-import type { SendExtras } from "~/model"
+import type { Run } from "~/live/store"
+import type { Channel, SendExtras } from "~/model"
 
 export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions => {
   const re = opts.replyTo ?? opts.inThread
@@ -26,6 +28,36 @@ export const inRoom = (room: string, id: string, opts: SendExtras): SendOptions 
     ...ownMedia(opts.media),
     ...(opts.images?.length ? { imgs: opts.images } : {}),
   }
+}
+
+export interface DmFrom extends Pick<Run, "ch" | "me" | "roster" | "send" | "state"> {
+  people: Channel["people"]
+  settled: boolean
+  dmOnce: ReturnType<typeof dmsOnce>
+}
+
+async function toRoom<T>({ state }: DmFrom, room: string, send: () => Promise<T>): Promise<T> {
+  try {
+    return await send()
+  } catch (err) {
+    const why = refusal(err)
+    if (why === null || (state.rooms.has(room) && !/doesn't know a room/.test(why))) throw err
+    throw new Error(why, { cause: err })
+  }
+}
+
+export async function sendRow(from: DmFrom, owner: Owner, row: Pending, opts: SendExtras, plain: SendOptions, stillGoes: () => void): Promise<number> {
+  const { where, text, id } = row
+  const other = where.kind === "dm" ? where.with : null
+  const known = other === null ? undefined : (opts.dmRoom ?? dmRoomOf(from.state, from.me, other))
+  if (other === null || (known === undefined && isAgent(from.state, from, other))) {
+    stillGoes()
+    return from.send(text, plain)
+  }
+  const room = known ?? (await (await import("~/live/dm-room")).roomMadeFor(from, other))
+  if (row.dmRoom !== room) changeUnsent(owner, (list) => list.map((p) => (p.id === id ? { ...p, dmRoom: room } : p)))
+  stillGoes()
+  return toRoom(from, room, () => from.send(text, inRoom(room, id, opts)))
 }
 
 const told = new Set<string>()

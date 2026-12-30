@@ -34,6 +34,9 @@ export function dmRoomWith(state: Pick<ChannelState, "placeOf" | "roomOf" | "roo
 
 export const dmInRoom = (channel: Pick<Channel, "people">, other: string): boolean => channel.people.some((p) => p.name === other && p.kind === "human")
 
+export const isAgent = (state: Pick<ChannelState, "members">, channel: Pick<Channel, "people">, other: string): boolean =>
+  (state.members.get(other)?.kind ?? channel.people.find((p) => p.name === other)?.kind) === "agent"
+
 export function dmsOnce(): (other: string, make: () => Promise<string | undefined>) => Promise<string | undefined> {
   const making = new Map<string, Promise<string | undefined>>()
   return (other, make) => {

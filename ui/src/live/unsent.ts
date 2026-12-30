@@ -404,6 +404,7 @@ export const rowOf = (where: Where, text: string, id: string, key: number, opts:
   ...(opts.block ? { block: opts.block } : {}),
   ...(opts.media ? { media: opts.media } : {}),
   ...(opts.box !== undefined ? { box: opts.box } : {}),
+  ...(opts.dmRoom !== undefined ? { dmRoom: opts.dmRoom } : {}),
 })
 
 export const withRow = (list: Pending[], row: Pending): Pending[] => (list.some((p) => p.id === row.id) ? list.map((p) => (p.id === row.id ? row : p)) : [...list, row])
@@ -436,6 +437,7 @@ export const resendOf = (p: Pending): SendExtras => ({
   ...(p.block ? { block: p.block } : {}),
   ...(p.media ? { media: p.media } : {}),
   ...(p.box !== undefined ? { box: p.box } : {}),
+  ...(p.dmRoom !== undefined ? { dmRoom: p.dmRoom } : {}),
   id: p.id,
   ...(p.direct ? { direct: true as const } : {}),
   first: p.first ?? p.at,

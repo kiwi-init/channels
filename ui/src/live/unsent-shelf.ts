@@ -169,6 +169,7 @@ export function isOldRow(v: unknown): v is OldRow {
     !optional(v, "replyId", "string") ||
     !optional(v, "id", "string") ||
     !optional(v, "over", "string") ||
+    !optional(v, "dmRoom", "string") ||
     ("box" in v && !isLent(v.box)) ||
     !optional(v, "first", "number")
   )

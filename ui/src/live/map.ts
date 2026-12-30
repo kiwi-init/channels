@@ -566,6 +566,7 @@ export interface Pending {
   box?: Lent
   id: string
   first?: number
+  dmRoom?: string
   block?: DocBlockRef
   media?: BlockFiles
 }

@@ -118,6 +118,9 @@ const words = {
   "live.icon.not.image": "that isn't an image",
   "live.icon.not.drawn": "the image couldn't be drawn",
   "live.icon.too.detailed": "that image is too detailed for an icon",
+  "live.channel.dm.waits": "the room for direct messages with {name} isn't there yet",
+  "live.channel.dm.left": "{name} isn't in the channel any more",
+  "live.channel.dm.update": "your app has to be updated before it can write to {name}",
 } as const satisfies Record<string, Msg>
 
 addWords(words)
