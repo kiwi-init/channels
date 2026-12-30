@@ -1807,8 +1807,9 @@ async fn a_person_ends_the_step_they_were_shown_and_never_the_next_one() {
 
     c.states = Some(format!("{t}:s1"));
     let delete = json!({ "op": "task.delete", "task": t });
-    c.sends(delete).await.unwrap_err();
-    assert_eq!(c.question.take().unwrap().seen, t.to_string());
+    let why = c.sends(delete.clone()).await.unwrap_err();
+    assert!(why.contains("at step s2 “release”"), "{why}");
+    assert_eq!(c.question, None);
     let (refused, _) = lands(&mut c, t, Some("s1")).await;
     refused.unwrap_err();
     assert_eq!(w.head().await, before, "nothing was sent");
@@ -1816,6 +1817,9 @@ async fn a_person_ends_the_step_they_were_shown_and_never_the_next_one() {
     c.states = Some(format!("{t}:s2"));
     assert_eq!(lands(&mut c, t, None).await.0.unwrap(), "s2");
     assert_eq!(current(&w, t).await, None);
+    let ended = w.head().await;
+    c.sends(delete).await.unwrap_err();
+    assert_eq!(w.head().await, ended, "nothing was sent");
 }
 
 async fn landing_by_two(w: &World) -> i64 {
