@@ -1,10 +1,12 @@
 use crate::Shared;
+use crate::cmds::spawn_on::{answered, words};
 use crate::devices::Device;
 use crate::machine_inbox::{
     ASK_INFO, ASK_MAX_BYTES, identity_of, machine_now, mailbox_id, open_answer, relay_of,
 };
 use crate::pairing;
 use crate::remote_lead::prove;
+use crate::session::history::Access;
 use crate::session::http;
 use kiwi_proto::Identity;
 use kiwi_proto::crypto::seal_to;
@@ -73,25 +75,68 @@ pub(crate) async fn link(shared: &Shared, name: &str) -> Result<Link, String> {
     })
 }
 
-pub(crate) async fn knows(shared: &Shared, key: &str) -> bool {
-    let Some(m) = machine_now(shared).await else {
-        return false;
+pub(crate) async fn knows(shared: &Shared, key: &str) -> Result<bool, String> {
+    let home = shared.home.clone();
+    let read = crate::codex_queue::on_blocking_pool(move || pairing::read_only(&home));
+    let Some(m) = read.await.and_then(|m| m)? else {
+        return Ok(false);
     };
     let all = pairing::other_computers(&m, crate::store::now_ms());
-    all.iter().any(|d| d.device == key)
+    Ok(all.iter().any(|d| d.device == key))
 }
 
-pub(crate) async fn tell_lead(shared: &Shared, lead: bool, brief: &mut String) {
-    let Some(m) = machine_now(shared).await.filter(|_| lead) else {
+const FOLDERS_WAIT: Duration = Duration::from_secs(5);
+
+async fn folders_on(shared: &Shared, to: &Device, code: &str, access: &Access) -> String {
+    let label = to.label.replace(char::is_control, " ");
+    let asked = async {
+        let there = link(shared, &to.device).await?;
+        let args = json!({ "code": code });
+        let ask = Asking {
+            lead: &access.id,
+            room: &access.room,
+            verb: "places",
+            args: args.as_object().cloned().unwrap_or_default(),
+        };
+        answered(there.ask(ask).await.map_err(Lost::text)?, &label)
+    };
+    match tokio::time::timeout(FOLDERS_WAIT, asked).await {
+        Ok(Ok(said)) => folder_line(&label, &words(&said, "folders")),
+        Ok(Err(why)) => format!("- {label}: {why}"),
+        Err(_) => format!("- {label}: didn't answer just now, so its folders aren't known"),
+    }
+}
+
+fn folder_line(label: &str, folders: &[String]) -> String {
+    match folders {
+        [] => {
+            format!("- {label}: no folder yet, a person starts the first agent there from the app")
+        }
+        some => format!("- {label}: {}", some.join(", ")),
+    }
+}
+
+pub(crate) async fn tell_lead(
+    shared: &Shared,
+    alias: &str,
+    lead: Option<&Access>,
+    brief: &mut String,
+) {
+    let (Some(access), Some(m)) = (lead, machine_now(shared).await) else {
         return;
     };
     let all = pairing::other_computers(&m, crate::store::now_ms());
-    if !all.is_empty() {
-        let names = named(&all).replace(char::is_control, " ");
-        brief.push_str(&format!(
-            "\n\nThis person's other computers: {names}. `kiwi spawn --role coder --on NAME` starts an agent on one, in a folder where the person already started an agent for this project; `kiwi end` ends it from here too."
-        ));
-    }
+    let cfg = crate::hooks::config::load(&shared.home).unwrap_or_default();
+    let code = crate::hooks::config::channel(&cfg, alias)
+        .and_then(|ch| ch.get("code")?.as_str().map(str::to_string));
+    let Some(code) = code.filter(|_| !all.is_empty()) else {
+        return;
+    };
+    let asks = all.iter().map(|to| folders_on(shared, to, &code, access));
+    let lines = futures_util::future::join_all(asks).await.join("\n");
+    brief.push_str(&format!(
+        "\n\nThis person's other computers, with the folders this project may use there:\n{lines}\n`kiwi spawn --role coder --on NAME --folder DIR` starts an agent on one; `kiwi end` ends it from here too."
+    ));
 }
 
 fn fresh() -> Result<String, String> {
@@ -209,5 +254,33 @@ impl Link {
             "{} didn't answer: it is off or offline, or runs an older kiwi",
             self.to.label
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Daemon, Plugins};
+
+    #[test]
+    fn the_orchestrator_reads_each_computers_folders() {
+        let two = ["/w/app".to_string(), "/w/site".to_string()];
+        assert_eq!(folder_line("Studio", &two), "- Studio: /w/app, /w/site");
+        assert!(folder_line("Studio", &[]).contains("no folder yet"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_record_of_the_computers_that_cannot_be_read_is_not_a_no() {
+        let home = tempfile::tempdir().unwrap();
+        let d = Daemon::start(home.path(), Plugins::default())
+            .await
+            .unwrap();
+        assert_eq!(knows(&d.shared, "studio").await, Ok(false));
+        for file in ["machine.json", "machine.json.bak"] {
+            std::fs::write(home.path().join(file), "{").unwrap();
+        }
+        assert!(knows(&d.shared, "studio").await.is_err());
+        d.shared.stop();
+        d.wait().await;
     }
 }
