@@ -75,7 +75,7 @@ import { TASK_TICK_MS } from "~/tasks/tick"
 import { iconUrl } from "~/live/icon"
 import { usePinsHere } from "~/live/pins"
 import { usePublishFace } from "~/live/face"
-import { aimed, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
+import { aimed, Landing, localSeq, reachableHere, takesDirect, turnImages, useLeadLine, withTurns } from "~/live/lead-turns"
 import { useStarting } from "~/live/starting"
 import { usePictures } from "~/live/pictures"
 import { isMuted } from "~/live/mute"
@@ -228,6 +228,9 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   )
   const leadSeat = state.lead ? state.members.get(state.lead) : undefined
   const line = useLeadLine(roomId, leadSeat?.kind === "agent" ? leadSeat.name : undefined, leadSeat?.pk, roster.find((m) => m.active && m.pk === leadSeat?.pk)?.from?.pk)
+  const [landing] = useState(() => new Landing<Wire>())
+  useEffect(() => landing.saw(messages, line.turns), [landing, messages, line.turns])
+  useEffect(() => () => landing.stop(), [landing])
   const leadHere = connection !== "live" && line.reach?.takes ? state.lead : null
   const shownPeople = useMemo(() => reachableHere(joined, leadHere), [joined, leadHere])
   const people = useKept(useStarting(shownPeople, facts), nameOf)
@@ -545,12 +548,17 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         held: extras.held !== undefined,
         byItself: !!extras.byItself,
         blockBack: !!again,
-        send: (stillGoes) =>
-          inTurn(async () => {
+        send: async (stillGoes) => {
+          const { replyId, ...rest } = opts
+          const seq = replyId === undefined ? undefined : await landing.numberOf(replyId)
+          const found = seq === undefined ? opts : { ...rest, replyTo: seq }
+          return inTurn(async () => {
             const room = where.kind === "dm" ? await sealedIn(where.with) : undefined
             stillGoes()
-            return send(body, room ? inRoom(room, id, opts) : plain)
-          }),
+            if (room) return send(body, inRoom(room, id, found))
+            return send(body, seq === undefined ? plain : { ...sendOptions(state, landing.messages, me, where, body, { ...found, id }), ...imgs })
+          })
+        },
         refused: (words) => words,
         failed: (err, why, inBox) => {
           if (inBox) announce(t("live.channel.not.sent", { why }), "error")
@@ -560,7 +568,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
         },
       })
     },
-    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, channel, roster, ch, code, owner, line, member]
+    [state, messages, me, mine, send, inTurn, dmOnce, setPending, holds, comesBack, channel, roster, ch, code, owner, line, member, landing]
   )
 
   const discard = useCallback(

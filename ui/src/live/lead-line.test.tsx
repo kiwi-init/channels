@@ -1,18 +1,20 @@
 import "~/i18n/en/v2"
 
-import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, spyOn, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 
 import * as members from "@kiwi/channel/store.ts"
 import * as channels from "@kiwi/channel/use-channel.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
+import type { Message as Wire } from "@kiwi/core/protocol.ts"
 import { fold, type Roster } from "@kiwi/core/state.ts"
 import type { LeadTurn, TurnAnswer, TurnReach, TurnSend } from "@kiwi/core/lead-turns.ts"
 import { attached, composerKey, drafts } from "~/chat/drafts"
 import { OpenMember } from "~/live/channel"
 import { openedChannel, openedRun } from "~/live/store"
-import { restoreUnsent } from "~/live/unsent"
+import { restoreUnsent, unsentIn } from "~/live/unsent"
+import { ownerOf } from "~/live/unsent-shelf"
 import type { SendExtras, Where } from "~/model"
 import { wordsRaw } from "~/words"
 
@@ -163,17 +165,25 @@ function daemon(reach: TurnReach = REACH) {
 
 async function opened(send: Answer = offline) {
   const relayed: string[] = []
-  const handle = handleOf("reconnecting", (body, opts) => {
+  const wired: SendOptions[] = []
+  let handle = handleOf("reconnecting", (body, opts) => {
     relayed.push(body)
+    wired.push(opts)
     return send(body, opts)
   })
   spies.push(spyOn(channels, "useChannel").mockImplementation(() => handle))
   root = createRoot(container() as unknown as HTMLElement)
-  await act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
+  const draw = () => act(async () => root?.render(<OpenMember member={member} view={{ where: null, task: null, thread: null }} />))
+  await draw()
   const rows = () => (openedChannel("kiwi")?.messages ?? []).map((m) => `${m.from}: ${wordsRaw(m.text)}${m.failed === undefined ? "" : " (failed)"}`)
   return {
     relayed,
+    wired,
     rows,
+    lands: async (...messages: Wire[]) => {
+      handle = { ...handle, messages, head: messages.at(-1)?.seq ?? 0 }
+      await draw()
+    },
     messages: () => openedChannel("kiwi")?.messages ?? [],
     say: async (text: string, extras: SendExtras = {}) => {
       await act(async () => {
@@ -281,6 +291,85 @@ test("a reply to a message the channel doesn't have yet names it by its ID", asy
   await ch.say("thanks", { replyTo: ch.messages()[1]!.seq })
   expect(d.sends[1]).toMatchObject({ body: "thanks", reIds: [`${d.sends[0]!.id}-r`] })
   expect(d.sends[1]!.re).toBeUndefined()
+})
+
+describe("a reply to a message that isn't in the channel yet, while the orchestrator can't take it (#3669)", () => {
+  const wire = (id: string, seq: number, from: string, body: string) => ({ v: 1, id, seq, from, pk: `pk-${from}`, sigOk: true, kind: "msg", body, ts: NOW, rts: NOW }) as Wire
+
+  async function answered() {
+    const d = daemon()
+    const ch = await opened(async () => 9)
+    await ch.say("ship it")
+    const id = d.sends[0]!.id
+    d.answer(id, "Shipped.")
+    await ch.pass(3_000)
+    d.state.refuse = { refused: "not_here", why: "away" }
+    return { d, ch, id, reply: ch.messages()[1]!.seq }
+  }
+
+  test("goes out once its target has a number, as a reply and to the one it answers", async () => {
+    const { ch, id, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.pass(20_000)
+    expect(ch.relayed).toEqual([])
+    expect(ch.rows()).toContain("jow: thanks")
+    await ch.lands(wire(id, 4, "jow", "ship it"), wire(`${id}-r`, 5, "atlas", "Shipped."))
+    expect(ch.wired).toMatchObject([{ re: [5], to: ["atlas"] }])
+  })
+
+  test("doesn't hold up what is written after it", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.say("and the notes?")
+    expect(ch.relayed).toEqual(["and the notes?"])
+  })
+
+  test("goes out at once and without it when the target can't come any more", async () => {
+    const { d, ch, id, reply } = await answered()
+    const turn = d.turns.get(id)!
+    d.turns.set(id, { ...turn, reply: { ...turn.reply!, copy: { state: "refused" } } })
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual(["thanks"])
+    expect(ch.wired[0]!.re).toBeUndefined()
+  })
+
+  test("waits a minute for a target that is on its way, then the words go without it", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await ch.pass(50_000)
+    expect(ch.relayed).toEqual([])
+    await ch.pass(12_000)
+    expect(ch.relayed).toEqual(["thanks"])
+  })
+
+  test("waits only ten seconds for one nobody knows", async () => {
+    const { d, ch, reply } = await answered()
+    d.turns.clear()
+    await ch.pass(3_000)
+    await ch.say("thanks", { replyTo: reply })
+    expect(ch.relayed).toEqual([])
+    await ch.pass(8_000)
+    expect(ch.relayed).toEqual(["thanks"])
+  })
+
+  test("never goes out when the channel closes while it waits, and is still there as unsent", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("thanks", { replyTo: reply })
+    await act(async () => root?.unmount())
+    root = null
+    for (let i = 0; i < 70; i++) await act(async () => void jest.advanceTimersByTime(1_000))
+    expect(ch.relayed).toEqual([])
+    expect(unsentIn(ownerOf("room", "pk-jow"))).toMatchObject([{ text: "thanks", failed: "Couldn't send" }])
+  })
+
+  test("an image as an answer to a local reply never carries a local thread number", async () => {
+    const { ch, reply } = await answered()
+    await ch.say("this one", { replyTo: reply, inThread: ch.messages()[0]!.seq, images: [{ name: "a.png", mime: "image/png", data: "aGk=" }] })
+    await ch.pass(61_000)
+    expect(ch.relayed).toEqual(["this one"])
+    expect(ch.wired[0]!.re).toBeUndefined()
+  })
 })
 
 test("a message taken back before it's read returns to the box, with its image", async () => {

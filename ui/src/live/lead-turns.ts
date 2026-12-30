@@ -3,6 +3,7 @@ import type { LeadTurn, TurnAnswer, TurnAsk, TurnCode, TurnCopy, TurnReach, Turn
 import { bridge, type KiwiBridge } from "@kiwi/secrets/secrets.ts"
 
 import { boxOf } from "~/chat/box-key"
+import { t } from "~/i18n/i18n"
 import { nextUnsentKey } from "~/live/unsent"
 import type { LocalCopy, Message, Person, SendExtras, Upload, Where } from "~/model"
 import { v2Wanted } from "~/v2/flag"
@@ -11,6 +12,8 @@ import { wrote } from "~/words"
 const REACH_MS = 15_000
 const LIVE_MS = 1_000
 const REST_MS = 3_000
+const LANDS_MS = 60_000
+const UNKNOWN_MS = 10_000
 
 type LeadBridge = Pick<KiwiBridge, "leadReach" | "leadSend" | "leadTurns" | "leadWithdraw">
 
@@ -47,17 +50,63 @@ export function aimedAt(seq: number, messages: readonly Said[], turns: readonly 
   return id ? aimedById(id, messages, turns) : {}
 }
 
+const copyIn = (turns: readonly LeadTurn[], id: string): TurnCopy | undefined => turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
+
 function aimedById(id: string, messages: readonly Said[], turns: readonly LeadTurn[]): Aimed {
   const landed = messages.find((m) => m.id === id)
   if (landed) return { seq: landed.seq }
-  const copy = turns.flatMap((x) => (x.id === id ? [x.copy] : x.reply?.id === id ? [x.reply.copy] : []))[0]
+  const copy = copyIn(turns, id)
   return copy?.state === "published" ? { seq: copy.seq } : { id }
 }
 
 export function aimed(opts: SendExtras, messages: readonly Said[], turns: readonly LeadTurn[]): SendExtras {
-  const { replyTo, replyId, ...rest } = opts
+  const { replyTo, replyId, inThread, ...others } = opts
+  const rest = inThread === undefined || inThread < 0 ? others : { ...others, inThread }
   const at = replyTo !== undefined ? aimedAt(replyTo, messages, turns) : replyId !== undefined ? aimedById(replyId, messages, turns) : {}
   return { ...rest, ...(at.seq === undefined ? {} : { replyTo: at.seq }), ...(at.id === undefined ? {} : { replyId: at.id }) }
+}
+
+export class Landing<M extends Said> {
+  messages: readonly M[] = []
+  private turns: readonly LeadTurn[] = []
+  private readonly waiting = new Set<{ look: () => void; stop: () => void }>()
+
+  saw(messages: readonly M[], turns: readonly LeadTurn[]): void {
+    this.messages = messages
+    this.turns = turns
+    for (const { look } of [...this.waiting]) look()
+  }
+
+  numberOf(id: string): Promise<number | undefined> {
+    const since = Date.now()
+    return new Promise((resolve, reject) => {
+      const timers: ReturnType<typeof setTimeout>[] = []
+      const over = () => {
+        this.waiting.delete(waiter)
+        timers.forEach(clearTimeout)
+      }
+      const look = () => {
+        const { seq } = aimedById(id, this.messages, this.turns)
+        const copy = copyIn(this.turns, id)?.state
+        const wait = copy === "refused" || copy === "none" ? 0 : copy === "waiting" ? LANDS_MS : UNKNOWN_MS
+        if (seq === undefined && Date.now() - since < wait) return
+        over()
+        resolve(seq)
+      }
+      const stop = () => {
+        over()
+        reject(new Error(t("chat.message.not.sent")))
+      }
+      const waiter = { look, stop }
+      this.waiting.add(waiter)
+      for (const ms of [UNKNOWN_MS, LANDS_MS]) timers.push(setTimeout(look, ms))
+      look()
+    })
+  }
+
+  stop(): void {
+    for (const { stop } of [...this.waiting]) stop()
+  }
 }
 
 export interface Outgoing {
