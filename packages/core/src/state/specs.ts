@@ -172,7 +172,7 @@ export function specTitle(spec: Pick<Spec, "text" | "ask">): string {
 
 const BOX_RE = /^(\s*[-*+]\s+)\[([ xX])\]\s+(.*)$/;
 
-const unticked = (text: string): string =>
+export const unticked = (text: string): string =>
   text
     .split("\n")
     .map((l) => l.replace(BOX_RE, (_, lead: string, _mark: string, rest: string) => `${lead}[ ] ${rest}`).trimEnd())

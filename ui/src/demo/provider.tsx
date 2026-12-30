@@ -1568,7 +1568,7 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
             tasks: c.tasks.map((t) => (under.has(t.id) && t.status !== "done" ? { ...t, status: "done" as const, cancelled: true, updatedAt: Date.now() } : t)),
           }
         }),
-      judgeSpec: (code, ask, verdict, note) =>
+      judgeSpec: async (code, ask, verdict, _seen, note) => {
         edit(code, (c) => ({
           ...c,
           asks: c.asks.filter((a) => !(a.kind === "spec" && a.ask === ask)),
@@ -1579,7 +1579,9 @@ export function useDemo(scenario: Scenario, open: string | null, look: Partial<P
                 ? { ...sp, stage: "queued" as const, queue: 1, backs: [...sp.backs, { by: c.you, at: Date.now(), note: wrote(note ?? "") }] }
                 : { ...sp, stage: verdict, result: { verdict, by: c.you, at: Date.now(), ...(note ? { note: wrote(note) } : {}) } }
           ),
-        })),
+        }))
+        return true
+      },
       nameGoal: (code, ask, name) =>
         edit(code, (c) => ({
           ...c,

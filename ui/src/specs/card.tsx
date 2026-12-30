@@ -17,7 +17,7 @@ import { Title } from "~/kit/title"
 import { Inline } from "~/specs/inline"
 import { boxesOf, faceOf, stageLine, tasksOf, workersOf } from "~/specs/read"
 import { personGo } from "~/person-go"
-import { holdSpecAction, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
+import { holdSpecAction, judging, undoSpecAction, useSpecHold } from "~/v2/spec-holds"
 
 export function SpecMark({ spec, channel }: { spec: Spec; channel?: Pick<Channel, "tasks"> }) {
   const tasks = channel ? tasksOf(channel, spec).filter((task) => !task.cancelled) : []
@@ -83,9 +83,9 @@ export function SpecNeedCard({ channel, ask, tactile = false }: { channel: Chann
     else run()
   }
   const accept = () => {
-    const run = () => actions.judgeSpec(channel.code, spec.ask, "accepted")
+    const run = judging(actions, channel.code, spec, "accepted")
     if (tactile) holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, run)
-    else run()
+    else void run()
   }
   return (
     <article className="needs-card is-open spec-need" aria-label={t("specs.card.need.label", { who: nickname(channel, by), verb: t(NEED_VERB[ask.why]) })}>

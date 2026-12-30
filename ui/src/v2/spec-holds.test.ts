@@ -9,6 +9,7 @@ import {
   holdSpecBatch,
   holdSpecDelete,
   holdSpecSave,
+  judging,
   requestNewSpec,
   resetSpecHoldsForTest,
   specQuickKind,
@@ -79,6 +80,50 @@ describe("spec holds and quick actions", () => {
     holdSpecAction({ kind: "back", code: "kiwi", ask: 150, label: "Sending back", note: "missing header row" }, () => {})
     undoSpecAction("kiwi", 150)
     expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
+    expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
+  })
+
+  test("a decision keeps the text from the moment it was pressed, and the person's own held edit and ticks", async () => {
+    const seen: (readonly string[])[] = []
+    const actions = { judgeSpec: async (_code: string, _ask: number, _verdict: string, texts: readonly string[]) => (seen.push(texts), true) }
+    const shown = spec()
+    const text = wordsRaw(shown.text)
+    await judging(actions, "kiwi", shown, "accepted")()
+    expect(seen.at(-1)).toEqual([text, text])
+    toggleSpecBox(
+      "kiwi",
+      shown,
+      "First",
+      true,
+      "Ticked",
+      () => text,
+      () => {}
+    )
+    const send = judging(actions, "kiwi", shown, "accepted")
+    flushHeld()
+    await send()
+    expect(seen.at(-1)).toEqual([text, text.replace("[ ] First", "[x] First")])
+    holdSpecSave(
+      "kiwi",
+      150,
+      text,
+      "# Mine",
+      "Saved",
+      () => text,
+      () => {}
+    )
+    await judging(actions, "kiwi", shown, "accepted")()
+    expect(seen.at(-1)).toEqual([text, "# Mine"])
+  })
+
+  test("a send-back that didn't go out gives its note back, unless the person decided again meanwhile", async () => {
+    const back = (sent: boolean) => judging({ judgeSpec: async () => sent }, "kiwi", spec(), "back", "missing header row")
+    await back(true)()
+    expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
+    await back(false)()
+    expect(takeRestoredBackNote("kiwi", 150)).toBe("missing header row")
+    holdSpecAction({ kind: "accept", code: "kiwi", ask: 150, label: "Accepted" }, () => {})
+    await back(false)()
     expect(takeRestoredBackNote("kiwi", 150)).toBeNull()
   })
 

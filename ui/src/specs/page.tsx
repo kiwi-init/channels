@@ -24,6 +24,7 @@ import {
   holdSpecAction,
   holdSpecDelete,
   holdSpecSave,
+  judging,
   latestSpecText,
   undoSpecAction,
   undoSpecSave,
@@ -257,7 +258,7 @@ function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel
               ? [
                   {
                     label: t("v2.specs.accept.now"),
-                    run: () => holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, () => actions.judgeSpec(channel.code, spec.ask, "accepted")),
+                    run: () => holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted")),
                   },
                 ]
               : []),
@@ -266,7 +267,7 @@ function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel
               : [
                   {
                     label: t("v2.specs.cancel"),
-                    run: () => holdSpecAction({ kind: "cancel", code: channel.code, ask: spec.ask, label: t("v2.specs.held.cancel") }, () => actions.judgeSpec(channel.code, spec.ask, "dropped")),
+                    run: () => holdSpecAction({ kind: "cancel", code: channel.code, ask: spec.ask, label: t("v2.specs.held.cancel") }, judging(actions, channel.code, spec, "dropped")),
                   },
                 ]),
           ],
@@ -300,7 +301,7 @@ function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel
             ? [
                 {
                   label: t("specs.page.accept.now"),
-                  run: () => actions.judgeSpec(channel.code, spec.ask, "accepted"),
+                  run: judging(actions, channel.code, spec, "accepted"),
                   confirm: { title: t("specs.result.early.ask", { title: wordsPlain(spec.title, channel.nicknames) }), sub: t("specs.result.early.sub"), yes: t("specs.result.early.yes") },
                 },
               ]
@@ -310,7 +311,7 @@ function SpecMenu({ channel, spec, onEdit, tactile, stillHere, held }: { channel
             : [
                 {
                   label: t("specs.page.cancel"),
-                  run: () => actions.judgeSpec(channel.code, spec.ask, "dropped"),
+                  run: judging(actions, channel.code, spec, "dropped"),
                   confirm: cancelConfirm(channel, spec),
                 },
               ]),
@@ -350,26 +351,26 @@ function Decide({ channel, spec, onChanges, tactile, hold }: { channel: Channel;
   }
   const runAccept = () => {
     if (tactile) {
-      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, () => actions.judgeSpec(channel.code, spec.ask, "accepted"))
+      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
       return
     }
-    actions.judgeSpec(channel.code, spec.ask, "accepted")
+    void judging(actions, channel.code, spec, "accepted")()
   }
   const runSendBack = () => {
     const trimmed = note.trim()
     if (!trimmed) return
     if (tactile) {
-      holdSpecAction({ kind: "back", code: channel.code, ask: spec.ask, label: t("v2.specs.held.back"), note: trimmed }, () => actions.judgeSpec(channel.code, spec.ask, "back", trimmed))
+      holdSpecAction({ kind: "back", code: channel.code, ask: spec.ask, label: t("v2.specs.held.back"), note: trimmed }, judging(actions, channel.code, spec, "back", trimmed))
       setSay(null)
       setNote("")
       return
     }
-    actions.judgeSpec(channel.code, spec.ask, "back", note)
+    void judging(actions, channel.code, spec, "back", trimmed)()
     setSay(null)
     setNote("")
   }
   const restore = useCallback((restored: string) => {
-    setNote(restored)
+    setNote((typed) => (typed.trim() && typed.trim() !== restored ? `${restored}\n\n${typed}` : restored))
     setSay("back")
   }, [])
   useRestoredBackNote(channel.code, spec.ask, !!hold, restore)

@@ -19,7 +19,7 @@ import { SPEC_TEMPLATE, stageLine } from "~/specs/read"
 import { boardDecisions, boardNeeds, boardTasks, boardTitle } from "~/v2/board"
 import { BoardDecisions, BoardDone, BoardNeeds, BoardOpen } from "~/v2/board-lists"
 import { specGroupsOf } from "~/v2/parts"
-import { holdSpecAction, holdSpecBatch, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
+import { holdSpecAction, holdSpecBatch, judging, specQuickKind, undoSpecAction, undoSpecBatch, useNewSpecRequest, useSpecHold, useSpecHolds, useSpecPulse, type SpecHoldKind } from "~/v2/spec-holds"
 
 const HELD_WORDS: Record<SpecHoldKind, () => string> = {
   approve: () => t("v2.specs.held.approve"),
@@ -50,7 +50,7 @@ function SpecLine({ channel, spec, needs }: { channel: Channel; spec: Spec; need
     if (quick === "approve") {
       holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
     } else {
-      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, () => actions.judgeSpec(channel.code, spec.ask, "accepted"))
+      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
   }
   return (
@@ -118,7 +118,7 @@ function Batch({ channel, specs }: { channel: Channel; specs: Spec[] }) {
             }
           : {
               meta: { kind: "accept" as const, code: channel.code, ask: s.ask, label: t("v2.specs.held.accept") },
-              commit: () => actions.judgeSpec(channel.code, s.ask, "accepted"),
+              commit: judging(actions, channel.code, s, "accepted"),
             }
       })
     )

@@ -4,7 +4,7 @@ import { doneWhen, tickDoneWhen } from "@kiwi/core/state.ts"
 
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
-import type { App, Spec } from "~/model"
+import type { Actions, App, Spec } from "~/model"
 import { needsYou } from "~/specs/read"
 import { heldNow, hold, settleHeld, undoHeld, useHeld, type Held } from "~/v2/held"
 import { wordsRaw } from "~/words"
@@ -90,11 +90,27 @@ export function holdSpecAction(meta: Omit<SpecHoldMeta, "batch">, commit: () => 
     UNDO_HOLD_MS,
     () => {
       decisions.delete(id)
-      if (full.kind !== "back" || full.note === undefined) return
-      backNotes.set(specHoldId(full.code, full.ask), full.note)
-      for (const l of noteListeners) l()
+      if (full.kind === "back" && full.note !== undefined) giveBackNote(full.code, full.ask, full.note)
     }
   )
+}
+
+function giveBackNote(code: string, ask: number, note: string): void {
+  backNotes.set(specHoldId(code, ask), note)
+  for (const l of noteListeners) l()
+}
+
+function specSeen(code: string, spec: Pick<Spec, "ask" | "text">): readonly string[] {
+  const text = wordsRaw(spec.text)
+  return [text, applyBoxes(savesMap.get(specSaveId(code, spec.ask)) ?? text, boxesMap.get(specBoxesId(code, spec.ask)) ?? new Map())]
+}
+
+export function judging(actions: Pick<Actions, "judgeSpec">, code: string, spec: Pick<Spec, "ask" | "text">, verdict: Parameters<Actions["judgeSpec"]>[2], note?: string): () => Promise<void> {
+  const seen = specSeen(code, spec)
+  return async () => {
+    const sent = await actions.judgeSpec(code, spec.ask, verdict, seen, note)
+    if (!sent && note !== undefined && !decisions.has(specHoldId(code, spec.ask))) giveBackNote(code, spec.ask, note)
+  }
 }
 
 export function holdSpecDelete(code: string, ask: number, label: string, remove: () => void, stillHere: () => boolean, leave: () => void): void {

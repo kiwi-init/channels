@@ -936,7 +936,7 @@ export interface Actions {
   newSpec(code: string, words: string, text: string): Promise<number>
   writeSpec(code: string, ask: number, text: string): void
   approveSpec(code: string, ask: number, v: number): void
-  judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", note?: string): void
+  judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", seen: readonly string[], note?: string): Promise<boolean>
   deleteSpec(code: string, ask: number): void
   setSpecsOnly(code: string, on: boolean): void
   setRole(code: string, name: string, role: string | null): void

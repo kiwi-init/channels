@@ -18,7 +18,7 @@ import { ALLOW_ONCE, DENY } from "@kiwi/app/permission-settled.ts"
 import { changeTo } from "@kiwi/core/changes.ts"
 import { permissionReply } from "@kiwi/core/permission.ts"
 import { GENERAL_ROOM, MAX_GOAL_NAME, MAX_SPEC, MAX_SPEC_NOTE, TASK_BODY_MAX_LENGTH, TASK_TITLE_MAX_LENGTH, type Event, type StepReply } from "@kiwi/core/protocol.ts"
-import { taskId } from "@kiwi/core/state.ts"
+import { taskId, unticked } from "@kiwi/core/state.ts"
 import { landedStepRefusal } from "@kiwi/core/steps.ts"
 import { bridge } from "@kiwi/secrets/secrets.ts"
 import { changeBlock } from "~/chat/doc/change-block"
@@ -162,10 +162,30 @@ export async function approveSpec(code: string, ask: number, v: number): Promise
   announce(t("live.rare.approved"))
 }
 
-export async function judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", note?: string): Promise<void> {
+const TICKED = /^\s*[-*+]\s+\[[xX]\]\s/
+
+function specMoved(seen: string, now: string): "text" | "box" | null {
+  if (unticked(seen) !== unticked(now)) return "text"
+  const lines = now.trim().split("\n")
+  return seen
+    .trim()
+    .split("\n")
+    .some((line, i) => TICKED.test(line) && !TICKED.test(lines[i] ?? ""))
+    ? "box"
+    : null
+}
+
+export async function judgeSpec(code: string, ask: number, verdict: "accepted" | "back" | "dropped", seen: readonly string[], note?: string): Promise<void> {
   const run = need(code)
   const clean = cutText(note?.trim() ?? "", MAX_SPEC_NOTE)
   if (verdict === "back" && !clean) throw new Error(t("live.rare.say.missing"))
+  const spec = run.state.specs.get(ask)
+  if (!spec) throw new Error(`${t("live.decide.unsent")} ${t("live.rare.no.spec", { ask: String(ask) })}`)
+  if (spec.result?.verdict === verdict) return
+  if (spec.result) throw new Error(`${t("live.decide.unsent")} ${t(spec.result.verdict === "accepted" ? "live.rare.spec.was.accepted" : "live.rare.spec.was.dropped")}`)
+  const moved = seen.map((text) => specMoved(text, spec.text))
+  if (moved.every((how) => how !== null))
+    throw new Error([t("live.decide.unsent"), t(moved.includes("box") ? "live.rare.spec.unticked" : "live.rare.spec.text.changed"), t("live.decide.again")].join(" "))
   await event(run, verdict === "accepted" ? `accepted #${ask}` : verdict === "back" ? `sent #${ask} back` : `dropped #${ask}`, { op: "spec.result", ask, verdict, ...(clean ? { note: clean } : {}) })
   announce(t(verdict === "accepted" ? "live.rare.accepted" : verdict === "back" ? "live.rare.sent.back" : "live.rare.dropped"))
 }

@@ -9,7 +9,7 @@ import { Title } from "~/kit/title"
 import type { Channel, Spec } from "~/model"
 import { useActions, useGo, useNav } from "~/nav"
 import { specGroupsOf, specHarnesses } from "~/v2/parts"
-import { holdSpecAction, requestNewSpec, specQuickKind, undoSpecAction, useSpecHold, type SpecHoldKind } from "~/v2/spec-holds"
+import { holdSpecAction, judging, requestNewSpec, specQuickKind, undoSpecAction, useSpecHold, type SpecHoldKind } from "~/v2/spec-holds"
 
 const STAGE_WORDS: Record<Spec["stage"], () => string> = {
   draft: () => t("v2.specs.stage.draft"),
@@ -52,7 +52,7 @@ function SpecRow({ channel, spec, needs, onPick }: { channel: Channel; spec: Spe
     if (quick === "approve") {
       holdSpecAction({ kind: "approve", code: channel.code, ask: spec.ask, label: t("v2.specs.held.approve") }, () => actions.approveSpec(channel.code, spec.ask, spec.v))
     } else {
-      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, () => actions.judgeSpec(channel.code, spec.ask, "accepted"))
+      holdSpecAction({ kind: "accept", code: channel.code, ask: spec.ask, label: t("v2.specs.held.accept") }, judging(actions, channel.code, spec, "accepted"))
     }
   }
   return (

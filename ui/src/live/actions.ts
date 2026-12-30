@@ -263,9 +263,9 @@ export function makeActions(): Actions {
     newSpec: async (code, words, text) => (await rare()).newSpec(code, words, text),
     writeSpec: (code, ask, text) => attempt(t("live.actions.spec.not.saved"), async () => (await rare()).writeSpec(code, ask, text)),
     approveSpec: (code, ask, v) => attempt(t("live.actions.not.approved"), async () => (await rare()).approveSpec(code, ask, v)),
-    judgeSpec: (code, ask, verdict, note) =>
-      attempt(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
-        (await rare()).judgeSpec(code, ask, verdict, note)
+    judgeSpec: (code, ask, verdict, seen, note) =>
+      worked(t(verdict === "accepted" ? "live.actions.not.accepted" : verdict === "back" ? "live.actions.not.sent.back" : "live.actions.not.dropped"), async () =>
+        (await rare()).judgeSpec(code, ask, verdict, seen, note)
       ),
     deleteSpec: (code, ask) => attempt(t("live.actions.not.deleted"), async () => (await rare()).deleteSpec(code, ask)),
     setRole: (code, name, role) => attempt(t("live.actions.role.not.changed"), async () => (await manage()).setRole(code, name, role)),
