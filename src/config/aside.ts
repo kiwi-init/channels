@@ -1,14 +1,14 @@
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { keysIn, type SeatKey } from "./identities.ts";
+import { heldStill, keysIn, type SeatKey } from "./identities.ts";
 import { dropChannel, dropMember, dropRoom, entryOf } from "./wipe.ts";
 
 type OwnerKey = { kind: "named"; name: string } | { kind: "unread" } | { kind: "not-here" };
 
-function ownerKey(c: ChannelConfig): OwnerKey {
+function ownerKey(c: ChannelConfig, asking: string): OwnerKey {
   const { held, unread } = keysIn(c.roomId);
   const key = c.ownerPk ? held.find((k) => k.pk === c.ownerPk) : undefined;
-  if (key) return { kind: "named", name: key.name };
   const certain = !!c.ownerPk && !unread.length && held.every((k) => k.pk);
+  if (key && (certain || key.name === asking)) return { kind: "named", name: key.name };
   return { kind: certain ? "not-here" : "unread" };
 }
 
@@ -18,13 +18,14 @@ export function forgetGone(alias: string, name: string, seat: SeatKey, why: "clo
   let forgot: Forgotten = { kind: "unread-stays" };
   let whole = false;
   updateConfig((cfg) => {
-    const owner = ownerKey(entryOf(cfg, alias, seat.roomId, "nothing was forgotten"));
+    const owner = ownerKey(entryOf(cfg, alias, seat.roomId, "nothing was forgotten"), name);
     if (owner.kind === "unread") return;
     if (owner.kind === "named" && owner.name === name) {
       forgot = { kind: "owner-stays" };
       return;
     }
     if (owner.kind === "not-here" && why === "closed") {
+      heldStill(name, seat, alias);
       dropChannel(cfg, alias, seat.roomId);
       whole = true;
     } else whole = dropMember(cfg, alias, name, seat);
@@ -44,10 +45,10 @@ function asideIn(cfg: Config): Record<string, unknown> {
   return cfg.aside;
 }
 
-function freeName(name: string, taken: object): string {
-  if (!Object.hasOwn(taken, name)) return name;
+function freeName(name: string, own: object, other: object): string {
+  if (!Object.hasOwn(own, name)) return name;
   let n = 2;
-  while (Object.hasOwn(taken, `${name}-${n}`)) n++;
+  while (Object.hasOwn(own, `${name}-${n}`) || Object.hasOwn(other, `${name}-${n}`)) n++;
   return `${name}-${n}`;
 }
 
@@ -61,7 +62,7 @@ export function setAside(alias: string, owner: SeatKey): string {
     const c = entryOf(cfg, alias, owner.roomId, "nothing was changed");
     if (c.ownerPk !== owner.pk) throw new Error(`"${alias}" has another owner now, so nothing was changed`);
     const aside = asideIn(cfg);
-    name = freeName(alias, aside);
+    name = freeName(alias, aside, cfg.channels);
     cfg.aside = { ...aside, [name]: c };
     delete cfg.channels[alias];
     if (cfg.default === alias) delete cfg.default;
@@ -78,7 +79,7 @@ export function restoreAside(name: string): string {
     if (!readable(entry)) throw new Error(`what is kept of "${name}" in config.json can't be read, so nothing was changed`);
     const held = Object.entries(cfg.channels).find(([, c]) => c.roomId === entry.roomId);
     if (held) throw new Error(`this computer is already in that channel as "${held[0]}", so nothing was changed`);
-    alias = freeName(name, cfg.channels);
+    alias = freeName(name, cfg.channels, rest);
     cfg.channels[alias] = entry;
     if (Object.keys(rest).length) cfg.aside = rest;
     else delete cfg.aside;

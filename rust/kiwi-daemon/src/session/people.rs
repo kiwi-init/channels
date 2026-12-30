@@ -3,7 +3,7 @@
 //! and src/config/{identities,wipe}.ts. Files are the TypeScript kiwi's, in its places.
 
 use super::http::Unreachable;
-use super::relay_api::{Call, Gone, Refusal};
+use super::relay_api::{Call, Gone, NOT_THE_RELAY, Refusal};
 use super::send::SendError;
 use super::state::Session;
 use crate::hooks::config::{self, Binding, Config};
@@ -31,6 +31,7 @@ pub enum RelayHas {
     Yes,
     No,
     Errors(String),
+    Stalled(String),
     Away(String),
 }
 
@@ -128,7 +129,7 @@ pub enum OwnerKey {
     NotHere,
 }
 
-fn owner_key(home: &Path, channel: &Map<String, Value>) -> OwnerKey {
+fn owner_key(home: &Path, channel: &Map<String, Value>, asking: &str) -> OwnerKey {
     let (Some(room), Some(owner)) = (config::s(channel, "roomId"), config::s(channel, "ownerPk"))
     else {
         return OwnerKey::Unread;
@@ -136,9 +137,9 @@ fn owner_key(home: &Path, channel: &Map<String, Value>) -> OwnerKey {
     let (held, unread) = held_in(home, room);
     let certain = unread.is_empty() && held.iter().all(|k| k.pk.is_some());
     match held.into_iter().find(|k| k.pk.as_deref() == Some(owner)) {
-        Some(key) => OwnerKey::Named(key.name),
+        Some(key) if certain || key.name == asking => OwnerKey::Named(key.name),
         None if certain => OwnerKey::NotHere,
-        None => OwnerKey::Unread,
+        _ => OwnerKey::Unread,
     }
 }
 
@@ -157,13 +158,13 @@ fn entry_of<'a>(
 
 const ASIDE: &str = "aside";
 
-fn free_name(name: &str, taken: &Map<String, Value>) -> String {
-    if !taken.contains_key(name) {
+fn free_name(name: &str, own: &Map<String, Value>, other: &Map<String, Value>) -> String {
+    if !own.contains_key(name) {
         return name.to_string();
     }
     (2..)
         .map(|n| format!("{name}-{n}"))
-        .find(|n| !taken.contains_key(n))
+        .find(|n| !own.contains_key(n) && !other.contains_key(n))
         .unwrap_or_default()
 }
 
@@ -211,7 +212,7 @@ pub fn set_aside(home: &Path, alias: &str, owner: &SeatKey) -> Result<String, St
         let entry = channels
             .shift_remove(alias)
             .ok_or_else(|| format!("unknown channel \"{alias}\""))?;
-        let name = free_name(alias, &aside);
+        let name = free_name(alias, &aside, &channels);
         aside.insert(name.clone(), entry);
         cfg.insert("channels".into(), Value::Object(channels));
         cfg.insert(ASIDE.into(), Value::Object(aside));
@@ -248,7 +249,7 @@ pub fn restore_aside(home: &Path, name: &str) -> Result<String, String> {
                 "this computer is already in that channel as \"{alias}\", so nothing was changed"
             ));
         }
-        let alias = free_name(name, &channels);
+        let alias = free_name(name, &channels, &aside);
         channels.insert(alias.clone(), entry);
         aside.shift_remove(name);
         cfg.insert("channels".into(), Value::Object(channels));
@@ -348,6 +349,27 @@ fn drop_room(home: &Path, store: &Store, room: &str, files: &mut Deleting) -> bo
     kept
 }
 
+fn key_path(home: &Path, room: &str, name: &str) -> PathBuf {
+    identity_dir(home, room).join(format!("{}.json", safe(name)))
+}
+
+fn still_held(path: &Path, alias: &str, name: &str, seat: &SeatKey) -> Result<bool, String> {
+    let so = "nothing was forgotten";
+    if std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    match held_at(path).and_then(|k| k.pk) {
+        None => Err(format!(
+            "couldn't read {}, which may be somebody's key, so {so}",
+            path.display()
+        )),
+        Some(pk) if pk != seat.pk => Err(format!(
+            "{name}'s key in \"{alias}\" is no longer the one it was when this began, so {so}"
+        )),
+        Some(_) => Ok(true),
+    }
+}
+
 fn drop_member(
     home: &Path,
     store: &Store,
@@ -362,20 +384,8 @@ fn drop_member(
     let c = entry_of(cfg, alias, room, so)?;
     let owner = config::s(c, "owner").map(str::to_string);
     let person = config::s(c, "person").map(str::to_string);
-    let path = identity_dir(home, room).join(format!("{}.json", safe(name)));
-    let missing = std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound);
-    if !missing {
-        let key = held_at(&path).and_then(|k| k.pk).ok_or_else(|| {
-            format!(
-                "couldn't read {}, which may be somebody's key, so {so}",
-                path.display()
-            )
-        })?;
-        if key != seat.pk {
-            return Err(format!(
-                "{name}'s key in \"{alias}\" is no longer the one it was when this began, so {so}"
-            ));
-        }
+    let path = key_path(home, room, name);
+    if still_held(&path, alias, name, seat)? {
         let mut deleting = Deleting::default();
         deleting.file(&path);
         deleting.all_gone().map_err(|e| format!("{e}, so {so}"))?;
@@ -461,10 +471,11 @@ pub fn forget_gone(
     let mut whole = false;
     let forgot = config::update(home, |cfg| -> Result<Forgot, String> {
         let c = entry_of(cfg, alias, &seat.room, "nothing was forgotten")?;
-        match owner_key(home, c) {
+        match owner_key(home, c, name) {
             OwnerKey::Named(owner) if owner == name => Ok(Forgot::OwnerStays),
             OwnerKey::Unread => Ok(Forgot::UnreadStays),
             OwnerKey::NotHere if closed => {
+                still_held(&key_path(home, &seat.room, name), alias, name, seat)?;
                 drop_channel(home, store, cfg, alias, &mut files);
                 whole = true;
                 Ok(Forgot::Channel(false))
@@ -577,26 +588,35 @@ impl Session {
         };
         let owner = self.access.owner_pk.clone();
         match tokio::time::timeout(within, self.access.request("/info", probe)).await {
-            Err(_) => RelayHas::Away(format!("no answer in {} s", within.as_secs())),
+            Err(_) => {
+                let why = format!("no whole answer in {} s", within.as_secs());
+                match self.connects(within).await {
+                    true => RelayHas::Stalled(why),
+                    false => RelayHas::Away(why),
+                }
+            }
             Ok(Ok(v)) if v.get("ownerPk").and_then(Value::as_str) == Some(owner.as_str()) => {
                 RelayHas::Yes
             }
             Ok(Ok(_)) => RelayHas::Errors("what answers there isn't the relay".into()),
             Ok(Err(Refusal::Gone(Gone::Closed))) => RelayHas::No,
             Ok(Err(Refusal::Gone(Gone::Removed(_)))) => RelayHas::Yes,
-            Ok(Err(Refusal::Relay(e))) if e.tagged => RelayHas::Yes,
+            Ok(Err(Refusal::Relay(e))) if e.tagged && e.status < 500 => RelayHas::Yes,
             Ok(Err(Refusal::Relay(e))) => RelayHas::Errors(e.message),
-            Ok(Err(Refusal::Unreachable(u))) if u.broken => RelayHas::Errors(u.why),
-            Ok(Err(Refusal::Unreachable(u))) => {
-                let answers = match super::http::Url::parse(&self.access.relay) {
-                    Some(relay) => super::http::connects(&relay, within).await.is_ok(),
-                    None => false,
-                };
-                match answers {
-                    true => RelayHas::Errors(u.why),
-                    false => RelayHas::Away(u.why),
-                }
+            Ok(Err(Refusal::Unreachable(u))) if u.broken || u.why == NOT_THE_RELAY => {
+                RelayHas::Errors(u.why)
             }
+            Ok(Err(Refusal::Unreachable(u))) => match self.connects(within).await {
+                true => RelayHas::Errors(u.why),
+                false => RelayHas::Away(u.why),
+            },
+        }
+    }
+
+    async fn connects(&self, within: Duration) -> bool {
+        match super::http::Url::parse(&self.access.relay) {
+            Some(relay) => super::http::connects(&relay, within).await.is_ok(),
+            None => false,
         }
     }
 
@@ -868,6 +888,14 @@ mod tests {
             let now = std::fs::read_to_string(h.join("config.json")).unwrap();
             assert!(same(&before, &now), "{now}");
         }
+        owned(
+            h,
+            "r1",
+            &[("ash", json!({"name": "ash", "pk": "another-pk"}))],
+        );
+        let closed = forget_gone(h, &store, "Main", "ash", &ash(), true);
+        assert!(closed.unwrap_err().contains("no longer"));
+        assert!(identity_dir(h, "r1").join("ash.json").exists());
         owned(h, "r2", &[("ash", key("ash"))]);
         assert!(forget_gone(h, &store, "Main", "ash", &ash(), true).is_err());
         assert!(set_aside(h, "Main", &boss).is_err());
@@ -910,5 +938,44 @@ mod tests {
         let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
         assert_eq!(forgot, Ok(Forgot::Channel(false)));
         assert!(!identity_dir(h, "r1").exists());
+    }
+
+    #[test]
+    fn a_torn_file_beside_the_owners_key_keeps_the_agents_key_too() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let store = Store::memory().unwrap();
+        let key = |name: &str| json!({"name": name, "pk": format!("{name}-pk")});
+        let keys = [
+            ("ash", key("ash")),
+            ("boss", key("boss")),
+            ("odd", json!({})),
+        ];
+        owned(h, "r1", &keys);
+        let forgot = forget_gone(h, &store, "Main", "ash", &ash(), true);
+        assert_eq!(forgot, Ok(Forgot::UnreadStays));
+        assert!(identity_dir(h, "r1").join("ash.json").exists());
+    }
+
+    #[test]
+    fn a_new_name_is_free_among_the_channels_and_those_set_aside() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let ch = |room: &str| json!({"roomId": room, "relay": "https://x", "ownerPk": "boss-pk"});
+        let path = h.join("config.json");
+        write(
+            &path,
+            json!({ "channels": {"proj": ch("r3")}, "aside": {"proj": ch("r1"), "proj-2": ch("r2")} }),
+        );
+        assert_eq!(restore_aside(h, "proj"), Ok("proj-3".into()));
+        write(
+            &path,
+            json!({ "channels": {"proj": ch("r3"), "proj-2": ch("r2")}, "aside": {"proj": ch("r1")} }),
+        );
+        let boss = SeatKey {
+            room: "r3".into(),
+            pk: "boss-pk".into(),
+        };
+        assert_eq!(set_aside(h, "proj", &boss), Ok("proj-3".into()));
     }
 }

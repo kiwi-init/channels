@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { docsDir, forgetCache, forgetFetched } from "./cache.ts";
 import { cursorDir, cursorPath, seenPath } from "./cursors.ts";
 import { dropSeats, updateConfig, type ChannelConfig, type Config } from "./file.ts";
-import { dropKey, identityDir, keysIn, type SeatKey } from "./identities.ts";
+import { heldStill, identityDir, keysIn, type SeatKey } from "./identities.ts";
 import { home } from "./paths.ts";
 
 export const PRIVATE_LEFT = "Some older private messages from this channel are still on this computer, set aside.";
@@ -40,7 +40,8 @@ export function wipeChannel(alias: string, roomId: string): boolean {
 
 export function dropMember(cfg: Config, alias: string, name: string, seat: SeatKey): boolean {
   const c = entryOf(cfg, alias, seat.roomId, "nothing was forgotten");
-  dropKey(name, seat, alias);
+  const key = heldStill(name, seat, alias);
+  if (key) rmSync(key);
   rmSync(cursorPath(alias, name), { force: true });
   rmSync(seenPath(alias, name), { force: true });
   rmSync(docsDir(c.roomId, name), { recursive: true, force: true });

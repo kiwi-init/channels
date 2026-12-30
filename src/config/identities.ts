@@ -95,13 +95,13 @@ export function keysIn(roomId: string): Keys {
   return keys;
 }
 
-export function dropKey(name: string, seat: SeatKey, alias: string): void {
+export function heldStill(name: string, seat: SeatKey, alias: string): string | null {
   const path = join(identityDir(seat.roomId), `${safe(name)}.json`);
-  if (!isThere(path)) return;
+  if (!isThere(path)) return null;
   const pk = heldAt(path)?.pk;
   if (!pk) throw new Error(`couldn't read ${path}, which may be somebody's key, so nothing was forgotten`);
   if (pk !== seat.pk) throw new Error(`${name}'s key in "${alias}" is no longer the one it was when this began, so nothing was forgotten`);
-  rmSync(path);
+  return path;
 }
 
 export const identitiesIn = (roomId: string): string[] => keysIn(roomId).names;

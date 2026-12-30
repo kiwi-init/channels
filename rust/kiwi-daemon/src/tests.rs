@@ -1345,7 +1345,7 @@ fn an_owners_key_outlives_a_relay_that_forgot_the_channel_and_comes_back_when_as
 }
 
 #[test]
-fn an_owners_channel_is_not_set_aside_while_something_answers_for_its_relay() {
+fn an_owners_channel_is_set_aside_after_errors_or_silence_but_not_while_its_relay_has_it() {
     on_the_daemons_stack(async || {
         let refuses: Reply = |_| {
             Some(
@@ -1360,15 +1360,17 @@ fn an_owners_channel_is_not_set_aside_while_something_answers_for_its_relay() {
         let bad_gateway: Reply = |_| {
             Some("HTTP/1.1 502 Bad Gateway\r\ncontent-length: 3\r\nconnection: close\r\n\r\nbad")
         };
+        let tagged: Reply = |_| {
+            Some(
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-length: 32\r\nconnection: close\r\n\r\n{\"error\":\"bad\",\"tag\":\"Internal\"}",
+            )
+        };
         let a_page: Reply =
             |_| Some("HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\n<html>");
         let not_http: Reply = |_| Some("hello there\r\n\r\n");
         for (reply, says) in [
             (refuses, "still has \"away\""),
             (no_member, "still has \"away\""),
-            (bad_gateway, "answers with errors"),
-            (a_page, "answers with errors"),
-            (not_http, "answers with errors"),
         ] {
             let home = tempfile::tempdir().unwrap();
             let h = home.path();
@@ -1379,6 +1381,18 @@ fn an_owners_channel_is_not_set_aside_while_something_answers_for_its_relay() {
             assert!(why.contains(says), "{why}");
             let cfg = crate::hooks::config::load(h).unwrap();
             assert!(crate::hooks::config::channel(&cfg, "away").is_some());
+        }
+        for reply in [bad_gateway, tagged, a_page, not_http] {
+            let home = tempfile::tempdir().unwrap();
+            let h = home.path();
+            let relay = relay_that(reply).await;
+            let _d = in_channels(h, &[("away", &relay.url(), &["boss"])]).await;
+            let aside = leaves(h, "away", "boss", true).await;
+            assert_eq!(aside["data"]["aside"], "away", "{aside}");
+            let said = aside["text"].as_str().unwrap();
+            assert!(said.contains("answers with errors ("), "{said}");
+            assert!(said.contains("kiwi channel restore away"), "{said}");
+            assert!(has_key(h, "away", "boss"));
         }
     });
 }

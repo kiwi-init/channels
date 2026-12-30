@@ -12,7 +12,7 @@ use std::time::Duration;
 const REQUEST_MS: u64 = 30_000;
 const RETRY_BROKEN_MS: u64 = 300;
 const EXPIRED_SIGNATURE: &str = "bad or expired signature";
-const NOT_THE_RELAY: &str =
+pub(super) const NOT_THE_RELAY: &str =
     "the answer didn't come from the relay: a sign-in page or a proxy may be in the way";
 const CAME_EMPTY: &str = "the relay's answer came back empty";
 

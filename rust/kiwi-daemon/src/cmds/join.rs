@@ -630,10 +630,14 @@ pub(crate) fn joined_alias_for(
         },
         format!("ch-{}", short(6)),
     ];
+    let last = format!("ch-{}", short(8));
     Ok(candidates
         .into_iter()
-        .find(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n) && free(n))
-        .unwrap_or_else(|| format!("ch-{}", short(8))))
+        .filter(|n| !n.is_empty() && kiwi_core::member_record::name_ok(n))
+        .chain(std::iter::once(last.clone()))
+        .chain((2..).map(|n| format!("{last}-{n}")))
+        .find(|n| free(n))
+        .unwrap_or_default())
 }
 
 pub(crate) struct Joining<'a> {
@@ -2252,6 +2256,11 @@ mod tests {
             assert_eq!(picked(&taken, None), Some("ch-012345".into()));
             assert!(joined_alias_for(&taken, room, Some("proj"), None).is_err());
         }
+        let full = cfg(
+            json!({ "ch-012345": { "roomId": "a" }, "ch-01234567": { "roomId": "b" } }),
+            json!({ "ch-01234567-2": { "roomId": "c" } }),
+        );
+        assert_eq!(picked(&full, None), Some("ch-01234567-3".into()));
     }
 
     #[test]

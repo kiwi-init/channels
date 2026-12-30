@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { connect } from "node:net";
 import { ChannelGone, reason, RelayError, type Channel } from "@kiwi/core/client.ts";
+import { brokenAnswer, standsIn } from "@kiwi/core/client/relay.ts";
 
 const ONE_TRY_MS = 10_000;
 export const BETWEEN_TRIES_MS = 2_000;
@@ -13,30 +14,30 @@ export const throughProxy = (relay: string): boolean => {
   return !!(process.env[kind] || process.env[kind.toUpperCase()]);
 };
 
-export type RelayHas = { kind: "yes" } | { kind: "no" } | { kind: "errors"; why: string } | { kind: "away"; why: string };
+export type RelayHas = { kind: "yes" } | { kind: "no" } | { kind: "errors" | "stalled" | "away"; why: string };
 
 const answered = (e: unknown): RelayHas | null => {
   if (e instanceof ChannelGone) return { kind: e.why === "closed" ? "no" : "yes" };
-  if (e instanceof RelayError) return e.tagged ? { kind: "yes" } : { kind: "errors", why: e.message };
-  return null;
+  if (e instanceof RelayError) return e.tagged && e.status < 500 ? { kind: "yes" } : { kind: "errors", why: e.message };
+  return brokenAnswer(e) || standsIn(e) ? { kind: "errors", why: reason(e) } : null;
 };
 
-const silent = (relay: string, why: string): Effect.Effect<RelayHas> => {
+const silent = (relay: string, why: string, connected: "errors" | "stalled"): Effect.Effect<RelayHas> => {
   if (!URL.canParse(relay)) return Effect.succeed({ kind: "away", why });
-  if (throughProxy(relay)) return Effect.succeed({ kind: "errors", why });
+  if (throughProxy(relay)) return Effect.succeed({ kind: connected, why });
   return Effect.map(
     Effect.promise(() => reach(relay)),
-    (at): RelayHas => ({ kind: at.kind === "there" ? "errors" : "away", why }),
+    (at): RelayHas => ({ kind: at.kind === "there" ? connected : "away", why }),
   );
 };
 
 export const relayHas = (ch: Channel, relay: string) =>
   ch.fx.head().pipe(
     Effect.as<RelayHas>({ kind: "yes" }),
-    Effect.timeoutOrElse({ duration: ONE_TRY_MS, orElse: () => Effect.succeed<RelayHas>({ kind: "away", why: `no answer in ${ONE_TRY_MS / 1000}s` }) }),
+    Effect.timeoutOrElse({ duration: ONE_TRY_MS, orElse: () => silent(relay, `no whole answer in ${ONE_TRY_MS / 1000}s`, "stalled") }),
     Effect.catch((e) => {
       const has = answered(e);
-      return has ? Effect.succeed(has) : silent(relay, reason(e));
+      return has ? Effect.succeed(has) : silent(relay, reason(e), "errors");
     }),
   );
 

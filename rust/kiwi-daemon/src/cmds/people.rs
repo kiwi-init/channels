@@ -244,9 +244,10 @@ async fn gone_for_good(
 ) -> Result<String, Failure> {
     let end = Instant::now() + TRIES_FOR;
     let mut said = false;
+    let mut errors = None;
     loop {
         let last = Instant::now() >= end;
-        match s.relay_has(ONE_TRY).await {
+        let why = match s.relay_has(ONE_TRY).await {
             RelayHas::Yes => {
                 return Err(fail(format!(
                     "the relay at {at} still has \"{alias}\", so nothing was changed: close the channel from the Channels app"
@@ -258,21 +259,24 @@ async fn gone_for_good(
                 ));
             }
             RelayHas::Errors(why) => {
-                return Err(fail(format!(
-                    "the relay at {at} answers with errors ({why}), so the channel may still be there and nothing was changed: try again later"
-                )));
+                let why = format!("the relay at {at} answers with errors ({why})");
+                errors = Some(why.clone());
+                why
             }
-            RelayHas::Away(why) if last => {
-                return Ok(format!("no relay answers at {at} ({why})"));
+            RelayHas::Stalled(why) => {
+                format!("the relay at {at} takes the connection, but gives {why}")
             }
-            RelayHas::Away(why) if !said => {
-                said = true;
-                f.err(&format!(
-                    "kiwi: no connection to the relay at {at} ({why}). Trying for {} s whether it comes back; until then nothing is changed",
-                    TRIES_FOR.as_secs()
-                ));
-            }
-            RelayHas::Away(_) => {}
+            RelayHas::Away(why) => format!("no relay answers at {at} ({why})"),
+        };
+        if last {
+            return Ok(errors.unwrap_or(why));
+        }
+        if !said {
+            said = true;
+            f.err(&format!(
+                "kiwi: {why}. Trying for {} s whether it comes back; until then nothing is changed",
+                TRIES_FOR.as_secs()
+            ));
         }
         tokio::time::sleep_until(end.min(Instant::now() + BETWEEN_TRIES)).await;
     }

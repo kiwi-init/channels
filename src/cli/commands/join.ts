@@ -82,7 +82,10 @@ export function joinedAlias(cfg: Config, roomId: string, alias?: string, title?:
   }
   const named = title ? handleFor(title).slice(0, 24) : "";
   const candidates = [named, named && `${named}-${roomId.slice(0, 4)}`, `ch-${roomId.slice(0, 6)}`].filter((n) => n && NAME_RE.test(n));
-  return candidates.find(free) ?? `ch-${roomId.slice(0, 8)}`;
+  const last = `ch-${roomId.slice(0, 8)}`;
+  let picked = candidates.find(free) ?? last;
+  for (let n = 2; !free(picked); n++) picked = `${last}-${n}`;
+  return picked;
 }
 
 function settleIn(alias: string, name: string, model: string, harnessSession: string | null, opened: number): void {

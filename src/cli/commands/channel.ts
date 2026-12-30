@@ -49,15 +49,24 @@ const ownerSetsAside = Effect.fn("kiwi.ownerSetsAside")(function* (s: Seated) {
   const end = Date.now() + TRIES_FOR_MS;
   let said = false;
   let gone: string | null = null;
+  let errors: string | null = null;
   while (gone === null) {
     const last = Date.now() >= end;
     const has = yield* relayHas(s.ch, s.cfg.relay);
     if (has.kind === "yes") return yield* die(`the relay at ${at} still has "${s.alias}", so nothing was changed: close the channel from the Channels app`);
     if (has.kind === "no") gone = `the relay at ${at} answers, but it doesn't have this channel`;
-    else if (has.kind === "errors") return yield* die(`the relay at ${at} answers with errors (${has.why}), so the channel may still be there and nothing was changed: try again later`);
-    else if (last) gone = `no relay answers at ${at} (${has.why})`;
     else {
-      if (!said) process.stderr.write(`kiwi: no connection to the relay at ${at} (${has.why}). Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is changed\n`);
+      const why = {
+        errors: `the relay at ${at} answers with errors (${has.why})`,
+        stalled: `the relay at ${at} takes the connection, but gives ${has.why}`,
+        away: `no relay answers at ${at} (${has.why})`,
+      }[has.kind];
+      if (has.kind === "errors") errors = why;
+      if (last) {
+        gone = errors ?? why;
+        break;
+      }
+      if (!said) process.stderr.write(`kiwi: ${why}. Trying for ${TRIES_FOR_MS / 1000} s whether it comes back; until then nothing is changed\n`);
       said = true;
       yield* Effect.sleep(Math.min(BETWEEN_TRIES_MS, Math.max(0, end - Date.now())));
     }

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { joinedAlias } from "../src/cli/commands/join.ts";
-import { loadConfig, saveConfig, setAside, type Config } from "../src/config.ts";
+import { loadConfig, restoreAside, saveConfig, setAside, type Config } from "../src/config.ts";
 import { forgetGone } from "../src/config/aside.ts";
 import { identityDir } from "../src/config/identities.ts";
 import { forgetMember } from "../src/config/wipe.ts";
@@ -47,6 +47,9 @@ test("nothing goes when the name is another room now, or the key another key", (
     expect(existsSync(fileOf(room, "ash"))).toBe(true);
     expect(loadConfig()).toEqual(cfg);
   }
+  kept("r1", { ash: { name: "ash", pk: "another-pk" } });
+  expect(() => forgetGone("main", "ash", ash, "closed")).toThrow("no longer");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
   const cfg = kept("r2", { ash: ashKey });
   expect(() => forgetGone("main", "ash", ash, "closed")).toThrow("no longer");
   expect(() => setAside("main", { roomId: "r1", pk: "boss-pk" })).toThrow("no longer");
@@ -70,6 +73,21 @@ test("the owner's key stays whatever its file is called, and a key in doubt keep
   kept("r1", { ash: ashKey });
   expect(forgetGone("main", "ash", ash, "closed").kind).toBe("forgotten");
   expect(existsSync(identityDir("r1"))).toBe(false);
+});
+
+test("a torn file beside the owner's key keeps the agent's key too", () => {
+  kept("r1", { ash: ashKey, boss: { name: "boss", pk: "boss-pk" }, odd: {} });
+  expect(forgetGone("main", "ash", ash, "closed").kind).toBe("unread-stays");
+  expect(existsSync(fileOf("r1", "ash"))).toBe(true);
+});
+
+test("a new name is free among the channels and those set aside", () => {
+  saveConfig({ channels: { proj: channel("r3") }, aside: { proj: channel("r1"), "proj-2": channel("r2") } });
+  expect(restoreAside("proj")).toBe("proj-3");
+  saveConfig({ channels: { proj: channel("r3"), "proj-2": channel("r2") }, aside: { proj: channel("r1") } });
+  expect(setAside("proj", { roomId: "r3", pk: "boss-pk" })).toBe("proj-3");
+  const full: Config = { channels: { "ch-abcdef": channel("r1"), "ch-abcdefgh": channel("r2") }, aside: { "ch-abcdefgh-2": channel("r3") } };
+  expect(joinedAlias(full, "abcdefghij")).toBe("ch-abcdefgh-3");
 });
 
 test("a new channel never takes the name of one that is set aside", () => {

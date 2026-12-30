@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startRelay } from "../src/relay/bun.ts";
@@ -100,20 +100,41 @@ describe("an owner's channel whose relay is gone", () => {
     expect(config(at.home)).toEqual(before);
   });
 
-  test("stays while something answers in the relay's place, whatever it says but that the channel is gone", async () => {
+  test.skipIf(!!process.env["KIWI_PARITY_BIN"])("stays while an agent runs there, and names the command that stops it", async () => {
+    const before = config(at.home);
+    const runners = join(at.home, "agents", "runners.json");
+    mkdirSync(join(at.home, "agents"), { recursive: true });
+    writeFileSync(runners, JSON.stringify([{ alias: "away", as: "lead", dir: at.home, harness: "claude", at: Date.now() }]));
+    const here = await run(at.relay, at.home, ...asOwner, "leave", "--here");
+    rmSync(runners);
+    expect([here.code, here.err]).toEqual([1, expect.stringContaining("`kiwi run --stop -c away --as lead`")]);
+    expect(config(at.home)).toEqual(before);
+  });
+
+  test("stays when the relay says that the key is not a member", async () => {
     await at.server.stop(true);
     const before = { config: config(at.home), keys: keys(at.home) };
-    for (const [answer, says] of [
-      [() => new Response("bad gateway", { status: 502 }), "answers with errors"],
-      [() => new Response("<html>"), "answers with errors"],
-      [() => Response.json({ error: "not a member of this channel" }, { status: 403 }), 'still has "away"'],
-    ] as const) {
-      const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: answer });
-      const here = await run(at.relay, at.home, ...asOwner, "leave", "--here");
-      await other.stop(true);
-      expect([here.code, here.err]).toEqual([1, expect.stringContaining(says)]);
-      expect({ config: config(at.home), keys: keys(at.home) }).toEqual(before);
-    }
+    const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "not a member of this channel" }, { status: 403 }) });
+    const here = await run(at.relay, at.home, ...asOwner, "leave", "--here");
+    await other.stop(true);
+    expect([here.code, here.err]).toEqual([1, expect.stringContaining('still has "away"')]);
+    expect({ config: config(at.home), keys: keys(at.home) }).toEqual(before);
+  });
+
+  test("is set aside after 30 s of errors too, says so even when silence follows, and comes back", async () => {
+    const before = { config: config(at.home), keys: keys(at.home) };
+    const other = Bun.serve({ port: at.port, hostname: "127.0.0.1", fetch: () => Response.json({ error: "bad gateway", tag: "Internal" }, { status: 502 }) });
+    const leaving = run(at.relay, at.home, ...asOwner, "leave", "--here");
+    await Bun.sleep(15_000);
+    await other.stop(true);
+    const aside = await leaving;
+    expect(aside.code).toBe(0);
+    expect(aside.err).toContain("until then nothing is changed");
+    expect(aside.out).toContain(`the relay at ${at.relay} answers with errors (`);
+    expect(aside.out).toContain("kiwi channel restore away");
+    expect(keys(at.home)).toEqual(before.keys);
+    expect((await run(at.relay, at.home, "channel", "restore", "away")).code).toBe(0);
+    expect(config(at.home).channels).toEqual(before.config.channels);
   });
 
   test("is set aside with every key and comes back as it was, also with the relay still away", async () => {
