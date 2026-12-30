@@ -141,9 +141,10 @@ try {
   lost = true;
   await say(page, UNSURE);
   const lostBy = Date.now() + 120_000;
-  const allLost = () => [...sends.values()].some((l) => l.acks.length >= 1 && l.answers.length >= 3);
+  const typed = () => [...sends].filter(([cid]) => /^[0-9a-f]{32}$/.test(String(cid))).map(([, l]) => l);
+  const allLost = () => typed().some((l) => l.acks.length >= 1 && l.answers.length >= 3);
   while (!allLost() && Date.now() < lostBy) await page.waitForTimeout(250);
-  const counts = [...sends.values()].map((l) => `${l.acks.length} from the socket and ${l.answers.length} to posts`);
+  const counts = typed().map((l) => `${l.acks.length} from the socket and ${l.answers.length} to posts`);
   check("the relay stored a message whose every answer was lost", allLost() ? null : `lost answers in 120 s: ${counts.join("; ") || "none"}`);
   await page.waitForTimeout(5000);
   lost = false;
@@ -196,9 +197,8 @@ try {
     const after = await settled(page, text, 15_000);
     check(`the relay holds "${text}" once`, after.rows === 1 && after.failed === 0 ? null : `${after.rows} rows, ${after.failed} failed`);
   }
-  const typed = [...sends].filter(([cid]) => /^[0-9a-f]{32}$/.test(String(cid))).map(([, l]) => l);
-  const [unsureSend] = typed;
-  check("the socket and every retry got the same message number", unsureSend && typed.length === 1 ? sentOnce(unsureSend) : `${typed.length} typed messages lost an answer`);
+  const [unsureSend, ...others] = typed();
+  check("the socket and every retry got the same message number", unsureSend && !others.length ? sentOnce(unsureSend) : `${typed().length} typed messages lost an answer`);
   check("the page never threw", threw.length ? threw.join("; ") : null);
 } finally {
   await browser.close();

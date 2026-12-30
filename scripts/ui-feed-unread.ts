@@ -29,7 +29,11 @@ const check = (ok: boolean, what: string): void => {
 
 const row = (page: Page) => sideRow(page, CHANNEL);
 
-const count = (page: Page): Promise<string> => row(page).evaluate((row) => row.querySelector(".v2-side-count")?.textContent?.trim() ?? "");
+const count = (page: Page): Promise<string> =>
+  row(page).evaluate((row) => {
+    const badge = row.querySelector(".v2-side-count");
+    return badge ? badge.textContent?.trim() || "a dot" : "";
+  });
 
 async function reads(page: Page, want: string): Promise<string> {
   const t0 = Date.now();
