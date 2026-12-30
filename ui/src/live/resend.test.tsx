@@ -466,15 +466,18 @@ describe("one message, one record (#3603)", () => {
     const rows = new Map<string, unknown>()
     const steps: string[] = []
     const waits: (() => void)[] = []
-    const change = async (what: string, act: () => void) => {
+    const change = async (what: string, act: () => void, signal?: AbortSignal) => {
       steps.push(what)
-      await new Promise<void>((done) => void waits.push(done))
+      await new Promise<void>((done, fail) => {
+        waits.push(done)
+        signal?.addEventListener("abort", () => fail(new Error("called off")))
+      })
       if (refuses) throw new Error("QuotaExceededError")
       act()
     }
     const shelf: RecordShelf = {
       all: async () => [...rows],
-      put: (owner, row) => change("put", () => void rows.set(`${owner}\n${row.id}`, structuredClone(row))),
+      put: (owner, row, _box, signal) => change("put", () => void rows.set(`${owner}\n${row.id}`, structuredClone(row)), signal),
       drop: (owner, id) => change("drop", () => void rows.delete(`${owner}\n${id}`)),
       clear: () => change("clear", () => rows.clear()),
     }
@@ -679,7 +682,10 @@ describe("one message, one record (#3603)", () => {
       await restoreUnsent(disk.shelf)
       const ch = await opened()
       await ch.live()
+      await disk.saved()
+      await disk.saved()
       expect(ch.tried).toEqual([])
+      expect(unsentIn(me)).toMatchObject([{ id: "x", lostImages: true, byHand: true }])
       return { ...disk, ch }
     }
 

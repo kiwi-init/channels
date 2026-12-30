@@ -21,8 +21,21 @@ const db = (): Promise<IDBDatabase> =>
     }
   }))
 
-async function run<T>(mode: IDBTransactionMode, ask: (stores: Stores) => () => T): Promise<T> {
-  const tx = (await db()).transaction(STORES, mode)
+const calledOff = (signal: AbortSignal): Promise<never> =>
+  new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason)
+    else signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+  })
+
+async function run<T>(mode: IDBTransactionMode, ask: (stores: Stores) => () => T, signal?: AbortSignal): Promise<T> {
+  const tx = (await (signal ? Promise.race([db(), calledOff(signal)]) : db())).transaction(STORES, mode)
+  signal?.addEventListener("abort", () => {
+    try {
+      tx.abort()
+    } catch {
+      // It is already on the disk: the write counts, and the caller hears that.
+    }
+  })
   const result = ask({ files: tx.objectStore("files"), rows: tx.objectStore("rows"), pictures: tx.objectStore("pictures") })
   return new Promise<T>((resolve, reject) => {
     tx.oncomplete = () => resolve(result())
@@ -33,7 +46,7 @@ async function run<T>(mode: IDBTransactionMode, ask: (stores: Stores) => () => T
 
 export const hasDatabase = (): boolean => typeof indexedDB !== "undefined"
 
-export const change = (act: (stores: Stores) => void): Promise<void> => run("readwrite", (stores) => (act(stores), () => undefined))
+export const change = (act: (stores: Stores) => void, signal?: AbortSignal): Promise<void> => run("readwrite", (stores) => (act(stores), () => undefined), signal)
 
 export const everyIn = (name: keyof Stores): Promise<[string, unknown][]> =>
   run("readonly", (stores) => {

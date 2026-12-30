@@ -8,7 +8,7 @@ export const ownerOf = (room: string, pk: string): Owner => `${room}\n${pk}` as 
 
 export interface RecordShelf {
   all(): Promise<[string, unknown][]>
-  put(owner: Owner, row: Pending, box?: Lent): Promise<void>
+  put(owner: Owner, row: Pending, box?: Lent, signal?: AbortSignal): Promise<void>
   drop(owner: Owner, id: string, box?: Lent): Promise<void>
   clear(isOver: (owner: string, at: number) => boolean): Promise<void>
 }
@@ -73,14 +73,14 @@ export const openShelf = (): RecordShelf | null =>
               return [key, { ...row, images: await oneIn("pictures", key).catch(() => null) }]
             })
           ),
-        put: (owner, row, box) =>
+        put: (owner, row, box, signal) =>
           change(({ rows, pictures, files }) => {
             const key = keyOf(owner, row.id)
             rows.put(withoutImages(row), key)
             if (row.images?.length) pictures.put(row.images, key)
             else if (!row.lostImages) pictures.delete(key)
             if (box) takeFiles(files, box)
-          }),
+          }, signal),
         drop: (owner, id, box) =>
           change(({ rows, pictures, files }) => {
             rows.delete(keyOf(owner, id))

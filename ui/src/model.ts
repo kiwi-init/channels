@@ -468,7 +468,7 @@ export interface Message {
   pending?: boolean
   failed?: string
   unsure?: true
-  lostImages?: true
+  lostImages?: "choice" | "unwritten"
   preparing?: true
   mentionsYou?: boolean
   leftOut?: string

@@ -82,6 +82,14 @@ async function load(): Promise<void> {
     if (!here.some((p) => p.id === row.id)) byOwner.set(owner, [{ ...fromDisk(row), key: nextUnsentKey() }, ...here])
   }
   tell()
+  for (const { owner, row } of found) if (row.lostImages) void onlyByHand(owner, row.id)
+}
+
+async function onlyByHand(owner: Owner, id: string): Promise<void> {
+  const p = unsentIn(owner).find((x) => x.id === id)
+  if (!p?.lostImages || p.byHand) return
+  write(owner, { ...p, byHand: true }, true)
+  if (await writes.get(keyOf(owner, id))) changeUnsent(owner, (list) => list.map((x) => (x.id === id ? { ...x, byHand: true } : x)))
 }
 
 function start(): Promise<void> {
@@ -137,7 +145,7 @@ function note(key: string, row: Pending, isNew: boolean): boolean {
   return noted
 }
 
-function write(owner: Owner, row: Pending, keep: boolean, isNew = false): void {
+function write(owner: Owner, row: Pending, keep: boolean, isNew = false, signal?: AbortSignal): void {
   if (keep && isOver(owner, row.at)) return
   const { shelf } = kept
   const key = keyOf(owner, row.id)
@@ -151,9 +159,9 @@ function write(owner: Owner, row: Pending, keep: boolean, isNew = false): void {
     }
     const box = stored.has(key) ? undefined : row.box
     if (box) await attached.settled()
-    if (keep && isOver(owner, row.at)) return false
+    if (signal?.aborted || (keep && isOver(owner, row.at))) return false
     if (!keep && !stored.has(key)) dropNote(key)
-    await (keep ? shelf.put(owner, row, box) : shelf.drop(owner, row.id, box))
+    await (keep ? shelf.put(owner, row, box, signal) : shelf.drop(owner, row.id, box))
     if (keep) stored.add(key)
     dropNote(key)
     return true
@@ -182,7 +190,7 @@ export async function onRecord(owner: Owner, id: string): Promise<boolean> {
   return (await inTime(writes.get(key) ?? Promise.resolve(true))) || inNote.has(key)
 }
 
-export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[]): Pending[] {
+export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[], signal?: AbortSignal): Pending[] {
   const now = unsentIn(owner)
   const next = change(now)
   if (next === now) return now
@@ -190,7 +198,7 @@ export function changeUnsent(owner: Owner, change: (list: Pending[]) => Pending[
   else byOwner.delete(owner)
   const before = new Map(recorded(now).map((p) => [p.id, p]))
   for (const p of recorded(next)) {
-    if (before.get(p.id) !== p) write(owner, p, true, !before.has(p.id))
+    if (before.get(p.id) !== p) write(owner, p, true, !before.has(p.id), signal)
     before.delete(p.id)
   }
   for (const p of before.values()) write(owner, p, false)
@@ -216,13 +224,19 @@ export async function returnUnsent(owner: Owner, id: string, why: string, place?
 export async function withoutLost(owner: Owner, id: string): Promise<boolean> {
   const was = unsentIn(owner).find((p) => p.id === id)
   if (!was?.lostImages) return !!was
-  const words: Pending = { ...was, byHand: true }
+  if (!was.byHand) return false
+  const words: Pending = { ...was }
   delete words.lostImages
   delete words.images
   delete words.failed
-  const swap = (row: Pending) => changeUnsent(owner, (list) => list.map((p) => (p.id === id ? row : p)))
-  swap(words)
-  if (await onRecord(owner, id)) return holds(owner, id)
+  const off = new AbortController()
+  const swap = (row: Pending, signal?: AbortSignal) => changeUnsent(owner, (list) => list.map((p) => (p.id === id ? row : p)), signal)
+  swap(words, off.signal)
+  const key = keyOf(owner, id)
+  const timer = setTimeout(() => off.abort(), SAVE_WAIT_MS)
+  const went = await (writes.get(key) ?? Promise.resolve(true))
+  clearTimeout(timer)
+  if (went || inNote.has(key)) return holds(owner, id)
   swap(was)
   return false
 }
