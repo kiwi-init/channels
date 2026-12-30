@@ -14,15 +14,15 @@ use crate::js;
 use crate::membership::inline_text;
 use crate::needs::{clean_needs, clean_needs_text};
 use crate::personality::clean_persona;
-use crate::prs::{branch_links, pr_links, pr_of_task};
+use crate::prs::{branch_links, open_heads, pr_links, pr_of_task};
 use crate::review_check::recorded_runs;
 use crate::room_rules::{dm_pair, in_room, leave_seal, root_of, self_only};
 use crate::scopes::read_scopes;
 use crate::serde_util::OMap;
 use crate::stage::{approved_at, same_head};
 use crate::state::assignments::{
-    Sender, claim_refusal, hold_refusal, holder_refusal, judge_refusal, move_refusal, moves,
-    place_in, reassign, save_snapshot, take_hold,
+    Sender, claim_refusal, first_approval_refusal, hold_refusal, holder_refusal, judge_refusal,
+    move_refusal, moves, place_in, reassign, save_snapshot, take_hold,
 };
 use crate::state::checkpoint_asks::{AskEvent, AskView, checkpoint_ask_refusal, keep_ask};
 use crate::state::fold::{Cursor, Ev, Malformed, Step, jsv, step_mark};
@@ -2228,6 +2228,10 @@ impl Cursor {
         });
         let verdict_wrong = verdict_wrong.or_else(|| {
             judge_refusal(self.numbered, task, &ev, ev_review.flatten(), ev_at, sender)
+        });
+        let verdict_wrong = verdict_wrong.or_else(|| {
+            let heads = || open_heads(&self.github, self.branch_prefix.as_deref(), task);
+            first_approval_refusal(self.numbered, task, &ev, person, heads)
         });
         if let Some(w) = verdict_wrong {
             self.no(seq, w);

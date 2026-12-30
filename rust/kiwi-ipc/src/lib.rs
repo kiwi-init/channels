@@ -181,6 +181,10 @@ pub struct Question {
     pub seen: String,
 }
 
+pub const CHECKS_SEEN: &str = "checksSeen";
+
+pub const PRINTED: &str = "printed";
+
 pub const TERMINAL: &str = "CHANNELS_TERMINAL";
 
 pub const READS: &str = "CHANNELS_READS";

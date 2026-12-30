@@ -582,6 +582,14 @@ fn agent_name(ctx: &Ctx, cfg: &Config, who: &Here, a: &Ask, alias: &str) -> Resu
 
 /// The harness session a command runs in (seats.ts `here().session`), from its env.
 pub fn session_in(env: &Map<String, Value>) -> Option<String> {
+    caller_in(env).session
+}
+
+pub fn agent_in(env: &Map<String, Value>) -> bool {
+    seats::token_key(env).is_some() || caller_in(env).harness.is_some()
+}
+
+fn caller_in(env: &Map<String, Value>) -> Here {
     let env: Env = env
         .iter()
         .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
@@ -591,7 +599,7 @@ pub fn session_in(env: &Map<String, Value>) -> Option<String> {
         procs: &system,
         pid: crate::cmds::join::caller_pid(&env),
     };
-    here::here(&env, &tree, &here::hostname()).session
+    here::here(&env, &tree, &here::hostname())
 }
 
 /// seats.ts seatsFor(cwd, { claim: false }) for a command: the seats its folder serves for
