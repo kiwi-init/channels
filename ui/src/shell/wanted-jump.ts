@@ -1,5 +1,5 @@
 import "~/i18n/en/live"
-import { useEffect } from "react"
+import { useEffect, useEffectEvent } from "react"
 
 import { taskId } from "@kiwi/core/state.ts"
 
@@ -34,7 +34,10 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
   const root = channel ? specOfWanted(wanted, channel.code, (seq) => (channel.specs ?? []).some((s) => s.ask === seq)) : undefined
   const anchor = root === undefined ? target : null
   const atAnchor = !!anchor && nav.tab === "chat" && sameWhere(placeOf(anchor), nav.where)
-  if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })
+  const place = useEffectEvent((m: Pick<Message, "where" | "aside">) => placeOf(m))
+  useEffect(() => {
+    if (anchor && atAnchor && jump?.m.seq !== anchor.seq) setJump({ m: anchor, terms: [] })
+  }, [anchor, atAnchor, jump, setJump])
   useEffect(() => {
     if (!wanted || found.kind !== "older" || root !== undefined) return
     void earlierTo(wanted.code, wanted.seq).then((held) => {
@@ -49,10 +52,10 @@ export function useWantedJump(channel: Channel | null, jump: Jump | null, setJum
     }
     if (found.kind === "missing") return dropMissing(wanted)
     if (!anchor) return
-    if (!atAnchor) return go({ to: "where", where: placeOf(anchor), replace: true })
+    if (!atAnchor) return go({ to: "where", where: place(anchor), replace: true })
     if (jump?.m.seq !== anchor.seq) return
     dropMessage(wanted)
-  }, [wanted, found.kind, anchor, root, atAnchor, jump, go, placeOf])
+  }, [wanted, found.kind, anchor, root, atAnchor, jump, go])
   const live = !!channel && !channel.loading && channel.connection === "live"
   const unreached = !!wanted?.told && found.kind === "waiting" && root === undefined && live
   useEffect(() => {
