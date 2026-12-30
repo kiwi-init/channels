@@ -8,6 +8,7 @@ pub mod blobs;
 pub mod cache;
 pub mod card;
 pub mod doc_write;
+mod folds;
 pub mod fork;
 pub mod history;
 pub mod holds;
