@@ -8,6 +8,7 @@ import { secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { failedToast, Plain, plainly } from "~/kit/failed"
 import { announce } from "~/kit/toasts"
+import { retireRole } from "~/live/role-seats"
 import { newMemberPowers, newMemberScopes } from "~/live/defaults"
 import { attempt, event, memberOf, need, owner, personalities, say, setup } from "~/live/run"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
@@ -89,7 +90,10 @@ async function scopesFor(run: Run, name: string, scopes: Scope[]): Promise<void>
 }
 
 export async function setRole(code: string, name: string, role: string | null): Promise<void> {
-  const { run } = agentManager(code, name)
+  const { m } = agentManager(code, name)
+  await retireRole(code, m.pk)
+  const { run, m: now } = agentManager(code, name)
+  if (now.pk !== m.pk) throw new Error(t("live.run.not.member", { name }))
   await event(run, role ? `made ${name} ${role}` : `cleared ${name}'s role`, { op: "role.set", member: name, role })
 }
 
@@ -119,6 +123,7 @@ export async function removeMember(code: string, name: string): Promise<void> {
   const run = plainly(() => need(code))
   if (!run.isOwner && !sponsorsAgent(run.state.members, run.me, name)) throw new Plain(t("live.manage.remove.owner.only"))
   const m = plainly(() => memberOf(run, name))
+  await retireRole(code, m.pk)
   const held = heldBy(run.state, name)
   const called = nameIn(run.state, name)
   const lead = run.state.lead && run.state.lead !== name ? [run.state.lead] : undefined

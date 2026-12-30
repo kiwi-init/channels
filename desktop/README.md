@@ -102,7 +102,9 @@ KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an
   `?v2` works); links, `window.open` and any other navigation go to the browser; every
   permission but a sanitized clipboard write is denied; only the page's own `blob:` and
   `data:` downloads go through; no `<webview>`. The renderer is sandboxed with context
-  isolation and no Node.
+  isolation and no Node. The window shows when its page is ready, or after 8 seconds
+  (`src/first-show.ts`). A keyring that hasn't answered after 2 seconds opens it on the
+  page that says so (`src/keyring-wait.ts`).
 - `src/preload-el.ts` — `window.kiwi` from `calls.ts`' `makeBridge` over IPC
   (`src/el-bridge.ts`); main answers only the page's top frame.
 - `src/host-el.ts` — the `Host` (`host.ts`) on Electron's APIs.

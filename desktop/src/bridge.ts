@@ -26,6 +26,18 @@ import type { Wire } from "./wire.ts";
 export type DroppedFile = { name: string; type: string; data: string } | { name: string; refused: string };
 export type PastedImage = { type: string; data: string };
 
+export interface OldPrivateCopy {
+  channel: string | null;
+  messages: number;
+  whole: number | null;
+  first: number | null;
+  last: number | null;
+}
+
+export type OldPrivate = { kind: "listed"; mark: string; copies: OldPrivateCopy[]; cleanup: "finished" | "later" | "cut-off" } | { kind: "unlisted" };
+
+export type OldPrivateGone = "deleted" | "clearing" | "changed" | "busy" | "unknown";
+
 export type DoctorFinding = { ok: true; what: string } | { ok: false; what: string; how: string };
 
 /** The person's own key. Same JSON shape as Identity in src/identity.ts. */
@@ -477,6 +489,8 @@ export interface KiwiBridge {
   keepAgents(code: string, agents: { pk: string; from: string }[]): Promise<KeepView | null>;
   daemonStatus(): Promise<DaemonStatus | DaemonStatusBefore322>;
   doctor(): Promise<DoctorFinding[] | null>;
+  oldPrivate(): Promise<OldPrivate | null>;
+  deleteOldPrivate(mark: string): Promise<OldPrivateGone>;
   /** Runs `kiwi up` on this computer: each seat comes back in its own tmux window, with its outcome. */
   bringBack(): Promise<UpOutcome[] | null>;
   /** What `kiwi up` would do now, changing nothing: each seat planned, running or skipped, and whether it ran before this boot. */

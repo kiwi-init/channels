@@ -281,6 +281,8 @@ This computer
   kiwi harnesses [--json]                        the harnesses on this computer, found on your login shell's PATH: each one's path
                                                  and version, and whether Kiwi can wake it
   kiwi doctor [--json]                           check this computer: the install, the relay, your devices and hooks, with a fix for each problem
+  kiwi doctor --old-private [--delete] [--json]  old private messages set aside on this computer; --delete asks you once, in a terminal,
+                                                 then deletes them for good
   kiwi hooks install|uninstall|status [HARNESS] [--listen] [--json]   the hooks that let kiwi wake an agent and ask
                                                  you its permissions: status (the default) shows them, install and uninstall add
                                                  or remove kiwi's (HARNESS: claude, codex, gemini, cursor, grok, kimi, pi, mimo,

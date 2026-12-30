@@ -63,7 +63,8 @@ import { announce } from "~/kit/toasts"
 import { arrivals } from "~/live/persona-later"
 import { asidesRead, firstMarks, isGeneral, lastIn, marksOf, seenByThread } from "~/live/seen-place"
 import { followsIn, threadSeenKey, threadsOf } from "~/live/threads"
-import { closeOpened, markGone, publish, type Run } from "~/live/store"
+import { useRolesWait } from "~/live/role-seats"
+import { closeOpened, markGone, publish, staying, type Run } from "~/live/store"
 import { useWakes } from "~/live/wakes"
 import { useSharedHere } from "~/live/shared"
 import { appCan } from "~/live/app-can"
@@ -150,6 +151,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
     gone,
     ready,
     caughtUp,
+    synced,
     send,
     refreshRequests,
     refreshRoster,
@@ -588,6 +590,7 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       roomId,
       me,
       isOwner,
+      synced,
       ch,
       state,
       messages,
@@ -605,9 +608,10 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
       older,
       keepDocLines,
     }),
-    [code, roomId, me, isOwner, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
+    [code, roomId, me, isOwner, synced, ch, state, messages, roster, requests, send, post, holdLine, retry, toDraft, takeBack, refreshRequests, refreshRoster, foldFrom, older, keepDocLines]
   )
 
+  useLayoutEffect(() => staying(code), [code])
   useLayoutEffect(() => {
     if (!gone) return publish({ code, channel, run })
     markGone({ code, title, why: gone, ...(keptWhenLost(code, gone) ? { lost: true as const } : {}) })
@@ -622,7 +626,8 @@ export const OpenMember = memo(function OpenMember({ member, view }: { member: S
   const admitSpawned = useEffectEvent(() => {
     void import("~/live/coordinator").then(({ admitSpawned: admit }) => admit(run)).catch(() => {})
   })
-  const spawning = isOwner && requests.some((r) => r.kind === "agent")
+  const rolesWait = useRolesWait(code) && synced
+  const spawning = isOwner && (rolesWait || requests.some((r) => r.kind === "agent"))
   useEffect(() => {
     if (!spawning || !ready) return
     admitSpawned()

@@ -30,6 +30,7 @@ import { usePrefs } from "~/live/prefs"
 import { useComputer } from "~/live/computer"
 import { useDeviceLists } from "~/live/devices"
 import { useGone, useHome, useOpened } from "~/live/store"
+import { titleCount } from "~/kit/window-title"
 import type { App, ChannelTile, HomeChannel } from "~/model"
 import { useOwned } from "~/live/owned"
 import { later } from "~/kit/later"
@@ -66,7 +67,9 @@ function useTiles(rows: ChannelRow[], muted: readonly string[], home: readonly H
       if (live !== undefined) markNeeds(r.room, live)
     }
   }, [rows, waiting, marks])
-  useTabNews(newsTotal(news), badgeTotal(news))
+  const total = newsTotal(news)
+  useTabNews(total, badgeTotal(news))
+  useEffect(() => titleCount(total), [total])
   return useMemo(
     () =>
       rows.map((r, i): ChannelTile => {

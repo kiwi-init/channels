@@ -575,6 +575,7 @@ impl Daemon {
                 log(format!("skipped {s}: not valid JSON"));
             }
         }
+        store.keep_cleaning(home, std::time::Duration::ZERO);
         if let Err(e) = pairing::ensure_here(home.to_owned()).await {
             log(format!("this computer's key: {e}"));
         }

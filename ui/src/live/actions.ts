@@ -23,14 +23,15 @@ import { appCan } from "~/live/app-can"
 import { setNewMemberPowers, setNewMemberScopes } from "~/live/defaults"
 import { deleteTheme, saveTheme, setPrefs } from "~/live/prefs"
 import { foldersOn, placesOn, remoteHere } from "~/live/remote-places"
-import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
+import { backChoices, bringAgentsBack, bringPickedBack, checkComputer, computerSettings, deleteOldPrivate, oldPrivate, setContextLine, setHooks, setSeatLauncher } from "~/live/computer"
 import { myUsage } from "~/live/usage"
 import { markSeenIn, READ_FLOOR, seenIn } from "@kiwi/app/threads.ts"
 import { markSeenTo } from "@kiwi/channel/news.ts"
 import { followKey, followMark } from "~/live/threads"
 import { isGeneral, lastIn, marksOf } from "~/live/seen-place"
 import { clearGone, closeOpened, leavingOnPurpose, openedRun, staying, type Run } from "~/live/store"
-import { answerOnce } from "~/live/answering"
+import { answerOnce, forgetAnswers } from "~/live/answering"
+import { forgetRoles } from "~/live/role-seats"
 import { attempt, event, memberOf, need, owner, say } from "~/live/run"
 import { refusal } from "~/live/refused"
 
@@ -62,10 +63,16 @@ function forgetTyped(code: string): void {
   notifyForgetChannelDocs(code)
 }
 
+function forgetPlans(code: string): void {
+  forgetRoles(code)
+  forgetAnswers(code)
+}
+
 async function dropped(code: string): Promise<void> {
   closeOpened(code)
   await forgetChannel(code)
   forgetTyped(code)
+  forgetPlans(code)
 }
 
 const relayHas = (code: string): Promise<RelayHas | null> =>
@@ -144,7 +151,8 @@ export function makeActions(): Actions {
         announce(t("live.actions.left.room"))
       }),
     markRead: (code, where) => {
-      const run = need(code)
+      const run = openedRun(code)
+      if (!run) return
       const last = lastIn(run.messages, run.state, run.me, where, keepsApart() ? asideIn(run.state, run.messages) : undefined)
       if (!last) return
       const split = keepsApart() && !!run.state.lead
@@ -368,6 +376,7 @@ export function makeActions(): Actions {
       if (!done) return done === null ? "failed" : "there"
       closeOpened(code)
       clearGone(code)
+      forgetPlans(code)
       return "aside"
     },
     bringBack: async (code) => (await tried(t("live.actions.back.failed"), () => bringBack(code).then(() => true))) ?? false,
@@ -446,6 +455,8 @@ export function makeActions(): Actions {
     deletePersonality: (id) => attempt(t("live.actions.not.saved"), () => deletePersonality(id)),
     setHooks,
     checkComputer,
+    oldPrivate,
+    deleteOldPrivate,
     bringAgentsBack,
     backChoices,
     bringPickedBack,

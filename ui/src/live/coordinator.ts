@@ -10,9 +10,10 @@ import { bridge } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { forkStarted, noteFork } from "~/live/fork-starts"
-import { letIn, setRole } from "~/live/manage"
+import { letIn } from "~/live/manage"
+import { giveRoles, seatRole } from "~/live/role-seats"
 import { agentAt, noteAgentAt, placeOf, startThere, stopThere } from "~/live/remote-places"
-import { forgetRole, noteRole, startedAs } from "~/live/spawn-roles"
+import { forgetRole, noteRole } from "~/live/spawn-roles"
 import { owner } from "~/live/run"
 import { runWhenOpened, type Run } from "~/live/store"
 import type { JoinRequest } from "@kiwi/core/membership.ts"
@@ -89,13 +90,18 @@ const admitting = new Set<string>()
 
 export async function admitSpawned(run: Run): Promise<number> {
   if (!run.isOwner) return 0
+  const roles = giveRoles(run.code)
   const lead = leadKey(run)
   const pass = leadPass(run.requests, ownerKey(run.roster), run.state.lead, startsOf(run.code))
-  for (const r of pass.deny) {
+  const deny = pass.deny.filter((r) => !admitting.has(r.id))
+  for (const r of deny) {
+    admitting.add(r.id)
     try {
       await run.ch.deny(r.id)
     } catch {
       // A start that can't be turned away now stays listed for the owner to answer.
+    } finally {
+      admitting.delete(r.id)
     }
   }
   if (run.state.lead) forgetStarts(run.code)
@@ -106,9 +112,8 @@ export async function admitSpawned(run: Run): Promise<number> {
     try {
       if (r.check === "unchecked") await run.ch.checkRequest(r)
       else if (r.check === "ready" && r.code) {
+        seatRole(run, r)
         await letIn(run, r, {})
-        const role = startedAs(r)
-        if (role) await setRole(run.code, r.name, role)
         forgetRole(r)
       }
     } catch {
@@ -117,8 +122,9 @@ export async function admitSpawned(run: Run): Promise<number> {
       admitting.delete(r.id)
     }
   }
-  if (ours.length || pass.deny.length) await run.refreshRequests().catch(() => {})
-  return ours.length + pass.deny.length
+  if (ours.length || deny.length) await run.refreshRequests().catch(() => {})
+  await roles
+  return ours.length + deny.length
 }
 
 export async function cancelOn(run: Pick<Run, "roster" | "requests" | "refreshRequests"> & { ch: Pick<Run["ch"], "deny"> }, code: string): Promise<void> {

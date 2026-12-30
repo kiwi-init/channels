@@ -496,6 +496,7 @@ mod tests {
     struct Meanwhile<F: Fn() + Sync> {
         procs: FakeProcs,
         once: AtomicBool,
+        at_start: bool,
         does: F,
     }
 
@@ -507,6 +508,9 @@ mod tests {
             self.procs.args(pid)
         }
         fn start(&self, pid: u32) -> Option<String> {
+            if self.at_start && !self.once.swap(true, Ordering::Relaxed) {
+                (self.does)();
+            }
             self.procs.start(pid)
         }
         fn alive(&self, pid: u32) -> bool {
@@ -528,6 +532,7 @@ mod tests {
         let procs = Meanwhile {
             procs: FakeProcs::default().with(100, 1, "claude"),
             once: AtomicBool::new(false),
+            at_start: false,
             does: || {
                 t.run(4_000, vec![], |c| {
                     cfgf::update(c.home, |cfg| {
@@ -710,6 +715,7 @@ mod tests {
         let procs = Meanwhile {
             procs: FakeProcs::default().with(100, 1, "claude"),
             once: AtomicBool::new(false),
+            at_start: false,
             does: || {
                 t.run(4_000, vec![], |c| {
                     cfgf::update(c.home, |cfg| {
@@ -726,6 +732,129 @@ mod tests {
         });
         assert!(refused(r).contains("changed while this join ran"));
         assert_eq!(s(&only(&t), "session"), Some("old"));
+    }
+
+    #[test]
+    fn a_first_claim_leaves_a_seat_that_another_session_or_launch_took_meanwhile() {
+        let mine = key_of("t");
+        let up = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": mine });
+        let plain = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        let heard = Listener {
+            alias: "main".into(),
+            agent: "wren".into(),
+            session: Some("new".into()),
+            cwd: Some("$W".into()),
+            ..Default::default()
+        };
+        for (record, taker, theirs, listens) in [
+            (&up, "theirs", mine.clone(), false),
+            (&up, "theirs", key_of("other"), false),
+            (&up, "new", mine.clone(), false),
+            (&plain, "theirs", mine.clone(), true),
+            (&plain, "new", mine, true),
+        ] {
+            let t = seat(record.clone());
+            let t = if listens { t } else { started_by_up(t) };
+            let listeners = || {
+                let mut l = heard.clone();
+                l.cwd = Some(t.w());
+                if listens { vec![l] } else { vec![] }
+            };
+            let opts = SeatOptions::default();
+            let claim = |c: &Ctx| seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![]);
+            let procs = Meanwhile {
+                procs: FakeProcs::default().with(100, 1, "claude"),
+                once: AtomicBool::new(false),
+                at_start: false,
+                does: || {
+                    t.run(4_000, vec![], |c| {
+                        cfgf::update(c.home, |cfg| {
+                            let mut seats = seats_at(cfg, &t.w());
+                            seats[0].insert("session".into(), taker.into());
+                            seats[0].insert("upKey".into(), theirs.clone().into());
+                            store(cfg, &t.w(), seats);
+                        })
+                        .unwrap();
+                    });
+                },
+            };
+            let found = t.run_on(&procs, 5_000, listeners(), claim);
+            assert_eq!(found.len(), usize::from(taker == "new"));
+            assert!(procs.once.load(Ordering::Relaxed));
+            assert_eq!(s(&only(&t), "session"), Some(taker));
+            assert_eq!(s(&only(&t), "upKey"), Some(theirs.as_str()));
+
+            let t = seat(record.clone());
+            let t = if listens { t } else { started_by_up(t) };
+            let mut l = heard.clone();
+            l.cwd = Some(t.w());
+            let found = t.run(5_000, if listens { vec![l] } else { vec![] }, |c| {
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            });
+            assert_eq!(found.len(), 1);
+            assert_eq!(s(&only(&t), "session"), Some("new"));
+        }
+    }
+
+    #[test]
+    fn a_first_claim_that_could_not_be_written_takes_no_seat() {
+        let up = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x", "upKey": key_of("t") });
+        let plain = json!({ "harness": "claude", "session": "old", "pid": GONE, "started": "x" });
+        for listens in [false, true] {
+            let t = if listens {
+                seat(plain.clone())
+            } else {
+                started_by_up(seat(up.clone()))
+            };
+            let l = Listener {
+                alias: "main".into(),
+                agent: "wren".into(),
+                session: Some("new".into()),
+                cwd: Some(t.w()),
+                ..Default::default()
+            };
+            let procs = Meanwhile {
+                procs: FakeProcs::default().with(100, 1, "claude"),
+                once: AtomicBool::new(false),
+                at_start: false,
+                does: || {
+                    t.run(4_000, vec![], |c| {
+                        std::fs::write(c.home.join("config.json"), "not json").unwrap()
+                    })
+                },
+            };
+            let found = t.run_on(&procs, 5_000, if listens { vec![l] } else { vec![] }, |c| {
+                let opts = SeatOptions::default();
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            });
+            assert!(procs.once.load(Ordering::Relaxed));
+            assert_eq!(found, vec![]);
+        }
+    }
+
+    #[test]
+    fn two_first_commands_of_one_session_after_a_clear_both_find_its_seat() {
+        let t =
+            seat(json!({ "harness": "claude", "session": "old", "pid": 100, "started": "s100" }));
+        let first = || {
+            t.run(4_000, vec![], |c| {
+                let opts = SeatOptions::default();
+                seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+            })
+        };
+        let procs = Meanwhile {
+            procs: FakeProcs::default().with(100, 1, "claude"),
+            once: AtomicBool::new(false),
+            at_start: true,
+            does: || assert_eq!(first().len(), 1),
+        };
+        let second = t.run_on(&procs, 5_000, vec![], |c| {
+            let opts = SeatOptions::default();
+            seats_for(c, &t.w(), &claude("new"), &opts, &mut vec![])
+        });
+        assert!(procs.once.load(Ordering::Relaxed));
+        assert_eq!(second.len(), 1);
+        assert_eq!(s(&only(&t), "session"), Some("new"));
     }
 
     #[test]

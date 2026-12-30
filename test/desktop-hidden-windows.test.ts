@@ -19,7 +19,7 @@ const NO_WINDOWS_PROGRAM = [
   'secret-service.ts: execFile("gdbus")',
   'secret-service.ts: execFile("gdbus")',
   'secret-service.ts: spawn("gdbus")',
-  "secret-tool.ts: execFile(secretToolPath())",
+  "secret-tool.ts: execFile(file())",
   "signer.ts: execFile(cmd)",
   'updater.ts: spawn("/bin/sh")',
   "updater.ts: spawn(cmd)",

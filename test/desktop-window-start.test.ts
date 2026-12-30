@@ -12,6 +12,7 @@ function harness() {
       seen.push(at.hostReady ? "create" : "create before the host is set up");
       at.alive = true;
     },
+    reload: () => void seen.push("reload"),
     show: () => void seen.push("show"),
     openLink: (url) => void seen.push(at.hostReady ? `link ${url}` : `link ${url} before the host is set up`),
   });
@@ -72,4 +73,14 @@ test("after startup a link shows a live window or creates a replacement for a de
   h.at.alive = false;
   h.start.open("kiwi://join/b");
   expect(h.seen).toEqual(["create", "link kiwi://join/a", "show", "link kiwi://join/b", "create"]);
+});
+
+test("while the window waits for the keyring a second launch shows it, and start-up loads the app into that window", () => {
+  const h = harness();
+  h.at.alive = true;
+  h.start.open();
+  h.start.open("kiwi://join/a");
+  expect(h.seen).toEqual(["show", "show"]);
+  h.finish();
+  expect(h.seen).toEqual(["show", "show", "reload", "link kiwi://join/a"]);
 });

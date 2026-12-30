@@ -29,6 +29,7 @@ export default {
   "live.actions.not.edited": "Não editado",
   "live.actions.not.deleted": "Não excluído",
   "live.actions.not.answered": "Não respondido",
+  "live.answer.on.its.way": "Sua resposta já foi enviada. Ela aparece aqui quando o canal se atualizar",
   "live.actions.let.in.failed": "Não deu para deixar entrar",
   "live.actions.turn.away.failed": "Não deu para recusar",
   "live.actions.not.approved": "Não aprovado",

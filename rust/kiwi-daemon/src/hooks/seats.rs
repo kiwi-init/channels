@@ -648,11 +648,18 @@ fn keep_seen(
             && pid_of(m) == who.pid
             && s(m, "started").is_none_or(str::is_empty)
     };
+    let start = start_of(ctx, who.pid.filter(|_| !seen_only));
+    let restarted = |m: &Binding| {
+        start.is_some()
+            && pid_of(m) == who.pid
+            && s(m, "started").is_some_and(|x| !x.is_empty() && Some(x) != start.as_deref())
+            && s(m, "session").is_some_and(|x| !is_pid_session(x))
+    };
+    let renewed = |m: &Binding| moved(m) || unstarted(m) || restarted(m);
     let stale: Vec<bool> = mine
         .iter()
         .map(|m| {
-            moved(m)
-                || unstarted(m)
+            renewed(m)
                 || (pid_of(m).is_none()
                     && ctx.now - n(m, "seen").or_else(|| n(m, "at")).unwrap_or(0) > SEEN_EVERY_MS)
         })
@@ -662,13 +669,13 @@ fn keep_seen(
     }
     let now = ctx.now;
     let fresh = |b: &Binding| -> Binding {
-        if moved(b) || unstarted(b) {
+        if renewed(b) {
             let mut f = omit(b, &["started"]);
             if let Some(p) = who.pid {
                 f.insert("pid".into(), p.into());
             }
-            if let Some(st) = start_of(ctx, who.pid) {
-                f.insert("started".into(), st.into());
+            if let Some(st) = &start {
+                f.insert("started".into(), st.clone().into());
             }
             f.insert("seen".into(), now.into());
             f
@@ -716,10 +723,11 @@ fn rebind(ctx: &Ctx, dir: &str, seats: &[Binding], who: &Here) -> Vec<Binding> {
         let from: Vec<Binding> = seats_at(c, dir)
             .into_iter()
             .filter(|b| {
-                seats
-                    .iter()
-                    .any(|x| same_seat(x, b) && s(x, "session") == s(b, "session"))
-                    && same_process(ctx, b, who)
+                seats.iter().any(|x| {
+                    same_seat(x, b)
+                        && (s(x, "session") == s(b, "session")
+                            || s(b, "session") == Some(session.as_str()))
+                }) && same_process(ctx, b, who)
                     && !seat_held_away(c, alias(b), agent(b), ctx)
             })
             .collect();
@@ -808,6 +816,13 @@ pub fn seats_held_anywhere(ctx: &Ctx, who: &Here, claim: Claim) -> Vec<Binding> 
     out
 }
 
+fn same_holder(was: Option<&Binding>, now: Option<&Binding>) -> bool {
+    was.is_some() == now.is_some()
+        && ["session", "upKey", "pid", "started"]
+            .iter()
+            .all(|k| was.and_then(|b| b.get(*k)) == now.and_then(|b| b.get(*k)))
+}
+
 fn dedupe(seats: Vec<Binding>) -> Vec<Binding> {
     let mut out: Vec<Binding> = vec![];
     for b in seats {
@@ -837,6 +852,11 @@ pub fn seats_for(
     let ours = |l: &Listener| {
         (who.session.is_some() && l.session == who.session)
             || (who.pid.is_some() && l.pid == who.pid)
+    };
+    let is_mine = |b: &Binding| {
+        who.session.is_some()
+            && s(b, "session") == who.session.as_deref()
+            && (launch.is_none() || s(b, "upKey") == launch.as_deref())
     };
     let heard_mine = |l: &Listener| match &who.session {
         Some(_) => l.session == who.session,
@@ -970,13 +990,25 @@ pub fn seats_for(
             }
             if let Some(p) = who.pid {
                 seat.insert("pid".into(), p.into());
+                if let Some(st) = start_of(ctx, Some(p)) {
+                    seat.insert("started".into(), st.into());
+                }
             }
             seat.insert("at".into(), ctx.now.into());
             seat.insert("seen".into(), ctx.now.into());
             let mut held = false;
+            let mut written = Ok(());
+            let mut got = seat.clone();
+            let mine_in = |c: &Config| seats_at(c, &d).into_iter().find(|b| same_seat(b, &seat));
             if writes {
-                let _ = cfgf::update(ctx.home, |c| {
-                    held = seat_held_away(c, &heard.alias, &heard.agent, ctx);
+                written = cfgf::update(ctx.home, |c| {
+                    let there = mine_in(c);
+                    if let Some(b) = there.as_ref().filter(|b| is_mine(b)) {
+                        got = b.clone();
+                        return;
+                    }
+                    held = seat_held_away(c, &heard.alias, &heard.agent, ctx)
+                        || !same_holder(mine_in(&cfg).as_ref(), there.as_ref());
                     let holds = seat_holds(c, &heard.alias, &heard.agent);
                     if !held {
                         let mut next: Vec<Binding> = seats_at(c, &d)
@@ -992,7 +1024,11 @@ pub fn seats_for(
                     }
                 });
             }
-            return if held { vec![] } else { vec![seat] };
+            return if held || written.is_err() {
+                vec![]
+            } else {
+                vec![got]
+            };
         }
         if seats.is_empty() {
             continue;
@@ -1100,9 +1136,16 @@ pub fn seats_for(
                 return vec![taken];
             }
             let mut held = false;
+            let mut got = taken.clone();
             let now = ctx.now;
-            let _ = cfgf::update(ctx.home, |c| {
-                held = seat_held_away(c, alias(&pick), agent(&pick), ctx);
+            let written = cfgf::update(ctx.home, |c| {
+                let there = seats_at(c, &d).into_iter().find(|b| same_seat(b, &pick));
+                if let Some(b) = there.as_ref().filter(|b| is_mine(b)) {
+                    got = b.clone();
+                    return;
+                }
+                held = seat_held_away(c, alias(&pick), agent(&pick), ctx)
+                    || !same_holder(Some(&pick), there.as_ref());
                 if held {
                     return;
                 }
@@ -1131,7 +1174,11 @@ pub fn seats_for(
                     );
                 }
             });
-            return if held { vec![] } else { vec![taken] };
+            return if held || written.is_err() {
+                vec![]
+            } else {
+                vec![got]
+            };
         }
         return vec![pick];
     }
@@ -1840,6 +1887,60 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(agent(&got[0]), "kit");
         assert_eq!(agent(&seats_at(&t.cfg(), &t.w())[0]), "kit");
+    }
+
+    #[test]
+    fn a_session_resumed_in_a_reused_process_number_keeps_its_seat_after_a_clear() {
+        let seated = |session: &str| {
+            T::new(json!({
+                "channels": {"main": {"code": "c"}},
+                "bindings": {"$W": {"alias": "main", "as": "wren", "harness": "claude", "session": session, "pid": 100, "started": "x", "at": 1}}
+            }))
+        };
+        let first = |t: &T, session: &str| {
+            let opts = SeatOptions::default();
+            t.run(5_000, vec![], |c| {
+                seats_for(c, &t.w(), &claude(session), &opts, &mut vec![])
+            })
+            .len()
+        };
+        let stored = |t: &T, k: &str| s(&seats_at(&t.cfg(), &t.w())[0], k).map(str::to_string);
+
+        let t = seated("a");
+        assert_eq!(first(&t, "a"), 1);
+        assert_eq!(stored(&t, "started").as_deref(), Some("s100"));
+        assert_eq!(first(&t, "b"), 1);
+        assert_eq!(stored(&t, "session").as_deref(), Some("b"));
+
+        let t = seated("a");
+        assert_eq!(first(&t, "b"), 0);
+        assert_eq!(stored(&t, "session").as_deref(), Some("a"));
+
+        let t = seated("claude-pid-100");
+        first(&t, "claude-pid-100");
+        assert_eq!(stored(&t, "started").as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_seat_rebuilt_from_a_listener_is_kept_after_a_clear_without_one() {
+        let t = T::new(json!({ "channels": {"main": {"code": "c"}}, "bindings": {} }));
+        let l = Listener {
+            alias: "main".into(),
+            agent: "kit".into(),
+            session: Some("a".into()),
+            cwd: Some(t.w()),
+            ..Listener::default()
+        };
+        for (session, listeners) in [("a", vec![l]), ("b", vec![])] {
+            let got = t.run(5_000, listeners, |c| {
+                let opts = SeatOptions::default();
+                seats_for(c, &t.w(), &claude(session), &opts, &mut vec![])
+            });
+            assert_eq!(got.len(), 1);
+            let kept = seats_at(&t.cfg(), &t.w());
+            assert_eq!((kept.len(), s(&kept[0], "session")), (1, Some(session)));
+            assert_eq!(s(&kept[0], "started"), Some("s100"));
+        }
     }
 
     #[test]

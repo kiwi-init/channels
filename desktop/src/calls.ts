@@ -83,6 +83,8 @@ export function makeBridge(t: BridgeTransport): KiwiBridge {
     keepAgents: (code, agents) => t.call("keepAgents", code, agents),
     daemonStatus: () => t.call("daemonStatus"),
     doctor: () => t.call("doctor"),
+    oldPrivate: () => t.call("oldPrivate"),
+    deleteOldPrivate: (mark) => t.call("deleteOldPrivate", mark),
     bringBack: () => t.call("bringBack"),
     upPlan: () => t.call("upPlan"),
     upChoices: () => t.call("upChoices"),

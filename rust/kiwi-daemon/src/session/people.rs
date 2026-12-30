@@ -314,8 +314,7 @@ fn docs_dir(home: &Path, room: &str) -> PathBuf {
     home.join("cache").join(format!("{}.docs", safe(room)))
 }
 
-pub const PRIVATE_LEFT: &str =
-    "Some older private messages from this channel are still on this computer, set aside.";
+pub const PRIVATE_LEFT: &str = "Some older private messages from this channel are still on this computer, set aside. To see or delete them: kiwi doctor --old-private";
 
 fn drop_channel(home: &Path, store: &Store, cfg: &mut Config, alias: &str, files: &mut Deleting) {
     let room = cfg
