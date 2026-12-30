@@ -27,6 +27,7 @@ const WHY: Record<RemoteRefusal | "not-registered" | "busy" | "no-answer", Key> 
   stale: "v2.there.why.stale",
   "bad-args": "v2.there.why.update",
   "unknown-verb": "v2.there.why.update",
+  failed: "v2.there.why.failed",
   reused: "v2.there.why.taken",
   "not-allowed": "v2.there.why.not.allowed",
   "not-registered": "v2.there.why.no.answer",

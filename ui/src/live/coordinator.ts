@@ -6,7 +6,7 @@ import { peekInvite } from "@kiwi/core/invite.ts"
 import { PRESETS } from "@kiwi/core/presets.ts"
 import { prefFor, rolesOf } from "@kiwi/core/roles.ts"
 import { relayUrl } from "@kiwi/secrets/relay.ts"
-import { bridge } from "@kiwi/secrets/secrets.ts"
+import { bridge, secrets } from "@kiwi/secrets/secrets.ts"
 import { t } from "~/i18n/i18n"
 import { cancelStarts, dropStart, forgetStarts, leadPass, liveStart, noteNonce, ownerKey, startingLead, startsOf } from "~/live/lead-start"
 import { forkStarted, noteFork } from "~/live/fork-starts"
@@ -15,8 +15,8 @@ import { giveRoles, seatRole } from "~/live/role-seats"
 import { agentAt, noteAgentAt, placeOf, startThere, stopThere } from "~/live/remote-places"
 import { forgetRole, noteRole } from "~/live/spawn-roles"
 import { owner } from "~/live/run"
-import { runWhenOpened, type Run } from "~/live/store"
-import type { JoinRequest } from "@kiwi/core/membership.ts"
+import { openedRun, runWhenOpened, type Run } from "~/live/store"
+import type { JoinRequest, Member } from "@kiwi/core/membership.ts"
 
 const DEV_START = "/__kiwi/spawn"
 const DEV_STOP = "/__kiwi/stop"
@@ -50,8 +50,14 @@ async function startHere(start: AgentStart): Promise<AgentStarted> {
   throw new Error(t(b ? "v2.start.needs.update" : "v2.start.desktop.only"))
 }
 
+export function otherComputerOf(member: Pick<Member, "from" | "device"> | undefined, computers: readonly { machinePk: string; own?: boolean }[]): string | null {
+  const pk = member?.from?.pk ?? (member?.device?.as === "computer" ? member.device.pk : undefined)
+  return computers.find((c) => c.machinePk === pk && !c.own)?.machinePk ?? null
+}
+
 export async function stopAgent(code: string, handle: string): Promise<AgentStopped> {
-  const on = agentAt(code, handle)
+  const member = openedRun(code)?.roster.find((m) => m.active && m.name === handle)
+  const on = otherComputerOf(member, secrets().computers) ?? agentAt(code, handle)
   if (on !== null) return stopThere(on, code, handle)
   const b = bridge()
   if (b && typeof b.stopAgent === "function") return b.stopAgent({ code, handle })

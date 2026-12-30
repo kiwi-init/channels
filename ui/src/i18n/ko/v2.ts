@@ -417,5 +417,6 @@ export default {
   "v2.there.why.update": "그 컴퓨터의 Channels 버전이 다릅니다. 둘 다 업데이트한 후 다시 시도하세요.",
   "v2.there.why.not.allowed": "그 컴퓨터는 이 컴퓨터의 요청을 받지 않습니다. 둘 다 아직 내 기기에 있는지 확인하세요.",
   "v2.there.why.no.answer": "그 컴퓨터가 응답하지 않습니다. 켜져 있고 온라인이며 최신 Channels를 실행하는지 확인하세요.",
+  "v2.there.why.failed": "그 컴퓨터에서 문제가 발생했습니다. 다시 시도하세요.",
   "v2.there.why.busy": "그 컴퓨터에 대기 중인 요청이 너무 많습니다. 1분 후 다시 시도하세요.",
 } satisfies Catalog
