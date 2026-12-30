@@ -71,7 +71,7 @@ export const legacyPassword =
   (
     platform: NodeJS.Platform = process.platform,
     kwallet: (name: LegacyName) => Promise<string[]> = kwalletKeys,
-    libsecret: (name: LegacyName) => string[] | Promise<string[]> = (name) => libsecretKeys(name, appSecretTool.libsecret),
+    libsecret: (name: LegacyName) => string[] | Promise<string[]> = (name) => libsecretKeys(name, appSecretTool().libsecret),
   ): LegacyPassword =>
   async (name) => {
     if (platform !== "linux") return [];

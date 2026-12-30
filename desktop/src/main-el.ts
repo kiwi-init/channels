@@ -137,7 +137,7 @@ async function openTheStoreInView(): Promise<void> {
 async function endOpening(): Promise<void> {
   const pending = opening;
   if (pending) liveWindow()?.hide();
-  await appSecretTool.end();
+  await appSecretTool().end();
   if (pending) await openedWithin(pending, OPENING_ENDS_MS);
 }
 

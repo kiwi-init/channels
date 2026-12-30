@@ -18,10 +18,10 @@ function keyringSecrets(platform: NodeJS.Platform): Secrets {
   };
 }
 
-const nodeSecrets = (platform: NodeJS.Platform = process.platform): Secrets => (platform === "linux" ? appSecretTool.secrets : keyringSecrets(platform));
+const nodeSecrets = (platform: NodeJS.Platform = process.platform): Secrets => (platform === "linux" ? appSecretTool().secrets : keyringSecrets(platform));
 
 export const nodeKeys = (platform: NodeJS.Platform = process.platform): KeyDeps => ({
   secrets: nodeSecrets(platform),
-  libsecret: appSecretTool.libsecret,
+  libsecret: (application) => appSecretTool().libsecret(application),
   unsetenv: (name) => void Reflect.deleteProperty(process.env, name),
 });

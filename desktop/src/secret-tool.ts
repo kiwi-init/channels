@@ -87,4 +87,6 @@ export function secretTool(file: () => string = secretToolPath): SecretTool {
   };
 }
 
-export const appSecretTool = secretTool();
+let shared: SecretTool | undefined;
+
+export const appSecretTool = (): SecretTool => (shared ??= secretTool());
