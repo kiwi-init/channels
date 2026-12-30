@@ -76,7 +76,7 @@ export async function newChannel(page: Page, title: string, folder: string): Pro
   await page.locator(".v2-bar-title", { hasText: title }).waitFor({ timeout: 15_000 });
 }
 
-async function inviteCode(page: Page): Promise<string> {
+export async function inviteCode(page: Page): Promise<string> {
   await page.getByRole("button", { name: "Channel settings" }).click();
   await page.getByRole("dialog", { name: "Channel settings" }).getByRole("button", { name: "Invite people" }).click();
   const link = page.getByRole("dialog", { name: "Invite people" }).locator("code").filter({ hasText: "#mc2-" }).first();
@@ -87,14 +87,18 @@ async function inviteCode(page: Page): Promise<string> {
   return code;
 }
 
-export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: string): Promise<void> {
-  const code = await inviteCode(page);
-  const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
+export async function approve(page: Page, who: string): Promise<void> {
   await page
     .getByRole("button", { name: /^Needs you/ })
     .first()
     .click({ timeout: 60_000 });
-  await page.getByRole("button", { name: `It matches: let ${agent} in` }).click({ timeout: 60_000 });
+  await page.getByRole("button", { name: `It matches: let ${who} in` }).click({ timeout: 60_000 });
+}
+
+export async function letIn(page: Page, kiwi: Kiwi, channel: string, agent: string): Promise<void> {
+  const code = await inviteCode(page);
+  const joining = kiwi(["join", code, channel, "--relay", new URL("/", page.url()).href, "--as", agent], 90_000);
+  await approve(page, agent);
   await joining;
 }
 
