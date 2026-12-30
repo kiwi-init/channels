@@ -110,6 +110,19 @@ pub async fn seat_for_cmd_off_thread(
         .unwrap_or_else(|e| Err(seat_unread(&e)))
 }
 
+pub async fn move_seat_off_thread(
+    home: &Path,
+    c: &kiwi_ipc::CmdParams,
+    listeners: Vec<crate::hooks::seats::Listener>,
+) -> Result<resolve::Moved, resolve::NotMoved> {
+    let (home, c) = (home.to_path_buf(), c.clone());
+    crate::codex_queue::on_blocking_pool(move || {
+        resolve::move_seat(&home, &ask_of(&c, resolve::Use::Looks), listeners)
+    })
+    .await
+    .unwrap_or_else(|e| Err(resolve::NotMoved::Failed(seat_unread(&e))))
+}
+
 pub async fn seat_for_read_off_thread(
     home: &Path,
     c: &kiwi_ipc::CmdParams,
@@ -134,17 +147,18 @@ fn seat_of(
     c: &kiwi_ipc::CmdParams,
     usage: resolve::Use,
 ) -> Result<(String, String), String> {
-    resolve::resolve(
-        home,
-        &resolve::Ask {
-            path: &c.path,
-            args: &c.args,
-            env: &c.env,
-            cwd: &c.cwd,
-            code: None,
-            usage,
-        },
-    )
+    resolve::resolve(home, &ask_of(c, usage))
+}
+
+fn ask_of(c: &kiwi_ipc::CmdParams, usage: resolve::Use) -> resolve::Ask<'_> {
+    resolve::Ask {
+        path: &c.path,
+        args: &c.args,
+        env: &c.env,
+        cwd: &c.cwd,
+        code: None,
+        usage,
+    }
 }
 
 #[cfg(test)]

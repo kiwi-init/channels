@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, updateConfig } from "../src/config.ts";
+import { keyOf } from "../src/hold.ts";
 import { processStart } from "../src/pid.ts";
 import { hereAs, rejoinSeat, seatsAt, seatsFor, type Binding, type Listener } from "../src/seats.ts";
 
@@ -87,6 +88,59 @@ describe("a new session that joins its own seat takes it back", () => {
   });
 });
 
+describe("an agent that kiwi up or a runner started keeps its own seat", () => {
+  const UP = { KIWI_UP: "1", KIWI_SEAT_TOKEN: "t" };
+  const upKey = keyOf("t");
+  const after = { harness: "claude" as const, session: "after", pid: process.pid };
+
+  test("after /clear or a restart the seat moves and keeps its launch key, so the next command finds it", () => {
+    for (const old of [{ pid: process.pid, started }, { pid: process.pid }, { pid: DEAD, started: "gone:1" }]) {
+      updateConfig((c) => void delete c.bindings);
+      seat({ as: "nova", harness: "claude", session: "before", upKey, ...old });
+      expect(rejoinSeat(dir, "ch", undefined, after, NONE, UP)?.kind).toBe("rebound");
+      expect(seatOf("nova")).toMatchObject({ session: "after", upKey });
+      expect(seatsFor(dir, { who: after, env: UP }).map((b) => b.as)).toEqual(["nova"]);
+    }
+  });
+
+  test("a dead seat of another launch in a nearer folder is left alone, and only a join without a launch takes it", () => {
+    const child = join(dir, "child");
+    mkdirSync(child);
+    const other: Binding = { alias: "ch", as: "sol", at: 1, seen: 1, harness: "claude", session: "gone", pid: DEAD, started: "gone:1", upKey: keyOf("other") };
+    for (const session of ["before", "after"]) {
+      updateConfig((c) => void (c.bindings = { [child]: [other] }));
+      seat({ as: "nova", harness: "claude", session, upKey, pid: process.pid, started });
+      const r = rejoinSeat(child, "ch", undefined, after, NONE, UP);
+      expect(r?.kind).toBe(session === "after" ? "same" : "rebound");
+      expect(rejoinSeat(child, "ch", "sol", after, NONE, UP)).toBeNull();
+      expect(seatOf("nova")).toMatchObject({ session: "after", upKey });
+      expect(seatsAt(loadConfig(), child)).toEqual([other]);
+      expect(seatsFor(child, { who: after, env: UP }).map((b) => b.as)).toEqual(["nova"]);
+    }
+    updateConfig((c) => void delete c.bindings![dir]);
+    expect(rejoinSeat(child, "ch", undefined, after, NONE, NO_ENV)).toMatchObject({ kind: "rebound", seat: { as: "sol" } });
+  });
+
+  test("another agent inside that launch takes nothing while the first one runs", () => {
+    seat({ as: "nova", harness: "claude", session: "before", upKey, pid: process.ppid, started: processStart(process.ppid) ?? "" });
+    expect(rejoinSeat(dir, "ch", undefined, after, NONE, UP)?.kind).toBe("refused");
+    expect(seatOf("nova")?.session).toBe("before");
+  });
+
+  test("a seat its own runner holds or its own loop runs stays as it is", () => {
+    for (const { held, env } of [
+      { held: { hold: { key: upKey, at: 1 } }, env: { KIWI_SEAT_TOKEN: "t" } },
+      { held: { loop: true as const, session: "before", pid: process.pid }, env: { KIWI_LOOP: "1" } },
+    ]) {
+      updateConfig((c) => void delete c.bindings);
+      seat({ as: "nova", harness: "claude", ...held });
+      const before = JSON.stringify(loadConfig().bindings);
+      expect(rejoinSeat(dir, "ch", "nova", after, NONE, env)?.kind).toBe("same");
+      expect(JSON.stringify(loadConfig().bindings)).toBe(before);
+    }
+  });
+});
+
 describe("the takeover guard of spec #20477", () => {
   test("an unrelated session in another process, with the old session's listener live, takes nothing and is told why", () => {
     seat({ as: "nova", harness: "agy", session: "agy-old", pid: DEAD });
@@ -109,6 +163,20 @@ describe("the takeover guard of spec #20477", () => {
     seat({ alias: "other", as: "orbit", harness: "agy", session: "agy-new" });
     const r = rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new" }, NONE, NO_ENV);
     expect(r?.kind === "refused" ? r.why : "").toContain("already orbit in other");
+    expect(seatOf("nova")?.session).toBe("agy-old");
+  });
+
+  test("a session that takes another seat while the join runs gets no second one", () => {
+    seat({ as: "nova", harness: "agy", session: "agy-old", pid: DEAD });
+    const meanwhile: Listener = {
+      as: "nobody",
+      get alias() {
+        if (!seatOf("vega")) seat({ as: "vega", harness: "agy", session: "agy-new" });
+        return "ch";
+      },
+    };
+    const r = rejoinSeat(dir, "ch", "nova", { harness: "agy", session: "agy-new" }, [meanwhile], NO_ENV);
+    expect(r?.kind === "refused" ? r.why : "").toContain("changed while this join ran");
     expect(seatOf("nova")?.session).toBe("agy-old");
   });
 

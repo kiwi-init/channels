@@ -7,7 +7,7 @@ import type { Message } from "@kiwi/core/protocol.ts";
 import type { ChannelState } from "@kiwi/core/state.ts";
 import { commandOf, findOnPath, runnable } from "../harness-bin.ts";
 import { holderGone, seatHeldAway } from "../hold.ts";
-import { pinSeatBin, processGone } from "../seats.ts";
+import { paneOwnerGone, pinSeatBin } from "../seats.ts";
 import { listenHooksInstalled } from "../hooks/install/claude.ts";
 import { mimoInstalled } from "../hooks/install/mimo.ts";
 import { piInstalled } from "../hooks/install/pi.ts";
@@ -361,7 +361,7 @@ export function seatWakes({ dir, wakeDelayMs, wakeGapMs, wakeOutstandingMs, wake
     const bin = process.env.KIWI_TMUX || "tmux";
     const typed = await typeSeatPane(record, pane, prompt, {
       server: (socket, target) => paneServer(socket, target, bin),
-      processGone,
+      processGone: paneOwnerGone,
       open: (place) => tmuxPane(place, bin),
     });
     return typed.ok ? { why: null, retry: false } : { why: typed.why, retry: typed.retry };

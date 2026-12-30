@@ -12,6 +12,8 @@ use serde_json::{Map, Value, json};
 use sha2::Digest;
 use std::path::{Component, Path, PathBuf};
 
+pub mod rejoin;
+
 /// A live process listening for an agent, and the session that started it when its harness says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listener {
@@ -360,9 +362,8 @@ fn process_gone(ctx: &Ctx, b: &Binding) -> Option<bool> {
     if !ctx.tree.procs.alive(pid) {
         return Some(true);
     }
-    s(b, "started")
-        .filter(|x| !x.is_empty())
-        .map(|st| ctx.tree.procs.start(pid).as_deref() != Some(st))
+    let then = s(b, "started").filter(|x| !x.is_empty())?;
+    ctx.tree.procs.start(pid).map(|now| now != then)
 }
 
 fn process_running(ctx: &Ctx, b: &Binding) -> bool {
@@ -609,6 +610,13 @@ pub enum Claim {
     Yes,
     No,
     Own,
+    Look,
+}
+
+impl Claim {
+    fn keeps(self) -> bool {
+        matches!(self, Claim::Yes | Claim::Own)
+    }
 }
 
 #[derive(Default)]
@@ -791,7 +799,7 @@ pub fn seats_held_anywhere(ctx: &Ctx, who: &Here, claim: Claim) -> Vec<Binding> 
                     && (launch.is_none() || s(b, "upKey") == launch.as_deref())
             })
             .collect();
-        out.extend(if claim != Claim::No {
+        out.extend(if claim.keeps() {
             keep_seen(ctx, &d, mine, who, claim == Claim::Own)
         } else {
             mine
@@ -823,7 +831,8 @@ pub fn seats_for(
     };
     let dir = seat_home(ctx, &cfg, from);
     let launch = up_launch(ctx.env);
-    let takes = opts.claim == Claim::Yes;
+    let writes = opts.claim == Claim::Yes;
+    let takes = writes || opts.claim == Claim::Look;
     let live = &ctx.listeners;
     let ours = |l: &Listener| {
         (who.session.is_some() && l.session == who.session)
@@ -905,7 +914,7 @@ pub fn seats_for(
             None => vec![],
         };
         if !mine.is_empty() {
-            return if opts.claim != Claim::No {
+            return if opts.claim.keeps() {
                 keep_seen(ctx, &d, mine, who, opts.claim == Claim::Own)
             } else {
                 mine
@@ -923,6 +932,15 @@ pub fn seats_for(
             } else {
                 vec![]
             };
+        if !same_proc.is_empty() && !writes {
+            return same_proc
+                .into_iter()
+                .map(|mut b| {
+                    b.insert("session".into(), who.session.clone().into());
+                    b
+                })
+                .collect();
+        }
         if !same_proc.is_empty() {
             return rebind(ctx, &d, &same_proc, who);
         }
@@ -956,7 +974,7 @@ pub fn seats_for(
             seat.insert("at".into(), ctx.now.into());
             seat.insert("seen".into(), ctx.now.into());
             let mut held = false;
-            if takes {
+            if writes {
                 let _ = cfgf::update(ctx.home, |c| {
                     held = seat_held_away(c, &heard.alias, &heard.agent, ctx);
                     let holds = seat_holds(c, &heard.alias, &heard.agent);
@@ -1055,10 +1073,12 @@ pub fn seats_for(
                     "mcode",
                     "loop",
                     "started",
-                    "upKey",
                     "tmux",
                 ],
             );
+            if launch.is_none() {
+                taken.remove("upKey");
+            }
             let taker = who.session.clone().unwrap_or_default();
             taken.insert("session".into(), taker.clone().into());
             if let Some(p) = who.pid {
@@ -1076,6 +1096,9 @@ pub fn seats_for(
             extend(&mut taken, place_fields(true_place(ctx).as_ref()));
             taken.insert("at".into(), ctx.now.into());
             taken.insert("seen".into(), ctx.now.into());
+            if !writes {
+                return vec![taken];
+            }
             let mut held = false;
             let now = ctx.now;
             let _ = cfgf::update(ctx.home, |c| {
@@ -1585,15 +1608,15 @@ mod tests {
     use super::super::procs::fake::FakeProcs;
     use super::*;
 
-    struct T {
+    pub(super) struct T {
         home: tempfile::TempDir,
         work: tempfile::TempDir,
         procs: FakeProcs,
-        env: Env,
+        pub(super) env: Env,
     }
 
     impl T {
-        fn new(cfg: Value) -> T {
+        pub(super) fn new(cfg: Value) -> T {
             let home = tempfile::tempdir().unwrap();
             let work = tempfile::tempdir().unwrap();
             let w = work.path().canonicalize().unwrap();
@@ -1610,7 +1633,7 @@ mod tests {
                 env: Env::new(),
             }
         }
-        fn w(&self) -> String {
+        pub(super) fn w(&self) -> String {
             self.work
                 .path()
                 .canonicalize()
@@ -1618,9 +1641,23 @@ mod tests {
                 .to_string_lossy()
                 .into_owned()
         }
-        fn run<R>(&self, now: i64, listeners: Vec<Listener>, f: impl FnOnce(&Ctx) -> R) -> R {
+        pub(super) fn run<R>(
+            &self,
+            now: i64,
+            listeners: Vec<Listener>,
+            f: impl FnOnce(&Ctx) -> R,
+        ) -> R {
+            self.run_on(&self.procs, now, listeners, f)
+        }
+        pub(super) fn run_on<R>(
+            &self,
+            procs: &dyn crate::hooks::procs::Procs,
+            now: i64,
+            listeners: Vec<Listener>,
+            f: impl FnOnce(&Ctx) -> R,
+        ) -> R {
             let tree = Tree {
-                procs: &self.procs,
+                procs,
                 pid: Some(200),
             };
             let cwd = self.work.path().to_path_buf();
@@ -1634,12 +1671,12 @@ mod tests {
             };
             f(&ctx)
         }
-        fn cfg(&self) -> Config {
+        pub(super) fn cfg(&self) -> Config {
             cfgf::load(self.home.path()).unwrap()
         }
     }
 
-    fn claude(session: &str) -> Here {
+    pub(super) fn claude(session: &str) -> Here {
         Here {
             harness: Some("claude".into()),
             session: Some(session.into()),
