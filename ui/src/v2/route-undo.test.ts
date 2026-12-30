@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Clock } from "./agent-holds.ts"
-import { customRoles, loadIn, makeUndo, moved, nextFor, slotAt, type Undoable } from "./route-undo.ts"
+import { customRoles, loadIn, makeUndo, moved, nextFor, slotAt, stillOurs, type Undoable } from "./route-undo.ts"
 
 function fakeClock(): Clock & { run: () => void; pending: () => number } {
   const timers = new Map<number, () => void>()
@@ -65,6 +65,18 @@ describe("every routing change can be taken back for a few seconds", () => {
     expect(shown.at(-1)).toBeNull()
     expect(clock.pending()).toBe(0)
     expect(undo.undo()).toBeNull()
+  })
+})
+
+describe("Undo leaves alone what somebody else changed since", () => {
+  const entry: Undoable = { key: "role.counts", was: null, put: "claude", label: "Counts", also: [{ key: "brief.counts", was: null, put: "counts beans" }] }
+  const back = (now: Record<string, string>) => stillOurs(entry, (key) => now[key] ?? null).map((b) => b.key)
+
+  test("only what is still as it was put goes back; without a note of that, all of it", () => {
+    expect(back({ "role.counts": "claude", "brief.counts": "counts beans" })).toEqual(["role.counts", "brief.counts"])
+    expect(back({ "role.counts": "codex", "brief.counts": "counts beans" })).toEqual(["brief.counts"])
+    expect(back({})).toEqual(["role.counts", "brief.counts"])
+    expect(stillOurs({ key: "route.coder", was: "cobalt", label: "Coder" }, () => "flint")).toHaveLength(1)
   })
 })
 

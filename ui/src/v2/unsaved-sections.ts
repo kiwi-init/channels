@@ -53,6 +53,17 @@ export function scheduleSeen(code: string, sent: Schedule, wait = SEEN_MS): Prom
     const now = scheduleNow(code, sent.name)
     return !!now && scheduleText(now) === text
   }
+  return until(there, wait)
+}
+
+export function factNow(code: string, key: string): string | null | undefined {
+  const now = open.get()
+  return now?.code === code ? (now.facts?.find((f) => f.key === key)?.value ?? null) : undefined
+}
+
+export const factSeen = (code: string, key: string, text: string | null): Promise<boolean> => until(() => factNow(code, key) === text, SEEN_MS)
+
+function until(there: () => boolean, wait: number): Promise<boolean> {
   if (there()) return Promise.resolve(true)
   return new Promise((done) => {
     const end = (seen: boolean) => {

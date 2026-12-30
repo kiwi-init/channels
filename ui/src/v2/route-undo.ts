@@ -3,15 +3,22 @@ import { AREA_FACT, balanced, BRIEF_FACT, isRoleName, roleModels, ROLE_FACT, ROL
 import type { SpawnHarness } from "@kiwi/core/spawn-harnesses.ts"
 import { realClock, type Clock } from "~/v2/agent-holds"
 
-export interface Undoable {
+export interface Back {
   key: string
   was: string | null
-  label: string
-  also?: { key: string; was: string | null }[]
+  put?: string | null
 }
 
+export interface Undoable extends Back {
+  label: string
+  also?: Back[]
+}
+
+export const stillOurs = (entry: Undoable, now: (key: string) => string | null): Back[] =>
+  [entry, ...(entry.also ?? [])].filter(({ key, put }) => put === undefined || now(key) === null || now(key) === put)
+
 export interface UndoStore {
-  note: (key: string, was: string | null, label: string, also?: { key: string; was: string | null }[]) => void
+  note: (key: string, was: string | null, label: string, also?: Back[], put?: string | null) => void
   undo: () => Undoable | null
   drop: () => void
 }
@@ -25,10 +32,10 @@ export function makeUndo(wait: number, changed: (shown: Undoable | null) => void
     changed(null)
   }
   return {
-    note: (key, was, label, also) => {
+    note: (key, was, label, also, put) => {
       const keep = open?.entry.key === key ? open.entry.was : was
       if (open) clock.clear(open.timer)
-      const entry = { key, was: keep, label, ...(also?.length ? { also } : {}) }
+      const entry = { key, was: keep, label, ...(also?.length ? { also } : {}), ...(put === undefined ? {} : { put }) }
       open = { entry, timer: clock.set(close, wait) }
       changed(entry)
     },

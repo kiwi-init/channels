@@ -415,6 +415,31 @@ async function newRole(browser: Browser) {
   await page.locator(".v2-route-undo button").click();
   await page.locator('[data-spot="counts"]').waitFor({ state: "detached" });
   expect((await spots()).length === 0, "a new role: Undo takes all of it back");
+
+  const fact = (key: string, value: string | null) => someone(page, { kind: "fact", code: "kiwi", by: "maya", key, value });
+  const spot = page.locator('[data-spot="counts"]');
+  await add.click();
+  await page.keyboard.type(text);
+  await refuseSaves(page, 1);
+  await page.keyboard.press("Enter");
+  await spot.waitFor();
+  await refuseSaves(page, false);
+  await fact("role.counts", "codex");
+  await fact("brief.counts", "counts the tea");
+  await fact("areas.counts", "src/tea");
+  await page.locator(".v2-route-add .v2-moved").waitFor();
+  expect(
+    (await page.locator(".v2-route-add .v2-moved").innerText()).includes("counts the tea") && (await act("Save mine instead").count()) === 1,
+    "a begun role: what somebody else wrote is shown first",
+  );
+  await act("Save mine instead").click();
+  await box.waitFor({ state: "detached" });
+  const mine = await spot.innerText();
+  expect(mine.includes(text) && mine.includes("src/tea") && mine.includes("Codex"), "a begun role: my words are saved, their folders and model stay");
+  await page.locator(".v2-route-undo button").click();
+  await spot.getByText("counts the tea").waitFor();
+  const back = await spot.innerText();
+  expect(back.includes("src/tea") && back.includes("Codex"), "a begun role: Undo gives their words back and leaves the rest");
   await page.close();
 }
 
