@@ -12,6 +12,7 @@ import { docFeeds, EMPTY_FEED, keptFeed, withDocMedia, withLines } from "~/chat/
 import { arrivals, docLines, inFeed, postedBlocks } from "~/chat/doc/posted"
 import { chatterLine, chatterRuns, type ChatterRun } from "~/chat/chatter"
 import { MessageRow } from "~/chat/message"
+import { KeepPlace } from "~/chat/keep-place"
 import { useStick } from "~/chat/stick"
 import { linked } from "~/chat/linked"
 import { replyTaken, replyWaiting } from "~/chat/reply-next"
@@ -795,6 +796,7 @@ function Feed({
           onTouchStart={byHand}
           onKeyDown={byHand}
         >
+          <KeepPlace box={scroller} />
           <div className="feed-list" ref={content}>
             {list.length === 0 && !compact
               ? channel.loading
