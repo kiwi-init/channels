@@ -109,8 +109,8 @@ KIWI_EL_RELAY=http://127.0.0.1:8787 KIWI_EL_DATA=/tmp/el bun run start:el   # an
   (`src/el-bridge.ts`); main answers only the page's top frame.
 - `src/host-el.ts` — the `Host` (`host.ts`) on Electron's APIs.
 - `scripts/el.ts` — builds main, preload and the keys Worker into `release-el/dev` and runs
-  Electron on it, with `KIWI_HOME` under `release-el/` unless set, so it never adopts the
-  daemon of the Channels you use.
+  Electron on it, with its Kiwi home under `release-el/`, whatever `KIWI_HOME` says, so it never adopts the
+  daemon of the Channels you use. `--kiwi-home=<folder>` names another one.
 
 The store is sealed like Electrobun's (`src/keys-el.ts`): on a Mac its key is the keychain item named
 for the bundle id, on Linux and Windows `Channels`/`store-key` once packaged. The dev shell uses

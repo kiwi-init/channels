@@ -29,9 +29,11 @@ for n in $names; do
   [ -e "$n" ] || problems+=("the site names $n, which the release doesn't have")
 done
 
-export KIWI_HOME="$OUT/kiwi-home"
-curl -fsSL https://channels.kiwiinit.com/install | sh > install.log 2>&1 || problems+=("the install script failed: $(tail -n 5 install.log | tr '\n' ' ')")
-got=$("$HOME/.kiwi/bin/kiwi" --version 2> /dev/null || "$KIWI_HOME/bin/kiwi" --version 2> /dev/null)
+scratch="$PWD/install-home"
+mkdir -p "$scratch"
+own=(env -u KIWI_INSTALL -u ZDOTDIR HOME="$scratch" KIWI_HOME="$scratch/.kiwi" CHANNELS_HOME="$scratch/.kiwi" KIWI_NO_MODIFY_PATH=1)
+curl -fsSL https://channels.kiwiinit.com/install | "${own[@]}" sh > install.log 2>&1 || problems+=("the install script failed: $(tail -n 5 install.log | tr '\n' ' ')")
+got=$("${own[@]}" "$scratch/.kiwi/bin/kiwi" --version 2> /dev/null)
 echo "the install script's kiwi: $got"
 echo "$got" | grep -q "$TO" || problems+=("the install script installed '$got', not $TO")
 

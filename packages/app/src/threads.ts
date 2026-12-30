@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 
 import type { SendOptions } from "@kiwi/core/client.ts";
 import { chooseThread, type ChannelState, type Place } from "@kiwi/core/state.ts";
-import { writeLater } from "@kiwi/channel/write-behind.ts";
+import { dropWrite, writeLater } from "@kiwi/channel/write-behind.ts";
 
 export { MAIN, dmPlace, placeFromKey, placeKey, type Place } from "@kiwi/core/state.ts";
 
@@ -89,6 +89,19 @@ export function roomsFrom(room: string): number {
   }
   roomsFromCache.set(room, from);
   return from;
+}
+
+export function forgetSeen(room: string): void {
+  seenCache.delete(room);
+  roomsFromCache.delete(room);
+  dropWrite(seenKey(room));
+  try {
+    localStorage.removeItem(seenKey(room));
+    localStorage.removeItem(roomsFromKey(room));
+  } catch {
+    // Without storage there is nothing on the disk to forget.
+  }
+  for (const l of seenListeners) l();
 }
 
 export function useSeen(room: string): Record<string, number> {

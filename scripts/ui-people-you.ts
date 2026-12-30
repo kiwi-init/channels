@@ -24,26 +24,32 @@ const expect = (ok: boolean, what: string) => {
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   await pageErrors(page, (e) => fails.push(`page threw: ${e}`));
-  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel`);
-  const people = page.getByRole("region", { name: "People" });
-  const rows = people.locator(".side-member");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  const people = page.locator(".v2-rail-section", { has: page.getByRole("heading", { name: "People" }) });
+  const rows = people.locator(".v2-rail-row");
   await rows.first().waitFor();
-  const names = await rows.locator(".side-name").allInnerTexts();
+  const names = await rows.locator(".v2-rail-name").allInnerTexts();
   const first = rows.first();
-  const mark = await first.locator(".side-state").allInnerTexts();
+  const mark = await first.locator(".sr").allInnerTexts();
   expect(mark[0] === "you", `your row comes first in People, marked "you" (${names.join(", ")})`);
   expect(names.length > 1, "the other people are still listed after you");
-  if (shot) await page.locator(".side").screenshot({ path: shot });
+  if (shot) await page.locator(".v2-rail").screenshot({ path: shot });
   await first.click();
-  const profile = page.getByRole("dialog");
+  const profile = page.getByRole("dialog", { name: `Profile of ${names[0]}` });
   await profile.waitFor({ timeout: 3000 }).catch(() => {});
-  expect(await profile.isVisible(), "clicking your row opens your profile");
+  expect(await profile.isVisible(), "clicking your row opens your own profile");
+  await page.goto(`http://127.0.0.1:${server.port}/?shot=channel&v2=1`);
+  const earlier = people.getByRole("button", { name: /^Earlier/ });
+  await earlier.click();
+  await people.locator(".v2-rail-row", { hasText: "#launch-plan" }).click();
+  await page
+    .locator(".v2-main article.msg", { hasText: "Press list for Friday" })
+    .waitFor({ timeout: 5000 })
+    .catch(() => {});
+  const title = await page.locator(".v2-bar .v2-crumb-title").innerText();
   expect(
-    await profile
-      .getByText(names[0] ?? "", { exact: false })
-      .first()
-      .isVisible(),
-    `the profile is yours (${names[0]})`,
+    title.includes("launch-plan") && (await page.locator(".v2-main article.msg", { hasText: "Press list for Friday" }).count()) === 1,
+    `a room with news opens from Earlier, under People, with its messages (${title})`,
   );
 } finally {
   await browser.close();

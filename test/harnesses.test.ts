@@ -106,7 +106,7 @@ describe("the harness inventory", () => {
   });
 
   test("finds each harness on the PATH it's given, with its version, and lists the missing ones", async () => {
-    const rows = await harnessInventory(`${bins}:/usr/bin:/bin`);
+    const rows = await harnessInventory(bins);
     expect(rows.map((r) => r.harness)).toEqual([...KNOWN_HARNESSES]);
     const by = Object.fromEntries(rows.map((r) => [r.harness, r]));
     expect(by.claude).toMatchObject({ path: join(bins, "claude"), version: "2.0.1" });
@@ -118,24 +118,24 @@ describe("the harness inventory", () => {
   });
 
   test("takes agent as Cursor's only when it isn't Grok Build's", async () => {
-    const grokOnly = await harnessInventory(`${bins}:/usr/bin:/bin`);
+    const grokOnly = await harnessInventory(bins);
     expect(grokOnly.find((r) => r.harness === "cursor")).toMatchObject({ path: null });
-    const both = await harnessInventory(`${bins}:${more}:/usr/bin:/bin`);
+    const both = await harnessInventory(`${bins}:${more}`);
     expect(both.find((r) => r.harness === "cursor")).toMatchObject({ path: join(more, "agent"), version: "2026.01.02-abc123" });
   });
 
   test("a generic name counts only when it prints a bare version or lives in its harness's package", async () => {
-    const pi = async (dir: string) => (await harnessInventory(`${join(root, dir)}:/usr/bin:/bin`)).find((r) => r.harness === "pi");
+    const pi = async (dir: string) => (await harnessInventory(join(root, dir))).find((r) => r.harness === "pi");
     expect(await pi("cln")).toMatchObject({ path: null });
     expect(await pi("pi-bare")).toMatchObject({ path: join(root, "pi-bare", "pi"), version: "0.73.1" });
     expect(await pi("pi-npm")).toMatchObject({ path: join(root, "pi-npm", "pi"), version: "0.73.1" });
-    const both = await harnessInventory(`${join(root, "cln")}:${join(root, "pi-bare")}:/usr/bin:/bin`);
+    const both = await harnessInventory(`${join(root, "cln")}:${join(root, "pi-bare")}`);
     expect(both.find((r) => r.harness === "pi")).toMatchObject({ path: join(root, "pi-bare", "pi") });
   });
 
   test("a kimi that doesn't print a bare version counts once Kimi Code's home is there", async () => {
     const prev = process.env.KIMI_CODE_HOME;
-    const kimi = async () => (await harnessInventory(`${join(root, "kimi-only")}:/usr/bin:/bin`)).find((r) => r.harness === "kimi");
+    const kimi = async () => (await harnessInventory(join(root, "kimi-only"))).find((r) => r.harness === "kimi");
     script(join(root, "kimi-only"), "kimi", "echo 'kimi, version 0.9.0'");
     try {
       expect(await kimi()).toMatchObject({ path: null });
@@ -150,11 +150,11 @@ describe("the harness inventory", () => {
 
   test("asks a binary its version once, and again once the binary changes", async () => {
     writeFileSync(runs, "");
-    await harnessInventory(`${bins}:/usr/bin:/bin`);
-    await harnessInventory(`${bins}:/usr/bin:/bin`);
+    await harnessInventory(bins);
+    await harnessInventory(bins);
     expect(readFileSync(runs, "utf8")).toBe("");
     script(bins, "codex", `echo run >> '${runs}'\necho 'codex-cli 0.164.0'`);
-    const rows = await harnessInventory(`${bins}:/usr/bin:/bin`);
+    const rows = await harnessInventory(bins);
     expect(rows.find((r) => r.harness === "codex")?.version).toBe("0.164.0");
     expect(readFileSync(runs, "utf8")).toBe("run\n");
   });
@@ -182,7 +182,7 @@ describe("the harness inventory", () => {
   });
 
   test("prints one line per harness", async () => {
-    const text = inventoryText(await harnessInventory(`${bins}:/usr/bin:/bin`));
+    const text = inventoryText(await harnessInventory(bins));
     expect(text).toContain(`codex: 0.164.0 at ${join(bins, "codex")}; Kiwi wakes it via codex queue`);
     expect(text).toContain("claude: 2.0.1 at");
     expect(text).toContain("Kiwi can't wake it: Claude Code 2.0.1 is older than 2.1.296");
@@ -214,7 +214,8 @@ describe("the daemon's harnesses verb", () => {
 
   beforeAll(async () => {
     process.env.KIWI_HOME = join(root, "home");
-    process.env.SHELL = fakeShell("daemon-login", "", `${join(root, "bins")}:/usr/bin:/bin`);
+    script(join(root, "login-tools"), "printenv", `[ "$1" = "PATH" ] && echo "$PATH"`);
+    process.env.SHELL = fakeShell("daemon-login", "", `${join(root, "bins")}:${join(root, "login-tools")}`);
     daemon = await startDaemon();
   });
 

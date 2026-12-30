@@ -95,6 +95,7 @@ export interface ChannelHandle {
   github: GithubHealth | null;
   ready: boolean;
   caughtUp: boolean;
+  arrived: boolean;
   /** This connection's backlog is folded in and its member list was read again. False from the moment a connection opens or drops. */
   synced: boolean;
   older: OlderHistory;
@@ -192,6 +193,7 @@ export class ChannelStore {
   private readonly keyOf: ReadonlySignal<Map<string, string>>;
   private readonly state: ReadonlySignal<ChannelState>;
   private readonly caughtUp: ReadonlySignal<boolean>;
+  private readonly arrived: ReadonlySignal<boolean>;
   private readonly partial: ReadonlySignal<boolean>;
   private readonly head: ReadonlySignal<number>;
   private readonly trimDue: ReadonlySignal<number>;
@@ -282,6 +284,10 @@ export class ChannelStore {
       const start = this.start.value;
       return !!start?.whole && (this.messages.value.at(-1)?.seq ?? 0) >= start.head;
     });
+    this.arrived = computed(() => {
+      const start = this.start.value;
+      return this.caughtUp.value || (!!start?.whole && Math.max(0, ...this.unread.value) >= start.head);
+    });
     this.partial = computed(() => {
       const start = this.start.value;
       return start ? !start.whole : !!was?.partial;
@@ -338,6 +344,7 @@ export class ChannelStore {
       github: this.ch.isOwner ? this.githubHealth.value : null,
       ready: this.ready.value,
       caughtUp: this.caughtUp.value,
+      arrived: this.arrived.value,
       synced: this.connection.value === "live" && this.replayed.value && this.rosterFresh.value && this.rosterIn.value,
       older: this.older,
       docLines: this.docLines.value,
@@ -612,6 +619,7 @@ export class ChannelStore {
     const { ch, was } = this;
     const lent = this.lend(this.code);
     let pending: { message: Message; row: CachedRow | null }[] = [];
+    let unopened: number[] = [];
     let flush: ReturnType<typeof setTimeout> | undefined;
     let stopLive: (() => void) | null = null;
     let closed = false;
@@ -722,16 +730,24 @@ export class ChannelStore {
       answeredAt = Date.now();
       void ch.presence({ client: "app" }).catch(() => {});
     };
+    const landUnopened = () => {
+      if (!unopened.length) return;
+      this.unread.value = [...this.unread.peek(), ...unopened].slice(-REACH);
+      unopened = [];
+    };
     const enqueue = (message: Message, row: CachedRow | null) => {
       pending.push({ message, row });
       flush ??= setTimeout(() => {
         const batched = pending;
         pending = [];
         flush = undefined;
-        this.messages.value = merged(
-          this.messages.peek(),
-          batched.map((b) => holdImages(b.message)),
-        );
+        batch(() => {
+          this.messages.value = merged(
+            this.messages.peek(),
+            batched.map((b) => holdImages(b.message)),
+          );
+          landUnopened();
+        });
         if (synced) this.replayed.value = true;
         lent.emit({ _tag: "Head", seq: Math.max(...batched.map((b) => b.message.seq)) });
         if (batched.some((b) => b.message.kind === "event" && b.message.ev?.op === "card")) noteAgentWorked();
@@ -784,7 +800,8 @@ export class ChannelStore {
         case "Message":
           return enqueue(ev.message, ev.row);
         case "Unread":
-          this.unread.value = [...this.unread.peek(), ev.seq].slice(-REACH);
+          unopened.push(ev.seq);
+          if (!pending.length) landUnopened();
           if (ev.row)
             void rememberRow(ch.roomId, ch.pk, ev.row).then(
               () => void index(),
@@ -911,6 +928,7 @@ export class ChannelStore {
         if (opened.fresh)
           batch(() => {
             this.messages.value = [];
+            this.unread.value = [];
             this.base.value = null;
           });
         this.start.value = { head: opened.head, whole: opened.whole };

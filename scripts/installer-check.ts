@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { NO_HOME } from "../test/kiwi-home.ts";
 
 const { values } = parseArgs({ options: { setup: { type: "string" }, "without-powershell": { type: "boolean", default: false } } });
 if (process.platform !== "win32" || !values.setup || !process.env.CI) {
@@ -14,7 +15,7 @@ const BLOCK = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File
 
 const home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "installer-"));
 const installed = path.join(home, "Programs", "Channels");
-const env = { ...process.env, USERPROFILE: home, HOME: home, APPDATA: path.join(home, "Roaming"), LOCALAPPDATA: path.join(home, "Local") };
+const env = { ...process.env, ...NO_HOME, USERPROFILE: home, HOME: home, APPDATA: path.join(home, "Roaming"), LOCALAPPDATA: path.join(home, "Local") };
 for (const dir of [env.APPDATA, env.LOCALAPPDATA]) fs.mkdirSync(dir, { recursive: true });
 
 const running = (p: ChildProcess) => p.exitCode === null && p.signalCode === null;

@@ -13,6 +13,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { firstRun, letIn, newChannel, say, switchTo } from "./perf-ui.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`What a needs-you badge costs and how fast it moves for a channel that isn't open. PERF_CHANNELS channels (20), each with
@@ -39,10 +40,10 @@ for (const opener of ["open", "xdg-open"]) {
   writeFileSync(join(cli, "bin", opener), "#!/bin/sh\nexit 0\n");
   chmodSync(join(cli, "bin", opener), 0o755);
 }
-process.env.KIWI_HOME = join(cli, "home");
+Object.assign(process.env, ownHome({ KIWI_HOME: join(cli, "home") }));
 const running: ChildProcess[] = [];
 function kiwi(argv: string[]): Promise<string> {
-  const env = { KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` };
+  const env = ownHome({ KIWI_MODEL: "claude-sonnet-5-5", ...process.env, KIWI_HOME: join(cli, "home"), CLAUDE_CONFIG_DIR: join(cli, "no-claude"), PATH: `${join(cli, "bin")}:${process.env.PATH}` });
   const p = spawn("bun", ["src/cli/main.ts", ...argv], { cwd: ROOT, env });
   running.push(p);
   let out = "";

@@ -12,6 +12,7 @@ import { startLocalRelay } from "./local-relay.ts";
 import { newChannel, newChat, openApp, say, sideRow, switchTo } from "./drive-app.ts";
 import { harnessDist } from "./ui-harness.ts";
 import { pageErrors } from "./page-errors.ts";
+import { ownHome } from "../test/kiwi-home.ts";
 
 if (process.argv.includes("--help")) {
   console.log(`A channel's needs-you badge in the sidebar moves while you sit in another channel. Three channels; an agent in alpha.
@@ -29,7 +30,7 @@ const WAIT_MS = 10000;
 const data = mkdtempSync(join(tmpdir(), "kiwi-rail-needs-"));
 const home = join(data, "cli", "home");
 mkdirSync(join(data, "relay"));
-process.env.KIWI_HOME = home;
+Object.assign(process.env, ownHome({ KIWI_HOME: home }));
 
 const failures: string[] = [];
 const check = (what: string, why: string | null): void => {

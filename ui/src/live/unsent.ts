@@ -1,3 +1,5 @@
+import { forgetSeen } from "@kiwi/app/threads.ts"
+import { forgetNews } from "@kiwi/channel/news.ts"
 import { whenForgotten, type StoredMember } from "@kiwi/channel/store.ts"
 import type { SendOptions } from "@kiwi/core/client.ts"
 import { blobId } from "@kiwi/core/crypto.ts"
@@ -8,6 +10,7 @@ import { forgetChannelStashes, stashText } from "~/chat/stash"
 import { t } from "~/i18n/i18n"
 import type { Pending } from "~/live/map"
 import { announce } from "~/kit/toasts"
+import { forgetAsides } from "~/live/asides-from"
 import { limitWords, refusal } from "~/live/refused"
 import { exitsFinished, finishExits, holdExit, isClearing, isOver, kept, noteExit, reopen } from "~/live/unsent-exit"
 import { isOldRow, keyOf, ownerOf, placeOf, rowIn, withoutImages, type Owner, type RecordShelf, type TextShelf } from "~/live/unsent-shelf"
@@ -121,6 +124,9 @@ void start()
 whenForgotten((member) => {
   void forgetDrafts(member.code)
   forgetChannelStashes(member.code)
+  forgetNews(member.access.roomId)
+  forgetSeen(member.access.roomId)
+  forgetAsides(member.access.roomId)
   return forgetUnsent(ownerOf(member.access.roomId, member.identity.pk))
 })
 

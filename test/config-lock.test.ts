@@ -150,6 +150,98 @@ test("commands that find the same abandoned lock at once change the file one aft
   }
 }, 20_000);
 
+test("a lock dated more than a day ahead is from before the clock was set back, and one dated up to a day ahead waits like a fresh one", () => {
+  const { dir, lock } = scratch();
+  const holder = spawnOwned(["sleep", "30"]);
+  const taken = new Date(1_800_000_000_000);
+  const day = 86_400_000;
+  let now = 0;
+  const clock = spyOn(Date, "now").mockImplementation(() => now);
+  const left = (owner: string) => {
+    rmSync(lock, { recursive: true, force: true });
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), owner);
+    utimesSync(lock, taken, taken);
+  };
+  try {
+    for (const owner of ["", `${holder.pid}:holding`, `${holder.pid}:holding@elsewhere:boot`]) {
+      left(owner);
+      for (const ahead of [1, 60_000, day - 1, day]) {
+        now = taken.getTime() - ahead;
+        expect(() => withLock(lock, () => "ran", 50)).toThrow("couldn't lock");
+      }
+      now = taken.getTime() - day - 1;
+      expect(withLock(lock, () => "ran", 300)).toBe("ran");
+    }
+    left(`${holder.pid}:holding:${processStart(holder.pid)}`);
+    expect(() => withLock(lock, () => "ran", 100)).toThrow("has held it since before the clock was set back. It is free again when that process ends");
+  } finally {
+    clock.mockRestore();
+    holder.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")("a lock whose owner can't be written is given up at once, and leaves nothing behind", () => {
+  const longest = process.platform === "darwin" ? 1024 : 4096;
+  const { dir } = scratch();
+  let deep = dir;
+  while (Buffer.byteLength(deep) < longest - 250) deep = join(deep, "d".repeat(200));
+  const lock = join(deep, "l".repeat(longest - 4 - Buffer.byteLength(deep) - 1));
+  try {
+    mkdirSync(deep, { recursive: true });
+    expect(() => withLock(lock, () => "ran")).toThrow("its owner file can't be written");
+    expect(existsSync(lock)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a clock set back while a command waits doesn't make it wait longer", () => {
+  const { dir, lock } = scratch();
+  const now = Date.now();
+  let asked = 0;
+  const clock = spyOn(Date, "now").mockImplementation(() => now - (asked++ ? 3_600_000 : 0));
+  try {
+    mkdirSync(lock);
+    writeFileSync(join(lock, "owner"), `${process.pid}:holding:${processStart(process.pid)}`);
+    const from = performance.now();
+    expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
+    expect(performance.now() - from).toBeLessThan(5_000);
+  } finally {
+    clock.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("only digits are a process number, so any other owner is unreadable and goes after 2 s", () => {
+  const { dir, lock } = scratch();
+  try {
+    const at = new Date(Date.now() - 5_000);
+    for (const [number, taken] of [
+      [`${process.pid}`, false],
+      [`000${process.pid}`, false],
+      [`${process.pid}\n`, true],
+      [`${process.pid}\r\n`, true],
+      ["00", true],
+      [`${process.pid}e0`, true],
+      [`+${process.pid}`, true],
+      [` ${process.pid}`, true],
+      [`0x${process.pid.toString(16)}`, true],
+      ["4294967296", true],
+    ] as const) {
+      rmSync(lock, { recursive: true, force: true });
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner"), `${number}:x`);
+      utimesSync(lock, at, at);
+      if (taken) expect(withLock(lock, () => "ran", 100)).toBe("ran");
+      else expect(() => withLock(lock, () => "ran", 100)).toThrow("couldn't lock");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a lock notes when this process started", () => {
   const { dir, lock } = scratch();
   try {

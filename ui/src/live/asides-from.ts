@@ -44,6 +44,18 @@ export function readTogether(room: string, upTo: number): void {
   if (upTo > togetherAt(room)) keep(togetherKey(room), upTo)
 }
 
+export function forgetAsides(room: string): void {
+  for (const key of [splitKey(room), togetherKey(room)]) {
+    known.delete(key)
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Without storage there is nothing on the disk to forget.
+    }
+  }
+  for (const l of listeners) l()
+}
+
 function useKeptAt<T>(room: string, read: (room: string) => T): T {
   return useSyncExternalStore(
     (l) => {

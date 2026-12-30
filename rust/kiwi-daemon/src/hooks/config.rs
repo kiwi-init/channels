@@ -18,6 +18,7 @@ pub type Binding = Map<String, Value>;
 const LOCK_WAIT_MS: u64 = 5_000;
 const LOCK_STALE_MS: u128 = 30_000;
 const LOCK_UNWRITTEN_MS: u128 = 2_000;
+const LOCK_AHEAD_MS: u128 = 86_400_000;
 
 pub fn config_path(home: &Path) -> PathBuf {
     home.join("config.json")
@@ -62,7 +63,10 @@ fn owner(lock: &Path) -> Option<Owner> {
     let token = std::fs::read_to_string(lock.join("owner")).ok()?;
     let given = |s: &&str| !s.is_empty();
     let mut parts = token.splitn(3, ':');
-    let pid = parts.next()?.parse::<u32>().ok().filter(|p| *p > 0)?;
+    let number = parts
+        .next()
+        .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?;
+    let pid = number.parse::<u32>().ok().filter(|p| *p > 0)?;
     let space = parts.next().and_then(|r| r.split('@').nth(1));
     let space = space.filter(given).map(str::to_string);
     let start = parts.next().filter(given).map(str::to_string);
@@ -102,12 +106,14 @@ fn elsewhere(o: &Owner) -> bool {
 }
 
 fn age(lock: &Path, now: SystemTime) -> Option<Duration> {
-    let taken = std::fs::metadata(lock).ok()?.modified().ok();
-    Some(
-        taken
-            .and_then(|m| now.duration_since(m).ok())
-            .unwrap_or_default(),
-    )
+    let Ok(taken) = std::fs::metadata(lock).ok()?.modified() else {
+        return Some(Duration::ZERO);
+    };
+    Some(match now.duration_since(taken) {
+        Ok(age) => age,
+        Err(ahead) if ahead.duration().as_millis() > LOCK_AHEAD_MS => Duration::MAX,
+        Err(_) => Duration::ZERO,
+    })
 }
 
 fn abandoned(
@@ -136,12 +142,7 @@ fn take_over(lock: &Path, start_of: impl FnMut(u32) -> Option<String>) -> bool {
     turn.push(".taking");
     let turn = PathBuf::from(turn);
     if std::fs::create_dir(&turn).is_err() {
-        let made = std::fs::metadata(&turn).and_then(|m| m.modified());
-        let apart = made.map(|m| match SystemTime::now().duration_since(m) {
-            Ok(before) => before,
-            Err(after) => after.duration(),
-        });
-        if apart.is_ok_and(|d| d.as_millis() > LOCK_STALE_MS) {
+        if age(&turn, SystemTime::now()).is_some_and(|d| d.as_millis() > LOCK_STALE_MS) {
             let _ = std::fs::remove_dir_all(&turn);
         }
         return false;
@@ -156,22 +157,23 @@ fn who_holds(lock: &Path) -> String {
     let Some(o) = owner(lock) else {
         return "if no kiwi is running, delete it".into();
     };
-    let seconds = age(lock, SystemTime::now()).unwrap_or_default().as_secs();
-    let since = match seconds {
-        0..120 => format!("{seconds} s"),
-        _ => format!("{} min", (seconds + 30) / 60),
+    let held = age(lock, SystemTime::now()).unwrap_or_default();
+    let since = match held.as_secs() {
+        _ if held == Duration::MAX => "since before the clock was set back".into(),
+        seconds @ 0..120 => format!("for {seconds} s"),
+        seconds => format!("for {} min", (seconds + 30) / 60),
     };
     if elsewhere(&o) {
         return format!(
-            "a process in another container or system has held it for {since}. Try again: after 30 s it is free"
+            "a process in another container or system has held it {since}. Try again: after 30 s it is free"
         );
     }
     if o.start.is_none() || start_if_running(o.pid) != o.start {
-        return format!("process {} has held it for {since}", o.pid);
+        return format!("process {} has held it {since}", o.pid);
     }
     let name = System.info(o.pid).map(|p| format!(" ({})", p.name));
     format!(
-        "process {}{} has held it for {since}. It is free again when that process ends, or goes on if it is paused",
+        "process {}{} has held it {since}. It is free again when that process ends, or goes on if it is paused",
         o.pid,
         name.unwrap_or_default()
     )
@@ -254,8 +256,14 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
     let deadline = std::time::Instant::now() + Duration::from_millis(LOCK_WAIT_MS);
     loop {
         if std::fs::create_dir(lock).is_ok() {
-            let _ = std::fs::write(lock.join("owner"), &token);
             break;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "couldn't lock {}: {}",
+                lock.display(),
+                who_holds(lock)
+            ));
         }
         let mut start_of = |pid| {
             let start = starts.entry(pid).or_insert_with(|| start_if_running(pid));
@@ -266,14 +274,14 @@ pub fn with_lock<T>(lock: &Path, f: impl FnOnce() -> T) -> Result<T, String> {
         {
             continue;
         }
-        if std::time::Instant::now() > deadline {
-            return Err(format!(
-                "couldn't lock {}: {}",
-                lock.display(),
-                who_holds(lock)
-            ));
-        }
         std::thread::sleep(Duration::from_millis(15));
+    }
+    if let Err(e) = std::fs::write(lock.join("owner"), &token) {
+        let _ = std::fs::remove_dir(lock);
+        return Err(format!(
+            "couldn't lock {}: its owner file can't be written ({e})",
+            lock.display()
+        ));
     }
     let holding = Holding::note(lock, &token);
     let out = f();
@@ -536,6 +544,59 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_from_before_the_clock_was_set_back_is_old_unless_its_process_is_known() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        let day = Duration::from_secs(86_400);
+        let runs = |_| Alive::Runs;
+        let start = |_| Some("boot:1".to_string());
+        for (owner, trusted) in [
+            ("", false),
+            ("4242:x", false),
+            ("4242:x@elsewhere:boot:1", false),
+            ("4242:x:boot:1", true),
+        ] {
+            std::fs::write(lock.join("owner"), owner).unwrap();
+            let taken = std::fs::metadata(&lock).unwrap().modified().unwrap();
+            let just_over = taken - day - Duration::from_millis(1);
+            let just_under = taken - day + Duration::from_millis(1);
+            assert_eq!(
+                abandoned(&lock, just_over, runs, start),
+                !trusted,
+                "{owner}"
+            );
+            assert!(!abandoned(&lock, just_under, runs, start), "{owner}");
+        }
+    }
+
+    #[test]
+    fn only_digits_are_a_process_number() {
+        let home = tempfile::tempdir().unwrap();
+        let lock = home.path().join("config.lock");
+        std::fs::create_dir(&lock).unwrap();
+        for (number, read) in [
+            ("7", Some(7)),
+            ("0007", Some(7)),
+            ("4294967295", Some(u32::MAX)),
+            ("00004294967295", Some(u32::MAX)),
+            ("7\n", None),
+            ("7\r\n", None),
+            ("00", None),
+            ("4294967296", None),
+            ("1e0", None),
+            ("+7", None),
+            (" 7", None),
+            ("0x7", None),
+            ("0", None),
+            ("", None),
+        ] {
+            std::fs::write(lock.join("owner"), format!("{number}:x")).unwrap();
+            assert_eq!(owner(&lock).map(|o| o.pid), read, "{number}");
+        }
+    }
+
+    #[test]
     fn a_process_number_from_another_container_says_nothing() {
         let home = tempfile::tempdir().unwrap();
         let lock = home.path().join("config.lock");
@@ -580,6 +641,26 @@ mod tests {
             assert!(lock.join("owner").exists());
         }
         last_look().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_whose_owner_cannot_be_written_is_given_up_at_once_and_leaves_nothing() {
+        let longest = if cfg!(target_os = "macos") {
+            1024
+        } else {
+            4096
+        };
+        let home = tempfile::tempdir().unwrap();
+        let mut dir = home.path().to_path_buf();
+        while dir.as_os_str().len() < longest - 250 {
+            dir.push("d".repeat(200));
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("l".repeat(longest - 4 - dir.as_os_str().len() - 1));
+        let said = with_lock(&lock, || panic!("ran without an owner")).unwrap_err();
+        assert!(said.contains("its owner file can't be written"), "{said}");
+        assert!(!lock.exists());
     }
 
     #[test]
