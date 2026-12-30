@@ -36,6 +36,10 @@ const schedulesIn = (facts: Channel["facts"]): Schedule[] => schedulesOf(new Map
 export const unsavedSchedules = (kept: ReadonlyMap<string, ScheduleDraft>, schedules: readonly Schedule[]): string[] =>
   [...kept].flatMap(([name, draft]) => (unsavedSchedule(draft, schedules.find((s) => s.name === name) ?? null) ? [name] : []))
 
+let open: { code: string; facts: Channel["facts"] } | null = null
+
+export const scheduleNow = (code: string, name: string): Schedule | null | undefined => (open?.code === code && open.facts ? (schedulesIn(open.facts).find((s) => s.name === name) ?? null) : undefined)
+
 function catchUpSchedules(code: string, schedules: readonly Schedule[]): void {
   for (const [name, draft] of scheduleDrafts.in(code)) {
     const next = settled(draft, schedules.find((s) => s.name === name) ?? null)
@@ -56,8 +60,10 @@ export function useCatchUp(channel: Channel | null): void {
   const facts = channel?.facts
   const goal = channel?.goal ?? ""
   useEffect(() => {
+    open = code === undefined ? null : { code, facts }
     if (code !== undefined && drafts.in(code).size) catchUp(code, notesOf(facts), goal)
     if (code !== undefined && scheduleDrafts.in(code).size) catchUpSchedules(code, schedulesIn(facts))
+    return () => void (open = null)
   }, [code, facts, goal])
 }
 

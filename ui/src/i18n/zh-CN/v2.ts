@@ -207,6 +207,7 @@ export default {
   "v2.sched.cancel": "取消",
   "v2.sched.save": "保存",
   "v2.sched.create": "创建",
+  "v2.sched.both": "已保存为 {name}，但 {was} 没有被删除。现在两个都在。",
   "v2.ov.title": "概览",
   "v2.ov.agents": "智能体",
   "v2.ov.agents.sub": "{working} 个正在工作",

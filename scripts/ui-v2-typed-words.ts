@@ -167,6 +167,7 @@ async function otherWords(browser: Browser) {
 }
 
 const refuseSaves = (page: Page, on: boolean) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("demo:refuse-saves", { detail })), on);
+const holdSaves = (page: Page, on: boolean) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("demo:hold-saves", { detail })), on);
 const someone = (page: Page, detail: object) => page.evaluate((part) => window.dispatchEvent(new CustomEvent("demo:someone", { detail: part })), detail);
 const marks = (page: Page) => page.locator(".v2-sheet-kept").count();
 
@@ -324,6 +325,45 @@ async function scheduling(browser: Browser) {
   await form.waitFor({ state: "detached" });
   expect((await row.locator(".v2-sched-switch").getAttribute("aria-checked")) === "false", "a removed schedule: saved again, it is still paused");
   expect((await marks(page)) === 0, "a removed schedule: and leaves no mark");
+
+  const rename = async (name: string) => {
+    await row.locator(".v2-sched-foot .v2-rail-act").click();
+    await form.locator("input").first().fill(name);
+    await holdSaves(page, true);
+    await save.click();
+  };
+  const names = async () => (await page.locator(".v2-sched-list .v2-sched-name").allInnerTexts()).filter((n) => n.includes("probe"));
+  await fact("weekdays 09:00 tz=Asia/Tokyo | sort the issues");
+  await rename("second-probe");
+  await fact("weekdays 09:00 tz=Asia/Tokyo off | sort the issues");
+  await holdSaves(page, false);
+  await form.waitFor({ state: "detached" });
+  await page.getByText("Both are there now").waitFor();
+  expect((await names()).join() === "probe,second-probe", "a new name: the old one, paused by somebody else meanwhile, is kept, and that is said");
+  await someone(page, { kind: "fact", code: "kiwi", by: "jow", key: "schedule.second-probe", value: null });
+  await rename("third-probe");
+  await holdSaves(page, false);
+  await form.waitFor({ state: "detached" });
+  await page.waitForTimeout(100);
+  expect((await names()).join() === "third-probe", "a new name: an untouched old one goes");
+  await someone(page, { kind: "fact", code: "kiwi", by: "jow", key: "schedule.third-probe", value: null });
+
+  await fact("weekdays 09:00 tz=Asia/Tokyo | sort the issues");
+  await row.locator(".v2-sched-foot .v2-rail-act").click();
+  await type();
+  await holdSaves(page, true);
+  await refuseSaves(page, true);
+  await save.click();
+  await fact("weekdays 09:00 tz=Europe/London off | sort the issues");
+  await form.locator(".v2-sched-tz", { hasText: "Europe/London" }).waitFor();
+  await fact(null);
+  await holdSaves(page, false);
+  await form.locator(".v2-moved").waitFor();
+  await refuseSaves(page, false);
+  expect((await form.locator(".v2-sched-tz").innerText()) === "Europe/London", "a refused save: what somebody else set meanwhile is in the form");
+  await save.click();
+  await form.waitFor({ state: "detached" });
+  expect((await row.locator(".v2-sched-switch").getAttribute("aria-checked")) === "false", "a refused save: the schedule paused meanwhile does not start again");
   await page.close();
 }
 

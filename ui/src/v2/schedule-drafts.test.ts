@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { readWhen, type Schedule } from "@kiwi/core/schedules.ts"
 
-import { draftFrom, type ScheduleDraft, scheduleMoved, settled, unsavedSchedule, whenOf } from "~/v2/schedule-drafts"
+import { draftFrom, removeRenamed, type ScheduleDraft, scheduleMoved, settled, unsavedSchedule, whenOf } from "~/v2/schedule-drafts"
 
 const schedule = (when: string, prompt: string, off?: true): Schedule => {
   const at = readWhen(when)
@@ -73,9 +73,64 @@ describe("a draft that equals what is saved is no draft", () => {
     expect(unsavedSchedule({ ...draftFrom(null), name: "triage" }, null)).toBe(true)
   })
 
-  test("while its save is on its way nothing moves under it", () => {
-    const sending: ScheduleDraft = { ...typed("label them"), saving: true }
-    expect(settled(sending, later)).toBe(sending)
-    expect(scheduleMoved(sending, null)).toBeNull()
+  test("while its save is on its way it is brought up to date, and nothing is asked", () => {
+    const saving = {}
+    const sending: ScheduleDraft = { ...typed("label them"), saving }
+    const paused = schedule("weekdays 09:00 tz=Europe/London", "sort the issues", true)
+    const now = settled(sending, paused)
+    expect(now).toMatchObject({ prompt: "label them", base: { off: true } })
+    expect(now.saving).toBe(saving)
+    expect(whenOf(now.timing)?.tz).toBe("Europe/London")
+    expect(scheduleMoved(now, null)).toBeNull()
+  })
+
+  test("weekends written out are the weekends", () => {
+    const weekends = schedule("weekends 09:00 tz=UTC", "sort the issues")
+    const now = settled(typed("label them", weekends), schedule("weekends 10:00 tz=UTC", "sort the issues"))
+    expect(now.timing).toMatchObject({ repeat: "weekends", time: "10:00" })
+    expect(unsavedSchedule(draftFrom(weekends), schedule("sat,sun 09:00 tz=UTC", "sort the issues"))).toBe(false)
+  })
+})
+
+describe("the time zone is a part of its own", () => {
+  const london = schedule("weekdays 09:00 tz=Europe/London", "sort the issues")
+  const ten = { ...draftFrom(nine), timing: { ...draftFrom(nine).timing, time: "10:00" } }
+
+  test("a zone somebody else set is taken over beside an edited time", () => {
+    const now = settled(ten, london)
+    expect(whenOf(now.timing)).toMatchObject({ at: "10:00", tz: "Europe/London" })
+    expect(scheduleMoved(now, london)).toBeNull()
+  })
+
+  test("both changed the time: that is said, and their zone stays", () => {
+    const theirs = schedule("weekdays 11:00 tz=Europe/London", "sort the issues")
+    const now = settled(ten, theirs)
+    expect(scheduleMoved(now, theirs)).toBe("changed")
+    expect(whenOf(now.timing)).toMatchObject({ at: "10:00", tz: "Europe/London" })
+  })
+})
+
+describe("after a new name the old schedule goes only when that is certain", () => {
+  const end = async (now: Schedule | null | undefined, sure: boolean, works = true) => {
+    let asked = 0
+    const how = await removeRenamed(nine, now, sure, async () => (asked++, works))
+    return { how, asked }
+  }
+
+  test("untouched: removed; a removal that fails is said", async () => {
+    expect(await end(nine, true)).toEqual({ how: "removed", asked: 1 })
+    expect(await end(nine, true, false)).toEqual({ how: "kept", asked: 1 })
+  })
+
+  test("changed, paused or not to be seen: kept", async () => {
+    expect(await end(later, true)).toEqual({ how: "kept", asked: 0 })
+    expect(await end({ ...nine, off: true }, true)).toEqual({ how: "kept", asked: 0 })
+    expect(await end(undefined, true)).toEqual({ how: "kept", asked: 0 })
+  })
+
+  test("cancelled meanwhile: kept; signed out: nothing is said; removed by somebody: nothing to do", async () => {
+    expect(await end(nine, false)).toEqual({ how: "kept", asked: 0 })
+    expect(await end(undefined, false)).toEqual({ how: "unknown", asked: 0 })
+    expect(await end(null, true)).toEqual({ how: "removed", asked: 0 })
   })
 })

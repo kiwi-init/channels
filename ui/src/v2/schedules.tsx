@@ -18,13 +18,28 @@ import { t } from "~/i18n/i18n"
 import { cx } from "~/kit/bits"
 import { haptic } from "~/kit/haptic"
 import { Icon } from "~/kit/icons"
+import { announce } from "~/kit/toasts"
 import { memberOf, type Channel } from "~/model"
 import { setsSchedules } from "@kiwi/core/schedule-trust.ts"
 import { useApp } from "~/nav"
 import { composing } from "~/chat/send-keys"
 import { DraftMoved } from "~/v2/draft-moved"
-import { DAY_ORDER, draftFrom, localZone, NEW_SCHEDULE, type Repeat, repeatOf, type ScheduleDraft, scheduleDrafts, scheduleMoved, settled, unsavedSchedule, whenOf } from "~/v2/schedule-drafts"
-import { unsavedSchedules } from "~/v2/unsaved-sections"
+import {
+  DAY_ORDER,
+  draftFrom,
+  localZone,
+  NEW_SCHEDULE,
+  type Repeat,
+  removeRenamed,
+  repeatOf,
+  type ScheduleDraft,
+  scheduleDrafts,
+  scheduleMoved,
+  settled,
+  unsavedSchedule,
+  whenOf,
+} from "~/v2/schedule-drafts"
+import { scheduleNow, unsavedSchedules } from "~/v2/unsaved-sections"
 import { dateFormat, useNow, weekdayName } from "~/kit/time"
 
 import { radioKeys } from "./radio-keys"
@@ -66,11 +81,14 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
   const [asked, setEditing] = useState<string | null>(() => (waiting.includes(NEW_SCHEDULE) ? NEW_SCHEDULE : (waiting[0] ?? null)))
   const editing = can ? asked : null
   const names = all.map((s) => s.name)
-  const save = async (s: Schedule, was?: string): Promise<boolean> => {
+  const save = (s: Schedule): Promise<boolean> => {
     haptic("generic")
-    if (!(await app.actions.setFact(code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s)))) return false
-    if (was && was !== s.name) for (const key of scheduleFacts(was, facts)) void app.actions.clearFact(code, key)
-    return true
+    return app.actions.setFact(code, `${SCHEDULE_FACT}${s.name}`, scheduleText(s))
+  }
+  const renamed = async (was: Schedule, name: string, sure: boolean) => {
+    const end = await removeRenamed(was, scheduleNow(code, was.name), sure, () => app.actions.clearFact(code, `${SCHEDULE_FACT}${was.name}`))
+    if (end === "kept") announce(t("v2.sched.both", { name, was: was.name }), "error")
+    if (end === "removed" && facts.has(`${RAN_FACT}${was.name}`)) void app.actions.clearFact(code, `${RAN_FACT}${was.name}`)
   }
   const remove = async (name: string) => {
     haptic("levelChange")
@@ -87,7 +105,8 @@ export function SchedulesPage({ channel }: { channel: Channel }) {
       draft={kept.get(name)}
       taken={names.filter((n) => n !== name)}
       onClose={() => setEditing((now) => (now === name ? null : now))}
-      onSave={(next) => save(next, name)}
+      onSave={save}
+      onRenamed={(was, to, sure) => void renamed(was, to, sure)}
       {...(saved ? { onRemove: () => void remove(name) } : {})}
     />
   )
@@ -194,6 +213,7 @@ function ScheduleForm({
   taken,
   onClose,
   onSave,
+  onRenamed,
   onRemove,
 }: {
   code: string
@@ -203,6 +223,7 @@ function ScheduleForm({
   taken: readonly string[]
   onClose: () => void
   onSave: (s: Schedule) => Promise<boolean>
+  onRenamed: (was: Schedule, name: string, sure: boolean) => void
   onRemove?: () => void
 }) {
   const [start] = useState(() => draftFrom(saved))
@@ -227,14 +248,15 @@ function ScheduleForm({
   const submit = async () => {
     if (!ready || !when) return
     if (!waiting) return stop()
-    const sending: ScheduleDraft = { ...draft, saving: true }
-    scheduleDrafts.keep(code, at, sending)
+    const saving = {}
+    scheduleDrafts.keep(code, at, { ...draft, saving })
     const off = (saved ?? base)?.off
     const ok = await onSave({ name: slug, when, prompt: prompt.trim(), ...(off ? { off } : {}) })
-    if (scheduleDrafts.get(code, at) !== sending) return
-    if (!ok) return scheduleDrafts.keep(code, at, draft)
-    scheduleDrafts.drop(code, at)
-    onClose()
+    const left = scheduleDrafts.get(code, at)
+    const mine = left?.saving === saving
+    if (mine && ok) stop()
+    if (mine && !ok) scheduleDrafts.keep(code, at, { name: left.name, prompt: left.prompt, timing: left.timing, base: left.base })
+    if (ok && saved && saved.name !== slug) onRenamed(saved, slug, mine)
   }
   const now = useNow(60_000)
   const next = when ? nextRun(when, now) : null
@@ -255,7 +277,7 @@ function ScheduleForm({
       {moved && (
         <DraftMoved
           how={moved}
-          now={saved ? `${whenWords(saved.when)}\n${saved.prompt}` : undefined}
+          now={saved ? `${whenWords(saved.when)} · ${saved.when.tz}\n${saved.prompt}` : undefined}
           onDrop={() => {
             if (moved === "gone") return stop()
             scheduleDrafts.drop(code, at)

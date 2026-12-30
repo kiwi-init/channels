@@ -1,4 +1,4 @@
-import { readWhen, type Day, type Schedule, type When, whenText } from "@kiwi/core/schedules.ts"
+import { readWhen, scheduleText, type Day, type Schedule, type When } from "@kiwi/core/schedules.ts"
 
 import { keeper } from "~/v2/kept-words"
 
@@ -19,7 +19,7 @@ export interface ScheduleDraft {
   prompt: string
   timing: Timing
   base: Schedule | null
-  saving?: true
+  saving?: object
 }
 
 export const NEW_SCHEDULE = ""
@@ -27,11 +27,13 @@ export const scheduleDrafts = keeper<ScheduleDraft>()
 
 export const localZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
 
+const inOrder = (days: readonly Day[]): string => DAY_ORDER.filter((d) => days.includes(d)).join(",")
+
 export function repeatOf(w: When): Repeat {
   if (w.kind === "hourly") return "hourly"
   if (w.days.length === 7) return "daily"
-  if (w.days.join(",") === WEEKDAYS.join(",")) return "weekdays"
-  if (w.days.join(",") === "sun,sat") return "weekends"
+  if (inOrder(w.days) === WEEKDAYS.join(",")) return "weekdays"
+  if (inOrder(w.days) === "sat,sun") return "weekends"
   return "days"
 }
 
@@ -49,31 +51,33 @@ export const draftFrom = (saved: Schedule | null): ScheduleDraft => (saved ? { n
 
 export function whenOf({ repeat, days, time, minute, tz }: Timing): When | null {
   if (repeat === "hourly") return readWhen(`hourly :${String(minute).padStart(2, "0")} tz=${tz}`)
-  const word = repeat === "days" ? DAY_ORDER.filter((d) => days.includes(d)).join(",") : repeat
+  const word = repeat === "days" ? inOrder(days) : repeat
   return word ? readWhen(`${word} ${time} tz=${tz}`) : null
 }
 
-const timingText = (timing: Timing): string => {
+const clock = (when: When): string => (when.kind === "hourly" ? `:${when.minute}` : `${inOrder(when.days)} ${when.at}`)
+const timingClock = (timing: Timing): string => {
   const when = whenOf(timing)
-  return when ? whenText(when) : JSON.stringify(timing)
+  return when ? clock(when) : JSON.stringify(timing)
 }
-const sameTiming = (timing: Timing, when: When): boolean => timingText(timing) === whenText(when)
+const sameTiming = (timing: Timing, when: When): boolean => timingClock(timing) === clock(when)
 const sameWords = (a: string, b: string): boolean => a.trim() === b.trim()
 
 export function settled(draft: ScheduleDraft, saved: Schedule | null): ScheduleDraft {
   const { base } = draft
-  if (!base || !saved || draft.saving) return draft
-  let { prompt, timing } = draft
+  if (!base || !saved) return draft
+  let { prompt } = draft
+  let timing = { ...draft.timing, tz: saved.when.tz }
   const from: Schedule = { ...saved }
   if (!sameWords(base.prompt, saved.prompt)) {
     if (sameWords(prompt, base.prompt)) prompt = saved.prompt
     else if (!sameWords(prompt, saved.prompt)) from.prompt = base.prompt
   }
-  if (whenText(base.when) !== whenText(saved.when)) {
+  if (clock(base.when) !== clock(saved.when)) {
     if (sameTiming(timing, base.when)) timing = timingOf(saved.when)
-    else if (!sameTiming(timing, saved.when)) from.when = base.when
+    else if (!sameTiming(timing, saved.when)) from.when = { ...base.when, tz: saved.when.tz }
   }
-  const still = sameWords(from.prompt, base.prompt) && whenText(from.when) === whenText(base.when) && from.off === base.off
+  const still = sameWords(from.prompt, base.prompt) && clock(from.when) === clock(base.when) && from.when.tz === base.when.tz && from.off === base.off
   return still ? draft : { ...draft, prompt, timing, base: from }
 }
 
@@ -81,7 +85,7 @@ export function unsavedSchedule(draft: ScheduleDraft | undefined, saved: Schedul
   if (!draft) return false
   const now = settled(draft, saved)
   const from = draftFrom(saved ?? now.base)
-  return !sameWords(now.name, from.name) || !sameWords(now.prompt, from.prompt) || timingText(now.timing) !== timingText(from.timing)
+  return !sameWords(now.name, from.name) || !sameWords(now.prompt, from.prompt) || timingClock(now.timing) !== timingClock(from.timing)
 }
 
 export function scheduleMoved(draft: ScheduleDraft, saved: Schedule | null): "changed" | "gone" | null {
@@ -89,5 +93,11 @@ export function scheduleMoved(draft: ScheduleDraft, saved: Schedule | null): "ch
   if (!base || draft.saving) return null
   if (!saved) return "gone"
   const from = settled(draft, saved).base ?? base
-  return sameWords(from.prompt, saved.prompt) && whenText(from.when) === whenText(saved.when) ? null : "changed"
+  return sameWords(from.prompt, saved.prompt) && clock(from.when) === clock(saved.when) ? null : "changed"
+}
+
+export async function removeRenamed(was: Schedule, now: Schedule | null | undefined, sure: boolean, remove: () => Promise<boolean>): Promise<"removed" | "kept" | "unknown"> {
+  if (now === null) return "removed"
+  if (!sure || !now || scheduleText(now) !== scheduleText(was)) return now || sure ? "kept" : "unknown"
+  return (await remove()) ? "removed" : "kept"
 }
