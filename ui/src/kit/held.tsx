@@ -5,7 +5,7 @@ import { t } from "~/i18n/i18n"
 import { haptic } from "~/kit/haptic"
 import { UNDO_HOLD_MS } from "~/kit/hold"
 import { announce } from "~/kit/toasts"
-import { heldNow, holdAgain, holdValue, settleHeld, undoHeld, useHeld as useHeldStore } from "~/v2/held"
+import { heldNow, holdAgain, holdValue, settleHeld, undoHeld, useHeld as useHeldStore, whenOver } from "~/v2/held"
 
 export interface Held {
   value: string | null
@@ -38,21 +38,24 @@ export function useHeld(id: string, commit: (value: string) => void): Held {
   return { value: live?.value ?? null, at: live?.until ?? 0, hold, undo, flush }
 }
 
-export function sayHeld(mine: (id: string) => boolean): void {
+export function sayHeld(mine: (id: string) => boolean, where?: string): void {
   for (const { id } of heldNow().filter((h) => mine(h.id))) {
     const held = holdAgain(id)
-    if (held)
-      announce(held.label, "info", {
-        label: t("settings.undo"),
-        run: () => {
-          if (heldNow().includes(held) && undoHeld(id)) haptic("levelChange")
-        },
-      })
+    if (!held) continue
+    const text = where ? `${where} · ${held.label}` : held.label
+    announce(text, "info", {
+      label: t("settings.undo"),
+      lasts: { key: id, until: (over) => whenOver(held, over) },
+      run: () => {
+        if (heldNow().includes(held) && undoHeld(id)) haptic("levelChange")
+        else announce(t("v2.held.too.late", { what: text }), "error")
+      },
+    })
   }
 }
 
-export function useSayHeld(mine: (id: string) => boolean): void {
-  const say = useEffectEvent(() => sayHeld(mine))
+export function useSayHeld(mine: (id: string) => boolean, where?: string): void {
+  const say = useEffectEvent(() => sayHeld(mine, where))
   useEffect(() => () => say(), [])
 }
 

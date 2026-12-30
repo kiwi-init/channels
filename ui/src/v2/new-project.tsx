@@ -293,8 +293,9 @@ export function NewProjectSheet() {
     setBusy(true)
     try {
       const code = await actions.newChannel(title)
-      keptName = ""
+      if (keptName === name) keptName = ""
       if (here.current) go({ to: "channel", code })
+      else announce(t("v2.new.made", { name: title }))
       if (pick.where !== "invite") void startOn(actions, code, pick, kitOf(kits, pick.harness))
       else keepPick(pick)
     } catch (err) {

@@ -47,7 +47,7 @@ export function ChannelSheet({ channel, tab, end, onClose }: { channel: Channel;
   const [picked, setPicked] = useState<ChannelTab>(tab === "notes" ? "memory" : (tab ?? "overview"))
   const section = SECTIONS.some(([id]) => id === picked) ? picked : "overview"
   const away = useHeld().filter((h) => awayFrom(channel.code, section, h.id))
-  useSayHeld((id) => isChannelHold(channel.code, id))
+  useSayHeld((id) => isChannelHold(channel.code, id), channel.title)
   const box = useRef<HTMLDivElement>(null)
   const typed = useRef(false)
   const pickSection = (next: ChannelTab) => {

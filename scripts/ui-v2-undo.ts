@@ -54,6 +54,11 @@ const shows = (l: Locator, timeout = 3000) =>
       () => true,
       () => false,
     );
+const gone = (l: Locator) =>
+  l.waitFor({ state: "detached", timeout: 1000 }).then(
+    () => true,
+    () => false,
+  );
 const fills = async (l: Locator, value: string): Promise<boolean> => {
   const until = Date.now() + 2000;
   while ((await l.inputValue()) !== value) {
@@ -185,7 +190,17 @@ async function repos(): Promise<void> {
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   expect((await shows(toast)) && (await toast.innerText()).includes(first), "closing the sheet keeps Undo in a message");
+  const menu = page.locator(".rail-menu");
+  await page
+    .getByRole("navigation", { name: "Channels" })
+    .getByRole("button", { name: /^landing/ })
+    .click({ button: "right" });
+  await menu.waitFor();
   await toast.getByRole("button", { name: "Undo" }).click();
+  expect(await menu.isVisible(), "a press on Undo closes no menu");
+  expect(!(await toast.isVisible()), "and ends its message");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   await page.waitForTimeout(HELD_MS + 300);
   await page.getByRole("button", { name: "Channel settings" }).click();
   await tab("GitHub");
@@ -196,6 +211,12 @@ async function repos(): Promise<void> {
   await remove.first().click();
   await sheet.getByText(first, { exact: true }).waitFor({ state: "detached" });
   expect((await strip.innerText()).includes(second), "removing a second repo sends the first one and holds the second");
+  await page.keyboard.press("Escape");
+  await toast.waitFor();
+  await page.getByRole("button", { name: "Channel settings" }).click();
+  await tab("GitHub");
+  await strip.getByRole("button", { name: "Undo" }).click();
+  expect(await gone(toast), "a message ends with its change, also when that was taken back elsewhere");
   await page.close();
 }
 
@@ -250,8 +271,14 @@ async function away(): Promise<void> {
   await sheet.getByRole("button", { name: "Invite one" }).click();
   await sheet.locator("button[type='submit']").click();
   await leave();
-  await page.waitForTimeout(2000);
+  await page
+    .locator(".toast", { hasText: "slow one was made" })
+    .waitFor()
+    .catch(() => {
+      // The checks below say what is missing.
+    });
   expect((await title.innerText()).includes("Reedy"), "a channel that is made after its sheet closed doesn't pull the person away");
+  expect(await shows(page.locator(".toast", { hasText: "slow one was made" })), "a message says that it was made");
   expect(await shows(page.getByRole("navigation", { name: "Channels" }).getByRole("button", { name: /^slow one/ })), "and is in the sidebar");
   await page.close();
 }

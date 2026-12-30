@@ -63,6 +63,7 @@ export function JoinSheet() {
     first.current = undefined
   })
 
+  const owner = invite?.owner
   const submit = async () => {
     if (busy) return
     if (!invite) {
@@ -77,8 +78,9 @@ export function JoinSheet() {
     haptic("generic")
     try {
       const joined = await app.actions.joinChannel(invite.code, name.trim())
-      keptText = ""
+      if (keptText === text) keptText = ""
       if (here.current) go({ to: "channel", code: joined })
+      else announce(owner ? t("v2.join.sent.to", { owner }) : t("v2.join.sent"))
     } catch (err) {
       const why = `${t("start.join.send.failed")} ${plainWhy(err)}`
       if (!here.current) return announce(why, "error")
@@ -87,7 +89,6 @@ export function JoinSheet() {
     }
   }
 
-  const owner = invite?.owner
   const heading = !invite ? t("v2.join.title") : owner ? t("v2.join.invited.by", { owner }) : t("v2.join.invited")
   return (
     <div className="v2-scrim is-center" onPointerDown={(e) => scrimDismiss(e, close, !text.trim())}>

@@ -87,6 +87,12 @@ export function settleHeld(id: string): void {
   e.run()
 }
 
+export function whenOver(held: Held, done: () => void): () => void {
+  return subscribe(() => {
+    if (!shown.includes(held)) done()
+  })
+}
+
 export function flushHeld(): void {
   const due = entries
   entries = []

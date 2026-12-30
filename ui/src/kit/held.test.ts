@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
+import "~/i18n/en/v2"
 import { sayHeld } from "~/kit/held"
 import { onAnnounce, type ToastAction } from "~/kit/toasts"
 import { awayFrom, isChannelHold, quietHold, repoHold } from "~/v2/channel-holds"
@@ -45,12 +46,32 @@ describe("a sheet that closes says what it still holds", () => {
     expect(removed).toEqual([])
   })
 
+  test("the message is over exactly when the change is: sent, taken back or held again", () => {
+    const over: string[] = []
+    const listen = (at: number, name: string) => said[at]?.action?.lasts?.until(() => over.push(name))
+    remove("a/one")
+    holdValue(quietHold("c"), "Quiet for 30 min", "30", () => {})
+    sayHeld((held) => isChannelHold("c", held), "kiwi")
+    expect(said.map((s) => s.text)).toEqual(["kiwi · Removed a/one", "kiwi · Quiet for 30 min"])
+    const stops = [listen(0, "repo"), listen(1, "quiet")]
+    settleHeld(quietHold("c"))
+    expect(over).toEqual(["quiet"])
+    stops[1]?.()
+    sayHeld((held) => isChannelHold("c", held), "kiwi")
+    expect(over).toEqual(["quiet", "repo"])
+    stops[0]?.()
+    listen(2, "repo again")
+    undoHeld(id)
+    expect(over).toEqual(["quiet", "repo", "repo again"])
+  })
+
   test("its Undo never takes back a later change of the same kind", () => {
     remove("a/one")
     sayHeld((held) => isChannelHold("c", held))
     settleHeld(id)
     remove("a/two")
     said[0]?.action?.run()
+    expect(said.at(-1)?.text).toBe("Too late to undo: Removed a/one")
     expect(removed).toEqual(["a/one"])
     expect(heldNow().map((h) => h.value)).toEqual(["a/two"])
   })
